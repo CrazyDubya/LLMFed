@@ -173,11 +173,60 @@ def test_update_storyline_returns_saved_status(storyline_api, with_participants)
     }] if with_participants else [])
 
 
+@pytest.mark.parametrize("live_status", ["brewing", "active", "climax"])
+def test_wrestler_active_storylines_excludes_resolved_feud(storyline_api, live_status):
+    client, sessions, _ = storyline_api
+    wrestler_ids = ["hero", "villain"]
+    created = client.post("/game/worlds/story-world/storylines", json={
+        "name": "Bad Blood", "wrestler_ids": wrestler_ids,
+    })
+    assert created.status_code == 201, created.text
+    storyline_id = created.json()["id"]
+    if live_status != "brewing":
+        updated = client.patch(f"/game/storylines/{storyline_id}", json={"status": live_status})
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["status"] == live_status
+
+    for wrestler_id in wrestler_ids:
+        detail = client.get(f"/game/wrestlers/{wrestler_id}")
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["active_storylines"] == [storyline_id]
+
+    resolved = client.patch(f"/game/storylines/{storyline_id}", json={"status": "resolved"})
+    assert resolved.status_code == 200, resolved.text
+    assert resolved.json()["status"] == "resolved"
+    with sessions() as db:
+        participants = db.query(StorylineParticipantDB).filter_by(storyline_id=storyline_id).all()
+        assert {(row.wrestler_id, row.left_date) for row in participants} == {
+            ("hero", None), ("villain", None),
+        }
+
+    for wrestler_id in wrestler_ids:
+        detail = client.get(f"/game/wrestlers/{wrestler_id}")
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["active_storylines"] == []
+
+
 def test_update_storyline_missing(storyline_api):
     client, _, _ = storyline_api
     response = client.patch("/game/storylines/missing", json={"status": "climax"})
     assert response.status_code == 404
     assert response.json()["message"] == "Storyline not found"
+
+
+def test_wrestler_active_storylines_excludes_abandoned_and_left_storylines(storyline_api):
+    client, sessions, _ = storyline_api
+    with sessions.begin() as db:
+        db.add_all([
+            StorylineDB(id="abandoned", world_id="story-world", name="Abandoned", status="abandoned"),
+            StorylineDB(id="left", world_id="story-world", name="Departed", status="active"),
+            StorylineParticipantDB(storyline_id="abandoned", wrestler_id="hero"),
+            StorylineParticipantDB(storyline_id="left", wrestler_id="hero", left_date="2026-03-14"),
+        ])
+
+    detail = client.get("/game/wrestlers/hero")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["active_storylines"] == []
 
 
 def test_promo_storyline_news_carries_world_date_and_tick(storyline_api):

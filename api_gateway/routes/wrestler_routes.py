@@ -11,7 +11,7 @@ from models.game_schemas import (
     WrestlerResponse, WrestlerStatsResponse, WrestlerDetailResponse,
 )
 from models.game_models import (
-    ContractDB, ChampionshipDB, StorylineParticipantDB,
+    ContractDB, ChampionshipDB, StorylineDB, StorylineParticipantDB, LIVE_STORYLINE_STATUSES,
 )
 from game_service.world_service import (
     get_world_wrestlers, get_wrestler_with_stats,
@@ -60,9 +60,10 @@ def api_get_wrestler(
         ).all()
 
         # Get active storylines
-        storyline_parts = db.query(StorylineParticipantDB).filter(
+        storyline_parts = db.query(StorylineParticipantDB).join(StorylineParticipantDB.storyline).filter(
             StorylineParticipantDB.wrestler_id == wrestler_id,
             StorylineParticipantDB.left_date == None,
+            StorylineDB.status.in_(LIVE_STORYLINE_STATUSES),
         ).all()
 
         # Compute win/loss record
