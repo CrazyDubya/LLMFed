@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import ShowViewerPage from './ShowViewerPage';
@@ -115,4 +115,38 @@ it('requests every match at once and keeps the ones that load', async () => {
   expect(screen.getByText('Finish of match 3')).toBeDefined();
   expect(screen.queryByText('Finish of match 2')).toBeNull();
   expect(screen.getByRole('heading', { name: 'Parallel Show' })).toBeDefined();
+});
+
+it.each(['Highlights', 'Full Play-by-Play'])('lets the user retry failed play-by-play in %s', async (mode) => {
+  const playByPlay = vi.fn()
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockResolvedValueOnce(Response.json({
+      spots: [{ tick: 2, description: 'A suplex turns the match around.', highlight_tier: 2 }],
+    }));
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/shows/show-1/card') {
+      return Response.json({ show: { name: 'Completed Show' }, segments: [segment(1)] });
+    }
+    if (path === '/game/matches/match-1') return Response.json(match(1));
+    if (path === '/game/matches/match-1/play-by-play?highlights_only=false') return playByPlay();
+    return new Response(null, { status: 404 });
+  }));
+
+  render(
+    <MemoryRouter initialEntries={['/show/show-1']}>
+      <Routes>
+        <Route path="/show/:showId" element={<ShowViewerPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+  fireEvent.click(await screen.findByRole('button', { name: mode }));
+
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not load play-by-play');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+  expect(await screen.findByText('A suplex turns the match around.')).toBeDefined();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  expect(playByPlay).toHaveBeenCalledTimes(2);
 });

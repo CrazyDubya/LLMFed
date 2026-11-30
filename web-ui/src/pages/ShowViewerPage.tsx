@@ -46,13 +46,17 @@ interface PlayByPlaySpot {
   description: string;
 }
 
+type PlayByPlayState =
+  | { status: 'loading' | 'error' }
+  | { status: 'loaded'; spots: PlayByPlaySpot[] };
+
 export default function ShowViewerPage() {
   const { showId } = useParams<{ showId: string }>();
   const navigate = useNavigate();
   const [showData, setShowData] = useState<any>(null);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [matchResults, setMatchResults] = useState<Record<string, MatchResult>>({});
-  const [playByPlay, setPlayByPlay] = useState<Record<string, PlayByPlaySpot[]>>({});
+  const [playByPlay, setPlayByPlay] = useState<Record<string, PlayByPlayState>>({});
   const [expandedMatches, setExpandedMatches] = useState<Record<string, 'highlights' | 'full' | null>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -84,7 +88,20 @@ export default function ShowViewerPage() {
     loadShowData();
   }, [showId]);
 
-  const togglePlayByPlay = async (matchId: string, mode: 'highlights' | 'full') => {
+  const loadPlayByPlay = async (matchId: string) => {
+    const request = playByPlay[matchId];
+    if (request?.status === 'loading' || request?.status === 'loaded') return;
+
+    setPlayByPlay(prev => ({ ...prev, [matchId]: { status: 'loading' } }));
+    try {
+      const data = await api.getPlayByPlay(matchId, false);
+      setPlayByPlay(prev => ({ ...prev, [matchId]: { status: 'loaded', spots: data.spots || [] } }));
+    } catch {
+      setPlayByPlay(prev => ({ ...prev, [matchId]: { status: 'error' } }));
+    }
+  };
+
+  const togglePlayByPlay = (matchId: string, mode: 'highlights' | 'full') => {
     const current = expandedMatches[matchId];
     if (current === mode) {
       setExpandedMatches(prev => ({ ...prev, [matchId]: null }));
@@ -92,13 +109,7 @@ export default function ShowViewerPage() {
     }
     setExpandedMatches(prev => ({ ...prev, [matchId]: mode }));
 
-    // Load play-by-play if not cached
-    if (!playByPlay[matchId]) {
-      try {
-        const data = await api.getPlayByPlay(matchId, false);
-        setPlayByPlay(prev => ({ ...prev, [matchId]: data.spots || [] }));
-      } catch { /* silently fail */ }
-    }
+    void loadPlayByPlay(matchId);
   };
 
   const getSpotStyle = (spot: PlayByPlaySpot) => {
@@ -172,6 +183,7 @@ export default function ShowViewerPage() {
 
         {segments.map((seg, idx) => {
           const match = seg.match_id ? matchResults[seg.match_id] : null;
+          const replay = match ? playByPlay[match.id] : undefined;
 
           return (
             <div
@@ -267,9 +279,24 @@ export default function ShowViewerPage() {
                         </div>
 
                         {/* Play-by-play content */}
-                        {expandedMatches[match.id] && playByPlay[match.id] && (
+                        {expandedMatches[match.id] && replay?.status === 'loading' && (
+                          <p role="status" className="mt-3 text-sm text-gray-400">Loading play-by-play...</p>
+                        )}
+                        {expandedMatches[match.id] && replay?.status === 'error' && (
+                          <div className="mt-3 rounded-lg border border-red-800/50 bg-red-900/20 p-4 text-sm text-red-400">
+                            <p role="alert">Could not load play-by-play.</p>
+                            <button
+                              type="button"
+                              className="mt-3 rounded border border-gray-800 bg-[#1a1a24] px-3 py-1 text-gray-300 hover:border-gray-600"
+                              onClick={() => void loadPlayByPlay(match.id)}
+                            >
+                              Retry
+                            </button>
+                          </div>
+                        )}
+                        {expandedMatches[match.id] && replay?.status === 'loaded' && (
                           <div className="mt-3 space-y-1 max-h-96 overflow-y-auto">
-                            {(playByPlay[match.id] || [])
+                            {replay.spots
                               .filter(spot =>
                                 expandedMatches[match.id] === 'full' || spot.highlight_tier >= 2
                               )
