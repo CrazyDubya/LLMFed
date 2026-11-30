@@ -14,7 +14,7 @@ from models.game_models import (
     WorldDB, GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
     MatchDB, MatchParticipantDB, ChampionshipDB, ChampionshipHistoryDB,
     WrestlerHistoryDB, WrestlerRelationshipDB, TagTeamDB,
-    TalentOfferDB, ShowDB, GameNarrativeLogDB,
+    TalentOfferDB, ShowDB, ShowSegmentDB, GameNarrativeLogDB,
     WorldNewsDB,
 )
 
@@ -404,6 +404,100 @@ class TestNewsGeneration:
         news = db_session.query(WorldNewsDB).all()
         assert len(news) >= 1
         assert "CLASSIC" in news[0].headline or "Monday Night" in news[0].headline
+
+    @staticmethod
+    def _create_show_with_match(db, fed, name, match):
+        show = ShowDB(
+            world_id="world1", federation_id=fed.id, name=name,
+            show_type="weekly", venue="Arena", capacity=5000,
+            game_date="2026-01-15", attendance=4000,
+            overall_rating=3.5, is_completed=True,
+        )
+        db.add(show)
+        db.flush()
+        db.add(ShowSegmentDB(show_id=show.id, position=1,
+                             segment_type="match", match_id=match.id))
+        db.flush()
+        return show
+
+    def test_same_day_title_changes_credit_their_own_show(self, db_session):
+        from core_engine.match_aftermath import process_match_aftermath
+        from game_service.news_service import generate_show_news
+
+        _create_world(db_session)
+        fed_a = _create_fed(db_session, name="AlphaFed")
+        fed_b = _create_fed(db_session, name="BetaFed")
+        alpha_champ = _create_wrestler(db_session, name="Alpha Champ")
+        alpha_challenger = _create_wrestler(db_session, name="Alpha Challenger")
+        beta_champ = _create_wrestler(db_session, name="Beta Champ")
+        beta_challenger = _create_wrestler(db_session, name="Beta Challenger")
+        alpha_belt = ChampionshipDB(world_id="world1", federation_id=fed_a.id,
+                                    name="Alpha Title", current_holder_id=alpha_champ.id)
+        beta_belt = ChampionshipDB(world_id="world1", federation_id=fed_b.id,
+                                   name="Beta Title", current_holder_id=beta_champ.id)
+        db_session.add_all([alpha_belt, beta_belt])
+        db_session.flush()
+
+        # The Alpha Title changes hands twice: once on each Alpha show.
+        bookings = [
+            (fed_a, "Alpha Night", alpha_belt, alpha_champ, alpha_challenger),
+            (fed_b, "Beta Night", beta_belt, beta_champ, beta_challenger),
+            (fed_a, "Alpha Rematch", alpha_belt, alpha_challenger, alpha_champ),
+        ]
+        shows = []
+        for fed, name, belt, holder, challenger in bookings:
+            match = _create_completed_match(
+                db_session, "world1", holder.id, challenger.id, challenger.id,
+                is_title_match=True, championship_id=belt.id,
+            )
+            shows.append((self._create_show_with_match(db_session, fed, name, match), fed, match))
+
+        # Same order as the daily tick: each show's aftermath, then its news.
+        for show, fed, match in shows:
+            process_match_aftermath(db_session, match, show.game_date)
+            generate_show_news(db_session, show, [3.5], fed)
+            db_session.flush()
+
+        articles = db_session.query(WorldNewsDB).filter(
+            WorldNewsDB.category == "title_change"
+        ).all()
+        assert sorted((a.body.split(",")[0], a.headline) for a in articles) == [
+            ("In a shocking development at Alpha Night",
+             "NEW CHAMPION! Alpha Challenger defeats Alpha Champ for the Alpha Title!"),
+            ("In a shocking development at Alpha Rematch",
+             "NEW CHAMPION! Alpha Champ defeats Alpha Challenger for the Alpha Title!"),
+            ("In a shocking development at Beta Night",
+             "NEW CHAMPION! Beta Challenger defeats Beta Champ for the Beta Title!"),
+        ]
+
+    def test_same_day_turns_credit_their_own_show(self, db_session):
+        from game_service.news_service import generate_show_news
+
+        _create_world(db_session)
+        fed = _create_fed(db_session)
+        shows = []
+        for label in ("Alpha", "Beta"):
+            w1 = _create_wrestler(db_session, name=f"{label} Hero")
+            w2 = _create_wrestler(db_session, name=f"{label} Foe")
+            match = _create_completed_match(db_session, "world1", w1.id, w2.id, w1.id)
+            show = self._create_show_with_match(db_session, fed, f"{label} Night", match)
+            shows.append((show, w2))
+
+        for show, turner in shows:
+            db_session.add(GameNarrativeLogDB(
+                world_id="world1", game_date=show.game_date, tick=0,
+                event_type="heel_turn", description=f"{turner.name} turns heel",
+                involved_entities=[turner.id], importance=9,
+            ))
+            generate_show_news(db_session, show, [3.5], fed)
+            db_session.flush()
+
+        headlines = sorted(
+            a.headline for a in db_session.query(WorldNewsDB).filter(
+                WorldNewsDB.category == "alignment_turn"
+            )
+        )
+        assert headlines == ["Alpha Foe turns heel", "Beta Foe turns heel"]
 
     def test_dirt_sheet_generated(self, db_session):
         _create_world(db_session)
