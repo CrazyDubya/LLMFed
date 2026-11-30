@@ -477,6 +477,25 @@ def test_booking_rejects_completed_show(booking_client, kind):
             assert db.query(model).count() == 0
 
 
+def test_reorder_card_rejects_completed_show(booking_client):
+    b = booking_client
+    with b.sessions.begin() as db:
+        db.get(ShowDB, b.show_id).is_completed = True
+        segments = [ShowSegmentDB(show_id=b.show_id, position=i, segment_type="promo") for i in (1, 2)]
+        db.add_all(segments)
+        db.flush()
+        first, second = [s.id for s in segments]
+
+    card_url = f"/game/shows/{b.show_id}/card"
+    response = b.client.patch(f"{card_url}/order", json={"segment_order": [second, first]})
+    assert response.status_code == 400, response.text
+    assert response.json()["message"] == "Cannot reorder segments on a completed show"
+
+    card = b.client.get(card_url)
+    assert card.status_code == 200, card.text
+    assert [(s["id"], s["position"]) for s in card.json()["segments"]] == [(first, 1), (second, 2)]
+
+
 @pytest.mark.parametrize("case", ["subset", "empty", "duplicate", "extra", "unknown", "other-show"])
 def test_reorder_card_rejects_incomplete_permutation(booking_client, case):
     b = booking_client
