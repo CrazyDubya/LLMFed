@@ -6,7 +6,7 @@
  * attendance, and financials.  Looks like a real wrestling results site.
  */
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, type ShowStatus } from '../api/client';
@@ -18,6 +18,8 @@ import { getErrorMessage } from '../utils/errors';
 
 const pageSize = 25;
 const pageButtonClass = 'rounded border border-gray-800 bg-[#1a1a24] px-3 py-1 text-gray-300 hover:border-gray-600 disabled:opacity-50';
+
+type TickBurst = { covered: boolean; running: boolean; retry: boolean };
 
 const typeColors: Record<string, string> = {
   weekly:  'bg-blue-900/50 text-blue-300',
@@ -39,6 +41,7 @@ export default function ShowsHubPage() {
 function ShowsHub({ worldId }: { worldId: string | null }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const tickBurst = useRef<TickBurst | null>(null);
   const [filter, setFilter] = useState<ShowStatus>('all');
   const [page, setPage] = useState(0);
   const { data, error, isFetching, isPending, isPlaceholderData, refetch } = useQuery({
@@ -50,12 +53,54 @@ function ShowsHub({ worldId }: { worldId: string | null }) {
     retry: false,
   });
   const totalPages = Math.ceil((data?.counts[filter] ?? 0) / pageSize);
-  const refreshShows = () => queryClient.invalidateQueries({ queryKey: ['world-shows', worldId] });
+  const refreshShows = async () => {
+    const queryKey = ['world-shows', worldId];
+    const activeQuery = queryClient.getQueryCache().find({ queryKey, exact: false, type: 'active' });
+    const previousUpdates = activeQuery?.state.dataUpdateCount;
+    // An in-flight initial load may have started before the commit, too.
+    void queryClient.cancelQueries({ queryKey, type: 'active' });
+    await queryClient.invalidateQueries({ queryKey }, { throwOnError: true });
+    return activeQuery?.state.dataUpdateCount !== previousUpdates;
+  };
+
+  const refreshBurst = async (burst: TickBurst) => {
+    if (burst.covered) return;
+    if (burst.running) {
+      burst.retry = true;
+      return;
+    }
+
+    burst.running = true;
+    do {
+      burst.retry = false;
+      try {
+        burst.covered = await refreshShows();
+      } catch {
+        // React Query exposes the error and the existing Retry button.
+      }
+    } while (tickBurst.current === burst && !burst.covered && burst.retry);
+    burst.running = false;
+  };
 
   const { connected, eventLog } = useWorldSocket(worldId, {
-    onTick: refreshShows,
-    onShowCompleted: refreshShows,
-    onReconnect: refreshShows,
+    onTick: event => {
+      if (event.world_id && event.world_id !== worldId) return;
+      // Each tick frame opens a new burst, even if a snapshot restored an earlier tick.
+      const burst = Number.isFinite(event.tick) ? { covered: false, running: false, retry: false } : null;
+      tickBurst.current = burst;
+      if (burst) void refreshBurst(burst);
+      else void refreshShows().catch(() => {});
+    },
+    onShowCompleted: event => {
+      if (event.world_id && event.world_id !== worldId) return;
+      // The server broadcasts the committed tick before its completion notifications.
+      if (tickBurst.current) void refreshBurst(tickBurst.current);
+      else void refreshShows().catch(() => {});
+    },
+    onReconnect: () => {
+      tickBurst.current = null;
+      void refreshShows().catch(() => {});
+    },
   });
 
   if (isPending) {
