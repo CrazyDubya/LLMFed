@@ -14,6 +14,7 @@ from typing import Callable
 
 from sqlalchemy.orm import Session
 
+from game_service.show_service import validate_show_date
 from models.game_models import (
     WorldDB, PlayerActionDB, GameWrestlerDB,
     WrestlerStatsDB, ContractDB, ShowDB, StorylineDB,
@@ -96,10 +97,11 @@ class PlayerActionHandler:
         used to persist narrative log entries.  Typically ``WorldTicker._log_event``.
     """
 
-    def __init__(self, db: Session, world: WorldDB, log_event: Callable):
+    def __init__(self, db: Session, world: WorldDB, log_event: Callable, *, earliest_show_date: str | None = None):
         self.db = db
         self.world = world
         self._log_event = log_event
+        self._earliest_show_date = earliest_show_date
 
     # ---- dispatch ------------------------------------------------
 
@@ -275,6 +277,10 @@ class PlayerActionHandler:
 
     def _action_book_show(self, data: dict) -> dict:
         """Promoter books a show."""
+        game_date = validate_show_date(
+            data.get("game_date", self.world.current_game_date),
+            self._earliest_show_date or self.world.current_game_date,
+        )
         show = ShowDB(
             world_id=self.world.id,
             federation_id=data["federation_id"],
@@ -282,7 +288,7 @@ class PlayerActionHandler:
             show_type=data.get("show_type", "weekly"),
             venue=data.get("venue", "Local Arena"),
             capacity=data.get("capacity", 5000),
-            game_date=data.get("game_date", self.world.current_game_date),
+            game_date=game_date,
         )
         self.db.add(show)
         self.db.flush()

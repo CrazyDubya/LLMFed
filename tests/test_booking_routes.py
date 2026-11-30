@@ -303,6 +303,58 @@ def test_create_show_accepts_leap_day(booking_client):
     assert response.json()["game_date"] == "2028-02-29"
 
 
+@pytest.mark.parametrize("game_date", ["not-a-date", "2026-02-30", "2026-01-03"])
+def test_queued_show_rejects_past_and_invalid_dates(booking_client, game_date):
+    b = booking_client
+    direct = b.client.post(
+        f"/game/federations/{b.federation_id}/shows",
+        json={"name": "Bad Date Show", "game_date": game_date},
+    )
+    assert direct.status_code == 400, direct.text
+
+    world_url = f"/game/worlds/{b.world_id}"
+    queued = b.client.post(f"{world_url}/actions", json={
+        "action_type": "book_show",
+        "action_data": {"federation_id": b.federation_id, "name": "Bad Date Show", "game_date": game_date},
+    })
+    assert queued.status_code == 202, queued.text
+    tick = b.client.post(f"{world_url}/tick")
+    assert tick.status_code == 200, tick.text
+
+    actions = b.client.get(f"{world_url}/actions")
+    assert actions.status_code == 200, actions.text
+    action, = actions.json()
+    assert action["status"] == "failed"
+    assert action["result"] == {"error": direct.json()["message"]}
+    with b.sessions() as db:
+        assert db.query(ShowDB).filter_by(federation_id=b.federation_id, name="Bad Date Show").count() == 0
+
+
+@pytest.mark.parametrize("date_fields, expected_date", [
+    ({"game_date": "2026-01-04"}, "2026-01-04"),
+    ({}, "2026-01-05"),
+], ids=["outgoing-day", "default-incoming-day"])
+def test_tick_runs_valid_queued_show(booking_client, date_fields, expected_date):
+    b = booking_client
+    world_url = f"/game/worlds/{b.world_id}"
+    queued = b.client.post(f"{world_url}/actions", json={
+        "action_type": "book_show",
+        "action_data": {"federation_id": b.federation_id, "name": "Queued Show", **date_fields},
+    })
+    assert queued.status_code == 202, queued.text
+    tick = b.client.post(f"{world_url}/tick")
+    assert tick.status_code == 200, tick.text
+
+    actions = b.client.get(f"{world_url}/actions")
+    assert actions.status_code == 200, actions.text
+    action, = actions.json()
+    assert action["status"] == "completed"
+    with b.sessions() as db:
+        show = db.get(ShowDB, action["result"]["show_id"])
+        assert show.game_date == expected_date
+        assert show.is_completed
+
+
 @pytest.mark.parametrize(
     "case, message",
     [
