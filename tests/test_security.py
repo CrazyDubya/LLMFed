@@ -64,7 +64,6 @@ def test_decode_expired_token():
 
 def test_password_hashing():
     """Test password hashing and verification."""
-    pytest.skip("Skipping due to bcrypt/passlib version incompatibility in this environment")
     from api_gateway.security import get_password_hash, verify_password
 
     password = "test_password_123"
@@ -78,6 +77,83 @@ def test_password_hashing():
 
     # Verify incorrect password
     assert verify_password("wrong_password", hashed) is False
+
+
+# Hashes produced by the previous passlib implementation (passlib 1.7.4, bcrypt cost 12).
+_PASSLIB_HASH = "$2b$12$M3AGy/Ye5aW4Gh9l/z85FOtWzrwoLDxSBUBj8wbB5S8GAKyzxegRi"
+_PASSLIB_HASH_LONG_80_A = "$2b$12$JZa3YS8BqLznLUpHIv6N7eJae9UBg18y0TmnGyQlrpMG05wzWvw82"
+_PASSLIB_HASH_UNICODE = "$2b$12$HHSncTq7/UrvJ1TtWpuW3.zy0qjSDmRU86xdD6cYDMJAuccedhJLS"
+
+
+def test_existing_passlib_hashes_still_verify():
+    from api_gateway.security import verify_password
+
+    assert verify_password("correct horse battery", _PASSLIB_HASH) is True
+    assert verify_password("wrong", _PASSLIB_HASH) is False
+    assert verify_password("p\u00e4ssw\u00f6rd\u2713", _PASSLIB_HASH_UNICODE) is True
+
+
+def test_password_over_72_bytes_is_truncated_not_rejected():
+    """bcrypt uses only the first 72 bytes. passlib truncated silently; bcrypt 5 raises, so we truncate."""
+    from api_gateway.security import get_password_hash, verify_password
+
+    assert verify_password("a" * 80, _PASSLIB_HASH_LONG_80_A) is True
+    assert verify_password("a" * 72, _PASSLIB_HASH_LONG_80_A) is True
+    hashed = get_password_hash("a" * 80)
+    assert verify_password("a" * 72, hashed) is True
+    assert verify_password("a" * 71, hashed) is False
+
+
+# Legacy hashes (passlib 1.7.4 on bcrypt 4.0.1, cost 12) for the 72-byte boundary.
+_LEGACY_72_A = "$2b$12$SFReFuOQLQIkHKKVsL2Oj.IYQNAIEbQ2nso9I3AHAS/pUHQ8/Cxji"
+_LEGACY_73_A = "$2b$12$emzQNBlDvlODszMO.OtPiuS34qKisVzOKvkU6XRM.ELXSMsnKkYke"
+_LEGACY_71_A = "$2b$12$/wNJEej7nT9dUnL8vcEjwOfGjvV3fFiN1AzkNkmkdZl0Yo9m5WYdW"
+_LEGACY_71_A_PLUS_E_ACUTE = "$2b$12$QE9Z0yUONZfkIvZtFbZs8OpVrFt7.wK6ZCCjz/w7Con7TSvDVe3J."  # 73 bytes, cut inside the 2-byte character
+_LEGACY_30_EURO = "$2b$12$G1VTreIDF2.MxxQfvjw7he5pXZuEVKsjvQvH3rQ0QeVnv.7fvxcre"  # 90 bytes
+
+
+def test_72_byte_boundary_matches_legacy_hashes():
+    """Existing behavior kept as is: only the first 72 UTF-8 bytes count. This preserves existing logins; it is not a security feature."""
+    from api_gateway.security import verify_password
+
+    assert verify_password("a" * 72, _LEGACY_72_A) is True
+    assert verify_password("a" * 73, _LEGACY_72_A) is True      # byte 73 ignored
+    assert verify_password("a" * 72, _LEGACY_73_A) is True
+    assert verify_password("a" * 73, _LEGACY_73_A) is True
+    assert verify_password("a" * 71, _LEGACY_72_A) is False     # 71 bytes is a different password
+    assert verify_password("a" * 72, _LEGACY_71_A) is False
+    assert verify_password("a" * 71, _LEGACY_71_A) is True
+
+
+def test_multibyte_passwords_truncate_on_bytes_like_legacy():
+    from api_gateway.security import get_password_hash, verify_password
+
+    # 71 ASCII bytes plus a 2-byte character: the cut falls inside the character, as it did before.
+    assert verify_password("a" * 71 + "\u00e9", _LEGACY_71_A_PLUS_E_ACUTE) is True
+    assert verify_password("a" * 71 + "\u00e8", _LEGACY_71_A_PLUS_E_ACUTE) is True  # same first byte, same legacy result
+    assert verify_password("a" * 71, _LEGACY_71_A_PLUS_E_ACUTE) is False
+    # 90 bytes of 3-byte characters: first 24 characters (72 bytes) count.
+    assert verify_password("\u20ac" * 30, _LEGACY_30_EURO) is True
+    assert verify_password("\u20ac" * 24, _LEGACY_30_EURO) is True
+    assert verify_password("\u20ac" * 23, _LEGACY_30_EURO) is False
+    # New hashes follow the same rule.
+    hashed = get_password_hash("\u20ac" * 30)
+    assert verify_password("\u20ac" * 24, hashed) is True
+
+
+def test_malformed_hash_raises_value_error():
+    """Same as before the change: a malformed stored hash raises ValueError (passlib's UnknownHashError is one)."""
+    from api_gateway.security import verify_password
+
+    with pytest.raises(ValueError):
+        verify_password("x", "not-a-hash")
+
+
+def test_empty_and_unicode_passwords_round_trip():
+    from api_gateway.security import get_password_hash, verify_password
+
+    for pw in ("", "p\u00e4ssw\u00f6rd\u2713"):
+        assert verify_password(pw, get_password_hash(pw)) is True
 
 
 def test_security_headers_present():
