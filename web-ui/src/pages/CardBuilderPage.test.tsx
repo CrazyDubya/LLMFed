@@ -2,11 +2,46 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
+import { api } from '../api/client';
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it('books a promo without a target when the speaker changes to the selected target', async () => {
+  const bookPromo = vi.spyOn(api, 'bookPromo');
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/shows/show/card': { show: { name: 'Test Show' }, segments: [] },
+      '/game/federations/fed/roster': [
+        { id: 'a', name: 'First Wrestler' },
+        { id: 'b', name: 'Second Wrestler' },
+      ],
+      '/game/federations/fed/championships': [],
+    };
+    return Response.json(responses[path] ?? {});
+  }));
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('button', { name: '+ Add Promo Segment' }));
+  const speaker = screen.getByRole('option', { name: 'Select wrestler...' }).closest('select')!;
+  const target = screen.getByRole('option', { name: 'No target' }).closest('select')!;
+  fireEvent.change(speaker, { target: { value: 'a' } });
+  fireEvent.change(target, { target: { value: 'b' } });
+  expect(target.value).toBe('b');
+  fireEvent.change(speaker, { target: { value: 'b' } });
+  expect(target.value).toBe('');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Book Promo' }));
+  await screen.findByRole('button', { name: '+ Add Promo Segment' });
+  expect(bookPromo).toHaveBeenCalledWith('show', 'b', undefined);
 });
 
 it.each([
