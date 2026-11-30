@@ -3,13 +3,13 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
+import { formatPromo, type PromoDetails } from '../utils/promo';
 
-interface Segment {
+interface Segment extends PromoDetails {
   id: string;
   position: number;
   segment_type: string;
   match_id: string | null;
-  description: string | null;
   planned_duration_minutes: number;
   actual_duration_minutes: number | null;
   rating: number | null;
@@ -307,7 +307,7 @@ export default function ShowViewerPage() {
                     )}
                   </div>
                 ) : seg.segment_type === 'promo' ? (
-                  <p className="text-gray-300">{seg.description || 'Promo segment'}</p>
+                  <p className="text-gray-300">{formatPromo(seg)}</p>
                 ) : (
                   <p className="text-gray-300">{seg.description || seg.segment_type}</p>
                 )}

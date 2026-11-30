@@ -56,6 +56,38 @@ it('still labels an incomplete bout on an upcoming show as awaiting simulation',
   expect(screen.queryByText('Did not run')).toBeNull();
 });
 
+it('shows the booked speaker and optional target on a completed card', async () => {
+  const promo = { segment_type: 'promo', description: 'Promo segment', participants: [], rating: 3.5 };
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    show: { name: 'Booked Show', is_completed: true },
+    segments: [
+      {
+        ...promo, id: 'targeted',
+        promo_speaker: { wrestler_id: 'rex', name: 'Rex Mason' },
+        promo_target: { wrestler_id: 'kai', name: 'Kai Storm' },
+      },
+      {
+        ...promo, id: 'solo',
+        promo_speaker: { wrestler_id: 'nova', name: 'Nova Reyes' },
+        promo_target: null,
+      },
+      { ...promo, id: 'unlinked' },
+    ],
+  })));
+
+  render(
+    <MemoryRouter initialEntries={['/show/booked-show']}>
+      <Routes>
+        <Route path="/show/:showId" element={<ShowViewerPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+  expect(await screen.findByText('Rex Mason · Target: Kai Storm')).toBeDefined();
+  expect(screen.getByText('Nova Reyes')).toBeDefined();
+  expect(screen.getByText('Promo segment')).toBeDefined();
+});
+
 const segment = (n: number) => ({
   id: `segment-${n}`,
   position: n,

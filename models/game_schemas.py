@@ -387,6 +387,13 @@ class MatchParticipantSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class PromoWrestlerSummary(BaseModel):
+    wrestler_id: str = Field(validation_alias="id")
+    name: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class ShowSegmentResponse(BaseModel):
     id: str
     show_id: str
@@ -402,6 +409,8 @@ class ShowSegmentResponse(BaseModel):
     participants: List[MatchParticipantSummary] = Field(
         default=[], validation_alias=AliasPath("match", "participants"),
     )
+    promo_speaker: Optional[PromoWrestlerSummary] = None
+    promo_target: Optional[PromoWrestlerSummary] = None
 
     model_config = ConfigDict(from_attributes=True)
 

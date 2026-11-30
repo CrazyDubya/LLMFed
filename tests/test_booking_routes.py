@@ -427,6 +427,53 @@ def test_book_promo(booking_client, promo_type):
         assert promo.world_id == show.world_id
 
 
+@pytest.mark.parametrize(
+    "booking", ["targeted", "solo", "foreign-target", "foreign-speaker", "foreign-promo", "unlinked"],
+)
+def test_card_lists_booked_promo_people(booking_client, booking):
+    b = booking_client
+    show_path = f"/game/shows/{b.show_id}"
+    speaker_id, target_id = b.wrestler_ids
+    expected_speaker = {"wrestler_id": speaker_id, "name": "Wrestler 0"}
+    expected_target = {"wrestler_id": target_id, "name": "Wrestler 1"} if booking == "targeted" else None
+
+    if booking in ("targeted", "solo"):
+        params = {"wrestler_id": speaker_id}
+        if booking == "targeted":
+            params["target_wrestler_id"] = target_id
+        response = b.client.post(f"{show_path}/promos", params=params)
+        assert response.status_code == 201, response.text
+        assert response.json()["promo_speaker"] == expected_speaker
+        assert response.json()["promo_target"] == expected_target
+    else:
+        with b.sessions.begin() as db:
+            segment = ShowSegmentDB(show_id=b.show_id, position=1, segment_type="promo")
+            if booking != "unlinked":
+                segment.promo = PromoDB(
+                    world_id=db.get(GameWrestlerDB, b.outsider_id).world_id
+                    if booking == "foreign-promo" else b.world_id,
+                    wrestler_id=b.outsider_id if booking == "foreign-speaker" else speaker_id,
+                    target_wrestler_id=b.outsider_id if booking == "foreign-target" else target_id,
+                    content="Promo segment",
+                )
+            db.add(segment)
+        if booking != "foreign-target":
+            expected_speaker = None
+
+    card = b.client.get(f"{show_path}/card")
+    assert card.status_code == 200, card.text
+    segment, = card.json()["segments"]
+    for response in (
+        card,
+        b.client.patch(f"{show_path}/card/order", json={"segment_order": [segment["id"]]}),
+    ):
+        assert response.status_code == 200, response.text
+        segment, = response.json()["segments"]
+        assert segment["promo_speaker"] == expected_speaker
+        assert segment["promo_target"] == expected_target
+        assert segment["participants"] == []
+
+
 def test_match_booking_rejects_taken_card_position(booking_client):
     b = booking_client
     matches_url = f"/game/shows/{b.show_id}/matches"

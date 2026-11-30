@@ -13,8 +13,8 @@ import random
 import logging
 from datetime import date
 
-from sqlalchemy import func
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy import and_, func
+from sqlalchemy.orm import Session, aliased, selectinload
 
 from models.game_models import (
     ShowDB, ShowSegmentDB, MatchDB, MatchParticipantDB,
@@ -347,6 +347,25 @@ def get_show_card(db: Session, show_id: str) -> list:
     ).filter(
         ShowSegmentDB.show_id == show_id,
     ).order_by(ShowSegmentDB.position).all()
+
+
+def get_card_promo_people(
+    db: Session, world_id: str, segments: list[ShowSegmentDB],
+) -> dict[str, tuple[GameWrestlerDB, GameWrestlerDB | None]]:
+    """Resolve speakers and optional targets for the card in a single query."""
+    promo_ids = {s.promo_id for s in segments if s.segment_type == "promo" and s.promo_id}
+    if not promo_ids:
+        return {}
+
+    speaker = aliased(GameWrestlerDB)
+    target = aliased(GameWrestlerDB)
+    return {
+        promo_id: (speaker_wrestler, target_wrestler)
+        for promo_id, speaker_wrestler, target_wrestler in db.query(PromoDB.id, speaker, target)
+        .join(speaker, and_(speaker.id == PromoDB.wrestler_id, speaker.world_id == world_id))
+        .outerjoin(target, and_(target.id == PromoDB.target_wrestler_id, target.world_id == world_id))
+        .filter(PromoDB.id.in_(promo_ids), PromoDB.world_id == world_id)
+    }
 
 
 # ---------------------------------------------------------------------------
