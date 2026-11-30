@@ -376,7 +376,11 @@ export default function CardBuilderPage() {
                     <select
                       className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm"
                       value={promoWrestler}
-                      onChange={e => setPromoWrestler(e.target.value)}
+                      onChange={e => {
+                        const speaker = e.target.value;
+                        setPromoWrestler(speaker);
+                        if (speaker === promoTarget) setPromoTarget('');
+                      }}
                     >
                       <option value="">Select wrestler...</option>
                       {roster.map(w => (
