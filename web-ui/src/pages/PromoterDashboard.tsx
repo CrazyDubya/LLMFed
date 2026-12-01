@@ -73,9 +73,9 @@ export default function PromoterDashboard() {
   const {
     federation, roster, freeAgents, shows, championships, news,
     worldData, storylines, stables, managerBonds, managers,
-    advancing, error, setError,
+    advancing, dayActionPending, error, setError,
     onTick, onShowCompleted, onReconnect,
-    loadData, advanceDay, signWrestler,
+    loadData, advanceDay, signWrestler, dissolveStable,
   } = usePromoterData(worldId, federationId);
   const budget: number = federation?.budget ?? 0;
   const roundedBudgetMagnitude = Math.round(Math.abs(budget));
@@ -138,14 +138,14 @@ export default function PromoterDashboard() {
             </span>
             <button
               onClick={() => advanceDay(1)}
-              disabled={advancing}
+              disabled={dayActionPending}
               className="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
             >
               {advancing ? 'Advancing...' : 'Next Day'}
             </button>
             <button
               onClick={() => advanceDay(7)}
-              disabled={advancing}
+              disabled={dayActionPending}
               className="px-4 py-2 bg-amber-700 hover:bg-amber-600 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
             >
               Next Week
@@ -279,7 +279,7 @@ export default function PromoterDashboard() {
                     <td className="p-3 text-center text-gray-300">{w.popularity}</td>
                     <td className="p-3 text-center text-gray-300">{w.condition}%</td>
                     <td className="p-3 text-center">
-                      <button onClick={() => signWrestler(w.id)} className="px-3 py-1 bg-green-700 hover:bg-green-600 text-white rounded text-xs transition-colors">Sign</button>
+                      <button onClick={() => signWrestler(w.id)} disabled={dayActionPending} className="px-3 py-1 bg-green-700 enabled:hover:bg-green-600 disabled:bg-gray-700 text-white rounded text-xs transition-colors">Sign</button>
                     </td>
                   </tr>
                 ))}
@@ -495,7 +495,8 @@ export default function PromoterDashboard() {
             formData={formData}
             setFormData={setFormData}
             loadData={loadData}
-            advanceDay={advanceDay}
+            dayActionPending={dayActionPending}
+            dissolveStable={dissolveStable}
             setError={setError}
           />
         )}
