@@ -333,16 +333,23 @@ def list_manager_bonds(
     if federation_id:
         q = q.join(ManagerClientDB.manager).filter(ManagerDB.federation_id == federation_id)
     bonds = q.all()
-    result = []
-    for bond in bonds:
-        manager = db.query(ManagerDB).filter_by(id=bond.manager_id).first()
-        wrestler = db.query(GameWrestlerDB).filter_by(id=bond.client_wrestler_id).first()
-        result.append({
+    if not bonds:
+        return []
+
+    manager_names = dict(db.query(ManagerDB.id, ManagerDB.name).filter(
+        ManagerDB.id.in_(q.with_entities(ManagerClientDB.manager_id).distinct().statement),
+    ).all())
+    client_names = dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(
+        GameWrestlerDB.id.in_(q.with_entities(ManagerClientDB.client_wrestler_id).distinct().statement),
+    ).all())
+    return [
+        {
             "bond": bond,
-            "manager_name": manager.name if manager else "Unknown",
-            "client_name": wrestler.name if wrestler else "Unknown",
-        })
-    return result
+            "manager_name": manager_names.get(bond.manager_id, "Unknown"),
+            "client_name": client_names.get(bond.client_wrestler_id, "Unknown"),
+        }
+        for bond in bonds
+    ]
 
 
 # ---------------------------------------------------------------------------
