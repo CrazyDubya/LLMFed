@@ -114,7 +114,7 @@ class MatchSpot:
     is_finisher: bool = False
     is_near_fall: bool = False
     is_finish: bool = False
-    finish_type: Optional[str] = None  # pinfall, submission, count_out
+    finish_type: Optional[str] = None  # pinfall, submission, count_out, disqualification
     crowd_reaction: str = ""
     heat_change: int = 0
     description: str = ""
@@ -765,6 +765,30 @@ class MatchSimulator:
         if random.random() > finish_chance:
             return None
 
+        if self.planned_finish in ("count_out", "disqualification"):
+            if self.planned_finish == "count_out":
+                move_name = "Count Out"
+                desc = (
+                    f"{defender.name} can't get back in the ring before the referee's ten-count. "
+                    f"{attacker.name} wins by count-out!"
+                )
+            else:
+                move_name = "Disqualification"
+                desc = f"The referee disqualifies {defender.name}. {attacker.name} wins by disqualification!"
+            return MatchSpot(
+                tick=self.tick,
+                attacker_id=attacker.wrestler_id,
+                defender_id=defender.wrestler_id,
+                move_name=move_name,
+                move_type="ruling",
+                damage=0,
+                is_finish=True,
+                finish_type=self.planned_finish,
+                crowd_reaction="The crowd reacts to the referee's decision!",
+                heat_change=5,
+                description=desc,
+            )
+
         # Finisher hits!
         if self.planned_finish == "submission":
             desc = f"{attacker.name} locks in the {attacker.finisher_name}! {defender.name} struggles... and taps out!"
@@ -912,7 +936,7 @@ class MatchSimulator:
 
         # Generate narrative summary
         highlights = [s for s in self.spots if s.damage >=
-                      HIGHLIGHT_DAMAGE_THRESHOLD or s.is_near_fall or s.is_finisher]
+                      HIGHLIGHT_DAMAGE_THRESHOLD or s.is_near_fall or s.is_finisher or s.is_finish]
         narrative_parts = [s.description for s in highlights[-5:]]  # Last 5 highlights
         narrative = " ".join(narrative_parts)
 
