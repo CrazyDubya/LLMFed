@@ -9,6 +9,49 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('shows only the missing-show error and links directly to the Shows Hub', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(
+    { message: 'Show not found' }, { status: 404 },
+  )));
+
+  render(
+    <MemoryRouter initialEntries={['/show/missing-show']}>
+      <Routes>
+        <Route path="/show/:showId" element={<ShowViewerPage />} />
+        <Route path="/shows" element={<h1>Shows Hub</h1>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+  expect(await screen.findByText('Show not found')).toBeDefined();
+  expect(screen.queryByRole('heading', { name: 'Show' })).toBeNull();
+  expect(screen.queryByText('No segments on this show yet.')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+  const link = screen.getByRole('link', { name: 'Back to Shows Hub' });
+  expect(link.getAttribute('href')).toBe('/shows');
+  fireEvent.click(link);
+  expect(await screen.findByRole('heading', { name: 'Shows Hub' })).toBeDefined();
+});
+
+it('keeps the show header and empty-card message for a valid empty show', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    show: { name: 'Empty Show' }, segments: [],
+  })));
+
+  render(
+    <MemoryRouter initialEntries={['/show/empty-show']}>
+      <Routes>
+        <Route path="/show/:showId" element={<ShowViewerPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+  expect(await screen.findByRole('heading', { name: 'Empty Show' })).toBeDefined();
+  expect(screen.getByText('No segments on this show yet.')).toBeDefined();
+  expect(screen.getByRole('button', { name: 'Back' })).toBeDefined();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 function renderCard(isCompleted: boolean) {
   const responses: Record<string, unknown> = {
     '/game/shows/booked-show/card': {

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { Link, useParams, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
@@ -64,6 +64,7 @@ export default function ShowViewerPage() {
   const loadShowData = async () => {
     try {
       setLoading(true);
+      setError('');
       const card = await api.getShowCard(showId!);
       setShowData(card.show);
       setSegments(card.segments);
@@ -142,6 +143,21 @@ export default function ShowViewerPage() {
     );
   }
 
+  if (error) {
+    return (
+      <div className="min-h-screen bg-[#0f0f14]">
+        <div className="max-w-4xl mx-auto px-6 pt-6">
+          <p role="alert" className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
+            {error}
+          </p>
+          <Link to="/shows" className="inline-block mt-4 text-sm text-amber-400 hover:text-amber-300">
+            Back to Shows Hub
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#0f0f14]">
       <header className="bg-[#1a1a24] border-b border-gray-800 px-6 py-4">
@@ -165,14 +181,6 @@ export default function ShowViewerPage() {
           </button>
         </div>
       </header>
-
-      {error && (
-        <div className="max-w-4xl mx-auto px-6 mt-4">
-          <div className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
-            {error}
-          </div>
-        </div>
-      )}
 
       <div className="max-w-4xl mx-auto px-6 mt-6 space-y-4">
         {segments.length === 0 && (
