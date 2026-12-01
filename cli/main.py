@@ -144,7 +144,7 @@ def world_list():
         for w in worlds:
             table.add_row(
                 str(w.id),
-                w.name,
+                escape(w.name),
                 getattr(w, "current_game_date", "?"),
                 str(getattr(w, "current_tick", 0)),
                 "Y" if getattr(w, "is_active", True) else "N",
@@ -172,14 +172,15 @@ def world_status(world_id: str = typer.Argument(..., help="World ID")):
             GameWrestlerDB.world_id == world_id
         ).count()
 
+        name = escape(world.name)
         console.print(Panel(
-            f"Name: {world.name}\n"
+            f"Name: {name}\n"
             f"Game Date: {getattr(world, 'current_game_date', '?')}\n"
             f"Tick: {getattr(world, 'current_tick', 0)}\n"
             f"Federations: {fed_count}\n"
             f"Wrestlers: {wrestler_count}\n"
             f"Active: {getattr(world, 'is_active', True)}",
-            title=f"World: {world.name}",
+            title=f"World: {name}",
         ))
     finally:
         db.close()
