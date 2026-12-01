@@ -7,8 +7,8 @@
  */
 
 import { useState } from 'react';
-import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { api, type ShowStatus } from '../api/client';
 import { useGame } from '../context/GameContext';
 import { useWorldSocket } from '../hooks/useWorldSocket';
@@ -33,19 +33,18 @@ function ratingStars(rating: number): string {
 
 export default function ShowsHubPage() {
   const { worldId } = useGame();
+  if (!worldId) return <Navigate to="/setup" replace />;
   return <ShowsHub key={worldId} worldId={worldId} />;
 }
 
-function ShowsHub({ worldId }: { worldId: string | null }) {
+function ShowsHub({ worldId }: { worldId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<ShowStatus>('all');
   const [page, setPage] = useState(0);
   const { data, error, isFetching, isPending, isPlaceholderData, refetch } = useQuery({
     queryKey: ['world-shows', worldId, filter, page],
-    queryFn: worldId
-      ? ({ signal }) => api.getWorldShowsPage(worldId, filter, pageSize, page * pageSize, signal)
-      : skipToken,
+    queryFn: ({ signal }) => api.getWorldShowsPage(worldId, filter, pageSize, page * pageSize, signal),
     placeholderData: previous => previous,
     retry: false,
   });
