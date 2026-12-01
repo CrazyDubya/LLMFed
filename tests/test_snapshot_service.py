@@ -668,6 +668,88 @@ class TestDatabaseCheckpoints:
         assert branch_rels[0].wrestler1_id < branch_rels[0].wrestler2_id
         assert branch_rels[0].matches_together == 5
 
+    def test_branch_does_not_leak_unmapped_foreign_keys_to_original_world(
+        self, db_session, world_with_data
+    ):
+        import gzip
+        import json
+        from models.federation_models import GameFederationDB, PPVEventDB
+        from models.show_models import MatchDB, ShowDB, ShowSegmentDB
+
+        fed = GameFederationDB(world_id=world_with_data.id, name="Origin Fed", is_npc=False)
+        db_session.add(fed)
+        db_session.flush()
+
+        # Original world has a show, a PPV linked to that show, and a match + segment.
+        orig_show = ShowDB(
+            world_id=world_with_data.id,
+            federation_id=fed.id,
+            name="Origin PPV Show",
+            show_type="ppv",
+            game_date="2026-02-01",
+        )
+        orig_match = MatchDB(
+            world_id=world_with_data.id,
+            match_type="singles",
+        )
+        db_session.add_all([orig_show, orig_match])
+        db_session.flush()
+
+        ppv = PPVEventDB(
+            world_id=world_with_data.id,
+            federation_id=fed.id,
+            name="Summer Bash",
+            scheduled_date="2026-02-01",
+            show_id=orig_show.id,
+        )
+        card_show = ShowDB(
+            world_id=world_with_data.id,
+            federation_id=fed.id,
+            name="Weekly TV",
+            show_type="weekly",
+            game_date="2026-01-05",
+        )
+        db_session.add_all([ppv, card_show])
+        db_session.flush()
+
+        seg = ShowSegmentDB(
+            show_id=card_show.id,
+            position=1,
+            segment_type="match",
+            match_id=orig_match.id,
+        )
+        db_session.add(seg)
+        db_session.commit()
+
+        snapshot = create_snapshot(db_session, world_with_data.id, name="Before Tear")
+        # Simulate a torn READ COMMITTED snapshot where parent orig_show & orig_match
+        # were missed while child ppv_events & show_segments were captured.
+        state = json.loads(gzip.decompress(snapshot["data"]).decode("utf-8"))
+        state["tables"]["shows"] = [
+            s for s in state["tables"]["shows"] if s["id"] != orig_show.id
+        ]
+        state["tables"]["matches"] = [
+            m for m in state["tables"]["matches"] if m["id"] != orig_match.id
+        ]
+        torn_blob = gzip.compress(json.dumps(state).encode("utf-8"))
+
+        result = restore_snapshot(db_session, torn_blob, create_new_world=True)
+        branch_id = result["world_id"]
+
+        branch_ppvs = db_session.query(PPVEventDB).filter_by(world_id=branch_id).all()
+        assert len(branch_ppvs) == 1
+        assert branch_ppvs[0].show_id is None
+
+        branch_segs = (
+            db_session.query(ShowSegmentDB)
+            .join(ShowDB, ShowSegmentDB.show_id == ShowDB.id)
+            .filter(ShowDB.world_id == branch_id)
+            .all()
+        )
+        assert all(s.match_id != orig_match.id for s in branch_segs)
+
+
+
 
 
 

@@ -143,3 +143,69 @@ it('continues the same saved world after Exit and a reload', async () => {
   expect(fetchGame).toHaveBeenCalledWith('/game/worlds/world-1/my-player', expect.anything());
   expect(fetchGame.mock.calls.some(([path]) => path === '/game/worlds' || path === '/game/players')).toBe(false);
 });
+
+it('remembers the original world when opening a server-backed checkpoint on a fresh browser', async () => {
+  const user = { id: 'account-1', username: 'booker' };
+  const branchPlayer = {
+    id: 'player-branch',
+    world_id: 'branch-world-1',
+    player_type: 'promoter',
+    federation_id: 'branch-fed-1',
+  };
+  const origPlayer = {
+    id: 'player-orig',
+    world_id: 'orig-world-1',
+    player_type: 'promoter',
+    federation_id: 'orig-fed-1',
+  };
+  const checkpoint = {
+    snapshot_id: 'snap-1',
+    world_id: 'orig-world-1',
+    world_name: 'Main Timeline',
+    name: 'Before SummerSlam',
+    game_date: '2026-01-01',
+    tick: 0,
+    description: '',
+    snapshot_type: 'manual',
+    created_at: '2026-01-01T12:00:00Z',
+    size_bytes: 512,
+    table_counts: {},
+  };
+  const fetchGame = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === '/game/auth/me') return Response.json(user);
+    if (path === '/game/snapshots') return Response.json([checkpoint]);
+    if (path === '/game/snapshots/restore' && options?.method === 'POST') {
+      return Response.json({
+        world_id: 'branch-world-1',
+        world_name: 'Main Timeline - Before SummerSlam',
+        original_world_id: 'orig-world-1',
+        game_date: '2026-01-01',
+        is_branch: true,
+        player: branchPlayer,
+      });
+    }
+    if (path === '/game/worlds/branch-world-1/my-player') return Response.json(branchPlayer);
+    if (path === '/game/worlds/orig-world-1/my-player') return Response.json(origPlayer);
+    if (path === '/game/worlds/branch-world-1') return Response.json({ current_game_date: '2026-01-01' });
+    if (path === '/game/worlds/orig-world-1') return Response.json({ current_game_date: '2026-01-02' });
+    if (path === '/game/federations/branch-fed-1') return Response.json({ name: 'Branch Fed' });
+    if (path === '/game/federations/orig-fed-1') return Response.json({ name: 'Original Fed' });
+    return Response.json([]);
+  });
+  vi.stubGlobal('fetch', fetchGame);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  localStorage.setItem('token', 'test-token');
+  window.history.replaceState(null, '', '/setup');
+
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Open Branch' }));
+  await screen.findByRole('heading', { name: 'Branch Fed' });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Exit' }));
+  expect(await screen.findByRole('heading', { name: 'Other Timelines' })).toBeDefined();
+  expect(screen.getByText('Main Timeline')).toBeDefined();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Reopen' }));
+  await screen.findByRole('heading', { name: 'Original Fed' });
+  expect(localStorage.getItem('worldId')).toBe('orig-world-1');
+});
