@@ -1,8 +1,8 @@
-"""Booking routes: show creation, match booking, promo booking, show card, match details, play-by-play."""
+"""Booking routes: show creation, card edits, match details and play-by-play."""
 
 import logging
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
@@ -19,7 +19,7 @@ from game_service.world_service import require_federation_owner
 from game_service.show_service import (
     create_show as svc_create_show, book_match as svc_book_match,
     book_promo_segment as svc_book_promo_segment, get_show_card, get_card_promo_people,
-    reorder_card as svc_reorder_card,
+    remove_segment as svc_remove_segment, reorder_card as svc_reorder_card,
 )
 
 logger = logging.getLogger(__name__)
@@ -152,6 +152,28 @@ def api_reorder_card(
         show=ShowResponse.model_validate(show),
         segments=_serialize_segments(db, show, segments),
     )
+
+
+@router.delete("/shows/{show_id}/segments/{segment_id}", status_code=204)
+def api_remove_segment(
+    show_id: str,
+    segment_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Remove a booked segment from an upcoming show."""
+    show = _get_show_or_404(db, show_id)
+    _require_show_owner(db, current_user.user_id, show)
+
+    try:
+        removed = svc_remove_segment(db, show_id, segment_id)
+    except ValueError as e:
+        _handle_value_error(e)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Segment not found on this show")
+
+    db.commit()
+    return Response(status_code=204)
 
 
 # ---------------------------------------------------------------------------

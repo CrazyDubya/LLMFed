@@ -34,7 +34,8 @@ interface Segment extends PromoDetails {
   participants: MatchParticipant[];
 }
 
-type CardShow = Pick<ShowSummary, 'name' | 'game_date' | 'venue' | 'is_completed' | 'is_canceled'> & { world_id: string };
+type CardShow = Pick<ShowSummary, 'name' | 'game_date' | 'venue' | 'is_completed' | 'is_canceled' | 'federation_id'>
+  & { world_id: string };
 
 function MatchupHistory({ worldId, first, second }: { worldId: string; first: Wrestler; second: Wrestler }) {
   const { data, isError, isPending, refetch } = useQuery({
@@ -117,6 +118,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
 
   const [loading, setLoading] = useState(true);
   const [booking, setBooking] = useState(false);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const removing = useRef(false);
   const [error, setError] = useState('');
   const liveRefresh = useRef<AbortController | null>(null);
 
@@ -154,6 +157,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   }, [showId, federationId]);
 
   const pendingShow = show?.is_completed === false && !show.is_canceled ? show : null;
+  const canRemove = Boolean(pendingShow && federationId && pendingShow.federation_id === federationId);
   const refreshCard = async () => {
     liveRefresh.current?.abort();
     const controller = new AbortController();
@@ -188,7 +192,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   };
 
   const bookMatch = async () => {
-    if (!hasRequiredParticipants || missingChampionship) return;
+    if (!hasRequiredParticipants || missingChampionship || removing.current) return;
     setBooking(true);
     setError('');
     try {
@@ -211,6 +215,23 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       setError(getErrorMessage(err));
     } finally {
       setBooking(false);
+    }
+  };
+
+  const removeSegment = async (segmentId: string) => {
+    if (!canRemove || booking || removing.current) return;
+    removing.current = true;
+    setRemovingId(segmentId);
+    setError('');
+    try {
+      await api.removeShowSegment(showId, segmentId);
+      setSegments(current => current.filter(segment => segment.id !== segmentId));
+      await refreshCard();
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      removing.current = false;
+      setRemovingId(null);
     }
   };
 
@@ -288,7 +309,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
 
       {error && (
         <div className="max-w-6xl mx-auto px-6 mt-4">
-          <div className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
+          <div role="alert" className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
             {error}
           </div>
         </div>
@@ -304,30 +325,43 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 No matches booked yet.{!isClosed && ' Use the form to add matches.'}
               </div>
             ) : (
-              segments.map((seg, idx) => (
-                <div
-                  key={seg.id}
-                  className="bg-[#1a1a24] rounded border border-gray-800 px-4 py-3 flex items-center justify-between"
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="text-gray-600 text-xs font-mono w-6">#{idx + 1}</span>
-                    <span className={`px-2 py-0.5 rounded text-xs ${
-                      seg.segment_type === 'match' ? 'bg-amber-900/50 text-amber-300' :
-                      'bg-purple-900/50 text-purple-300'
-                    }`}>
-                      {seg.segment_type}
-                    </span>
-                    <span className="text-gray-300 text-sm">
-                      {seg.segment_type === 'promo'
-                        ? formatPromo(seg)
-                        : formatMatchup(seg.participants) || seg.description || (seg.match_id ? 'Match' : seg.segment_type)}
-                    </span>
+              segments.map((seg, idx) => {
+                const segmentName = seg.segment_type === 'promo'
+                  ? formatPromo(seg)
+                  : formatMatchup(seg.participants) || seg.description || (seg.match_id ? 'Match' : seg.segment_type);
+                return (
+                  <div
+                    key={seg.id}
+                    className="bg-[#1a1a24] rounded border border-gray-800 px-4 py-3 flex items-center justify-between"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="text-gray-600 text-xs font-mono w-6">#{idx + 1}</span>
+                      <span className={`px-2 py-0.5 rounded text-xs ${
+                        seg.segment_type === 'match' ? 'bg-amber-900/50 text-amber-300' :
+                        'bg-purple-900/50 text-purple-300'
+                      }`}>
+                        {seg.segment_type}
+                      </span>
+                      <span className="text-gray-300 text-sm">
+                        {segmentName}
+                      </span>
+                    </div>
+                    {canRemove ? (
+                      <button
+                        type="button"
+                        aria-label={`Remove ${segmentName}`}
+                        onClick={() => void removeSegment(seg.id)}
+                        disabled={booking || removingId !== null}
+                        className="ml-3 shrink-0 rounded border border-red-900 px-2 py-1 text-xs text-red-300 hover:bg-red-900/30 disabled:opacity-50"
+                      >
+                        {removingId === seg.id ? 'Removing…' : 'Remove'}
+                      </button>
+                    ) : seg.is_completed && (
+                      <span className="text-green-400 text-xs">Done</span>
+                    )}
                   </div>
-                  {seg.is_completed && (
-                    <span className="text-green-400 text-xs">Done</span>
-                  )}
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -478,7 +512,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             {/* Book Button */}
             <button
               onClick={bookMatch}
-              disabled={!hasRequiredParticipants || booking || missingChampionship}
+              disabled={!hasRequiredParticipants || booking || removingId !== null || missingChampionship}
               className="w-full py-3 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 disabled:text-gray-500 text-white rounded font-medium text-sm transition-colors"
             >
               {booking ? 'Booking...' : `Book Match (${selectedWrestlers.length} wrestlers)`}
@@ -526,7 +560,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                   </div>
                   <button
                     onClick={async () => {
-                      if (!promoWrestler) return;
+                      if (!promoWrestler || removing.current) return;
                       try {
                         setBooking(true);
                         await api.bookPromo(showId, promoWrestler, promoTarget || undefined);
@@ -540,7 +574,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                         setBooking(false);
                       }
                     }}
-                    disabled={!promoWrestler || booking}
+                    disabled={!promoWrestler || booking || removingId !== null}
                     className="w-full py-2 bg-purple-600 hover:bg-purple-500 disabled:bg-gray-700 disabled:text-gray-500 text-white rounded text-sm"
                   >
                     Book Promo
