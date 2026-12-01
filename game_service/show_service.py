@@ -505,6 +505,8 @@ def reorder_card(db: Session, show_id: str, segment_order: list):
 
 def remove_segment(db: Session, show_id: str, segment_id: str) -> bool:
     """Delete a booking and its linked records in the caller's transaction."""
+    from game_service.promoter_tournament_service import remove_bout_booking
+
     if not lock_pending_show(db, show_id):
         _require_open_show(db, show_id, action="remove", refresh=True)
 
@@ -520,6 +522,7 @@ def remove_segment(db: Session, show_id: str, segment_id: str) -> bool:
     db.delete(segment)
     db.flush()
     if match is not None and match.world_id == world_id:
+        remove_bout_booking(db, segment.show, match.id)
         db.delete(match)
     if promo is not None and promo.world_id == world_id:
         db.delete(promo)
