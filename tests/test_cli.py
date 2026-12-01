@@ -57,6 +57,26 @@ def test_init_upgrades_existing_local_show_table(monkeypatch, tmp_path):
     engine.dispose()
 
 
+def test_init_adds_fan_base_snapshot_to_existing_local_world(monkeypatch, tmp_path):
+    from sqlalchemy import create_engine, inspect
+
+    from agent_service import database
+    from models.db_models import Base
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    monkeypatch.setattr(database, "sync_engine", engine)
+    Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE game_federations DROP COLUMN fan_base_snapshot")
+
+    for _ in range(2):
+        result = runner.invoke(app, ["init"])
+        assert result.exit_code == 0, result.output
+    columns = {column["name"] for column in inspect(engine).get_columns("game_federations")}
+    assert "fan_base_snapshot" in columns
+    engine.dispose()
+
+
 @pytest.fixture
 def user_db(monkeypatch):
     from sqlalchemy import create_engine

@@ -81,14 +81,21 @@ def _model_base():
     return ModelBase
 
 
+_LOCAL_SQLITE_COLUMNS = (
+    ("shows", "is_canceled", "BOOLEAN DEFAULT 0 NOT NULL"),
+    ("game_federations", "fan_base_snapshot", "JSON"),
+)
+
+
 def _initialize_tables(conn: Connection) -> None:
     _model_base().metadata.create_all(conn)
     if conn.dialect.name == "sqlite":
         inspector = inspect(conn)
-        if not inspector.has_table("alembic_version") and not any(
-            column["name"] == "is_canceled" for column in inspector.get_columns("shows")
-        ):
-            conn.exec_driver_sql("ALTER TABLE shows ADD COLUMN is_canceled BOOLEAN DEFAULT 0 NOT NULL")
+        if inspector.has_table("alembic_version"):
+            return
+        for table, column, ddl in _LOCAL_SQLITE_COLUMNS:
+            if not any(existing["name"] == column for existing in inspector.get_columns(table)):
+                conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
 
 
 async def init_db():

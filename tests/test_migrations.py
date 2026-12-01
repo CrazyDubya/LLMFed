@@ -13,6 +13,7 @@ from sqlalchemy import create_engine
 ROOT = Path(__file__).resolve().parents[1]
 MASTER_HEAD = "3313c01b8b58"
 LEGACY_HEAD = "9a7c5fdfaba6"
+SNAPSHOTS_REVISION = "f3a8c2d91045"
 
 
 def alembic(db_url, *args):
@@ -47,6 +48,36 @@ def test_upgrade_fresh_database(tmp_path, driver):
     with sqlite3.connect(db_path) as db:
         assert db.execute("SELECT id FROM audit_log").fetchall() == []
         assert db.execute("SELECT id FROM world_snapshots").fetchall() == []
+        assert db.execute("SELECT fan_base_snapshot FROM game_federations").fetchall() == []
+
+
+@pytest.mark.parametrize("has_column", [False, True])
+def test_upgrade_adds_fan_base_snapshot_once(tmp_path, has_column):
+    db_path = tmp_path / "snapshots.db"
+    db_url = f"sqlite:///{db_path}"
+    alembic(db_url, "upgrade", SNAPSHOTS_REVISION)
+    with sqlite3.connect(db_path) as db:
+        db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
+        db.execute("INSERT INTO game_federations (id, world_id, name) VALUES ('fed', 'world', 'Fed')")
+        if has_column:
+            db.execute("ALTER TABLE game_federations ADD COLUMN fan_base_snapshot JSON")
+            db.execute("UPDATE game_federations SET fan_base_snapshot = '{\"casual\": 1}'")
+
+    alembic(db_url, "upgrade", "head")
+
+    assert_at_single_head(db_url, db_path)
+    with sqlite3.connect(db_path) as db:
+        assert db.execute("SELECT id, fan_base_snapshot FROM game_federations").fetchall() == [
+            ("fed", '{"casual": 1}' if has_column else None)
+        ]
+
+
+def test_offline_upgrade_renders_fan_base_snapshot(tmp_path):
+    db_path = tmp_path / "offline.db"
+    sql = alembic(f"sqlite:///{db_path}", "upgrade", f"{SNAPSHOTS_REVISION}:head", "--sql")
+
+    assert "ALTER TABLE game_federations ADD COLUMN fan_base_snapshot JSON;" in sql
+    assert not db_path.exists()
 
 
 @pytest.mark.parametrize("revision", [MASTER_HEAD, LEGACY_HEAD, "heads"])
@@ -84,6 +115,7 @@ def test_upgrade_master_database(tmp_path, revision):
     with sqlite3.connect(db_path) as db:
         assert db.execute("SELECT id FROM audit_log").fetchall() == [("keep-me",)]
         assert db.execute("SELECT id FROM world_snapshots").fetchall() == []
+        assert db.execute("SELECT fan_base_snapshot FROM game_federations").fetchall() == []
         win_streak = db.execute(
             "SELECT \"notnull\", dflt_value FROM pragma_table_info('game_wrestlers') WHERE name='win_streak'"
         ).fetchone()
