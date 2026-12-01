@@ -146,7 +146,7 @@ class WorldTicker:
         tick = self.world.current_tick
 
         # 1. Process player actions
-        self._process_player_actions()
+        self._process_player_actions(earliest_show_date=old_date)
 
         # 2. NPC AI decisions
         self._npc_decisions()
@@ -211,9 +211,9 @@ class WorldTicker:
     # Phase 1: Process player action queue
     # ------------------------------------------------------------------
 
-    def _process_player_actions(self):
+    def _process_player_actions(self, *, earliest_show_date: str | None = None):
         """Process pending player actions."""
-        handler = PlayerActionHandler(self.db, self.world, self._log_event)
+        handler = PlayerActionHandler(self.db, self.world, self._log_event, earliest_show_date=earliest_show_date)
 
         pending = self.db.query(PlayerActionDB).filter(
             PlayerActionDB.world_id == self.world.id,
