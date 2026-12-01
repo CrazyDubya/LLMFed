@@ -303,10 +303,10 @@ class TestAnalyticsRoutes:
 
         assert response.status_code == 200
         assert response.json() == [
-            {"wrestler_id": winner.id, "name": winner.name, "total_matches": 4,
-             "wins": 2, "win_rate": 0.5, "avg_match_rating": 3.75},
-            {"wrestler_id": loser.id, "name": loser.name, "total_matches": 4,
-             "wins": 2, "win_rate": 0.5, "avg_match_rating": 3.75},
+            {"wrestler_id": winner.id, "name": winner.name, "total_matches": 5,
+             "wins": 2, "win_rate": 0.4, "avg_match_rating": 2.83},
+            {"wrestler_id": loser.id, "name": loser.name, "total_matches": 5,
+             "wins": 2, "win_rate": 0.4, "avg_match_rating": 2.83},
         ]
 
     @pytest.mark.parametrize("result", ["win", "loss"])
@@ -322,6 +322,7 @@ class TestAnalyticsRoutes:
         assert body["total_matches"] == 1
         assert body["wins"] == (result == "win")
         assert body["losses"] == (result == "loss")
+        assert body["draws"] == 0
         assert body["avg_match_rating"] == 4.5
         assert body["recent_matches"] == [{
             "match_id": match.id, "match_type": "singles", "result": result,
@@ -345,6 +346,33 @@ class TestAnalyticsRoutes:
         assert response.json()["name"] == "Debutant"
         assert response.json()["total_matches"] == 0
         assert response.json()["recent_matches"] == []
+
+    def test_draw_only_wrestlers_appear_on_leaderboard(self, analytics_client, db_session):
+        world = WorldDB(name="Draw Only World")
+        db_session.add(world)
+        db_session.flush()
+        wrestlers = [GameWrestlerDB(world_id=world.id, name=name) for name in ("A", "B")]
+        db_session.add_all(wrestlers)
+        db_session.flush()
+        db_session.add_all([
+            MatchDB(
+                world_id=world.id, is_completed=completed, finish_type=finish, match_rating=rating,
+                participants=[MatchParticipantDB(wrestler_id=wrestler.id) for wrestler in wrestlers],
+            )
+            for completed, finish, rating in [(True, "time_limit_draw", 4.0), (False, None, None)]
+        ])
+        db_session.commit()
+
+        response = analytics_client.get(f"/game/analytics/world/{world.id}/leaderboard?metric=total_matches")
+
+        assert response.status_code == 200
+        assert {row["wrestler_id"]: row for row in response.json()} == {
+            wrestler.id: {
+                "wrestler_id": wrestler.id, "name": wrestler.name, "total_matches": 1,
+                "wins": 0, "win_rate": 0.0, "avg_match_rating": 4.0,
+            }
+            for wrestler in wrestlers
+        }
 
     def test_head_to_head_counts_time_limit_draw(self, analytics_client, db_session, world_with_matches):
         world, wrestler_a, wrestler_b, _ = world_with_matches
@@ -414,8 +442,13 @@ class TestAnalyticsRoutes:
         assert (body["total_matches"], body["a_wins"], body["b_wins"]) == (3, 1, 0)
 
     @pytest.mark.parametrize("route", ["wrestler", "head-to-head", "leaderboard"])
-    def test_booked_winner_not_counted(self, analytics_client, db_session, world_with_matches, route):
+    def test_draw_counts_but_booked_winner_does_not(self, analytics_client, db_session, world_with_matches, route):
         world, winner, loser, played = world_with_matches
+        draw = MatchDB(
+            world_id=world.id, is_completed=True, finish_type="time_limit_draw", match_rating=3.5,
+            participants=[MatchParticipantDB(wrestler_id=wrestler.id) for wrestler in (winner, loser)],
+        )
+        db_session.add(draw)
         federation = GameFederationDB(world_id=world.id, name="Analytics Federation")
         db_session.add(federation)
         db_session.flush()
@@ -437,13 +470,21 @@ class TestAnalyticsRoutes:
         body = response.json()
 
         if route == "wrestler":
-            assert (body["wins"], body["losses"], body["total_matches"], body["win_rate"]) == (0, 1, 1, 0.0)
-            assert [match["match_id"] for match in body["recent_matches"]] == [played.id]
+            assert body["total_matches"] == 2
+            assert (body["wins"], body["losses"], body["draws"], body["win_rate"]) == (0, 1, 1, 0.0)
+            assert (body["avg_match_rating"], body["best_match_rating"]) == (4.0, 4.5)
+            assert {match["match_id"]: match["result"] for match in body["recent_matches"]} == {
+                played.id: "loss", draw.id: "draw",
+            }
         elif route == "head-to-head":
-            assert (body["a_wins"], body["b_wins"], body["total_matches"]) == (1, 0, 1)
+            assert (body["a_wins"], body["b_wins"], body["draws"], body["total_matches"]) == (1, 0, 1, 2)
+            assert body["avg_match_rating"] == 4.0
         else:
-            assert [(row["wrestler_id"], row["wins"], row["total_matches"]) for row in body] == [
-                (winner.id, 1, 1), (loser.id, 0, 1),
+            assert body == [
+                {"wrestler_id": winner.id, "name": winner.name, "total_matches": 2,
+                 "wins": 1, "win_rate": 0.5, "avg_match_rating": 4.0},
+                {"wrestler_id": loser.id, "name": loser.name, "total_matches": 2,
+                 "wins": 0, "win_rate": 0.0, "avg_match_rating": 4.0},
             ]
 
     @pytest.mark.parametrize("resource", ["wrestler", "federation"])
