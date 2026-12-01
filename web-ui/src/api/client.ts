@@ -31,6 +31,23 @@ export interface WorldNewsArticle {
   source: string;
 }
 
+export interface FederationAudience {
+  current: {
+    total_population: number;
+    total_merch_revenue: number;
+    segments: Record<string, { population: number; satisfaction: number }>;
+  } | null;
+  shows: {
+    id: string;
+    name: string;
+    game_date: string;
+    audience_impact: {
+      merch_revenue: number;
+      segments: Record<string, { population_delta: number; satisfaction_delta: number }>;
+    } | null;
+  }[];
+}
+
 export interface Player {
   id: string;
   player_type: 'promoter' | 'wrestler';
@@ -78,11 +95,28 @@ export interface ShowSummary {
 
 type FederationShow = Omit<ShowSummary, 'ppv_buys' | 'federation_name'>;
 
+export interface SlotFormat {
+  match_type: string | null;
+}
+
+export interface ShowPreset extends Pick<ShowSummary, 'id' | 'name' | 'show_type' | 'venue' | 'capacity'> {
+  slots: (SlotFormat & { segment_type: string; position: number; planned_duration_minutes: number })[];
+}
+
 export interface Championship {
   id: string;
   name: string;
   current_holder_id: string | null;
   prestige: number;
+  defenses: number;
+}
+
+export interface ChampionshipReign {
+  id: number;
+  wrestler_id: string;
+  wrestler_name: string | null;
+  reign_start: string;
+  reign_end: string | null;
   defenses: number;
 }
 
@@ -114,6 +148,16 @@ interface PPVCalendarCreate {
   name: string;
   theme: string;
   scheduled_date: string;
+}
+
+interface MatchupHistory {
+  total_matches: number;
+  a_wins: number;
+  b_wins: number;
+  draws: number;
+  other_wins: number;
+  avg_match_rating: number;
+  best_match_rating: number;
 }
 
 interface WorldShowsPage {
@@ -152,6 +196,16 @@ export interface SnapshotRestoreResult {
   tables_restored: string[];
   is_branch: boolean;
   player: (Player & { user_id?: string; world_id: string }) | null;
+}
+
+export interface PlayerAction {
+  id: string;
+  action_type: string;
+  action_data: Record<string, unknown>;
+  status: string;
+  result: Record<string, unknown> | null;
+  submitted_at: string;
+  processed_at: string | null;
 }
 
 const API_BASE = '/game';
@@ -234,6 +288,9 @@ export const api = {
   getFederation: (fedId: string) =>
     request<any>(`/federations/${fedId}`),
 
+  getFederationAudience: (worldId: string, federationId: string) =>
+    request<FederationAudience>(`/worlds/${worldId}/federations/${federationId}/audience`),
+
   getRoster: (fedId: string) =>
     request<any[]>(`/federations/${fedId}/roster`),
 
@@ -250,6 +307,9 @@ export const api = {
 
   getChampionships: (fedId: string) =>
     request<Championship[]>(`/federations/${fedId}/championships`),
+
+  getChampionshipHistory: (championshipId: string, signal?: AbortSignal) =>
+    request<ChampionshipReign[]>(`/championships/${championshipId}/history`, { signal }),
 
   getShows: (fedId: string, limit = 20, order?: 'booking') =>
     request<FederationShow[]>(`/federations/${fedId}/shows?limit=${limit}${order ? `&order=${order}` : ''}`),
@@ -302,14 +362,14 @@ export const api = {
     request<WrestlerGoal[]>(`/wrestlers/${wrestlerId}/goals`),
 
   // Actions
-  submitAction: (worldId: string, actionType: string, actionData: any) =>
-    request<any>(`/worlds/${worldId}/actions`, {
+  submitAction: (worldId: string, actionType: string, actionData: Record<string, unknown>) =>
+    request<PlayerAction>(`/worlds/${worldId}/actions`, {
       method: 'POST',
       body: JSON.stringify({ action_type: actionType, action_data: actionData }),
     }),
 
   listActions: (worldId: string, status?: string) =>
-    request<any[]>(`/worlds/${worldId}/actions${status ? `?status=${status}` : ''}`),
+    request<PlayerAction[]>(`/worlds/${worldId}/actions${status ? `?status=${status}` : ''}`),
 
   // World tick
   advanceWorld: (worldId: string, days = 1) =>
@@ -346,25 +406,43 @@ export const api = {
 
   // Shows - booking
   createShow: (fedId: string, data: {
-    name: string; show_type?: string; venue?: string; capacity?: number; game_date: string;
+    name: string; show_type?: string; venue?: string; capacity?: number; game_date: string; preset_id?: string;
   }) =>
     request<FederationShow>(`/federations/${fedId}/shows`, { method: 'POST', body: JSON.stringify(data) }),
 
+  listShowPresets: (fedId: string, signal?: AbortSignal) =>
+    request<ShowPreset[]>(`/federations/${fedId}/show-presets`, { signal }),
+
+  saveShowPreset: (showId: string) =>
+    request<ShowPreset>(`/shows/${showId}/preset`, { method: 'POST' }),
+
+  deleteShowPreset: (fedId: string, presetId: string) =>
+    request<void>(`/federations/${fedId}/show-presets/${presetId}`, { method: 'DELETE' }),
+
   getShowCard: (showId: string, signal?: AbortSignal) =>
     request<any>(`/shows/${showId}/card`, { signal }),
+
+  getMatchupHistory: (worldId: string, a: string, b: string, signal?: AbortSignal) =>
+    request<MatchupHistory>(`/analytics/world/${worldId}/head-to-head?${new URLSearchParams({ a, b })}`, { signal }),
+
+  removeShowSegment: (showId: string, segmentId: string) =>
+    request<void>(`/shows/${showId}/segments/${segmentId}`, { method: 'DELETE' }),
 
   bookMatch: (showId: string, data: {
     participant_ids: string[]; match_type?: string; stipulation?: string;
     is_title_match?: boolean; championship_id?: string;
     planned_winner_id?: string; planned_finish?: string;
-    segment_position?: number;
+    segment_position?: number; slot_id?: string;
   }) =>
     request<any>(`/shows/${showId}/matches`, { method: 'POST', body: JSON.stringify(data) }),
 
-  bookPromo: (showId: string, wrestlerId: string, targetId?: string, promoType?: string) =>
-    request<any>(`/shows/${showId}/promos?wrestler_id=${wrestlerId}${targetId ? `&target_wrestler_id=${targetId}` : ''}${promoType ? `&promo_type=${promoType}` : ''}`, {
-      method: 'POST',
-    }),
+  bookPromo: (showId: string, wrestlerId: string, targetId?: string, promoType?: string, slotId?: string) => {
+    const params = new URLSearchParams({ wrestler_id: wrestlerId });
+    if (targetId) params.set('target_wrestler_id', targetId);
+    if (promoType) params.set('promo_type', promoType);
+    if (slotId) params.set('slot_id', slotId);
+    return request<any>(`/shows/${showId}/promos?${params}`, { method: 'POST' });
+  },
 
   getMatch: (matchId: string, signal?: AbortSignal) =>
     request<any>(`/matches/${matchId}`, { signal }),

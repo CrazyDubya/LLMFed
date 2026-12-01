@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useGame } from '../context/GameContext';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import { usePromoterData } from '../hooks/usePromoterData';
+import DayActionReceipt from '../components/DayActionReceipt';
 import LiveFeed from '../components/LiveFeed';
 import SchedulerControls from '../components/SchedulerControls';
 import CheckpointsPanel from '../components/CheckpointsPanel';
@@ -12,6 +13,9 @@ import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
 import NewsTab from './promoter-tabs/NewsTab';
+import BookShowForm from './promoter-tabs/BookShowForm';
+import ReignHistory from './promoter-tabs/ReignHistory';
+import AudiencePanel from './promoter-tabs/AudiencePanel';
 
 export interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
@@ -74,7 +78,9 @@ export default function PromoterDashboard() {
   const {
     federation, roster, freeAgents, shows, championships, news, scoutingBoard,
     worldData, storylines, stables, managerBonds, managers,
+    audience, retryAudience,
     advancing, dayActionPending, scoutingPending, error, setError,
+    receipt, dismissReceipt,
     onTick, onShowCompleted, onReconnect,
     loadData, advanceDay, signWrestler, dissolveStable, setProspectStar, retryScoutingBoard,
   } = usePromoterData(worldId, federationId);
@@ -86,8 +92,6 @@ export default function PromoterDashboard() {
 
   const [tab, setTab] = useState<TabKey>('warroom');
   const [expandedStable, setExpandedStable] = useState<string | null>(null);
-  const [bookingShow, setBookingShow] = useState(false);
-  const showBookingInFlight = useRef(false);
   // Form states for management actions
   const [showStableForm, setShowStableForm] = useState(false);
   const [showManagerForm, setShowManagerForm] = useState(false);
@@ -167,6 +171,7 @@ export default function PromoterDashboard() {
           </div>
         </div>
       )}
+      <DayActionReceipt receipt={receipt} onDismiss={dismissReceipt} />
 
       {/* Tabs */}
       <div className="max-w-7xl mx-auto px-6 mt-6">
@@ -186,6 +191,9 @@ export default function PromoterDashboard() {
         </div>
 
         {/* ========== WAR ROOM TAB ========== */}
+        {tab === 'warroom' && (
+          <AudiencePanel data={audience?.data ?? null} error={audience?.error ?? false} retry={retryAudience} />
+        )}
         {tab === 'warroom' && (
           <WarRoomTab
             roster={roster}
@@ -334,7 +342,7 @@ export default function PromoterDashboard() {
                           >
                             {starred ? '★' : '☆'}
                           </button>
-                          <button onClick={() => signWrestler(w.id)} disabled={dayActionPending} className="px-3 py-1 bg-green-700 enabled:hover:bg-green-600 disabled:bg-gray-700 text-white rounded text-xs transition-colors">Sign</button>
+                          <button onClick={() => signWrestler(w.id, w.name)} disabled={dayActionPending} className="px-3 py-1 bg-green-700 enabled:hover:bg-green-600 disabled:bg-gray-700 text-white rounded text-xs transition-colors">Sign</button>
                         </td>
                       </tr>
                     );
@@ -349,37 +357,15 @@ export default function PromoterDashboard() {
         )}
 
         {/* ========== SHOWS TAB ========== */}
+        {worldId && federationId && (
+          <BookShowForm key={federationId} federationId={federationId} visible={tab === 'shows'}
+            currentDate={worldData?.current_game_date || '2026-01-01'}
+            defaultName={`${federation?.short_name || 'My'} Live Event`}
+            defaultVenue={`${federation?.home_region || 'Local'} Arena`}
+            refreshShows={loadData} />
+        )}
         {tab === 'shows' && (
           <div className="space-y-3">
-            <div className="flex justify-end mb-2">
-              <button
-                onClick={async () => {
-                  if (!worldId || !federationId || showBookingInFlight.current) return;
-                  showBookingInFlight.current = true;
-                  setBookingShow(true);
-                  try {
-                    const nextDate = worldData?.current_game_date || '2026-01-01';
-                    await api.createShow(federationId, {
-                      name: `${federation?.short_name || 'My'} Live Event`,
-                      show_type: 'weekly',
-                      venue: `${federation?.home_region || 'Local'} Arena`,
-                      capacity: 5000,
-                      game_date: nextDate,
-                    });
-                    await loadData();
-                  } catch (err) {
-                    setError(getErrorMessage(err));
-                  } finally {
-                    showBookingInFlight.current = false;
-                    setBookingShow(false);
-                  }
-                }}
-                disabled={bookingShow}
-                className="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm"
-              >
-                {bookingShow ? 'Booking Show...' : 'Book New Show'}
-              </button>
-            </div>
             {shows.map(s => (
               <div key={s.id} className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 flex items-center justify-between">
                 <div>
@@ -420,6 +406,11 @@ export default function PromoterDashboard() {
                 <p className="mt-1 text-sm text-gray-400">
                   Prestige: {c.prestige} | Defenses: {c.defenses}
                 </p>
+                <ReignHistory
+                  championshipId={c.id}
+                  titleName={c.name}
+                  refreshKey={`${c.current_holder_id ?? ''}:${c.defenses}`}
+                />
               </div>
             ))}
             {championships.length === 0 && <div className="text-center text-gray-500 py-8">No championships</div>}

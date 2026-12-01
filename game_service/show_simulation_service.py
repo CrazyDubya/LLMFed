@@ -114,8 +114,12 @@ def simulate_show(
     -------
     dict with ``attendance``, ``overall_rating``, ``events`` list.
     """
+    if not _get_show_service().lock_open_show(db, show.id):
+        return {"attendance": show.attendance, "overall_rating": show.overall_rating, "events": []}
+
     segments = db.query(ShowSegmentDB).filter(
         ShowSegmentDB.show_id == show.id,
+        ShowSegmentDB.slot.is_(None),
     ).order_by(ShowSegmentDB.position).all()
     if not segments:
         show.is_canceled = True
@@ -132,7 +136,8 @@ def simulate_show(
     aftermath = _get_match_aftermath()
 
     fed = db.query(GameFederationDB).filter(
-        GameFederationDB.id == show.federation_id
+        GameFederationDB.id == show.federation_id,
+        GameFederationDB.world_id == show.world_id,
     ).first()
 
     prestige_factor = (fed.prestige if fed else 50) / 100
@@ -206,7 +211,7 @@ def simulate_show(
 
     # Granular fan-segment tracking (casual/hardcore/family/smark/lapsed):
     # satisfaction, churn, and merch revenue by demographic.
-    if fed and fed.fan_base_snapshot:
+    if fed and fed.fan_base_snapshot and fed.fan_base_snapshot.get("segments"):
         try:
             from game_service import fan_service
             fan_base = fan_service.fan_base_from_json(fed.fan_base_snapshot)
@@ -220,6 +225,16 @@ def simulate_show(
             })
             fed.fan_base_snapshot = fan_service.fan_base_to_json(fan_base)
             fed.weekly_revenue += impact["merch_revenue_this_show"]
+            show.audience_impact = {
+                "merch_revenue": impact["merch_revenue_this_show"],
+                "segments": {
+                    name: {
+                        "population_delta": change["population_delta"],
+                        "satisfaction_delta": change["satisfaction_delta"],
+                    }
+                    for name, change in impact["changes"].items()
+                },
+            }
         except Exception as e:
             logger.warning("Fan base tracking failed for show %s: %s", show.id, e)
 
