@@ -1,31 +1,32 @@
 """Snapshot / replay API routes.
 
-Allows creating, listing, comparing, and restoring world-state snapshots
-for "what-if" branching, undo, and replay features.
+Allows creating, listing, deleting, comparing, and restoring durable
+world-state checkpoints for "what-if" branching, undo, and replay features.
 """
 
 import logging
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
 from api_gateway.security import get_current_user, TokenData
 from game_service.snapshot_service import (
-    create_snapshot,
+    delete_snapshot,
+    get_snapshot,
+    list_snapshots,
     restore_snapshot,
+    save_snapshot,
 )
 from game_service.world_service import get_player_for_user
+from models.core_models import SnapshotDB
 from models.game_models import PlayerDB
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/game/snapshots", tags=["game-snapshots"])
-
-# In-memory snapshot store (production would use a DB table)
-_snapshots: dict = {}
 
 
 # ---------------------------------------------------------------------------
@@ -34,14 +35,16 @@ _snapshots: dict = {}
 
 class SnapshotCreate(BaseModel):
     world_id: str
-    description: str = ""
-    snapshot_type: str = "manual"
+    name: str = Field(default="", max_length=100)
+    description: str = Field(default="", max_length=500)
+    snapshot_type: str = Field(default="manual", max_length=30)
 
 
 class SnapshotMeta(BaseModel):
     snapshot_id: str
     world_id: str
     world_name: str = ""
+    name: str = ""
     game_date: str = ""
     tick: int = 0
     description: str = ""
@@ -54,6 +57,7 @@ class SnapshotMeta(BaseModel):
 class SnapshotRestore(BaseModel):
     snapshot_id: str
     create_new_world: bool = True
+    branch_name: Optional[str] = Field(default=None, max_length=100)
 
 
 class SnapshotDiff(BaseModel):
@@ -64,15 +68,36 @@ class SnapshotDiff(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Endpoints
+# Helpers
 # ---------------------------------------------------------------------------
 
-def _require_world_access(db: Session, user_id: str, world_id: str) -> None:
+def _require_world_access(db: Session, user_id: str, world_id: str) -> PlayerDB:
     try:
-        get_player_for_user(db, user_id, world_id)
+        return get_player_for_user(db, user_id, world_id)
     except ValueError:
         raise HTTPException(status_code=404, detail="No player in this world")
 
+
+def _to_snapshot_meta(snap: SnapshotDB) -> SnapshotMeta:
+    created_at = snap.created_at.isoformat() if snap.created_at else ""
+    return SnapshotMeta(
+        snapshot_id=snap.id,
+        world_id=snap.world_id,
+        world_name=snap.world_name or "",
+        name=snap.name or "",
+        game_date=str(snap.game_date or ""),
+        tick=snap.tick or 0,
+        description=snap.description or "",
+        snapshot_type=snap.snapshot_type or "manual",
+        created_at=created_at,
+        size_bytes=snap.size_bytes or 0,
+        table_counts=snap.table_counts or {},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------------------------
 
 @router.post("", response_model=SnapshotMeta, status_code=201)
 def api_create_snapshot(
@@ -80,33 +105,21 @@ def api_create_snapshot(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Create a snapshot of the current world state."""
+    """Create and persist a named checkpoint of the current world state."""
     _require_world_access(db, current_user.user_id, body.world_id)
     try:
-        result = create_snapshot(
+        snap = save_snapshot(
             db,
             world_id=body.world_id,
-            description=body.description,
+            name=body.name.strip(),
+            description=body.description.strip(),
             snapshot_type=body.snapshot_type,
+            created_by_user_id=current_user.user_id,
         )
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
-    meta = result["metadata"]
-    sid = meta["snapshot_id"]
-    _snapshots[sid] = result  # stash for later restore
-    return SnapshotMeta(
-        snapshot_id=sid,
-        world_id=meta["world_id"],
-        world_name=meta.get("world_name", ""),
-        game_date=str(meta.get("game_date", "")),
-        tick=meta.get("tick", 0),
-        description=meta.get("description", ""),
-        snapshot_type=meta.get("snapshot_type", "manual"),
-        created_at=meta.get("created_at", ""),
-        size_bytes=result.get("size_bytes", 0),
-        table_counts=meta.get("table_counts", {}),
-    )
+    return _to_snapshot_meta(snap)
 
 
 @router.get("", response_model=List[SnapshotMeta])
@@ -115,33 +128,31 @@ def api_list_snapshots(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """List saved snapshots in worlds the user can access."""
+    """List saved checkpoints in worlds the user can access."""
     if world_id is not None:
         _require_world_access(db, current_user.user_id, world_id)
-        accessible_worlds = {world_id}
+        accessible_worlds = [world_id]
     else:
-        accessible_worlds = {
+        accessible_worlds = [
             player_world_id
             for (player_world_id,) in db.query(PlayerDB.world_id).filter(PlayerDB.user_id == current_user.user_id)
-        }
-    results = []
-    for sid, snap in _snapshots.items():
-        meta = snap["metadata"]
-        if meta["world_id"] not in accessible_worlds:
-            continue
-        results.append(SnapshotMeta(
-            snapshot_id=sid,
-            world_id=meta["world_id"],
-            world_name=meta.get("world_name", ""),
-            game_date=str(meta.get("game_date", "")),
-            tick=meta.get("tick", 0),
-            description=meta.get("description", ""),
-            snapshot_type=meta.get("snapshot_type", "manual"),
-            created_at=meta.get("created_at", ""),
-            size_bytes=snap.get("size_bytes", 0),
-            table_counts=meta.get("table_counts", {}),
-        ))
-    return results
+        ]
+    return [_to_snapshot_meta(snap) for snap in list_snapshots(db, accessible_worlds)]
+
+
+@router.delete("/{snapshot_id}", status_code=204)
+def api_delete_snapshot(
+    snapshot_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Delete a saved checkpoint from a world the user can access."""
+    snap = get_snapshot(db, snapshot_id, include_data=False)
+    if snap is None:
+        raise HTTPException(status_code=404, detail="Snapshot not found")
+    _require_world_access(db, current_user.user_id, snap.world_id)
+    delete_snapshot(db, snapshot_id)
+    return Response(status_code=204)
 
 
 @router.post("/restore")
@@ -150,17 +161,27 @@ def api_restore_snapshot(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Restore a world from a previously saved snapshot."""
-    snap = _snapshots.get(body.snapshot_id)
+    """Restore a world from a previously saved checkpoint."""
+    snap = get_snapshot(db, body.snapshot_id)
     if snap is None:
         raise HTTPException(status_code=404, detail="Snapshot not found")
-    _require_world_access(db, current_user.user_id, snap["metadata"]["world_id"])
-    result = restore_snapshot(
+    source_player = _require_world_access(db, current_user.user_id, snap.world_id)
+
+    branch_name = None
+    if body.create_new_world:
+        if body.branch_name and body.branch_name.strip():
+            branch_name = body.branch_name.strip()
+        elif snap.name:
+            base = snap.world_name or "Restored"
+            branch_name = f"{base} - {snap.name}"
+
+    return restore_snapshot(
         db,
-        snapshot_data=snap["data"],
+        snapshot_data=snap.data,
         create_new_world=body.create_new_world,
+        branch_player=source_player if body.create_new_world else None,
+        branch_name=branch_name,
     )
-    return result
 
 
 @router.get("/compare", response_model=List[SnapshotDiff])
@@ -171,15 +192,15 @@ def api_compare_snapshots(
     db: Session = Depends(get_db_sync),
 ):
     """Compare table counts between two snapshots to visualize divergence."""
-    a = _snapshots.get(snapshot_a)
-    b = _snapshots.get(snapshot_b)
+    a = get_snapshot(db, snapshot_a, include_data=False)
+    b = get_snapshot(db, snapshot_b, include_data=False)
     if a is None or b is None:
         raise HTTPException(status_code=404, detail="One or both snapshots not found")
-    for world_id in {a["metadata"]["world_id"], b["metadata"]["world_id"]}:
+    for world_id in {a.world_id, b.world_id}:
         _require_world_access(db, current_user.user_id, world_id)
 
-    counts_a = a["metadata"].get("table_counts", {})
-    counts_b = b["metadata"].get("table_counts", {})
+    counts_a = a.table_counts or {}
+    counts_b = b.table_counts or {}
     all_tables = sorted(set(counts_a) | set(counts_b))
 
     diffs = []

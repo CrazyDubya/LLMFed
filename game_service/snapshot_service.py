@@ -10,10 +10,10 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, Iterable, List, Optional
 
 from sqlalchemy import inspect, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +64,7 @@ def create_snapshot(
     world_id: str,
     description: str = "",
     snapshot_type: str = "manual",
+    name: str = "",
 ) -> Dict[str, Any]:
     """Serialize the entire world state into a compressed JSON snapshot.
 
@@ -92,6 +93,7 @@ def create_snapshot(
         "snapshot_id": snapshot_id,
         "world_id": world_id,
         "world_name": world.name,
+        "name": name,
         "game_date": getattr(world, "current_game_date", "?"),
         "tick": getattr(world, "current_tick", 0),
         "description": description,
@@ -121,6 +123,83 @@ def create_snapshot(
     }
 
 
+def save_snapshot(
+    db: Session,
+    world_id: str,
+    name: str = "",
+    description: str = "",
+    snapshot_type: str = "manual",
+    created_by_user_id: Optional[str] = None,
+):
+    """Create a world snapshot and persist it in the world_snapshots table."""
+    from models.core_models import SnapshotDB
+
+    result = create_snapshot(
+        db,
+        world_id=world_id,
+        description=description,
+        snapshot_type=snapshot_type,
+        name=name,
+    )
+    meta = result["metadata"]
+    row = SnapshotDB(
+        id=meta["snapshot_id"],
+        world_id=world_id,
+        created_by_user_id=created_by_user_id,
+        name=name,
+        description=description,
+        snapshot_type=snapshot_type,
+        world_name=meta.get("world_name", ""),
+        game_date=str(meta.get("game_date", "")),
+        tick=meta.get("tick", 0),
+        size_bytes=result["size_bytes"],
+        table_counts=meta.get("table_counts", {}),
+        data=result["data"],
+        created_at=datetime.fromisoformat(meta["created_at"]),
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def list_snapshots(db: Session, world_ids: Iterable[str]) -> List[Any]:
+    """List persisted snapshots for the given worlds, newest first."""
+    from models.core_models import SnapshotDB
+
+    ids = list(dict.fromkeys(world_ids))
+    if not ids:
+        return []
+    return (
+        db.query(SnapshotDB)
+        .options(defer(SnapshotDB.data))
+        .filter(SnapshotDB.world_id.in_(ids))
+        .order_by(SnapshotDB.created_at.desc(), SnapshotDB.id.desc())
+        .all()
+    )
+
+
+def get_snapshot(db: Session, snapshot_id: str, include_data: bool = True):
+    """Fetch a single persisted snapshot by id."""
+    from models.core_models import SnapshotDB
+
+    query = db.query(SnapshotDB)
+    if not include_data:
+        query = query.options(defer(SnapshotDB.data))
+    return query.filter(SnapshotDB.id == snapshot_id).first()
+
+
+def delete_snapshot(db: Session, snapshot_id: str) -> bool:
+    """Delete a persisted snapshot by id. Returns True if a row was deleted."""
+    from models.core_models import SnapshotDB
+
+    deleted = db.query(SnapshotDB).filter(SnapshotDB.id == snapshot_id).delete(synchronize_session=False)
+    if deleted:
+        db.commit()
+        return True
+    return False
+
+
 def _model_classes_by_table() -> Dict[str, Any]:
     """World-owned models in dependency order; exclude global users/legacy data."""
     from models.game_models import Base, WorldDB
@@ -129,7 +208,7 @@ def _model_classes_by_table() -> Dict[str, Any]:
     owned = {WorldDB.__tablename__}
     result = {}
     for table in Base.metadata.sorted_tables:
-        if table.name in {"players", "player_actions"}:
+        if table.name in {"players", "player_actions", "world_snapshots"}:
             continue
         if (table.name in owned or "world_id" in table.c
                 or any(fk.column.table.name in owned for fk in table.foreign_keys)):
@@ -143,6 +222,8 @@ def restore_snapshot(
     snapshot_data: bytes,
     target_world_id: Optional[str] = None,
     create_new_world: bool = True,
+    branch_player: Optional[Any] = None,
+    branch_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Restore a world state from a compressed snapshot blob.
 
@@ -166,7 +247,11 @@ def restore_snapshot(
 
     if create_new_world:
         new_world_id = str(uuid.uuid4())
-        world_data["name"] = world_data.get("name", "Restored") + " (branch)"
+        custom_name = (branch_name or "").strip()
+        if custom_name:
+            world_data["name"] = custom_name[:100]
+        else:
+            world_data["name"] = (world_data.get("name", "Restored") + " (branch)")[:100]
     else:
         new_world_id = target_world_id or old_world_id
 
@@ -225,6 +310,21 @@ def restore_snapshot(
     if player_links:
         _reattach_player_links(db, player_links, tables, id_map)
 
+    created_player_payload = None
+    if create_new_world:
+        created_player = _setup_branch_player_and_npcs(
+            db, new_world_id, tables, id_map, branch_player
+        )
+        if created_player is not None:
+            created_player_payload = {
+                "id": created_player.id,
+                "user_id": created_player.user_id,
+                "world_id": created_player.world_id,
+                "player_type": created_player.player_type,
+                "federation_id": created_player.federation_id,
+                "wrestler_id": created_player.wrestler_id,
+            }
+
     db.commit()
 
     logger.info(
@@ -235,10 +335,12 @@ def restore_snapshot(
 
     return {
         "world_id": new_world_id,
+        "world_name": world_data.get("name", ""),
         "original_world_id": old_world_id,
         "game_date": world_data.get("current_game_date", "?"),
         "tables_restored": list(tables.keys()),
         "is_branch": create_new_world,
+        "player": created_player_payload,
     }
 
 
@@ -312,6 +414,71 @@ def _reattach_player_links(
         player.federation_id = fed_ids.get(old_fed_id) if old_fed_id else None
         player.wrestler_id = wrestler_ids.get(old_wrestler_id) if old_wrestler_id else None
     db.flush()
+
+
+def _setup_branch_player_and_npcs(
+    db: Session,
+    branch_world_id: str,
+    tables: Dict[str, List[Dict[str, Any]]],
+    id_map: Dict[str, str],
+    branch_player: Optional[Any],
+):
+    """Stage the branching caller's PlayerDB and revert unclaimed entities to NPC."""
+    from models.core_models import PlayerDB
+    from models.federation_models import GameFederationDB
+    from models.wrestler_models import GameWrestlerDB
+
+    fed_ids = {
+        row["id"]: id_map[row["id"]]
+        for row in tables.get("game_federations", [])
+        if row.get("id") in id_map
+    }
+    wrestler_ids = {
+        row["id"]: id_map[row["id"]]
+        for row in tables.get("game_wrestlers", [])
+        if row.get("id") in id_map
+    }
+
+    claimed_fed_id = None
+    claimed_wrestler_id = None
+    created_player = None
+
+    if branch_player is not None:
+        if branch_player.player_type == "promoter" and branch_player.federation_id:
+            claimed_fed_id = fed_ids.get(branch_player.federation_id)
+        elif branch_player.player_type == "wrestler" and branch_player.wrestler_id:
+            claimed_wrestler_id = wrestler_ids.get(branch_player.wrestler_id)
+
+        created_player = PlayerDB(
+            user_id=branch_player.user_id,
+            world_id=branch_world_id,
+            player_type=branch_player.player_type,
+            federation_id=claimed_fed_id,
+            wrestler_id=claimed_wrestler_id,
+        )
+        db.add(created_player)
+        db.flush()
+
+    for fed in db.query(GameFederationDB).filter(
+        GameFederationDB.world_id == branch_world_id,
+        GameFederationDB.is_npc.is_(False),
+    ).all():
+        if fed.id != claimed_fed_id:
+            fed.is_npc = True
+
+    for wrestler in db.query(GameWrestlerDB).filter(
+        GameWrestlerDB.world_id == branch_world_id,
+        GameWrestlerDB.is_npc.is_(False),
+    ).all():
+        if wrestler.id != claimed_wrestler_id:
+            wrestler.is_npc = True
+            if isinstance(wrestler.personality_traits, dict) and wrestler.personality_traits.get("player_controlled"):
+                traits = dict(wrestler.personality_traits)
+                traits["player_controlled"] = False
+                wrestler.personality_traits = traits
+
+    db.flush()
+    return created_player
 
 
 def _expunge_deleted_rows(db: Session, model_by_table: dict, preserved_ids: set) -> None:

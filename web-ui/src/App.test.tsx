@@ -22,7 +22,8 @@ it.each([
 ] as const)('keeps the session on %s and returns to the page after a retry', async (_, fail) => {
   const fetchSession = vi.fn<typeof fetch>()
     .mockImplementationOnce(async () => fail())
-    .mockResolvedValueOnce(Response.json({ id: 'account-1', username: 'booker' }));
+    .mockResolvedValueOnce(Response.json({ id: 'account-1', username: 'booker' }))
+    .mockResolvedValue(Response.json([]));
   reloadWithStoredSession(fetchSession);
 
   const retry = await screen.findByRole('button', { name: 'Try again' });
@@ -36,9 +37,11 @@ it.each([
   expect(await screen.findByRole('heading', { name: 'New Game' })).toBeDefined();
   expect(window.location.pathname).toBe('/setup');
   expect(localStorage.getItem('token')).toBe('test-token');
-  expect(fetchSession.mock.calls.map(([path, options]) => [
-    path, new Headers(options?.headers).get('Authorization'),
-  ])).toEqual([
+  expect(
+    fetchSession.mock.calls
+      .filter(([path]) => path === '/game/auth/me')
+      .map(([path, options]) => [path, new Headers(options?.headers).get('Authorization')]),
+  ).toEqual([
     ['/game/auth/me', 'Bearer test-token'],
     ['/game/auth/me', 'Bearer test-token'],
   ]);

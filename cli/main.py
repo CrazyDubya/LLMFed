@@ -313,11 +313,9 @@ def sim_status(world_id: str = typer.Argument(..., help="World ID")):
 # ---------------------------------------------------------------------------
 # Snapshot export/import
 #
-# The snapshot API (api_gateway/routes/snapshot_routes.py) only keeps
-# snapshots in an in-process dict, so they don't survive a restart and
-# can't be handed to someone else. These file-backed commands are the
-# durable path — kept on the CLI (not an HTTP route) since they take a
-# server-side file path, which isn't safe to accept from a public API.
+# File-backed export/import commands for moving checkpoints between databases
+# or backing them up on disk — kept on the CLI (not an HTTP route) since they
+# take a server-side file path, which isn't safe to accept from a public API.
 # ---------------------------------------------------------------------------
 
 @snapshot_app.command("export")

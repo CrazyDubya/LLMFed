@@ -463,3 +463,115 @@ class TestExportImport:
             assert result["is_branch"] is True
         finally:
             os.unlink(filepath)
+
+
+class TestDatabaseCheckpoints:
+    def test_save_list_get_delete_snapshot_persists_in_db(self, db_session, world_with_data):
+        from game_service.snapshot_service import (
+            _model_classes_by_table,
+            delete_snapshot,
+            get_snapshot,
+            list_snapshots,
+            save_snapshot,
+        )
+        from models.core_models import SnapshotDB
+
+        assert "world_snapshots" not in _model_classes_by_table()
+
+        saved = save_snapshot(
+            db_session,
+            world_id=world_with_data.id,
+            name="Before SummerSlam",
+            description="Pre-PPV backup",
+        )
+        assert isinstance(saved, SnapshotDB)
+        assert saved.name == "Before SummerSlam"
+        assert saved.description == "Pre-PPV backup"
+        assert saved.world_id == world_with_data.id
+        assert saved.size_bytes > 0
+
+        listed = list_snapshots(db_session, [world_with_data.id])
+        assert [row.id for row in listed] == [saved.id]
+        assert listed[0].name == "Before SummerSlam"
+
+        fetched = get_snapshot(db_session, saved.id)
+        assert fetched is not None
+        assert fetched.data == saved.data
+
+        saved_id = saved.id
+        assert delete_snapshot(db_session, saved_id) is True
+        assert get_snapshot(db_session, saved_id) is None
+        assert list_snapshots(db_session, [world_with_data.id]) == []
+
+    def test_branch_restore_stages_player_and_reverts_unclaimed_entities_to_npc(self, db_session, world_with_data):
+        from models.game_models import GameFederationDB, GameWrestlerDB, PlayerDB, UserDB
+
+        db_session.execute(text("PRAGMA foreign_keys=ON"))
+        world_id = world_with_data.id
+        fed_a = GameFederationDB(world_id=world_id, name="Player Fed", short_name="PF", is_npc=False)
+        fed_npc = GameFederationDB(world_id=world_id, name="NPC Fed", short_name="NF", is_npc=True)
+        wrestler_b = GameWrestlerDB(
+            world_id=world_id,
+            name="Player Wrestler",
+            is_npc=False,
+            personality_traits={"player_controlled": True, "style_preference": "technical"},
+        )
+        wrestler_npc = GameWrestlerDB(world_id=world_id, name="NPC Wrestler", is_npc=True)
+        u1 = UserDB(email="p1@example.com", username="p1", password_hash="unused")
+        u2 = UserDB(email="p2@example.com", username="p2", password_hash="unused")
+        db_session.add_all([fed_a, fed_npc, wrestler_b, wrestler_npc, u1, u2])
+        db_session.flush()
+        promoter = PlayerDB(user_id=u1.id, world_id=world_id, player_type="promoter", federation_id=fed_a.id)
+        wrestler_player = PlayerDB(user_id=u2.id, world_id=world_id, player_type="wrestler", wrestler_id=wrestler_b.id)
+        db_session.add_all([promoter, wrestler_player])
+        db_session.commit()
+
+        snapshot = create_snapshot(db_session, world_id, name="Before Title Switch")
+
+        # Promoter branches: keeps their remapped federation; other player's wrestler reverts to NPC.
+        promoter_branch = restore_snapshot(
+            db_session,
+            snapshot["data"],
+            create_new_world=True,
+            branch_player=promoter,
+            branch_name="What-if Promoter",
+        )
+        branch_id = promoter_branch["world_id"]
+        assert db_session.get(WorldDB, branch_id).name == "What-if Promoter"
+        assert promoter_branch["player"] is not None
+        assert promoter_branch["player"]["user_id"] == u1.id
+        assert promoter_branch["player"]["player_type"] == "promoter"
+        assert promoter_branch["player"]["federation_id"] != fed_a.id
+
+        branch_feds = {f.name: f for f in db_session.query(GameFederationDB).filter_by(world_id=branch_id)}
+        branch_wrestlers = {w.name: w for w in db_session.query(GameWrestlerDB).filter_by(world_id=branch_id)}
+        assert branch_feds["Player Fed"].id == promoter_branch["player"]["federation_id"]
+        assert branch_feds["Player Fed"].is_npc is False
+        assert branch_feds["NPC Fed"].is_npc is True
+        assert branch_wrestlers["Player Wrestler"].is_npc is True
+        assert branch_wrestlers["Player Wrestler"].personality_traits.get("player_controlled") is False
+
+        # Wrestler player branches: keeps their remapped wrestler; promoter's federation reverts to NPC.
+        wrestler_branch = restore_snapshot(
+            db_session,
+            snapshot["data"],
+            create_new_world=True,
+            branch_player=wrestler_player,
+        )
+        w_branch_id = wrestler_branch["world_id"]
+        assert wrestler_branch["player"] is not None
+        assert wrestler_branch["player"]["user_id"] == u2.id
+        assert wrestler_branch["player"]["wrestler_id"] != wrestler_b.id
+        w_branch_feds = {f.name: f for f in db_session.query(GameFederationDB).filter_by(world_id=w_branch_id)}
+        w_branch_wrestlers = {w.name: w for w in db_session.query(GameWrestlerDB).filter_by(world_id=w_branch_id)}
+        assert w_branch_wrestlers["Player Wrestler"].id == wrestler_branch["player"]["wrestler_id"]
+        assert w_branch_wrestlers["Player Wrestler"].is_npc is False
+        assert w_branch_feds["Player Fed"].is_npc is True
+
+        # Original world & players are completely untouched.
+        db_session.expire_all()
+        assert db_session.get(GameFederationDB, fed_a.id).is_npc is False
+        assert db_session.get(GameWrestlerDB, wrestler_b.id).is_npc is False
+        assert db_session.get(PlayerDB, promoter.id).federation_id == fed_a.id
+        assert db_session.get(PlayerDB, wrestler_player.id).wrestler_id == wrestler_b.id
+
