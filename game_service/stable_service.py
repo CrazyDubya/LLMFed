@@ -19,6 +19,10 @@ from models.game_models import (
 logger = logging.getLogger(__name__)
 
 
+class AlreadyActiveMemberError(ValueError):
+    pass
+
+
 # ---------------------------------------------------------------------------
 # CRUD — Create / Read / Update / Dissolve
 # ---------------------------------------------------------------------------
@@ -39,6 +43,8 @@ def create_stable(
 ) -> StableDB:
     """Form a new stable with founding members."""
     all_member_ids = set(founding_member_ids) | {leader_id}
+    if len(all_member_ids) < 2:
+        raise ValueError("A stable requires at least 2 distinct members")
     _require_world_wrestlers(db, world_id, all_member_ids)
 
     stable = StableDB(
@@ -106,8 +112,10 @@ def add_member(
     _require_world_wrestlers(db, stable.world_id, {wrestler_id})
 
     member = db.query(StableMemberDB).filter_by(
-        stable_id=stable_id, wrestler_id=wrestler_id, is_active=False,
+        stable_id=stable_id, wrestler_id=wrestler_id,
     ).first()
+    if member is not None and member.is_active:
+        raise AlreadyActiveMemberError("Wrestler is already an active member of this stable")
     if member is None:
         member = StableMemberDB(stable_id=stable_id, wrestler_id=wrestler_id)
         db.add(member)

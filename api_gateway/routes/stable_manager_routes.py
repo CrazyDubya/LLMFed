@@ -268,6 +268,8 @@ def api_add_stable_member(
             db, stable_id, data.wrestler_id, data.role,
             game_date=world.current_game_date if world else None,
         )
+    except stable_service.AlreadyActiveMemberError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         _handle_value_error(e)
     return {"id": member.id, "wrestler_id": member.wrestler_id, "role": member.role}
