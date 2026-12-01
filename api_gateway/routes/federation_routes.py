@@ -2,7 +2,7 @@
 
 import logging
 from typing import List, Literal
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import case
 from sqlalchemy.orm import Session
 
@@ -13,9 +13,10 @@ from models.game_schemas import (
     WrestlerResponse,
     ShowResponse,
     ChampionshipResponse,
+    ChampionshipReignResponse,
 )
 from models.game_models import (
-    ShowDB, ChampionshipDB, WorldDB,
+    ShowDB, ChampionshipDB, ChampionshipHistoryDB, GameWrestlerDB, WorldDB,
 )
 from game_service.world_service import (
     get_federation, get_roster, get_free_agents, get_world_federations,
@@ -127,3 +128,36 @@ def api_list_championships(
         ChampionshipDB.is_active,
     ).all()
     return [ChampionshipResponse.model_validate(c) for c in champs]
+
+
+@router.get("/championships/{championship_id}/history", response_model=List[ChampionshipReignResponse])
+def api_championship_history(
+    championship_id: str,
+    limit: int = Query(20, ge=1, le=100),
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """List a championship's reigns, newest first."""
+    if not db.query(ChampionshipDB.id).filter(ChampionshipDB.id == championship_id).first():
+        raise HTTPException(status_code=404, detail="Championship not found")
+    rows = (
+        db.query(ChampionshipHistoryDB, GameWrestlerDB.name)
+        .outerjoin(GameWrestlerDB, GameWrestlerDB.id == ChampionshipHistoryDB.wrestler_id)
+        .filter(ChampionshipHistoryDB.championship_id == championship_id)
+        .order_by(ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        ChampionshipReignResponse(
+            id=reign.id,
+            wrestler_id=reign.wrestler_id,
+            wrestler_name=name,
+            reign_start=reign.reign_start,
+            reign_end=reign.reign_end,
+            defenses=reign.defenses or 0,
+            how_won=reign.how_won,
+            how_lost=reign.how_lost,
+        )
+        for reign, name in rows
+    ]
