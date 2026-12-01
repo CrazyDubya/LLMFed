@@ -97,16 +97,17 @@ def test_upgrade_master_database(tmp_path, revision):
 
 
 @pytest.mark.parametrize(
-    ("revisions", "chained"),
+    ("revisions", "chained", "offline"),
     [
-        ((PRESETS_REVISION,), False),
-        ((CHECKPOINTS_REVISION,), False),
-        ((PRESETS_REVISION, CHECKPOINTS_REVISION), False),
-        ((PRESETS_REVISION, CHECKPOINTS_REVISION), True),
+        ((PRESETS_REVISION,), False, False),
+        ((CHECKPOINTS_REVISION,), False, False),
+        ((PRESETS_REVISION, CHECKPOINTS_REVISION), False, False),
+        ((PRESETS_REVISION, CHECKPOINTS_REVISION), True, False),
+        ((PRESETS_REVISION, CHECKPOINTS_REVISION), True, True),
     ],
-    ids=["presets", "checkpoints", "both", "briefly-chained"],
+    ids=["presets", "checkpoints", "both", "chained", "chained-offline"],
 )
-def test_upgrade_from_presets_and_checkpoints(tmp_path, revisions, chained):
+def test_upgrade_from_presets_and_checkpoints(tmp_path, revisions, chained, offline):
     db_path = tmp_path / "integration.db"
     db_url = f"sqlite:///{db_path}"
     had_presets = PRESETS_REVISION in revisions
@@ -158,7 +159,12 @@ def test_upgrade_from_presets_and_checkpoints(tmp_path, revisions, chained):
                 (table_counts, snapshot_data),
             )
 
-    alembic(db_url, "upgrade", "head")
+    if offline:
+        sql = alembic(db_url, "upgrade", f"{PRESETS_REVISION}:head", "--sql")
+        with sqlite3.connect(db_path) as db:
+            db.executescript(sql)
+    else:
+        alembic(db_url, "upgrade", "head")
 
     assert_at_single_head(db_url, db_path)
     with sqlite3.connect(db_path) as db:
