@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useParams, useNavigate } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
-import { api } from '../api/client';
+import { api, type ShowSummary } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 
@@ -34,10 +34,15 @@ interface Segment {
 
 export default function CardBuilderPage() {
   const { showId } = useParams<{ showId: string }>();
-  const { federationId } = useGame();
+  const { worldId, federationId } = useGame();
+  if (!worldId || !showId) return <Navigate to="/setup" replace />;
+  return <CardBuilder key={JSON.stringify([worldId, showId, federationId])} showId={showId} federationId={federationId} />;
+}
+
+function CardBuilder({ showId, federationId }: { showId: string; federationId: string | null }) {
   const navigate = useNavigate();
 
-  const [show, setShow] = useState<any>(null);
+  const [show, setShow] = useState<Pick<ShowSummary, 'name' | 'game_date' | 'venue' | 'is_completed'> | null>(null);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [roster, setRoster] = useState<Wrestler[]>([]);
   const [championships, setChampionships] = useState<any[]>([]);
@@ -64,18 +69,25 @@ export default function CardBuilderPage() {
   const [error, setError] = useState('');
 
   const loadData = async () => {
-    if (!showId || !federationId) return;
+    setLoading(true);
+    setShow(null);
+    setError('');
     try {
-      setLoading(true);
-      const [card, rost, champs] = await Promise.all([
-        api.getShowCard(showId),
-        api.getRoster(federationId),
-        api.getChampionships(federationId),
-      ]);
+      const card = await api.getShowCard(showId);
+      if (!card.show.is_completed) {
+        if (!federationId) {
+          setError('Booking requires a promoter federation.');
+          return;
+        }
+        const [rost, champs] = await Promise.all([
+          api.getRoster(federationId),
+          api.getChampionships(federationId),
+        ]);
+        setRoster(rost.filter((w: Wrestler) => !w.is_injured));
+        setChampionships(champs);
+      }
       setShow(card.show);
       setSegments(card.segments);
-      setRoster(rost.filter((w: Wrestler) => !w.is_injured));
-      setChampionships(champs);
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -97,7 +109,7 @@ export default function CardBuilderPage() {
   };
 
   const bookMatch = async () => {
-    if (!showId || !hasRequiredParticipants || missingChampionship) return;
+    if (!hasRequiredParticipants || missingChampionship) return;
     setBooking(true);
     setError('');
     try {
@@ -138,27 +150,40 @@ export default function CardBuilderPage() {
     );
   }
 
+  if (!show) {
+    return (
+      <div className="min-h-screen bg-[#0f0f14] p-6">
+        <div className="max-w-6xl mx-auto">
+          <p role="alert" className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
+            {error}
+          </p>
+          <button onClick={() => navigate(-1)} className="mt-4 text-gray-500 hover:text-gray-300 text-sm">
+            Back
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#0f0f14]">
       <header className="bg-[#1a1a24] border-b border-gray-800 px-6 py-4">
         <div className="max-w-6xl mx-auto flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold text-amber-400">
-              Card Builder: {show?.name || 'Show'}
+              Card Builder: {show.name}
             </h1>
             <p className="text-sm text-gray-400">
-              {show?.game_date} | {show?.venue} | {segments.length} segments booked
+              {show.game_date} | {show.venue} | {segments.length} segments booked
             </p>
           </div>
           <div className="flex gap-3">
-            {show && (
-              <button
-                onClick={() => navigate(`/show/${showId}`)}
-                className="px-4 py-2 bg-[#1a1a24] border border-gray-700 hover:border-gray-500 text-gray-300 rounded text-sm"
-              >
-                View Show
-              </button>
-            )}
+            <Link
+              to={`/show/${showId}`}
+              className="px-4 py-2 bg-[#1a1a24] border border-gray-700 hover:border-gray-500 text-gray-300 rounded text-sm"
+            >
+              View Show
+            </Link>
             <button
               onClick={() => navigate(-1)}
               className="text-gray-500 hover:text-gray-300 text-sm"
@@ -168,6 +193,12 @@ export default function CardBuilderPage() {
           </div>
         </div>
       </header>
+
+      {show.is_completed && (
+        <p className="max-w-6xl mx-auto px-6 mt-4 text-sm text-gray-400">
+          This show is complete. Its card can no longer be edited.
+        </p>
+      )}
 
       {error && (
         <div className="max-w-6xl mx-auto px-6 mt-4">
@@ -184,7 +215,7 @@ export default function CardBuilderPage() {
           <div className="space-y-2">
             {segments.length === 0 ? (
               <div className="bg-[#1a1a24] rounded border border-gray-800 p-6 text-center text-gray-500">
-                No matches booked yet. Use the form to add matches.
+                No matches booked yet.{!show.is_completed && ' Use the form to add matches.'}
               </div>
             ) : (
               segments.map((seg, idx) => (
@@ -214,7 +245,7 @@ export default function CardBuilderPage() {
         </div>
 
         {/* Match Booking Form */}
-        <div>
+        {!show.is_completed && <div>
           <h2 className="text-lg font-semibold text-white mb-3">Book a Match</h2>
           <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 space-y-4">
             {/* Match Type */}
@@ -403,7 +434,7 @@ export default function CardBuilderPage() {
                   </div>
                   <button
                     onClick={async () => {
-                      if (!showId || !promoWrestler) return;
+                      if (!promoWrestler) return;
                       try {
                         setBooking(true);
                         await api.bookPromo(showId, promoWrestler, promoTarget || undefined);
@@ -426,7 +457,7 @@ export default function CardBuilderPage() {
               )}
             </div>
           </div>
-        </div>
+        </div>}
       </div>
     </div>
   );
