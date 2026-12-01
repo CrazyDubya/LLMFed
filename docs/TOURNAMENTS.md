@@ -1,9 +1,25 @@
 # Tournament progression
 
+## Promoter tournaments
+
+Open **Tournaments** from the promoter dashboard. Select active roster wrestlers
+in seed order and choose single or double elimination. Book each ready bout on
+one of your pending shows. Booking adds a singles match to that show's card;
+only the simulated result (or a forfeit) advances the bracket.
+
+A draw frees the same bout to be booked on a later show. If an entrant is injured
+or retired at bell time, the opponent advances by forfeit. If both are
+unavailable, both are eliminated; there is no champion if no finalist remains.
+
+The API lives at `/game/worlds/{world_id}/federations/{federation_id}/tournaments`.
+List and create at that path; get a bracket at `/{tournament_id}`; add a bout
+to a card with `POST /{tournament_id}/bouts/{bout_id}/book` and a `show_id`.
+Only the federation's promoter can create or book its tournaments.
+
 ## Double elimination
 
 `create_tournament(..., TournamentFormat.DOUBLE_ELIMINATION, ...)` builds an
-in-memory DAG. No database or API migration is required. Existing tournament
+in-memory DAG used by both the NPC and persisted promoter flows. Existing tournament
 creation, result recording, pending-match and standings interfaces are retained.
 
 ### Seeding and topology policy

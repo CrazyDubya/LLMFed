@@ -19,6 +19,7 @@ from models.game_models import (
     PromoDB, WorldDB, GameNarrativeLogDB,
 )
 from game_service.manager_service import RingsideManagers, attempt_manager_interference
+from game_service.promoter_tournament_service import bookings_for_show, settle_bout
 from game_service.wrestler_lifecycle_service import recover_injury
 
 logger = logging.getLogger(__name__)
@@ -144,6 +145,7 @@ def simulate_show(
 
     match_segments = [s for s in segments if s.segment_type == "match" and s.match_id]
     total_segments = len(match_segments)
+    tournament_bookings = bookings_for_show(db, show) if match_segments else {}
 
     match_ratings: List[float] = []
     title_changes: list[GameNarrativeLogDB] = []
@@ -156,6 +158,7 @@ def simulate_show(
             show_momentum, seg_events, title_change = _simulate_match_segment(
                 db, seg, show, world, match_segments, total_segments,
                 match_ratings, show_momentum, me, sl_svc, aftermath, log_event,
+                tournament_bookings.get(seg.match_id),
             )
             events.extend(seg_events)
             if title_change is not None:
@@ -276,14 +279,16 @@ def simulate_show(
 
 def _simulate_match_segment(
     db, seg, show, world, match_segments, total_segments,
-    match_ratings, show_momentum, me, sl_svc, aftermath, log_event,
+    match_ratings, show_momentum, me, sl_svc, aftermath, log_event, tournament_booking=None,
 ):
     """Simulate a match segment; return updated momentum, events, and any title change."""
     events: List[str] = []
     match = db.query(MatchDB).filter(
-        MatchDB.id == seg.match_id
+        MatchDB.id == seg.match_id, MatchDB.world_id == world.id,
     ).first()
     if not match or match.is_completed:
+        if match and tournament_booking:
+            settle_bout(db, show, tournament_booking, match)
         return show_momentum, events, None
 
     competitors = db.query(GameWrestlerDB).join(
@@ -307,6 +312,10 @@ def _simulate_match_segment(
         description = f"Match cancelled at {show.name}: {names} {verb} {reason}."
         log_event("match_cancelled", description, [w.id for w in competitors], importance=5)
         events.append(description)
+        if tournament_booking:
+            settle_bout(db, show, tournament_booking, match, frozenset(
+                w.id for w in competitors if not w.is_active or w.is_injured
+            ))
         return show_momentum, events, None
 
     # Determine card position from segment index
@@ -426,6 +435,9 @@ def _simulate_match_segment(
         )
         seg.is_completed = False
         seg.rating = None
+
+    if tournament_booking:
+        settle_bout(db, show, tournament_booking, match)
 
     return show_momentum, events, title_change
 
