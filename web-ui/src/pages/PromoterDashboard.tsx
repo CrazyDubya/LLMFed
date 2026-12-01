@@ -16,18 +16,20 @@ import NewsTab from './promoter-tabs/NewsTab';
 import BookShowForm from './promoter-tabs/BookShowForm';
 import ReignHistory from './promoter-tabs/ReignHistory';
 import AudiencePanel from './promoter-tabs/AudiencePanel';
+import TalentOffersTab from './promoter-tabs/TalentOffersTab';
 
 export interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
   condition: number; is_injured: boolean; is_npc: boolean;
 }
 
-export type TabKey = 'warroom' | 'roster' | 'freeagents' | 'shows' | 'titles' | 'storylines' | 'factions' | 'relationships' | 'news';
+export type TabKey = 'warroom' | 'roster' | 'freeagents' | 'talent' | 'shows' | 'titles' | 'storylines' | 'factions' | 'relationships' | 'news';
 
 const TAB_LABELS: Record<TabKey, string> = {
   warroom: 'War Room',
   roster: 'Roster',
   freeagents: 'Free Agents',
+  talent: 'Talent Offers',
   shows: 'Shows',
   titles: 'Titles',
   storylines: 'Storylines',
@@ -77,12 +79,13 @@ export default function PromoterDashboard() {
 
   const {
     federation, roster, freeAgents, shows, championships, news, scoutingBoard,
-    worldData, storylines, stables, managerBonds, managers,
+    worldData, storylines, stables, managerBonds, managers, talentMarket,
     audience, retryAudience,
     advancing, dayActionPending, scoutingPending, error, setError,
     receipt, dismissReceipt,
     onTick, onShowCompleted, onReconnect,
     loadData, advanceDay, signWrestler, dissolveStable, setProspectStar, retryScoutingBoard,
+    makeTalentOffer,
   } = usePromoterData(worldId, federationId);
   const prospects = scoutingBoard?.entries;
   const starredIds = new Set(prospects?.map(prospect => prospect.wrestler_id));
@@ -354,6 +357,17 @@ export default function PromoterDashboard() {
               </table>
             </div>
           </div>
+        )}
+
+        {tab === 'talent' && (
+          <TalentOffersTab
+            market={talentMarket?.data}
+            error={talentMarket?.error}
+            budget={budget}
+            busy={dayActionPending}
+            onSubmit={makeTalentOffer}
+            onRetry={loadData}
+          />
         )}
 
         {/* ========== SHOWS TAB ========== */}

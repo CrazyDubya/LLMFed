@@ -602,6 +602,7 @@ async function renderRefreshDashboard() {
     `${worldPath}/stables?federation_id=refresh-fed`,
     `${worldPath}/manager-bonds?federation_id=refresh-fed`,
     `${worldPath}/managers?federation_id=refresh-fed`,
+    `${worldPath}/federations/refresh-fed/talent-offers`,
   ].sort();
   class Socket {
     static current: Socket;
@@ -682,6 +683,68 @@ async function renderRefreshDashboard() {
     ).toEqual(Array.from({ length: count }, () => routes).flat().sort()),
   };
 }
+
+it.each([
+  ['expiring', 'Expiring contract'],
+  ['buyout', 'Buyout'],
+])('submits an offer of type %s once, locks day actions, and displays the refreshed outcome', async (kind, label) => {
+  const post = deferredResponse();
+  const submit = vi.fn(() => post.promise);
+  let resolved = false;
+  const path = '/game/worlds/market/federations/summit/talent-offers';
+  const advance = vi.fn(() => {
+    resolved = true;
+    return Response.json({ current_tick: 2 });
+  });
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === path && options?.method === 'POST') {
+      expect(JSON.parse(String(options.body))).toEqual({ wrestler_id: 'ivy', kind, salary_offered: 2000 });
+      return submit();
+    }
+    if (url === '/game/worlds/market/tick?days=1') return advance();
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'promoter', username: 'promoter' },
+      '/game/federations/summit': { name: 'Summit Wrestling', budget: 50000 },
+      [path]: {
+        targets: resolved ? [] : [{
+          wrestler_id: 'ivy', wrestler_name: 'Ivy Steele', federation_name: 'Coast Wrestling',
+          contract_end_date: '2026-01-07', salary_weekly: 1500, can_make_expiring_offer: true,
+          buyout_fee: 6000,
+        }],
+        offers: resolved ? [{
+          id: 'offer', wrestler_name: 'Ivy Steele', kind, salary_offered: 2000,
+          buyout_fee: kind === 'buyout' ? 6000 : null, status: 'accepted', expires_date: '2026-01-16',
+          outcome: 'Signed with Summit Wrestling.',
+        }] : [],
+      },
+    };
+    return Response.json(responses[url] ?? []);
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'market', federationId: 'summit', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Talent Offers' }));
+  fireEvent.change(await screen.findByLabelText('Wrestler'), { target: { value: 'ivy' } });
+  fireEvent.change(screen.getByLabelText('Offer type'), { target: { value: kind } });
+  expect(screen.getByRole('option', { name: label })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Weekly salary'), { target: { value: '2000' } });
+  const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send offer' });
+  act(() => {
+    fireEvent.click(send);
+    fireEvent.click(send);
+    fireEvent.click(screen.getByRole('button', { name: 'Next Day' }));
+  });
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(advance).not.toHaveBeenCalled();
+  expect(send.disabled).toBe(true);
+  await act(async () => post.resolve(Response.json({}, { status: 201 })));
+  expect(advance).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText('Accepted')).toBeTruthy();
+  expect(screen.getByText('2026-01-16')).toBeTruthy();
+  expect(screen.getByText('Signed with Summit Wrestling.')).toBeTruthy();
+});
 
 it('signs once and advances one day when Sign is clicked twice while pending', async () => {
   const { signing, submitAction, advance, advanceWorld } = await renderRefreshDashboard();

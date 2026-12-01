@@ -19,14 +19,18 @@ from models.game_schemas import (
     ChampionshipReignResponse,
     ScoutingShortlistAdd,
     ScoutingShortlistResponse,
+    TalentMarketResponse,
+    TalentOfferCreate,
+    TalentOfferResponse,
 )
 from models.game_models import (
     ShowDB, ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB, GameWrestlerDB,
     ScoutingShortlistEntryDB, WorldDB,
 )
 from game_service.fan_service import fan_base_from_json
+from game_service.inter_federation_service import create_promoter_offer, get_talent_market
 from game_service.world_service import (
-    get_federation, get_roster, get_free_agents, get_world_federations,
+    get_federation, get_roster, get_free_agents, get_world, get_world_federations,
 )
 
 logger = logging.getLogger(__name__)
@@ -112,6 +116,37 @@ def api_list_free_agents(
     """List free agent wrestlers in a world."""
     wrestlers = get_free_agents(db, world_id)
     return [WrestlerResponse.model_validate(w) for w in wrestlers]
+
+
+@router.get("/worlds/{world_id}/federations/{federation_id}/talent-offers", response_model=TalentMarketResponse)
+def api_get_talent_market(
+    world_id: str,
+    federation_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    require_world_write_access(db, current_user, world_id, federation_id)
+    return get_talent_market(db, get_world(db, world_id), federation_id)
+
+
+@router.post(
+    "/worlds/{world_id}/federations/{federation_id}/talent-offers",
+    response_model=TalentOfferResponse, status_code=201,
+)
+def api_create_talent_offer(
+    world_id: str,
+    federation_id: str,
+    terms: TalentOfferCreate,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    require_world_write_access(db, current_user, world_id, federation_id)
+    try:
+        offer = create_promoter_offer(db, get_world(db, world_id), federation_id, terms)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    db.commit()
+    return offer
 
 
 # ---------------------------------------------------------------------------

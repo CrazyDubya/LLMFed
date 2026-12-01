@@ -95,6 +95,10 @@ def _initialize_tables(conn: Connection) -> None:
                 conn.exec_driver_sql("ALTER TABLE game_federations ADD COLUMN fan_base_snapshot JSON")
             if not any(column["name"] == "slot" for column in inspector.get_columns("show_segments")):
                 conn.exec_driver_sql("ALTER TABLE show_segments ADD COLUMN slot JSON")
+            offer_columns = {column["name"] for column in inspector.get_columns("talent_offers")}
+            for name, sql_type in (("source_contract_id", "VARCHAR"), ("buyout_fee", "FLOAT"), ("outcome", "TEXT")):
+                if name not in offer_columns:
+                    conn.exec_driver_sql(f"ALTER TABLE talent_offers ADD COLUMN {name} {sql_type}")
 
 
 async def init_db():
