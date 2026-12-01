@@ -10,7 +10,7 @@ from models.game_models import (
     WrestlerStatsDB, ContractDB, ShowDB, MatchDB,
     MatchParticipantDB, StorylineDB, LIVE_STORYLINE_STATUSES,
     GameNarrativeLogDB, WorldNewsDB, WrestlerRelationshipDB,
-    TagTeamDB,
+    TagTeamDB, PPVEventDB,
 )
 from game_service.show_simulation_service import simulate_show
 from game_service.tag_team_data import generate_tag_team_name
@@ -260,10 +260,21 @@ class WorldTicker:
         game_date = self.world.current_game_date
 
         npc_feds = get_npc_federations(self.db, self.world.id)
+        if not npc_feds:
+            return
+
+        todays_ppvs = self.db.query(PPVEventDB).filter(
+            PPVEventDB.federation_id.in_([fed.id for fed in npc_feds]),
+            PPVEventDB.scheduled_date == game_date,
+            PPVEventDB.is_completed.is_(False),
+        ).order_by(PPVEventDB.created_at, PPVEventDB.id).all()
+        ppv_by_fed = {}
+        for ppv in todays_ppvs:
+            ppv_by_fed.setdefault(ppv.federation_id, ppv)
 
         for fed in npc_feds:
             # Check if today is a PPV day
-            ppv = self._check_ppv_today(fed, game_date)
+            ppv = ppv_by_fed.get(fed.id)
             if ppv:
                 self._npc_book_ppv_show(fed, ppv)
             else:
@@ -278,15 +289,6 @@ class WorldTicker:
             # Weekly vision check: plan upcoming PPV cards, adapt to hot/cold acts
             if day_of_week == MONDAY:  # Planning day
                 self._npc_vision_check(fed, game_date)
-
-    def _check_ppv_today(self, fed: GameFederationDB, game_date: str):
-        """Check if a PPV is scheduled for today."""
-        from models.game_models import PPVEventDB
-        return self.db.query(PPVEventDB).filter(
-            PPVEventDB.federation_id == fed.id,
-            PPVEventDB.scheduled_date == game_date,
-            PPVEventDB.is_completed.is_(False),
-        ).first()
 
     def _npc_book_ppv_show(self, fed: GameFederationDB, ppv):
         """Book and create a PPV show from the PPV calendar."""
@@ -985,7 +987,7 @@ class WorldTicker:
             return
 
         from game_service.goal_service import (
-            create_wrestler_goals, evaluate_goals, load_active_goals_by_wrestler,
+            create_wrestler_goals, evaluate_goals, load_active_goals_by_wrestler, load_pushes_by_wrestler,
         )
         from game_service.wrestler_lifecycle_service import (
             update_locker_room_dynamics, auto_assign_mentors,
@@ -994,10 +996,13 @@ class WorldTicker:
 
         wrestlers = get_active_wrestlers(self.db, self.world.id)
         goals_by_wrestler = load_active_goals_by_wrestler(self.db, self.world.id)
+        pushes_by_wrestler = load_pushes_by_wrestler(self.db, self.world.id)
         for w in wrestlers:
             active_goals = goals_by_wrestler[w.id]
             create_wrestler_goals(self.db, w, game_date, active_goals=active_goals)
-            completed = evaluate_goals(self.db, w, game_date, active_goals=active_goals)
+            completed = evaluate_goals(
+                self.db, w, game_date, active_goals=active_goals, pushes=pushes_by_wrestler[w.id],
+            )
             for g in completed:
                 self.events.append(f"{w.name} achieved: {g}")
             update_public_perception(w)
