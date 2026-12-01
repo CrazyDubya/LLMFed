@@ -22,6 +22,10 @@ function renderCalendar(promoter: boolean) {
   const fetchMock = vi.fn(async (path: string, options?: RequestInit) => {
     if (path === '/game/auth/me') return Response.json({ id: 'booker' });
     if (path === '/scheduler/status') return Response.json({ running: false });
+    if (path.endsWith('/federations')) return Response.json([
+      { id: 'my-fed', name: 'My Federation' },
+      { id: 'watch-fed', name: 'Watch Federation' },
+    ]);
     if (path === calendarPath) return Response.json({ current_game_date: '2026-01-15', events });
     if (path === '/worlds/world-1/federations/my-fed/ppv-calendar') {
       const payload = JSON.parse(options?.body as string);
@@ -67,6 +71,8 @@ it('lets a promoter schedule a PPV for their own federation without advancing th
   const fetchMock = renderCalendar(true);
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'Plan a PPV' }));
+  await user.selectOptions(await screen.findByRole('combobox', { name: 'Promotion' }), 'Watch Federation');
+  expect(screen.getByRole('heading', { name: announced.name })).toBeDefined();
   await user.type(screen.getByLabelText('PPV name'), 'Winter Classic');
   await user.type(screen.getByLabelText('Theme'), 'Showcase');
   fireEvent.change(screen.getByLabelText('PPV date'), { target: { value: '2026-01-15' } });
@@ -89,6 +95,7 @@ it('labels a canceled show without displaying result stats', async () => {
     if (path === '/game/auth/me') return Response.json({ id: 'booker' });
     if (path === '/scheduler/status') return Response.json({ running: false });
     if (path.endsWith('/federations')) return Response.json([]);
+    if (path === calendarPath) return Response.json({ current_game_date: '2026-01-15', events: [] });
     return Response.json({
       shows: [{ id: 'empty-card', name: 'Empty Card', show_type: 'weekly', is_completed: false,
         is_canceled: true, attendance: 0, gate_revenue: 0 }],
@@ -112,6 +119,8 @@ it('tabs to completed and upcoming show cards and opens the focused show with En
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {
     const responses: Record<string, unknown> = {
       '/game/auth/me': { id: 'booker', username: 'booker' },
+      [calendarPath]: { current_game_date: '2026-01-15', events: [] },
+      '/worlds/world-1/federations': [],
       '/worlds/world-1/shows?status=all&limit=25&offset=0&include_counts=true': {
         shows: [completed, upcoming],
         counts: { all: 2, completed: 1, upcoming: 1 },
@@ -200,6 +209,7 @@ it('filters by promotion, resets pagination, and updates all tab counts', async 
     if (url.pathname === '/game/worlds/shows-promotion-world/federations') {
       return Response.json([{ id: 'summit', name: 'Summit Wrestling' }, { id: 'rival', name: 'Rival Wrestling' }]);
     }
+    if (url.pathname.endsWith('/ppv-calendar')) return Response.json({ current_game_date: '2026-01-15', events: [] });
     const promotion = url.searchParams.get('federation_id');
     const offset = url.searchParams.get('offset');
     requests.push([promotion, offset]);
@@ -229,6 +239,34 @@ it('filters by promotion, resets pagination, and updates all tab counts', async 
   expect(screen.getByRole('button', { name: 'All (30)' })).toBeDefined();
   expect(screen.getByRole('button', { name: 'Completed (12)' })).toBeDefined();
   expect(screen.getByRole('button', { name: 'Upcoming (17)' })).toBeDefined();
+});
+
+it('lets the promoter reopen a linked far-future PPV without exposing edits on other cards', async () => {
+  const upcoming = { show_type: 'ppv', game_date: '2027-01-01', is_completed: false, is_canceled: false };
+  const shows = [
+    { ...upcoming, id: 'far-future', name: 'Far Future PPV', federation_id: 'my-fed' },
+    { ...upcoming, id: 'rival', name: 'Rival PPV', federation_id: 'watch-fed' },
+    { ...upcoming, id: 'canceled', name: 'Canceled PPV', federation_id: 'my-fed', is_canceled: true },
+    { ...upcoming, id: 'completed', name: 'Completed PPV', federation_id: 'my-fed', is_completed: true },
+  ];
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/auth/me') return Response.json({ id: 'booker' });
+    if (path === '/scheduler/status') return Response.json({ running: false });
+    if (path.endsWith('/federations')) return Response.json([]);
+    if (path === calendarPath) return Response.json({ current_game_date: '2026-01-15', events: [] });
+    return Response.json({ shows, counts: { all: 4, completed: 1, upcoming: 2 } });
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  localStorage.setItem('token', 'test-token');
+  localStorage.setItem('worldId', 'world-1');
+  localStorage.setItem('playerType', 'promoter');
+  localStorage.setItem('federationId', 'my-fed');
+  window.history.replaceState(null, '', '/shows');
+  render(<App />);
+
+  expect((await screen.findByRole('link', { name: /PPV Far Future PPV/ })).getAttribute('href')).toBe('/show/far-future');
+  expect((screen.getByRole('link', { name: 'Edit card: Far Future PPV' })).getAttribute('href')).toBe('/show/far-future/book');
+  expect(screen.getAllByRole('link', { name: /Edit card:/ })).toHaveLength(1);
 });
 
 it('retries the requested page after a Next request fails', async () => {
