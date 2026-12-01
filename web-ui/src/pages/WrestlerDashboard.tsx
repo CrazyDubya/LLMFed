@@ -97,8 +97,8 @@ export default function WrestlerDashboard() {
   return (
     <div className="min-h-screen bg-[#0f0f14]">
       {/* Header */}
-      <header className="bg-[#1a1a24] border-b border-gray-800 px-6 py-4">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
+      <header className="bg-[#1a1a24] border-b border-gray-800 px-4 sm:px-6 py-4">
+        <div className="max-w-7xl mx-auto flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-2xl font-bold text-amber-400">{wrestler?.name || 'Loading...'}</h1>
             <p className="text-sm text-gray-400">
@@ -111,40 +111,40 @@ export default function WrestlerDashboard() {
               </span>
             </p>
           </div>
-          <div className="flex items-center gap-4">
-            <span className={`text-sm ${wrestler?.condition > 70 ? 'text-green-400' : wrestler?.condition > 40 ? 'text-yellow-400' : 'text-red-400'}`}>
+          <div className="flex flex-wrap items-center gap-2 whitespace-nowrap sm:gap-4">
+            <span className={`basis-full text-sm sm:basis-auto ${wrestler?.condition > 70 ? 'text-green-400' : wrestler?.condition > 40 ? 'text-yellow-400' : 'text-red-400'}`}>
               Condition: {wrestler?.condition || 0}%
             </span>
             <button
               onClick={() => advanceManually(1)}
               disabled={dayActionPending}
-              className="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
+              className="px-3 sm:px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
             >
               {advancing ? 'Advancing...' : 'Next Day'}
             </button>
             <button
               onClick={() => advanceManually(7)}
               disabled={dayActionPending}
-              className="px-4 py-2 bg-amber-700 hover:bg-amber-600 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
+              className="px-3 sm:px-4 py-2 bg-amber-700 hover:bg-amber-600 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
             >
               Next Week
             </button>
-            <button onClick={exitGame} className="text-gray-500 hover:text-gray-300 text-sm">Exit</button>
+            <button onClick={exitGame} className="px-2 py-2 text-gray-500 hover:text-gray-300 text-sm sm:px-0 sm:py-0">Exit</button>
           </div>
         </div>
       </header>
 
       {error && (
-        <div className="max-w-7xl mx-auto px-6 mt-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-4">
           <div className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
             {error} <button onClick={() => setError('')} className="ml-2 text-red-300">dismiss</button>
           </div>
         </div>
       )}
 
-      <div className="max-w-7xl mx-auto px-6 mt-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6">
         {/* Tabs */}
-        <div className="flex gap-1 mb-6">
+        <div className="flex flex-wrap gap-1 mb-6">
           {(['stats', 'train', 'career', 'world'] as const).map(t => (
             <button
               key={t}
@@ -158,8 +158,8 @@ export default function WrestlerDashboard() {
 
         {/* Stats Tab */}
         {tab === 'stats' && stats && (
-          <div className="grid grid-cols-2 gap-6">
-            <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-6">
+          <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2">
+            <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 sm:p-6">
               <h3 className="text-white font-medium mb-4">In-Ring Abilities</h3>
               {statBar('Power', stats.power)}
               {statBar('Speed', stats.speed)}
@@ -170,7 +170,7 @@ export default function WrestlerDashboard() {
               {statBar('Stamina', stats.stamina)}
               {statBar('Toughness', stats.toughness)}
             </div>
-            <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-6">
+            <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 sm:p-6">
               <h3 className="text-white font-medium mb-4">Character & Presence</h3>
               {statBar('Charisma', stats.charisma)}
               {statBar('Mic Skill', stats.mic_skill)}
