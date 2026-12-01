@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from agent_service.database import get_db_sync
 from api_gateway.security import get_current_user, TokenData
 from game_service.snapshot_service import (
+    BranchPlayerMissingError,
     SnapshotLimitError,
     delete_snapshot,
     get_snapshot,
@@ -178,13 +179,16 @@ def api_restore_snapshot(
             base = snap.world_name or "Restored"
             branch_name = f"{base} - {snap.name}"
 
-    return restore_snapshot(
-        db,
-        snapshot_data=snap.data,
-        create_new_world=body.create_new_world,
-        branch_player=source_player if body.create_new_world else None,
-        branch_name=branch_name,
-    )
+    try:
+        return restore_snapshot(
+            db,
+            snapshot_data=snap.data,
+            create_new_world=body.create_new_world,
+            branch_player=source_player if body.create_new_world else None,
+            branch_name=branch_name,
+        )
+    except BranchPlayerMissingError as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
 
 @router.get("/compare", response_model=List[SnapshotDiff])

@@ -130,6 +130,10 @@ class SnapshotLimitError(ValueError):
     """Raised when a world already has the maximum allowed checkpoints."""
 
 
+class BranchPlayerMissingError(ValueError):
+    """Raised when the branching player's entity did not exist in the checkpoint."""
+
+
 def save_snapshot(
     db: Session,
     world_id: str,
@@ -465,8 +469,20 @@ def _setup_branch_player_and_npcs(
     if branch_player is not None:
         if branch_player.player_type == "promoter" and branch_player.federation_id:
             claimed_fed_id = fed_ids.get(branch_player.federation_id)
+            if claimed_fed_id is None:
+                db.rollback()
+                raise BranchPlayerMissingError(
+                    "Cannot open this checkpoint as a branch: your federation "
+                    "did not exist when this checkpoint was saved."
+                )
         elif branch_player.player_type == "wrestler" and branch_player.wrestler_id:
             claimed_wrestler_id = wrestler_ids.get(branch_player.wrestler_id)
+            if claimed_wrestler_id is None:
+                db.rollback()
+                raise BranchPlayerMissingError(
+                    "Cannot open this checkpoint as a branch: your wrestler "
+                    "did not exist when this checkpoint was saved."
+                )
 
         created_player = PlayerDB(
             user_id=branch_player.user_id,

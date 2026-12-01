@@ -592,4 +592,43 @@ class TestDatabaseCheckpoints:
         s3 = save_snapshot(db_session, world_with_data.id, name="Save 3", max_per_world=2)
         assert s3.name == "Save 3"
 
+    def test_late_joiner_cannot_branch_checkpoint_predating_their_entity(self, db_session, world_with_data):
+        from game_service.snapshot_service import BranchPlayerMissingError
+        from models.core_models import PlayerDB, UserDB, WorldDB
+        from models.federation_models import GameFederationDB
+
+        # Take checkpoint before the late joiner exists
+        snapshot = create_snapshot(db_session, world_with_data.id, name="Early Save")
+        worlds_before = db_session.query(WorldDB).count()
+
+        late_user = UserDB(
+            email="late@test.com", username="late_joiner", password_hash="x",
+        )
+        db_session.add(late_user)
+        db_session.flush()
+        late_fed = GameFederationDB(
+            world_id=world_with_data.id, name="Late Fed", is_npc=False,
+        )
+        db_session.add(late_fed)
+        db_session.flush()
+        late_player = PlayerDB(
+            user_id=late_user.id,
+            world_id=world_with_data.id,
+            player_type="promoter",
+            federation_id=late_fed.id,
+        )
+        db_session.add(late_player)
+        db_session.commit()
+
+        with pytest.raises(BranchPlayerMissingError):
+            restore_snapshot(
+                db_session,
+                snapshot["data"],
+                create_new_world=True,
+                branch_player=late_player,
+            )
+
+        assert db_session.query(WorldDB).count() == worlds_before
+
+
 
