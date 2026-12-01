@@ -330,6 +330,42 @@ def test_queued_show_rejects_past_and_invalid_dates(booking_client, game_date):
         assert db.query(ShowDB).filter_by(federation_id=b.federation_id, name="Bad Date Show").count() == 0
 
 
+@pytest.mark.parametrize("invalid_fields", [
+    {"capacity": -100},
+    {"capacity": 100001},
+    {"capacity": 100.5},
+    {"name": ""},
+    {"name": "x" * 101},
+    {"show_type": "not-a-show-type"},
+    {"venue": "x" * 101},
+], ids=[
+    "negative-capacity", "excessive-capacity", "fractional-capacity",
+    "empty-name", "long-name", "invalid-show-type", "long-venue",
+])
+def test_queued_show_rejects_invalid_booking_fields(booking_client, invalid_fields):
+    b = booking_client
+    payload = {"name": "Invalid Show", "game_date": "2026-01-10", **invalid_fields}
+    direct = b.client.post(f"/game/federations/{b.federation_id}/shows", json=payload)
+    assert direct.status_code == 422, direct.text
+
+    world_url = f"/game/worlds/{b.world_id}"
+    queued = b.client.post(f"{world_url}/actions", json={
+        "action_type": "book_show",
+        "action_data": {"federation_id": b.federation_id, **payload},
+    })
+    assert queued.status_code == 202, queued.text
+    tick = b.client.post(f"{world_url}/tick")
+    assert tick.status_code == 200, tick.text
+
+    actions = b.client.get(f"{world_url}/actions")
+    assert actions.status_code == 200, actions.text
+    action, = actions.json()
+    assert action["status"] == "failed", action
+    assert action["result"] == {"error": "Invalid show booking fields"}
+    with b.sessions() as db:
+        assert db.query(ShowDB).filter_by(federation_id=b.federation_id, name=payload["name"]).count() == 0
+
+
 @pytest.mark.parametrize("date_fields, expected_date", [
     ({"game_date": "2026-01-04"}, "2026-01-04"),
     ({}, "2026-01-05"),
@@ -352,7 +388,28 @@ def test_tick_runs_valid_queued_show(booking_client, date_fields, expected_date)
     with b.sessions() as db:
         show = db.get(ShowDB, action["result"]["show_id"])
         assert show.game_date == expected_date
+        assert (show.show_type, show.venue, show.capacity) == ("weekly", "Local Arena", 5000)
         assert show.is_completed
+
+
+def test_queued_show_accepts_default_name_and_valid_capacity(booking_client):
+    b = booking_client
+    world_url = f"/game/worlds/{b.world_id}"
+    queued = b.client.post(f"{world_url}/actions", json={
+        "action_type": "book_show",
+        "action_data": {"federation_id": b.federation_id, "capacity": "100", "venue": None},
+    })
+    assert queued.status_code == 202, queued.text
+    tick = b.client.post(f"{world_url}/tick")
+    assert tick.status_code == 200, tick.text
+
+    actions = b.client.get(f"{world_url}/actions")
+    assert actions.status_code == 200, actions.text
+    action, = actions.json()
+    assert action["status"] == "completed", action
+    with b.sessions() as db:
+        show = db.get(ShowDB, action["result"]["show_id"])
+        assert (show.name, show.capacity, show.venue) == ("Live Event", 100, None)
 
 
 @pytest.mark.parametrize(

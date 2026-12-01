@@ -12,6 +12,7 @@ import random
 from datetime import datetime
 from typing import Callable
 
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from game_service.show_service import validate_show_date
@@ -20,6 +21,7 @@ from models.game_models import (
     WrestlerStatsDB, ContractDB, ShowDB, StorylineDB,
     GameFederationDB, PlayerDB, StableDB, ManagerDB, ManagerClientDB,
 )
+from models.game_schemas import ShowCreate
 
 logger = logging.getLogger(__name__)
 
@@ -281,14 +283,23 @@ class PlayerActionHandler:
             data.get("game_date", self.world.current_game_date),
             self._earliest_show_date or self.world.current_game_date,
         )
+        try:
+            booking = ShowCreate.model_validate({
+                "name": "Live Event",
+                "venue": "Local Arena",
+                **data,
+                "game_date": game_date,
+            })
+        except ValidationError:
+            raise ValueError("Invalid show booking fields") from None
         show = ShowDB(
             world_id=self.world.id,
             federation_id=data["federation_id"],
-            name=data.get("name", "Live Event"),
-            show_type=data.get("show_type", "weekly"),
-            venue=data.get("venue", "Local Arena"),
-            capacity=data.get("capacity", 5000),
-            game_date=game_date,
+            name=booking.name,
+            show_type=booking.show_type,
+            venue=booking.venue,
+            capacity=booking.capacity,
+            game_date=booking.game_date,
         )
         self.db.add(show)
         self.db.flush()
