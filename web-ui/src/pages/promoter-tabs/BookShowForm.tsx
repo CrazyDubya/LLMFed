@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../api/client';
+import { Link } from 'react-router-dom';
+import { api, type ShowSummary } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
 
 const fieldClass = 'w-full rounded border border-gray-700 bg-[#0f0f14] p-2 text-sm text-white';
@@ -27,6 +28,7 @@ export default function BookShowForm({ federationId, currentDate, defaultName, d
   const [capacity, setCapacity] = useState('5000');
   const [date, setDate] = useState<string>();
   const [pending, setPending] = useState<'book' | 'delete' | null>(null);
+  const [bookedShow, setBookedShow] = useState<Pick<ShowSummary, 'id' | 'name'> | null>(null);
   const inFlight = useRef(false);
   const [error, setError] = useState('');
   const selected = presets.data?.find(preset => preset.id === presetId);
@@ -69,10 +71,11 @@ export default function BookShowForm({ federationId, currentDate, defaultName, d
         event.preventDefault();
         if (!valid) return;
         void perform('book', async () => {
-          await api.createShow(federationId, {
+          const created = await api.createShow(federationId, {
             name: showName, show_type: type, venue: showVenue, capacity: showCapacity,
             game_date: showDate, preset_id: selected?.id,
           });
+          setBookedShow(created);
           await refreshShows();
         });
       }}>
@@ -142,6 +145,10 @@ export default function BookShowForm({ federationId, currentDate, defaultName, d
         <p id="show-date-hint" className="text-xs text-gray-400">Choose {currentDate} or later.</p>
       </fieldset>
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+      {bookedShow?.id && <p role="status" className="text-sm text-green-400">
+        Booked {bookedShow.name}.{' '}
+        <Link to={`/show/${bookedShow.id}/book`} className="text-amber-300 underline">Build Card</Link>
+      </p>}
       <div className="flex justify-end">
         <button type="submit" disabled={pending !== null || !valid}
           className="rounded bg-amber-600 px-4 py-2 text-sm text-white enabled:hover:bg-amber-500 disabled:bg-gray-700">

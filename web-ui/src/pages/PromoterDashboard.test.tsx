@@ -178,6 +178,38 @@ it('shows a newly booked show with its Build Card action after the dashboard rel
   await screen.findByRole('heading', { name: `Card Builder: ${created.name}` });
 });
 
+it('links to a new card even when all 20 listed shows are scheduled sooner', async () => {
+  const endpoint = '/game/federations/capped-fed';
+  const shows = Array.from({ length: 20 }, (_, index) => ({
+    id: `earlier-${index}`, name: `Earlier Show ${index + 1}`, game_date: '2026-01-05',
+  }));
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === `${endpoint}/shows` && options?.method === 'POST') {
+      return Response.json({ id: 'later-show', name: 'Summit Live Event', game_date: '2026-01-12' }, { status: 201 });
+    }
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'capped-user', username: 'promoter' },
+      '/game/worlds/capped-world': { current_game_date: '2026-01-04' },
+      [endpoint]: { name: 'Summit Wrestling', short_name: 'Summit' },
+      [`${endpoint}/shows?limit=20&order=booking`]: shows,
+    };
+    return Response.json(responses[path] ?? []);
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'capped-world', federationId: 'capped-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  fireEvent.click(screen.getByRole('button', { name: 'Shows' }));
+  fireEvent.change(screen.getByLabelText('Show date'), { target: { value: '2026-01-12' } });
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Book New Show' })));
+  expect(screen.queryByRole('heading', { name: 'Summit Live Event' })).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Earlier Show 20' })).toBeTruthy();
+  expect(within(screen.getByRole('status')).getByRole('link', { name: 'Build Card' }).getAttribute('href'))
+    .toBe('/show/later-show/book');
+});
+
 it('prefills setup from a show preset while leaving the booking date under promoter control', async () => {
   const endpoint = '/game/federations/preset-fed';
   const fetch = vi.fn(async (path: string) => {
