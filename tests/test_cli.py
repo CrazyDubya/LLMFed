@@ -159,10 +159,10 @@ class TestCLIExitCodes:
         assert not result.stderr
 
     @pytest.mark.parametrize("args", [["list"], ["status", "markup-world"]], ids=["list", "status"])
-    def test_world_reads_print_name_literally(self, replay_db, monkeypatch, args):
+    @pytest.mark.parametrize("name", ["API name [/house]", "API name [/house] \\"], ids=["markup", "backslash"])
+    def test_world_reads_print_name_literally(self, replay_db, monkeypatch, args, name):
         from models.game_models import WorldDB
 
-        name = "API name [/house]"
         with replay_db() as db:
             db.add(WorldDB(id="markup-world", name=name))
             db.commit()
@@ -172,10 +172,10 @@ class TestCLIExitCodes:
 
         assert result.exit_code == 0, result.exception
         if args[0] == "status":
-            assert f"World: {name}" in result.stdout
-            assert f"Name: {name}" in result.stdout
+            assert result.stdout.count(f"World: {name} ") == 1
+            assert result.stdout.count(f"Name: {name} ") == 1
         else:
-            assert name in result.stdout
+            assert result.stdout.count(f"{name} ") == 1
         assert not result.stderr
 
     @pytest.mark.parametrize("group", ["world", "sim"])

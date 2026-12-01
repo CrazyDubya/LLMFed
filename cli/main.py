@@ -27,6 +27,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 from rich.panel import Panel
+from rich.text import Text
 
 # Ensure project root is importable
 _root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -144,7 +145,7 @@ def world_list():
         for w in worlds:
             table.add_row(
                 str(w.id),
-                escape(w.name),
+                Text(w.name),
                 getattr(w, "current_game_date", "?"),
                 str(getattr(w, "current_tick", 0)),
                 "Y" if getattr(w, "is_active", True) else "N",
@@ -172,15 +173,16 @@ def world_status(world_id: str = typer.Argument(..., help="World ID")):
             GameWrestlerDB.world_id == world_id
         ).count()
 
-        name = escape(world.name)
         console.print(Panel(
-            f"Name: {name}\n"
-            f"Game Date: {getattr(world, 'current_game_date', '?')}\n"
-            f"Tick: {getattr(world, 'current_tick', 0)}\n"
-            f"Federations: {fed_count}\n"
-            f"Wrestlers: {wrestler_count}\n"
-            f"Active: {getattr(world, 'is_active', True)}",
-            title=f"World: {name}",
+            Text(
+                f"Name: {world.name}\n"
+                f"Game Date: {getattr(world, 'current_game_date', '?')}\n"
+                f"Tick: {getattr(world, 'current_tick', 0)}\n"
+                f"Federations: {fed_count}\n"
+                f"Wrestlers: {wrestler_count}\n"
+                f"Active: {getattr(world, 'is_active', True)}",
+            ),
+            title=Text(f"World: {world.name}"),
         ))
     finally:
         db.close()
