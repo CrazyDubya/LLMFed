@@ -425,6 +425,25 @@ class TestWorldTicker:
         assert world.current_tick == 7
         assert len(result["day_results"]) == 7
 
+    def test_failed_multi_day_tick_does_not_commit_earlier_days(self, db_session, world_with_player, monkeypatch):
+        world, _ = world_with_player
+        world_id = world.id
+        ticker = WorldTicker(db_session, world_id)
+        create_due_ppvs = ticker._create_due_promoter_ppvs
+
+        def fail_on_second_day(game_date):
+            if game_date == "2026-01-03":
+                raise RuntimeError("Second day failed")
+            create_due_ppvs(game_date)
+
+        monkeypatch.setattr(ticker, "_create_due_promoter_ppvs", fail_on_second_day)
+        with pytest.raises(RuntimeError, match="Second day failed"):
+            ticker.tick(7)
+
+        db_session.rollback()
+        assert db_session.get(WorldDB, world_id).current_game_date == "2026-01-01"
+        assert db_session.get(WorldDB, world_id).current_tick == 0
+
     def test_tick_processes_player_actions(self, db_session, world_with_player):
         world, player = world_with_player
 

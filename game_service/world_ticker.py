@@ -123,25 +123,29 @@ class WorldTicker:
         self.events: List[str] = []
 
     def tick(self, days: int = 1) -> dict:
-        """Advance the world by N game days. Returns a summary."""
+        """Advance the world by N game days in one transaction."""
         results = []
+        if days > 0:
+            world = lock_world_for_tick(self.db, self.world.id)
+            if world is None:
+                raise ValueError("World not found")
+            self.world = world
         for _ in range(days):
-            day_result = self._tick_one_day()
-            results.append(day_result)
-        return {
+            results.append(self._tick_one_day())
+            self.db.flush()
+        summary = {
             "world_id": self.world.id,
             "new_game_date": self.world.current_game_date,
             "new_tick": self.world.current_tick,
             "days_advanced": days,
             "day_results": results,
         }
+        if results:
+            self.db.commit()
+        return summary
 
     def _tick_one_day(self) -> dict:
         """Process one game day."""
-        world = lock_world_for_tick(self.db, self.world.id)
-        if world is None:
-            raise ValueError("World not found")
-        self.world = world
         self.events = []
         old_date = self.world.current_game_date
         new_date = advance_game_date(old_date)
@@ -204,8 +208,6 @@ class WorldTicker:
 
         # 18. Reset daily LLM budget window and log spend
         self._reset_llm_budget()
-
-        self.db.commit()
 
         return {
             "game_date": new_date,
