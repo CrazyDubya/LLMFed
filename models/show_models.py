@@ -5,7 +5,7 @@ match events, promos, and narrative/news logs.
 
 from sqlalchemy import (
     Column, String, Integer, Float, DateTime, JSON, ForeignKey, Text, Boolean,
-    Index,
+    Index, false,
 )
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
@@ -40,6 +40,7 @@ class ShowDB(Base):
     attendance = Column(Integer, nullable=True)
     game_date = Column(String(10), nullable=False)  # In-game date
     is_completed = Column(Boolean, default=False)
+    is_canceled = Column(Boolean, nullable=False, default=False, server_default=false())
     overall_rating = Column(Float, nullable=True)  # 0-5 stars average
     tv_rating = Column(Float, nullable=True)
     gate_revenue = Column(Float, nullable=True)

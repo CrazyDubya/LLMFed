@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
+from api_gateway.dependencies import require_world_write_access
 from api_gateway import websocket_hub
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
@@ -24,7 +25,7 @@ from game_service.world_service import (
 )
 from game_service.world_ticker import WorldTicker
 from game_service.player_action_handler import PlayerActionHandler
-from game_service.promo_service import generate_promo as svc_generate_promo
+from game_service.promo_service import PromoWrestlerNotFoundError, generate_promo as svc_generate_promo
 
 logger = logging.getLogger(__name__)
 
@@ -280,6 +281,7 @@ def api_generate_promo(
         world = get_world(db, world_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    require_world_write_access(db, current_user, world_id)
 
     try:
         promo = svc_generate_promo(
@@ -294,5 +296,7 @@ def api_generate_promo(
         db.commit()
         db.refresh(promo)
         return PromoResponse.model_validate(promo)
+    except PromoWrestlerNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
     except ValueError as e:
         _handle_value_error(e)

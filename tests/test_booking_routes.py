@@ -227,6 +227,9 @@ def test_tick_runs_show_booked_for_current_game_date(booking_client):
     future = b.client.post(shows_url, json={"name": "Future show", "game_date": "2026-01-06"})
     assert future.status_code == 201, future.text
     future_id = future.json()["id"]
+    for show_id in (b.show_id, future_id):
+        promo = b.client.post(f"/game/shows/{show_id}/promos", params={"wrestler_id": b.wrestler_ids[0]})
+        assert promo.status_code == 201, promo.text
 
     tick = b.client.post(f"/game/worlds/{b.world_id}/tick")
     assert tick.status_code == 200, tick.text
@@ -370,7 +373,7 @@ def test_queued_show_rejects_invalid_booking_fields(booking_client, invalid_fiel
     ({"game_date": "2026-01-04"}, "2026-01-04"),
     ({}, "2026-01-05"),
 ], ids=["outgoing-day", "default-incoming-day"])
-def test_tick_runs_valid_queued_show(booking_client, date_fields, expected_date):
+def test_tick_cancels_valid_queued_show_with_nothing_booked(booking_client, date_fields, expected_date):
     b = booking_client
     world_url = f"/game/worlds/{b.world_id}"
     queued = b.client.post(f"{world_url}/actions", json={
@@ -389,7 +392,8 @@ def test_tick_runs_valid_queued_show(booking_client, date_fields, expected_date)
         show = db.get(ShowDB, action["result"]["show_id"])
         assert show.game_date == expected_date
         assert (show.show_type, show.venue, show.capacity) == ("weekly", "Local Arena", 5000)
-        assert show.is_completed
+        assert not show.is_completed
+        assert show.is_canceled
 
 
 def test_queued_show_accepts_default_name_and_valid_capacity(booking_client):
@@ -621,6 +625,34 @@ def test_book_promo(booking_client, promo_type):
         assert segment["description"] != show.world_id
         assert promo.promo_type == (promo_type or "in_ring")
         assert promo.world_id == show.world_id
+        assert promo.game_date == show.game_date
+
+
+@pytest.mark.parametrize(
+    "speaker, target, message",
+    [
+        ("missing", None, "Wrestler not found in this world"),
+        ("outsider", None, "Wrestler not found in this world"),
+        ("local", "missing", "Wrestler not found in this world"),
+        ("local", "outsider", "Wrestler not found in this world"),
+        ("local", "local", "Promo speaker and target must be different wrestlers"),
+        ("empty", "local", "A promo target requires a speaker"),
+    ],
+    ids=["missing-speaker", "foreign-speaker", "missing-target", "foreign-target", "self-target", "target-alone"],
+)
+def test_book_promo_rejects_invalid_wrestlers(booking_client, speaker, target, message):
+    b = booking_client
+    ids = {"local": b.wrestler_ids[0], "outsider": b.outsider_id, "missing": "nonexistent-id", "empty": ""}
+    params = {"wrestler_id": ids[speaker]}
+    if target is not None:
+        params["target_wrestler_id"] = ids[target]
+
+    response = b.client.post(f"/game/shows/{b.show_id}/promos", params=params)
+    assert response.status_code == 400, response.text
+    assert response.json()["message"] == message
+    with b.sessions() as db:
+        assert db.query(PromoDB).count() == 0
+        assert db.query(ShowSegmentDB).count() == 0
 
 
 @pytest.mark.parametrize(

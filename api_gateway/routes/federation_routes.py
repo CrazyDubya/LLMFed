@@ -93,7 +93,11 @@ def api_list_shows(
     query = db.query(ShowDB).filter(ShowDB.federation_id == federation_id)
     if order == "booking":
         query = query.join(WorldDB, WorldDB.id == ShowDB.world_id)
-        bookable = ShowDB.is_completed.is_(False) & (ShowDB.game_date >= WorldDB.current_game_date)
+        bookable = (
+            ShowDB.is_completed.is_(False)
+            & ShowDB.is_canceled.is_(False)
+            & (ShowDB.game_date >= WorldDB.current_game_date)
+        )
         query = query.order_by(
             case((bookable, 0), else_=1),
             case((bookable, ShowDB.game_date)).asc(),

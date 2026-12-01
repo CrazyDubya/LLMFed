@@ -366,6 +366,10 @@ WORKED_SHOOT_FRAGMENTS = [
 # Promo generation (persona-aware, with legacy fallback)
 # ---------------------------------------------------------------------------
 
+class PromoWrestlerNotFoundError(ValueError):
+    """The speaker does not exist in the promo's world."""
+
+
 def generate_promo(db: Session, world_id: str, wrestler_id: str,
                    target_wrestler_id: str = None,
                    promo_type: str = "in_ring",
@@ -379,10 +383,11 @@ def generate_promo(db: Session, world_id: str, wrestler_id: str,
     Otherwise, generate from archetype templates (with legacy fallback).
     """
     wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == wrestler_id
+        GameWrestlerDB.id == wrestler_id,
+        GameWrestlerDB.world_id == world_id,
     ).first()
     if not wrestler:
-        raise ValueError("Wrestler not found")
+        raise PromoWrestlerNotFoundError("Wrestler not found")
 
     stats = db.query(WrestlerStatsDB).filter(
         WrestlerStatsDB.wrestler_id == wrestler_id

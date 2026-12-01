@@ -42,6 +42,18 @@ def load_active_goals_by_wrestler(db: Session, world_id: str) -> dict[str, list[
     return by_wrestler
 
 
+def load_pushes_by_wrestler(db: Session, world_id: str) -> dict[str, list[WrestlerPushDB]]:
+    """Load push records for the world's active wrestlers, oldest first."""
+    rows = db.query(WrestlerPushDB).join(GameWrestlerDB).filter(
+        GameWrestlerDB.world_id == world_id,
+        GameWrestlerDB.is_active,
+    ).order_by(WrestlerPushDB.created_at, WrestlerPushDB.id).all()
+    by_wrestler = defaultdict(list)
+    for push in rows:
+        by_wrestler[push.wrestler_id].append(push)
+    return by_wrestler
+
+
 def create_wrestler_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
                           active_goals: list[WrestlerGoalDB] | None = None):
     """Create structured goal records from the wrestler's career_goals JSON."""
@@ -66,7 +78,8 @@ def create_wrestler_goals(db: Session, wrestler: GameWrestlerDB, game_date: str,
 
 
 def evaluate_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
-                   active_goals: list[WrestlerGoalDB] | None = None):
+                   active_goals: list[WrestlerGoalDB] | None = None,
+                   pushes: list[WrestlerPushDB] | None = None):
     """Check progress on all active goals. Returns list of completed goal types."""
     active = active_goals
     if active is None:
@@ -75,16 +88,17 @@ def evaluate_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
             WrestlerGoalDB.status == "active",
         ).order_by(WrestlerGoalDB.id).all()
 
+    if pushes is None:
+        pushes = db.query(WrestlerPushDB).filter(
+            WrestlerPushDB.wrestler_id == wrestler.id,
+        ).order_by(WrestlerPushDB.created_at, WrestlerPushDB.id).all()
+
+    push = pushes[0] if pushes else None
+    tier_progress = _tier_progress(push)
+    has_main_event_push = any(row.push_tier == "main_event" for row in pushes)
     completed = []
-    tier_progress_cache = {}
-
-    def cached_tier_progress():
-        if "value" not in tier_progress_cache:
-            tier_progress_cache["value"] = _tier_progress(db, wrestler)
-        return tier_progress_cache["value"]
-
     for goal in active:
-        if _check_goal_completed(db, wrestler, goal):
+        if _check_goal_completed(db, wrestler, goal, has_main_event_push=has_main_event_push):
             goal.status = "completed"
             goal.completed_date = game_date
             goal.progress = 100
@@ -100,7 +114,7 @@ def evaluate_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
                 description=f"Achieved career goal: {goal.goal_type}",
             ))
         else:
-            goal.progress = _estimate_goal_progress(db, wrestler, goal, cached_tier_progress)
+            goal.progress = _estimate_goal_progress(db, wrestler, goal, tier_progress)
 
             # Frustration grows when stuck
             goal.frustration = min(100, (goal.frustration or 0) + GOAL_FRUSTRATION_PER_WEEK)
@@ -112,9 +126,6 @@ def evaluate_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
                     wrestler.alignment_momentum = (wrestler.alignment_momentum or 0) + GOAL_FRUSTRATION_ALIGNMENT_SHIFT
 
     # Glass ceiling detection
-    push = db.query(WrestlerPushDB).filter(
-        WrestlerPushDB.wrestler_id == wrestler.id,
-    ).first()
     if push and (push.weeks_at_tier or 0) > GLASS_CEILING_WEEKS:
         title_goals = [g for g in active if g.goal_type in TITLE_GOAL_TYPES]
         for g in title_goals:
@@ -130,7 +141,8 @@ def evaluate_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
     return completed
 
 
-def _check_goal_completed(db: Session, wrestler: GameWrestlerDB, goal: WrestlerGoalDB) -> bool:
+def _check_goal_completed(db: Session, wrestler: GameWrestlerDB, goal: WrestlerGoalDB, *,
+                          has_main_event_push: bool | None = None) -> bool:
     """Check if a specific goal has been achieved."""
     gt = goal.goal_type
 
@@ -189,6 +201,8 @@ def _check_goal_completed(db: Session, wrestler: GameWrestlerDB, goal: WrestlerG
             wrestler.morale or 0) >= GOAL_EARN_RESPECT_MORALE
 
     if gt == "make_it_to_main_event":
+        if has_main_event_push is not None:
+            return has_main_event_push
         push = db.query(WrestlerPushDB).filter(
             WrestlerPushDB.wrestler_id == wrestler.id,
             WrestlerPushDB.push_tier == "main_event",
@@ -201,34 +215,25 @@ def _check_goal_completed(db: Session, wrestler: GameWrestlerDB, goal: WrestlerG
     return False
 
 
-def _tier_progress(db: Session, wrestler: GameWrestlerDB) -> float:
+def _tier_progress(push: WrestlerPushDB | None) -> int:
     """0-100 progress toward main_event based on current push tier."""
     from game_service.booking_vision_service import PUSH_TIERS
-    push = db.query(WrestlerPushDB).filter(
-        WrestlerPushDB.wrestler_id == wrestler.id,
-    ).first()
     if not push or push.push_tier not in PUSH_TIERS:
-        return 0.0
+        return 0
     rank = PUSH_TIERS.index(push.push_tier)
-    return (len(PUSH_TIERS) - 1 - rank) / (len(PUSH_TIERS) - 1) * 100
+    return int((len(PUSH_TIERS) - 1 - rank) / (len(PUSH_TIERS) - 1) * 100)
 
 
 def _estimate_goal_progress(db: Session, wrestler: GameWrestlerDB, goal: WrestlerGoalDB,
-                            tier_progress_fn=None) -> int:
-    """Estimate 0-100 fractional progress toward a still-active goal.
-
-    tier_progress_fn, if given, is called instead of re-querying
-    WrestlerPushDB — callers evaluating multiple goals for the same
-    wrestler in one pass can memoize it once and reuse it here.
-    """
+                            tier_progress: int) -> int:
+    """Estimate 0-100 fractional progress toward a still-active goal."""
     gt = goal.goal_type
-    get_tier_progress = tier_progress_fn or (lambda: _tier_progress(db, wrestler))
 
     if gt in ("win_title", "become_champion", "win_first_title", "one_more_title_run"):
-        return int(get_tier_progress())
+        return tier_progress
 
     if gt == "main_event_ppv":
-        return int(get_tier_progress())
+        return tier_progress
 
     if gt in ("have_5_star_match", "5_star_match"):
         best = db.query(MatchDB).join(MatchParticipantDB).filter(
@@ -253,7 +258,7 @@ def _estimate_goal_progress(db: Session, wrestler: GameWrestlerDB, goal: Wrestle
         return int(max(0, min(100, (pop_pct + morale_pct) / 2)))
 
     if gt == "make_it_to_main_event":
-        return int(get_tier_progress())
+        return tier_progress
 
     if gt == "headline_biggest_show":
         return int(max(0, min(100, (wrestler.popularity or 0) / GOAL_HEADLINE_POP * 100)))

@@ -81,6 +81,8 @@ def _require_open_show(db: Session, show_id: str, *, action: str = "book") -> Sh
         raise ValueError("Show not found")
     if show.is_completed:
         raise ValueError(f"Cannot {action} segments on a completed show")
+    if show.is_canceled:
+        raise ValueError(f"Cannot {action} segments on a canceled show")
     return show
 
 
@@ -304,6 +306,21 @@ def _book_promo_segment(db: Session, show: ShowDB,
                         world_id: str = None,
                         game_date: str = None,
                         promo_type: str = "in_ring") -> ShowSegmentDB:
+    if target_wrestler_id is not None:
+        if not wrestler_id:
+            raise ValueError("A promo target requires a speaker")
+        if wrestler_id == target_wrestler_id:
+            raise ValueError("Promo speaker and target must be different wrestlers")
+
+    wrestler_ids = {wid for wid in (wrestler_id, target_wrestler_id) if wid is not None}
+    if wrestler_ids:
+        wrestlers = db.query(GameWrestlerDB.id).filter(
+            GameWrestlerDB.world_id == show.world_id,
+            GameWrestlerDB.id.in_(wrestler_ids),
+        ).all()
+        if len(wrestlers) != len(wrestler_ids):
+            raise ValueError("Wrestler not found in this world")
+
     show_id = show.id
     if position is None:
         position = _get_next_segment_position(db, show_id)
@@ -319,7 +336,7 @@ def _book_promo_segment(db: Session, show: ShowDB,
             target_wrestler_id=target_wrestler_id,
             content=description,
             promo_type=promo_type,
-            game_date=game_date,
+            game_date=game_date or show.game_date,
         )
         db.add(promo)
         db.flush()

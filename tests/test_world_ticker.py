@@ -16,7 +16,7 @@ from models.game_models import (
     ContractDB, GameFederationDB, ManagerClientDB, ManagerDB, TagTeamDB, WorldDB,
 )
 from game_service import ppv_calendar_service
-from game_service.show_service import book_match, create_show
+from game_service.show_service import book_match, book_promo_segment, create_show
 from game_service.world_service import create_world, create_player
 from game_service.world_ticker import WorldTicker, advance_game_date, get_day_of_week
 
@@ -60,6 +60,34 @@ class TestDateUtils:
 
 
 class TestWorldTicker:
+    @pytest.mark.parametrize("show_type", ["weekly", "ppv"])
+    def test_blank_show_is_canceled_without_payout(self, db_session, show_type):
+        db_session.autoflush = False
+        world = WorldDB(name="Empty Card World", current_game_date="2026-01-01")
+        fed = GameFederationDB(world=world, name="Test Fed", is_npc=False, budget=50000)
+        show = ShowDB(world=world, federation=fed, name="Empty Card",
+                      game_date="2026-01-02", show_type=show_type)
+        db_session.add_all([world, fed, show])
+        db_session.commit()
+
+        ticker = WorldTicker(db_session, world.id)
+        result = ticker.tick(1)
+
+        assert show.attendance == 0
+        assert show.gate_revenue == 0
+        assert show.is_canceled is True
+        assert show.is_completed is False
+        assert show.overall_rating is None
+        assert show.tv_rating is None
+        assert (show.ppv_buys or 0) == 0
+        assert fed.weekly_revenue == 0
+        assert fed.budget == 50000
+        assert "Show canceled: Empty Card (nothing booked)" in result["day_results"][0]["events"]
+        with pytest.raises(ValueError, match="canceled show"):
+            book_promo_segment(db_session, show.id, description="Too late")
+        retry = ticker.tick(1)
+        assert not any("Empty Card" in event for event in retry["day_results"][0]["events"])
+
     def test_expiring_contract_does_not_count_as_underpaid(self, db_session):
         db_session.autoflush = False
         world = WorldDB(name="Expiry Test World", current_game_date="2026-01-05")
@@ -127,7 +155,59 @@ class TestWorldTicker:
         ticker.tick(days_until_opening)
         for event in opening_ppvs.values():
             assert event.is_completed
-            assert db_session.get(ShowDB, event.show_id).is_completed
+            show = db_session.get(ShowDB, event.show_id)
+            assert show.game_date == expected_date
+            assert show.is_completed is bool(show.segments)
+            assert show.is_canceled is not bool(show.segments)
+
+    @pytest.mark.parametrize("npc_count", [0, 3])
+    def test_npc_decisions_batch_todays_ppv_lookup(self, db_session, monkeypatch, npc_count):
+        game_date = "2026-01-05"
+        world = WorldDB(name="PPV Test", current_game_date=game_date)
+        other_world = WorldDB(name="Other World")
+        npc_feds = [GameFederationDB(world=world, name=f"NPC {i}", is_npc=True) for i in range(npc_count)]
+        excluded_feds = [
+            GameFederationDB(world=world, name="Player Fed", is_npc=False),
+            GameFederationDB(world=world, name="Inactive Fed", is_npc=True, is_active=False),
+            GameFederationDB(world=other_world, name="Other Fed", is_npc=True),
+        ]
+        db_session.add_all(npc_feds + excluded_feds)
+        db_session.flush()
+
+        def add_ppv(fed, name, date=game_date, is_completed=False):
+            db_session.add(PPVEventDB(
+                world_id=fed.world_id, federation_id=fed.id, name=name,
+                scheduled_date=date, is_completed=is_completed,
+            ))
+
+        for fed in excluded_feds:
+            add_ppv(fed, "Excluded")
+        if npc_feds:
+            add_ppv(npc_feds[0], "Completed", is_completed=True)
+            add_ppv(npc_feds[0], "First")
+            add_ppv(npc_feds[0], "Same-day duplicate")
+            add_ppv(npc_feds[1], "Second")
+            add_ppv(npc_feds[2], "Tomorrow", date="2026-01-06")
+        db_session.commit()
+        ticker = WorldTicker(db_session, world.id)
+        booked = []
+        monkeypatch.setattr(ticker, "_npc_book_ppv_show", lambda fed, ppv: booked.append((fed.name, ppv.name)))
+        monkeypatch.setattr(ticker, "_npc_book_weekly_show", Mock())
+        monkeypatch.setattr(ticker, "_npc_vision_check", Mock())
+        ppv_selects = []
+
+        def count_ppvs(conn, cursor, statement, parameters, context, executemany):
+            if statement.startswith("SELECT") and "FROM ppv_events" in statement:
+                ppv_selects.append(statement)
+
+        sqlalchemy_event.listen(db_session.bind, "before_cursor_execute", count_ppvs)
+        try:
+            ticker._npc_decisions()
+        finally:
+            sqlalchemy_event.remove(db_session.bind, "before_cursor_execute", count_ppvs)
+
+        assert len(ppv_selects) == bool(npc_count)
+        assert booked == ([("NPC 0", "First"), ("NPC 1", "Second")] if npc_count else [])
 
     def test_tick_skips_match_if_competitor_is_injured_after_booking(self, db_session, world_with_player):
         db_session.autoflush = False
