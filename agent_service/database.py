@@ -1,6 +1,7 @@
 import os
 import logging
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import declarative_base, sessionmaker
 
@@ -80,16 +81,25 @@ def _model_base():
     return ModelBase
 
 
+def _initialize_tables(conn: Connection) -> None:
+    _model_base().metadata.create_all(conn)
+    if conn.dialect.name == "sqlite":
+        inspector = inspect(conn)
+        if not inspector.has_table("alembic_version") and not any(
+            column["name"] == "is_canceled" for column in inspector.get_columns("shows")
+        ):
+            conn.exec_driver_sql("ALTER TABLE shows ADD COLUMN is_canceled BOOLEAN DEFAULT 0 NOT NULL")
+
+
 async def init_db():
     """Initialize the database tables asynchronously."""
-    model_base = _model_base()
     async with engine.begin() as conn:
-        await conn.run_sync(model_base.metadata.create_all)
+        await conn.run_sync(_initialize_tables)
         logger.info("Database initialized successfully.")
 
 
 def init_db_sync():
     """Initialize the database tables synchronously (CLI/script use)."""
-    model_base = _model_base()
-    model_base.metadata.create_all(bind=sync_engine)
+    with sync_engine.begin() as conn:
+        _initialize_tables(conn)
     logger.info("Database initialized successfully (sync).")

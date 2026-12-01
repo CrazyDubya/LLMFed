@@ -140,6 +140,8 @@ For dev/run commands and project layout, see [AGENTS.md](AGENTS.md).
    python -c "import asyncio; from agent_service.database import init_db; asyncio.run(init_db())"
    ```
 
+   Re-run this command (or `llmfed init`) after updating an existing local SQLite database to add show cancellation support without losing your worlds.
+
    Alembic has checked-in revisions for the current schema. Use `alembic upgrade head` for migration-managed environments; `create_all()` is intended only for local development/tests. Review schema parity and the production migration workflow in [docs/STATUS.md](docs/STATUS.md).
 
 6. **Start the server**
