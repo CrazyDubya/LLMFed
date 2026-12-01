@@ -392,6 +392,9 @@ def remove_segment(db: Session, show_id: str, segment_id: str) -> bool:
         return False
 
     match, promo = segment.match, segment.promo
+    if segment.is_completed or (match is not None and match.is_completed):
+        raise ValueError("Cannot remove a completed segment")
+
     world_id = segment.show.world_id
     db.delete(segment)
     db.flush()

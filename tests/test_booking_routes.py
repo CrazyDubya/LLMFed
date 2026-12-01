@@ -971,6 +971,30 @@ def test_remove_segment_rejects_closed_show(booking_client, status):
         assert db.get(PromoDB, segment["promo_id"]) is not None
 
 
+@pytest.mark.parametrize(("kind", "completed_row"), [
+    ("matches", ShowSegmentDB),
+    ("matches", MatchDB),
+    ("promos", ShowSegmentDB),
+])
+def test_remove_segment_rejects_completed_booking_on_pending_show(booking_client, kind, completed_row):
+    b = booking_client
+    segment = _book_removal_test_segment(b, kind)
+    with b.sessions.begin() as db:
+        completed_id = segment["id"] if completed_row is ShowSegmentDB else segment["match_id"]
+        db.get(completed_row, completed_id).is_completed = True
+
+    response = b.client.delete(f"/game/shows/{b.show_id}/segments/{segment['id']}")
+    assert response.status_code == 400, response.text
+    assert response.json()["message"] == "Cannot remove a completed segment"
+    with b.sessions() as db:
+        assert not db.get(ShowDB, b.show_id).is_completed
+        assert db.get(ShowSegmentDB, segment["id"]) is not None
+        if kind == "matches":
+            assert db.get(MatchDB, segment["match_id"]) is not None
+        else:
+            assert db.get(PromoDB, segment["promo_id"]) is not None
+
+
 @pytest.mark.parametrize("case", ["subset", "empty", "duplicate", "extra", "unknown", "other-show"])
 def test_reorder_card_rejects_incomplete_permutation(booking_client, case):
     b = booking_client
