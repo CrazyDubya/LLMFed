@@ -14,7 +14,7 @@ import logging
 from datetime import date
 
 from sqlalchemy import and_, func, update
-from sqlalchemy.orm import Session, aliased, selectinload
+from sqlalchemy.orm import Query, Session, aliased, selectinload
 
 from game_service.world_service import lock_world_for_tick
 from models.game_models import (
@@ -25,6 +25,18 @@ from models.game_models import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def lock_show_query(query: Query[ShowDB]) -> Query[ShowDB]:
+    """Lock matching shows through transaction end before reading their cards.
+
+    SQLite ignores FOR UPDATE, so take its transaction-wide writer lock with
+    an update that preserves the show's timestamp and all other data.
+    """
+    if query.session.get_bind(mapper=ShowDB).dialect.name == "sqlite":
+        query.update({ShowDB.updated_at: ShowDB.updated_at}, synchronize_session=False)
+    return query.with_for_update()
+
 
 # ---------------------------------------------------------------------------
 # Booking constants
@@ -313,7 +325,8 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
                 planned_finish: str = "pinfall",
                 position: int = None,
                 planned_duration_minutes: int | None = None,
-                *, segment: ShowSegmentDB | None = None) -> ShowSegmentDB:
+                *, segment: ShowSegmentDB | None = None,
+                allow_inactive: bool = False) -> ShowSegmentDB:
     match_type = _normalize_match_type(match_type)
     show_id = show.id
     if is_title_match and not championship_id:
@@ -343,7 +356,7 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
     missing = [wid for wid in wrestler_ids if wid not in wrestlers]
     if missing:
         raise ValueError(f"Wrestlers not found in this world: {', '.join(missing)}")
-    if any(not wrestler.is_active for wrestler in wrestlers.values()):
+    if not allow_inactive and any(not wrestler.is_active for wrestler in wrestlers.values()):
         raise ValueError("Match participants must be active")
     if planned_winner_id and planned_winner_id not in wrestlers:
         raise ValueError("Planned winner must be a match participant")
