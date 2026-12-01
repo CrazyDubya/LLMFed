@@ -40,6 +40,8 @@ def create_stable(
     group_finisher_name: str = None,
     manager_id: str = None,
     game_date: str = None,
+    *,
+    commit: bool = True,
 ) -> StableDB:
     """Form a new stable with founding members."""
     all_member_ids = set(founding_member_ids) | {leader_id}
@@ -92,7 +94,7 @@ def create_stable(
             importance=8,
         ))
 
-    db.commit()
+    db.commit() if commit else db.flush()
     logger.info("Stable '%s' formed with %d members in world %s", name, len(all_member_ids), world_id)
     return stable
 
@@ -103,6 +105,8 @@ def add_member(
     wrestler_id: str,
     role: str = "recruit",
     game_date: str = None,
+    *,
+    commit: bool = True,
 ) -> StableMemberDB:
     """Add a wrestler to an existing stable.  New members start as recruits
     with modest loyalty — they need to prove themselves."""
@@ -136,7 +140,7 @@ def add_member(
         importance=6,
     ))
 
-    db.commit()
+    db.commit() if commit else db.flush()
     return member
 
 
@@ -146,6 +150,8 @@ def remove_member(
     wrestler_id: str,
     game_date: str = None,
     was_expelled: bool = False,
+    *,
+    commit: bool = True,
 ) -> bool:
     """Remove a wrestler from a stable.  If the leader is removed, the
     highest-influence remaining member becomes the new leader."""
@@ -180,11 +186,11 @@ def remove_member(
             stable_id=stable_id, is_active=True
         ).count()
         if active_count < 2:
-            dissolve_stable(db, stable_id, game_date, reason="too few members")
+            dissolve_stable(db, stable_id, game_date, reason="too few members", commit=commit)
         elif was_leader:
             _auto_promote_leader(db, stable, game_date)
 
-    db.commit()
+    db.commit() if commit else db.flush()
     return True
 
 
@@ -235,6 +241,8 @@ def dissolve_stable(
     stable_id: str,
     game_date: str = None,
     reason: str = "disbanded",
+    *,
+    commit: bool = True,
 ) -> bool:
     """Dissolve a stable — all members are released."""
     stable = db.query(StableDB).filter_by(id=stable_id, is_active=True).first()
@@ -260,7 +268,7 @@ def dissolve_stable(
         importance=8,
     ))
 
-    db.commit()
+    db.commit() if commit else db.flush()
     logger.info("Stable '%s' dissolved: %s", stable.name, reason)
     return True
 
@@ -351,7 +359,7 @@ def get_wrestler_stable(db: Session, wrestler_id: str) -> dict:
 # Internal Drama Engine — called daily from world_ticker
 # ---------------------------------------------------------------------------
 
-def tick_stable_dynamics(db: Session, stable: StableDB, game_date: str = None):
+def tick_stable_dynamics(db: Session, stable: StableDB, game_date: str = None, *, commit: bool = True):
     """Process one day of internal faction politics.
 
     This is the heart of the faction system — loyalty drifts, influence
@@ -418,7 +426,7 @@ def tick_stable_dynamics(db: Session, stable: StableDB, game_date: str = None):
     if stable.cohesion < 20:
         _check_betrayal_seed(db, stable, members, game_date)
 
-    db.commit()
+    db.commit() if commit else db.flush()
 
 
 def process_match_result_for_stables(
@@ -427,6 +435,8 @@ def process_match_result_for_stables(
     loser_id: str,
     world_id: str,
     game_date: str = None,
+    *,
+    commit: bool = True,
 ):
     """Called after a match to update stable dynamics based on results.
 
@@ -479,7 +489,7 @@ def process_match_result_for_stables(
             else:
                 loser_member.loyalty = max(0, loser_member.loyalty - 1)
 
-    if changed:
+    if changed and commit:
         db.commit()
     else:
         db.flush()

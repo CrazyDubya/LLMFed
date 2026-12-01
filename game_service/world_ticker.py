@@ -19,7 +19,7 @@ from game_service.ticker_query_helpers import (
 )
 from game_service import inter_federation_service
 from game_service.player_action_handler import PlayerActionHandler
-from game_service.ppv_calendar_service import lock_ppv_calendar_world
+from game_service.world_service import lock_world_for_tick
 from game_service.wrestler_lifecycle_service import recover_injury
 import logging
 import os
@@ -138,7 +138,7 @@ class WorldTicker:
 
     def _tick_one_day(self) -> dict:
         """Process one game day."""
-        world = lock_ppv_calendar_world(self.db, self.world.id)
+        world = lock_world_for_tick(self.db, self.world.id)
         if world is None:
             raise ValueError("World not found")
         self.world = world
@@ -238,16 +238,6 @@ class WorldTicker:
                 action.status = "failed"
                 action.result = {"error": str(e)}
                 logger.warning(f"Player action {action.id} failed: {e}")
-                # NOTE: some action handlers (stable_service, manager_service)
-                # commit internally mid-operation, so a savepoint around this
-                # whole call can't safely roll back a partial failure without
-                # also breaking those handlers' own commits (tried and
-                # reverted — see PR history). A partial-write leak here is a
-                # real but narrower gap than it looks: it only affects
-                # handlers that stage without committing (e.g. the world.
-                # world_config write in _action_open_challenge) and would
-                # need those handlers' self-commit inconsistency resolved
-                # first to fix safely.
 
     # ------------------------------------------------------------------
     # Phase 2: NPC AI decisions
@@ -1122,7 +1112,7 @@ class WorldTicker:
                 world_id=self.world.id, is_active=True
             ).all()
             for stable in stables:
-                stable_svc.tick_stable_dynamics(self.db, stable, game_date)
+                stable_svc.tick_stable_dynamics(self.db, stable, game_date, commit=False)
             if stables:
                 self.events.append(f"Faction dynamics processed for {len(stables)} stable(s)")
         except Exception as e:

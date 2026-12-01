@@ -580,6 +580,7 @@ class PlayerActionHandler:
             group_finisher_name=data.get("group_finisher_name"),
             manager_id=data.get("manager_id"),
             game_date=self.world.current_game_date,
+            commit=False,
         )
         return {"stable_id": stable.id, "name": stable.name}
 
@@ -594,6 +595,7 @@ class PlayerActionHandler:
         member = stable_svc.add_member(
             self.db, stable_id, wrestler_id, role,
             game_date=self.world.current_game_date,
+            commit=False,
         )
         wrestler = self.db.query(GameWrestlerDB).filter_by(id=wrestler_id).first()
         return {"member_id": member.id, "role": member.role,
@@ -609,6 +611,7 @@ class PlayerActionHandler:
         result = stable_svc.remove_member(
             self.db, stable_id, wrestler_id,
             game_date=self.world.current_game_date,
+            commit=False,
         )
         if not result:
             raise ValueError("Member not found in stable")
@@ -624,7 +627,7 @@ class PlayerActionHandler:
         stable = self.db.query(StableDB).filter_by(id=stable_id).first()
         if not stable:
             raise ValueError("Stable not found")
-        stable_svc.dissolve_stable(self.db, stable_id, game_date=self.world.current_game_date)
+        stable_svc.dissolve_stable(self.db, stable_id, game_date=self.world.current_game_date, commit=False)
         return {"dissolved": True, "name": stable.name}
 
     # --- Manager actions ---
@@ -641,6 +644,7 @@ class PlayerActionHandler:
             role=data.get("role", "manager"),
             specialization=data.get("specialization", "all_around"),
             game_date=self.world.current_game_date,
+            commit=False,
         )
         return {"bond_id": bond.id, "effectiveness": bond.effectiveness}
 
@@ -656,6 +660,7 @@ class PlayerActionHandler:
             archetype=data.get("archetype", "scheming_manager"),
             federation_id=data.get("federation_id"),
             catchphrase=data.get("catchphrase"),
+            commit=False,
         )
         return {"manager_id": mgr.id, "name": mgr.name}
 
@@ -667,6 +672,7 @@ class PlayerActionHandler:
             raise ValueError("bond_id required")
         result = mgr_svc.remove_manager(
             self.db, bond_id, game_date=self.world.current_game_date,
+            commit=False,
         )
         if not result:
             raise ValueError("Bond not found")

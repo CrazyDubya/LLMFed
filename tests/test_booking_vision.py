@@ -574,6 +574,95 @@ def test_build_card_after_rollover_reuses_canceled_show(db_session, calendar_cli
     assert db_session.query(ShowDB).filter_by(world_id=world.id, federation_id=fed.id).count() == 1
 
 
+@pytest.mark.parametrize("queued_manager", [False, True])
+def test_booking_first_match_while_tick_cancels_empty_ppv(tmp_path, monkeypatch, queued_manager):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, get_ident
+
+    from fastapi import HTTPException
+    from sqlalchemy import event as sqlalchemy_event
+
+    from api_gateway.routes.booking_routes import api_book_match
+    from api_gateway.security import TokenData
+    from game_service.show_service import create_show
+    from game_service.world_ticker import WorldTicker
+    from models.game_models import PlayerActionDB, PlayerDB, ShowDB, ShowSegmentDB, UserDB
+    from models.game_schemas import MatchBooking
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'booking-rollover.db'}")
+    Base.metadata.create_all(bind=engine)
+    sessions = sessionmaker(bind=engine, autoflush=False)
+    with sessions.begin() as db:
+        world = _create_world(db)
+        fed = _create_fed(db, is_npc=False)
+        db.add(UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused"))
+        player = PlayerDB(user_id="owner", world_id=world.id, player_type="promoter", federation_id=fed.id)
+        db.add(player)
+        participants = [_create_wrestler(db).id for _ in range(2)]
+        show_id = create_show(db, world.id, fed.id, "Rollover", "ppv", game_date="2026-01-16").id
+        if queued_manager:
+            db.add(PlayerActionDB(
+                world_id=world.id, player_id=player.id, action_type="create_manager",
+                action_data={"name": "Rollover Manager", "federation_id": fed.id},
+            ))
+
+    checked, booking_write, resume = Event(), Event(), Event()
+    simulate_shows = WorldTicker._simulate_shows
+
+    def pause_before_tick_commit(ticker, old_date, new_date):
+        from game_service import show_simulation_service, world_ticker
+
+        def pause_after_cancel(db, show, world, log_event):
+            result = show_simulation_service.simulate_show(db, show, world, log_event)
+            checked.set()
+            assert resume.wait(timeout=10)
+            return result
+
+        monkeypatch.setattr(world_ticker, "simulate_show", pause_after_cancel)
+        simulate_shows(ticker, old_date, new_date)
+
+    monkeypatch.setattr(WorldTicker, "_simulate_shows", pause_before_tick_commit)
+    booking_thread = None
+
+    @sqlalchemy_event.listens_for(engine, "before_cursor_execute")
+    def detect_booking_write(conn, cursor, statement, parameters, context, executemany):
+        if get_ident() == booking_thread and (
+            statement.startswith("INSERT INTO matches ") or
+            statement.startswith("UPDATE worlds ") or "FOR UPDATE" in statement
+        ):
+            booking_write.set()
+
+    def tick():
+        with sessions() as db:
+            WorldTicker(db, "world1").tick()
+
+    def book():
+        nonlocal booking_thread
+        booking_thread = get_ident()
+        with sessions() as db:
+            try:
+                return api_book_match(show_id, MatchBooking(participant_ids=participants), TokenData(user_id="owner"), db)
+            except HTTPException as exc:
+                return exc.status_code, exc.detail
+
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        tick_result = threads.submit(tick)
+        try:
+            assert checked.wait(timeout=10)
+            booking_result = threads.submit(book)
+            assert booking_write.wait(timeout=10)
+        finally:
+            resume.set()
+        tick_result.result(timeout=10)
+        assert booking_result.result(timeout=10) == (400, "Cannot book segments on a canceled show")
+
+    with sessions() as db:
+        assert db.get(ShowDB, show_id).is_canceled
+        assert db.query(ShowSegmentDB).filter_by(show_id=show_id).count() == 0
+        assert db.query(MatchDB).count() == 0
+    engine.dispose()
+
+
 def test_build_card_uses_calendar_venue_and_capacity(db_session, calendar_client):
     from models.game_models import PlayerDB, ShowDB, UserDB
 

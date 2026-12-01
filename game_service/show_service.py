@@ -16,6 +16,7 @@ from datetime import date
 from sqlalchemy import and_, func
 from sqlalchemy.orm import Session, aliased, selectinload
 
+from game_service.world_service import lock_world_for_tick
 from models.game_models import (
     ShowDB, ShowSegmentDB, MatchDB, MatchParticipantDB, MatchType,
     GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
@@ -76,7 +77,7 @@ def _require_free_segment_position(db: Session, show_id: str, position: int | No
 
 
 def _require_open_show(db: Session, show_id: str, *, action: str = "book") -> ShowDB:
-    show = db.query(ShowDB).filter(ShowDB.id == show_id).first()
+    show = db.query(ShowDB).filter(ShowDB.id == show_id).populate_existing().first()
     if not show:
         raise ValueError("Show not found")
     if show.is_completed:
@@ -84,6 +85,14 @@ def _require_open_show(db: Session, show_id: str, *, action: str = "book") -> Sh
     if show.is_canceled:
         raise ValueError(f"Cannot {action} segments on a canceled show")
     return show
+
+
+def _require_editable_card(db: Session, show_id: str, *, action: str = "book") -> ShowDB:
+    show = db.get(ShowDB, show_id)
+    if show is None:
+        raise ValueError("Show not found")
+    lock_world_for_tick(db, show.world_id)
+    return _require_open_show(db, show_id, action=action)
 
 
 def _calculate_wrestler_score(wrestler, push_map, push_tiers, randomness=15):
@@ -202,7 +211,7 @@ def book_match(db: Session, show_id: str, world_id: str,
                position: int = None,
                planned_duration_minutes: int | None = None) -> ShowSegmentDB:
     """Book a match segment on a show."""
-    show = _require_open_show(db, show_id)
+    show = _require_editable_card(db, show_id)
     match_type = _normalize_match_type(match_type)
     if match_type in STANDARD_PARTICIPANT_COUNTS:
         count, label, count_word = STANDARD_PARTICIPANT_COUNTS[match_type]
@@ -320,7 +329,7 @@ def book_promo_segment(db: Session, show_id: str,
                        game_date: str = None,
                        promo_type: str = "in_ring") -> ShowSegmentDB:
     """Book a promo segment, creating a PromoDB record when a wrestler is identified."""
-    show = _require_open_show(db, show_id)
+    show = _require_editable_card(db, show_id)
     _require_free_segment_position(db, show_id, position)
     return _book_promo_segment(
         db, show, description, position, wrestler_id, target_wrestler_id,
@@ -390,7 +399,7 @@ def reorder_card(db: Session, show_id: str, segment_order: list):
 
     segment_order: list of segment IDs in desired order.
     """
-    _require_open_show(db, show_id, action="reorder")
+    _require_editable_card(db, show_id, action="reorder")
     segments = db.query(ShowSegmentDB).filter(ShowSegmentDB.show_id == show_id).all()
     segments_by_id = {segment.id: segment for segment in segments}
     if len(segment_order) != len(segments) or set(segment_order) != set(segments_by_id):
