@@ -181,8 +181,6 @@ class TestCLIExitCodes:
         finally:
             engine.dispose()
 
-
-
         assert result.exit_code == 1, result.output
         assert "Error: (sqlite3.OperationalError) no such table: worlds" in result.stderr
         assert not result.stdout
@@ -513,3 +511,4 @@ class TestCLIUsageExamples:
                 )
         finally:
             engine.dispose()
+
