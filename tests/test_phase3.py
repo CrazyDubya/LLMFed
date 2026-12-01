@@ -454,8 +454,8 @@ class TestNewsGeneration:
 
         # Same order as the daily tick: each show's aftermath, then its news.
         for show, fed, match in shows:
-            process_match_aftermath(db_session, match, show.game_date)
-            generate_show_news(db_session, show, [3.5], fed)
+            title_change = process_match_aftermath(db_session, match, show.game_date)
+            generate_show_news(db_session, show, [3.5], fed, title_changes=[title_change])
             db_session.flush()
 
         articles = db_session.query(WorldNewsDB).filter(
@@ -468,6 +468,52 @@ class TestNewsGeneration:
              "NEW CHAMPION! Alpha Champ defeats Alpha Challenger for the Alpha Title!"),
             ("In a shocking development at Beta Night",
              "NEW CHAMPION! Beta Challenger defeats Beta Champ for the Beta Title!"),
+        ]
+
+    def test_same_day_title_defense_does_not_repeat_title_change_news(
+        self, db_session, monkeypatch,
+    ):
+        from core_engine.match_engine import MatchResult, MatchSimulator
+        from game_service.show_service import book_match, create_show
+        from game_service.show_simulation_service import simulate_show
+
+        monkeypatch.setattr(MatchSimulator, "simulate", lambda self, _: MatchResult(
+            winner_id=self.planned_winner_id, match_rating=3.5,
+        ))
+        db_session.autoflush = False
+        world = _create_world(db_session)
+        fed = _create_fed(db_session)
+        old_champ = _create_wrestler(db_session, name="Old Champ")
+        new_champ = _create_wrestler(db_session, name="New Champ")
+        belt = ChampionshipDB(
+            world_id=world.id, federation_id=fed.id,
+            name="World Title", current_holder_id=old_champ.id,
+        )
+        db_session.add(belt)
+        db_session.flush()
+        shows = [
+            create_show(db_session, world.id, fed.id, name)
+            for name in ("Title Night", "Rematch Night")
+        ]
+        for show in shows:
+            book_match(
+                db_session, show.id, world.id, [old_champ.id, new_champ.id],
+                is_title_match=True, championship_id=belt.id, planned_winner_id=new_champ.id,
+            )
+        db_session.flush()
+
+        for show in shows:
+            simulate_show(db_session, show, world, lambda *args, **kwargs: None)
+            db_session.flush()
+
+        logs = db_session.query(GameNarrativeLogDB).filter(
+            GameNarrativeLogDB.event_type.in_(["title_change", "title_defense"]),
+        ).order_by(GameNarrativeLogDB.id).all()
+        assert [event.event_type for event in logs] == ["title_change", "title_defense"]
+        assert belt.defenses == 1
+        articles = db_session.query(WorldNewsDB).filter_by(category="title_change").all()
+        assert [(article.body.split(",")[0], article.headline) for article in articles] == [
+            ("In a shocking development at Title Night", logs[0].description),
         ]
 
     def test_same_day_turns_credit_their_own_show(self, db_session):

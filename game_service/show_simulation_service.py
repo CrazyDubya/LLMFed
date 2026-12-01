@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from models.game_models import (
     GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
     ShowDB, ShowSegmentDB, MatchDB, MatchParticipantDB,
-    PromoDB, WorldDB,
+    PromoDB, WorldDB, GameNarrativeLogDB,
 )
 from game_service.manager_service import RingsideManagers, attempt_manager_interference
 from game_service.wrestler_lifecycle_service import recover_injury
@@ -133,17 +133,20 @@ def simulate_show(
     total_segments = len(match_segments)
 
     match_ratings: List[float] = []
+    title_changes: list[GameNarrativeLogDB] = []
     events: List[str] = []
     # Show momentum flows between segments — hot crowd carries forward
     show_momentum = 50  # Neutral start
 
     for idx, seg in enumerate(segments):
         if seg.segment_type == "match" and seg.match_id:
-            show_momentum, seg_events = _simulate_match_segment(
+            show_momentum, seg_events, title_change = _simulate_match_segment(
                 db, seg, show, world, match_segments, total_segments,
                 match_ratings, show_momentum, me, sl_svc, aftermath, log_event,
             )
             events.extend(seg_events)
+            if title_change is not None:
+                title_changes.append(title_change)
         elif seg.segment_type == "promo":
             seg.is_completed = True
             promo_rating = _evaluate_promo_segment(db, seg, show)
@@ -225,7 +228,7 @@ def simulate_show(
     # Generate news from show results
     try:
         news_svc = _get_news_service()
-        news_svc.generate_show_news(db, show, match_ratings, fed)
+        news_svc.generate_show_news(db, show, match_ratings, fed, title_changes=title_changes)
     except Exception as e:
         logger.error("News generation failed for show %s: %s", show.id, e, exc_info=True)
 
@@ -252,13 +255,13 @@ def _simulate_match_segment(
     db, seg, show, world, match_segments, total_segments,
     match_ratings, show_momentum, me, sl_svc, aftermath, log_event,
 ):
-    """Simulate a single match segment. Returns (updated_momentum, events)."""
+    """Simulate a match segment; return updated momentum, events, and any title change."""
     events: List[str] = []
     match = db.query(MatchDB).filter(
         MatchDB.id == seg.match_id
     ).first()
     if not match or match.is_completed:
-        return show_momentum, events
+        return show_momentum, events, None
 
     competitors = db.query(GameWrestlerDB).join(
         MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id,
@@ -279,7 +282,7 @@ def _simulate_match_segment(
         description = f"Match cancelled at {show.name}: {names} {verb} injured."
         log_event("match_cancelled", description, [w.id for w in competitors], importance=5)
         events.append(description)
-        return show_momentum, events
+        return show_momentum, events, None
 
     # Determine card position from segment index
     match_idx = match_segments.index(seg)
@@ -315,6 +318,7 @@ def _simulate_match_segment(
     except Exception as e:
         logger.debug("Manager interference check skipped: %s", e)
 
+    title_change = None
     try:
         result = me.simulate_match_from_db(
             db, match, game_date=show.game_date, ringside_managers=ringside_managers,
@@ -333,7 +337,7 @@ def _simulate_match_segment(
             show_momentum = max(30, show_momentum - 5)
 
         # Process post-match consequences
-        aftermath.process_match_aftermath(db, match, show.game_date)
+        title_change = aftermath.process_match_aftermath(db, match, show.game_date)
 
         # Character reactions — LLM-driven wrestlers react to match results
         if USE_LLM:
@@ -398,7 +402,7 @@ def _simulate_match_segment(
         seg.is_completed = False
         seg.rating = None
 
-    return show_momentum, events
+    return show_momentum, events, title_change
 
 
 def _evaluate_promo_segment(db: Session, seg: ShowSegmentDB, show: ShowDB) -> float:
