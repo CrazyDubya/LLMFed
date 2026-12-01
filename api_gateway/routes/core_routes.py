@@ -30,9 +30,9 @@ from core_engine.prompt_builder import PromptBuilder
 from api_gateway.logging_config import performance_monitor
 from api_gateway.security import get_current_user, require_role, TokenData
 from game_service.ppv_calendar_service import list_announced_ppvs, lock_ppv_calendar_world, schedule_ppv
-from game_service.show_service import create_show
+from game_service.show_service import create_ppv_show
 from game_service.world_service import get_player_for_user
-from models.game_models import PPVEventDB, ShowDB, WorldDB
+from models.game_models import GameFederationDB, PPVEventDB, ShowDB, WorldDB
 
 logger = logging.getLogger(__name__)
 
@@ -538,7 +538,6 @@ async def list_world_shows(
     db: Session = Depends(get_db_sync),
 ):
     """List world shows. Opt in to counts for all tabs with `include_counts`."""
-    from models.game_models import ShowDB, GameFederationDB
     world_filter = ShowDB.world_id == world_id
     query = db.query(ShowDB).filter(world_filter)
     if status == "completed" or (status is None and completed_only):
@@ -640,9 +639,15 @@ def open_ppv_show(
     world = lock_ppv_calendar_world(db, world_id)
     if world is None:
         raise HTTPException(status_code=404, detail="World not found")
-    event = db.query(PPVEventDB).filter_by(id=ppv_id, world_id=world_id, federation_id=federation_id).one_or_none()
-    if event is None:
+    row = db.query(PPVEventDB, GameFederationDB).join(
+        GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id,
+    ).filter(
+        PPVEventDB.id == ppv_id, PPVEventDB.world_id == world_id,
+        PPVEventDB.federation_id == federation_id, GameFederationDB.world_id == world_id,
+    ).one_or_none()
+    if row is None:
         raise HTTPException(status_code=404, detail="PPV not found")
+    event, federation = row
     if event.show_id:
         show = db.query(ShowDB).filter_by(id=event.show_id, world_id=world_id, federation_id=federation_id).one_or_none()
         if show is None:
@@ -650,9 +655,7 @@ def open_ppv_show(
     elif event.is_completed or event.scheduled_date <= world.current_game_date:
         raise HTTPException(status_code=400, detail="This PPV is no longer available for booking")
     else:
-        show = create_show(
-            db, world_id, federation_id, event.name, "ppv", game_date=event.scheduled_date, ppv_event=event,
-        )
+        show = create_ppv_show(db, federation, event)
     show_id = show.id
     db.commit()
     return {"id": show_id}

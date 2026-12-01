@@ -169,6 +169,17 @@ def link_ppv_show(db: Session, show: ShowDB) -> None:
         db.flush()
 
 
+def create_ppv_show(db: Session, federation: GameFederationDB, event: PPVEventDB) -> ShowDB:
+    from game_service.world_service import pick_venue
+
+    capacity = event.capacity or 15000
+    venue = event.venue or pick_venue(federation.home_region or "Northeast", capacity)
+    return create_show(
+        db, event.world_id, federation.id, event.name, "ppv",
+        venue=venue, capacity=capacity, game_date=event.scheduled_date, ppv_event=event,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Match booking
 # ---------------------------------------------------------------------------

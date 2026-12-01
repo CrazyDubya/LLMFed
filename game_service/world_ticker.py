@@ -311,33 +311,16 @@ class WorldTicker:
         ).order_by(PPVEventDB.created_at, PPVEventDB.id).all()
         for ppv, fed in events:
             if ppv.show_id is None:
-                self._create_ppv_show(fed, ppv)
+                _get_show_service().create_ppv_show(self.db, fed, ppv)
             ppv.is_completed = True
-
-    def _create_ppv_show(self, fed: GameFederationDB, ppv: PPVEventDB) -> ShowDB:
-        ppv_capacity = ppv.capacity or 15000
-        if not ppv.venue:
-            from game_service.world_service import pick_venue
-            ppv_venue = pick_venue(fed.home_region or "Northeast", ppv_capacity)
-        else:
-            ppv_venue = ppv.venue
-        show = _get_show_service().create_show(
-            self.db, self.world.id, fed.id,
-            name=ppv.name,
-            show_type="ppv",
-            venue=ppv_venue,
-            capacity=ppv_capacity,
-            game_date=self.world.current_game_date,
-        )
-        ppv.show_id = show.id
-        return show
 
     def _npc_book_ppv_show(self, fed: GameFederationDB, ppv: PPVEventDB):
         """Book and create a PPV show from the PPV calendar."""
-        show = self._create_ppv_show(fed, ppv)
+        show_svc = _get_show_service()
+        show = show_svc.create_ppv_show(self.db, fed, ppv)
 
         # Book the card using planned matches from PPV + vision
-        segments = _get_show_service().npc_book_card(self.db, show, ppv_event=ppv)
+        segments = show_svc.npc_book_card(self.db, show, ppv_event=ppv)
         ppv.is_completed = True
         self.db.add(ppv)
 

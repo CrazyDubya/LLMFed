@@ -574,6 +574,26 @@ def test_build_card_after_rollover_reuses_canceled_show(db_session, calendar_cli
     assert db_session.query(ShowDB).filter_by(world_id=world.id, federation_id=fed.id).count() == 1
 
 
+def test_build_card_uses_calendar_venue_and_capacity(db_session, calendar_client):
+    from models.game_models import PlayerDB, ShowDB, UserDB
+
+    world = _create_world(db_session)
+    fed = _create_fed(db_session, is_npc=False)
+    db_session.add(UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused"))
+    db_session.add(PlayerDB(user_id="owner", world_id=world.id, player_type="promoter", federation_id=fed.id))
+    event = PPVEventDB(
+        world_id=world.id, federation_id=fed.id, name="Summer Slam", scheduled_date="2026-06-01",
+        venue="Summit Center", capacity=18000,
+    )
+    db_session.add(event)
+    db_session.commit()
+
+    response = calendar_client.post(f"/worlds/{world.id}/federations/{fed.id}/ppv-calendar/{event.id}/show")
+    assert response.status_code == 200, response.text
+    show = db_session.get(ShowDB, response.json()["id"])
+    assert (show.venue, show.capacity) == ("Summit Center", 18000)
+
+
 # =========================================================================
 # Vision Adaptation
 # =========================================================================
