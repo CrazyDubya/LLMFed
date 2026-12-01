@@ -428,14 +428,14 @@ def rollover_ppv_calendar(
     federation: GameFederationDB,
     new_year_start: str,
 ):
-    """Generate next year's PPV calendar. Called when current year's events are done."""
-    # Check if next year's PPVs already exist
-    existing = db.query(PPVEventDB).filter(
+    """Generate the new year's PPVs unless its generated crown jewel already exists."""
+    existing_crown_jewel = db.query(PPVEventDB.id).filter(
         PPVEventDB.federation_id == federation.id,
-        PPVEventDB.scheduled_date >= new_year_start,
-    ).count()
+        PPVEventDB.scheduled_date.startswith(new_year_start[:5]),
+        PPVEventDB.is_crown_jewel.is_(True),
+    ).first()
 
-    if existing > 0:
-        return  # Already have next year planned
+    if existing_crown_jewel is not None:
+        return
 
     return generate_ppv_calendar(db, federation, new_year_start)
