@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api, type ShowSummary } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
@@ -57,31 +57,33 @@ type Show = Pick<ShowSummary,
   'overall_rating' | 'attendance' | 'gate_revenue' | 'tv_rating'
 > & { world_id: string };
 
-async function loadShowCard(showId: string, signal: AbortSignal) {
-  const { show, segments }: { show: Show; segments: Segment[] } = await api.getShowCard(showId, signal);
-  const matchIds = segments.flatMap(seg => seg.match_id ? [seg.match_id] : []);
-  const outcomes = await Promise.allSettled(matchIds.map(matchId => api.getMatch(matchId, signal)));
-  const matchResults: Record<string, MatchResult> = {};
-  outcomes.forEach((outcome, i) => {
-    if (outcome.status === 'fulfilled') matchResults[matchIds[i]] = outcome.value;
-  });
-  return { show, segments, matchResults };
-}
-
 export default function ShowViewerPage() {
   const { showId } = useParams<{ showId: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [playByPlay, setPlayByPlay] = useState<Record<string, PlayByPlayState>>({});
   const [expandedMatches, setExpandedMatches] = useState<Record<string, 'highlights' | 'full' | null>>({});
-  const { data, error, isPending, refetch } = useQuery({
-    queryKey: ['show-card', showId],
-    queryFn: ({ signal }) => loadShowCard(showId!, signal),
+  const cardQueryKey = ['show-card', showId];
+  const { data, error, isPending } = useQuery<{ show: Show; segments: Segment[] }>({
+    queryKey: cardQueryKey,
+    queryFn: ({ signal }) => api.getShowCard(showId!, signal),
     enabled: !!showId,
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  const { show: showData, segments = [], matchResults = {} } = data ?? {};
+  const { show: showData, segments = [] } = data ?? {};
+  const matchIds = [...new Set(segments.flatMap(seg => seg.match_id ? [seg.match_id] : []))];
+  const matchQueries = useQueries({
+    queries: matchIds.map(matchId => ({
+      queryKey: [...cardQueryKey, 'match', matchId],
+      queryFn: ({ signal }): Promise<MatchResult> => api.getMatch(matchId, signal),
+      retry: false,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+    })),
+  });
+  const matchesById = new Map(matchIds.map((matchId, i) => [matchId, matchQueries[i]]));
   const pendingShow = showData?.is_completed === false ? showData : null;
 
   useWorldSocket(pendingShow?.world_id ?? null, {
@@ -90,7 +92,9 @@ export default function ShowViewerPage() {
       // The welcome frame also catches ticks missed before connecting or during a disconnect.
       if (event.type === 'connected' ||
           (event.type === 'tick' && (!event.game_date || event.game_date >= pendingShow.game_date))) {
-        void refetch();
+        const cardAndMatchQueries = { queryKey: cardQueryKey };
+        void queryClient.cancelQueries(cardAndMatchQueries)
+          .then(() => queryClient.invalidateQueries(cardAndMatchQueries));
       }
     },
   });
@@ -189,7 +193,8 @@ export default function ShowViewerPage() {
         )}
 
         {segments.map((seg, idx) => {
-          const match = seg.match_id ? matchResults[seg.match_id] : null;
+          const matchQuery = seg.match_id ? matchesById.get(seg.match_id) : undefined;
+          const match = matchQuery?.isError ? undefined : matchQuery?.data;
           const replay = match ? playByPlay[match.id] : undefined;
 
           return (
@@ -231,13 +236,13 @@ export default function ShowViewerPage() {
 
               {/* Segment body */}
               <div className="px-4 py-4">
+                {seg.segment_type === 'match' && seg.participants.length > 0 && (
+                  <p className="text-white text-lg font-semibold mb-1">
+                    {formatMatchup(seg.participants)}
+                  </p>
+                )}
                 {seg.segment_type === 'match' && match ? (
                   <div>
-                    {seg.participants.length > 0 && (
-                      <p className="text-white text-lg font-semibold mb-1">
-                        {formatMatchup(seg.participants)}
-                      </p>
-                    )}
                     <div className="flex items-center justify-between mb-3">
                       <span className="text-gray-400 text-sm">{match.match_type} match</span>
                       {match.stipulation && (
@@ -338,6 +343,31 @@ export default function ShowViewerPage() {
                       <p className="text-gray-400">Did not run</p>
                     ) : (
                       <p className="text-yellow-400">Awaiting simulation...</p>
+                    )}
+                  </div>
+                ) : seg.segment_type === 'match' && matchQuery ? (
+                  <div>
+                    {seg.is_completed ? (
+                      <p className="text-gray-400">Match completed</p>
+                    ) : showData?.is_completed ? (
+                      <p className="text-gray-400">Did not run</p>
+                    ) : (
+                      <p className="text-yellow-400">Awaiting simulation...</p>
+                    )}
+                    {matchQuery.isError ? (
+                      <div className="mt-3 rounded-lg border border-red-800/50 bg-red-900/20 p-4 text-sm text-red-400">
+                        <p role="alert">Could not load match details.</p>
+                        <button
+                          type="button"
+                          className="mt-3 rounded border border-gray-800 bg-[#1a1a24] px-3 py-1 text-gray-300 hover:border-gray-600 disabled:opacity-50"
+                          disabled={matchQuery.isFetching}
+                          onClick={() => void matchQuery.refetch()}
+                        >
+                          {matchQuery.isFetching ? 'Retrying...' : 'Retry'}
+                        </button>
+                      </div>
+                    ) : (
+                      <p role="status" className="mt-3 text-sm text-gray-400">Loading match details...</p>
                     )}
                   </div>
                 ) : seg.segment_type === 'promo' ? (
