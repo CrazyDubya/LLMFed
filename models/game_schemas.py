@@ -9,6 +9,38 @@ from datetime import datetime
 from models.game_models import MatchType
 
 
+class TalentOfferCreate(BaseModel):
+    wrestler_id: str = Field(min_length=1)
+    kind: Literal["expiring", "buyout"]
+    salary_offered: float = Field(gt=0, allow_inf_nan=False)
+
+
+class TalentOfferResponse(BaseModel):
+    id: str
+    wrestler_name: str
+    kind: Literal["expiring", "buyout"]
+    salary_offered: float
+    buyout_fee: float | None
+    status: Literal["pending", "accepted", "rejected", "expired"]
+    expires_date: str
+    outcome: str | None
+
+
+class TalentOfferTarget(BaseModel):
+    wrestler_id: str
+    wrestler_name: str
+    federation_name: str
+    contract_end_date: str | None
+    salary_weekly: float
+    can_make_expiring_offer: bool
+    buyout_fee: float | None
+
+
+class TalentMarketResponse(BaseModel):
+    targets: list[TalentOfferTarget]
+    offers: list[TalentOfferResponse]
+
+
 # ---------------------------------------------------------------------------
 # Auth
 # ---------------------------------------------------------------------------

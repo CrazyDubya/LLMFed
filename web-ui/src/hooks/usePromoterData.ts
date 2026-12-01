@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { api, type Championship, type FederationAudience, type PlayerAction, type ScoutingProspect, type World, type WorldNewsArticle } from '../api/client';
+import { api, type Championship, type FederationAudience, type PlayerAction, type ScoutingProspect, type TalentMarket, type TalentOfferTerms, type World, type WorldNewsArticle } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { useDayActionReceipt } from './useDayActionReceipt';
 import type { WorldEvent } from './useWorldSocket';
@@ -66,6 +66,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
   const [managerBonds, setManagerBonds] = useState<any[]>([]);
   const [managers, setManagers] = useState<any[]>([]);
   const [audience, setAudience] = useState<AudienceState | null>(null);
+  const [talentMarket, setTalentMarket] = useState<{ scope: Scope; data?: TalentMarket; error?: string }>();
   const [advancingScope, setAdvancingScope] = useState<Scope | null>(null);
   const [dayActionScope, setDayActionScope] = useState<Scope | null>(null);
   const [error, setError] = useState('');
@@ -130,10 +131,11 @@ export function usePromoterData(worldId: string | null, federationId: string | n
         api.listStables(worldId, federationId).catch(() => []),
         api.listManagerBonds(worldId, federationId).catch(() => []),
         api.listManagers(worldId, federationId).catch(() => []),
+        api.getTalentMarket(worldId, federationId).then(data => ({ data }), err => ({ error: getErrorMessage(err) })),
         fetchAudience(refresh, timeline),
         fetchScoutingBoard(refresh),
       ] as const;
-      const [fed, rost, agents, sh, champs, articles, world, sls, stbs, bonds, mgrs] =
+      const [fed, rost, agents, sh, champs, articles, world, sls, stbs, bonds, mgrs, market] =
         await Promise.all(requests).catch(async err => {
           await Promise.allSettled(requests);
           throw err;
@@ -163,6 +165,11 @@ export function usePromoterData(worldId: string | null, federationId: string | n
       setStables(stbs);
       setManagerBonds(bonds);
       setManagers(mgrs);
+      setTalentMarket(previous => ({
+        ...(previous?.scope === refresh.scope ? previous : { scope: refresh.scope }),
+        error: undefined,
+        ...market,
+      }));
       return true;
     } catch (err) {
       if (refresh.active && refresh.timeline === timeline) setError(getErrorMessage(err));
@@ -245,6 +252,8 @@ export function usePromoterData(worldId: string | null, federationId: string | n
   const runDayAction = useCallback(async (days: number, action?: {
     label: string;
     submit: () => Promise<PlayerAction>;
+  } | {
+    submit: () => Promise<unknown>;
   }) => {
     const refresh = getRefresh();
     if (!worldId || !refresh?.active || refresh.dayActionPending) return;
@@ -254,7 +263,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     try {
       if (action) {
         const submitted = await action.submit();
-        if (refresh.active) checkReceipt = trackAction(submitted, action.label);
+        if (refresh.active && 'label' in action) checkReceipt = trackAction(submitted as PlayerAction, action.label);
       }
       if (!refresh.active) return;
       const { timeline } = refresh;
@@ -327,6 +336,11 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     });
   }, [worldId, runDayAction]);
 
+  const makeTalentOffer = useCallback(async (terms: TalentOfferTerms) => {
+    if (!worldId || !federationId) return;
+    await runDayAction(1, { submit: () => api.makeTalentOffer(worldId, federationId, terms) });
+  }, [worldId, federationId, runDayAction]);
+
   return {
     // Data state
     federation,
@@ -342,6 +356,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     managerBonds,
     managers,
     audience: audience?.scope === scope ? audience : null,
+    talentMarket: talentMarket?.scope === scope ? talentMarket : undefined,
     // UI state
     advancing: advancingScope === scope,
     dayActionPending: dayActionScope === scope,
@@ -361,5 +376,6 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     setProspectStar,
     retryScoutingBoard,
     dissolveStable,
+    makeTalentOffer,
   };
 }
