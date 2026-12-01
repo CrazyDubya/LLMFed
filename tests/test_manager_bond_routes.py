@@ -35,6 +35,7 @@ def bond_sessions(tmp_path):
             GameWrestlerDB(id="bond-wrestler", world_id="bond-world", name="The Hero"),
             GameWrestlerDB(id="other-wrestler", world_id="other-world", name="The Outsider"),
         ])
+        db.add(PlayerDB(user_id="bond-player", world_id="bond-world", player_type="wrestler", wrestler_id="bond-wrestler"))
     try:
         yield sessions
     finally:
@@ -74,8 +75,11 @@ def test_list_manager_bonds_filters_by_manager_federation(bond_client, bond_sess
             UserDB(id="rival-user", username="rival", email="rival@example.test", password_hash="unused"),
         ])
         db.flush()
+        player = db.query(PlayerDB).filter_by(user_id="bond-player", world_id="bond-world").one()
+        player.player_type = "promoter"
+        player.federation_id = "home-fed"
+        player.wrestler_id = None
         db.add_all([
-            PlayerDB(user_id="bond-player", world_id="bond-world", player_type="promoter", federation_id="home-fed"),
             PlayerDB(user_id="rival-user", world_id="bond-world", player_type="promoter", federation_id="rival-fed"),
             ManagerDB(id="home-manager", world_id="bond-world", name="Home Manager", federation_id="home-fed"),
             ManagerDB(id="rival-manager", world_id="bond-world", name="Rival Manager", federation_id="rival-fed"),
