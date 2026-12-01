@@ -425,7 +425,7 @@ def create_new_game(db: Session, user_id: str, world_options: dict, player_optio
     """Create the world and its first player in one transaction."""
     with db.begin():
         world = _stage_world(db, **world_options)
-        player = _stage_player(db, user_id, world.id, **player_options)
+        player = stage_player(db, user_id, world.id, **player_options)
     return player
 
 
@@ -436,14 +436,15 @@ def create_new_game(db: Session, user_id: str, world_options: dict, player_optio
 def create_player(db: Session, user_id: str, world_id: str, player_type: str,
                   **kwargs) -> PlayerDB:
     """Create a player in a world (promoter or wrestler)."""
-    player = _stage_player(db, user_id, world_id, player_type, **kwargs)
+    player = stage_player(db, user_id, world_id, player_type, **kwargs)
     db.commit()
     db.refresh(player)
     return player
 
 
-def _stage_player(db: Session, user_id: str, world_id: str, player_type: str,
-                  **kwargs) -> PlayerDB:
+def stage_player(db: Session, user_id: str, world_id: str, player_type: str,
+                 **kwargs) -> PlayerDB:
+    """Add a player and their new character without committing."""
     world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
     if not world:
         raise ValueError("World not found")
