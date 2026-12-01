@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link, Navigate, useParams, useNavigate } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
 import { api, type ShowSummary } from '../api/client';
@@ -34,6 +35,53 @@ interface Segment extends PromoDetails {
 }
 
 type CardShow = Pick<ShowSummary, 'name' | 'game_date' | 'venue' | 'is_completed' | 'is_canceled'> & { world_id: string };
+
+function MatchupHistory({ worldId, first, second }: { worldId: string; first: Wrestler; second: Wrestler }) {
+  const { data, isError, isPending, refetch } = useQuery({
+    queryKey: ['matchup-history', worldId, first.id, second.id],
+    queryFn: ({ signal }) => api.getMatchupHistory(worldId, first.id, second.id, signal),
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+
+  return (
+    <section aria-labelledby="matchup-history-heading" className="rounded border border-gray-700 bg-[#0f0f14] p-3 text-sm">
+      <h3 id="matchup-history-heading" className="font-semibold text-white">Matches featuring both</h3>
+      {isError ? (
+        <div role="alert" className="mt-2 text-red-400">
+          Could not load matchup history.{' '}
+          <button type="button" onClick={() => void refetch()} className="underline">Retry</button>
+        </div>
+      ) : isPending ? (
+        <p role="status" className="mt-2 text-gray-400">Loading matchup history…</p>
+      ) : data.total_matches === 0 ? (
+        <p className="mt-2 text-gray-400">No completed matches feature both wrestlers yet.</p>
+      ) : (
+        <>
+          <p className="mt-1 text-gray-400">
+            {data.total_matches} completed {data.total_matches === 1 ? 'match' : 'matches'}, including tag and multi-person matches.
+          </p>
+          <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {[
+              [`${first.name} wins`, data.a_wins],
+              [`${second.name} wins`, data.b_wins],
+              ['Draws', data.draws],
+              ['Wins by someone else', data.other_wins],
+              ['Average rating', data.avg_match_rating ? `${data.avg_match_rating.toFixed(2)} / 5` : '—'],
+              ['Best rating', data.best_match_rating ? `${data.best_match_rating.toFixed(2)} / 5` : '—'],
+            ].map(([label, value], index) => (
+              <div key={index}>
+                <dt className="text-gray-400">{label}</dt>
+                <dd className="font-medium text-amber-300">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </>
+      )}
+    </section>
+  );
+}
 
 export default function CardBuilderPage() {
   const { showId } = useParams<{ showId: string }>();
@@ -169,6 +217,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const bookedIds = new Set(segments.flatMap(seg => seg.participants.map(p => p.wrestler_id)));
 
   const availableRoster = roster.filter(w => !bookedIds.has(w.id));
+  const firstSelected = availableRoster.find(w => w.id === selectedWrestlers[0]);
+  const secondSelected = availableRoster.find(w => w.id === selectedWrestlers[1]);
   const selectedMatchup = formatMatchup(selectedWrestlers.map((id, index) => ({
     wrestler_id: id,
     name: roster.find(w => w.id === id)?.name || '???',
@@ -340,6 +390,10 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 })}
               </div>
             </div>
+
+            {matchType === 'singles' && firstSelected && secondSelected && (
+              <MatchupHistory worldId={show.world_id} first={firstSelected} second={secondSelected} />
+            )}
 
             {/* Planned Winner */}
             {selectedWrestlers.length >= 2 && (
