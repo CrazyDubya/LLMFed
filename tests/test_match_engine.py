@@ -98,6 +98,18 @@ class TestMatchSimulator:
                 sub_wins += 1
         assert sub_wins > 0  # At least some submission wins
 
+    @pytest.mark.parametrize("stipulation", ["No DQ", "no_dq"])
+    def test_planned_disqualification_falls_back_to_pinfall_in_no_dq_match(self, monkeypatch, stipulation):
+        monkeypatch.setattr("core_engine.match_engine.random.random", lambda: 0.0)
+        monkeypatch.setattr(MatchSimulator, "_should_switch_control", lambda *args: False)
+        sim = MatchSimulator(planned_winner_id="w1", planned_finish="disqualification", stipulation=stipulation)
+
+        result = sim.simulate([_make_participant("A", "w1"), _make_participant("B", "w2")])
+
+        assert result.finish_type == "pinfall"
+        assert result.winner_id == "w1"
+        assert "ONE... TWO... THREE!" in result.finish_description
+
     def test_shoot_takes_precedence_over_planned_disqualification(self, monkeypatch):
         monkeypatch.setattr("core_engine.match_engine.random.random", lambda: 0.0)
         monkeypatch.setattr(MatchSimulator, "_should_switch_control", lambda *args: False)

@@ -765,7 +765,8 @@ class MatchSimulator:
         if random.random() > finish_chance:
             return None
 
-        if self.planned_finish in ("count_out", "disqualification"):
+        no_dq = (self.stipulation or "").strip().lower().replace(" ", "_") == "no_dq"
+        if self.planned_finish == "count_out" or (self.planned_finish == "disqualification" and not no_dq):
             if self.planned_finish == "count_out":
                 move_name = "Count Out"
                 desc = (
