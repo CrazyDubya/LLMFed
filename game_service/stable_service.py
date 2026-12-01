@@ -427,6 +427,8 @@ def process_match_result_for_stables(
     loser_id: str,
     world_id: str,
     game_date: str = None,
+    *,
+    commit: bool = True,
 ):
     """Called after a match to update stable dynamics based on results.
 
@@ -479,7 +481,7 @@ def process_match_result_for_stables(
             else:
                 loser_member.loyalty = max(0, loser_member.loyalty - 1)
 
-    if changed:
+    if changed and commit:
         db.commit()
     else:
         db.flush()

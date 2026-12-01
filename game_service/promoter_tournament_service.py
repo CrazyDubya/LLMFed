@@ -111,7 +111,12 @@ def tournament_view(db: Session, tournament: PromoterTournamentDB) -> dict:
 def book_bout(
     db: Session, world_id: str, federation_id: str, tournament_id: str, bout_id: str, show_id: str,
 ) -> PromoterTournamentDB:
-    show = db.query(ShowDB).filter_by(id=show_id, world_id=world_id, federation_id=federation_id).with_for_update().first()
+    pending = db.query(ShowDB).filter_by(
+        id=show_id, world_id=world_id, federation_id=federation_id, is_completed=False, is_canceled=False,
+    )
+    if db.get_bind().dialect.name == "sqlite":
+        pending.update({ShowDB.updated_at: ShowDB.updated_at}, synchronize_session=False)
+    show = pending.with_for_update().first()
     if not show or show.is_completed or show.is_canceled:
         raise ValueError("Select a pending show from this federation")
     current_date = db.query(WorldDB.current_game_date).filter_by(id=world_id).scalar()

@@ -2,6 +2,7 @@
 
 import pytest
 from sqlalchemy import create_engine, event
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 from models.db_models import Base
@@ -147,6 +148,77 @@ def db_session():
     session = Session()
     yield session
     session.close()
+
+
+def test_scheduled_show_keeps_its_card_locked_until_close(tmp_path, monkeypatch):
+    from core_engine.match_engine import MatchResult, MatchSimulator
+    from game_service.promoter_tournament_service import (
+        book_bout, create_promoter_tournament, get_tournament, tournament_view,
+    )
+    from game_service.stable_service import create_stable
+    from game_service.tournament_service import TournamentFormat
+    from game_service.world_ticker import WorldTicker
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'show.db'}", connect_args={"timeout": 0})
+    Base.metadata.create_all(bind=engine)
+    sessions = sessionmaker(bind=engine, autoflush=False)
+    with sessions() as session:
+        world = create_world(session, "Show Test World")
+        world_id = world.id
+        fed_id = session.query(GameFederationDB.id).filter_by(world_id=world_id).first()[0]
+        entrant_ids = []
+        for name in ("A", "B", "C"):
+            entrant = GameWrestlerDB(world_id=world_id, name=name)
+            session.add(entrant)
+            session.flush()
+            entrant_ids.append(entrant.id)
+            session.add_all([
+                WrestlerStatsDB(wrestler_id=entrant.id),
+                ContractDB(wrestler_id=entrant.id, world_id=world_id, federation_id=fed_id, start_date="2026-01-01"),
+            ])
+        session.flush()
+        create_stable(session, world_id, fed_id, "The Pack", entrant_ids[0], entrant_ids)
+        show = create_show(session, world_id, fed_id, "Opening Night", game_date="2026-01-02")
+        show_id = show.id
+        book_match(session, show_id, world_id, wrestler_ids=entrant_ids[:2], planned_winner_id=entrant_ids[0])
+        cup = create_promoter_tournament(
+            session, world_id, fed_id, "Cup", TournamentFormat.SINGLE_ELIMINATION, entrant_ids[:2],
+        )
+        cup_id = cup.id
+        bout_id = tournament_view(session, cup)["bouts"][0]["match_id"]
+        session.commit()
+
+    monkeypatch.setattr(MatchSimulator, "simulate", lambda *_: MatchResult(
+        winner_id=entrant_ids[0], finish_type="pinfall", match_rating=3.0, crowd_heat=50, duration_ticks=15,
+    ))
+    with sessions() as simulation:
+        ticker = WorldTicker(simulation, world_id)
+        booking_blocked = False
+
+        def book_before_card_read(_conn, _cursor, statement, *_args):
+            nonlocal booking_blocked
+            if not booking_blocked and statement.startswith("SELECT show_segments."):
+                with sessions() as promoter, pytest.raises(OperationalError, match="database is locked"):
+                    book_bout(promoter, world_id, fed_id, cup_id, bout_id, show_id)
+                booking_blocked = True
+
+        def book_after_mid_show_commit(_session):
+            with sessions() as promoter:
+                book_bout(promoter, world_id, fed_id, cup_id, bout_id, show_id)
+                promoter.commit()
+
+        event.listen(simulation.connection(), "before_cursor_execute", book_before_card_read)
+        event.listen(simulation, "after_commit", book_after_mid_show_commit)
+        ticker._simulate_shows("2026-01-01", "2026-01-02")
+        assert booking_blocked
+        event.remove(simulation, "after_commit", book_after_mid_show_commit)
+        simulation.commit()
+
+    with sessions() as promoter:
+        cup = get_tournament(promoter, world_id, fed_id, cup_id)
+        assert tournament_view(promoter, cup)["bouts"][0]["status"] == "ready"
+        with pytest.raises(ValueError, match="pending show"):
+            book_bout(promoter, world_id, fed_id, cup_id, bout_id, show_id)
 
 
 @pytest.fixture

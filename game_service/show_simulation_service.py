@@ -390,7 +390,7 @@ def _simulate_match_segment(
             for loser_id in losers:
                 stable_svc.process_match_result_for_stables(
                     db, result.winner_id, loser_id,
-                    world.id, show.game_date,
+                    world.id, show.game_date, commit=False,
                 )
         except (ValueError, AttributeError) as e:
             logger.debug("Stable match processing skipped: %s", e)

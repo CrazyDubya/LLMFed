@@ -427,12 +427,16 @@ class WorldTicker:
 
     def _simulate_shows(self, old_date: str, new_date: str):
         """Simulate pending shows on either date of this tick."""
-        shows = self.db.query(ShowDB).filter(
+        pending = self.db.query(ShowDB).filter(
             ShowDB.world_id == self.world.id,
             ShowDB.game_date.in_((old_date, new_date)),
             ShowDB.is_completed.is_(False),
             ShowDB.is_canceled.is_(False),
-        ).order_by(ShowDB.game_date, ShowDB.id).with_for_update().all()
+        )
+        if self.db.get_bind().dialect.name == "sqlite":
+            # SQLite ignores FOR UPDATE; take the writer lock before reading the card.
+            pending.update({ShowDB.updated_at: ShowDB.updated_at}, synchronize_session=False)
+        shows = pending.order_by(ShowDB.game_date, ShowDB.id).with_for_update().all()
 
         for show in shows:
             result = simulate_show(self.db, show, self.world, self._log_event)
