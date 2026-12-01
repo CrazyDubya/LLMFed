@@ -4,7 +4,7 @@ Revision ID: f3a8c2d91045
 Revises: e713ca167b92
 """
 
-from alembic import op
+from alembic import context, op
 import sqlalchemy as sa
 
 
@@ -15,6 +15,10 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # A briefly chained presets revision can already have installed this table.
+    if not context.is_offline_mode() and sa.inspect(op.get_bind()).has_table("world_snapshots"):
+        return
+
     op.create_table(
         "world_snapshots",
         sa.Column("id", sa.String(), nullable=False),

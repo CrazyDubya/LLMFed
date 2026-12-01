@@ -216,6 +216,7 @@ def test_slot_fill_rejects_a_show_that_the_tick_completed(
     b = booking_client
     lock_world = show_service.lock_world_for_tick
 
+    # Complete the show in a separate transaction before booking takes the lock.
     def finish_show_before_booking_lock(db, world_id):
         with b.sessions() as ticking:
             WorldTicker(ticking, world_id).tick()

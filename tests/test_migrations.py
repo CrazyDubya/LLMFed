@@ -97,12 +97,16 @@ def test_upgrade_master_database(tmp_path, revision):
 
 
 @pytest.mark.parametrize(
-    "revisions",
-    [(PRESETS_REVISION,), (CHECKPOINTS_REVISION,),
-     (PRESETS_REVISION, CHECKPOINTS_REVISION)],
-    ids=["presets", "checkpoints", "both"],
+    ("revisions", "chained"),
+    [
+        ((PRESETS_REVISION,), False),
+        ((CHECKPOINTS_REVISION,), False),
+        ((PRESETS_REVISION, CHECKPOINTS_REVISION), False),
+        ((PRESETS_REVISION, CHECKPOINTS_REVISION), True),
+    ],
+    ids=["presets", "checkpoints", "both", "briefly-chained"],
 )
-def test_upgrade_from_presets_and_checkpoints(tmp_path, revisions):
+def test_upgrade_from_presets_and_checkpoints(tmp_path, revisions, chained):
     db_path = tmp_path / "integration.db"
     db_url = f"sqlite:///{db_path}"
     had_presets = PRESETS_REVISION in revisions
@@ -112,8 +116,17 @@ def test_upgrade_from_presets_and_checkpoints(tmp_path, revisions):
     table_counts, snapshot_data = '{"shows": 1}', b"\x01\x02"
     for revision in revisions:
         alembic(db_url, "upgrade", revision)
+    if chained:
+        alembic(db_url, "stamp", "--purge", PRESETS_REVISION)
 
     with sqlite3.connect(db_path) as db:
+        heads = db.execute("SELECT version_num FROM alembic_version").fetchall()
+        expected_heads = {PRESETS_REVISION} if chained else set(revisions)
+        assert {revision for (revision,) in heads} == expected_heads
+        tables = db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        installed_tables = {name for (name,) in tables.fetchall()}
+        assert ("show_presets" in installed_tables) == had_presets
+        assert ("world_snapshots" in installed_tables) == had_checkpoints
         db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
         db.execute(
             "INSERT INTO game_federations (id, world_id, name) "
