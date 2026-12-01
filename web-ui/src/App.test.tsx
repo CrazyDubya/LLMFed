@@ -44,6 +44,18 @@ it.each([
   ]);
 });
 
+it('lets players explicitly sign out from the session retry screen', async () => {
+  reloadWithStoredSession(vi.fn(async () => new Response(null, { status: 503 })));
+  const signOut = await screen.findByRole('button', { name: 'Sign out' });
+  expect(localStorage.getItem('token')).toBe('test-token');
+
+  fireEvent.click(signOut);
+
+  expect(await screen.findByRole('button', { name: 'Sign In' })).toBeDefined();
+  expect(window.location.pathname).toBe('/login');
+  expect(localStorage.getItem('token')).toBeNull();
+});
+
 it('clears the stored session and redirects to login on a 401 response', async () => {
   reloadWithStoredSession(vi.fn(async () => new Response(null, { status: 401 })));
 
