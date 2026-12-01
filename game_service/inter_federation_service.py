@@ -298,6 +298,14 @@ def create_promoter_offer(
     return _offer_response(offer, wrestler.name)
 
 
+def _finish_promoter_offer(db: Session, offer: TalentOfferDB, status: str, outcome: str) -> bool:
+    updated = db.query(TalentOfferDB).filter_by(id=offer.id, status="pending").update(
+        {"status": status, "outcome": outcome}, synchronize_session=False,
+    )
+    db.expire(offer, ["status", "outcome"])
+    return updated == 1
+
+
 def process_promoter_offers(
     db: Session, world: WorldDB, events: List[str], log_event: Callable, game_date: str,
     adapt_departure: Callable,
@@ -308,9 +316,9 @@ def process_promoter_offers(
     ).order_by(TalentOfferDB.created_at, TalentOfferDB.id).all()
     for offer in offers:
         if offer.expires_date <= game_date:
-            offer.status, offer.outcome = "expired", "The offer deadline passed."
+            _finish_promoter_offer(db, offer, "expired", "The offer deadline passed.")
             continue
-        offer.status, offer.outcome = "rejected", "The original contract or federation is no longer eligible."
+        ineligible = "The original contract or federation is no longer eligible."
         wrestler = db.query(GameWrestlerDB).filter_by(
             world_id=world.id, id=offer.wrestler_id, is_npc=True, is_active=True,
         ).first()
@@ -321,33 +329,37 @@ def process_promoter_offers(
             world_id=world.id, id=offer.federation_id, is_active=True, is_npc=False,
         ).first()
         if not wrestler or not source or not buyer:
+            _finish_promoter_offer(db, offer, "rejected", ineligible)
             continue
         seller = db.query(GameFederationDB).filter_by(
             world_id=world.id, id=source.federation_id, is_active=True, is_npc=True,
         ).first()
         if not seller:
+            _finish_promoter_offer(db, offer, "rejected", ineligible)
             continue
         current = get_active_contract(db, wrestler.id, world.id)
         if offer.buyout_fee is None:
             if source.status == "active" and source == current and source.end_date and source.end_date > game_date:
-                offer.status, offer.outcome = "pending", None
                 continue
             if current or source.status != "expired" or source.end_date != game_date:
+                _finish_promoter_offer(db, offer, "rejected", ineligible)
                 continue
         elif source.status != "active" or source != current:
+            _finish_promoter_offer(db, offer, "rejected", ineligible)
             continue
         if offer.buyout_fee is not None and buyer.budget < offer.buyout_fee:
-            offer.outcome = "Your federation no longer has enough budget."
+            _finish_promoter_offer(db, offer, "rejected", "Your federation no longer has enough budget.")
             continue
         if offer.salary_offered < source.salary_weekly:
-            offer.outcome = "The wrestler declined a lower weekly salary."
+            _finish_promoter_offer(db, offer, "rejected", "The wrestler declined a lower weekly salary.")
+            continue
+        if not _finish_promoter_offer(db, offer, "accepted", f"Signed with {buyer.name}."):
             continue
         if offer.buyout_fee is not None:
             buyer.budget -= offer.buyout_fee
             seller.budget += offer.buyout_fee
             source.status, source.end_date = "terminated", game_date
             adapt_departure(wrestler.id, seller.id, game_date)
-        offer.outcome = f"Signed with {buyer.name}."
         _sign_offered_talent(
             db, world, offer, wrestler, buyer, events, log_event, game_date,
             end_date=advance_game_date(game_date, offer.contract_length_weeks * 7),

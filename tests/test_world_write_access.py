@@ -10,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from agent_service.database import get_db, get_db_sync
 from api_gateway.main import app
 from api_gateway.security import create_access_token
+from game_service import inter_federation_service
 from models.db_models import Base
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, ManagerClientDB, ManagerDB, PlayerDB, StorylineDB,
@@ -215,3 +216,44 @@ def test_unsuccessful_talent_offer_keeps_original_roster(world_client, change, s
     )
     assert [w["id"] for w in world_client.get("/game/federations/rival-fed/roster", headers=owner).json()] == ["rival"]
     assert world_client.get("/game/federations/home-fed/roster", headers=owner).json() == []
+
+
+def test_overlapping_promoter_offer_processors_only_settle_a_buyout_once(world_client, monkeypatch):
+    path = "/game/worlds/home/federations/home-fed/talent-offers"
+    owner = {"Authorization": f"Bearer {create_access_token({'sub': 'promoter'})}"}
+    response = world_client.post(path, headers=owner, json={
+        "wrestler_id": "rival", "kind": "buyout", "salary_offered": 3000,
+    })
+    assert response.status_code == 201, response.text
+
+    first_session = app.dependency_overrides[get_db_sync]()
+    second_session = app.dependency_overrides[get_db_sync]()
+    get_active_contract = inter_federation_service.get_active_contract
+    first_events, second_events = [], []
+
+    def process(db, events):
+        inter_federation_service.process_promoter_offers(
+            db, db.get(WorldDB, "home"), events, lambda *args, **kwargs: None, "2026-01-13",
+            lambda *args: None,
+        )
+        db.commit()
+
+    try:
+        first, second = next(first_session), next(second_session)
+
+        def read_concurrently(db, *args):
+            contract = get_active_contract(db, *args)
+            if db is first:
+                # Let the second tick commit after the first has read the pending offer and contract.
+                process(second, second_events)
+            return contract
+
+        monkeypatch.setattr(inter_federation_service, "get_active_contract", read_concurrently)
+        process(first, first_events)
+        assert [c.federation_id for c in first.query(ContractDB).filter_by(status="active")] == ["home-fed"]
+        assert (first_events, second_events) == ([], ["Rival signs with Home Federation!"])
+        assert first.get(GameFederationDB, "home-fed").budget == 92000
+        assert first.get(GameFederationDB, "rival-fed").budget == 108000
+    finally:
+        first_session.close()
+        second_session.close()
