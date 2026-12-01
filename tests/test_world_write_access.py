@@ -1,5 +1,7 @@
 """World write authorization regressions against the real game routes."""
 
+from unittest.mock import Mock
+
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
@@ -14,7 +16,7 @@ from game_service import inter_federation_service
 from models.db_models import Base
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, ManagerClientDB, ManagerDB, PlayerDB, StorylineDB,
-    UserDB, WorldDB,
+    TalentOfferDB, UserDB, WorldDB,
 )
 
 
@@ -257,3 +259,37 @@ def test_overlapping_promoter_offer_processors_only_settle_a_buyout_once(world_c
     finally:
         first_session.close()
         second_session.close()
+
+
+def test_sunday_buyout_rejects_an_older_npc_offer_for_the_same_wrestler(world_client, monkeypatch):
+    path = "/game/worlds/home/federations/home-fed/talent-offers"
+    owner = {"Authorization": f"Bearer {create_access_token({'sub': 'promoter'})}"}
+    override = app.dependency_overrides[get_db_sync]()
+    try:
+        db = next(override)
+        db.get(WorldDB, "home").current_game_date = "2026-01-10"
+        db.add(GameFederationDB(id="third-fed", name="Third Federation", world_id="home"))
+        db.flush()
+        db.add(TalentOfferDB(
+            id="npc-old", world_id="home", federation_id="third-fed", wrestler_id="rival",
+            offered_date="2026-01-09", expires_date="2026-01-23", salary_offered=9000,
+        ))
+        db.commit()
+    finally:
+        override.close()
+    monkeypatch.setattr(inter_federation_service, "random", Mock(random=Mock(return_value=0.0)))
+
+    response = world_client.post(path, headers=owner, json={
+        "wrestler_id": "rival", "kind": "buyout", "salary_offered": 3000,
+    })
+    assert response.status_code == 201, response.text
+    tick = world_client.post("/game/worlds/home/tick?days=1", headers=owner)
+    assert tick.status_code == 200, tick.text
+    assert tick.json()["current_game_date"] == "2026-01-11"
+    assert world_client.get(path, headers=owner).json()["offers"][0]["status"] == "accepted"
+    assert [w["id"] for w in world_client.get("/game/federations/home-fed/roster", headers=owner).json()] == ["rival"]
+    override = app.dependency_overrides[get_db_sync]()
+    try:
+        assert next(override).get(TalentOfferDB, "npc-old").status == "rejected"
+    finally:
+        override.close()

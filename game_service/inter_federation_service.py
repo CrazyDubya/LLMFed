@@ -13,6 +13,7 @@ import logging
 import random
 from typing import Callable, List
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from models.game_models import (
@@ -364,6 +365,11 @@ def process_promoter_offers(
             db, world, offer, wrestler, buyer, events, log_event, game_date,
             end_date=advance_game_date(game_date, offer.contract_length_weeks * 7),
         )
+        db.query(TalentOfferDB).filter(
+            TalentOfferDB.world_id == world.id, TalentOfferDB.wrestler_id == wrestler.id,
+            TalentOfferDB.status == "pending", TalentOfferDB.source_contract_id.is_(None),
+            or_(TalentOfferDB.expires_date.is_(None), TalentOfferDB.expires_date > game_date),
+        ).update({"status": "rejected"}, synchronize_session=False)
 
 
 def _sign_offered_talent(
