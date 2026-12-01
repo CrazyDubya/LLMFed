@@ -40,8 +40,11 @@ interface UseWorldSocketOptions {
 export function useWorldSocket(worldId: string | null, options: UseWorldSocketOptions = {}) {
   const { token } = useAuth();
   const [connected, setConnected] = useState(false);
-  const [lastEvent, setLastEvent] = useState<WorldEvent | null>(null);
-  const [eventLog, setEventLog] = useState<WorldEvent[]>([]);
+  const [socketState, setSocketState] = useState<{
+    worldId: string | null;
+    lastEvent: WorldEvent | null;
+    eventLog: WorldEvent[];
+  }>({ worldId: null, lastEvent: null, eventLog: [] });
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const heartbeatCleanup = useRef<(() => void) | undefined>(undefined);
@@ -80,8 +83,11 @@ export function useWorldSocket(worldId: string | null, options: UseWorldSocketOp
       try {
         const data: WorldEvent = JSON.parse(e.data);
         if (data.type !== 'pong') {
-          setLastEvent(data);
-          setEventLog(prev => [data, ...prev].slice(0, 200));
+          setSocketState(prev => ({
+            worldId,
+            lastEvent: data,
+            eventLog: [data, ...(prev.worldId === worldId ? prev.eventLog : [])].slice(0, 200),
+          }));
         }
 
         // Dispatch to callbacks
@@ -133,6 +139,9 @@ export function useWorldSocket(worldId: string | null, options: UseWorldSocketOp
       wsRef.current.send(JSON.stringify(msg));
     }
   }, []);
+
+  const lastEvent = socketState.worldId === worldId ? socketState.lastEvent : null;
+  const eventLog = socketState.worldId === worldId ? socketState.eventLog : [];
 
   return { connected, lastEvent, eventLog, send };
 }
