@@ -202,6 +202,26 @@ class TestCLIExitCodes:
         assert f"Name: {name}" in result.stdout
         assert not result.stderr
 
+    @pytest.mark.parametrize("args", [["list"], ["status", "markup-world"]], ids=["list", "status"])
+    @pytest.mark.parametrize("name", ["API name [/house]", "API name [/house] \\"], ids=["markup", "backslash"])
+    def test_world_reads_print_name_literally(self, replay_db, monkeypatch, args, name):
+        from models.game_models import WorldDB
+
+        with replay_db() as db:
+            db.add(WorldDB(id="markup-world", name=name))
+            db.commit()
+        monkeypatch.setenv("COLUMNS", "100")
+
+        result = runner.invoke(app, ["world", *args])
+
+        assert result.exit_code == 0, result.exception
+        if args[0] == "status":
+            assert result.stdout.count(f"World: {name} ") == 1
+            assert result.stdout.count(f"Name: {name} ") == 1
+        else:
+            assert result.stdout.count(f"{name} ") == 1
+        assert not result.stderr
+
     @pytest.mark.parametrize("group", ["world", "sim"])
     def test_status_missing_world(self, replay_db, group):
         result = runner.invoke(app, [group, "status", "missing-world"])
