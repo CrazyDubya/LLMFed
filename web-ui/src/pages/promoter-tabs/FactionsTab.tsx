@@ -16,7 +16,7 @@ interface FactionsTabProps {
   setFormData: (v: any) => void;
   loadData: () => Promise<void>;
   dayActionPending: boolean;
-  dissolveStable: (id: string) => Promise<void>;
+  dissolveStable: (id: string, name: string) => Promise<void>;
   setError: (msg: string) => void;
 }
 
@@ -231,7 +231,7 @@ export default function FactionsTab({
                   disabled={dayActionPending}
                   onClick={() => {
                     if (!confirm(`Dissolve ${s.name}? This cannot be undone.`)) return;
-                    void dissolveStable(s.id);
+                    void dissolveStable(s.id, s.name);
                   }}
                   className="px-3 py-1.5 bg-red-800 enabled:hover:bg-red-700 disabled:bg-gray-700 text-red-200 rounded text-xs"
                 >Dissolve</button>

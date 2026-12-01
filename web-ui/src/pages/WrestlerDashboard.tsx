@@ -5,6 +5,8 @@ import { api, type World } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import { useWrestlerRefresh } from '../hooks/useWrestlerRefresh';
+import { useDayActionReceipt } from '../hooks/useDayActionReceipt';
+import DayActionReceipt from '../components/DayActionReceipt';
 import LiveFeed from '../components/LiveFeed';
 import SchedulerControls from '../components/SchedulerControls';
 
@@ -25,6 +27,7 @@ export default function WrestlerDashboard() {
   const [trainingPending, setTrainingPending] = useState(false);
   const trainingInFlight = useRef(false);
   const [error, setError] = useState('');
+  const { receipt, dismissReceipt, trackAction } = useDayActionReceipt(worldId, wrestlerId);
 
   const loadData = useCallback(async (worldId: string, wrestlerId: string) => {
     const requests = [
@@ -65,11 +68,13 @@ export default function WrestlerDashboard() {
     trainingInFlight.current = true;
     setTrainingPending(true);
     try {
-      await api.submitAction(worldId, 'train', {
+      const action = await api.submitAction(worldId, 'train', {
         wrestler_id: wrestlerId,
         stat: trainingStat,
       });
+      const checkReceipt = trackAction(action, `Training ${trainingStat.replaceAll('_', ' ')}`);
       await advanceDay(1);
+      void checkReceipt();
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -141,6 +146,7 @@ export default function WrestlerDashboard() {
           </div>
         </div>
       )}
+      <DayActionReceipt receipt={receipt} onDismiss={dismissReceipt} />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6">
         {/* Tabs */}

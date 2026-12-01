@@ -5,6 +5,7 @@ import { api } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import { usePromoterData } from '../hooks/usePromoterData';
+import DayActionReceipt from '../components/DayActionReceipt';
 import LiveFeed from '../components/LiveFeed';
 import SchedulerControls from '../components/SchedulerControls';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
@@ -74,6 +75,7 @@ export default function PromoterDashboard() {
     federation, roster, freeAgents, shows, championships, news,
     worldData, storylines, stables, managerBonds, managers,
     advancing, dayActionPending, error, setError,
+    receipt, dismissReceipt,
     onTick, onShowCompleted, onReconnect,
     loadData, advanceDay, signWrestler, dissolveStable,
   } = usePromoterData(worldId, federationId);
@@ -164,6 +166,7 @@ export default function PromoterDashboard() {
           </div>
         </div>
       )}
+      <DayActionReceipt receipt={receipt} onDismiss={dismissReceipt} />
 
       {/* Tabs */}
       <div className="max-w-7xl mx-auto px-6 mt-6">
@@ -281,7 +284,7 @@ export default function PromoterDashboard() {
                     <td className="p-3 text-center text-gray-300">{w.popularity}</td>
                     <td className="p-3 text-center text-gray-300">{w.condition}%</td>
                     <td className="p-3 text-center">
-                      <button onClick={() => signWrestler(w.id)} disabled={dayActionPending} className="px-3 py-1 bg-green-700 enabled:hover:bg-green-600 disabled:bg-gray-700 text-white rounded text-xs transition-colors">Sign</button>
+                      <button onClick={() => signWrestler(w.id, w.name)} disabled={dayActionPending} className="px-3 py-1 bg-green-700 enabled:hover:bg-green-600 disabled:bg-gray-700 text-white rounded text-xs transition-colors">Sign</button>
                     </td>
                   </tr>
                 ))}
