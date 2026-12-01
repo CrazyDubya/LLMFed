@@ -1,5 +1,10 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
-import { api, type User } from '../api/client';
+import { api, ApiError, type User } from '../api/client';
+
+type Session =
+  | { status: 'signedOut'; token: null }
+  | { status: 'checking' | 'unavailable'; token: string }
+  | { status: 'signedIn'; token: string; user: User };
 
 interface AuthContextType {
   user: User | null;
@@ -7,49 +12,65 @@ interface AuthContextType {
   login: (username: string, password: string) => Promise<void>;
   register: (email: string, username: string, password: string) => Promise<void>;
   logout: () => void;
-  isLoading: boolean;
+  sessionStatus: Session['status'];
+  retrySessionCheck: () => void;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(localStorage.getItem('token'));
-  // Only a stored token needs verifying against the API; with no token
-  // there's nothing to load, so start non-loading rather than flipping
-  // it synchronously inside the effect below.
-  const [isLoading, setIsLoading] = useState(() => !!localStorage.getItem('token'));
+  const [session, setSession] = useState<Session>(() => {
+    const token = localStorage.getItem('token');
+    return token ? { status: 'checking', token } : { status: 'signedOut', token: null };
+  });
 
   useEffect(() => {
-    if (!token) return;
-    api.getMe()
-      .then(setUser)
-      .catch(() => { setToken(null); localStorage.removeItem('token'); })
-      .finally(() => setIsLoading(false));
-  }, [token]);
+    if (session.status !== 'checking') return;
+    const { token } = session;
+    const controller = new AbortController();
+    api.getMe(controller.signal).then(user => {
+      if (!controller.signal.aborted) setSession({ status: 'signedIn', token, user });
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      if (error instanceof ApiError && error.status === 401) {
+        localStorage.removeItem('token');
+        setSession({ status: 'signedOut', token: null });
+      } else {
+        setSession({ status: 'unavailable', token });
+      }
+    });
+    return () => controller.abort();
+  }, [session]);
+
+  const retrySessionCheck = () => {
+    setSession(current => current.status === 'unavailable'
+      ? { status: 'checking', token: current.token }
+      : current);
+  };
+
+  const signIn = ({ access_token: token, user }: { access_token: string; user: User }) => {
+    localStorage.setItem('token', token);
+    setSession({ status: 'signedIn', token, user });
+  };
 
   const login = async (username: string, password: string) => {
-    const res = await api.login({ username, password });
-    localStorage.setItem('token', res.access_token);
-    setToken(res.access_token);
-    setUser(res.user);
+    signIn(await api.login({ username, password }));
   };
 
   const register = async (email: string, username: string, password: string) => {
-    const res = await api.register({ email, username, password });
-    localStorage.setItem('token', res.access_token);
-    setToken(res.access_token);
-    setUser(res.user);
+    signIn(await api.register({ email, username, password }));
   };
 
   const logout = () => {
     localStorage.removeItem('token');
-    setToken(null);
-    setUser(null);
+    setSession({ status: 'signedOut', token: null });
   };
 
+  const user = session.status === 'signedIn' ? session.user : null;
   return (
-    <AuthContext.Provider value={{ user, token, login, register, logout, isLoading }}>
+    <AuthContext.Provider value={{
+      user, token: session.token, login, register, logout, sessionStatus: session.status, retrySessionCheck,
+    }}>
       {children}
     </AuthContext.Provider>
   );

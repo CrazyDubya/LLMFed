@@ -96,6 +96,15 @@ export interface SchedulerStatus {
 
 const API_BASE = '/game';
 
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 function getToken(): string | null {
   return localStorage.getItem('token');
 }
@@ -116,7 +125,7 @@ async function requestJson<T>(path: string, options: RequestInit = {}): Promise<
     const body: { detail?: unknown; message?: unknown } | null = await res.json().catch(() => null);
     const message = [body?.detail, body?.message, res.statusText]
       .find((value): value is string => typeof value === 'string' && value.length > 0);
-    throw new Error(message || `HTTP ${res.status}`);
+    throw new ApiError(res.status, message || `HTTP ${res.status}`);
   }
 
   if (res.status === 204) return undefined as T;
@@ -139,7 +148,7 @@ export const api = {
       method: 'POST', body: JSON.stringify(data),
     }),
 
-  getMe: () => request<User>('/auth/me'),
+  getMe: (signal?: AbortSignal) => request<User>('/auth/me', { signal }),
 
   // Worlds
   createNewGame: (data: { world: { name: string }; player: PlayerOptions }) =>
