@@ -122,6 +122,77 @@ it('shows the reigning champion and distinguishes vacant titles', async () => {
   expect(screen.getAllByText('Vacant')).toHaveLength(1);
 });
 
+it('loads reign history only when a title disclosure opens', async () => {
+  const historyPath = (id: string) => `/game/championships/${id}/history`;
+  let tvHistoryFails = true;
+  let worldChampion = { current_holder_id: 'nova', defenses: 1 };
+  const fetchMock = vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'history-user', username: 'promoter' },
+      '/game/worlds/history-world': { current_game_date: '2026-01-22' },
+      '/game/federations/history-fed': { name: 'Summit Wrestling' },
+      '/game/federations/history-fed/roster': [{ id: 'nova', name: 'Nova Reyes' }],
+      '/game/federations/history-fed/championships': [
+        { id: 'world', name: 'World Championship', prestige: 50, ...worldChampion },
+        { id: 'tv', name: 'Television Championship', current_holder_id: null, prestige: 35, defenses: 0 },
+      ],
+      [historyPath('world')]: [
+        { id: 2, wrestler_id: 'nova', wrestler_name: 'Nova Reyes', reign_start: '2026-01-15', reign_end: null, defenses: 1 },
+        { id: 1, wrestler_id: 'ivy', wrestler_name: 'Ivy Steel', reign_start: '2026-01-01', reign_end: '2026-01-15', defenses: 2 },
+      ],
+    };
+    if (path === historyPath('tv') && tvHistoryFails) {
+      return Response.json({ message: 'History unavailable' }, { status: 500 });
+    }
+    return Response.json(responses[path] ?? []);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  class Socket {
+    static current: Socket;
+    onmessage?: (event: { data: string }) => void;
+    constructor() { Socket.current = this; }
+    close() {}
+  }
+  vi.stubGlobal('WebSocket', Socket);
+  Object.entries({ token: 'test-token', worldId: 'history-world', federationId: 'history-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
+  const historyRequests = () => fetchMock.mock.calls.map(([path]) => path).filter(path => path.endsWith('/history'));
+  expect(historyRequests()).toEqual([]);
+
+  const title = (name: string) => within(screen.getByRole('heading', { name }).parentElement!);
+  const worldToggle = title('World Championship').getByRole('button', { name: 'Show reign history' });
+  fireEvent.click(worldToggle);
+  expect(worldToggle.getAttribute('aria-expanded')).toBe('true');
+  const reigns = within(await screen.findByRole('list', { name: 'World Championship reign history' }))
+    .getAllByRole('listitem').map(item => item.textContent);
+  expect(reigns).toEqual([
+    'Nova ReyesCurrent2026-01-15 – present | 1 defense',
+    'Ivy Steel2026-01-01 – 2026-01-15 | 2 defenses',
+  ]);
+  expect(historyRequests()).toEqual([historyPath('world')]);
+
+  fireEvent.click(title('Television Championship').getByRole('button', { name: 'Show reign history' }));
+  expect((await title('Television Championship').findByRole('alert')).textContent).toContain('History unavailable');
+  tvHistoryFails = false;
+  fireEvent.click(title('Television Championship').getByRole('button', { name: 'Retry' }));
+  expect(await title('Television Championship').findByText('No reigns recorded yet.')).toBeDefined();
+  expect(title('Television Championship').queryByRole('alert')).toBeNull();
+
+  worldChampion = { current_holder_id: 'nova', defenses: 2 };
+  await act(async () => Socket.current.onmessage?.({ data: JSON.stringify({ type: 'tick', tick: 2 }) }));
+  await title('World Championship').findByText('Prestige: 50 | Defenses: 2');
+  await vi.waitFor(() => expect(historyRequests()).toEqual([
+    historyPath('world'), historyPath('tv'), historyPath('tv'), historyPath('world'),
+  ]));
+
+  fireEvent.click(title('World Championship').getByRole('button', { name: 'Hide reign history' }));
+  expect(screen.queryByRole('list', { name: 'World Championship reign history' })).toBeNull();
+});
+
 it('shows a newly booked show with its Build Card action after the dashboard reloads', async () => {
   const endpoint = '/game/federations/shows-fed/shows';
   const date = '2026-01-01';

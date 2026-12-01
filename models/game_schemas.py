@@ -365,6 +365,17 @@ class ChampionshipResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class ChampionshipReignResponse(BaseModel):
+    id: int
+    wrestler_id: str
+    wrestler_name: Optional[str]
+    reign_start: str
+    reign_end: Optional[str]
+    defenses: int
+    how_won: Optional[str]
+    how_lost: Optional[str]
+
+
 # ---------------------------------------------------------------------------
 # Narrative / News
 # ---------------------------------------------------------------------------
