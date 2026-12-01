@@ -144,6 +144,41 @@ class FederationUpdate(BaseModel):
     home_region: Optional[str] = None
 
 
+class AudienceSegment(BaseModel):
+    population: int
+    satisfaction: float
+
+
+class AudienceCurrent(BaseModel):
+    total_population: int
+    total_merch_revenue: float
+    segments: Dict[str, AudienceSegment]
+
+
+class AudienceSegmentChange(BaseModel):
+    population_delta: int
+    satisfaction_delta: float
+
+
+class AudienceImpact(BaseModel):
+    merch_revenue: float
+    segments: Dict[str, AudienceSegmentChange]
+
+
+class AudienceShow(BaseModel):
+    id: str
+    name: str
+    game_date: str
+    audience_impact: Optional[AudienceImpact]
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class FederationAudienceResponse(BaseModel):
+    current: Optional[AudienceCurrent]
+    shows: List[AudienceShow]
+
+
 # ---------------------------------------------------------------------------
 # Wrestler
 # ---------------------------------------------------------------------------
