@@ -126,9 +126,12 @@ export default function CardBuilderPage() {
   const bookedIds = new Set(segments.flatMap(seg => seg.participants.map(p => p.wrestler_id)));
 
   const availableRoster = roster.filter(w => !bookedIds.has(w.id));
-  const selectedNames = selectedWrestlers
-    .map(id => roster.find(w => w.id === id)?.name || '???')
-    .join(' vs ');
+  const selectedMatchup = formatMatchup(selectedWrestlers.map((id, index) => ({
+    wrestler_id: id,
+    name: roster.find(w => w.id === id)?.name || '???',
+    role: 'competitor',
+    team: matchType === 'tag_team' ? Math.floor(index / 2) : null,
+  })));
 
   if (loading) {
     return (
@@ -239,7 +242,7 @@ export default function CardBuilderPage() {
             <div role="group" aria-labelledby="participants-label" aria-describedby="participants-hint">
               <div id="participants-label" className="text-sm text-gray-400 mb-1">
                 Participants ({selectedWrestlers.length} selected)
-                {selectedNames && <span className="text-amber-400 ml-2">{selectedNames}</span>}
+                {selectedMatchup && <span className="text-amber-400 ml-2">{selectedMatchup}</span>}
               </div>
               <p id="participants-hint" className="text-sm text-gray-400 mb-2">
                 Select exactly {count} wrestlers for a {label.toLowerCase()} match.
