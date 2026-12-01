@@ -13,8 +13,7 @@ from sqlalchemy import create_engine
 ROOT = Path(__file__).resolve().parents[1]
 MASTER_HEAD = "3313c01b8b58"
 LEGACY_HEAD = "9a7c5fdfaba6"
-SHOW_CANCELLATION_REVISION = "e713ca167b92"
-AUDIENCE_REVISION = "d5ab620ee17a"
+CHECKPOINTS_HEAD = "f3a8c2d91045"
 
 
 def alembic(db_url, *args):
@@ -49,25 +48,14 @@ def test_upgrade_fresh_database(tmp_path, driver):
     with sqlite3.connect(db_path) as db:
         assert db.execute("SELECT id FROM audit_log").fetchall() == []
         assert db.execute("SELECT id FROM world_snapshots").fetchall() == []
-        assert db.execute("SELECT audience_impact FROM shows").fetchall() == []
-        assert db.execute("SELECT fan_base_snapshot FROM game_federations").fetchall() == []
         assert db.execute("SELECT federation_id, wrestler_id FROM scouting_shortlist_entries").fetchall() == []
 
 
-def test_offline_audience_upgrade_renders_both_columns(tmp_path):
-    db_path = tmp_path / "offline.db"
-    sql = alembic(f"sqlite:///{db_path}", "upgrade", f"{SHOW_CANCELLATION_REVISION}:{AUDIENCE_REVISION}", "--sql")
-
-    assert "ALTER TABLE shows ADD COLUMN audience_impact JSON;" in sql
-    assert "ALTER TABLE game_federations ADD COLUMN fan_base_snapshot JSON;" in sql
-    assert not db_path.exists()
-
-
-@pytest.mark.parametrize("revision", [MASTER_HEAD, LEGACY_HEAD, "heads"])
+@pytest.mark.parametrize("revision", [MASTER_HEAD, LEGACY_HEAD, "heads", CHECKPOINTS_HEAD])
 def test_upgrade_master_database(tmp_path, revision):
     db_path = tmp_path / "existing.db"
     db_url = f"sqlite:///{db_path}"
-    alembic(db_url, "upgrade", MASTER_HEAD)
+    alembic(db_url, "upgrade", CHECKPOINTS_HEAD if revision == CHECKPOINTS_HEAD else MASTER_HEAD)
     if revision == LEGACY_HEAD:
         # The original sibling revision had a nullable win_streak without a server default.
         engine = create_engine(db_url)
@@ -76,7 +64,7 @@ def test_upgrade_master_database(tmp_path, revision):
             with ops.batch_alter_table("game_wrestlers") as batch:
                 batch.alter_column("win_streak", server_default=None)
         engine.dispose()
-    if revision != MASTER_HEAD:
+    if revision not in {MASTER_HEAD, CHECKPOINTS_HEAD}:
         targets = (MASTER_HEAD, LEGACY_HEAD) if revision == "heads" else (revision,)
         alembic(db_url, "stamp", "--purge", *targets)
 

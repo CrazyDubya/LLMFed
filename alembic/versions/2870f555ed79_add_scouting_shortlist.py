@@ -1,7 +1,7 @@
 """Add federation scouting shortlist.
 
 Revision ID: 2870f555ed79
-Revises: d5ab620ee17a
+Revises: f3a8c2d91045
 """
 
 from alembic import op
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 
 
 revision = "2870f555ed79"
-down_revision = "d5ab620ee17a"
+down_revision = "f3a8c2d91045"
 branch_labels = None
 depends_on = None
 
