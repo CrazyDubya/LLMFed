@@ -348,6 +348,9 @@ export const api = {
   getMatchupHistory: (worldId: string, a: string, b: string, signal?: AbortSignal) =>
     request<MatchupHistory>(`/analytics/world/${worldId}/head-to-head?${new URLSearchParams({ a, b })}`, { signal }),
 
+  removeShowSegment: (showId: string, segmentId: string) =>
+    request<void>(`/shows/${showId}/segments/${segmentId}`, { method: 'DELETE' }),
+
   bookMatch: (showId: string, data: {
     participant_ids: string[]; match_type?: string; stipulation?: string;
     is_title_match?: boolean; championship_id?: string;
