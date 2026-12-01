@@ -55,3 +55,12 @@ def get_user_by_id(db: Session, user_id: str) -> UserDB:
     if not user:
         raise ValueError("User not found")
     return user
+
+
+def promote_user_to_admin(db: Session, username: str) -> None:
+    """Grant the admin role to an existing account."""
+    user = db.query(UserDB).filter(UserDB.username == username).one_or_none()
+    if user is None:
+        raise ValueError("User not found")
+    user.role = "admin"
+    db.commit()

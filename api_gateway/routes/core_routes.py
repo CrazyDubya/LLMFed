@@ -28,7 +28,8 @@ from agent_service.database import get_db, get_db_sync
 from api_gateway.dependencies import get_engine_dependency
 from core_engine.prompt_builder import PromptBuilder
 from api_gateway.logging_config import performance_monitor
-from api_gateway.security import get_current_user, TokenData
+from api_gateway.security import get_current_user, require_role, TokenData
+from game_service.world_service import get_player_for_user
 
 logger = logging.getLogger(__name__)
 
@@ -455,48 +456,68 @@ class SchedulerConfig(BaseModel):
     interval_seconds: float = 60.0
 
 
+def _require_scheduler_world_member(
+    world_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> None:
+    try:
+        get_player_for_user(db, current_user.user_id, world_id)
+    except ValueError:
+        raise HTTPException(status_code=403, detail="No player in this world")
+
+
 @router.get("/scheduler/status", summary="Get auto-scheduler status", tags=["engine"])
 async def scheduler_status(current_user: TokenData = Depends(get_current_user)):
     from game_service.auto_scheduler import scheduler as auto_scheduler
     return auto_scheduler.status()
 
 
-@router.post("/scheduler/start", summary="Start auto-scheduler", tags=["engine"])
-async def scheduler_start(
-    config: SchedulerConfig = SchedulerConfig(),
-    current_user: TokenData = Depends(get_current_user),
-):
+@router.post(
+    "/scheduler/start", summary="Start auto-scheduler", tags=["engine"],
+    dependencies=[Depends(require_role("admin"))],
+)
+async def scheduler_start(config: SchedulerConfig = SchedulerConfig()):
     from game_service.auto_scheduler import scheduler as auto_scheduler
     await auto_scheduler.start(interval_seconds=config.interval_seconds)
     return auto_scheduler.status()
 
 
-@router.post("/scheduler/stop", summary="Stop auto-scheduler", tags=["engine"])
-async def scheduler_stop(current_user: TokenData = Depends(get_current_user)):
+@router.post(
+    "/scheduler/stop", summary="Stop auto-scheduler", tags=["engine"],
+    dependencies=[Depends(require_role("admin"))],
+)
+async def scheduler_stop():
     from game_service.auto_scheduler import scheduler as auto_scheduler
     await auto_scheduler.stop()
     return auto_scheduler.status()
 
 
-@router.post("/scheduler/interval", summary="Change tick interval", tags=["engine"])
-async def scheduler_set_interval(
-    config: SchedulerConfig,
-    current_user: TokenData = Depends(get_current_user),
-):
+@router.post(
+    "/scheduler/interval", summary="Change tick interval", tags=["engine"],
+    dependencies=[Depends(require_role("admin"))],
+)
+async def scheduler_set_interval(config: SchedulerConfig):
     from game_service.auto_scheduler import scheduler as auto_scheduler
     auto_scheduler.set_interval(config.interval_seconds)
     return auto_scheduler.status()
 
 
-@router.post("/scheduler/pause/{world_id}", summary="Pause a world", tags=["engine"])
-async def scheduler_pause_world(world_id: str, current_user: TokenData = Depends(get_current_user)):
+@router.post(
+    "/scheduler/pause/{world_id}", summary="Pause a world", tags=["engine"],
+    dependencies=[Depends(_require_scheduler_world_member)],
+)
+async def scheduler_pause_world(world_id: str):
     from game_service.auto_scheduler import scheduler as auto_scheduler
     auto_scheduler.pause_world(world_id)
     return {"paused": world_id}
 
 
-@router.post("/scheduler/resume/{world_id}", summary="Resume a world", tags=["engine"])
-async def scheduler_resume_world(world_id: str, current_user: TokenData = Depends(get_current_user)):
+@router.post(
+    "/scheduler/resume/{world_id}", summary="Resume a world", tags=["engine"],
+    dependencies=[Depends(_require_scheduler_world_member)],
+)
+async def scheduler_resume_world(world_id: str):
     from game_service.auto_scheduler import scheduler as auto_scheduler
     auto_scheduler.resume_world(world_id)
     return {"resumed": world_id}
