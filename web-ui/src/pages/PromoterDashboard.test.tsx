@@ -277,7 +277,8 @@ it('links to a new card even when all 20 listed shows are scheduled sooner', asy
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Book New Show' })));
   expect(screen.queryByRole('heading', { name: 'Summit Live Event' })).toBeNull();
   expect(screen.getByRole('heading', { name: 'Earlier Show 20' })).toBeTruthy();
-  expect(within(screen.getByRole('status')).getByRole('link', { name: 'Build Card' }).getAttribute('href'))
+  const form = screen.getByRole('button', { name: 'Book New Show' }).closest('form')!;
+  expect(within(within(form).getByRole('status')).getByRole('link', { name: 'Build Card' }).getAttribute('href'))
     .toBe('/show/later-show/book');
 });
 
@@ -470,16 +471,23 @@ async function renderRefreshDashboard() {
   vi.stubGlobal('WebSocket', Socket);
   const signing = deferredResponse();
   const submitAction = vi.fn(() => signing.promise);
+  const listActions = vi.fn(() => Response.json([]));
   const advance = deferredResponse();
-  const advanceWorld = vi.fn(() => advance.promise);
+  let currentGameDate = '2026-01-01';
+  const advanceWorld = vi.fn(async () => {
+    const result = await advance.promise;
+    if (result.ok) currentGameDate = '2026-01-02';
+    return result;
+  });
   let federationResponse: Promise<Response> | undefined;
   const fetchMock = vi.fn(async (path: string, options?: RequestInit) => {
     if (path === `${worldPath}/actions` && options?.method === 'POST') return submitAction();
+    if (path === `${worldPath}/actions`) return listActions();
     if (path === `${worldPath}/tick?days=1` && options?.method === 'POST') return advanceWorld();
     if (path === federationPath && federationResponse) return federationResponse;
     const responses: Record<string, unknown> = {
       '/game/auth/me': { id: 'refresh-user', username: 'promoter' },
-      [worldPath]: { current_game_date: '2026-01-01', current_tick: 1 },
+      [worldPath]: { current_game_date: currentGameDate, current_tick: 1 },
       [federationPath]: { name: 'Summit Wrestling' },
       [`${worldPath}/free-agents`]: [{ id: 'razor', name: 'Razor Rock', condition: 100 }],
       [`${worldPath}/stables?federation_id=refresh-fed`]: [{ id: 'stable-1', name: 'The Wolfpack' }],
@@ -501,6 +509,7 @@ async function renderRefreshDashboard() {
     advanceWorld,
     signing,
     submitAction,
+    listActions,
     emit,
     burst: (tick: number) => {
       emit('tick', tick);
@@ -566,6 +575,42 @@ it('reenables Sign without advancing the day when signing fails', async () => {
   expect(screen.getByText('Could not sign')).toBeTruthy();
   expect(advanceWorld).not.toHaveBeenCalled();
   expect(sign.disabled).toBe(false);
+  expect(screen.queryByRole('status')?.textContent ?? '').toBe('');
+});
+
+it('shows the completed signing receipt for the submitted ID, not the newest action', async () => {
+  const { signing, advance, listActions } = await renderRefreshDashboard();
+  listActions.mockReturnValueOnce(Response.json([
+    { id: 'newer', action_type: 'sign_wrestler', status: 'failed' },
+    { id: 'new-signing', action_type: 'sign_wrestler', status: 'completed' },
+  ]));
+  fireEvent.click(screen.getByRole('button', { name: 'Free Agents (1)' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Sign' }));
+  await act(async () => signing.resolve(Response.json({ id: 'new-signing', status: 'pending' }, { status: 202 })));
+  expect(listActions).not.toHaveBeenCalled();
+  await act(async () => advance.resolve(Response.json({ current_tick: 2 })));
+
+  expect(screen.getByRole('status').textContent).toBe('Signing Razor Rock: completed.');
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss action receipt' }));
+  expect(screen.getByRole('status').textContent).toBe('');
+});
+
+it('reports a failed dissolution separately from a successful day advance', async () => {
+  const { signing, advance, listActions } = await renderRefreshDashboard();
+  vi.stubGlobal('confirm', () => true);
+  listActions.mockReturnValueOnce(Response.json([
+    { id: 'other', status: 'completed' },
+    { id: 'dissolution', status: 'failed', result: { error: 'Internal stable error' } },
+  ]));
+  fireEvent.click(screen.getByRole('button', { name: 'Factions (1)' }));
+  fireEvent.click(screen.getByRole('heading', { name: 'The Wolfpack' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Dissolve' }));
+  await act(async () => signing.resolve(Response.json({ id: 'dissolution', status: 'pending' }, { status: 202 })));
+  await act(async () => advance.resolve(Response.json({ current_tick: 2 })));
+
+  expect(screen.getByText(/Promoter Mode \| 2026-01-02/)).toBeDefined();
+  expect(screen.getByRole('status').textContent).toBe("Dissolving The Wolfpack: failed. Your action didn't go through.");
+  expect(screen.queryByText(/Internal stable error/)).toBeNull();
 });
 
 it.each(['before', 'after'] as const)('refreshes once when the tick burst arrives %s the Next Day response', async (when) => {
