@@ -45,6 +45,7 @@ class ShowDB(Base):
     tv_rating = Column(Float, nullable=True)
     gate_revenue = Column(Float, nullable=True)
     ppv_buys = Column(Integer, nullable=True)
+    audience_impact = Column(JSON(none_as_null=True), nullable=True)
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
 
