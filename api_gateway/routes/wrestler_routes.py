@@ -3,6 +3,7 @@
 import logging
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
@@ -12,6 +13,7 @@ from models.game_schemas import (
 )
 from models.game_models import (
     ContractDB, ChampionshipDB, StorylineDB, StorylineParticipantDB, LIVE_STORYLINE_STATUSES,
+    GameWrestlerDB, PlayerDB, WrestlerGoalDB,
 )
 from game_service.world_service import (
     get_world_wrestlers, get_wrestler_with_stats,
@@ -21,6 +23,14 @@ from game_service import stable_service, manager_service
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/game", tags=["game-wrestler"])
+
+
+class WrestlerGoalResponse(BaseModel):
+    id: int
+    goal_type: str
+    progress: int
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 # ---------------------------------------------------------------------------
@@ -80,6 +90,29 @@ def api_get_wrestler(
         )
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/wrestlers/{wrestler_id}/goals", response_model=list[WrestlerGoalResponse])
+def api_get_wrestler_goals(
+    wrestler_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Get the saved progress of the signed-in player's active career goals."""
+    player = db.query(PlayerDB).join(PlayerDB.wrestler).filter(
+        GameWrestlerDB.id == wrestler_id,
+        GameWrestlerDB.world_id == PlayerDB.world_id,
+        PlayerDB.user_id == current_user.user_id,
+        PlayerDB.player_type == "wrestler",
+        PlayerDB.is_active,
+    ).first()
+    if player is None:
+        raise HTTPException(status_code=404, detail="Wrestler not found")
+
+    return db.query(WrestlerGoalDB).filter(
+        WrestlerGoalDB.wrestler_id == wrestler_id,
+        WrestlerGoalDB.status == "active",
+    ).order_by(WrestlerGoalDB.id).all()
 
 
 @router.get("/wrestlers/{wrestler_id}/manager")

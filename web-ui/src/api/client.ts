@@ -38,6 +38,12 @@ export interface Player {
   wrestler_id?: string;
 }
 
+export interface WrestlerGoal {
+  id: number;
+  goal_type: string;
+  progress: number;
+}
+
 export interface PlayerOptions {
   player_type: 'promoter' | 'wrestler';
   federation_name?: string;
@@ -214,6 +220,9 @@ export const api = {
 
   getWrestler: (wrestlerId: string) =>
     request<any>(`/wrestlers/${wrestlerId}`),
+
+  getWrestlerGoals: (wrestlerId: string) =>
+    request<WrestlerGoal[]>(`/wrestlers/${wrestlerId}/goals`),
 
   // Actions
   submitAction: (worldId: string, actionType: string, actionData: any) =>
