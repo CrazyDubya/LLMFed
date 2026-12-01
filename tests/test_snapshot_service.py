@@ -630,5 +630,44 @@ class TestDatabaseCheckpoints:
 
         assert db_session.query(WorldDB).count() == worlds_before
 
+    def test_branch_canonicalizes_remapped_wrestler_relationship_pair_order(
+        self, db_session, world_with_data, monkeypatch
+    ):
+        from models.social_models import WrestlerRelationshipDB
+        from models.wrestler_models import GameWrestlerDB
+        import game_service.snapshot_service as snap_mod
+
+        w_a = GameWrestlerDB(world_id=world_with_data.id, name="Rival Alpha", is_npc=True)
+        w_b = GameWrestlerDB(world_id=world_with_data.id, name="Rival Beta", is_npc=True)
+        db_session.add_all([w_a, w_b])
+        db_session.flush()
+        w1, w2 = sorted([w_a.id, w_b.id])
+        rel = WrestlerRelationshipDB(
+            world_id=world_with_data.id,
+            wrestler1_id=w1,
+            wrestler2_id=w2,
+            matches_together=5,
+            rivalry_heat=70,
+        )
+        db_session.add(rel)
+        db_session.commit()
+
+        snapshot = create_snapshot(db_session, world_with_data.id, name="Rivalry Save")
+
+        # Force remapped UUIDs to reverse the sort order (first gets z-..., second gets a-...)
+        counter = iter(f"{chr(ord('z') - i)}-branch-{i}" for i in range(20))
+        monkeypatch.setattr(snap_mod.uuid, "uuid4", lambda: next(counter))
+
+        result = restore_snapshot(db_session, snapshot["data"], create_new_world=True)
+        branch_rels = (
+            db_session.query(WrestlerRelationshipDB)
+            .filter_by(world_id=result["world_id"])
+            .all()
+        )
+        assert len(branch_rels) == 1
+        assert branch_rels[0].wrestler1_id < branch_rels[0].wrestler2_id
+        assert branch_rels[0].matches_together == 5
+
+
 
 

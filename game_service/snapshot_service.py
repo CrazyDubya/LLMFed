@@ -325,6 +325,10 @@ def restore_snapshot(
         pk_is_string = isinstance(model_cls.id.type, StringType)
         for row in rows:
             row = {k: _remap(v) for k, v in row.items()}
+            if table_name == "wrestler_relationships":
+                w1, w2 = row.get("wrestler1_id"), row.get("wrestler2_id")
+                if w1 and w2 and w1 > w2:
+                    row["wrestler1_id"], row["wrestler2_id"] = w2, w1
             if not pk_is_string:
                 row.pop("id", None)  # let autoincrement assign
             _insert_row(db, model_cls, row, DateTimeType)
