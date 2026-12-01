@@ -122,14 +122,14 @@ def api_assign_manager(
 ):
     """Assign a manager to a wrestler client."""
     from models.game_models import ManagerDB
-    mgr = db.query(ManagerDB).filter_by(id=data.manager_id).first()
-    if not mgr:
-        raise HTTPException(status_code=404, detail="Manager not found")
-    _require_federation_owner_if_any(db, current_user.user_id, mgr.federation_id)
     try:
         world = get_world(db, world_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    mgr = db.query(ManagerDB).filter_by(id=data.manager_id, world_id=world_id).first()
+    if not mgr:
+        raise HTTPException(status_code=404, detail="Manager not found in this world")
+    _require_federation_owner_if_any(db, current_user.user_id, mgr.federation_id)
 
     try:
         bond = manager_service.assign_manager(
@@ -141,6 +141,8 @@ def api_assign_manager(
         return ManagerClientResponse.model_validate(bond)
     except manager_service.WrestlerNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except manager_service.ManagerAlreadyAssignedError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         _handle_value_error(e)
 

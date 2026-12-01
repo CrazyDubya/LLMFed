@@ -134,6 +134,14 @@ class WrestlerNotFoundError(ValueError):
     pass
 
 
+class ManagerNotFoundError(ValueError):
+    pass
+
+
+class ManagerAlreadyAssignedError(ValueError):
+    pass
+
+
 def create_manager(
     db: Session,
     world_id: str,
@@ -178,18 +186,21 @@ def assign_manager(
     game_date: str = None,
 ) -> ManagerClientDB:
     """Create or reactivate a persistent manager-to-client bond."""
-    manager = db.query(ManagerDB).filter_by(id=manager_id).first()
+    manager = db.query(ManagerDB).filter_by(id=manager_id, world_id=world_id).first()
+    if manager is None:
+        raise ManagerNotFoundError("Manager not found in this world")
     wrestler = db.query(GameWrestlerDB).filter_by(id=client_wrestler_id, world_id=world_id).first()
     if wrestler is None:
         raise WrestlerNotFoundError("Wrestler not found in this world")
 
+    bond = db.query(ManagerClientDB).filter_by(
+        world_id=world_id, manager_id=manager_id, client_wrestler_id=client_wrestler_id,
+    ).first()
+    if bond is not None and bond.is_active:
+        raise ManagerAlreadyAssignedError("Manager is already assigned to this wrestler")
+
     # Calculate initial bonuses based on manager stats and specialization
     charisma_bonus, heat_bonus = _calculate_bonuses(manager, specialization)
-
-    bond = db.query(ManagerClientDB).filter_by(
-        world_id=world_id, manager_id=manager_id,
-        client_wrestler_id=client_wrestler_id, is_active=False,
-    ).first()
     bond_values = dict(
         world_id=world_id,
         manager_id=manager_id,
@@ -210,20 +221,17 @@ def assign_manager(
         bond = ManagerClientDB(**bond_values)
         db.add(bond)
 
-    if manager:
-        db.add(GameNarrativeLogDB(
-            world_id=world_id,
-            game_date=game_date or "",
-            tick=0,
-            event_type="manager_assigned",
-            description=f"{manager.name} has been announced as the new {role} for {wrestler.name}!",
-            importance=6,
-        ))
+    db.add(GameNarrativeLogDB(
+        world_id=world_id,
+        game_date=game_date or "",
+        tick=0,
+        event_type="manager_assigned",
+        description=f"{manager.name} has been announced as the new {role} for {wrestler.name}!",
+        importance=6,
+    ))
 
     db.commit()
-    logger.info("Manager '%s' assigned to wrestler '%s'",
-                manager.name if manager else manager_id,
-                wrestler.name)
+    logger.info("Manager '%s' assigned to wrestler '%s'", manager.name, wrestler.name)
     return bond
 
 
