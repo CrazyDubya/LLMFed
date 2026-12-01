@@ -8,7 +8,7 @@ storyline progression, economy, and world events.
 from models.game_models import (
     WorldDB, PlayerActionDB, GameFederationDB, GameWrestlerDB,
     WrestlerStatsDB, ContractDB, ShowDB, MatchDB,
-    MatchParticipantDB, StorylineDB,
+    MatchParticipantDB, StorylineDB, LIVE_STORYLINE_STATUSES,
     GameNarrativeLogDB, WorldNewsDB, WrestlerRelationshipDB,
     TagTeamDB,
 )
@@ -445,7 +445,7 @@ class WorldTicker:
 
         active = self.db.query(StorylineDB).filter(
             StorylineDB.world_id == self.world.id,
-            StorylineDB.status.in_(["brewing", "active", "climax"]),
+            StorylineDB.status.in_(LIVE_STORYLINE_STATUSES),
         ).all()
 
         for storyline in active:
