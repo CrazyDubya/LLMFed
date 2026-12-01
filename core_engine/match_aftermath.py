@@ -126,8 +126,8 @@ def _get_relationship(db: Session, world_id: str, id1: str, id2: str):
     ).first()
 
 
-def process_match_aftermath(db: Session, match: MatchDB, game_date: str):
-    """Process all consequences of a completed match."""
+def process_match_aftermath(db: Session, match: MatchDB, game_date: str) -> GameNarrativeLogDB | None:
+    """Process all consequences of a completed match and return its title-change event, if any."""
     if not match.is_completed or not match.winner_id:
         return
 
@@ -143,8 +143,9 @@ def process_match_aftermath(db: Session, match: MatchDB, game_date: str):
     losers = [p for p in participants if not p.is_winner]
 
     # 1. Title change handling
+    title_change = None
     if match.is_title_match and match.championship_id:
-        _handle_title_result(db, match, winners, losers, game_date)
+        title_change = _handle_title_result(db, match, winners, losers, game_date)
 
     # 2. Popularity & morale shifts
     _update_popularity_morale(db, match, winners, losers)
@@ -184,10 +185,11 @@ def process_match_aftermath(db: Session, match: MatchDB, game_date: str):
     # explicitly so every wrestler mutation above is visible to callers
     # that refresh() or re-query these rows before the caller commits.
     db.flush()
+    return title_change
 
 
 def _handle_title_result(db: Session, match: MatchDB,
-                         winners: list, losers: list, game_date: str):
+                         winners: list, losers: list, game_date: str) -> GameNarrativeLogDB | None:
     """Handle championship title change or successful defense."""
     champ = db.query(ChampionshipDB).filter(
         ChampionshipDB.id == match.championship_id,
@@ -273,14 +275,16 @@ def _handle_title_result(db: Session, match: MatchDB,
             ))
 
         old_name = old_holder.name if old_holder else "the previous champion"
-        db.add(GameNarrativeLogDB(
+        title_change = GameNarrativeLogDB(
             world_id=match.world_id,
             game_date=game_date, tick=0,
             event_type="title_change",
             description=f"NEW CHAMPION! {winner_name} defeats {old_name} for the {champ.name}!",
             involved_entities=[winner_id, champ.id],
             importance=9,
-        ))
+        )
+        db.add(title_change)
+        return title_change
 
 
 def _update_popularity_morale(db: Session, match: MatchDB,
