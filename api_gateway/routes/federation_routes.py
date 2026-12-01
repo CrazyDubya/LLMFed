@@ -2,20 +2,24 @@
 
 import logging
 from typing import List, Literal
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import case
+from fastapi import APIRouter, Depends, HTTPException, Response
+from sqlalchemy import and_, case
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
+from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     FederationResponse,
     WrestlerResponse,
     ShowResponse,
     ChampionshipResponse,
+    ScoutingShortlistAdd,
+    ScoutingShortlistResponse,
 )
 from models.game_models import (
-    ShowDB, ChampionshipDB, WorldDB,
+    ShowDB, ChampionshipDB, WorldDB, ContractDB, GameFederationDB, GameWrestlerDB, ScoutingShortlistEntryDB,
 )
 from game_service.world_service import (
     get_federation, get_roster, get_free_agents, get_world_federations,
@@ -75,6 +79,109 @@ def api_list_free_agents(
     """List free agent wrestlers in a world."""
     wrestlers = get_free_agents(db, world_id)
     return [WrestlerResponse.model_validate(w) for w in wrestlers]
+
+
+# ---------------------------------------------------------------------------
+# Scouting shortlist
+# ---------------------------------------------------------------------------
+
+def _scouting_federation(db: Session, federation_id: str) -> GameFederationDB:
+    try:
+        return get_federation(db, federation_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+def _scouting_wrestler(db: Session, wrestler_id: str, world_id: str) -> GameWrestlerDB:
+    wrestler = db.query(GameWrestlerDB).filter_by(id=wrestler_id, world_id=world_id).first()
+    if wrestler is None:
+        raise HTTPException(status_code=404, detail="Wrestler not found in this world")
+    return wrestler
+
+
+@router.get("/federations/{federation_id}/scouting-shortlist", response_model=list[ScoutingShortlistResponse])
+def api_list_scouting_shortlist(
+    federation_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """List a federation's prospects and their current availability."""
+    federation = _scouting_federation(db, federation_id)
+    rows = (
+        db.query(GameWrestlerDB.id, GameWrestlerDB.name, GameWrestlerDB.is_active, GameFederationDB.name)
+        .select_from(ScoutingShortlistEntryDB)
+        .join(GameWrestlerDB, GameWrestlerDB.id == ScoutingShortlistEntryDB.wrestler_id)
+        .outerjoin(ContractDB, and_(
+            ContractDB.wrestler_id == GameWrestlerDB.id,
+            ContractDB.world_id == federation.world_id,
+            ContractDB.status == "active",
+        ))
+        .outerjoin(GameFederationDB, and_(
+            GameFederationDB.id == ContractDB.federation_id,
+            GameFederationDB.world_id == federation.world_id,
+        ))
+        .filter(
+            ScoutingShortlistEntryDB.federation_id == federation_id,
+            GameWrestlerDB.world_id == federation.world_id,
+        )
+        .order_by(ScoutingShortlistEntryDB.created_at, GameWrestlerDB.id, ContractDB.start_date.desc(), ContractDB.id)
+    )
+    prospects = {}
+    for wrestler_id, name, is_active, signed_by in rows:
+        if wrestler_id not in prospects:
+            prospects[wrestler_id] = ScoutingShortlistResponse(
+                wrestler_id=wrestler_id,
+                wrestler_name=name,
+                status="inactive" if not is_active else "signed" if signed_by else "free_agent",
+                signed_federation_name=signed_by,
+            )
+    return list(prospects.values())
+
+
+@router.post("/federations/{federation_id}/scouting-shortlist", status_code=204)
+def api_add_scouting_prospect(
+    federation_id: str,
+    data: ScoutingShortlistAdd,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Star a free agent for all promoters of this federation."""
+    federation = _scouting_federation(db, federation_id)
+    require_world_write_access(db, current_user, federation.world_id, federation_id)
+    wrestler = _scouting_wrestler(db, data.wrestler_id, federation.world_id)
+    entry = db.query(ScoutingShortlistEntryDB).filter_by(federation_id=federation_id, wrestler_id=wrestler.id)
+    if entry.first() is not None:
+        return Response(status_code=204)
+    contracted = db.query(ContractDB.id).filter_by(
+        wrestler_id=wrestler.id, world_id=federation.world_id, status="active",
+    ).first()
+    if not wrestler.is_active or contracted:
+        raise HTTPException(status_code=409, detail="Only free agents can be added to the scouting shortlist")
+
+    db.add(ScoutingShortlistEntryDB(federation_id=federation_id, wrestler_id=wrestler.id))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if entry.first() is None:
+            raise
+    return Response(status_code=204)
+
+
+@router.delete("/federations/{federation_id}/scouting-shortlist/{wrestler_id}", status_code=204)
+def api_remove_scouting_prospect(
+    federation_id: str,
+    wrestler_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Unstar a prospect, including wrestlers who are no longer free agents."""
+    federation = _scouting_federation(db, federation_id)
+    require_world_write_access(db, current_user, federation.world_id, federation_id)
+    _scouting_wrestler(db, wrestler_id, federation.world_id)
+    db.query(ScoutingShortlistEntryDB).filter_by(federation_id=federation_id, wrestler_id=wrestler_id).delete()
+    db.commit()
+    return Response(status_code=204)
 
 
 # ---------------------------------------------------------------------------

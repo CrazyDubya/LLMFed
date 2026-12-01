@@ -46,6 +46,7 @@ def test_upgrade_fresh_database(tmp_path, driver):
     assert_at_single_head(db_url, db_path)
     with sqlite3.connect(db_path) as db:
         assert db.execute("SELECT id FROM audit_log").fetchall() == []
+        assert db.execute("SELECT federation_id, wrestler_id FROM scouting_shortlist_entries").fetchall() == []
 
 
 @pytest.mark.parametrize("revision", [MASTER_HEAD, LEGACY_HEAD, "heads"])
@@ -82,6 +83,7 @@ def test_upgrade_master_database(tmp_path, revision):
     assert_at_single_head(db_url, db_path)
     with sqlite3.connect(db_path) as db:
         assert db.execute("SELECT id FROM audit_log").fetchall() == [("keep-me",)]
+        assert db.execute("SELECT federation_id, wrestler_id FROM scouting_shortlist_entries").fetchall() == []
         win_streak = db.execute(
             "SELECT \"notnull\", dflt_value FROM pragma_table_info('game_wrestlers') WHERE name='win_streak'"
         ).fetchone()
