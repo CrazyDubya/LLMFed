@@ -7,6 +7,7 @@ Extracted from wrestler_lifecycle_service.py (Group 2).
 import logging
 from collections import defaultdict
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session, aliased
 
 from models.game_models import (
@@ -54,6 +55,35 @@ def load_pushes_by_wrestler(db: Session, world_id: str) -> dict[str, list[Wrestl
     return by_wrestler
 
 
+def load_ppv_main_event_wrestlers(db: Session, world_id: str, *,
+                                 wrestler_id: str | None = None) -> set[str]:
+    """Load competitors in the last completed wrestling bout of each PPV."""
+    completed_bouts = db.query(
+        ShowSegmentDB.match_id,
+        func.row_number().over(
+            partition_by=ShowSegmentDB.show_id, order_by=ShowSegmentDB.position.desc(),
+        ).label("bout_rank"),
+    ).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).join(
+        MatchDB, MatchDB.id == ShowSegmentDB.match_id,
+    ).filter(
+        ShowDB.world_id == world_id,
+        ShowDB.show_type == "ppv",
+        MatchDB.world_id == world_id,
+        MatchDB.is_completed,
+        ShowSegmentDB.segment_type == "match",
+        ShowSegmentDB.is_completed,
+    ).subquery()
+    competitors = db.query(MatchParticipantDB.wrestler_id).join(
+        completed_bouts, completed_bouts.c.match_id == MatchParticipantDB.match_id,
+    ).filter(
+        completed_bouts.c.bout_rank == 1,
+        MatchParticipantDB.role == "competitor",
+    )
+    if wrestler_id is not None:
+        competitors = competitors.filter(MatchParticipantDB.wrestler_id == wrestler_id)
+    return {wid for (wid,) in competitors.distinct()}
+
+
 def create_wrestler_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
                           active_goals: list[WrestlerGoalDB] | None = None):
     """Create structured goal records from the wrestler's career_goals JSON."""
@@ -79,7 +109,8 @@ def create_wrestler_goals(db: Session, wrestler: GameWrestlerDB, game_date: str,
 
 def evaluate_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
                    active_goals: list[WrestlerGoalDB] | None = None,
-                   pushes: list[WrestlerPushDB] | None = None):
+                   pushes: list[WrestlerPushDB] | None = None,
+                   ppv_main_event_wrestlers: set[str] | None = None):
     """Check progress on all active goals. Returns list of completed goal types."""
     active = active_goals
     if active is None:
@@ -96,9 +127,15 @@ def evaluate_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
     push = pushes[0] if pushes else None
     tier_progress = _tier_progress(push)
     has_main_event_push = any(row.push_tier == "main_event" for row in pushes)
+    if ppv_main_event_wrestlers is None and any(goal.goal_type == "main_event_ppv" for goal in active):
+        ppv_main_event_wrestlers = load_ppv_main_event_wrestlers(db, wrestler.world_id, wrestler_id=wrestler.id)
+    has_ppv_main_event = wrestler.id in (ppv_main_event_wrestlers or ())
     completed = []
     for goal in active:
-        if _check_goal_completed(db, wrestler, goal, has_main_event_push=has_main_event_push):
+        if _check_goal_completed(
+            db, wrestler, goal, has_main_event_push=has_main_event_push,
+            has_ppv_main_event=has_ppv_main_event,
+        ):
             goal.status = "completed"
             goal.completed_date = game_date
             goal.progress = 100
@@ -142,7 +179,8 @@ def evaluate_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
 
 
 def _check_goal_completed(db: Session, wrestler: GameWrestlerDB, goal: WrestlerGoalDB, *,
-                          has_main_event_push: bool | None = None) -> bool:
+                          has_main_event_push: bool | None = None,
+                          has_ppv_main_event: bool | None = None) -> bool:
     """Check if a specific goal has been achieved."""
     gt = goal.goal_type
 
@@ -154,13 +192,9 @@ def _check_goal_completed(db: Session, wrestler: GameWrestlerDB, goal: WrestlerG
         return champ is not None
 
     if gt == "main_event_ppv":
-        # Check if wrestler main evented a PPV show
-        ppv_main = db.query(MatchParticipantDB).join(MatchDB).join(ShowSegmentDB).join(ShowDB).filter(
-            MatchParticipantDB.wrestler_id == wrestler.id,
-            ShowDB.show_type == "ppv",
-            MatchDB.is_completed,
-        ).first()
-        return ppv_main is not None
+        if has_ppv_main_event is not None:
+            return has_ppv_main_event
+        return wrestler.id in load_ppv_main_event_wrestlers(db, wrestler.world_id, wrestler_id=wrestler.id)
 
     if gt in ("have_5_star_match", "5_star_match"):
         best = db.query(MatchParticipantDB).join(MatchDB).filter(
