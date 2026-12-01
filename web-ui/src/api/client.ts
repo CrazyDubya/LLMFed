@@ -174,6 +174,16 @@ export interface SnapshotRestoreResult {
   player: (Player & { user_id?: string; world_id: string }) | null;
 }
 
+export interface PlayerAction {
+  id: string;
+  action_type: string;
+  action_data: Record<string, unknown>;
+  status: string;
+  result: Record<string, unknown> | null;
+  submitted_at: string;
+  processed_at: string | null;
+}
+
 const API_BASE = '/game';
 
 export class ApiError extends Error {
@@ -314,14 +324,14 @@ export const api = {
     request<WrestlerGoal[]>(`/wrestlers/${wrestlerId}/goals`),
 
   // Actions
-  submitAction: (worldId: string, actionType: string, actionData: any) =>
-    request<any>(`/worlds/${worldId}/actions`, {
+  submitAction: (worldId: string, actionType: string, actionData: Record<string, unknown>) =>
+    request<PlayerAction>(`/worlds/${worldId}/actions`, {
       method: 'POST',
       body: JSON.stringify({ action_type: actionType, action_data: actionData }),
     }),
 
   listActions: (worldId: string, status?: string) =>
-    request<any[]>(`/worlds/${worldId}/actions${status ? `?status=${status}` : ''}`),
+    request<PlayerAction[]>(`/worlds/${worldId}/actions${status ? `?status=${status}` : ''}`),
 
   // World tick
   advanceWorld: (worldId: string, days = 1) =>
