@@ -46,6 +46,8 @@ def test_upgrade_fresh_database(tmp_path, driver):
     assert_at_single_head(db_url, db_path)
     with sqlite3.connect(db_path) as db:
         assert db.execute("SELECT id FROM audit_log").fetchall() == []
+        assert db.execute("SELECT audience_impact FROM shows").fetchall() == []
+        assert db.execute("SELECT fan_base_snapshot FROM game_federations").fetchall() == []
 
 
 @pytest.mark.parametrize("revision", [MASTER_HEAD, LEGACY_HEAD, "heads"])

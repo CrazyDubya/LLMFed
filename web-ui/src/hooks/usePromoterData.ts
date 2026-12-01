@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { api, type Championship, type World, type WorldNewsArticle } from '../api/client';
+import { api, type Championship, type FederationAudience, type World, type WorldNewsArticle } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import type { WorldEvent } from './useWorldSocket';
 
@@ -18,6 +18,8 @@ function tickNumber(tick: unknown) {
 
 type Scope = { worldId: string | null; federationId: string | null };
 
+type AudienceState = { scope: Scope; data: FederationAudience | null; error: boolean };
+
 function createRefreshState(scope: Scope) {
   return {
     scope,
@@ -31,6 +33,7 @@ function createRefreshState(scope: Scope) {
     advancing: 0,
     dayActionPending: false,
     deferredTick: null as number | null,
+    audienceRequest: 0,
   };
 }
 
@@ -52,6 +55,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
   const [stables, setStables] = useState<any[]>([]);
   const [managerBonds, setManagerBonds] = useState<any[]>([]);
   const [managers, setManagers] = useState<any[]>([]);
+  const [audience, setAudience] = useState<AudienceState | null>(null);
   const [advancingScope, setAdvancingScope] = useState<Scope | null>(null);
   const [dayActionScope, setDayActionScope] = useState<Scope | null>(null);
   const [error, setError] = useState('');
@@ -62,6 +66,23 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     const refresh = refreshRef.current;
     return refresh?.scope === scope ? refresh : null;
   }, [scope]);
+
+  const fetchAudience = useCallback(async (refresh: RefreshState, timeline: number) => {
+    const { worldId, federationId } = refresh.scope;
+    if (!worldId || !federationId) return;
+    const request = ++refresh.audienceRequest;
+    const isCurrent = () => refresh.active && refresh.timeline === timeline && refresh.audienceRequest === request;
+    try {
+      const data = await api.getFederationAudience(worldId, federationId);
+      if (isCurrent()) setAudience({ scope: refresh.scope, data, error: false });
+    } catch {
+      if (isCurrent()) setAudience(previous => ({
+        scope: refresh.scope,
+        data: previous?.scope === refresh.scope ? previous.data : null,
+        error: true,
+      }));
+    }
+  }, []);
 
   const fetchData = useCallback(async (refresh: RefreshState, timeline: number) => {
     const { worldId, federationId } = refresh.scope;
@@ -79,6 +100,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
         api.listStables(worldId, federationId).catch(() => []),
         api.listManagerBonds(worldId, federationId).catch(() => []),
         api.listManagers(worldId, federationId).catch(() => []),
+        fetchAudience(refresh, timeline),
       ] as const;
       const [fed, rost, agents, sh, champs, articles, world, sls, stbs, bonds, mgrs] =
         await Promise.all(requests).catch(async err => {
@@ -115,7 +137,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
       if (refresh.active && refresh.timeline === timeline) setError(getErrorMessage(err));
       return false;
     }
-  }, []);
+  }, [fetchAudience]);
 
   const requestRefresh = useCallback(async (refresh: RefreshState | null, tick: number) => {
     if (!refresh?.active || !refresh.scope.worldId || !refresh.scope.federationId) return;
@@ -138,6 +160,10 @@ export function usePromoterData(worldId: string | null, federationId: string | n
   }, [fetchData]);
 
   const loadData = useCallback(() => requestRefresh(getRefresh(), unknownTick), [getRefresh, requestRefresh]);
+  const retryAudience = useCallback(() => {
+    const refresh = getRefresh();
+    if (refresh?.active) void fetchAudience(refresh, refresh.timeline);
+  }, [getRefresh, fetchAudience]);
 
   useEffect(() => {
     const refresh = createRefreshState(scope);
@@ -252,6 +278,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     stables,
     managerBonds,
     managers,
+    audience: audience?.scope === scope ? audience : null,
     // UI state
     advancing: advancingScope === scope,
     dayActionPending: dayActionScope === scope,
@@ -262,6 +289,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     onReconnect,
     // Actions
     loadData,
+    retryAudience,
     advanceDay,
     signWrestler,
     dissolveStable,

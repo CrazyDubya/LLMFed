@@ -11,6 +11,7 @@ import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
 import NewsTab from './promoter-tabs/NewsTab';
+import AudiencePanel from './promoter-tabs/AudiencePanel';
 
 export interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
@@ -73,6 +74,7 @@ export default function PromoterDashboard() {
   const {
     federation, roster, freeAgents, shows, championships, news,
     worldData, storylines, stables, managerBonds, managers,
+    audience, retryAudience,
     advancing, dayActionPending, error, setError,
     onTick, onShowCompleted, onReconnect,
     loadData, advanceDay, signWrestler, dissolveStable,
@@ -183,6 +185,9 @@ export default function PromoterDashboard() {
         </div>
 
         {/* ========== WAR ROOM TAB ========== */}
+        {tab === 'warroom' && (
+          <AudiencePanel data={audience?.data ?? null} error={audience?.error ?? false} retry={retryAudience} />
+        )}
         {tab === 'warroom' && (
           <WarRoomTab
             roster={roster}

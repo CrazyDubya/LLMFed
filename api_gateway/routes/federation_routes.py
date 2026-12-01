@@ -9,14 +9,16 @@ from sqlalchemy.orm import Session
 from agent_service.database import get_db_sync
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
+    FederationAudienceResponse,
     FederationResponse,
     WrestlerResponse,
     ShowResponse,
     ChampionshipResponse,
 )
 from models.game_models import (
-    ShowDB, ChampionshipDB, WorldDB,
+    ShowDB, ChampionshipDB, WorldDB, GameFederationDB,
 )
+from game_service.fan_service import fan_base_from_json
 from game_service.world_service import (
     get_federation, get_roster, get_free_agents, get_world_federations,
 )
@@ -64,6 +66,35 @@ def api_get_roster(
     """Get a federation's roster."""
     wrestlers = get_roster(db, federation_id)
     return [WrestlerResponse.model_validate(w) for w in wrestlers]
+
+
+@router.get(
+    "/worlds/{world_id}/federations/{federation_id}/audience",
+    response_model=FederationAudienceResponse,
+)
+def api_get_federation_audience(
+    world_id: str,
+    federation_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Get current audience estimates and changes recorded by completed shows."""
+    fed = db.query(GameFederationDB.fan_base_snapshot).filter(
+        GameFederationDB.id == federation_id,
+        GameFederationDB.world_id == world_id,
+    ).one_or_none()
+    if fed is None:
+        raise HTTPException(status_code=404, detail="Federation not found in this world")
+
+    snapshot = fed.fan_base_snapshot
+    current = fan_base_from_json(snapshot).to_dict() if snapshot and snapshot.get("segments") else None
+    shows = db.query(ShowDB.id, ShowDB.name, ShowDB.game_date, ShowDB.audience_impact).filter(
+        ShowDB.world_id == world_id,
+        ShowDB.federation_id == federation_id,
+        ShowDB.is_completed.is_(True),
+        ShowDB.is_canceled.is_(False),
+    ).order_by(ShowDB.game_date.desc(), ShowDB.created_at.desc(), ShowDB.id.desc()).all()
+    return {"current": current, "shows": shows}
 
 
 @router.get("/worlds/{world_id}/free-agents", response_model=List[WrestlerResponse])

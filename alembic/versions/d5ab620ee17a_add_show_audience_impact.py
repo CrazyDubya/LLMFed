@@ -1,0 +1,26 @@
+"""Store audience impact per completed show.
+
+Revision ID: d5ab620ee17a
+Revises: e713ca167b92
+"""
+
+from alembic import op
+import sqlalchemy as sa
+
+
+revision = "d5ab620ee17a"
+down_revision = "e713ca167b92"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    op.add_column("shows", sa.Column("audience_impact", sa.JSON(none_as_null=True), nullable=True))
+    columns = sa.inspect(op.get_bind()).get_columns("game_federations")
+    if not any(column["name"] == "fan_base_snapshot" for column in columns):
+        op.add_column("game_federations", sa.Column("fan_base_snapshot", sa.JSON(), nullable=True))
+
+
+def downgrade() -> None:
+    with op.batch_alter_table("shows") as batch_op:
+        batch_op.drop_column("audience_impact")

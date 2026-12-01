@@ -31,6 +31,23 @@ export interface WorldNewsArticle {
   source: string;
 }
 
+export interface FederationAudience {
+  current: {
+    total_population: number;
+    total_merch_revenue: number;
+    segments: Record<string, { population: number; satisfaction: number }>;
+  } | null;
+  shows: {
+    id: string;
+    name: string;
+    game_date: string;
+    audience_impact: {
+      merch_revenue: number;
+      segments: Record<string, { population_delta: number; satisfaction_delta: number }>;
+    } | null;
+  }[];
+}
+
 export interface Player {
   id: string;
   player_type: 'promoter' | 'wrestler';
@@ -175,6 +192,9 @@ export const api = {
 
   getFederation: (fedId: string) =>
     request<any>(`/federations/${fedId}`),
+
+  getFederationAudience: (worldId: string, federationId: string) =>
+    request<FederationAudience>(`/worlds/${worldId}/federations/${federationId}/audience`),
 
   getRoster: (fedId: string) =>
     request<any[]>(`/federations/${fedId}/roster`),
