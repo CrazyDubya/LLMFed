@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import App from '../App';
+import { AuthProvider } from '../context/AuthContext';
 import ShowViewerPage from './ShowViewerPage';
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -30,12 +34,20 @@ function renderCard(isCompleted: boolean) {
     ? Response.json(responses[path])
     : new Response(null, { status: 404 })));
 
+  renderViewer('booked-show');
+}
+
+function renderViewer(showId = 'show-1') {
   render(
-    <MemoryRouter initialEntries={['/show/booked-show']}>
-      <Routes>
-        <Route path="/show/:showId" element={<ShowViewerPage />} />
-      </Routes>
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient()}>
+      <AuthProvider>
+        <MemoryRouter initialEntries={[`/show/${showId}`]}>
+          <Routes>
+            <Route path="/show/:showId" element={<ShowViewerPage />} />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -75,13 +87,7 @@ it('shows the booked speaker and optional target on a completed card', async () 
     ],
   })));
 
-  render(
-    <MemoryRouter initialEntries={['/show/booked-show']}>
-      <Routes>
-        <Route path="/show/:showId" element={<ShowViewerPage />} />
-      </Routes>
-    </MemoryRouter>,
-  );
+  renderViewer('booked-show');
 
   expect(await screen.findByText('Rex Mason · Target: Kai Storm')).toBeDefined();
   expect(screen.getByText('Nova Reyes')).toBeDefined();
@@ -116,6 +122,57 @@ const match = (n: number) => ({
   is_completed: true,
 });
 
+it.each(['tick', 'connected'])('refreshes a pending card on %s and stops after completion', async (eventType) => {
+  let completed = false;
+  const getCard = vi.fn(() => Response.json({
+    show: { name: 'Live Show', world_id: 'card-world', game_date: '2026-01-03', is_completed: completed },
+    segments: [{ ...segment(1), is_completed: completed }],
+  }));
+  const getMatch = vi.fn(() => Response.json({
+    ...match(1), is_completed: completed, finish_description: completed ? 'Wins by pinfall.' : null,
+  }));
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/auth/me') return Response.json({ id: 'booker' });
+    if (path === '/game/shows/show-1/card') return getCard();
+    if (path === '/game/matches/match-1') return getMatch();
+    return new Response(null, { status: 404 });
+  }));
+  const sockets: TestSocket[] = [];
+  class TestSocket {
+    url: string;
+    onmessage?: (event: { data: string }) => void;
+    close = vi.fn();
+    constructor(url: string) {
+      this.url = url;
+      sockets.push(this);
+    }
+  }
+  vi.stubGlobal('WebSocket', TestSocket);
+  localStorage.setItem('token', 'test-token');
+  window.history.replaceState(null, '', '/show/show-1');
+  render(<App />);
+
+  await screen.findByText('Awaiting simulation...');
+  const [socket] = sockets;
+  const send = (type: string, gameDate?: string) => act(async () => {
+    socket?.onmessage?.({ data: JSON.stringify({ type, world_id: 'card-world', game_date: gameDate }) });
+  });
+  await send('tick', '2026-01-02');
+  expect(getCard).toHaveBeenCalledTimes(1);
+
+  completed = true;
+  await send(eventType, eventType === 'tick' ? '2026-01-03' : undefined);
+  expect(await screen.findByText('Wins by pinfall.')).toBeDefined();
+  expect(screen.getByRole('heading', { name: 'Show Complete' })).toBeDefined();
+  expect(screen.queryByText('Awaiting simulation...')).toBeNull();
+  expect(socket?.url).toMatch(/\/ws\/card-world$/);
+  expect(socket?.close).toHaveBeenCalledTimes(1);
+
+  await send('tick', '2026-01-04');
+  expect(getCard).toHaveBeenCalledTimes(2);
+  expect(getMatch).toHaveBeenCalledTimes(2);
+});
+
 it('requests every match at once and keeps the ones that load', async () => {
   const pending = new Map<string, (response: Response) => void>();
   vi.stubGlobal('fetch', vi.fn((path: string) => {
@@ -128,13 +185,7 @@ it('requests every match at once and keeps the ones that load', async () => {
     return new Promise<Response>(resolve => pending.set(path, resolve));
   }));
 
-  render(
-    <MemoryRouter initialEntries={['/show/show-1']}>
-      <Routes>
-        <Route path="/show/:showId" element={<ShowViewerPage />} />
-      </Routes>
-    </MemoryRouter>,
-  );
+  renderViewer();
 
   await waitFor(() => expect([...pending.keys()]).toEqual([
     '/game/matches/match-1', '/game/matches/match-2', '/game/matches/match-3',
@@ -164,13 +215,7 @@ it.each(['Highlights', 'Full Play-by-Play'])('lets the user retry failed play-by
     return new Response(null, { status: 404 });
   }));
 
-  render(
-    <MemoryRouter initialEntries={['/show/show-1']}>
-      <Routes>
-        <Route path="/show/:showId" element={<ShowViewerPage />} />
-      </Routes>
-    </MemoryRouter>,
-  );
+  renderViewer();
 
   fireEvent.click(await screen.findByRole('button', { name: mode }));
 

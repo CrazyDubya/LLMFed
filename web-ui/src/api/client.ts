@@ -253,8 +253,8 @@ export const api = {
   }) =>
     request<FederationShow>(`/federations/${fedId}/shows`, { method: 'POST', body: JSON.stringify(data) }),
 
-  getShowCard: (showId: string) =>
-    request<any>(`/shows/${showId}/card`),
+  getShowCard: (showId: string, signal?: AbortSignal) =>
+    request<any>(`/shows/${showId}/card`, { signal }),
 
   bookMatch: (showId: string, data: {
     participant_ids: string[]; match_type?: string; stipulation?: string;
@@ -269,8 +269,8 @@ export const api = {
       method: 'POST',
     }),
 
-  getMatch: (matchId: string) =>
-    request<any>(`/matches/${matchId}`),
+  getMatch: (matchId: string, signal?: AbortSignal) =>
+    request<any>(`/matches/${matchId}`, { signal }),
 
   getPlayByPlay: (matchId: string, highlightsOnly = false) =>
     request<any>(`/matches/${matchId}/play-by-play?highlights_only=${highlightsOnly}`),

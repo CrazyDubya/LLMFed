@@ -1,6 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useParams, useNavigate } from 'react-router-dom';
-import { api } from '../api/client';
+import { api, type ShowSummary } from '../api/client';
+import { useWorldSocket } from '../hooks/useWorldSocket';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, type PromoDetails } from '../utils/promo';
@@ -50,43 +52,48 @@ type PlayByPlayState =
   | { status: 'loading' | 'error' }
   | { status: 'loaded'; spots: PlayByPlaySpot[] };
 
+type Show = Pick<ShowSummary,
+  'name' | 'game_date' | 'venue' | 'show_type' | 'is_completed' |
+  'overall_rating' | 'attendance' | 'gate_revenue' | 'tv_rating'
+> & { world_id: string };
+
+async function loadShowCard(showId: string, signal: AbortSignal) {
+  const { show, segments }: { show: Show; segments: Segment[] } = await api.getShowCard(showId, signal);
+  const matchIds = segments.flatMap(seg => seg.match_id ? [seg.match_id] : []);
+  const outcomes = await Promise.allSettled(matchIds.map(matchId => api.getMatch(matchId, signal)));
+  const matchResults: Record<string, MatchResult> = {};
+  outcomes.forEach((outcome, i) => {
+    if (outcome.status === 'fulfilled') matchResults[matchIds[i]] = outcome.value;
+  });
+  return { show, segments, matchResults };
+}
+
 export default function ShowViewerPage() {
   const { showId } = useParams<{ showId: string }>();
   const navigate = useNavigate();
-  const [showData, setShowData] = useState<any>(null);
-  const [segments, setSegments] = useState<Segment[]>([]);
-  const [matchResults, setMatchResults] = useState<Record<string, MatchResult>>({});
   const [playByPlay, setPlayByPlay] = useState<Record<string, PlayByPlayState>>({});
   const [expandedMatches, setExpandedMatches] = useState<Record<string, 'highlights' | 'full' | null>>({});
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { data, error, isPending, refetch } = useQuery({
+    queryKey: ['show-card', showId],
+    queryFn: ({ signal }) => loadShowCard(showId!, signal),
+    enabled: !!showId,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  const { show: showData, segments = [], matchResults = {} } = data ?? {};
+  const pendingShow = showData?.is_completed === false ? showData : null;
 
-  const loadShowData = async () => {
-    try {
-      setLoading(true);
-      const card = await api.getShowCard(showId!);
-      setShowData(card.show);
-      setSegments(card.segments);
-
-      const matchIds: string[] = card.segments.flatMap((seg: Segment) => seg.match_id ? [seg.match_id] : []);
-      const outcomes = await Promise.allSettled(matchIds.map(matchId => api.getMatch(matchId)));
-      const results: Record<string, MatchResult> = {};
-      outcomes.forEach((outcome, i) => {
-        // A rejected lookup means the match may not exist yet
-        if (outcome.status === 'fulfilled') results[matchIds[i]] = outcome.value;
-      });
-      setMatchResults(results);
-    } catch (err) {
-      setError(getErrorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!showId) return;
-    loadShowData();
-  }, [showId]);
+  useWorldSocket(pendingShow?.world_id ?? null, {
+    onMessage: event => {
+      if (!pendingShow || (event.world_id && event.world_id !== pendingShow.world_id)) return;
+      // The welcome frame also catches ticks missed before connecting or during a disconnect.
+      if (event.type === 'connected' ||
+          (event.type === 'tick' && (!event.game_date || event.game_date >= pendingShow.game_date))) {
+        void refetch();
+      }
+    },
+  });
 
   const loadPlayByPlay = async (matchId: string) => {
     const request = playByPlay[matchId];
@@ -134,7 +141,7 @@ export default function ShowViewerPage() {
     return 'text-yellow-400';
   };
 
-  if (loading) {
+  if (isPending) {
     return (
       <div className="min-h-screen bg-[#0f0f14] flex items-center justify-center text-gray-400">
         Loading show...
@@ -169,7 +176,7 @@ export default function ShowViewerPage() {
       {error && (
         <div className="max-w-4xl mx-auto px-6 mt-4">
           <div className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
-            {error}
+            {getErrorMessage(error)}
           </div>
         </div>
       )}
