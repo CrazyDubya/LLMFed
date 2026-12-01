@@ -100,6 +100,59 @@ function deferredResponse() {
   return { promise, resolve };
 }
 
+async function renderTrainingDashboard() {
+  const action = deferredResponse();
+  const tick = deferredResponse();
+  const submitAction = vi.fn(() => action.promise);
+  const advanceWorld = vi.fn(() => tick.promise);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === '/game/worlds/training-world/actions' && options?.method === 'POST') return submitAction();
+    if (path === '/game/worlds/training-world/tick?days=1' && options?.method === 'POST') return advanceWorld();
+    if (path === '/game/auth/me') return Response.json({ id: 'training-user', username: 'trainer' });
+    if (path === '/game/wrestlers/training-wrestler') {
+      return Response.json({ wrestler: { name: 'Alex Summit', condition: 90 }, stats: { stamina: 55 } });
+    }
+    return Response.json([]);
+  }));
+  Object.entries({ token: 'test-token', worldId: 'training-world', wrestlerId: 'training-wrestler', playerType: 'wrestler' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/wrestler');
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Alex Summit' });
+  fireEvent.click(screen.getByRole('button', { name: 'Train' }));
+  const train = screen.getByRole<HTMLButtonElement>('button', { name: 'Train!' });
+  return { action, tick, submitAction, advanceWorld, train };
+}
+
+it('submits one training action and advances one day when Train is clicked twice while pending', async () => {
+  const { action, tick, submitAction, advanceWorld, train } = await renderTrainingDashboard();
+  act(() => {
+    fireEvent.click(train);
+    fireEvent.click(train);
+  });
+  expect(submitAction).toHaveBeenCalledTimes(1);
+  expect(advanceWorld).not.toHaveBeenCalled();
+  expect(train.disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next Day' }).disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next Week' }).disabled).toBe(true);
+
+  await act(async () => action.resolve(Response.json({ status: 'pending' })));
+  expect(advanceWorld).toHaveBeenCalledTimes(1);
+  expect(train.disabled).toBe(true);
+  await act(async () => tick.resolve(Response.json({ current_tick: 1 })));
+  expect(train.disabled).toBe(false);
+});
+
+it('reenables Train without advancing the day when the training request fails', async () => {
+  const { action, advanceWorld, train } = await renderTrainingDashboard();
+  fireEvent.click(train);
+  await act(async () => action.resolve(Response.json({ message: 'Could not train' }, { status: 500 })));
+  expect(screen.getByText('Could not train')).toBeDefined();
+  expect(advanceWorld).not.toHaveBeenCalled();
+  expect(train.disabled).toBe(false);
+});
+
 async function renderRefreshDashboard() {
   const world = '/game/worlds/refresh-world';
   const wrestler = '/game/wrestlers/refresh-wrestler';
