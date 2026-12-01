@@ -183,8 +183,8 @@ class TestAnalyticsRoutes:
             db_session.add(match)
             db_session.flush()
             db_session.add_all([
-                MatchParticipantDB(match_id=match.id, wrestler_id=winner.id),
-                MatchParticipantDB(match_id=match.id, wrestler_id=loser.id),
+                MatchParticipantDB(match_id=match.id, wrestler_id=winner.id, is_winner=winner_id == winner.id),
+                MatchParticipantDB(match_id=match.id, wrestler_id=loser.id, is_winner=winner_id == loser.id),
             ])
         db_session.commit()
 
