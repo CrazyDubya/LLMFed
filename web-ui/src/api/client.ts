@@ -7,6 +7,7 @@ export interface User {
   username: string;
   email: string;
   display_name?: string;
+  role: string;
 }
 
 export interface World {

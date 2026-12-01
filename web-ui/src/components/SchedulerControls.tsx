@@ -6,6 +6,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { api, type SchedulerStatus } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import { getErrorMessage } from '../utils/errors';
 
 const actionErrors = {
@@ -17,6 +18,8 @@ const actionErrors = {
 type Action = keyof typeof actionErrors;
 
 export default function SchedulerControls() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const [status, setStatus] = useState<SchedulerStatus | null>(null);
   const [interval, setInterval_] = useState(60);
   const [pending, setPending] = useState<Action | null>('refresh');
@@ -65,20 +68,22 @@ export default function SchedulerControls() {
         </span>
       </div>
 
-      <div className="flex items-center gap-2 mb-3">
-        <label className="text-xs text-gray-500">Interval (sec):</label>
-        <input
-          type="number"
-          min={10}
-          max={3600}
-          value={interval}
-          onChange={e => setInterval_(Number(e.target.value))}
-          className="w-20 bg-[#0f0f14] border border-gray-700 rounded px-2 py-1 text-sm text-gray-300"
-        />
-      </div>
+      {isAdmin && (
+        <div className="flex items-center gap-2 mb-3">
+          <label className="text-xs text-gray-500">Interval (sec):</label>
+          <input
+            type="number"
+            min={10}
+            max={3600}
+            value={interval}
+            onChange={e => setInterval_(Number(e.target.value))}
+            className="w-20 bg-[#0f0f14] border border-gray-700 rounded px-2 py-1 text-sm text-gray-300"
+          />
+        </div>
+      )}
 
       <div className="flex gap-2">
-        {!status?.running ? (
+        {isAdmin && (!status?.running ? (
           <button
             onClick={() => runAction('start', () => api.startScheduler(interval))}
             disabled={pending !== null}
@@ -94,7 +99,7 @@ export default function SchedulerControls() {
           >
             {pending === 'stop' ? 'Stopping...' : 'Stop Auto-Tick'}
           </button>
-        )}
+        ))}
         <button
           onClick={() => runAction('refresh', api.getSchedulerStatus)}
           disabled={pending !== null}
