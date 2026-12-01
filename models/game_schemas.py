@@ -28,6 +28,7 @@ class UserResponse(BaseModel):
     email: str
     username: str
     display_name: Optional[str]
+    role: str
     is_active: bool
     created_at: datetime
 

@@ -37,6 +37,7 @@ def test_auth_register_login_me_and_api_key_lifecycle():
     ):
         registered = client.post("/game/auth/register", json=credentials)
         assert registered.status_code == 201
+        assert registered.json()["user"]["role"] == "player"
         access_token = registered.json()["access_token"]
 
         me = client.get(
@@ -45,12 +46,14 @@ def test_auth_register_login_me_and_api_key_lifecycle():
         )
         assert me.status_code == 200
         assert me.json()["username"] == credentials["username"]
+        assert me.json()["role"] == "player"
 
         logged_in = client.post(
             "/game/auth/login",
             json={"username": credentials["username"], "password": credentials["password"]},
         )
         assert logged_in.status_code == 200
+        assert logged_in.json()["user"]["role"] == "player"
 
         api_key_response = client.post(
             "/game/auth/api-key",
