@@ -25,7 +25,6 @@ from typing import Optional
 
 import typer
 from rich.console import Console
-from rich.markup import escape
 from rich.table import Table
 from rich.panel import Panel
 from rich.text import Text
@@ -126,13 +125,14 @@ def world_create(name: str = typer.Argument(..., help="World name")):
     db = _get_db()
     try:
         world = create_world(db, name)
-        console.print(Panel(
-            f"[green]World created![/green]\n"
+        body = Text.assemble(
+            ("World created!", "green"),
+            "\n"
             f"ID: {world.id}\n"
-            f"Name: {escape(world.name)}\n"
+            f"Name: {world.name}\n"
             f"Game date: {world.current_game_date}",
-            title="New World",
-        ))
+        )
+        console.print(Panel(body, title="New World"))
     except Exception as e:
         error_console.print(f"Error: {e}", style="red", markup=False)
         raise typer.Exit(1)
