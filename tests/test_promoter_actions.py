@@ -11,7 +11,7 @@ from models.db_models import Base
 from models.game_models import (
     WorldDB, GameFederationDB, GameWrestlerDB, ContractDB,
     PlayerDB, PlayerActionDB, StableDB, StableMemberDB,
-    ManagerDB, ManagerClientDB, StorylineDB,
+    ManagerDB, ManagerClientDB, StorylineDB, StorylineParticipantDB,
 )
 from game_service.world_ticker import WorldTicker
 
@@ -224,6 +224,24 @@ class TestPromoterActions:
         sl = db.query(StorylineDB).filter_by(name="The Rivalry").first()
         assert sl is not None
         assert sl.status == "brewing"
+
+    def test_legacy_storyline_action_with_duplicate_wrestlers_fails(self, db, world, federation, wrestlers, player):
+        action = PlayerActionDB(
+            world_id=world.id,
+            player_id=player.id,
+            action_type="create_storyline",
+            action_data={"wrestler_ids": [wrestlers[0].id] * 2, "federation_id": federation.id},
+        )
+        db.add(action)
+        db.commit()
+
+        WorldTicker(db, world.id).tick(1)
+
+        assert world.current_tick == 1
+        assert action.status == "failed"
+        assert action.result == {"error": "Storyline wrestler IDs must be unique"}
+        assert db.query(StorylineDB).count() == 0
+        assert db.query(StorylineParticipantDB).count() == 0
 
     def test_advance_storyline_action(self, db, world, federation, wrestlers, player):
         self._submit_and_process(db, world, player, "create_storyline", {

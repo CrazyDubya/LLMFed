@@ -146,6 +146,28 @@ class TestTagMatchFinisher:
         assert feud.heat > 50
 
 
+def test_match_with_same_winner_and_loser_does_not_spawn_feud(db_session, monkeypatch):
+    from game_service import storyline_service
+    from models.game_models import StorylineDB
+
+    world = _create_world(db_session)
+    fed = _create_fed(db_session)
+    wrestler = _create_wrestler(db_session)
+    show = ShowDB(world_id=world.id, federation_id=fed.id, name="Legacy show", game_date="2026-01-15")
+    match = MatchDB(world_id=world.id, winner_id=wrestler.id, match_rating=4.0, is_completed=True)
+    db_session.add_all([
+        ShowSegmentDB(show=show, match=match, position=1, segment_type="match"),
+        MatchParticipantDB(match=match, wrestler_id=wrestler.id, role="competitor", is_winner=True),
+        MatchParticipantDB(match=match, wrestler_id=wrestler.id, role="competitor", is_winner=False),
+    ])
+    db_session.flush()
+    monkeypatch.setattr(storyline_service.random, "random", lambda: 0.0)
+
+    storyline_service.check_match_storyline_triggers(db_session, match, show.game_date)
+
+    assert db_session.query(StorylineDB).count() == 0
+
+
 class TestMatchAftermath:
     def test_popularity_morale_update(self, db_session):
         _create_world(db_session)
