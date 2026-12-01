@@ -25,6 +25,18 @@ from models.game_schemas import ShowCreate
 
 logger = logging.getLogger(__name__)
 
+TRAINABLE_STATS = frozenset({
+    "power", "speed", "technical", "aerial", "brawling", "submission", "stamina", "toughness",
+    "charisma", "mic_skill", "psychology", "selling",
+})
+
+
+def _trainable_stat(data: dict) -> str:
+    stat = data.get("stat", "stamina")
+    if not isinstance(stat, str) or stat not in TRAINABLE_STATS:
+        raise ValueError("Invalid trainable stat")
+    return stat
+
 # Lazy imports (same pattern as world_ticker) to avoid circular deps
 _storyline_service = None
 _stable_service = None
@@ -131,6 +143,8 @@ class PlayerActionHandler:
         }.get(action.action_type)
         if fields is None:
             return
+        if action.action_type == "train":
+            _trainable_stat(data)
         personal_actions = ("train", "cut_promo", "request_match", "open_challenge")
         player = None
         if action.player_id is not None:
@@ -308,7 +322,7 @@ class PlayerActionHandler:
     def _action_train(self, data: dict) -> dict:
         """Wrestler trains a stat."""
         wrestler_id = data.get("wrestler_id")
-        stat_name = data.get("stat", "stamina")
+        stat_name = _trainable_stat(data)
 
         stats = self.db.query(WrestlerStatsDB).filter(
             WrestlerStatsDB.wrestler_id == wrestler_id
@@ -317,9 +331,6 @@ class PlayerActionHandler:
         ).first()
         if not stats:
             raise ValueError("Wrestler stats not found")
-
-        if not hasattr(stats, stat_name):
-            raise ValueError(f"Invalid stat: {stat_name}")
 
         current = getattr(stats, stat_name)
         # Training gain decreases as stat gets higher
