@@ -475,6 +475,57 @@ def test_tag_match_simulates_both_pairs(booking_client, monkeypatch, legacy_book
     assert teams == dict(zip(wrestlers, [0, 0, 1, 1]))
 
 
+def test_tag_match_result_credits_both_partners(booking_client, monkeypatch):
+    b = booking_client
+    wrestlers = b.roster_ids[:4]
+    response = b.client.post(f"/game/shows/{b.show_id}/matches", json={
+        "match_type": "tag_team",
+        "participant_ids": wrestlers,
+        "planned_winner_id": wrestlers[1],
+    })
+    assert response.status_code == 201, response.text
+    rng = random.Random(0)
+    monkeypatch.setattr(match_engine, "random", rng)
+    monkeypatch.setattr(tag_match_simulator, "random", rng)
+    tick = b.client.post(f"/game/worlds/{b.world_id}/tick")
+    assert tick.status_code == 200, tick.text
+
+    with b.sessions() as db:
+        match = db.get(MatchDB, response.json()["match_id"])
+        assert match.is_completed
+        winning_team = next(p.team for p in match.participants if p.wrestler_id == match.winner_id)
+        expected = {p.wrestler_id: p.team == winning_team for p in match.participants}
+    assert sorted(expected.values()) == [False, False, True, True]
+
+    for wrestler_id, won in expected.items():
+        record = b.client.get(f"/game/wrestlers/{wrestler_id}").json()["win_loss"]
+        assert record == {"wins": int(won), "losses": int(not won), "draws": 0}, wrestler_id
+        performance = b.client.get(f"/game/analytics/world/{b.world_id}/wrestler/{wrestler_id}").json()
+        assert (performance["wins"], performance["losses"]) == (int(won), int(not won)), wrestler_id
+        assert performance["recent_matches"][0]["result"] == ("win" if won else "loss")
+    leaderboard = b.client.get(f"/game/analytics/world/{b.world_id}/leaderboard").json()
+    assert {row["wrestler_id"]: row["wins"] for row in leaderboard} == {w: int(won) for w, won in expected.items()}
+
+
+def test_api_startup_credits_stored_tag_partner_wins(booking_client, monkeypatch):
+    b = booking_client
+    pinner, partner, *losers = b.roster_ids[:4]
+    with b.sessions.begin() as db:
+        match = MatchDB(world_id=b.world_id, match_type="tag_team", is_completed=True, winner_id=pinner)
+        db.add(match)
+        db.flush()
+        db.add_all(MatchParticipantDB(match_id=match.id, wrestler_id=w, team=i // 2, is_winner=w == pinner)
+                   for i, w in enumerate([pinner, partner, *losers]))
+    monkeypatch.setattr("agent_service.database.SessionLocal", b.sessions)
+
+    for _ in range(2):
+        with TestClient(app, base_url="http://localhost"):
+            pass
+
+    records = [b.client.get(f"/game/wrestlers/{w}").json()["win_loss"]["wins"] for w in b.roster_ids[:4]]
+    assert records == [1, 1, 0, 0]
+
+
 @pytest.mark.parametrize("count", [2, 3, 5])
 def test_book_tag_match_rejects_unsupported_counts(booking_client, count):
     b = booking_client

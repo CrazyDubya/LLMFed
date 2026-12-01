@@ -347,10 +347,12 @@ def simulate_match_from_db(
             damage=spot.damage,
         ))
 
-    # Update winner's participation record
+    # Credit the winner, and in a tag match the winner's partner too
+    winner = next((p for p in participants_db if p.wrestler_id == result.winner_id), None)
     for p in participants_db:
-        if p.wrestler_id == result.winner_id:
-            p.is_winner = True
+        p.is_winner = winner is not None and (
+            p is winner or (match.match_type == "tag_team" and p.team is not None and p.team == winner.team)
+        )
         p.performance_rating = result.match_rating
 
     # Wear on wrestlers' condition

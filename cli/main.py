@@ -103,7 +103,7 @@ def maintenance(
     narrative_retention: int = typer.Option(10000, help="Max narrative logs to keep"),
     request_retention: int = typer.Option(5000, help="Max engine requests to keep"),
 ):
-    """Run data lifecycle maintenance (prune old logs)."""
+    """Run data lifecycle maintenance (prune old logs, credit tag partners with stored wins)."""
     from game_service.maintenance_service import run_full_maintenance
     db = _get_db()
     try:
