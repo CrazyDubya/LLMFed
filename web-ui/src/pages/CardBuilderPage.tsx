@@ -64,7 +64,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const standardFormat = MATCH_FORMATS[activeMatchType as MatchFormat];
   const count = standardFormat?.count ?? 2;
   const label = standardFormat?.label ?? matchFormatLabel(activeMatchType);
-  const variableCount = activeMatchType === 'battle_royal' || activeMatchType === 'royal_rumble';
+  const variableCount = !standardFormat;
   const hasRequiredParticipants = variableCount ? selectedWrestlers.length >= count : selectedWrestlers.length === count;
   const [plannedWinner, setPlannedWinner] = useState('');
   const [plannedFinish, setPlannedFinish] = useState('pinfall');

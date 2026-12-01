@@ -52,6 +52,20 @@ it('can save the card layout and fill an empty match slot without changing its f
   await screen.findByRole('heading', { name: 'Book a Match' });
 });
 
+it('lets a promoter fill a ladder slot with three wrestlers', async () => {
+  const { roster, bookMatch } = renderCardBuilder([{
+    id: 'ladder-slot', position: 1, slot: { match_type: 'ladder' }, segment_type: 'match',
+    match_id: null, participants: [], planned_duration_minutes: 25,
+  }]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Fill Slot' }));
+  roster.slice(0, 3).forEach(({ name }) => fireEvent.click(screen.getByRole('button', { name: new RegExp(name) })));
+  fireEvent.click(screen.getByRole('button', { name: 'Book Match (3 wrestlers)' }));
+  expect(bookMatch).toHaveBeenCalledWith(expect.objectContaining({
+    match_type: 'ladder', slot_id: 'ladder-slot', participant_ids: ['0', '1', '2'],
+  }));
+  await screen.findByRole('heading', { name: 'Book a Match' });
+});
+
 it('explains the tag team requirement and only lets four selected wrestlers be booked', async () => {
   const { roster, bookMatch } = renderCardBuilder();
   fireEvent.change(await screen.findByDisplayValue('Singles'), { target: { value: 'tag_team' } });
