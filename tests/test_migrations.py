@@ -70,6 +70,12 @@ def test_upgrade_master_database(tmp_path, revision):
             "INSERT INTO audit_log (id, timestamp, entity_type, entity_id, field_name, action) "
             "VALUES ('keep-me', CURRENT_TIMESTAMP, 'wrestler', 'w1', 'name', 'update')"
         )
+        if revision == LEGACY_HEAD:
+            db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
+            db.execute(
+                "INSERT INTO game_wrestlers (id, world_id, name, win_streak) "
+                "VALUES ('legacy', 'world', 'Legacy', NULL), ('active', 'world', 'Active', 3)"
+            )
 
     alembic(db_url, "upgrade", "head")
 
@@ -80,3 +86,7 @@ def test_upgrade_master_database(tmp_path, revision):
             "SELECT \"notnull\", dflt_value FROM pragma_table_info('game_wrestlers') WHERE name='win_streak'"
         ).fetchone()
         assert win_streak == (0, "'0'")
+        if revision == LEGACY_HEAD:
+            assert db.execute("SELECT id, win_streak FROM game_wrestlers ORDER BY id").fetchall() == [
+                ("active", 3), ("legacy", 0)
+            ]

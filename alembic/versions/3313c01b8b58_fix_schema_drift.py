@@ -26,6 +26,7 @@ def upgrade() -> None:
                               existing_type=sa.INTEGER(),
                               nullable=True,
                               server_default=sa.text("'0'"))
+    op.execute("UPDATE game_wrestlers SET win_streak = 0 WHERE win_streak IS NULL")
 
     # ### end Alembic commands ###
 
