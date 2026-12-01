@@ -3,7 +3,7 @@ Pydantic schemas for the game API - request/response models.
 """
 
 from pydantic import AliasPath, BaseModel, Field, ConfigDict
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime
 
 from models.game_models import MatchType
@@ -182,6 +182,17 @@ class FederationAudienceResponse(BaseModel):
 # ---------------------------------------------------------------------------
 # Wrestler
 # ---------------------------------------------------------------------------
+
+class ScoutingShortlistAdd(BaseModel):
+    wrestler_id: str
+
+
+class ScoutingShortlistResponse(BaseModel):
+    wrestler_id: str
+    wrestler_name: str
+    status: Literal["free_agent", "signed", "inactive"]
+    signed_federation_name: str | None
+
 
 class WrestlerResponse(BaseModel):
     id: str

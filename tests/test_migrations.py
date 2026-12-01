@@ -51,6 +51,7 @@ def test_upgrade_fresh_database(tmp_path, driver):
         assert db.execute("SELECT id FROM world_snapshots").fetchall() == []
         assert db.execute("SELECT audience_impact FROM shows").fetchall() == []
         assert db.execute("SELECT fan_base_snapshot FROM game_federations").fetchall() == []
+        assert db.execute("SELECT federation_id, wrestler_id FROM scouting_shortlist_entries").fetchall() == []
 
 
 def test_offline_audience_upgrade_renders_both_columns(tmp_path):
@@ -97,6 +98,7 @@ def test_upgrade_master_database(tmp_path, revision):
     with sqlite3.connect(db_path) as db:
         assert db.execute("SELECT id FROM audit_log").fetchall() == [("keep-me",)]
         assert db.execute("SELECT id FROM world_snapshots").fetchall() == []
+        assert db.execute("SELECT federation_id, wrestler_id FROM scouting_shortlist_entries").fetchall() == []
         win_streak = db.execute(
             "SELECT \"notnull\", dflt_value FROM pragma_table_info('game_wrestlers') WHERE name='win_streak'"
         ).fetchone()
