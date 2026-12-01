@@ -9,7 +9,8 @@ from game_service.tournament_service import (
     MatchStatus, TournamentBracket, TournamentFormat, TournamentMatch,
     TournamentParticipant, create_tournament, record_double_forfeit, record_match_result,
 )
-from models.game_models import ContractDB, GameWrestlerDB, MatchDB, ShowDB, WorldDB
+from game_service.world_service import lock_world_for_tick
+from models.game_models import ContractDB, GameWrestlerDB, MatchDB, ShowDB
 from models.tournament_models import PromoterTournamentDB, TournamentBoutBookingDB
 
 
@@ -111,14 +112,16 @@ def tournament_view(db: Session, tournament: PromoterTournamentDB) -> dict:
 def book_bout(
     db: Session, world_id: str, federation_id: str, tournament_id: str, bout_id: str, show_id: str,
 ) -> PromoterTournamentDB:
+    world = lock_world_for_tick(db, world_id)
+    if world is None:
+        raise ValueError("Select a pending show from this federation")
     pending = db.query(ShowDB).filter_by(
         id=show_id, world_id=world_id, federation_id=federation_id, is_completed=False, is_canceled=False,
     )
     show = lock_show_query(pending).first()
     if not show or show.is_completed or show.is_canceled:
         raise ValueError("Select a pending show from this federation")
-    current_date = db.query(WorldDB.current_game_date).filter_by(id=world_id).scalar()
-    if current_date and show.game_date < current_date:
+    if world.current_game_date and show.game_date < world.current_game_date:
         raise ValueError("Select a show on or after the current game date")
     tournament = _tournaments(db, world_id, federation_id).filter_by(
         id=tournament_id,

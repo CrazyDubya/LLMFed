@@ -221,6 +221,35 @@ def test_scheduled_show_keeps_its_card_locked_until_close(tmp_path, monkeypatch)
             book_bout(promoter, world_id, fed_id, cup_id, bout_id, show_id)
 
 
+def test_tournament_booking_locks_world_before_show(db_session, world_with_fed):
+    from game_service.promoter_tournament_service import book_bout, create_promoter_tournament, tournament_view
+    from game_service.tournament_service import TournamentFormat
+
+    world, fed = world_with_fed
+    entrant_ids = [wrestler_id for (wrestler_id,) in db_session.query(ContractDB.wrestler_id).filter_by(
+        world_id=world.id, federation_id=fed.id, status="active",
+    ).limit(2)]
+    cup = create_promoter_tournament(
+        db_session, world.id, fed.id, "Cup", TournamentFormat.SINGLE_ELIMINATION, entrant_ids,
+    )
+    bout_id = tournament_view(db_session, cup)["bouts"][0]["match_id"]
+    show = create_show(db_session, world.id, fed.id, "Opening Night", game_date="2026-01-02")
+    writes = []
+
+    def record_write(_conn, _cursor, statement, *_args):
+        if statement.startswith(("UPDATE ", "INSERT ")):
+            writes.append(statement.split()[:3])
+
+    connection = db_session.connection()
+    event.listen(connection, "before_cursor_execute", record_write)
+    try:
+        book_bout(db_session, world.id, fed.id, cup.id, bout_id, show.id)
+    finally:
+        event.remove(connection, "before_cursor_execute", record_write)
+
+    assert writes[:3] == [["UPDATE", "worlds", "SET"], ["UPDATE", "shows", "SET"], ["INSERT", "INTO", "matches"]]
+
+
 @pytest.fixture
 def world_with_fed(db_session):
     """Create a world and return (world, first_federation)."""
