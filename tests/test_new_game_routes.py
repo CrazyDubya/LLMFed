@@ -12,7 +12,7 @@ from api_gateway.security import TokenData, get_current_user
 from game_service import world_service
 from models.core_models import UserDB
 from models.db_models import Base
-from models.game_models import GameFederationDB, GameWrestlerDB, PlayerDB, WorldDB
+from models.game_models import GameFederationDB, GameWrestlerDB, PlayerDB, WorldDB, WrestlerGoalDB
 
 
 @pytest.fixture
@@ -43,6 +43,34 @@ def _new_game(client, **player):
         "world": {"name": "Test World"},
         "player": player,
     })
+
+
+@pytest.mark.parametrize("join", [False, True], ids=["new-game", "join-world"])
+def test_new_player_wrestler_has_active_career_goals(game_api, join):
+    client, sessions = game_api
+    options = {"player_type": "wrestler", "wrestler_name": "Thunder Rose"}
+    if join:
+        world_response = client.post("/game/worlds", json={"name": "Multiplayer World", "is_multiplayer": True})
+        assert world_response.status_code == 201, world_response.text
+        world_id = world_response.json()["id"]
+        with sessions.begin() as db:
+            db.get(WorldDB, world_id).current_game_date = "2026-07-10"
+        response = client.post("/game/players", json={**options, "world_id": world_id})
+    else:
+        response = _new_game(client, **options)
+    assert response.status_code == 201, response.text
+    player = response.json()
+
+    with sessions() as db:
+        wrestler = db.get(GameWrestlerDB, player["wrestler_id"])
+        world = db.get(WorldDB, player["world_id"])
+        goals = db.query(WrestlerGoalDB).filter_by(wrestler_id=wrestler.id).order_by(WrestlerGoalDB.id).all()
+        assert len(goals) == 2
+        assert [goal.goal_type for goal in goals] == wrestler.career_goals
+        assert goals[0].goal_type in {"win_first_title", "prove_myself", "make_it_to_main_event"}
+        assert goals[1].goal_type in {"earn_respect", "have_5_star_match", "headline_biggest_show"}
+        assert all(goal.status == "active" and goal.progress == 0 and goal.set_date == world.current_game_date
+                   for goal in goals)
 
 
 def test_invalid_new_game_leaves_no_world_and_retry_creates_one(game_api):
