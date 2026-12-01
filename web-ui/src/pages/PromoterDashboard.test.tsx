@@ -9,6 +9,34 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('lets promoter header controls wrap and keeps the budget with the buttons on desktop', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'header-user', username: 'promoter' },
+      '/game/federations/header-fed': { name: 'Summit Wrestling', budget: 50000 },
+    };
+    return Response.json(responses[path] ?? []);
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'header-world', federationId: 'header-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+
+  const header = within(await screen.findByRole('banner'));
+  const title = await header.findByRole('heading', { name: 'Summit Wrestling' });
+  const budget = header.getByText(/^Budget:/);
+  const controls = budget.parentElement!;
+  expect(title.parentElement!.parentElement).toBe(controls.parentElement);
+  expect(controls.parentElement!.classList.contains('flex-wrap')).toBe(true);
+  expect(controls.classList.contains('flex-wrap')).toBe(true);
+  expect(budget.classList.contains('basis-full')).toBe(true);
+  expect(budget.classList.contains('sm:basis-auto')).toBe(true);
+  expect(within(controls).getAllByRole('button').map(button => button.textContent)).toEqual([
+    'Next Day', 'Next Week', 'Exit',
+  ]);
+});
+
 it('keeps all roster columns in a horizontally scrollable region', async () => {
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {
     const responses: Record<string, unknown> = {
