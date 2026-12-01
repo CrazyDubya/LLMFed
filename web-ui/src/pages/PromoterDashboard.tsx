@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useGame } from '../context/GameContext';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
@@ -12,6 +12,7 @@ import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
 import NewsTab from './promoter-tabs/NewsTab';
+import BookShowForm from './promoter-tabs/BookShowForm';
 
 export interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
@@ -84,8 +85,6 @@ export default function PromoterDashboard() {
 
   const [tab, setTab] = useState<TabKey>('warroom');
   const [expandedStable, setExpandedStable] = useState<string | null>(null);
-  const [bookingShow, setBookingShow] = useState(false);
-  const showBookingInFlight = useRef(false);
   // Form states for management actions
   const [showStableForm, setShowStableForm] = useState(false);
   const [showManagerForm, setShowManagerForm] = useState(false);
@@ -295,37 +294,15 @@ export default function PromoterDashboard() {
         )}
 
         {/* ========== SHOWS TAB ========== */}
+        {worldId && federationId && (
+          <BookShowForm key={federationId} federationId={federationId} visible={tab === 'shows'}
+            currentDate={worldData?.current_game_date || '2026-01-01'}
+            defaultName={`${federation?.short_name || 'My'} Live Event`}
+            defaultVenue={`${federation?.home_region || 'Local'} Arena`}
+            refreshShows={loadData} />
+        )}
         {tab === 'shows' && (
           <div className="space-y-3">
-            <div className="flex justify-end mb-2">
-              <button
-                onClick={async () => {
-                  if (!worldId || !federationId || showBookingInFlight.current) return;
-                  showBookingInFlight.current = true;
-                  setBookingShow(true);
-                  try {
-                    const nextDate = worldData?.current_game_date || '2026-01-01';
-                    await api.createShow(federationId, {
-                      name: `${federation?.short_name || 'My'} Live Event`,
-                      show_type: 'weekly',
-                      venue: `${federation?.home_region || 'Local'} Arena`,
-                      capacity: 5000,
-                      game_date: nextDate,
-                    });
-                    await loadData();
-                  } catch (err) {
-                    setError(getErrorMessage(err));
-                  } finally {
-                    showBookingInFlight.current = false;
-                    setBookingShow(false);
-                  }
-                }}
-                disabled={bookingShow}
-                className="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm"
-              >
-                {bookingShow ? 'Booking Show...' : 'Book New Show'}
-              </button>
-            </div>
             {shows.map(s => (
               <div key={s.id} className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 flex items-center justify-between">
                 <div>
