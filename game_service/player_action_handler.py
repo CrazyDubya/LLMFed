@@ -15,7 +15,7 @@ from typing import Callable
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from game_service.show_service import validate_show_date
+from game_service.show_service import link_ppv_show, validate_show_date
 from models.game_models import (
     WorldDB, PlayerActionDB, GameWrestlerDB,
     WrestlerStatsDB, ContractDB, ShowDB, StorylineDB,
@@ -320,6 +320,7 @@ class PlayerActionHandler:
         )
         self.db.add(show)
         self.db.flush()
+        link_ppv_show(self.db, show)
         return {"show_id": show.id, "name": show.name, "date": show.game_date}
 
     def _action_train(self, data: dict) -> dict:

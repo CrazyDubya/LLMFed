@@ -25,11 +25,13 @@ from models.entities import (
 from models.db_models import EngineRequestDB, NarrativeLogDB
 from agent_service import crud
 from agent_service.database import get_db, get_db_sync
-from api_gateway.dependencies import get_engine_dependency
+from api_gateway.dependencies import get_engine_dependency, require_world_write_access
 from core_engine.prompt_builder import PromptBuilder
 from api_gateway.logging_config import performance_monitor
 from api_gateway.security import get_current_user, require_role, TokenData
+from game_service.ppv_calendar_service import list_announced_ppvs, schedule_ppv
 from game_service.world_service import get_player_for_user
+from models.game_models import WorldDB
 
 logger = logging.getLogger(__name__)
 
@@ -581,3 +583,44 @@ async def list_world_shows(
         "shows": results,
         "counts": {"all": total, "completed": completed, "upcoming": upcoming},
     }
+
+
+class PPVCalendarCreate(BaseModel):
+    name: str
+    theme: str | None = None
+    scheduled_date: str
+
+
+@router.get("/worlds/{world_id}/ppv-calendar", tags=["engine"])
+def get_world_ppv_calendar(
+    world_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """List announced PPVs that don't yet have a show."""
+    world = db.get(WorldDB, world_id)
+    if not world:
+        raise HTTPException(status_code=404, detail="World not found")
+    return {"current_game_date": world.current_game_date, "events": list_announced_ppvs(db, world)}
+
+
+@router.post("/worlds/{world_id}/federations/{federation_id}/ppv-calendar", status_code=201, tags=["engine"])
+def add_world_ppv(
+    world_id: str,
+    federation_id: str,
+    data: PPVCalendarCreate,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Announce a PPV on a promoter's calendar."""
+    require_world_write_access(db, current_user, world_id, federation_id)
+    world = db.get(WorldDB, world_id)
+    if not world:
+        raise HTTPException(status_code=404, detail="World not found")
+    try:
+        event = schedule_ppv(db, world, federation_id, data.name, data.theme, data.scheduled_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    event_id = event.id
+    db.commit()
+    return {"id": event_id}

@@ -20,7 +20,7 @@ from models.game_models import (
     ShowDB, ShowSegmentDB, MatchDB, MatchParticipantDB, MatchType,
     GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
     ContractDB, ChampionshipDB, TagTeamDB, PromoDB,
-    WorldDB,
+    WorldDB, PPVEventDB,
 )
 
 logger = logging.getLogger(__name__)
@@ -149,7 +149,20 @@ def create_show(db: Session, world_id: str, federation_id: str,
     )
     db.add(show)
     db.flush()
+    link_ppv_show(db, show)
     return show
+
+
+def link_ppv_show(db: Session, show: ShowDB) -> None:
+    if show.show_type != "ppv":
+        return
+    event = db.query(PPVEventDB).filter_by(
+        world_id=show.world_id, federation_id=show.federation_id, name=show.name,
+        scheduled_date=show.game_date, show_id=None, is_completed=False,
+    ).order_by(PPVEventDB.created_at, PPVEventDB.id).first()
+    if event:
+        event.show_id = show.id
+        db.flush()
 
 
 # ---------------------------------------------------------------------------
