@@ -229,6 +229,7 @@ it('loads reign history only when a title disclosure opens', async () => {
     if (path === historyPath('tv') && tvHistoryFails) {
       return Response.json({ message: 'History unavailable' }, { status: 500 });
     }
+    if (path.endsWith('/audience')) return Response.json({ current: null, shows: [] });
     return Response.json(responses[path] ?? []);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -348,6 +349,7 @@ it('links to a new card even when all 20 listed shows are scheduled sooner', asy
       '/game/worlds/capped-world': { current_game_date: '2026-01-04' },
       [endpoint]: { name: 'Summit Wrestling', short_name: 'Summit' },
       [`${endpoint}/shows?limit=20&order=booking`]: shows,
+      '/game/worlds/capped-world/federations/capped-fed/audience': { current: null, shows: [] },
     };
     return Response.json(responses[path] ?? []);
   }));
@@ -362,7 +364,8 @@ it('links to a new card even when all 20 listed shows are scheduled sooner', asy
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Book New Show' })));
   expect(screen.queryByRole('heading', { name: 'Summit Live Event' })).toBeNull();
   expect(screen.getByRole('heading', { name: 'Earlier Show 20' })).toBeTruthy();
-  expect(within(screen.getByRole('status')).getByRole('link', { name: 'Build Card' }).getAttribute('href'))
+  const form = screen.getByRole('button', { name: 'Book New Show' }).closest('form')!;
+  expect(within(within(form).getByRole('status')).getByRole('link', { name: 'Build Card' }).getAttribute('href'))
     .toBe('/show/later-show/book');
 });
 
@@ -372,6 +375,7 @@ it('prefills setup from a show preset while leaving the booking date under promo
     const responses: Record<string, unknown> = {
       '/game/auth/me': { id: 'preset-user', username: 'promoter' },
       '/game/worlds/preset-world': { current_game_date: '2026-01-04' },
+      '/game/worlds/preset-world/federations/preset-fed/audience': { current: null, shows: [] },
       [endpoint]: { name: 'Summit Wrestling' },
       [`${endpoint}/show-presets`]: [{
         id: 'weekly', name: 'Saturday Spotlight', show_type: 'special', venue: 'Summit Hall', capacity: 1200,
