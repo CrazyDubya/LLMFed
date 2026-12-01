@@ -143,24 +143,39 @@ def retire_wrestler(
         contract.status = "terminated"
         contract.end_date = game_date
 
+    titles = vacate_wrestler_titles(db, wrestler, game_date, reason="retired")
+    db.flush()
+    return contracts, titles
+
+
+def vacate_wrestler_titles(
+    db: Session, wrestler: GameWrestlerDB, game_date: str, *, reason: str, federation_id: str | None = None,
+) -> list[ChampionshipDB]:
+    titles_query = db.query(ChampionshipDB).filter(
+        ChampionshipDB.world_id == wrestler.world_id,
+        ChampionshipDB.current_holder_id == wrestler.id,
+    )
     open_reigns = db.query(ChampionshipHistoryDB).filter(
         ChampionshipHistoryDB.wrestler_id == wrestler.id,
         ChampionshipHistoryDB.reign_end.is_(None),
-    ).all()
-    for reign in open_reigns:
+    )
+    if federation_id is not None:
+        titles_query = titles_query.filter(ChampionshipDB.federation_id == federation_id)
+    titles = titles_query.all()
+    if federation_id is not None:
+        if not titles:
+            return titles
+        open_reigns = open_reigns.filter(ChampionshipHistoryDB.championship_id.in_([title.id for title in titles]))
+    for reign in open_reigns.all():
         reign.reign_end = game_date
-        reign.how_lost = "retired"
+        reign.how_lost = reason
 
-    titles = db.query(ChampionshipDB).filter(
-        ChampionshipDB.current_holder_id == wrestler.id,
-    ).all()
     for title in titles:
         title.current_holder_id = None
         title.current_reign_start = None
         title.defenses = 0
 
-    db.flush()
-    return contracts, titles
+    return titles
 
 
 def calculate_ring_rust_modifier(wrestler: GameWrestlerDB) -> float:

@@ -13,17 +13,23 @@ import logging
 import random
 from typing import Callable, List
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from models.game_models import (
     WorldDB, GameFederationDB, GameWrestlerDB,
     ContractDB, ShowDB, TalentOfferDB,
 )
+from models.game_schemas import TalentMarketResponse, TalentOfferCreate, TalentOfferResponse, TalentOfferTarget
 from game_service.manager_service import end_foreign_bonds
 from game_service.player_action_handler import get_active_contract
 from game_service.salary_calculator import calculate_salary_from_db
+from game_service.wrestler_lifecycle_service import vacate_wrestler_titles
 
 logger = logging.getLogger(__name__)
+
+OFFER_EXPIRY_DAYS = 15
+BUYOUT_WEEKS = 4
 
 # Lazy import to avoid circular deps
 _news_service = None
@@ -205,12 +211,203 @@ def generate_talent_offers(db: Session, world: WorldDB, events: List[str],
         )
 
 
+def _offer_response(offer: TalentOfferDB, wrestler_name: str) -> TalentOfferResponse:
+    return TalentOfferResponse(
+        id=offer.id, wrestler_name=wrestler_name, kind="buyout" if offer.buyout_fee is not None else "expiring",
+        salary_offered=offer.salary_offered, buyout_fee=offer.buyout_fee, status=offer.status,
+        expires_date=offer.expires_date, outcome=offer.outcome,
+    )
+
+
+def _market_contracts(db: Session, world: WorldDB, federation_id: str):
+    return db.query(ContractDB, GameWrestlerDB, GameFederationDB).join(
+        GameWrestlerDB, ContractDB.wrestler_id == GameWrestlerDB.id,
+    ).join(GameFederationDB, ContractDB.federation_id == GameFederationDB.id).filter(
+        ContractDB.world_id == world.id,
+        ContractDB.status == "active",
+        GameWrestlerDB.world_id == world.id,
+        GameWrestlerDB.is_npc,
+        GameWrestlerDB.is_active,
+        GameFederationDB.world_id == world.id,
+        GameFederationDB.id != federation_id,
+        GameFederationDB.is_npc,
+        GameFederationDB.is_active,
+    )
+
+
+def _target_terms(contract: ContractDB, game_date: str) -> tuple[bool, float | None]:
+    end = contract.end_date
+    expiring = bool(end and game_date < end < advance_game_date(game_date, OFFER_EXPIRY_DAYS))
+    buyout = end is None or end > advance_game_date(game_date)
+    return expiring, round(contract.salary_weekly * BUYOUT_WEEKS, 2) if buyout else None
+
+
+def get_talent_market(db: Session, world: WorldDB, federation_id: str) -> TalentMarketResponse:
+    offers = db.query(TalentOfferDB, GameWrestlerDB.name).join(
+        GameWrestlerDB, TalentOfferDB.wrestler_id == GameWrestlerDB.id,
+    ).filter(
+        TalentOfferDB.world_id == world.id, TalentOfferDB.federation_id == federation_id,
+        TalentOfferDB.source_contract_id.is_not(None), GameWrestlerDB.world_id == world.id,
+    ).order_by(TalentOfferDB.created_at.desc(), TalentOfferDB.id.desc()).all()
+    pending = {offer.wrestler_id for offer, _ in offers if offer.status == "pending"}
+    targets = []
+    for contract, wrestler, seller in _market_contracts(db, world, federation_id).order_by(
+        GameWrestlerDB.name, GameWrestlerDB.id,
+    ):
+        if wrestler.id in pending:
+            continue
+        expiring, buyout_fee = _target_terms(contract, world.current_game_date)
+        if expiring or buyout_fee is not None:
+            targets.append(TalentOfferTarget(
+                wrestler_id=wrestler.id, wrestler_name=wrestler.name, federation_name=seller.name,
+                contract_end_date=contract.end_date, salary_weekly=contract.salary_weekly,
+                can_make_expiring_offer=expiring, buyout_fee=buyout_fee,
+            ))
+    return TalentMarketResponse(targets=targets, offers=[_offer_response(offer, name) for offer, name in offers])
+
+
+def create_promoter_offer(
+    db: Session, world: WorldDB, federation_id: str, terms: TalentOfferCreate,
+) -> TalentOfferResponse:
+    buyer = db.query(GameFederationDB).filter_by(world_id=world.id, id=federation_id).with_for_update().first()
+    if not buyer or buyer.is_npc or not buyer.is_active:
+        raise ValueError("Only an active player federation can make talent offers.")
+    target = _market_contracts(db, world, federation_id).filter(GameWrestlerDB.id == terms.wrestler_id).first()
+    if not target:
+        raise ValueError("Choose an active NPC wrestler signed to a rival NPC federation.")
+    contract, wrestler, _ = target
+    expiring, buyout_fee = _target_terms(contract, world.current_game_date)
+    if terms.kind == "expiring" and not expiring:
+        raise ValueError("The target contract must expire within the next 14 game days.")
+    if terms.kind == "buyout" and buyout_fee is None:
+        raise ValueError("This contract ends before a buyout can take effect.")
+    fee = buyout_fee if terms.kind == "buyout" else None
+    if fee is not None and buyer.budget < fee:
+        raise ValueError("Your federation cannot afford the buyout fee.")
+    if db.query(TalentOfferDB).filter(
+        TalentOfferDB.world_id == world.id, TalentOfferDB.federation_id == buyer.id,
+        TalentOfferDB.wrestler_id == wrestler.id, TalentOfferDB.status == "pending",
+        TalentOfferDB.source_contract_id.is_not(None),
+    ).first():
+        raise ValueError("You already have a pending offer for this wrestler.")
+    offer = TalentOfferDB(
+        world_id=world.id, federation_id=buyer.id, wrestler_id=wrestler.id,
+        source_contract_id=contract.id, buyout_fee=fee, salary_offered=terms.salary_offered,
+        offered_date=world.current_game_date, expires_date=advance_game_date(world.current_game_date, OFFER_EXPIRY_DAYS),
+    )
+    db.add(offer)
+    db.flush()
+    return _offer_response(offer, wrestler.name)
+
+
+def _finish_promoter_offer(db: Session, offer: TalentOfferDB, status: str, outcome: str) -> bool:
+    updated = db.query(TalentOfferDB).filter_by(id=offer.id, status="pending").update(
+        {"status": status, "outcome": outcome}, synchronize_session=False,
+    )
+    db.expire(offer, ["status", "outcome"])
+    return updated == 1
+
+
+def process_promoter_offers(
+    db: Session, world: WorldDB, events: List[str], log_event: Callable, game_date: str,
+    adapt_departure: Callable,
+):
+    offers = db.query(TalentOfferDB).filter(
+        TalentOfferDB.world_id == world.id, TalentOfferDB.status == "pending",
+        TalentOfferDB.source_contract_id.is_not(None),
+    ).order_by(TalentOfferDB.created_at, TalentOfferDB.id).all()
+    for offer in offers:
+        if offer.expires_date <= game_date:
+            _finish_promoter_offer(db, offer, "expired", "The offer deadline passed.")
+            continue
+        ineligible = "The original contract or federation is no longer eligible."
+        wrestler = db.query(GameWrestlerDB).filter_by(
+            world_id=world.id, id=offer.wrestler_id, is_npc=True, is_active=True,
+        ).first()
+        source = db.query(ContractDB).filter_by(
+            world_id=world.id, id=offer.source_contract_id, wrestler_id=offer.wrestler_id,
+        ).first()
+        buyer = db.query(GameFederationDB).filter_by(
+            world_id=world.id, id=offer.federation_id, is_active=True, is_npc=False,
+        ).first()
+        if not wrestler or not source or not buyer:
+            _finish_promoter_offer(db, offer, "rejected", ineligible)
+            continue
+        seller = db.query(GameFederationDB).filter_by(
+            world_id=world.id, id=source.federation_id, is_active=True, is_npc=True,
+        ).first()
+        if not seller:
+            _finish_promoter_offer(db, offer, "rejected", ineligible)
+            continue
+        current = get_active_contract(db, wrestler.id, world.id)
+        if offer.buyout_fee is None:
+            if source.status == "active" and source == current and source.end_date and source.end_date > game_date:
+                continue
+            if current or source.status != "expired" or source.end_date != game_date:
+                _finish_promoter_offer(db, offer, "rejected", ineligible)
+                continue
+        elif source.status != "active" or source != current:
+            _finish_promoter_offer(db, offer, "rejected", ineligible)
+            continue
+        if offer.buyout_fee is not None and buyer.budget < offer.buyout_fee:
+            _finish_promoter_offer(db, offer, "rejected", "Your federation no longer has enough budget.")
+            continue
+        if offer.salary_offered < source.salary_weekly:
+            _finish_promoter_offer(db, offer, "rejected", "The wrestler declined a lower weekly salary.")
+            continue
+        if not _finish_promoter_offer(db, offer, "accepted", f"Signed with {buyer.name}."):
+            continue
+        if offer.buyout_fee is not None:
+            buyer.budget -= offer.buyout_fee
+            seller.budget += offer.buyout_fee
+            source.status, source.end_date = "terminated", game_date
+            adapt_departure(wrestler.id, seller.id, game_date)
+        for title in vacate_wrestler_titles(db, wrestler, game_date, reason="vacated", federation_id=seller.id):
+            log_event(
+                "title_vacated", f"The {title.name} is vacated after {wrestler.name} leaves {seller.name}",
+                [wrestler.id, title.id], importance=7,
+            )
+            events.append(f"TITLE VACATED: {title.name}")
+        _sign_offered_talent(
+            db, world, offer, wrestler, buyer, events, log_event, game_date,
+            end_date=advance_game_date(game_date, offer.contract_length_weeks * 7),
+        )
+        db.query(TalentOfferDB).filter(
+            TalentOfferDB.world_id == world.id, TalentOfferDB.wrestler_id == wrestler.id,
+            TalentOfferDB.status == "pending", TalentOfferDB.source_contract_id.is_(None),
+            or_(TalentOfferDB.expires_date.is_(None), TalentOfferDB.expires_date > game_date),
+        ).update({"status": "rejected"}, synchronize_session=False)
+
+
+def _sign_offered_talent(
+    db: Session, world: WorldDB, offer: TalentOfferDB, wrestler: GameWrestlerDB, fed: GameFederationDB | None,
+    events: List[str], log_event: Callable, game_date: str, end_date: str | None = None,
+):
+    db.add(ContractDB(
+        world_id=world.id, wrestler_id=wrestler.id, federation_id=offer.federation_id,
+        salary_weekly=offer.salary_offered, start_date=game_date, end_date=end_date, is_exclusive=True,
+    ))
+    offer.status = "accepted"
+    end_foreign_bonds(db, world.id, wrestler, offer.federation_id, game_date)
+    db.flush()
+    fed_name = (fed.short_name or fed.name) if fed else "Unknown"
+    log_event(
+        "talent_signing", f"BREAKING: {wrestler.name} signs with {fed_name}!",
+        [wrestler.id, offer.federation_id], importance=8,
+    )
+    events.append(f"{wrestler.name} signs with {fed_name}!")
+    _get_news_service().generate_signing_news(db, world.id, wrestler.name, fed_name, game_date)
+    if fed:
+        fed.momentum = min(100, (fed.momentum or 50) + 3)
+
+
 def process_talent_offers(db: Session, world: WorldDB, events: List[str],
                           log_event: Callable, game_date: str):
     """Process pending talent offers -- NPC wrestlers decide."""
     offers = db.query(TalentOfferDB).filter(
         TalentOfferDB.world_id == world.id,
         TalentOfferDB.status == "pending",
+        TalentOfferDB.source_contract_id.is_(None),
     ).all()
 
     for offer in offers:
@@ -242,36 +439,10 @@ def process_talent_offers(db: Session, world: WorldDB, events: List[str],
                 current.status = "terminated"
                 current.end_date = game_date
 
-            new_contract = ContractDB(
-                world_id=world.id,
-                wrestler_id=wrestler.id,
-                federation_id=offer.federation_id,
-                salary_weekly=offer.salary_offered,
-                start_date=game_date,
-                is_exclusive=True,
-            )
-            db.add(new_contract)
-            offer.status = "accepted"
-            end_foreign_bonds(db, world.id, wrestler, offer.federation_id, game_date)
-            db.flush()
-
             fed = db.query(GameFederationDB).filter(
                 GameFederationDB.id == offer.federation_id
             ).first()
-            fed_name = fed.short_name or fed.name if fed else "Unknown"
-            log_event(
-                "talent_signing",
-                f"BREAKING: {wrestler.name} signs with {fed_name}!",
-                [wrestler.id, offer.federation_id], importance=8,
-            )
-            events.append(f"{wrestler.name} signs with {fed_name}!")
-            _get_news_service().generate_signing_news(
-                db, world.id, wrestler.name, fed_name, game_date,
-            )
-
-            # Momentum shifts
-            if fed:
-                fed.momentum = min(100, (fed.momentum or 50) + 3)
+            _sign_offered_talent(db, world, offer, wrestler, fed, events, log_event, game_date)
         else:
             offer.status = "rejected"
 
