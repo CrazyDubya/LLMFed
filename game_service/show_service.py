@@ -17,7 +17,7 @@ from sqlalchemy import and_, func
 from sqlalchemy.orm import Session, aliased, selectinload
 
 from models.game_models import (
-    ShowDB, ShowSegmentDB, MatchDB, MatchParticipantDB,
+    ShowDB, ShowSegmentDB, MatchDB, MatchParticipantDB, MatchType,
     GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
     ContractDB, ChampionshipDB, TagTeamDB, PromoDB,
     WorldDB,
@@ -42,6 +42,9 @@ DARK_MATCH_WIN_RATE = 0.55
 PROTECTION_BONUS = 30
 FINISH_TYPE_WEIGHTS = [60, 15, 10, 15]  # pinfall, submission, count_out, DQ
 FINISH_TYPES = ["pinfall", "submission", "count_out", "disqualification"]
+
+VALID_MATCH_TYPES = tuple(mt.value for mt in MatchType)
+VALID_MATCH_TYPE_SET = frozenset(VALID_MATCH_TYPES)
 
 STANDARD_PARTICIPANT_COUNTS = {
     "singles": (2, "Singles", "two"),
@@ -151,6 +154,15 @@ def create_show(db: Session, world_id: str, federation_id: str,
 # Match booking
 # ---------------------------------------------------------------------------
 
+def _normalize_match_type(match_type: str | MatchType) -> str:
+    value = match_type.value if isinstance(match_type, MatchType) else match_type
+    if value not in VALID_MATCH_TYPE_SET:
+        raise ValueError(
+            f"Unsupported match format; valid formats are: {', '.join(VALID_MATCH_TYPES)}"
+        )
+    return value
+
+
 def book_match(db: Session, show_id: str, world_id: str,
                wrestler_ids: list, match_type: str = "singles",
                stipulation: str = None, is_title_match: bool = False,
@@ -161,6 +173,7 @@ def book_match(db: Session, show_id: str, world_id: str,
                planned_duration_minutes: int | None = None) -> ShowSegmentDB:
     """Book a match segment on a show."""
     show = _require_open_show(db, show_id)
+    match_type = _normalize_match_type(match_type)
     if match_type in STANDARD_PARTICIPANT_COUNTS:
         count, label, count_word = STANDARD_PARTICIPANT_COUNTS[match_type]
         if len(wrestler_ids) != count:
@@ -181,6 +194,7 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
                 planned_finish: str = "pinfall",
                 position: int = None,
                 planned_duration_minutes: int | None = None) -> ShowSegmentDB:
+    match_type = _normalize_match_type(match_type)
     show_id = show.id
     if is_title_match and not championship_id:
         raise ValueError("A championship is required for a title match")

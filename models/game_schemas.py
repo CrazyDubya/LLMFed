@@ -6,6 +6,8 @@ from pydantic import AliasPath, BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 
+from models.game_models import MatchType
+
 
 # ---------------------------------------------------------------------------
 # Auth
@@ -232,7 +234,7 @@ class ShowResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 class MatchBooking(BaseModel):
-    match_type: str = Field(default="singles")
+    match_type: MatchType = Field(default=MatchType.SINGLES)
     stipulation: Optional[str] = None
     is_title_match: bool = False
     championship_id: Optional[str] = None
