@@ -370,6 +370,7 @@ def restore_snapshot(
                             break
                         cleared_cols.add(col.name)
                 if skip_row:
+                    id_map.pop(orig_row.get("id"), None)
                     continue
                 row = {
                     k: (None if k in cleared_cols else _remap(v))

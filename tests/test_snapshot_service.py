@@ -748,6 +748,68 @@ class TestDatabaseCheckpoints:
         )
         assert all(s.match_id != orig_match.id for s in branch_segs)
 
+    def test_skipped_parent_does_not_leave_dangling_child_fk(
+        self, db_session, world_with_data
+    ):
+        import gzip
+        import json
+        from models.federation_models import GameFederationDB
+        from models.show_models import PromoDB, ShowDB, ShowSegmentDB
+        from models.wrestler_models import GameWrestlerDB
+
+        fed = GameFederationDB(world_id=world_with_data.id, name="Promo Fed", is_npc=False)
+        wrestler = GameWrestlerDB(world_id=world_with_data.id, name="Mic Worker")
+        db_session.add_all([fed, wrestler])
+        db_session.flush()
+
+        show = ShowDB(
+            world_id=world_with_data.id,
+            federation_id=fed.id,
+            name="Weekly Promo Show",
+            show_type="weekly",
+            game_date="2026-01-06",
+        )
+        promo = PromoDB(
+            world_id=world_with_data.id,
+            wrestler_id=wrestler.id,
+            content="Torn promo",
+        )
+        db_session.add_all([show, promo])
+        db_session.flush()
+
+        seg = ShowSegmentDB(
+            show_id=show.id,
+            position=1,
+            segment_type="promo",
+            promo_id=promo.id,
+        )
+        db_session.add(seg)
+        db_session.commit()
+
+        snapshot = create_snapshot(db_session, world_with_data.id, name="Before Promo Tear")
+        # Remove the wrestler so the promo is orphaned and skipped during restore;
+        # the show segment referencing that skipped promo must also be skipped,
+        # not inserted with a dangling remapped promo_id.
+        state = json.loads(gzip.decompress(snapshot["data"]).decode("utf-8"))
+        state["tables"]["game_wrestlers"] = [
+            w for w in state["tables"]["game_wrestlers"] if w["id"] != wrestler.id
+        ]
+        torn_blob = gzip.compress(json.dumps(state).encode("utf-8"))
+
+        result = restore_snapshot(db_session, torn_blob, create_new_world=True)
+        branch_id = result["world_id"]
+
+        branch_promos = db_session.query(PromoDB).filter_by(world_id=branch_id).all()
+        assert branch_promos == []
+        branch_segs = (
+            db_session.query(ShowSegmentDB)
+            .join(ShowDB, ShowSegmentDB.show_id == ShowDB.id)
+            .filter(ShowDB.world_id == branch_id, ShowSegmentDB.segment_type == "promo")
+            .all()
+        )
+        assert branch_segs == []
+
+
 
 
 
