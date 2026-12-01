@@ -11,18 +11,20 @@ import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
 import NewsTab from './promoter-tabs/NewsTab';
+import TalentOffersTab from './promoter-tabs/TalentOffersTab';
 
 export interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
   condition: number; is_injured: boolean; is_npc: boolean;
 }
 
-export type TabKey = 'warroom' | 'roster' | 'freeagents' | 'shows' | 'titles' | 'storylines' | 'factions' | 'relationships' | 'news';
+export type TabKey = 'warroom' | 'roster' | 'freeagents' | 'talent' | 'shows' | 'titles' | 'storylines' | 'factions' | 'relationships' | 'news';
 
 const TAB_LABELS: Record<TabKey, string> = {
   warroom: 'War Room',
   roster: 'Roster',
   freeagents: 'Free Agents',
+  talent: 'Talent Offers',
   shows: 'Shows',
   titles: 'Titles',
   storylines: 'Storylines',
@@ -72,10 +74,10 @@ export default function PromoterDashboard() {
 
   const {
     federation, roster, freeAgents, shows, championships, news,
-    worldData, storylines, stables, managerBonds, managers,
+    worldData, storylines, stables, managerBonds, managers, talentMarket,
     advancing, dayActionPending, error, setError,
     onTick, onShowCompleted, onReconnect,
-    loadData, advanceDay, signWrestler, dissolveStable,
+    loadData, advanceDay, signWrestler, dissolveStable, makeTalentOffer,
   } = usePromoterData(worldId, federationId);
   const budget: number = federation?.budget ?? 0;
   const roundedBudgetMagnitude = Math.round(Math.abs(budget));
@@ -291,6 +293,17 @@ export default function PromoterDashboard() {
               </tbody>
             </table>
           </div>
+        )}
+
+        {tab === 'talent' && (
+          <TalentOffersTab
+            market={talentMarket?.data}
+            error={talentMarket?.error}
+            budget={budget}
+            busy={dayActionPending}
+            onSubmit={makeTalentOffer}
+            onRetry={loadData}
+          />
         )}
 
         {/* ========== SHOWS TAB ========== */}

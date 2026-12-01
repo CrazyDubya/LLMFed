@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { api, type Championship, type World, type WorldNewsArticle } from '../api/client';
+import { api, type Championship, type TalentMarket, type TalentOfferTerms, type World, type WorldNewsArticle } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import type { WorldEvent } from './useWorldSocket';
 
@@ -52,6 +52,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
   const [stables, setStables] = useState<any[]>([]);
   const [managerBonds, setManagerBonds] = useState<any[]>([]);
   const [managers, setManagers] = useState<any[]>([]);
+  const [talentMarket, setTalentMarket] = useState<{ scope: Scope; data?: TalentMarket; error?: string }>();
   const [advancingScope, setAdvancingScope] = useState<Scope | null>(null);
   const [dayActionScope, setDayActionScope] = useState<Scope | null>(null);
   const [error, setError] = useState('');
@@ -79,8 +80,9 @@ export function usePromoterData(worldId: string | null, federationId: string | n
         api.listStables(worldId, federationId).catch(() => []),
         api.listManagerBonds(worldId, federationId).catch(() => []),
         api.listManagers(worldId, federationId).catch(() => []),
+        api.getTalentMarket(worldId, federationId).then(data => ({ data }), err => ({ error: getErrorMessage(err) })),
       ] as const;
-      const [fed, rost, agents, sh, champs, articles, world, sls, stbs, bonds, mgrs] =
+      const [fed, rost, agents, sh, champs, articles, world, sls, stbs, bonds, mgrs, market] =
         await Promise.all(requests).catch(async err => {
           await Promise.allSettled(requests);
           throw err;
@@ -110,6 +112,11 @@ export function usePromoterData(worldId: string | null, federationId: string | n
       setStables(stbs);
       setManagerBonds(bonds);
       setManagers(mgrs);
+      setTalentMarket(previous => ({
+        ...(previous?.scope === refresh.scope ? previous : { scope: refresh.scope }),
+        error: undefined,
+        ...market,
+      }));
       return true;
     } catch (err) {
       if (refresh.active && refresh.timeline === timeline) setError(getErrorMessage(err));
@@ -239,6 +246,11 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     await runDayAction(1, () => api.submitAction(worldId, 'dissolve_stable', { stable_id: stableId }));
   }, [worldId, runDayAction]);
 
+  const makeTalentOffer = useCallback(async (terms: TalentOfferTerms) => {
+    if (!worldId || !federationId) return;
+    await runDayAction(1, () => api.makeTalentOffer(worldId, federationId, terms));
+  }, [worldId, federationId, runDayAction]);
+
   return {
     // Data state
     federation,
@@ -252,6 +264,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     stables,
     managerBonds,
     managers,
+    talentMarket: talentMarket?.scope === scope ? talentMarket : undefined,
     // UI state
     advancing: advancingScope === scope,
     dayActionPending: dayActionScope === scope,
@@ -265,5 +278,6 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     advanceDay,
     signWrestler,
     dissolveStable,
+    makeTalentOffer,
   };
 }

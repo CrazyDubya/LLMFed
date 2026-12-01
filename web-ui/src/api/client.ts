@@ -21,6 +21,38 @@ export interface World {
   is_active: boolean;
 }
 
+export type TalentOfferKind = 'expiring' | 'buyout';
+
+export interface TalentOfferTerms {
+  wrestler_id: string;
+  kind: TalentOfferKind;
+  salary_offered: number;
+}
+
+export interface TalentOffer {
+  id: string;
+  wrestler_name: string;
+  kind: TalentOfferKind;
+  salary_offered: number;
+  buyout_fee: number | null;
+  status: 'pending' | 'accepted' | 'rejected' | 'expired';
+  expires_date: string;
+  outcome: string | null;
+}
+
+export interface TalentMarket {
+  targets: {
+    wrestler_id: string;
+    wrestler_name: string;
+    federation_name: string;
+    contract_end_date: string | null;
+    salary_weekly: number;
+    can_make_expiring_offer: boolean;
+    buyout_fee: number | null;
+  }[];
+  offers: TalentOffer[];
+}
+
 export interface WorldNewsArticle {
   id: string;
   headline: string;
@@ -178,6 +210,14 @@ export const api = {
 
   getRoster: (fedId: string) =>
     request<any[]>(`/federations/${fedId}/roster`),
+
+  getTalentMarket: (worldId: string, fedId: string) =>
+    request<TalentMarket>(`/worlds/${worldId}/federations/${fedId}/talent-offers`),
+
+  makeTalentOffer: (worldId: string, fedId: string, terms: TalentOfferTerms) =>
+    request<TalentOffer>(`/worlds/${worldId}/federations/${fedId}/talent-offers`, {
+      method: 'POST', body: JSON.stringify(terms),
+    }),
 
   getChampionships: (fedId: string) =>
     request<Championship[]>(`/federations/${fedId}/championships`),

@@ -85,10 +85,13 @@ def _initialize_tables(conn: Connection) -> None:
     _model_base().metadata.create_all(conn)
     if conn.dialect.name == "sqlite":
         inspector = inspect(conn)
-        if not inspector.has_table("alembic_version") and not any(
-            column["name"] == "is_canceled" for column in inspector.get_columns("shows")
-        ):
-            conn.exec_driver_sql("ALTER TABLE shows ADD COLUMN is_canceled BOOLEAN DEFAULT 0 NOT NULL")
+        if not inspector.has_table("alembic_version"):
+            if not any(column["name"] == "is_canceled" for column in inspector.get_columns("shows")):
+                conn.exec_driver_sql("ALTER TABLE shows ADD COLUMN is_canceled BOOLEAN DEFAULT 0 NOT NULL")
+            offer_columns = {column["name"] for column in inspector.get_columns("talent_offers")}
+            for name, sql_type in (("source_contract_id", "VARCHAR"), ("buyout_fee", "FLOAT"), ("outcome", "TEXT")):
+                if name not in offer_columns:
+                    conn.exec_driver_sql(f"ALTER TABLE talent_offers ADD COLUMN {name} {sql_type}")
 
 
 async def init_db():

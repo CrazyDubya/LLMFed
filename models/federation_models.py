@@ -87,6 +87,9 @@ class TalentOfferDB(Base):
     status = Column(String(20), default="pending")  # pending, accepted, rejected, expired
     offered_date = Column(String(10), nullable=False)
     expires_date = Column(String(10), nullable=True)
+    source_contract_id = Column(String, nullable=True)
+    buyout_fee = Column(Float, nullable=True)
+    outcome = Column(Text, nullable=True)
     created_at = Column(DateTime, default=_utc_now)
 
     federation = relationship("GameFederationDB", back_populates="talent_offers")
