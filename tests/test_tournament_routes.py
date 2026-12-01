@@ -76,26 +76,3 @@ def test_tournament_routes_scope_seeding_reads_and_show_bookings(tournament_clie
     assert saved["status"] == "booked" and saved["winner_id"] is None
     assert client.get("/game/shows/home-show/card").json()["segments"][0]["match_id"] == saved["match_result_id"]
     assert client.post(booking, json={"show_id": "home-show"}).status_code == 400
-
-
-def test_removing_a_tournament_bout_reopens_it_for_booking(tournament_client):
-    client, _ = tournament_client
-    created = client.post(BASE, json={"name": "Cup", "format": "single_elimination", "wrestler_ids": ["a", "b"]})
-    assert created.status_code == 201, created.text
-    cup = created.json()
-    detail = f"{BASE}/{cup['tournament_id']}"
-    bout_id = cup["bouts"][0]["match_id"]
-    booking = f"{detail}/bouts/{bout_id}/book"
-    booked = client.post(booking, json={"show_id": "home-show"})
-    assert booked.status_code == 201, booked.text
-    segment = client.get("/game/shows/home-show/card").json()["segments"][0]
-
-    removed = client.delete(f"/game/shows/home-show/segments/{segment['id']}")
-    assert removed.status_code == 204, removed.text
-    reopened = client.get(detail).json()["bouts"][0]
-    assert reopened["status"] == "ready"
-    assert "match_result_id" not in reopened
-
-    rebooked = client.post(booking, json={"show_id": "home-show"})
-    assert rebooked.status_code == 201, rebooked.text
-    assert rebooked.json()["bouts"][0]["match_result_id"] != segment["match_id"]

@@ -13,8 +13,6 @@ from sqlalchemy import create_engine
 ROOT = Path(__file__).resolve().parents[1]
 MASTER_HEAD = "3313c01b8b58"
 LEGACY_HEAD = "9a7c5fdfaba6"
-SHOW_CANCELLATION_REVISION = "e713ca167b92"
-AUDIENCE_REVISION = "d5ab620ee17a"
 
 
 def alembic(db_url, *args):
@@ -49,20 +47,8 @@ def test_upgrade_fresh_database(tmp_path, driver):
     with sqlite3.connect(db_path) as db:
         assert db.execute("SELECT id FROM audit_log").fetchall() == []
         assert db.execute("SELECT id FROM world_snapshots").fetchall() == []
-        assert db.execute("SELECT audience_impact FROM shows").fetchall() == []
-        assert db.execute("SELECT fan_base_snapshot FROM game_federations").fetchall() == []
-        assert db.execute("SELECT federation_id, wrestler_id FROM scouting_shortlist_entries").fetchall() == []
         assert db.execute("SELECT id FROM promoter_tournaments").fetchall() == []
         assert db.execute("SELECT id FROM tournament_bout_bookings").fetchall() == []
-
-
-def test_offline_audience_upgrade_renders_both_columns(tmp_path):
-    db_path = tmp_path / "offline.db"
-    sql = alembic(f"sqlite:///{db_path}", "upgrade", f"{SHOW_CANCELLATION_REVISION}:{AUDIENCE_REVISION}", "--sql")
-
-    assert "ALTER TABLE shows ADD COLUMN audience_impact JSON;" in sql
-    assert "ALTER TABLE game_federations ADD COLUMN fan_base_snapshot JSON;" in sql
-    assert not db_path.exists()
 
 
 @pytest.mark.parametrize("revision", [MASTER_HEAD, LEGACY_HEAD, "heads"])
@@ -100,7 +86,6 @@ def test_upgrade_master_database(tmp_path, revision):
     with sqlite3.connect(db_path) as db:
         assert db.execute("SELECT id FROM audit_log").fetchall() == [("keep-me",)]
         assert db.execute("SELECT id FROM world_snapshots").fetchall() == []
-        assert db.execute("SELECT federation_id, wrestler_id FROM scouting_shortlist_entries").fetchall() == []
         win_streak = db.execute(
             "SELECT \"notnull\", dflt_value FROM pragma_table_info('game_wrestlers') WHERE name='win_streak'"
         ).fetchone()

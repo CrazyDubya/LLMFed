@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { api, type Championship, type FederationAudience, type PlayerAction, type ScoutingProspect, type TalentMarket, type TalentOfferTerms, type World, type WorldNewsArticle } from '../api/client';
+import { api, type Championship, type World, type WorldNewsArticle } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
-import { useDayActionReceipt } from './useDayActionReceipt';
 import type { WorldEvent } from './useWorldSocket';
 
 interface Wrestler {
@@ -19,13 +18,6 @@ function tickNumber(tick: unknown) {
 
 type Scope = { worldId: string | null; federationId: string | null };
 
-type AudienceState = { scope: Scope; data: FederationAudience | null; error: boolean };
-type ScoutingBoard = {
-  scope: Scope;
-  entries: ScoutingProspect[] | null;
-  loadError: boolean;
-};
-
 function createRefreshState(scope: Scope) {
   return {
     scope,
@@ -38,10 +30,7 @@ function createRefreshState(scope: Scope) {
     timeline: 0,
     advancing: 0,
     dayActionPending: false,
-    scoutingPending: false,
-    scoutingRequest: 0,
     deferredTick: null as number | null,
-    audienceRequest: 0,
   };
 }
 
@@ -55,8 +44,6 @@ export function usePromoterData(worldId: string | null, federationId: string | n
   const [federation, setFederation] = useState<any>(null);
   const [roster, setRoster] = useState<Wrestler[]>([]);
   const [freeAgents, setFreeAgents] = useState<Wrestler[]>([]);
-  const [scoutingBoard, setScoutingBoard] = useState<ScoutingBoard | null>(null);
-  const [scoutingPendingScope, setScoutingPendingScope] = useState<Scope | null>(null);
   const [shows, setShows] = useState<Awaited<ReturnType<typeof api.getShows>>>([]);
   const [championships, setChampionships] = useState<PromoterChampionship[]>([]);
   const [news, setNews] = useState<WorldNewsArticle[] | 'error' | null>(null);
@@ -65,12 +52,9 @@ export function usePromoterData(worldId: string | null, federationId: string | n
   const [stables, setStables] = useState<any[]>([]);
   const [managerBonds, setManagerBonds] = useState<any[]>([]);
   const [managers, setManagers] = useState<any[]>([]);
-  const [audience, setAudience] = useState<AudienceState | null>(null);
-  const [talentMarket, setTalentMarket] = useState<{ scope: Scope; data?: TalentMarket; error?: string }>();
   const [advancingScope, setAdvancingScope] = useState<Scope | null>(null);
   const [dayActionScope, setDayActionScope] = useState<Scope | null>(null);
   const [error, setError] = useState('');
-  const { receipt, dismissReceipt, trackAction } = useDayActionReceipt(worldId, federationId);
 
   const scope = useMemo(() => ({ worldId, federationId }), [worldId, federationId]);
   const refreshRef = useRef<RefreshState | null>(null);
@@ -78,42 +62,6 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     const refresh = refreshRef.current;
     return refresh?.scope === scope ? refresh : null;
   }, [scope]);
-
-  const fetchAudience = useCallback(async (refresh: RefreshState, timeline: number) => {
-    const { worldId, federationId } = refresh.scope;
-    if (!worldId || !federationId) return;
-    const request = ++refresh.audienceRequest;
-    const isCurrent = () => refresh.active && refresh.timeline === timeline && refresh.audienceRequest === request;
-    try {
-      const data = await api.getFederationAudience(worldId, federationId);
-      if (isCurrent()) setAudience({ scope: refresh.scope, data, error: false });
-    } catch {
-      if (isCurrent()) setAudience(previous => ({
-        scope: refresh.scope,
-        data: previous?.scope === refresh.scope ? previous.data : null,
-        error: true,
-      }));
-    }
-  }, []);
-
-  const fetchScoutingBoard = useCallback(async (refresh: RefreshState) => {
-    const { federationId } = refresh.scope;
-    if (!federationId || !refresh.active) return;
-    const request = ++refresh.scoutingRequest;
-    const timeline = refresh.timeline;
-    const entries = await api.getScoutingShortlist(federationId).catch(() => null);
-    if (!refresh.active || refresh.timeline !== timeline || refresh.scoutingRequest !== request) return;
-    setScoutingBoard(previous => ({
-      scope: refresh.scope,
-      entries: entries ?? (previous?.scope === refresh.scope ? previous.entries : null),
-      loadError: entries === null,
-    }));
-  }, []);
-
-  const retryScoutingBoard = useCallback(() => {
-    const refresh = getRefresh();
-    if (refresh) return fetchScoutingBoard(refresh);
-  }, [getRefresh, fetchScoutingBoard]);
 
   const fetchData = useCallback(async (refresh: RefreshState, timeline: number) => {
     const { worldId, federationId } = refresh.scope;
@@ -131,11 +79,8 @@ export function usePromoterData(worldId: string | null, federationId: string | n
         api.listStables(worldId, federationId).catch(() => []),
         api.listManagerBonds(worldId, federationId).catch(() => []),
         api.listManagers(worldId, federationId).catch(() => []),
-        api.getTalentMarket(worldId, federationId).then(data => ({ data }), err => ({ error: getErrorMessage(err) })),
-        fetchAudience(refresh, timeline),
-        fetchScoutingBoard(refresh),
       ] as const;
-      const [fed, rost, agents, sh, champs, articles, world, sls, stbs, bonds, mgrs, market] =
+      const [fed, rost, agents, sh, champs, articles, world, sls, stbs, bonds, mgrs] =
         await Promise.all(requests).catch(async err => {
           await Promise.allSettled(requests);
           throw err;
@@ -165,17 +110,12 @@ export function usePromoterData(worldId: string | null, federationId: string | n
       setStables(stbs);
       setManagerBonds(bonds);
       setManagers(mgrs);
-      setTalentMarket(previous => ({
-        ...(previous?.scope === refresh.scope ? previous : { scope: refresh.scope }),
-        error: undefined,
-        ...market,
-      }));
       return true;
     } catch (err) {
       if (refresh.active && refresh.timeline === timeline) setError(getErrorMessage(err));
       return false;
     }
-  }, [fetchAudience, fetchScoutingBoard]);
+  }, []);
 
   const requestRefresh = useCallback(async (refresh: RefreshState | null, tick: number) => {
     if (!refresh?.active || !refresh.scope.worldId || !refresh.scope.federationId) return;
@@ -198,10 +138,6 @@ export function usePromoterData(worldId: string | null, federationId: string | n
   }, [fetchData]);
 
   const loadData = useCallback(() => requestRefresh(getRefresh(), unknownTick), [getRefresh, requestRefresh]);
-  const retryAudience = useCallback(() => {
-    const refresh = getRefresh();
-    if (refresh?.active) void fetchAudience(refresh, refresh.timeline);
-  }, [getRefresh, fetchAudience]);
 
   useEffect(() => {
     const refresh = createRefreshState(scope);
@@ -249,22 +185,13 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     return requestRefresh(refresh, unknownTick);
   }, [getRefresh, requestRefresh]);
 
-  const runDayAction = useCallback(async (days: number, action?: {
-    label: string;
-    submit: () => Promise<PlayerAction>;
-  } | {
-    submit: () => Promise<unknown>;
-  }) => {
+  const runDayAction = useCallback(async (days: number, submit?: () => Promise<unknown>) => {
     const refresh = getRefresh();
     if (!worldId || !refresh?.active || refresh.dayActionPending) return;
     refresh.dayActionPending = true;
     setDayActionScope(scope);
-    let checkReceipt: (() => Promise<void>) | undefined;
     try {
-      if (action) {
-        const submitted = await action.submit();
-        if (refresh.active && 'label' in action) checkReceipt = trackAction(submitted as PlayerAction, action.label);
-      }
+      if (submit) await submit();
       if (!refresh.active) return;
       const { timeline } = refresh;
       setAdvancingScope(scope);
@@ -292,61 +219,31 @@ export function usePromoterData(worldId: string | null, federationId: string | n
       if (refresh.active) {
         setAdvancingScope(null);
         setDayActionScope(null);
-        void checkReceipt?.();
       }
     }
-  }, [worldId, scope, getRefresh, requestRefresh, trackAction]);
+  }, [worldId, scope, getRefresh, requestRefresh]);
 
   const advanceDay = useCallback((days = 1) => runDayAction(days), [runDayAction]);
 
-  const signWrestler = useCallback(async (wrestlerId: string, name: string) => {
+  const signWrestler = useCallback(async (wrestlerId: string) => {
     if (!worldId || !federationId) return;
-    await runDayAction(1, {
-      label: name ? `Signing ${name}` : 'Signing wrestler',
-      submit: () => api.submitAction(worldId, 'sign_wrestler', {
-        wrestler_id: wrestlerId,
-        federation_id: federationId,
-        salary_weekly: 2000,
-      }),
-    });
+    await runDayAction(1, () => api.submitAction(worldId, 'sign_wrestler', {
+      wrestler_id: wrestlerId,
+      federation_id: federationId,
+      salary_weekly: 2000,
+    }));
   }, [worldId, federationId, runDayAction]);
 
-  const setProspectStar = useCallback(async (wrestlerId: string, starred: boolean) => {
-    const refresh = getRefresh();
-    if (!federationId || !refresh?.active || refresh.scoutingPending) return;
-    refresh.scoutingPending = true;
-    setScoutingPendingScope(scope);
-    try {
-      if (starred) await api.starProspect(federationId, wrestlerId);
-      else await api.unstarProspect(federationId, wrestlerId);
-      await fetchScoutingBoard(refresh);
-    } catch (err) {
-      if (refresh.active) setError(getErrorMessage(err));
-    } finally {
-      refresh.scoutingPending = false;
-      if (refresh.active) setScoutingPendingScope(null);
-    }
-  }, [federationId, getRefresh, scope, fetchScoutingBoard]);
-
-  const dissolveStable = useCallback(async (stableId: string, name: string) => {
+  const dissolveStable = useCallback(async (stableId: string) => {
     if (!worldId) return;
-    await runDayAction(1, {
-      label: name ? `Dissolving ${name}` : 'Dissolving stable',
-      submit: () => api.submitAction(worldId, 'dissolve_stable', { stable_id: stableId }),
-    });
+    await runDayAction(1, () => api.submitAction(worldId, 'dissolve_stable', { stable_id: stableId }));
   }, [worldId, runDayAction]);
-
-  const makeTalentOffer = useCallback(async (terms: TalentOfferTerms) => {
-    if (!worldId || !federationId) return;
-    await runDayAction(1, { submit: () => api.makeTalentOffer(worldId, federationId, terms) });
-  }, [worldId, federationId, runDayAction]);
 
   return {
     // Data state
     federation,
     roster,
     freeAgents,
-    scoutingBoard: scoutingBoard?.scope === scope ? scoutingBoard : null,
     shows,
     championships,
     news,
@@ -355,27 +252,18 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     stables,
     managerBonds,
     managers,
-    audience: audience?.scope === scope ? audience : null,
-    talentMarket: talentMarket?.scope === scope ? talentMarket : undefined,
     // UI state
     advancing: advancingScope === scope,
     dayActionPending: dayActionScope === scope,
-    scoutingPending: scoutingPendingScope === scope,
     error,
     setError,
-    receipt,
-    dismissReceipt,
     onTick,
     onShowCompleted,
     onReconnect,
     // Actions
     loadData,
-    retryAudience,
     advanceDay,
     signWrestler,
-    setProspectStar,
-    retryScoutingBoard,
     dissolveStable,
-    makeTalentOffer,
   };
 }

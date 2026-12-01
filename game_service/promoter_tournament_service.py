@@ -168,28 +168,6 @@ def bookings_for_show(db: Session, show: ShowDB) -> dict[str, TournamentBoutBook
     }
 
 
-def remove_bout_booking(db: Session, show: ShowDB, match_id: str) -> None:
-    found = db.query(PromoterTournamentDB, TournamentBoutBookingDB).join(
-        TournamentBoutBookingDB, TournamentBoutBookingDB.tournament_id == PromoterTournamentDB.id,
-    ).filter(
-        TournamentBoutBookingDB.id == match_id,
-        TournamentBoutBookingDB.show_id == show.id,
-        PromoterTournamentDB.world_id == show.world_id,
-        PromoterTournamentDB.federation_id == show.federation_id,
-    ).populate_existing().with_for_update(of=PromoterTournamentDB).one_or_none()
-    if found is None:
-        return
-    tournament, booking = found
-    if booking.outcome is None:
-        bracket = _load_bracket(tournament)
-        bout = next(m for m in bracket.matches if m.match_id == booking.bout_id)
-        if bout.status == MatchStatus.IN_PROGRESS:
-            bout.status = MatchStatus.PENDING
-            tournament.bracket = asdict(bracket)
-    db.delete(booking)
-    db.flush()
-
-
 def settle_bout(
     db: Session, show: ShowDB, booking: TournamentBoutBookingDB, match: MatchDB,
     unavailable_ids: frozenset[str] = frozenset(),
