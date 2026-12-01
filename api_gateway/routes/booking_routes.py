@@ -9,16 +9,16 @@ from agent_service.database import get_db_sync
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     ShowCreate, ShowResponse, ShowSegmentResponse, ShowCardResponse,
-    MatchResultResponse,
+    MatchResultResponse, PromoWrestlerSummary,
     MatchBooking, CardReorderRequest,
 )
 from models.game_models import (
-    GameFederationDB, ShowDB, MatchDB,
+    GameFederationDB, ShowDB, MatchDB, ShowSegmentDB,
 )
 from game_service.world_service import require_federation_owner
 from game_service.show_service import (
     create_show as svc_create_show, book_match as svc_book_match,
-    book_promo_segment as svc_book_promo_segment, get_show_card,
+    book_promo_segment as svc_book_promo_segment, get_show_card, get_card_promo_people,
     reorder_card as svc_reorder_card,
 )
 
@@ -97,6 +97,23 @@ def api_create_show(
 # Show card
 # ---------------------------------------------------------------------------
 
+def _serialize_segments(
+    db: Session, show: ShowDB, segments: list[ShowSegmentDB],
+) -> list[ShowSegmentResponse]:
+    promo_people = get_card_promo_people(db, show.world_id, segments)
+    responses = []
+    for segment in segments:
+        response = ShowSegmentResponse.model_validate(segment)
+        people = promo_people.get(segment.promo_id) if segment.segment_type == "promo" else None
+        if people:
+            speaker, target = people
+            response.promo_speaker = PromoWrestlerSummary.model_validate(speaker)
+            if target:
+                response.promo_target = PromoWrestlerSummary.model_validate(target)
+        responses.append(response)
+    return responses
+
+
 @router.get("/shows/{show_id}/card", response_model=ShowCardResponse)
 def api_get_show_card(
     show_id: str,
@@ -109,7 +126,7 @@ def api_get_show_card(
     segments = get_show_card(db, show_id)
     return ShowCardResponse(
         show=ShowResponse.model_validate(show),
-        segments=[ShowSegmentResponse.model_validate(s) for s in segments],
+        segments=_serialize_segments(db, show, segments),
     )
 
 
@@ -133,7 +150,7 @@ def api_reorder_card(
     segments = get_show_card(db, show_id)
     return ShowCardResponse(
         show=ShowResponse.model_validate(show),
-        segments=[ShowSegmentResponse.model_validate(s) for s in segments],
+        segments=_serialize_segments(db, show, segments),
     )
 
 
@@ -200,7 +217,7 @@ def api_book_promo(
         )
         db.commit()
         db.refresh(seg)
-        return ShowSegmentResponse.model_validate(seg)
+        return _serialize_segments(db, show, [seg])[0]
     except ValueError as e:
         _handle_value_error(e)
 

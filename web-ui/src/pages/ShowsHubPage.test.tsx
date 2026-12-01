@@ -194,3 +194,24 @@ it('refreshes for a completion without a preceding usable tick', async () => {
   expect(loadShows).toHaveBeenCalledTimes(2);
   await finish(1, 'Completed Show');
 });
+
+it('sends a signed-in user without an active world to the saved-game Continue', async () => {
+  const fetchMock = vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'booker', username: 'booker' },
+      '/worlds/saved-world/my-player': { id: 'player-1', world_id: 'saved-world', player_type: 'promoter' },
+    };
+    return Response.json(responses[path] ?? []);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  localStorage.setItem('token', 'test-token');
+  localStorage.setItem('savedWorldId:booker', 'saved-world');
+  window.history.replaceState(null, '', '/shows');
+
+  render(<App />);
+
+  expect(await screen.findByRole('button', { name: 'Continue' })).toBeDefined();
+  expect(window.location.pathname).toBe('/setup');
+  expect(fetchMock.mock.calls.some(([path]) => String(path).includes('/shows'))).toBe(false);
+});

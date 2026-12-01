@@ -91,6 +91,13 @@ class StorylineStatus(str, enum.Enum):
     ABANDONED = "abandoned"   # Dropped
 
 
+LIVE_STORYLINE_STATUSES = (
+    StorylineStatus.BREWING.value,
+    StorylineStatus.ACTIVE.value,
+    StorylineStatus.CLIMAX.value,
+)
+
+
 class StorylineType(str, enum.Enum):
     FEUD = "feud"
     ALLIANCE = "alliance"

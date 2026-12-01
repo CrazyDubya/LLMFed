@@ -303,6 +303,58 @@ def test_create_show_accepts_leap_day(booking_client):
     assert response.json()["game_date"] == "2028-02-29"
 
 
+@pytest.mark.parametrize("game_date", ["not-a-date", "2026-02-30", "2026-01-03"])
+def test_queued_show_rejects_past_and_invalid_dates(booking_client, game_date):
+    b = booking_client
+    direct = b.client.post(
+        f"/game/federations/{b.federation_id}/shows",
+        json={"name": "Bad Date Show", "game_date": game_date},
+    )
+    assert direct.status_code == 400, direct.text
+
+    world_url = f"/game/worlds/{b.world_id}"
+    queued = b.client.post(f"{world_url}/actions", json={
+        "action_type": "book_show",
+        "action_data": {"federation_id": b.federation_id, "name": "Bad Date Show", "game_date": game_date},
+    })
+    assert queued.status_code == 202, queued.text
+    tick = b.client.post(f"{world_url}/tick")
+    assert tick.status_code == 200, tick.text
+
+    actions = b.client.get(f"{world_url}/actions")
+    assert actions.status_code == 200, actions.text
+    action, = actions.json()
+    assert action["status"] == "failed"
+    assert action["result"] == {"error": direct.json()["message"]}
+    with b.sessions() as db:
+        assert db.query(ShowDB).filter_by(federation_id=b.federation_id, name="Bad Date Show").count() == 0
+
+
+@pytest.mark.parametrize("date_fields, expected_date", [
+    ({"game_date": "2026-01-04"}, "2026-01-04"),
+    ({}, "2026-01-05"),
+], ids=["outgoing-day", "default-incoming-day"])
+def test_tick_runs_valid_queued_show(booking_client, date_fields, expected_date):
+    b = booking_client
+    world_url = f"/game/worlds/{b.world_id}"
+    queued = b.client.post(f"{world_url}/actions", json={
+        "action_type": "book_show",
+        "action_data": {"federation_id": b.federation_id, "name": "Queued Show", **date_fields},
+    })
+    assert queued.status_code == 202, queued.text
+    tick = b.client.post(f"{world_url}/tick")
+    assert tick.status_code == 200, tick.text
+
+    actions = b.client.get(f"{world_url}/actions")
+    assert actions.status_code == 200, actions.text
+    action, = actions.json()
+    assert action["status"] == "completed"
+    with b.sessions() as db:
+        show = db.get(ShowDB, action["result"]["show_id"])
+        assert show.game_date == expected_date
+        assert show.is_completed
+
+
 @pytest.mark.parametrize(
     "case, message",
     [
@@ -427,6 +479,53 @@ def test_book_promo(booking_client, promo_type):
         assert promo.world_id == show.world_id
 
 
+@pytest.mark.parametrize(
+    "booking", ["targeted", "solo", "foreign-target", "foreign-speaker", "foreign-promo", "unlinked"],
+)
+def test_card_lists_booked_promo_people(booking_client, booking):
+    b = booking_client
+    show_path = f"/game/shows/{b.show_id}"
+    speaker_id, target_id = b.wrestler_ids
+    expected_speaker = {"wrestler_id": speaker_id, "name": "Wrestler 0"}
+    expected_target = {"wrestler_id": target_id, "name": "Wrestler 1"} if booking == "targeted" else None
+
+    if booking in ("targeted", "solo"):
+        params = {"wrestler_id": speaker_id}
+        if booking == "targeted":
+            params["target_wrestler_id"] = target_id
+        response = b.client.post(f"{show_path}/promos", params=params)
+        assert response.status_code == 201, response.text
+        assert response.json()["promo_speaker"] == expected_speaker
+        assert response.json()["promo_target"] == expected_target
+    else:
+        with b.sessions.begin() as db:
+            segment = ShowSegmentDB(show_id=b.show_id, position=1, segment_type="promo")
+            if booking != "unlinked":
+                segment.promo = PromoDB(
+                    world_id=db.get(GameWrestlerDB, b.outsider_id).world_id
+                    if booking == "foreign-promo" else b.world_id,
+                    wrestler_id=b.outsider_id if booking == "foreign-speaker" else speaker_id,
+                    target_wrestler_id=b.outsider_id if booking == "foreign-target" else target_id,
+                    content="Promo segment",
+                )
+            db.add(segment)
+        if booking != "foreign-target":
+            expected_speaker = None
+
+    card = b.client.get(f"{show_path}/card")
+    assert card.status_code == 200, card.text
+    segment, = card.json()["segments"]
+    for response in (
+        card,
+        b.client.patch(f"{show_path}/card/order", json={"segment_order": [segment["id"]]}),
+    ):
+        assert response.status_code == 200, response.text
+        segment, = response.json()["segments"]
+        assert segment["promo_speaker"] == expected_speaker
+        assert segment["promo_target"] == expected_target
+        assert segment["participants"] == []
+
+
 def test_match_booking_rejects_taken_card_position(booking_client):
     b = booking_client
     matches_url = f"/game/shows/{b.show_id}/matches"
@@ -475,6 +574,25 @@ def test_booking_rejects_completed_show(booking_client, kind):
     with b.sessions() as db:
         for model in (ShowSegmentDB, MatchDB, MatchParticipantDB, PromoDB):
             assert db.query(model).count() == 0
+
+
+def test_reorder_card_rejects_completed_show(booking_client):
+    b = booking_client
+    with b.sessions.begin() as db:
+        db.get(ShowDB, b.show_id).is_completed = True
+        segments = [ShowSegmentDB(show_id=b.show_id, position=i, segment_type="promo") for i in (1, 2)]
+        db.add_all(segments)
+        db.flush()
+        first, second = [s.id for s in segments]
+
+    card_url = f"/game/shows/{b.show_id}/card"
+    response = b.client.patch(f"{card_url}/order", json={"segment_order": [second, first]})
+    assert response.status_code == 400, response.text
+    assert response.json()["message"] == "Cannot reorder segments on a completed show"
+
+    card = b.client.get(card_url)
+    assert card.status_code == 200, card.text
+    assert [(s["id"], s["position"]) for s in card.json()["segments"]] == [(first, 1), (second, 2)]
 
 
 @pytest.mark.parametrize("case", ["subset", "empty", "duplicate", "extra", "unknown", "other-show"])

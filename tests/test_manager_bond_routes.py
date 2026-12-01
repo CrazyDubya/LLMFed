@@ -3,7 +3,7 @@
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -106,6 +106,64 @@ def test_list_manager_bonds_filters_by_manager_federation(bond_client, bond_sess
 
     forbidden = bond_client.delete("/game/manager-bonds/rival-bond")
     assert forbidden.status_code == 403, forbidden.text
+
+
+@pytest.mark.parametrize(("bond_count", "expected_selects"), [(0, 1), (1, 3), (4, 3), (25, 3)])
+def test_list_manager_bonds_uses_bounded_selects(bond_client, bond_sessions, bond_count, expected_selects):
+    with bond_sessions.begin() as db:
+        db.add(GameFederationDB(id="home-fed", world_id="bond-world", name="Home Federation"))
+        db.flush()
+        manager = db.get(ManagerDB, "bond-manager")
+        manager.federation_id = "home-fed"
+        for i in range(bond_count):
+            wrestler_id = f"client-{i}"
+            if i % 2 == 0:
+                db.add(GameWrestlerDB(id=wrestler_id, world_id="bond-world", name=f"Client {i}"))
+            db.add(ManagerClientDB(
+                id=f"bond-{i}", world_id="bond-world", manager_id=manager.id, client_wrestler_id=wrestler_id,
+            ))
+        db.add(ManagerClientDB(
+            id="inactive-bond", world_id="bond-world", manager_id=manager.id,
+            client_wrestler_id="bond-wrestler", is_active=False,
+        ))
+
+    selects = []
+
+    def count_selects(_conn, _cursor, statement, _params, _context, _executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            selects.append(statement)
+
+    engine = bond_sessions.kw["bind"]
+    event.listen(engine, "before_cursor_execute", count_selects)
+    try:
+        response = bond_client.get("/game/worlds/bond-world/manager-bonds", params={"federation_id": "home-fed"})
+    finally:
+        event.remove(engine, "before_cursor_execute", count_selects)
+
+    assert response.status_code == 200, response.text
+    assert {
+        row["id"]: (row["manager_name"], row["client_name"]) for row in response.json()
+    } == {
+        f"bond-{i}": ("The Advocate", f"Client {i}" if i % 2 == 0 else "Unknown")
+        for i in range(bond_count)
+    }
+    assert len(selects) == expected_selects
+
+
+def test_list_manager_bonds_preserves_missing_manager_label(bond_client, bond_sessions):
+    with bond_sessions.begin() as db:
+        db.add(ManagerClientDB(
+            id="missing-manager-bond", world_id="bond-world", manager_id="missing-manager",
+            client_wrestler_id="bond-wrestler",
+        ))
+
+    response = bond_client.get("/game/worlds/bond-world/manager-bonds")
+
+    assert response.status_code == 200, response.text
+    [bond] = response.json()
+    assert (bond["id"], bond["manager_name"], bond["client_name"]) == (
+        "missing-manager-bond", "Unknown", "The Hero",
+    )
 
 
 def test_assign_manager_missing_world(bond_client):

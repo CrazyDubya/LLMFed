@@ -13,8 +13,8 @@ import random
 import logging
 from datetime import date
 
-from sqlalchemy import func
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy import and_, func
+from sqlalchemy.orm import Session, aliased, selectinload
 
 from models.game_models import (
     ShowDB, ShowSegmentDB, MatchDB, MatchParticipantDB,
@@ -72,12 +72,12 @@ def _require_free_segment_position(db: Session, show_id: str, position: int | No
         raise ValueError(f"Card position {position} is already taken on this show")
 
 
-def _require_bookable_show(db: Session, show_id: str) -> ShowDB:
+def _require_open_show(db: Session, show_id: str, *, action: str = "book") -> ShowDB:
     show = db.query(ShowDB).filter(ShowDB.id == show_id).first()
     if not show:
         raise ValueError("Show not found")
     if show.is_completed:
-        raise ValueError("Cannot book segments on a completed show")
+        raise ValueError(f"Cannot {action} segments on a completed show")
     return show
 
 
@@ -160,7 +160,7 @@ def book_match(db: Session, show_id: str, world_id: str,
                position: int = None,
                planned_duration_minutes: int | None = None) -> ShowSegmentDB:
     """Book a match segment on a show."""
-    show = _require_bookable_show(db, show_id)
+    show = _require_open_show(db, show_id)
     if match_type in STANDARD_PARTICIPANT_COUNTS:
         count, label, count_word = STANDARD_PARTICIPANT_COUNTS[match_type]
         if len(wrestler_ids) != count:
@@ -274,7 +274,7 @@ def book_promo_segment(db: Session, show_id: str,
                        game_date: str = None,
                        promo_type: str = "in_ring") -> ShowSegmentDB:
     """Book a promo segment, creating a PromoDB record when a wrestler is identified."""
-    show = _require_bookable_show(db, show_id)
+    show = _require_open_show(db, show_id)
     _require_free_segment_position(db, show_id, position)
     return _book_promo_segment(
         db, show, description, position, wrestler_id, target_wrestler_id,
@@ -329,6 +329,7 @@ def reorder_card(db: Session, show_id: str, segment_order: list):
 
     segment_order: list of segment IDs in desired order.
     """
+    _require_open_show(db, show_id, action="reorder")
     segments = db.query(ShowSegmentDB).filter(ShowSegmentDB.show_id == show_id).all()
     segments_by_id = {segment.id: segment for segment in segments}
     if len(segment_order) != len(segments) or set(segment_order) != set(segments_by_id):
@@ -347,6 +348,25 @@ def get_show_card(db: Session, show_id: str) -> list:
     ).filter(
         ShowSegmentDB.show_id == show_id,
     ).order_by(ShowSegmentDB.position).all()
+
+
+def get_card_promo_people(
+    db: Session, world_id: str, segments: list[ShowSegmentDB],
+) -> dict[str, tuple[GameWrestlerDB, GameWrestlerDB | None]]:
+    """Resolve speakers and optional targets for the card in a single query."""
+    promo_ids = {s.promo_id for s in segments if s.segment_type == "promo" and s.promo_id}
+    if not promo_ids:
+        return {}
+
+    speaker = aliased(GameWrestlerDB)
+    target = aliased(GameWrestlerDB)
+    return {
+        promo_id: (speaker_wrestler, target_wrestler)
+        for promo_id, speaker_wrestler, target_wrestler in db.query(PromoDB.id, speaker, target)
+        .join(speaker, and_(speaker.id == PromoDB.wrestler_id, speaker.world_id == world_id))
+        .outerjoin(target, and_(target.id == PromoDB.target_wrestler_id, target.world_id == world_id))
+        .filter(PromoDB.id.in_(promo_ids), PromoDB.world_id == world_id)
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -445,7 +465,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     for p in pushes:
         push_map[p.wrestler_id] = p
 
-    show = _require_bookable_show(db, show.id)
+    show = _require_open_show(db, show.id)
 
     # If this is a PPV with planned matches, book those first
     if ppv_event and (ppv_event.planned_main_event or ppv_event.planned_matches):

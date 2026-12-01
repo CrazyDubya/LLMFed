@@ -10,7 +10,8 @@ import logging
 from sqlalchemy.orm import Session
 
 from models.game_models import (
-    WorldNewsDB, ShowDB, GameFederationDB, GameWrestlerDB,
+    WorldNewsDB, ShowDB, ShowSegmentDB, MatchDB, MatchParticipantDB,
+    GameFederationDB, GameWrestlerDB,
     GameNarrativeLogDB, SocialMediaPostDB, LifeEventDB,
 )
 from game_service.persona_service import POSITIVE_LIFE_EVENT_TYPES
@@ -49,12 +50,27 @@ def generate_show_news(db: Session, show: ShowDB, match_ratings: list,
         source=f"{fed_name} Report",
     ))
 
-    # Check for title changes in recent narrative events
-    title_events = db.query(GameNarrativeLogDB).filter(
-        GameNarrativeLogDB.world_id == show.world_id,
-        GameNarrativeLogDB.game_date == show.game_date,
-        GameNarrativeLogDB.event_type == "title_change",
-    ).all()
+    # Narrative logs carry no show id, so keep only this show's events:
+    # title changes its matches produced, turns by wrestlers on its card.
+    show_title_results = set(db.query(
+        MatchParticipantDB.wrestler_id, MatchDB.championship_id,
+    ).join(MatchDB, MatchDB.id == MatchParticipantDB.match_id).join(
+        ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id,
+    ).filter(
+        ShowSegmentDB.show_id == show.id,
+        MatchDB.championship_id.isnot(None),
+        MatchParticipantDB.is_winner.is_(True),
+    ).all())
+    show_wrestler_ids = {
+        wrestler_id for (wrestler_id,) in db.query(MatchParticipantDB.wrestler_id).join(
+            ShowSegmentDB, ShowSegmentDB.match_id == MatchParticipantDB.match_id,
+        ).filter(ShowSegmentDB.show_id == show.id)
+    }
+
+    title_events = [
+        event for event in _events_on_show_date(db, show, ["title_change"])
+        if tuple((event.involved_entities or [])[:2]) in show_title_results
+    ]
 
     for event in title_events:
         db.add(WorldNewsDB(
@@ -68,11 +84,10 @@ def generate_show_news(db: Session, show: ShowDB, match_ratings: list,
         ))
 
     # Check for heel/face turns
-    turn_events = db.query(GameNarrativeLogDB).filter(
-        GameNarrativeLogDB.world_id == show.world_id,
-        GameNarrativeLogDB.game_date == show.game_date,
-        GameNarrativeLogDB.event_type.in_(["heel_turn", "face_turn"]),
-    ).all()
+    turn_events = [
+        event for event in _events_on_show_date(db, show, ["heel_turn", "face_turn"])
+        if show_wrestler_ids.intersection(event.involved_entities or [])
+    ]
 
     for event in turn_events:
         db.add(WorldNewsDB(
@@ -84,6 +99,14 @@ def generate_show_news(db: Session, show: ShowDB, match_ratings: list,
             is_kayfabe=True,
             source="Wrestling Insider",
         ))
+
+
+def _events_on_show_date(db: Session, show: ShowDB, event_types: list) -> list:
+    return db.query(GameNarrativeLogDB).filter(
+        GameNarrativeLogDB.world_id == show.world_id,
+        GameNarrativeLogDB.game_date == show.game_date,
+        GameNarrativeLogDB.event_type.in_(event_types),
+    ).all()
 
 
 def generate_injury_news(db: Session, world_id: str, wrestler: GameWrestlerDB,
