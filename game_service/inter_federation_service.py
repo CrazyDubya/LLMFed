@@ -24,6 +24,7 @@ from models.game_schemas import TalentMarketResponse, TalentOfferCreate, TalentO
 from game_service.manager_service import end_foreign_bonds
 from game_service.player_action_handler import get_active_contract
 from game_service.salary_calculator import calculate_salary_from_db
+from game_service.wrestler_lifecycle_service import vacate_wrestler_titles
 
 logger = logging.getLogger(__name__)
 
@@ -361,6 +362,12 @@ def process_promoter_offers(
             seller.budget += offer.buyout_fee
             source.status, source.end_date = "terminated", game_date
             adapt_departure(wrestler.id, seller.id, game_date)
+        for title in vacate_wrestler_titles(db, wrestler, game_date, reason="vacated", federation_id=seller.id):
+            log_event(
+                "title_vacated", f"The {title.name} is vacated after {wrestler.name} leaves {seller.name}",
+                [wrestler.id, title.id], importance=7,
+            )
+            events.append(f"TITLE VACATED: {title.name}")
         _sign_offered_talent(
             db, world, offer, wrestler, buyer, events, log_event, game_date,
             end_date=advance_game_date(game_date, offer.contract_length_weeks * 7),

@@ -15,7 +15,8 @@ from api_gateway.security import create_access_token
 from game_service import inter_federation_service
 from models.db_models import Base
 from models.game_models import (
-    ContractDB, GameFederationDB, GameWrestlerDB, ManagerClientDB, ManagerDB, PlayerDB, StorylineDB,
+    ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB, GameWrestlerDB,
+    ManagerClientDB, ManagerDB, PlayerDB, StorylineDB,
     TalentOfferDB, UserDB, WorldDB,
 )
 
@@ -291,5 +292,51 @@ def test_sunday_buyout_rejects_an_older_npc_offer_for_the_same_wrestler(world_cl
     override = app.dependency_overrides[get_db_sync]()
     try:
         assert next(override).get(TalentOfferDB, "npc-old").status == "rejected"
+    finally:
+        override.close()
+
+
+@pytest.mark.parametrize("kind", ["buyout", "expiring"])
+def test_promoter_transfer_vacates_only_the_sellers_titles(world_client, kind):
+    path = "/game/worlds/home/federations/home-fed/talent-offers"
+    owner = {"Authorization": f"Bearer {create_access_token({'sub': 'promoter'})}"}
+    override = app.dependency_overrides[get_db_sync]()
+    try:
+        db = next(override)
+        for federation_id in ("rival-fed", "home-fed"):
+            db.add(ChampionshipDB(
+                id=f"title-{federation_id}", world_id="home", federation_id=federation_id,
+                name=f"{federation_id} Championship", current_holder_id="rival",
+                current_reign_start="2026-01-01", defenses=3,
+            ))
+        db.flush()
+        for federation_id in ("rival-fed", "home-fed"):
+            db.add(ChampionshipHistoryDB(
+                championship_id=f"title-{federation_id}", wrestler_id="rival", reign_start="2026-01-01",
+            ))
+        db.commit()
+    finally:
+        override.close()
+
+    response = world_client.post(path, headers=owner, json={
+        "wrestler_id": "rival", "kind": kind, "salary_offered": 3000,
+    })
+    assert response.status_code == 201, response.text
+    days = 1 if kind == "buyout" else 2
+    tick = world_client.post(f"/game/worlds/home/tick?days={days}", headers=owner)
+    assert tick.status_code == 200, tick.text
+    assert world_client.get(path, headers=owner).json()["offers"][0]["status"] == "accepted"
+
+    override = app.dependency_overrides[get_db_sync]()
+    try:
+        db = next(override)
+        seller_title = db.get(ChampionshipDB, "title-rival-fed")
+        buyer_title = db.get(ChampionshipDB, "title-home-fed")
+        assert (seller_title.current_holder_id, seller_title.current_reign_start, seller_title.defenses) == (None, None, 0)
+        assert (seller_title.history[0].reign_end, seller_title.history[0].how_lost) == (
+            tick.json()["current_game_date"], "vacated",
+        )
+        assert buyer_title.current_holder_id == "rival"
+        assert buyer_title.history[0].reign_end is None
     finally:
         override.close()
