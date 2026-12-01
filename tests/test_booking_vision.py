@@ -403,6 +403,31 @@ def test_public_ppv_calendar_only_shows_upcoming_unlinked_events_with_inked_matc
     assert "winner_id" not in response.text
 
 
+def test_npc_go_home_ink_persists_and_announces_main_event_and_undercard(db_session, calendar_client):
+    from game_service.world_ticker import WorldTicker
+
+    world = _create_world(db_session, date="2026-01-18")
+    fed = _create_fed(db_session, name="NPC Wrestling")
+    main = [_create_wrestler(db_session, name=name) for name in ("Ace Iron", "Duke Storm")]
+    undercard = [_create_wrestler(db_session, name=name) for name in ("Jane Steel", "Tara Storm")]
+    db_session.add(BookingVisionDB(world_id=world.id, federation_id=fed.id))
+    db_session.add(PPVEventDB(
+        world_id=world.id, federation_id=fed.id, name="Go Home PPV", scheduled_date="2026-01-25",
+        planned_main_event={"status": "penciled", "wrestler_ids": [w.id for w in main]},
+        planned_matches=[{"status": "penciled", "wrestler_ids": [w.id for w in undercard]}],
+    ))
+    db_session.commit()
+
+    url = f"/worlds/{world.id}/ppv-calendar"
+    assert calendar_client.get(url).json()["events"][0]["announced_matches"] == []
+    WorldTicker(db_session, world.id).tick()
+    db_session.expunge_all()
+    matches = calendar_client.get(url).json()["events"][0]["announced_matches"]
+    assert [(match["wrestler_names"], match["is_main_event"]) for match in matches] == [
+        (["Ace Iron", "Duke Storm"], True), (["Jane Steel", "Tara Storm"], False),
+    ]
+
+
 @pytest.mark.parametrize("queued", [False, True], ids=["direct-show", "queued-show"])
 def test_promoter_can_schedule_ppv_and_book_it_as_a_show(db_session, calendar_client, queued):
     from game_service.player_action_handler import PlayerActionHandler

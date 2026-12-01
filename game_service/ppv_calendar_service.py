@@ -316,17 +316,16 @@ def ink_ppv_match(ppv: PPVEventDB, wrestler_ids: List[str]):
     # Check main event
     me = ppv.planned_main_event or {}
     if set(me.get("wrestler_ids", [])) == set(wrestler_ids):
-        me["status"] = "ink"
-        ppv.planned_main_event = me
+        ppv.planned_main_event = {**me, "status": "ink"}
         return
 
     # Check undercard
     matches = list(ppv.planned_matches or [])
-    for m in matches:
+    for index, m in enumerate(matches):
         if set(m.get("wrestler_ids", [])) == set(wrestler_ids):
-            m["status"] = "ink"
-            break
-    ppv.planned_matches = matches
+            matches[index] = {**m, "status": "ink"}
+            ppv.planned_matches = matches
+            return
 
 
 def plan_ppv_card_from_vision(
