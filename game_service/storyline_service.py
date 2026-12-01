@@ -317,7 +317,7 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
     winner = next((p for p in participants if p.wrestler_id == match.winner_id), None)
     loser = next((p for p in participants if not p.is_winner), None)
 
-    if not winner or not loser:
+    if not winner or not loser or winner.wrestler_id == loser.wrestler_id:
         return
 
     # Check existing storyline between these wrestlers
