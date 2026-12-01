@@ -96,37 +96,66 @@ def test_upgrade_master_database(tmp_path, revision):
             ]
 
 
-@pytest.mark.parametrize("revisions", [
-    (PRESETS_REVISION,), (CHECKPOINTS_REVISION,), (PRESETS_REVISION, CHECKPOINTS_REVISION)
-], ids=["presets", "checkpoints", "both"])
+@pytest.mark.parametrize(
+    "revisions",
+    [(PRESETS_REVISION,), (CHECKPOINTS_REVISION,),
+     (PRESETS_REVISION, CHECKPOINTS_REVISION)],
+    ids=["presets", "checkpoints", "both"],
+)
 def test_upgrade_from_presets_and_checkpoints(tmp_path, revisions):
     db_path = tmp_path / "integration.db"
     db_url = f"sqlite:///{db_path}"
+    had_presets = PRESETS_REVISION in revisions
+    had_checkpoints = CHECKPOINTS_REVISION in revisions
+    slot = '{"match_type": "singles"}'
+    preset_slots = '[{"segment_type": "match", "match_type": "singles"}]'
+    table_counts, snapshot_data = '{"shows": 1}', b"\x01\x02"
     for revision in revisions:
         alembic(db_url, "upgrade", revision)
 
     with sqlite3.connect(db_path) as db:
         db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
-        db.execute("INSERT INTO game_federations (id, world_id, name) VALUES ('fed', 'world', 'Fed')")
-        if PRESETS_REVISION in revisions:
+        db.execute(
+            "INSERT INTO game_federations (id, world_id, name) "
+            "VALUES ('fed', 'world', 'Fed')"
+        )
+        db.execute(
+            "INSERT INTO shows (id, world_id, federation_id, name, game_date) "
+            "VALUES ('show', 'world', 'fed', 'Weekly', '2026-01-02')"
+        )
+        db.execute(
+            "INSERT INTO show_segments (id, show_id, position, segment_type) "
+            "VALUES ('segment', 'show', 1, 'match')"
+        )
+        if had_presets:
             db.execute(
-                "INSERT INTO show_presets (id, world_id, federation_id, name, show_type, capacity, slots) "
-                "VALUES ('preset', 'world', 'fed', 'Weekly', 'weekly', 1000, '[]')"
+                "INSERT INTO show_presets "
+                "(id, world_id, federation_id, name, show_type, capacity, slots) "
+                "VALUES ('preset', 'world', 'fed', 'Weekly', 'weekly', 1000, ?)",
+                (preset_slots,),
             )
-        if CHECKPOINTS_REVISION in revisions:
             db.execute(
-                "INSERT INTO world_snapshots (id, world_id, table_counts, data, created_at) "
-                "VALUES ('snapshot', 'world', '{}', X'01', CURRENT_TIMESTAMP)"
+                "UPDATE show_segments SET slot = ? WHERE id = 'segment'", (slot,)
+            )
+        if had_checkpoints:
+            db.execute(
+                "INSERT INTO world_snapshots "
+                "(id, world_id, table_counts, data, created_at) "
+                "VALUES ('snapshot', 'world', ?, ?, CURRENT_TIMESTAMP)",
+                (table_counts, snapshot_data),
             )
 
     alembic(db_url, "upgrade", "head")
 
     assert_at_single_head(db_url, db_path)
     with sqlite3.connect(db_path) as db:
-        assert db.execute("SELECT id FROM show_presets").fetchall() == (
-            [("preset",)] if PRESETS_REVISION in revisions else []
+        assert db.execute("SELECT id, name, slots FROM show_presets").fetchall() == (
+            [("preset", "Weekly", preset_slots)] if had_presets else []
         )
-        assert db.execute("SELECT id FROM world_snapshots").fetchall() == (
-            [("snapshot",)] if CHECKPOINTS_REVISION in revisions else []
+        snapshots = db.execute("SELECT id, table_counts, data FROM world_snapshots")
+        assert snapshots.fetchall() == (
+            [("snapshot", table_counts, snapshot_data)] if had_checkpoints else []
         )
-        assert db.execute("SELECT slot FROM show_segments").fetchall() == []
+        assert db.execute("SELECT id, slot FROM show_segments").fetchall() == [
+            ("segment", slot if had_presets else None)
+        ]

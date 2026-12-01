@@ -207,7 +207,9 @@ def match_slot(booking_client):
         return slot.id
 
 
-def test_slot_fill_rejects_a_show_that_the_tick_completed(booking_client, match_slot, monkeypatch):
+def test_slot_fill_rejects_a_show_that_the_tick_completed(
+    booking_client, match_slot, monkeypatch,
+):
     from game_service import show_service
     from game_service.world_ticker import WorldTicker
 
@@ -219,7 +221,9 @@ def test_slot_fill_rejects_a_show_that_the_tick_completed(booking_client, match_
             WorldTicker(ticking, world_id).tick()
         return lock_world(db, world_id)
 
-    monkeypatch.setattr(show_service, "lock_world_for_tick", finish_show_before_booking_lock)
+    monkeypatch.setattr(
+        show_service, "lock_world_for_tick", finish_show_before_booking_lock,
+    )
     response = b.client.post(f"/game/shows/{b.show_id}/matches", json={
         "participant_ids": b.wrestler_ids, "slot_id": match_slot,
     })
