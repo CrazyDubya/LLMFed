@@ -121,7 +121,7 @@ export default function PromoterDashboard() {
     <div className="min-h-screen bg-[#0f0f14]">
       {/* Header */}
       <header className="bg-[#1a1a24] border-b border-gray-800 px-6 py-4">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-y-3">
           <div>
             <h1 className="text-2xl font-bold text-amber-400">{federation?.name || 'Loading...'}</h1>
             <p className="text-sm text-gray-400">
@@ -132,8 +132,8 @@ export default function PromoterDashboard() {
               </span>
             </p>
           </div>
-          <div className="flex items-center gap-4">
-            <span className={`text-sm ${isNegativeBudget ? 'text-red-400' : 'text-green-400'}`}>
+          <div className="flex flex-wrap items-center gap-2 sm:gap-4">
+            <span className={`basis-full text-sm sm:basis-auto ${isNegativeBudget ? 'text-red-400' : 'text-green-400'}`}>
               Budget: {isNegativeBudget ? '-' : ''}${roundedBudgetMagnitude.toLocaleString()}
             </span>
             <button
