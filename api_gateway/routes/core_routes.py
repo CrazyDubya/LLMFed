@@ -531,13 +531,20 @@ async def list_world_shows(
     offset: int = Query(0, ge=0),
     status: Literal["all", "completed", "upcoming"] | None = None,
     include_counts: bool = False,
+    federation_id: str | None = None,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
     """List world shows. Opt in to counts for all tabs with `include_counts`."""
     from models.game_models import ShowDB, GameFederationDB
-    world_filter = ShowDB.world_id == world_id
-    query = db.query(ShowDB).filter(world_filter)
+    scope_filters = [ShowDB.world_id == world_id]
+    if federation_id is not None:
+        federation = db.query(GameFederationDB.id).filter_by(id=federation_id, world_id=world_id).first()
+        if federation is None:
+            raise HTTPException(status_code=400, detail="Federation not found in this world")
+        scope_filters.append(ShowDB.federation_id == federation_id)
+
+    query = db.query(ShowDB).filter(*scope_filters)
     if status == "completed" or (status is None and completed_only):
         query = query.filter(ShowDB.is_completed.is_(True))
     elif status == "upcoming":
@@ -571,7 +578,7 @@ async def list_world_shows(
     if not include_counts:
         return results
 
-    status_counts = db.query(ShowDB.is_completed, ShowDB.is_canceled, func.count()).filter(world_filter).group_by(
+    status_counts = db.query(ShowDB.is_completed, ShowDB.is_canceled, func.count()).filter(*scope_filters).group_by(
         ShowDB.is_completed, ShowDB.is_canceled,
     ).all()
     total = sum(count for _, _, count in status_counts)
