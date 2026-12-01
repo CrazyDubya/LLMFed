@@ -120,6 +120,13 @@ export interface ChampionshipReign {
   defenses: number;
 }
 
+export interface ScoutingProspect {
+  wrestler_id: string;
+  wrestler_name: string;
+  status: 'free_agent' | 'signed' | 'inactive';
+  signed_federation_name: string | null;
+}
+
 export type ShowStatus = 'all' | 'completed' | 'upcoming';
 
 export interface PPVCalendarEntry {
@@ -286,6 +293,17 @@ export const api = {
 
   getRoster: (fedId: string) =>
     request<any[]>(`/federations/${fedId}/roster`),
+
+  getScoutingShortlist: (fedId: string) =>
+    request<ScoutingProspect[]>(`/federations/${fedId}/scouting-shortlist`),
+
+  starProspect: (fedId: string, wrestlerId: string) =>
+    request<void>(`/federations/${fedId}/scouting-shortlist`, {
+      method: 'POST', body: JSON.stringify({ wrestler_id: wrestlerId }),
+    }),
+
+  unstarProspect: (fedId: string, wrestlerId: string) =>
+    request<void>(`/federations/${fedId}/scouting-shortlist/${wrestlerId}`, { method: 'DELETE' }),
 
   getChampionships: (fedId: string) =>
     request<Championship[]>(`/federations/${fedId}/championships`),
