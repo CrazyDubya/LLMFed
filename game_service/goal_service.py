@@ -6,8 +6,9 @@ Extracted from wrestler_lifecycle_service.py (Group 2).
 
 import logging
 from collections import defaultdict
+from typing import cast
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased
 
 from models.game_models import (
@@ -29,13 +30,15 @@ from game_service.lifecycle_constants import (
 
 logger = logging.getLogger(__name__)
 
+_EXISTING_GOAL_STATUSES = ("active", "completed")
 
-def load_active_goals_by_wrestler(db: Session, world_id: str) -> dict[str, list[WrestlerGoalDB]]:
-    """Load active goals for the world's active wrestlers in creation order."""
+
+def load_career_goals_by_wrestler(db: Session, world_id: str) -> dict[str, list[WrestlerGoalDB]]:
+    """Load active and completed goals for the world's active wrestlers in creation order."""
     rows = db.query(WrestlerGoalDB).join(GameWrestlerDB).filter(
         GameWrestlerDB.world_id == world_id,
         GameWrestlerDB.is_active,
-        WrestlerGoalDB.status == "active",
+        WrestlerGoalDB.status.in_(_EXISTING_GOAL_STATUSES),
     ).order_by(WrestlerGoalDB.id).all()
     by_wrestler = defaultdict(list)
     for goal in rows:
@@ -85,26 +88,29 @@ def load_ppv_main_event_wrestlers(db: Session, world_id: str, *,
 
 
 def create_wrestler_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
-                          active_goals: list[WrestlerGoalDB] | None = None):
+                          existing_goals: list[WrestlerGoalDB] | None = None):
     """Create structured goal records from the wrestler's career_goals JSON."""
-    existing_types = {goal.goal_type for goal in (active_goals or [])}
-    for goal_type in wrestler.career_goals or []:
-        if active_goals is None:
-            if db.query(WrestlerGoalDB).filter(
-                WrestlerGoalDB.wrestler_id == wrestler.id,
-                WrestlerGoalDB.goal_type == goal_type,
-                WrestlerGoalDB.status == "active",
-            ).first():
-                continue
-        elif goal_type in existing_types:
+    career_goals = cast(list[str] | None, wrestler.career_goals)
+    if not career_goals:
+        return
+    existing_types: set[str]
+    if existing_goals is None:
+        existing_types = set(db.scalars(select(WrestlerGoalDB.goal_type).where(
+            WrestlerGoalDB.wrestler_id == wrestler.id,
+            WrestlerGoalDB.status.in_(_EXISTING_GOAL_STATUSES),
+        )))
+    else:
+        existing_types = {cast(str, goal.goal_type) for goal in existing_goals}
+    for goal_type in career_goals:
+        if goal_type in existing_types:
             continue
 
-        goal = WrestlerGoalDB(wrestler_id=wrestler.id, goal_type=goal_type, set_date=game_date)
+        goal = WrestlerGoalDB(wrestler_id=wrestler.id, goal_type=goal_type, status="active", set_date=game_date)
         db.add(goal)
+        existing_types.add(goal_type)
         # The old evaluation query saw newly added goals only with autoflush enabled.
-        if active_goals is not None and db.autoflush:
-            active_goals.append(goal)
-            existing_types.add(goal_type)
+        if existing_goals is not None and db.autoflush:
+            existing_goals.append(goal)
 
 
 def evaluate_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,

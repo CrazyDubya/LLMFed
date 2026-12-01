@@ -292,6 +292,73 @@ class TestCareerGoals:
         assert "become_champion" in completed
         assert w.satisfaction > 50  # Satisfaction increased
 
+    @pytest.mark.parametrize("autoflush", [False, True])
+    def test_thursday_pays_career_goal_only_once(self, db, world, federation, autoflush):
+        from game_service.goal_service import create_wrestler_goals
+        from game_service.lifecycle_constants import GOAL_COMPLETE_MORALE_BONUS, GOAL_COMPLETE_SATISFACTION_BONUS
+        from game_service.world_ticker import WorldTicker
+
+        wrestler = _make_wrestler(db, world, satisfaction=40)
+        db.add(ChampionshipDB(
+            world_id=world.id, federation_id=federation.id, name="World Title", current_holder_id=wrestler.id,
+        ))
+        db.autoflush = autoflush
+        create_wrestler_goals(db, wrestler, "2026-06-15")
+        db.commit()
+        ticker = WorldTicker(db, world.id)
+        morale = wrestler.morale + GOAL_COMPLETE_MORALE_BONUS
+        satisfaction = wrestler.satisfaction + GOAL_COMPLETE_SATISFACTION_BONUS
+        first_thursday = "2026-06-18"
+
+        ticker._lifecycle_weekly(first_thursday)
+        db.commit()
+        assert (wrestler.morale, wrestler.satisfaction) == (morale, satisfaction)
+        for thursday in ("2026-06-25", "2026-07-02", "2026-07-09"):
+            ticker._lifecycle_weekly(thursday)
+            db.commit()
+
+        assert wrestler.satisfaction == satisfaction
+        assert wrestler.morale == morale
+        goals = db.query(WrestlerGoalDB).filter_by(wrestler_id=wrestler.id).all()
+        assert [(g.goal_type, g.status, g.completed_date) for g in goals] == [
+            ("become_champion", "completed", first_thursday),
+        ]
+        history = db.query(WrestlerHistoryDB).filter_by(
+            wrestler_id=wrestler.id, event_type="goal_completed",
+        ).all()
+        assert [entry.game_date for entry in history] == [first_thursday]
+
+    def test_thursday_does_not_pay_a_duplicate_already_created(self, db, world, federation):
+        from game_service.world_ticker import WorldTicker
+
+        wrestler = _make_wrestler(db, world, satisfaction=55)
+        rival = _make_wrestler(db, world, name="Rival", career_goals=[])
+        duplicate = WrestlerGoalDB(wrestler_id=wrestler.id, goal_type="become_champion", set_date="2026-06-25")
+        targeted = WrestlerGoalDB(wrestler_id=wrestler.id, goal_type="defeat_rival", target_entity_id=rival.id)
+        db.add_all([
+            ChampionshipDB(
+                world_id=world.id, federation_id=federation.id, name="World Title", current_holder_id=wrestler.id,
+            ),
+            WrestlerGoalDB(
+                wrestler_id=wrestler.id, goal_type="become_champion", status="completed", completed_date="2026-06-18",
+            ),
+            WrestlerGoalDB(wrestler_id=wrestler.id, goal_type="defeat_rival", status="completed"),
+            duplicate, targeted,
+        ])
+        db.commit()
+        db.autoflush = False
+        ticker = WorldTicker(db, world.id)
+        ticker._lifecycle_weekly("2026-07-02")
+        db.commit()
+
+        assert wrestler.satisfaction == 55
+        assert ticker.events == []
+        assert duplicate.status == "abandoned"
+        assert targeted.status == "active"
+        assert db.query(WrestlerGoalDB).filter_by(
+            wrestler_id=wrestler.id, goal_type="become_champion", status="completed",
+        ).count() == 1
+
     @pytest.mark.parametrize("weekly", [False, True], ids=["direct", "weekly"])
     def test_ppv_goal_credits_only_last_completed_bout_competitors(self, db, world, federation, weekly):
         from game_service.goal_service import evaluate_goals
@@ -452,7 +519,7 @@ class TestCareerGoals:
             career_goals=["earn_respect", "prove_myself"],
         )
         rookie = _make_wrestler(
-            db, world, name="Rookie", popularity=65, career_goals=["prove_myself"],
+            db, world, name="Rookie", popularity=65, career_goals=["prove_myself", "earn_respect"],
         )
         retired = _make_wrestler(db, world, is_active=False)
         other_world = WorldDB(name="Other world")
@@ -464,7 +531,7 @@ class TestCareerGoals:
         db.add_all([
             WrestlerGoalDB(wrestler_id=veteran.id, goal_type="prove_myself"),
             WrestlerGoalDB(wrestler_id=veteran.id, goal_type="earn_respect"),
-            WrestlerGoalDB(wrestler_id=rookie.id, goal_type="prove_myself", status="completed"),
+            WrestlerGoalDB(wrestler_id=rookie.id, goal_type="earn_respect", status="completed"),
             blocked, *excluded,
         ])
         db.flush()
@@ -492,6 +559,7 @@ class TestCareerGoals:
         assert blocked.frustration == 92
         assert [goal.frustration for goal in excluded] == [0, 0]
         new_goal = db.query(WrestlerGoalDB).filter_by(wrestler_id=rookie.id, set_date="2026-06-18").one()
+        assert new_goal.goal_type == "prove_myself"
         assert new_goal.status == ("completed" if autoflush else "active")
         assert len(goal_selects) == 1
 
