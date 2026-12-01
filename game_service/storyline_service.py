@@ -307,7 +307,7 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
     if len(participants) < 2:
         return
 
-    winner = next((p for p in participants if p.is_winner), None)
+    winner = next((p for p in participants if p.wrestler_id == match.winner_id), None)
     loser = next((p for p in participants if not p.is_winner), None)
 
     if not winner or not loser:

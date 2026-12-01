@@ -93,9 +93,58 @@ def _create_completed_match(db, world_id, w1_id, w2_id, winner_id, **kw):
     return m
 
 
+def _create_tag_match(db, teams, finisher, **kw):
+    """Completed tag match where both winning partners hold is_winner, partner listed first."""
+    m = MatchDB(world_id="world1", match_type="tag_team", winner_id=finisher.id, finish_type="pinfall",
+                match_rating=3.5, crowd_heat=60, is_completed=True, **kw)
+    db.add(m)
+    db.flush()
+    winning_team = next(i for i, team in enumerate(teams) if finisher in team)
+    db.add_all(MatchParticipantDB(match_id=m.id, wrestler_id=w.id, role="competitor", team=i,
+                                  is_winner=i == winning_team)
+               for i, team in enumerate(teams) for w in team)
+    db.flush()
+    return m
+
+
 # =========================================================================
 # Group 1: Post-Match Consequences
 # =========================================================================
+
+class TestTagMatchFinisher:
+    def test_champion_who_scores_the_fall_retains(self, db_session):
+        _create_world(db_session)
+        fed = _create_fed(db_session)
+        partner, champ, *challengers = (_create_wrestler(db_session, name=n) for n in "ABCD")
+        title = ChampionshipDB(world_id="world1", federation_id=fed.id, name="Title",
+                               current_holder_id=champ.id, defenses=2)
+        db_session.add(title)
+        db_session.flush()
+        match = _create_tag_match(db_session, [[partner, champ], challengers], champ,
+                                  is_title_match=True, championship_id=title.id)
+
+        from core_engine.match_aftermath import process_match_aftermath
+        process_match_aftermath(db_session, match, "2026-01-15")
+
+        db_session.refresh(title)
+        assert (title.current_holder_id, title.defenses) == (champ.id, 3)
+
+    def test_finisher_feud_gets_heat(self, db_session):
+        from game_service.storyline_service import check_match_storyline_triggers
+        from models.game_models import StorylineDB, StorylineParticipantDB
+        _create_world(db_session)
+        partner, finisher, rival, other = (_create_wrestler(db_session, name=n) for n in "ABCD")
+        feud = StorylineDB(world_id="world1", name="Feud", heat=50)
+        db_session.add(feud)
+        db_session.flush()
+        db_session.add_all(StorylineParticipantDB(storyline_id=feud.id, wrestler_id=w.id) for w in (finisher, rival))
+        match = _create_tag_match(db_session, [[partner, finisher], [rival, other]], finisher)
+
+        check_match_storyline_triggers(db_session, match, "2026-01-15")
+
+        db_session.refresh(feud)
+        assert feud.heat > 50
+
 
 class TestMatchAftermath:
     def test_popularity_morale_update(self, db_session):
