@@ -113,7 +113,7 @@ def api_assign_manager(
         raise HTTPException(status_code=404, detail=str(e))
     mgr = db.query(ManagerDB).filter_by(id=data.manager_id, world_id=world_id).first()
     if not mgr:
-        raise HTTPException(status_code=404, detail="Manager not found")
+        raise HTTPException(status_code=404, detail="Manager not found in this world")
     require_world_write_access(db, current_user, world_id, mgr.federation_id)
 
     try:
@@ -126,6 +126,8 @@ def api_assign_manager(
         return ManagerClientResponse.model_validate(bond)
     except manager_service.WrestlerNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except manager_service.ManagerAlreadyAssignedError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         _handle_value_error(e)
 

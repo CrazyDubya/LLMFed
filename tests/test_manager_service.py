@@ -11,6 +11,7 @@ from models.game_models import (
     WorldDB, GameFederationDB, GameWrestlerDB,
 )
 from game_service.manager_service import (
+    ManagerAlreadyAssignedError, ManagerNotFoundError,
     create_manager, assign_manager, remove_manager,
     get_manager_clients, get_wrestler_manager,
     list_managers, list_manager_bonds,
@@ -96,6 +97,24 @@ class TestManagerCRUD:
         assert bond.specialization == "promo_boost"
         assert bond.is_active is True
         assert bond.effectiveness == 50
+
+    def test_assign_manager_rejects_manager_from_other_world(self, db, world, federation, wrestlers):
+        db.add(WorldDB(id="world-2", name="Other World", current_game_date="2026-01-01", current_tick=0))
+        db.commit()
+        outsider = create_manager(db, "world-2", "The Interloper")
+        with pytest.raises(ManagerNotFoundError, match="Manager not found in this world"):
+            assign_manager(db, world.id, outsider.id, wrestlers[0].id, game_date="2026-01-01")
+        assert list_manager_bonds(db, world.id, active_only=False) == []
+
+    def test_assign_manager_rejects_active_duplicate(self, db, world, federation, wrestlers):
+        mgr = create_manager(db, world.id, "The Advocate", federation_id=federation.id)
+        bond = assign_manager(db, world.id, mgr.id, wrestlers[0].id, role="advocate", game_date="2026-01-01")
+        with pytest.raises(ManagerAlreadyAssignedError, match="Manager is already assigned to this wrestler"):
+            assign_manager(db, world.id, mgr.id, wrestlers[0].id, role="valet", game_date="2026-02-01")
+        db.refresh(bond)
+        assert bond.role == "advocate"
+        assert bond.contract_started == "2026-01-01"
+        assert len(list_manager_bonds(db, world.id, active_only=False)) == 1
 
     def test_remove_manager(self, db, world, federation, wrestlers):
         mgr = create_manager(db, world.id, "The Advocate", federation_id=federation.id)

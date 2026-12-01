@@ -193,7 +193,24 @@ def test_assign_manager_missing_manager(bond_client):
         "manager_id": "missing-manager", "client_wrestler_id": "bond-wrestler",
     })
     assert response.status_code == 404, response.text
-    assert response.json()["message"] == "Manager not found"
+    assert response.json()["message"] == "Manager not found in this world"
+
+
+def test_assign_manager_requires_manager_in_world(bond_client, bond_sessions):
+    with bond_sessions.begin() as db:
+        db.add(ManagerDB(id="other-manager", world_id="other-world", name="The Interloper"))
+
+    endpoint = "/game/worlds/bond-world/manager-bonds"
+    response = bond_client.post(endpoint, json={
+        "manager_id": "other-manager", "client_wrestler_id": "bond-wrestler",
+    })
+    print(f"RAW HTTP: {response.status_code} {response.text}")
+    assert response.status_code == 404, response.text
+    assert response.json()["message"] == "Manager not found in this world"
+
+    bonds = bond_client.get(endpoint)
+    assert bonds.status_code == 200, bonds.text
+    assert bonds.json() == []
 
 
 @pytest.mark.parametrize("wrestler_id", ["other-wrestler", "missing-wrestler"])
@@ -230,6 +247,7 @@ def test_readd_removed_manager(bond_client):
                             ("duplicate after re-add", duplicate)]:
         print(f"HTTP {label}: {response.status_code} {response.text}")
     assert active_duplicate.status_code == 409, active_duplicate.text
+    assert active_duplicate.json()["message"] == "Manager is already assigned to this wrestler"
     assert removed.status_code == 204, removed.text
     assert readded.status_code == 201, readded.text
     assert readded.json()["id"] == bond_id
@@ -237,7 +255,7 @@ def test_readd_removed_manager(bond_client):
     assert readded.json()["role"] == "valet"
     assert readded.json()["specialization"] == "promo_boost"
     assert duplicate.status_code == 409, duplicate.text
-    assert duplicate.json()["message"] == "Database constraint violation"
+    assert duplicate.json()["message"] == "Manager is already assigned to this wrestler"
     bonds = bond_client.get(url).json()
     assert len(bonds) == 1
     assert bonds[0]["id"] == bond_id
