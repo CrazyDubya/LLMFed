@@ -5,7 +5,7 @@ world-state checkpoints for "what-if" branching, undo, and replay features.
 """
 
 import logging
-from typing import List, Optional
+from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
@@ -15,6 +15,9 @@ from agent_service.database import get_db_sync
 from api_gateway.security import get_current_user, TokenData
 from game_service.snapshot_service import (
     BranchPlayerMissingError,
+    BranchRoleError,
+    ExistingBranchRole,
+    NewBranchRole,
     SnapshotLimitError,
     delete_snapshot,
     get_snapshot,
@@ -25,6 +28,7 @@ from game_service.snapshot_service import (
 from game_service.world_service import get_player_for_user
 from models.core_models import SnapshotDB
 from models.game_models import PlayerDB
+from models.game_schemas import PlayerOptions
 
 logger = logging.getLogger(__name__)
 
@@ -56,10 +60,28 @@ class SnapshotMeta(BaseModel):
     table_counts: dict = {}
 
 
+class SelfRole(BaseModel):
+    mode: Literal["self"] = "self"
+
+
+class ExistingRole(BaseModel):
+    mode: Literal["existing"]
+    player_type: Literal["promoter", "wrestler"]
+    entity_id: str = Field(min_length=1, description="Federation or wrestler ID in the saved checkpoint.")
+
+
+class NewRole(PlayerOptions):
+    mode: Literal["new"]
+
+
+BranchRole = Annotated[SelfRole | ExistingRole | NewRole, Field(discriminator="mode")]
+
+
 class SnapshotRestore(BaseModel):
     snapshot_id: str
     create_new_world: bool = True
     branch_name: Optional[str] = Field(default=None, max_length=100)
+    role: BranchRole = Field(default_factory=SelfRole, description="Player role for a new branch only.")
 
 
 class SnapshotDiff(BaseModel):
@@ -172,12 +194,17 @@ def api_restore_snapshot(
     source_player = _require_world_access(db, current_user.user_id, snap.world_id)
 
     branch_name = None
+    branch_role = None
     if body.create_new_world:
         if body.branch_name and body.branch_name.strip():
             branch_name = body.branch_name.strip()
         elif snap.name:
             base = snap.world_name or "Restored"
             branch_name = f"{base} - {snap.name}"
+        if isinstance(body.role, ExistingRole):
+            branch_role = ExistingBranchRole(body.role.player_type, body.role.entity_id)
+        elif isinstance(body.role, NewRole):
+            branch_role = NewBranchRole(body.role.model_dump(exclude={"mode"}, exclude_none=True))
 
     try:
         return restore_snapshot(
@@ -186,9 +213,12 @@ def api_restore_snapshot(
             create_new_world=body.create_new_world,
             branch_player=source_player if body.create_new_world else None,
             branch_name=branch_name,
+            branch_role=branch_role,
         )
     except BranchPlayerMissingError as e:
         raise HTTPException(status_code=409, detail=str(e))
+    except BranchRoleError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.get("/compare", response_model=List[SnapshotDiff])

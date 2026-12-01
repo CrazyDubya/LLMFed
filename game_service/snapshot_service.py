@@ -10,8 +10,9 @@ import json
 import logging
 import threading
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Dict, Any, Iterable, List, Optional
+from typing import Dict, Any, Iterable, List, Literal, Optional
 
 from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session, defer
@@ -149,6 +150,21 @@ class BranchPlayerMissingError(ValueError):
     """Raised when the branching player's entity did not exist in the checkpoint."""
 
 
+class BranchRoleError(ValueError):
+    """Raised when a requested branch role cannot be assigned."""
+
+
+@dataclass(frozen=True)
+class ExistingBranchRole:
+    player_type: Literal["promoter", "wrestler"]
+    entity_id: str
+
+
+@dataclass(frozen=True)
+class NewBranchRole:
+    options: dict
+
+
 def save_snapshot(
     db: Session,
     world_id: str,
@@ -262,6 +278,8 @@ def restore_snapshot(
     create_new_world: bool = True,
     branch_player: Optional[Any] = None,
     branch_name: Optional[str] = None,
+    *,
+    branch_role: ExistingBranchRole | NewBranchRole | None = None,
 ) -> Dict[str, Any]:
     """Restore a world state from a compressed snapshot blob.
 
@@ -354,9 +372,11 @@ def restore_snapshot(
 
     created_player_payload = None
     if create_new_world:
-        created_player = _setup_branch_player_and_npcs(
-            db, new_world_id, tables, id_map, branch_player
-        )
+        try:
+            created_player = _setup_branch_player_and_npcs(db, new_world_id, tables, id_map, branch_player, branch_role)
+        except (BranchPlayerMissingError, BranchRoleError):
+            db.rollback()
+            raise
         if created_player is not None:
             created_player_payload = {
                 "id": created_player.id,
@@ -464,6 +484,7 @@ def _setup_branch_player_and_npcs(
     tables: Dict[str, List[Dict[str, Any]]],
     id_map: Dict[str, str],
     branch_player: Optional[Any],
+    branch_role: ExistingBranchRole | NewBranchRole | None,
 ):
     """Stage the branching caller's PlayerDB and revert unclaimed entities to NPC."""
     from models.core_models import PlayerDB
@@ -481,23 +502,40 @@ def _setup_branch_player_and_npcs(
         if row.get("id") in id_map
     }
 
-    claimed_fed_id = None
-    claimed_wrestler_id = None
     created_player = None
+    if branch_player is not None and isinstance(branch_role, NewBranchRole):
+        from game_service.world_service import stage_player
 
-    if branch_player is not None:
-        if branch_player.player_type == "promoter" and branch_player.federation_id:
+        try:
+            created_player = stage_player(db, branch_player.user_id, branch_world_id, **branch_role.options)
+        except ValueError as e:
+            raise BranchRoleError("Cannot create a player in this branch") from e
+    elif branch_player is not None:
+        claimed_fed_id = claimed_wrestler_id = None
+        player_type = branch_player.player_type
+        if isinstance(branch_role, ExistingBranchRole):
+            player_type = branch_role.player_type
+            if player_type == "promoter":
+                claimed_fed_id = _claim_branch_entity(
+                    db, branch_world_id, GameFederationDB, PlayerDB.federation_id, fed_ids.get(branch_role.entity_id),
+                ).id
+            else:
+                wrestler = _claim_branch_entity(
+                    db, branch_world_id, GameWrestlerDB, PlayerDB.wrestler_id, wrestler_ids.get(branch_role.entity_id),
+                )
+                traits = wrestler.personality_traits if isinstance(wrestler.personality_traits, dict) else {}
+                wrestler.personality_traits = {**traits, "player_controlled": True}
+                claimed_wrestler_id = wrestler.id
+        elif player_type == "promoter" and branch_player.federation_id:
             claimed_fed_id = fed_ids.get(branch_player.federation_id)
             if claimed_fed_id is None:
-                db.rollback()
                 raise BranchPlayerMissingError(
                     "Cannot open this checkpoint as a branch: your federation "
                     "did not exist when this checkpoint was saved."
                 )
-        elif branch_player.player_type == "wrestler" and branch_player.wrestler_id:
+        elif player_type == "wrestler" and branch_player.wrestler_id:
             claimed_wrestler_id = wrestler_ids.get(branch_player.wrestler_id)
             if claimed_wrestler_id is None:
-                db.rollback()
                 raise BranchPlayerMissingError(
                     "Cannot open this checkpoint as a branch: your wrestler "
                     "did not exist when this checkpoint was saved."
@@ -506,12 +544,16 @@ def _setup_branch_player_and_npcs(
         created_player = PlayerDB(
             user_id=branch_player.user_id,
             world_id=branch_world_id,
-            player_type=branch_player.player_type,
+            player_type=player_type,
             federation_id=claimed_fed_id,
             wrestler_id=claimed_wrestler_id,
         )
         db.add(created_player)
+
+    if created_player is not None:
         db.flush()
+    claimed_fed_id = created_player.federation_id if created_player is not None else None
+    claimed_wrestler_id = created_player.wrestler_id if created_player is not None else None
 
     for fed in db.query(GameFederationDB).filter(
         GameFederationDB.world_id == branch_world_id,
@@ -533,6 +575,18 @@ def _setup_branch_player_and_npcs(
 
     db.flush()
     return created_player
+
+
+def _claim_branch_entity(db: Session, world_id: str, model, player_link, entity_id: str | None):
+    from models.core_models import PlayerDB
+
+    entity = db.query(model).filter_by(world_id=world_id, id=entity_id).first() if entity_id is not None else None
+    if entity is None:
+        raise BranchRoleError("Selected role is not available in the snapshot")
+    if db.query(PlayerDB.id).filter(PlayerDB.world_id == world_id, player_link == entity.id).first():
+        raise BranchRoleError("Selected role is already controlled in this world")
+    entity.is_npc = False
+    return entity
 
 
 def _expunge_deleted_rows(db: Session, model_by_table: dict, preserved_ids: set) -> None:
