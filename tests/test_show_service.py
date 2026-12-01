@@ -7,7 +7,9 @@ from sqlalchemy.orm import sessionmaker
 from models.db_models import Base
 from models.game_models import (
     ChampionshipDB, ContractDB, MatchDB, MatchParticipantDB, GameFederationDB, GameWrestlerDB, PPVEventDB, WorldDB,
+    TagTeamDB,
 )
+from game_service import show_service
 from game_service.world_service import create_world
 from game_service.show_service import (
     create_show, book_match, book_promo_segment, get_show_card,
@@ -261,6 +263,35 @@ class TestNPCBooking:
         else:
             assert match.match_type == "singles"
             assert {p.wrestler_id for p in match.participants} <= set(wrestler_ids[:available_count])
+
+    def test_npc_weekly_tag_booking_skips_inactive_contracted_wrestler(self, db_session, monkeypatch):
+        world = WorldDB(name="Tag World")
+        db_session.add(world)
+        db_session.flush()
+        fed = GameFederationDB(world_id=world.id, name="Tag Federation")
+        wrestlers = [
+            GameWrestlerDB(world_id=world.id, name=f"Wrestler {i}", is_active=i != 0)
+            for i in range(4)
+        ]
+        db_session.add_all([fed, *wrestlers])
+        db_session.flush()
+        db_session.add_all(
+            ContractDB(world_id=world.id, federation_id=fed.id, wrestler_id=w.id, start_date="2026-01-01")
+            for w in wrestlers
+        )
+        db_session.add_all(
+            TagTeamDB(world_id=world.id, name=f"Team {i}", wrestler1_id=wrestlers[i].id,
+                      wrestler2_id=wrestlers[i + 1].id)
+            for i in (0, 2)
+        )
+        show = create_show(db_session, world.id, fed.id, "Weekly")
+        monkeypatch.setattr(show_service, "TAG_TEAM_BOOKING_RATE", 1.0)
+
+        segment, = npc_book_card(db_session, show)
+
+        match = db_session.get(MatchDB, segment.match_id)
+        assert match.match_type == "singles"
+        assert all(p.wrestler_id != wrestlers[0].id for p in match.participants)
 
     def test_npc_book_card_creates_matches(self, db_session, world_with_fed):
         world, fed = world_with_fed

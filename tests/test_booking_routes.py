@@ -16,6 +16,7 @@ from agent_service.database import get_db, get_db_sync
 from api_gateway.main import app
 from api_gateway.security import create_access_token
 from core_engine import match_engine, tag_match_simulator
+from game_service.wrestler_lifecycle_service import retire_wrestler
 from models.db_models import Base
 from models.game_models import (
     ChampionshipDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, MatchType,
@@ -203,6 +204,64 @@ def test_federation_show_booking_order_prioritizes_today_before_the_limit(bookin
     with_history = b.client.get(shows_url, params={"order": "booking", "limit": 25})
     assert with_history.status_code == 200, with_history.text
     assert [show["name"] for show in with_history.json()[-2:]] == ["Completed", "Overdue"]
+
+
+def test_tick_skips_title_match_after_booked_entrant_retires(booking_client):
+    b = booking_client
+    retired_id, opponent_id = b.wrestler_ids
+    with b.sessions.begin() as db:
+        db.get(WorldDB, b.world_id).current_game_date = "2026-01-05"
+        title = ChampionshipDB(world_id=b.world_id, federation_id=b.federation_id, name="Vacant Title")
+        db.add(title)
+        db.flush()
+        title_id = title.id
+
+    show = b.client.post(f"/game/federations/{b.federation_id}/shows", json={
+        "name": "Title Show", "game_date": "2026-01-07",
+    })
+    assert show.status_code == 201, show.text
+    show_id = show.json()["id"]
+    booked = b.client.post(f"/game/shows/{show_id}/matches", json={
+        "participant_ids": b.wrestler_ids,
+        "planned_winner_id": retired_id,
+        "is_title_match": True,
+        "championship_id": title_id,
+    })
+    assert booked.status_code == 201, booked.text
+    match_id = booked.json()["match_id"]
+
+    with b.sessions.begin() as db:
+        retire_wrestler(db, db.get(GameWrestlerDB, retired_id), "2026-01-06")
+        opponent = db.get(GameWrestlerDB, opponent_id)
+        assert opponent.is_active and not opponent.is_injured
+
+    rng_state = random.getstate()
+    try:
+        random.seed(123)
+        tick = b.client.post(f"/game/worlds/{b.world_id}/tick", params={"days": 2})
+    finally:
+        random.setstate(rng_state)
+    assert tick.status_code == 200, tick.text
+    assert tick.json()["current_game_date"] == "2026-01-07"
+
+    response = b.client.get(f"/game/matches/{match_id}")
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert not result["is_completed"], result
+    assert result["winner_id"] is result["finish_type"] is None
+
+    card = b.client.get(f"/game/shows/{show_id}/card")
+    assert card.status_code == 200, card.text
+    assert card.json()["show"]["is_completed"]
+    segment, = card.json()["segments"]
+    assert not segment["is_completed"]
+    assert segment["rating"] is None
+    with b.sessions() as db:
+        title = db.get(ChampionshipDB, title_id)
+        assert title.current_holder_id is None
+        assert title.history == []
+        match = db.get(MatchDB, match_id)
+        assert all(not p.is_winner and p.performance_rating is None for p in match.participants)
 
 
 def test_tick_runs_show_booked_for_current_game_date(booking_client):
@@ -446,6 +505,20 @@ def test_book_match_rejects_invalid_participants(booking_client, case, message):
     with b.sessions() as db:
         assert db.query(MatchDB).count() == 0
         assert db.query(MatchParticipantDB).count() == 0
+
+
+def test_book_match_rejects_inactive_participant(booking_client):
+    b = booking_client
+    with b.sessions.begin() as db:
+        db.get(GameWrestlerDB, b.wrestler_ids[0]).is_active = False
+
+    response = b.client.post(f"/game/shows/{b.show_id}/matches", json={"participant_ids": b.wrestler_ids})
+
+    assert response.status_code == 400, response.text
+    assert response.json()["message"] == "Match participants must be active"
+    with b.sessions() as db:
+        assert db.query(MatchDB).count() == 0
+        assert db.query(ShowSegmentDB).count() == 0
 
 
 @pytest.mark.parametrize("legacy_booking", [False, True], ids=["new-booking", "legacy-booking"])

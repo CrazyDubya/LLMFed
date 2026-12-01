@@ -225,6 +225,8 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
     missing = [wid for wid in wrestler_ids if wid not in wrestlers]
     if missing:
         raise ValueError(f"Wrestlers not found in this world: {', '.join(missing)}")
+    if any(not wrestler.is_active for wrestler in wrestlers.values()):
+        raise ValueError("Match participants must be active")
     if planned_winner_id and planned_winner_id not in wrestlers:
         raise ValueError("Planned winner must be a match participant")
 
@@ -463,9 +465,10 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     booking_style = personality.get("booking_style", "default") if isinstance(personality, dict) else "default"
 
     # Get roster
-    contracts = db.query(ContractDB).filter(
+    contracts = db.query(ContractDB).join(GameWrestlerDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
         ContractDB.federation_id == fed.id,
         ContractDB.status == "active",
+        GameWrestlerDB.is_active.is_(True),
     ).all()
     wrestler_ids = [c.wrestler_id for c in contracts]
 
