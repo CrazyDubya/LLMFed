@@ -536,12 +536,70 @@ function deferredResponse() {
   return { promise, resolve };
 }
 
+it('stars a free agent, shows a rival signing after reload, and removes the unavailable prospect', async () => {
+  const world = '/game/worlds/scout-world';
+  const board = '/game/federations/scout-fed/scouting-shortlist';
+  const prospect = { id: 'nova', name: 'Nova Reyes', condition: 100 };
+  const adding = deferredResponse();
+  let starred = false;
+  let signed = false;
+  const fetchMock = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === board && options?.method === 'POST') {
+      expect(JSON.parse(options.body as string)).toEqual({ wrestler_id: 'nova' });
+      const result = await adding.promise;
+      starred = result.ok;
+      return result;
+    }
+    if (path === `${board}/nova` && options?.method === 'DELETE') {
+      starred = false;
+      return new Response(null, { status: 204 });
+    }
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'scout-user', username: 'promoter' },
+      '/game/federations/scout-fed': { name: 'Summit Wrestling' },
+      [`${world}/free-agents`]: signed ? [] : [prospect],
+      [board]: starred ? [{
+        wrestler_id: 'nova', wrestler_name: 'Nova Reyes',
+        status: signed ? 'signed' : 'free_agent', signed_federation_name: signed ? 'Iron Circuit' : null,
+      }] : [],
+    };
+    return Response.json(responses[path] ?? []);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'scout-world', federationId: 'scout-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  const dashboard = render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Free Agents (1)' }));
+
+  const boardRegion = () => within(screen.getByRole('region', { name: 'Scouting shortlist' }));
+  const star = screen.getByRole('button', { name: 'Star Nova Reyes' }) as HTMLButtonElement;
+  fireEvent.click(star);
+  fireEvent.click(star);
+  expect(star.disabled).toBe(true);
+  expect(fetchMock.mock.calls.filter(([path, options]) => path === board && options?.method === 'POST')).toHaveLength(1);
+  await act(async () => adding.resolve(new Response(null, { status: 204 })));
+  expect(await boardRegion().findByText('Free agent')).toBeDefined();
+
+  signed = true;
+  dashboard.unmount();
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  fireEvent.click(screen.getByRole('button', { name: 'Free Agents (0)' }));
+  expect(await boardRegion().findByText('Unavailable · Signed by Iron Circuit')).toBeDefined();
+  fireEvent.click(boardRegion().getByRole('button', { name: 'Unstar Nova Reyes' }));
+  expect(await boardRegion().findByText('No wrestlers shortlisted yet.')).toBeDefined();
+  expect(fetchMock.mock.calls.some(([path]) => path.startsWith(`${world}/tick`))).toBe(false);
+});
+
 async function renderRefreshDashboard() {
   const worldPath = '/game/worlds/refresh-world';
   const federationPath = '/game/federations/refresh-fed';
   const routes = [
     federationPath, `${federationPath}/roster`, `${worldPath}/free-agents`,
     `${worldPath}/federations/refresh-fed/audience`,
+    `${federationPath}/scouting-shortlist`,
     `${federationPath}/shows?limit=20&order=booking`, `${federationPath}/championships`,
     `${worldPath}/news?limit=20`, worldPath,
     `${worldPath}/storylines?federation_id=refresh-fed`,
