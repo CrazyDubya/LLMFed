@@ -8,7 +8,7 @@ import { getErrorMessage } from '../utils/errors';
 
 export default function GameSetupPage() {
   const { user, logout } = useAuth();
-  const { savedWorldId, setGame } = useGame();
+  const { savedWorldId, savedWorldIds, setGame } = useGame();
   const navigate = useNavigate();
   const { data: savedPlayer, isSuccess: canContinue, isError: saveUnavailable } = useQuery({
     queryKey: ['savedPlayer', user?.id, savedWorldId],
@@ -22,7 +22,29 @@ export default function GameSetupPage() {
   });
   const [branchingId, setBranchingId] = useState<string | null>(null);
   const [branchError, setBranchError] = useState('');
+  const [openingWorldId, setOpeningWorldId] = useState<string | null>(null);
+  const [reopenError, setReopenError] = useState('');
   const branchingInFlight = useRef(false);
+
+  const otherWorldIds = savedWorldIds.filter(id => id !== savedWorldId);
+  const worldLabel = (id: string) => {
+    const match = checkpoints.find(c => c.world_id === id && c.world_name);
+    return match ? match.world_name : `Timeline ${id.slice(0, 8)}`;
+  };
+
+  const reopenWorld = async (targetWorldId: string) => {
+    if (openingWorldId !== null) return;
+    setOpeningWorldId(targetWorldId);
+    setReopenError('');
+    try {
+      const player = await api.getMyPlayer(targetWorldId);
+      openGame(targetWorldId, player);
+    } catch (err) {
+      setReopenError(getErrorMessage(err));
+    } finally {
+      setOpeningWorldId(null);
+    }
+  };
 
   const [step, setStep] = useState<'mode' | 'promoter' | 'wrestler'>('mode');
   const [worldName, setWorldName] = useState('My Wrestling World');
@@ -109,6 +131,36 @@ export default function GameSetupPage() {
         )}
         {step === 'mode' && saveUnavailable && (
           <p role="status" className="text-gray-400 text-sm mb-6">Could not load your saved game.</p>
+        )}
+
+        {step === 'mode' && otherWorldIds.length > 0 && (
+          <div className="bg-[#1a1a24] rounded-lg p-6 border border-gray-800 mb-6">
+            <h2 className="text-xl text-white mb-1">Other Timelines</h2>
+            <p className="text-xs text-gray-400 mb-4">
+              Return to your original world or switch between previously opened branches.
+            </p>
+            {reopenError && (
+              <p role="alert" className="text-red-400 text-sm mb-3">{reopenError}</p>
+            )}
+            <ul className="space-y-2">
+              {otherWorldIds.map(id => (
+                <li
+                  key={id}
+                  className="bg-[#0f0f14] border border-gray-800 rounded p-3 flex items-center justify-between gap-3"
+                >
+                  <span className="text-white font-medium truncate">{worldLabel(id)}</span>
+                  <button
+                    type="button"
+                    onClick={() => reopenWorld(id)}
+                    disabled={openingWorldId !== null}
+                    className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 disabled:bg-gray-900 text-white text-sm font-semibold rounded transition-colors shrink-0"
+                  >
+                    {openingWorldId === id ? 'Opening...' : 'Reopen'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
 
         {step === 'mode' && checkpoints.length > 0 && (

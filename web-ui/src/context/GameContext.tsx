@@ -12,15 +12,36 @@ interface GameState {
 
 interface GameContextType extends GameState {
   savedWorldId: string | null;
+  savedWorldIds: string[];
   setGame: (worldId: string, player: Player) => void;
   clearGame: () => void;
 }
 
 const GameContext = createContext<GameContextType | null>(null);
 
+function readSavedWorldIds(listKey: string | null, singleKey: string | null): string[] {
+  const ids: string[] = [];
+  if (listKey) {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(listKey) ?? '[]');
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === 'string' && item && !ids.includes(item)) ids.push(item);
+        }
+      }
+    } catch {
+      // ignore malformed storage
+    }
+  }
+  const single = singleKey ? localStorage.getItem(singleKey) : null;
+  if (single && !ids.includes(single)) ids.unshift(single);
+  return ids;
+}
+
 export function GameProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const savedWorldKey = user ? `savedWorldId:${user.id}` : null;
+  const savedWorldsKey = user ? `savedWorldIds:${user.id}` : null;
   const [state, setState] = useState<GameState>({
     worldId: localStorage.getItem('worldId'),
     playerId: localStorage.getItem('playerId'),
@@ -29,7 +50,18 @@ export function GameProvider({ children }: { children: ReactNode }) {
     wrestlerId: localStorage.getItem('wrestlerId'),
   });
 
+  const rememberWorldIds = (idsToAdd: Array<string | null | undefined>) => {
+    if (!savedWorldsKey) return;
+    const existing = readSavedWorldIds(savedWorldsKey, savedWorldKey);
+    const next = [...existing];
+    for (const id of idsToAdd) {
+      if (id && !next.includes(id)) next.push(id);
+    }
+    localStorage.setItem(savedWorldsKey, JSON.stringify(next));
+  };
+
   const setGame = (worldId: string, player: Player) => {
+    rememberWorldIds([state.worldId, worldId]);
     const game: GameState = {
       worldId,
       playerId: player.id,
@@ -47,6 +79,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const clearGame = () => {
     if (savedWorldKey && state.worldId && state.playerId) {
       localStorage.setItem(savedWorldKey, state.worldId);
+      rememberWorldIds([state.worldId]);
     }
     ['worldId', 'playerId', 'playerType', 'federationId', 'wrestlerId'].forEach(k =>
       localStorage.removeItem(k)
@@ -55,8 +88,9 @@ export function GameProvider({ children }: { children: ReactNode }) {
   };
 
   const savedWorldId = savedWorldKey ? localStorage.getItem(savedWorldKey) : null;
+  const savedWorldIds = readSavedWorldIds(savedWorldsKey, savedWorldKey);
   return (
-    <GameContext.Provider value={{ ...state, savedWorldId, setGame, clearGame }}>
+    <GameContext.Provider value={{ ...state, savedWorldId, savedWorldIds, setGame, clearGame }}>
       {children}
     </GameContext.Provider>
   );
