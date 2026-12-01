@@ -35,6 +35,7 @@ def action_db():
                                 manager_id=f"manager-{world}", client_wrestler_id=f"w-{world}"),
                 StorylineDB(id=f"story-{world}", world_id=world, federation_id=f"fed-{world}", name=world),
             ])
+        db.add(GameWrestlerDB(id="w-b2", world_id="b", name="Second wrestler"))
         db.add(PlayerDB(id="player", user_id="user", world_id="b", player_type="promoter", federation_id="fed-b"))
         db.commit()
         yield db
@@ -62,7 +63,7 @@ CASES = [
     ("create_manager", {"name": "New", "federation_id": "fed-a"}),
     ("remove_manager", {"bond_id": "bond-a"}),
     ("create_storyline", {"wrestler_ids": ["w-b", "w-a"]}),
-    ("create_storyline", {"wrestler_ids": ["w-b", "w-b"], "federation_id": "fed-a"}),
+    ("create_storyline", {"wrestler_ids": ["w-b", "w-b2"], "federation_id": "fed-a"}),
     ("advance_storyline", {"storyline_id": "story-a", "heat_boost": 10}),
 ]
 
@@ -204,6 +205,11 @@ def test_list_validation_uses_single_scoped_query(action_db, field, kind, ids):
     event.listen(action_db.bind, "before_cursor_execute", record)
     try:
         action = PlayerActionDB(world_id="b", player_id="player", action_type=kind, action_data={field: ids})
+        if field == "wrestler_ids" and len(set(ids)) != len(ids):
+            with pytest.raises(ValueError, match="Storyline wrestler IDs must be unique"):
+                handler.validate(action)
+            assert statements == []
+            return
         if "missing" in ids or "w-a" in ids:
             with pytest.raises(ValueError, match="Wrestler not found in this world"):
                 handler.validate(action)
