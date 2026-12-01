@@ -14,6 +14,7 @@ import { useGame } from '../context/GameContext';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import LiveFeed from '../components/LiveFeed';
 import SchedulerControls from '../components/SchedulerControls';
+import PPVCalendarPanel from '../components/PPVCalendarPanel';
 import { getErrorMessage } from '../utils/errors';
 
 const pageSize = 25;
@@ -42,6 +43,7 @@ export default function ShowsHubPage() {
 function ShowsHub({ worldId }: { worldId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { federationId, playerType } = useGame();
   const tickBurst = useRef<TickBurst | null>(null);
   const [filter, setFilter] = useState<ShowStatus>('all');
   const [page, setPage] = useState(0);
@@ -58,6 +60,19 @@ function ShowsHub({ worldId }: { worldId: string }) {
     retry: false,
   });
   const totalPages = Math.ceil((data?.counts[filter] ?? 0) / pageSize);
+  const calendarKey = ['world-ppv-calendar', worldId];
+  const calendar = useQuery({
+    queryKey: calendarKey,
+    queryFn: ({ signal }) => api.getPPVCalendar(worldId, signal),
+    retry: false,
+  });
+  const refreshCalendar = async () => {
+    await queryClient.cancelQueries({ queryKey: calendarKey });
+    await queryClient.invalidateQueries({ queryKey: calendarKey });
+  };
+  const calendarEntries = (calendar.data?.events ?? []).filter(event => !data?.shows.some(show =>
+    show.show_type === 'ppv' && show.federation_id === event.federation_id
+    && show.name === event.name && show.game_date === event.scheduled_date));
   const refreshShows = async () => {
     const queryKey = ['world-shows', worldId];
     const activeQuery = queryClient.getQueryCache().find({ queryKey, exact: false, type: 'active' });
@@ -90,6 +105,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
   const { connected, eventLog } = useWorldSocket(worldId, {
     onTick: event => {
       if (event.world_id && event.world_id !== worldId) return;
+      void refreshCalendar();
       // Each tick frame opens a new burst, even if a snapshot restored an earlier tick.
       const burst = Number.isFinite(event.tick) ? { covered: false, running: false, retry: false } : null;
       tickBurst.current = burst;
@@ -104,6 +120,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
     },
     onReconnect: () => {
       tickBurst.current = null;
+      void refreshCalendar();
       void refreshShows().catch(() => {});
     },
   });
@@ -133,6 +150,16 @@ function ShowsHub({ worldId }: { worldId: string }) {
       </header>
 
       <div className="max-w-6xl mx-auto px-6 mt-6">
+        <PPVCalendarPanel
+          worldId={worldId}
+          federationId={playerType === 'promoter' ? federationId : null}
+          gameDate={calendar.data?.current_game_date}
+          events={calendarEntries}
+          error={calendar.error}
+          loading={calendar.isPending}
+          refreshing={calendar.isFetching}
+          onRefresh={refreshCalendar}
+        />
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
           {/* Main content */}
           <div className="lg:col-span-3">
