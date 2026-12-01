@@ -212,16 +212,17 @@ def test_slot_fill_rejects_a_show_that_the_tick_completed(booking_client, match_
     from game_service.world_ticker import WorldTicker
 
     b = booking_client
-    require_open = show_service._require_open_show
+    lock_world = show_service.lock_world_for_tick
 
-    def finish_show_after_open_check(db, *args, **kwargs):
-        show = require_open(db, *args, **kwargs)
+    # The booking waits on the world lock while a tick completes the show; once it
+    # gets the lock it must re-read the show and refuse to fill the slot.
+    def finish_show_before_world_lock(db, world_id):
         with b.sessions.begin() as ticking:
             WorldTicker(ticking, b.world_id)._simulate_shows("2026-01-04", "2026-01-05")
             assert ticking.get(ShowDB, b.show_id).is_completed
-        return show
+        return lock_world(db, world_id)
 
-    monkeypatch.setattr(show_service, "_require_open_show", finish_show_after_open_check)
+    monkeypatch.setattr(show_service, "lock_world_for_tick", finish_show_before_world_lock)
     response = b.client.post(f"/game/shows/{b.show_id}/matches", json={
         "participant_ids": b.wrestler_ids, "slot_id": match_slot,
     })
