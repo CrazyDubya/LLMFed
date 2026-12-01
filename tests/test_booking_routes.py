@@ -18,8 +18,8 @@ from api_gateway.security import create_access_token
 from core_engine import match_engine, tag_match_simulator
 from models.db_models import Base
 from models.game_models import (
-    ChampionshipDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, PlayerDB, PromoDB,
-    ShowDB, ShowSegmentDB, UserDB, WorldDB, WrestlerHistoryDB, WrestlerStatsDB,
+    ChampionshipDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, MatchType,
+    PlayerDB, PromoDB, ShowDB, ShowSegmentDB, UserDB, WorldDB, WrestlerHistoryDB, WrestlerStatsDB,
 )
 
 
@@ -545,7 +545,9 @@ def test_book_tag_match_rejects_unsupported_counts(booking_client, count):
         ("singles", 1, 422), ("singles", 2, 201), ("singles", 3, 400),
         ("triple_threat", 2, 400), ("triple_threat", 3, 201), ("triple_threat", 4, 400),
         ("fatal_four_way", 3, 400), ("fatal_four_way", 4, 201), ("fatal_four_way", 5, 400),
-        ("custom", 3, 201),
+        ("cage", 2, 201), ("ladder", 3, 201), ("tables", 2, 201),
+        ("hell_in_a_cell", 2, 201), ("iron_man", 2, 201),
+        ("battle_royal", 5, 201), ("royal_rumble", 5, 201),
     ],
 )
 def test_book_match_enforces_standard_format_counts(booking_client, match_type, count, status):
@@ -564,6 +566,40 @@ def test_book_match_enforces_standard_format_counts(booking_client, match_type, 
             assert {p.wrestler_id for p in match.participants} == set(participant_ids)
         else:
             assert matches == []
+
+
+@pytest.mark.parametrize("bad_format", ["singels", "custom", ""])
+@pytest.mark.parametrize("via_http", [False, True], ids=["service", "http"])
+def test_book_match_rejects_unknown_format(booking_client, bad_format, via_http):
+    from game_service.show_service import book_match
+
+    b = booking_client
+    participant_ids = b.roster_ids[:3]
+    valid_formats = [mt.value for mt in MatchType]
+
+    if via_http:
+        response = b.client.post(f"/game/shows/{b.show_id}/matches", json={
+            "match_type": bad_format,
+            "participant_ids": participant_ids,
+        })
+        assert response.status_code == 422, response.text
+        errors = response.json()["details"]["validation_errors"]
+        assert any(err["field"] == "body.match_type" for err in errors)
+        msg = next(err["message"] for err in errors if err["field"] == "body.match_type")
+    else:
+        with b.sessions() as db:
+            with pytest.raises(ValueError) as exc_info:
+                book_match(db, b.show_id, b.world_id, participant_ids, match_type=bad_format)
+        msg = str(exc_info.value)
+
+    for fmt in valid_formats:
+        assert fmt in msg
+    if bad_format:
+        assert bad_format not in msg
+
+    with b.sessions() as db:
+        assert db.query(MatchDB).count() == 0
+        assert db.query(ShowSegmentDB).count() == 0
 
 
 @pytest.mark.parametrize("promo_type", ["worked_shoot", None], ids=["requested-type", "default-type"])
