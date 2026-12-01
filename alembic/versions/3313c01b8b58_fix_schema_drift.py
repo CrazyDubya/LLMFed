@@ -25,7 +25,7 @@ def upgrade() -> None:
         batch_op.alter_column('win_streak',
                               existing_type=sa.INTEGER(),
                               nullable=True,
-                              existing_server_default=sa.text("'0'"))
+                              server_default=sa.text("'0'"))
 
     # ### end Alembic commands ###
 
