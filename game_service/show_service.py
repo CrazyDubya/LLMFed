@@ -195,7 +195,8 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
                 planned_winner_id: str = None,
                 planned_finish: str = "pinfall",
                 position: int = None,
-                planned_duration_minutes: int | None = None) -> ShowSegmentDB:
+                planned_duration_minutes: int | None = None, *,
+                allow_inactive: bool = False) -> ShowSegmentDB:
     match_type = _normalize_match_type(match_type)
     show_id = show.id
     if is_title_match and not championship_id:
@@ -225,7 +226,7 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
     missing = [wid for wid in wrestler_ids if wid not in wrestlers]
     if missing:
         raise ValueError(f"Wrestlers not found in this world: {', '.join(missing)}")
-    if any(not wrestler.is_active for wrestler in wrestlers.values()):
+    if not allow_inactive and any(not wrestler.is_active for wrestler in wrestlers.values()):
         raise ValueError("Match participants must be active")
     if planned_winner_id and planned_winner_id not in wrestlers:
         raise ValueError("Planned winner must be a match participant")

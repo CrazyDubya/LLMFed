@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from models.db_models import Base
 from models.game_models import (
     ChampionshipDB, ContractDB, MatchDB, MatchParticipantDB, GameFederationDB, GameWrestlerDB, PPVEventDB, WorldDB,
-    TagTeamDB,
+    TagTeamDB, WrestlerStatsDB,
 )
 from game_service import show_service
 from game_service.world_service import create_world
@@ -15,6 +15,128 @@ from game_service.show_service import (
     create_show, book_match, book_promo_segment, get_show_card,
     npc_book_card,
 )
+
+
+@pytest.mark.parametrize("unavailable", ["is_injured", "is_active"])
+def test_promoter_tournament_rebooks_a_draw_then_settles_cancellation(db_session, world_with_fed, monkeypatch, unavailable):
+    from core_engine.match_engine import MatchResult, MatchSimulator
+    from game_service.promoter_tournament_service import book_bout, create_promoter_tournament, tournament_view
+    from game_service.show_simulation_service import simulate_show
+    from game_service.tournament_service import TournamentFormat
+
+    world, fed = world_with_fed
+    entrants = [GameWrestlerDB(world_id=world.id, name=name) for name in ("A", "B")]
+    db_session.add_all(entrants)
+    db_session.flush()
+    for entrant in entrants:
+        db_session.add(WrestlerStatsDB(wrestler_id=entrant.id))
+        db_session.add(ContractDB(
+            wrestler_id=entrant.id, world_id=world.id, federation_id=fed.id, start_date="2026-01-01",
+        ))
+    db_session.flush()
+    cup = create_promoter_tournament(
+        db_session, world.id, fed.id, "Cup", TournamentFormat.SINGLE_ELIMINATION, [w.id for w in entrants],
+    )
+    bout_id = tournament_view(db_session, cup)["bouts"][0]["match_id"]
+    first = create_show(db_session, world.id, fed.id, "First", game_date="2026-01-02")
+    same_date = create_show(db_session, world.id, fed.id, "Same date", game_date="2026-01-02")
+    next_show = create_show(db_session, world.id, fed.id, "Later", game_date="2026-01-03")
+    book_bout(db_session, world.id, fed.id, cup.id, bout_id, first.id)
+    monkeypatch.setattr(MatchSimulator, "simulate", lambda *_: MatchResult(
+        winner_id=None, finish_type="time_limit_draw", match_rating=3.0, crowd_heat=50, duration_ticks=15,
+    ))
+    simulate_show(db_session, first, world, lambda *args, **kwargs: None)
+    draw = tournament_view(db_session, cup)
+    assert draw["bouts"][0]["status"] == "ready"
+    assert draw["bouts"][0]["last_outcome"] == "draw"
+    assert not draw["is_complete"]
+    with pytest.raises(ValueError, match="later show"):
+        book_bout(db_session, world.id, fed.id, cup.id, bout_id, same_date.id)
+
+    setattr(entrants[0], unavailable, unavailable == "is_injured")
+    db_session.flush()
+    book_bout(db_session, world.id, fed.id, cup.id, bout_id, next_show.id)
+    simulate_show(db_session, next_show, world, lambda *args, **kwargs: None)
+    final = tournament_view(db_session, cup)
+    assert final["is_complete"] and final["winner_id"] == entrants[1].id
+    assert final["bouts"][0]["last_outcome"] == "forfeit"
+    assert not db_session.get(MatchDB, final["bouts"][0]["match_result_id"]).is_completed
+
+
+@pytest.mark.parametrize("format_name", ["single_elimination", "double_elimination"])
+def test_promoter_tournament_advances_once_across_reloaded_shows(db_session, world_with_fed, format_name, monkeypatch):
+    from core_engine.match_engine import MatchResult, MatchSimulator
+    from game_service.promoter_tournament_service import (
+        book_bout, create_promoter_tournament, get_tournament, tournament_view,
+    )
+    from game_service.tournament_service import TournamentFormat
+    from game_service.world_ticker import WorldTicker
+
+    world, fed = world_with_fed
+    world_id, fed_id = world.id, fed.id
+    fed.is_npc = False
+    entrant_ids = [f"entrant-{i}" for i in range(4 if format_name == "single_elimination" else 2)]
+    for entrant_id in entrant_ids:
+        db_session.add(GameWrestlerDB(id=entrant_id, world_id=world_id, name=entrant_id))
+        db_session.add(WrestlerStatsDB(wrestler_id=entrant_id))
+        db_session.add(ContractDB(
+            wrestler_id=entrant_id, world_id=world_id, federation_id=fed_id, start_date="2026-01-01",
+        ))
+    db_session.flush()
+    first = create_show(db_session, world_id, fed_id, "Opening Night", game_date="2026-01-02")
+    second = create_show(db_session, world_id, fed_id, "Final Night", game_date="2026-01-03")
+    first_id, second_id = first.id, second.id
+    cup = create_promoter_tournament(db_session, world_id, fed_id, "Cup", TournamentFormat(format_name), entrant_ids)
+    cup_id = cup.id
+    simulate = MatchSimulator.simulate
+
+    def decide_tournament_bout(simulator, participants):
+        if all(p.wrestler_id in entrant_ids for p in participants):
+            return MatchResult(
+                winner_id=simulator.planned_winner_id, finish_type="pinfall",
+                match_rating=3.0, crowd_heat=50, duration_ticks=15,
+            )
+        return simulate(simulator, participants)
+
+    monkeypatch.setattr(MatchSimulator, "simulate", decide_tournament_bout)
+
+    def view(session):
+        return tournament_view(session, get_tournament(session, world_id, fed_id, cup_id))
+
+    def book_ready(session, show_id):
+        for bout in view(session)["bouts"]:
+            if bout["status"] == "ready":
+                book_bout(session, world_id, fed_id, cup_id, bout["match_id"], show_id)
+                attempt_id = next(b for b in view(session)["bouts"] if b["match_id"] == bout["match_id"])["match_result_id"]
+                session.query(MatchDB).filter_by(id=attempt_id, world_id=world_id).one().winner_id = bout["participant_a_id"]
+                session.flush()
+
+    book_ready(db_session, first_id)
+    assert not view(db_session)["is_complete"]
+    assert all(p["wins"] == 0 for p in view(db_session)["participants"])
+    db_session.commit()
+
+    # Like the real API/ticker, no autoflush and a fresh session on every reload.
+    sessions = sessionmaker(bind=db_session.bind, autoflush=False)
+    with sessions() as session:
+        WorldTicker(session, world_id).tick()
+    with sessions() as session:
+        after_first = view(session)
+        assert not after_first["is_complete"]
+        assert sum(p["wins"] for p in after_first["participants"]) == (2 if len(entrant_ids) == 4 else 1)
+        assert sum(b["status"] == "ready" for b in after_first["bouts"]) == 1
+        book_ready(session, second_id)
+        session.commit()
+    with sessions() as session:
+        WorldTicker(session, world_id).tick()
+    with sessions() as session:
+        final = view(session)
+        assert final["is_complete"]
+        assert final["winner_id"] in entrant_ids
+        assert sum(p["wins"] for p in final["participants"]) == (3 if len(entrant_ids) == 4 else 2)
+        WorldTicker(session, world_id).tick()
+    with sessions() as session:
+        assert view(session) == final
 
 
 @pytest.fixture

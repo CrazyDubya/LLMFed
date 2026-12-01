@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useGame } from '../context/GameContext';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket } from '../hooks/useWorldSocket';
@@ -138,6 +138,9 @@ export default function PromoterDashboard() {
             <span className={`basis-full text-sm sm:basis-auto ${isNegativeBudget ? 'text-red-400' : 'text-green-400'}`}>
               Budget: {isNegativeBudget ? '-' : ''}${roundedBudgetMagnitude.toLocaleString()}
             </span>
+            <Link to="/tournaments" className="rounded border border-amber-800 px-4 py-2 text-sm text-amber-300 hover:bg-amber-950">
+              Tournaments
+            </Link>
             <button
               onClick={() => advanceDay(1)}
               disabled={dayActionPending}

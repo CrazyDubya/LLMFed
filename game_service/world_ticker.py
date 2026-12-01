@@ -432,7 +432,7 @@ class WorldTicker:
             ShowDB.game_date.in_((old_date, new_date)),
             ShowDB.is_completed.is_(False),
             ShowDB.is_canceled.is_(False),
-        ).order_by(ShowDB.game_date).all()
+        ).order_by(ShowDB.game_date, ShowDB.id).with_for_update().all()
 
         for show in shows:
             result = simulate_show(self.db, show, self.world, self._log_event)
