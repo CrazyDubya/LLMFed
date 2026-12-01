@@ -907,6 +907,10 @@ class WorldTicker:
         inter_federation_service.update_federation_momentum(
             self.db, self.world, self.events, self._log_event, game_date,
         )
+        inter_federation_service.process_promoter_offers(
+            self.db, self.world, self.events, self._log_event, game_date,
+            self._adapt_vision_for_departure,
+        )
 
         # Weekly (Sundays): market share redistribution and talent offers
         if get_day_of_week(game_date) == SUNDAY:
