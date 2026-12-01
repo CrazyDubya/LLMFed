@@ -40,7 +40,6 @@ def wrestler_performance(
             MatchParticipantDB.wrestler_id == wrestler_id,
             MatchDB.world_id == world_id,
             MatchDB.is_completed,
-            MatchDB.winner_id.isnot(None),
         )
         .order_by(MatchDB.created_at.desc())
         .limit(limit)
@@ -49,29 +48,35 @@ def wrestler_performance(
 
     matches = []
     wins = 0
-    total = 0
+    draws = 0
     ratings = []
     for part, match in participations:
-        total += 1
-        is_win = bool(part.is_winner)
-        if is_win:
+        if match.winner_id is None:
+            result = "draw"
+            draws += 1
+        elif part.is_winner:
+            result = "win"
             wins += 1
+        else:
+            result = "loss"
         if match.match_rating:
             ratings.append(match.match_rating)
         matches.append({
             "match_id": match.id,
             "match_type": match.match_type,
-            "result": "win" if is_win else "loss",
+            "result": result,
             "rating": match.match_rating,
             "crowd_heat": match.crowd_heat,
         })
 
+    total = len(matches)
     return {
         "wrestler_id": wrestler_id,
         "name": wrestler.name,
         "total_matches": total,
         "wins": wins,
-        "losses": total - wins,
+        "losses": total - wins - draws,
+        "draws": draws,
         "win_rate": round(wins / total, 3) if total > 0 else 0.0,
         "avg_match_rating": round(sum(ratings) / len(ratings), 2) if ratings else 0.0,
         "best_match_rating": max(ratings) if ratings else 0.0,
@@ -267,18 +272,18 @@ def top_performers(
         GameWrestlerDB.world_id == world_id
     ).all()
 
+    is_win = MatchDB.winner_id.isnot(None) & MatchParticipantDB.is_winner
     stats = (
         db.query(
             MatchParticipantDB.wrestler_id,
             func.count(MatchParticipantDB.id),
-            func.sum(case((MatchParticipantDB.is_winner, 1), else_=0)),
+            func.count(case((is_win, 1))),
             func.avg(func.nullif(MatchDB.match_rating, 0)),
         )
         .join(MatchDB, MatchParticipantDB.match_id == MatchDB.id)
         .filter(
             MatchDB.world_id == world_id,
             MatchDB.is_completed,
-            MatchDB.winner_id.isnot(None),
         )
         .group_by(MatchParticipantDB.wrestler_id)
         .all()
