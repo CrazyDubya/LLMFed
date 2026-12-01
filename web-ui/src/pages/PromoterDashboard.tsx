@@ -202,7 +202,7 @@ export default function PromoterDashboard() {
 
         {/* ========== ROSTER TAB ========== */}
         {tab === 'roster' && (
-          <div className="bg-[#1a1a24] rounded-lg border border-gray-800 overflow-hidden">
+          <div role="region" aria-label="Roster" className="bg-[#1a1a24] rounded-lg border border-gray-800 overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-[#0f0f14]">
                 <tr className="text-gray-400">

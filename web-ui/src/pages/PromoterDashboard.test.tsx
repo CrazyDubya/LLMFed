@@ -9,6 +9,32 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('keeps all roster columns in a horizontally scrollable region', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'roster-user', username: 'promoter' },
+      '/game/federations/roster-fed': { name: 'Summit Wrestling' },
+      '/game/federations/roster-fed/roster': [
+        { id: 'ivy', name: 'Ivy Steele', alignment: 'face', popularity: 74, condition: 93, is_injured: false },
+      ],
+    };
+    return Response.json(responses[path] ?? []);
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'roster-world', federationId: 'roster-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Roster (1)' }));
+
+  const region = screen.getByRole('region', { name: 'Roster' });
+  expect(region.classList.contains('overflow-x-auto')).toBe(true);
+  const table = within(region).getByRole('table');
+  expect(within(table).getAllByRole('columnheader').map(header => header.textContent)).toEqual([
+    'Name', 'Alignment', 'Faction', 'Manager', 'Popularity', 'Condition', 'Status',
+  ]);
+});
+
 it.each([
   { budget: -17181.2, text: `Budget: -$${(17181).toLocaleString()}`, color: 'text-red-400' },
   { budget: -0.5, text: `Budget: -$${(1).toLocaleString()}`, color: 'text-red-400' },
