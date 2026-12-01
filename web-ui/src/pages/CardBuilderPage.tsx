@@ -4,6 +4,7 @@ import { useGame } from '../context/GameContext';
 import { api } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
+import { formatPromo, type PromoDetails } from '../utils/promo';
 
 const MATCH_FORMATS = {
   singles: { label: 'Singles', count: 2 },
@@ -22,12 +23,11 @@ interface Wrestler {
   is_injured: boolean;
 }
 
-interface Segment {
+interface Segment extends PromoDetails {
   id: string;
   position: number;
   segment_type: string;
   match_id: string | null;
-  description: string | null;
   is_completed: boolean;
   participants: MatchParticipant[];
 }
@@ -201,7 +201,9 @@ export default function CardBuilderPage() {
                       {seg.segment_type}
                     </span>
                     <span className="text-gray-300 text-sm">
-                      {formatMatchup(seg.participants) || seg.description || (seg.match_id ? 'Match' : seg.segment_type)}
+                      {seg.segment_type === 'promo'
+                        ? formatPromo(seg)
+                        : formatMatchup(seg.participants) || seg.description || (seg.match_id ? 'Match' : seg.segment_type)}
                     </span>
                   </div>
                   {seg.is_completed && (

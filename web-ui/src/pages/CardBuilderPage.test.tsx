@@ -44,6 +44,40 @@ it('books a promo without a target when the speaker changes to the selected targ
   expect(bookPromo).toHaveBeenCalledWith('show', 'b', undefined);
 });
 
+it('shows the booked speaker and optional target on the current card', async () => {
+  const promo = { segment_type: 'promo', description: 'Promo segment', participants: [] };
+  const responses: Record<string, unknown> = {
+    '/game/auth/me': { id: 'user', username: 'promoter' },
+    '/game/shows/show/card': {
+      show: { name: 'Test Show' },
+      segments: [
+        {
+          ...promo, id: 'targeted',
+          promo_speaker: { wrestler_id: 'rex', name: 'Rex Mason' },
+          promo_target: { wrestler_id: 'kai', name: 'Kai Storm' },
+        },
+        {
+          ...promo, id: 'solo',
+          promo_speaker: { wrestler_id: 'nova', name: 'Nova Reyes' },
+          promo_target: null,
+        },
+        { ...promo, id: 'unlinked' },
+      ],
+    },
+    '/game/federations/fed/roster': [],
+    '/game/federations/fed/championships': [],
+  };
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => Response.json(responses[path] ?? {})));
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  expect(await screen.findByText('Rex Mason · Target: Kai Storm')).toBeDefined();
+  expect(screen.getByText('Nova Reyes')).toBeDefined();
+  expect(screen.getByText('Promo segment')).toBeDefined();
+});
+
 it.each([
   { change: 'remove the winner', participants: ['b', 'c'], matchType: 'singles', winnerId: undefined },
   { change: 'change the match type', participants: ['a', 'b', 'c'], matchType: 'triple_threat', winnerId: undefined },
