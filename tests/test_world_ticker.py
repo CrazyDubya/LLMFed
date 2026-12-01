@@ -129,6 +129,55 @@ class TestWorldTicker:
             assert event.is_completed
             assert db_session.get(ShowDB, event.show_id).is_completed
 
+    @pytest.mark.parametrize("npc_count", [0, 3])
+    def test_npc_decisions_batch_todays_ppv_lookup(self, db_session, monkeypatch, npc_count):
+        game_date = "2026-01-05"
+        world = WorldDB(name="PPV Test", current_game_date=game_date)
+        other_world = WorldDB(name="Other World")
+        npc_feds = [GameFederationDB(world=world, name=f"NPC {i}", is_npc=True) for i in range(npc_count)]
+        excluded_feds = [
+            GameFederationDB(world=world, name="Player Fed", is_npc=False),
+            GameFederationDB(world=world, name="Inactive Fed", is_npc=True, is_active=False),
+            GameFederationDB(world=other_world, name="Other Fed", is_npc=True),
+        ]
+        db_session.add_all(npc_feds + excluded_feds)
+        db_session.flush()
+
+        def add_ppv(fed, name, date=game_date, is_completed=False):
+            db_session.add(PPVEventDB(
+                world_id=fed.world_id, federation_id=fed.id, name=name,
+                scheduled_date=date, is_completed=is_completed,
+            ))
+
+        for fed in excluded_feds:
+            add_ppv(fed, "Excluded")
+        if npc_feds:
+            add_ppv(npc_feds[0], "Completed", is_completed=True)
+            add_ppv(npc_feds[0], "First")
+            add_ppv(npc_feds[0], "Same-day duplicate")
+            add_ppv(npc_feds[1], "Second")
+            add_ppv(npc_feds[2], "Tomorrow", date="2026-01-06")
+        db_session.commit()
+        ticker = WorldTicker(db_session, world.id)
+        booked = []
+        monkeypatch.setattr(ticker, "_npc_book_ppv_show", lambda fed, ppv: booked.append((fed.name, ppv.name)))
+        monkeypatch.setattr(ticker, "_npc_book_weekly_show", Mock())
+        monkeypatch.setattr(ticker, "_npc_vision_check", Mock())
+        ppv_selects = []
+
+        def count_ppvs(conn, cursor, statement, parameters, context, executemany):
+            if statement.startswith("SELECT") and "FROM ppv_events" in statement:
+                ppv_selects.append(statement)
+
+        sqlalchemy_event.listen(db_session.bind, "before_cursor_execute", count_ppvs)
+        try:
+            ticker._npc_decisions()
+        finally:
+            sqlalchemy_event.remove(db_session.bind, "before_cursor_execute", count_ppvs)
+
+        assert len(ppv_selects) == bool(npc_count)
+        assert booked == ([("NPC 0", "First"), ("NPC 1", "Second")] if npc_count else [])
+
     def test_tick_skips_match_if_competitor_is_injured_after_booking(self, db_session, world_with_player):
         db_session.autoflush = False
         world, player = world_with_player

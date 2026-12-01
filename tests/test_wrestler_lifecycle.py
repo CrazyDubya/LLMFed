@@ -339,6 +339,55 @@ class TestCareerGoals:
         evaluate_goals(db, w, "2026-06-15")
         assert w.morale < old_morale  # Low satisfaction drags morale
 
+    @pytest.mark.parametrize("weekly", [False, True])
+    def test_goal_evaluation_reuses_pushes(self, db, world, federation, weekly):
+        from game_service.goal_service import evaluate_goals
+        from game_service.lifecycle_constants import (
+            GLASS_CEILING_FRUSTRATION_BONUS, GLASS_CEILING_WEEKS, GOAL_FRUSTRATION_PER_WEEK,
+        )
+        from game_service.world_ticker import WorldTicker
+
+        other_fed = GameFederationDB(world_id=world.id, name="Other Fed", is_active=False)
+        veteran = _make_wrestler(db, world, name="Veteran", career_goals=[])
+        rookie = _make_wrestler(db, world, name="Rookie", career_goals=[])
+        db.add(other_fed)
+        db.flush()
+        db.add_all([
+            WrestlerPushDB(world_id=world.id, federation_id=other_fed.id, wrestler_id=veteran.id,
+                           push_tier="midcard", weeks_at_tier=GLASS_CEILING_WEEKS + 1),
+            WrestlerPushDB(world_id=world.id, federation_id=federation.id, wrestler_id=veteran.id,
+                           push_tier="main_event"),
+        ])
+        title = WrestlerGoalDB(wrestler_id=veteran.id, goal_type="become_champion")
+        main_event = WrestlerGoalDB(wrestler_id=veteran.id, goal_type="make_it_to_main_event")
+        rookie_title = WrestlerGoalDB(wrestler_id=rookie.id, goal_type="become_champion")
+        db.add_all([title, main_event, rookie_title])
+        db.commit()
+        db.autoflush = False
+        ticker = WorldTicker(db, world.id)
+        push_selects = []
+
+        def count_pushes(conn, cursor, statement, parameters, context, executemany):
+            if statement.startswith("SELECT") and "FROM wrestler_pushes" in statement:
+                push_selects.append(statement)
+
+        event.listen(db.bind, "before_cursor_execute", count_pushes)
+        try:
+            if weekly:
+                ticker._lifecycle_weekly("2026-06-18")
+            else:
+                assert evaluate_goals(db, veteran, "2026-06-18") == ["make_it_to_main_event"]
+        finally:
+            event.remove(db.bind, "before_cursor_execute", count_pushes)
+
+        assert len(push_selects) == 1
+        assert main_event.status == "completed"
+        assert title.progress == 50
+        assert title.frustration == GOAL_FRUSTRATION_PER_WEEK + GLASS_CEILING_FRUSTRATION_BONUS
+        if weekly:
+            assert rookie_title.progress == 0
+            assert rookie_title.frustration == GOAL_FRUSTRATION_PER_WEEK
+
     @pytest.mark.parametrize("autoflush", [False, True])
     def test_thursday_loads_goals_once_without_changing_progress(self, db, world, autoflush):
         from game_service.world_ticker import WorldTicker
