@@ -591,7 +591,7 @@ it('shows the completed signing receipt for the submitted ID, not the newest act
 
   expect(screen.getByRole('status').textContent).toBe('Signing Razor Rock: completed.');
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss action receipt' }));
-  expect(screen.getByRole('status').textContent).toBe('');
+  expect(screen.queryByRole('status')).toBeNull();
 });
 
 it('reports a failed dissolution separately from a successful day advance', async () => {
