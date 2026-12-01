@@ -47,16 +47,16 @@ function ShowsHub({ worldId }: { worldId: string }) {
   const tickBurst = useRef<TickBurst | null>(null);
   const [filter, setFilter] = useState<ShowStatus>('all');
   const [page, setPage] = useState(0);
-  const [federationId, setFederationId] = useState('');
+  const [promotionFilter, setPromotionFilter] = useState('');
   const promotions = useQuery({
     queryKey: ['world-federations', worldId],
     queryFn: () => api.listFederations(worldId),
     retry: false,
   });
   const { data, error, isFetching, isPending, isPlaceholderData, refetch } = useQuery({
-    queryKey: ['world-shows', worldId, federationId, filter, page],
-    queryFn: ({ signal }) => api.getWorldShowsPage(worldId, filter, pageSize, page * pageSize, federationId || undefined, signal),
-    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[2] === federationId ? previous : undefined,
+    queryKey: ['world-shows', worldId, promotionFilter, filter, page],
+    queryFn: ({ signal }) => api.getWorldShowsPage(worldId, filter, pageSize, page * pageSize, promotionFilter || undefined, signal),
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[2] === promotionFilter ? previous : undefined,
     retry: false,
   });
   const totalPages = Math.ceil((data?.counts[filter] ?? 0) / pageSize);
@@ -189,9 +189,9 @@ function ShowsHub({ worldId }: { worldId: string }) {
               <label className="flex items-center gap-2 text-sm text-gray-400 sm:ml-auto">
                 Promotion
                 <select
-                  value={federationId}
+                  value={promotionFilter}
                   onChange={event => {
-                    setFederationId(event.target.value);
+                    setPromotionFilter(event.target.value);
                     setPage(0);
                   }}
                   className="rounded border border-gray-700 bg-[#1a1a24] px-3 py-1.5 text-gray-200"
