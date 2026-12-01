@@ -15,9 +15,11 @@ function renderBookingBookmark(
   getCard: () => Response,
   roster: { id: string; name: string }[] = [],
   getHistory?: (path: string) => Response | Promise<Response>,
+  removeSegment: () => Response | Promise<Response> = async () => new Response(null, { status: 204 }),
 ) {
-  const fetchMock = vi.fn(async (...[path]: [string, RequestInit?]) => {
+  const fetchMock = vi.fn(async (...[path, options]: [string, RequestInit?]) => {
     if (path === '/game/shows/show/card') return getCard();
+    if (options?.method === 'DELETE') return removeSegment();
     if (getHistory && path.startsWith('/game/analytics/')) return getHistory(path);
     const responses: Record<string, unknown> = {
       '/game/auth/me': { id: 'user', username: 'promoter' },
@@ -136,6 +138,67 @@ it('keeps a completed show bookmark read-only and links to the show viewer', asy
   expect(screen.queryByRole('heading', { name: 'Book a Match' })).toBeNull();
   expect(screen.queryByRole('button', { name: /Add Promo Segment/ })).toBeNull();
   expect(screen.getByRole('link', { name: 'View Show' }).getAttribute('href')).toBe('/show/show');
+});
+
+const bookedPromo = {
+  id: 'promo', segment_type: 'promo', description: 'Promo segment', participants: [],
+  promo_speaker: { wrestler_id: 'rex', name: 'Rex Mason' },
+};
+
+it('sends one removal request and refreshes only the card once it succeeds', async () => {
+  const match = {
+    id: 'match', segment_type: 'match', match_id: 'bout', participants: [],
+    description: 'Main event bout',
+  };
+  let segments = [bookedPromo, match];
+  let finishRemoval!: () => void;
+  const removal = new Promise<Response>(resolve => {
+    finishRemoval = () => {
+      segments = [bookedPromo];
+      resolve(new Response(null, { status: 204 }));
+    };
+  });
+  const fetchMock = renderBookingBookmark(
+    () => Response.json({
+      show: { name: 'Upcoming Show', is_completed: false, federation_id: 'fed' },
+      segments,
+    }),
+    [],
+    undefined,
+    () => removal,
+  );
+  const remove = await screen.findByRole<HTMLButtonElement>('button', { name: 'Remove Main event bout' });
+  const removePromo = screen.getByRole<HTMLButtonElement>('button', { name: 'Remove Rex Mason' });
+  fireEvent.click(remove);
+  expect(remove.disabled).toBe(true);
+  expect(removePromo.disabled).toBe(true);
+  fireEvent.click(remove);
+  fireEvent.click(removePromo);
+
+  const deletes = () => fetchMock.mock.calls.filter(([, options]) => options?.method === 'DELETE');
+  expect(deletes()).toEqual([
+    ['/game/shows/show/segments/match', expect.objectContaining({ method: 'DELETE' })],
+  ]);
+  const cardRequests = () => fetchMock.mock.calls.filter(([path]) => path === '/game/shows/show/card');
+  expect(cardRequests()).toHaveLength(1);
+  await act(async () => finishRemoval());
+  expect(cardRequests()).toHaveLength(2);
+  expect(fetchMock.mock.calls.filter(([path]) => path.startsWith('/game/federations/'))).toHaveLength(2);
+  expect(screen.queryByText('Main event bout')).toBeNull();
+  expect(removePromo.disabled).toBe(false);
+});
+
+it.each([
+  ['completed', { is_completed: true, is_canceled: false, federation_id: 'fed' }],
+  ['canceled', { is_completed: false, is_canceled: true, federation_id: 'fed' }],
+  ['different federation’s', { is_completed: false, is_canceled: false, federation_id: 'other-fed' }],
+])('does not offer removal on a %s card with segments', async (_, status) => {
+  renderBookingBookmark(() => Response.json({
+    show: { name: 'Show', ...status },
+    segments: [bookedPromo],
+  }));
+  expect(await screen.findByText('Rex Mason')).toBeDefined();
+  expect(screen.queryByRole('button', { name: /Remove Rex Mason/ })).toBeNull();
 });
 
 it.each([
