@@ -76,9 +76,8 @@ def _require_free_segment_position(db: Session, show_id: str, position: int | No
         raise ValueError(f"Card position {position} is already taken on this show")
 
 
-def _require_open_show(db: Session, show_id: str, *, action: str = "book", refresh: bool = True) -> ShowDB:
-    query = db.query(ShowDB).filter(ShowDB.id == show_id)
-    show = (query.populate_existing() if refresh else query).first()
+def _require_open_show(db: Session, show_id: str, *, action: str = "book") -> ShowDB:
+    show = db.query(ShowDB).filter(ShowDB.id == show_id).populate_existing().first()
     if not show:
         raise ValueError("Show not found")
     if show.is_completed:
@@ -422,7 +421,7 @@ def reorder_card(db: Session, show_id: str, segment_order: list):
 def remove_segment(db: Session, show_id: str, segment_id: str) -> bool:
     """Delete a booking and its linked records in the caller's transaction."""
     if not lock_pending_show(db, show_id):
-        _require_open_show(db, show_id, action="remove", refresh=True)
+        _require_open_show(db, show_id, action="remove")
 
     segment = db.query(ShowSegmentDB).filter_by(show_id=show_id, id=segment_id).first()
     if segment is None:
