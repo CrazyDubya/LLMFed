@@ -134,13 +134,15 @@ def _random_stat(base: int = 50, variance: int = 25) -> int:
 
 def _generate_career_goals(age: int, *, player_controlled: bool = False) -> list:
     """Generate career goals for a wrestler based on age."""
+    if player_controlled:
+        return ["prove_myself", random.choice(["earn_respect", "headline_biggest_show"])]
+
     goals = []
 
     if age < 25:
-        rookie_goals = ["win_first_title", "prove_myself"]
-        if not player_controlled:
-            rookie_goals.append("make_it_to_main_event")
-        goals.append(random.choice(rookie_goals))
+        goals.append(random.choice([
+            "win_first_title", "prove_myself", "make_it_to_main_event",
+        ]))
     elif age < 32:
         goals.append(random.choice([
             "become_champion", "main_event_ppv", "build_legacy",
@@ -153,13 +155,10 @@ def _generate_career_goals(age: int, *, player_controlled: bool = False) -> list
         ]))
 
     # Secondary goal
-    secondary_goals = [
+    goals.append(random.choice([
         "earn_respect", "get_rich", "have_5_star_match",
         "defeat_rival", "headline_biggest_show",
-    ]
-    if player_controlled:
-        secondary_goals = [goal for goal in secondary_goals if goal not in {"get_rich", "defeat_rival"}]
-    goals.append(random.choice(secondary_goals))
+    ]))
 
     return goals
 
