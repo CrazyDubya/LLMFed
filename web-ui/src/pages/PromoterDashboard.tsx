@@ -76,14 +76,16 @@ export default function PromoterDashboard() {
   const navigate = useNavigate();
 
   const {
-    federation, roster, freeAgents, shows, championships, news,
+    federation, roster, freeAgents, shows, championships, news, scoutingBoard,
     worldData, storylines, stables, managerBonds, managers,
     audience, retryAudience,
-    advancing, dayActionPending, error, setError,
+    advancing, dayActionPending, scoutingPending, error, setError,
     receipt, dismissReceipt,
     onTick, onShowCompleted, onReconnect,
-    loadData, advanceDay, signWrestler, dissolveStable,
+    loadData, advanceDay, signWrestler, dissolveStable, setProspectStar, retryScoutingBoard,
   } = usePromoterData(worldId, federationId);
+  const prospects = scoutingBoard?.entries;
+  const starredIds = new Set(prospects?.map(prospect => prospect.wrestler_id));
   const budget: number = federation?.budget ?? 0;
   const roundedBudgetMagnitude = Math.round(Math.abs(budget));
   const isNegativeBudget = budget < 0 && roundedBudgetMagnitude > 0;
@@ -271,34 +273,86 @@ export default function PromoterDashboard() {
 
         {/* ========== FREE AGENTS TAB ========== */}
         {tab === 'freeagents' && (
-          <div className="bg-[#1a1a24] rounded-lg border border-gray-800 overflow-hidden">
-            <table className="w-full text-sm">
-              <thead className="bg-[#0f0f14]">
-                <tr className="text-gray-400">
-                  <th className="text-left p-3">Name</th>
-                  <th className="text-left p-3">Alignment</th>
-                  <th className="text-center p-3">Popularity</th>
-                  <th className="text-center p-3">Condition</th>
-                  <th className="text-center p-3">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {freeAgents.map(w => (
-                  <tr key={w.id} className="border-t border-gray-800 hover:bg-[#0f0f14]/50">
-                    <td className="p-3 text-white">{w.name}</td>
-                    <td className="p-3"><AlignmentBadge alignment={w.alignment} /></td>
-                    <td className="p-3 text-center text-gray-300">{w.popularity}</td>
-                    <td className="p-3 text-center text-gray-300">{w.condition}%</td>
-                    <td className="p-3 text-center">
-                      <button onClick={() => signWrestler(w.id, w.name)} disabled={dayActionPending} className="px-3 py-1 bg-green-700 enabled:hover:bg-green-600 disabled:bg-gray-700 text-white rounded text-xs transition-colors">Sign</button>
-                    </td>
+          <div className="space-y-4">
+            <section aria-labelledby="scouting-shortlist-heading" className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4">
+              <h2 id="scouting-shortlist-heading" className="font-semibold text-white">Scouting shortlist</h2>
+              <p className="mt-1 text-sm text-gray-400">Star free agents to watch. This list is shared by your federation.</p>
+              {scoutingBoard?.loadError && (
+                <p role="alert" className="mt-3 text-sm text-red-400">
+                  Could not load the scouting shortlist.{' '}
+                  <button onClick={retryScoutingBoard} className="text-red-300 underline">Retry</button>
+                </p>
+              )}
+              {!scoutingBoard && <p className="mt-3 text-sm text-gray-400">Loading shortlist…</p>}
+              {prospects?.length === 0 && <p className="mt-3 text-sm text-gray-400">No wrestlers shortlisted yet.</p>}
+              {!!prospects?.length && (
+                <ul className="mt-3 divide-y divide-gray-800 border-t border-gray-800">
+                  {prospects.map(({ wrestler_id, wrestler_name, status, signed_federation_name }) => (
+                    <li key={wrestler_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                      <div>
+                        <p className="text-white">{wrestler_name}</p>
+                        {status === 'free_agent' ? <p className="text-green-300">Free agent</p> : (
+                          <p className="text-amber-300">
+                            Unavailable · {status === 'inactive' ? 'Inactive' : `Signed by ${signed_federation_name}`}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setProspectStar(wrestler_id, false)}
+                        disabled={scoutingPending || scoutingBoard?.loadError}
+                        aria-label={`Unstar ${wrestler_name}`}
+                        className="rounded border border-gray-700 px-3 py-1 text-xs text-gray-300 enabled:hover:border-amber-400 disabled:opacity-50"
+                      >
+                        Unstar
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+            <div className="bg-[#1a1a24] rounded-lg border border-gray-800 overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-[#0f0f14]">
+                  <tr className="text-gray-400">
+                    <th className="text-left p-3">Name</th>
+                    <th className="text-left p-3">Alignment</th>
+                    <th className="text-center p-3">Popularity</th>
+                    <th className="text-center p-3">Condition</th>
+                    <th className="text-center p-3">Action</th>
                   </tr>
-                ))}
-                {freeAgents.length === 0 && (
-                  <tr><td colSpan={5} className="p-8 text-center text-gray-500">No free agents available</td></tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {freeAgents.map(w => {
+                    const starred = starredIds.has(w.id);
+                    return (
+                      <tr key={w.id} className="border-t border-gray-800 hover:bg-[#0f0f14]/50">
+                        <td className="p-3 text-white">{w.name}</td>
+                        <td className="p-3"><AlignmentBadge alignment={w.alignment} /></td>
+                        <td className="p-3 text-center text-gray-300">{w.popularity}</td>
+                        <td className="p-3 text-center text-gray-300">{w.condition}%</td>
+                        <td className="p-3 text-center whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => setProspectStar(w.id, !starred)}
+                            disabled={!prospects || scoutingBoard?.loadError || scoutingPending}
+                            aria-label={`Star ${w.name}`}
+                            aria-pressed={starred}
+                            className={`mr-2 rounded border border-gray-700 px-2 py-0.5 text-lg leading-5 enabled:hover:border-amber-400 disabled:opacity-50 ${starred ? 'text-amber-400' : 'text-gray-300'}`}
+                          >
+                            {starred ? '★' : '☆'}
+                          </button>
+                          <button onClick={() => signWrestler(w.id, w.name)} disabled={dayActionPending} className="px-3 py-1 bg-green-700 enabled:hover:bg-green-600 disabled:bg-gray-700 text-white rounded text-xs transition-colors">Sign</button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {freeAgents.length === 0 && (
+                    <tr><td colSpan={5} className="p-8 text-center text-gray-500">No free agents available</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 

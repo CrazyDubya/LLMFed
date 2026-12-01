@@ -65,6 +65,7 @@ def _world_scope(table, world_id: str):
         "show_segments": "show_id", "match_participants": "match_id",
         "match_events": "match_id", "championship_history": "championship_id",
         "storyline_participants": "storyline_id", "stable_members": "stable_id",
+        "scouting_shortlist_entries": "federation_id",
     }
     if table.name not in parent_columns:
         raise ValueError(f"No world-scoping parent configured for table '{table.name}'")
