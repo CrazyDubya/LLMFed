@@ -10,7 +10,7 @@ from agent_service.database import get_db_sync
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
 from models.db_models import Base
-from models.game_models import ManagerDB, WorldDB
+from models.game_models import ManagerDB, PlayerDB, WorldDB
 
 
 @pytest.fixture
@@ -22,6 +22,7 @@ def manager_api(monkeypatch):
     sessions = sessionmaker(bind=engine)
     with sessions.begin() as db:
         db.add(WorldDB(id="manager-world", name="Manager World"))
+        db.add(PlayerDB(user_id="manager-user", world_id="manager-world", player_type="wrestler"))
 
     def get_db():
         with sessions() as db:

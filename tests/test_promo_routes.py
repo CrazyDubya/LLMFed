@@ -10,7 +10,7 @@ from agent_service.database import get_db, get_db_sync
 from api_gateway.main import app
 from api_gateway.security import create_access_token
 from models.db_models import Base
-from models.game_models import GameWrestlerDB, UserDB, WorldDB
+from models.game_models import GameWrestlerDB, PlayerDB, UserDB, WorldDB
 
 
 @pytest_asyncio.fixture
@@ -26,6 +26,7 @@ async def promo_client(tmp_path, monkeypatch):
         db.add_all([user, WorldDB(id="promo-world", name="Promo World", current_game_date="2026-01-10")])
         db.flush()
         db.add(GameWrestlerDB(id="promo-wrestler", world_id="promo-world", name="The Hero"))
+        db.add(PlayerDB(user_id=user.id, world_id="promo-world", player_type="wrestler", wrestler_id="promo-wrestler"))
         token = create_access_token({"sub": user.id})
 
     def override_db_sync():

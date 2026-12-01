@@ -26,6 +26,8 @@ def storyline_api():
         db.add(WorldDB(id="story-world", name="Story World"))
         db.add(GameWrestlerDB(id="hero", world_id="story-world", name="The Hero"))
         db.add(GameWrestlerDB(id="villain", world_id="story-world", name="The Villain"))
+        db.add(PlayerDB(id="story-player", user_id="story-user", world_id="story-world",
+                        player_type="wrestler", wrestler_id="hero"))
         db.commit()
 
     def get_db():
@@ -235,8 +237,6 @@ def test_promo_storyline_news_carries_world_date_and_tick(storyline_api):
         world = db.get(WorldDB, "story-world")
         world.current_game_date = "2026-03-14"
         world.current_tick = 72
-        db.add(PlayerDB(id="story-player", user_id="story-user", world_id="story-world",
-                        player_type="wrestler", wrestler_id="hero"))
         db.add(StorylineDB(id="rivalry", world_id="story-world", name="Rivalry", heat=40))
         db.add_all([
             StorylineParticipantDB(storyline_id="rivalry", wrestler_id="hero", role="protagonist"),

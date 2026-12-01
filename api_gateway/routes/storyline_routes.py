@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
+from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     StorylineCreate, StorylineAdvance, StorylineResponse,
@@ -13,7 +14,7 @@ from models.game_schemas import (
 from models.game_models import (
     GameWrestlerDB, StorylineDB, StorylineParticipantDB, ContractDB,
 )
-from game_service.world_service import get_world, require_federation_owner
+from game_service.world_service import get_world
 
 logger = logging.getLogger(__name__)
 
@@ -22,18 +23,6 @@ router = APIRouter(prefix="/game", tags=["game-storyline"])
 
 def _handle_value_error(e: ValueError):
     raise HTTPException(status_code=400, detail=str(e))
-
-
-def _require_storyline_federation_owner(db: Session, user_id: str, federation_id: Optional[str]):
-    """Verify the current user controls the storyline's federation, if it has one."""
-    if not federation_id:
-        return
-    try:
-        require_federation_owner(db, user_id, federation_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
 
 
 def _wrestler_names(db: Session, wrestler_ids: List[str]) -> dict:
@@ -127,7 +116,7 @@ def api_create_storyline(
         ).first()
         federation_id = contract.federation_id if contract else None
 
-    _require_storyline_federation_owner(db, current_user.user_id, federation_id)
+    require_world_write_access(db, current_user, world_id, federation_id)
 
     try:
         storyline = sl_create(
@@ -161,7 +150,7 @@ def api_advance_storyline(
     storyline = db.query(StorylineDB).filter_by(id=storyline_id).first()
     if not storyline:
         raise HTTPException(status_code=404, detail="Storyline not found")
-    _require_storyline_federation_owner(db, current_user.user_id, storyline.federation_id)
+    require_world_write_access(db, current_user, storyline.world_id, storyline.federation_id)
 
     if data.status and data.status in ("brewing", "active", "climax", "resolved"):
         storyline.status = data.status

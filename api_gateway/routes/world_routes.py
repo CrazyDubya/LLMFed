@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
+from api_gateway.dependencies import require_world_write_access
 from api_gateway import websocket_hub
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
@@ -280,6 +281,7 @@ def api_generate_promo(
         world = get_world(db, world_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    require_world_write_access(db, current_user, world_id)
 
     try:
         promo = svc_generate_promo(
