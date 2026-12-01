@@ -466,6 +466,66 @@ def test_tick_cancels_unbooked_promoter_ppv_without_autobooking(db_session):
     assert not show.gate_revenue
 
 
+def test_announcement_waits_for_inflight_show_date_rollover(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor, wait
+    from threading import Event
+
+    from fastapi import HTTPException
+
+    from api_gateway.routes.core_routes import PPVCalendarCreate, add_world_ppv
+    from api_gateway.security import TokenData
+    from game_service.world_ticker import WorldTicker
+    from models.game_models import PlayerDB, UserDB
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'rollover.db'}")
+    Base.metadata.create_all(bind=engine)
+    sessions = sessionmaker(bind=engine, autoflush=False)
+    with sessions.begin() as db:
+        _create_world(db)
+        fed_id = _create_fed(db, is_npc=False).id
+        db.add(UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused"))
+        db.add(PlayerDB(user_id="owner", world_id="world1", player_type="promoter", federation_id=fed_id))
+
+    queried, resume = Event(), Event()
+    process_ppvs = WorldTicker._create_due_promoter_ppvs
+
+    def pause_after_ppv_query(ticker, game_date):
+        process_ppvs(ticker, game_date)
+        queried.set()
+        assert resume.wait(timeout=10)
+
+    monkeypatch.setattr(WorldTicker, "_create_due_promoter_ppvs", pause_after_ppv_query)
+
+    def tick():
+        with sessions() as db:
+            WorldTicker(db, "world1").tick()
+
+    def announce():
+        with sessions() as db:
+            try:
+                return add_world_ppv(
+                    "world1", fed_id, PPVCalendarCreate(name="Rollover", scheduled_date="2026-01-16"),
+                    TokenData(user_id="owner"), db,
+                )
+            except HTTPException as exc:
+                return exc.status_code, exc.detail
+
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        tick_result = threads.submit(tick)
+        try:
+            assert queried.wait(timeout=10)
+            announcement_result = threads.submit(announce)
+            wait([announcement_result], timeout=1)
+        finally:
+            resume.set()
+        tick_result.result(timeout=10)
+        assert announcement_result.result(timeout=10) == (400, "PPV date must be after the current game date")
+    with sessions() as db:
+        assert db.get(WorldDB, "world1").current_game_date == "2026-01-16"
+        assert db.query(PPVEventDB).count() == 0
+    engine.dispose()
+
+
 # =========================================================================
 # Vision Adaptation
 # =========================================================================

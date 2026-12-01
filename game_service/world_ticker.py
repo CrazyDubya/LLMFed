@@ -19,6 +19,7 @@ from game_service.ticker_query_helpers import (
 )
 from game_service import inter_federation_service
 from game_service.player_action_handler import PlayerActionHandler
+from game_service.ppv_calendar_service import lock_ppv_calendar_world
 from game_service.wrestler_lifecycle_service import recover_injury
 import logging
 import os
@@ -137,6 +138,10 @@ class WorldTicker:
 
     def _tick_one_day(self) -> dict:
         """Process one game day."""
+        world = lock_ppv_calendar_world(self.db, self.world.id)
+        if world is None:
+            raise ValueError("World not found")
+        self.world = world
         self.events = []
         old_date = self.world.current_game_date
         new_date = advance_game_date(old_date)

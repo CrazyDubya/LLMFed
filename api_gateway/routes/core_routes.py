@@ -29,7 +29,7 @@ from api_gateway.dependencies import get_engine_dependency, require_world_write_
 from core_engine.prompt_builder import PromptBuilder
 from api_gateway.logging_config import performance_monitor
 from api_gateway.security import get_current_user, require_role, TokenData
-from game_service.ppv_calendar_service import list_announced_ppvs, schedule_ppv
+from game_service.ppv_calendar_service import list_announced_ppvs, lock_ppv_calendar_world, schedule_ppv
 from game_service.world_service import get_player_for_user
 from models.game_models import WorldDB
 
@@ -614,7 +614,7 @@ def add_world_ppv(
 ):
     """Announce a PPV on a promoter's calendar."""
     require_world_write_access(db, current_user, world_id, federation_id)
-    world = db.get(WorldDB, world_id)
+    world = lock_ppv_calendar_world(db, world_id)
     if not world:
         raise HTTPException(status_code=404, detail="World not found")
     try:

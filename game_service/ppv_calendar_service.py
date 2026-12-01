@@ -18,6 +18,7 @@ import random
 import logging
 from datetime import datetime, timedelta
 from typing import List, Optional
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from models.game_models import (
@@ -55,6 +56,16 @@ PPV_THEMES = [
     "championship",      # Every title defended
     "grudge_matches",    # More feuds (weighted higher)
 ]
+
+
+def lock_ppv_calendar_world(db: Session, world_id: str) -> WorldDB | None:
+    """Serialize PPV calendar writes with the world's daily tick."""
+    if db.get_bind().dialect.name == "sqlite":
+        # SQLite ignores SELECT FOR UPDATE; acquire its write lock without changing the world.
+        db.execute(update(WorldDB).where(WorldDB.id == world_id).values(
+            current_tick=WorldDB.current_tick, updated_at=WorldDB.updated_at,
+        ).execution_options(synchronize_session=False))
+    return db.query(WorldDB).filter_by(id=world_id).populate_existing().with_for_update().one_or_none()
 
 
 def list_announced_ppvs(db: Session, world: WorldDB) -> list[dict]:
