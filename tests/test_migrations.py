@@ -13,6 +13,8 @@ from sqlalchemy import create_engine
 ROOT = Path(__file__).resolve().parents[1]
 MASTER_HEAD = "3313c01b8b58"
 LEGACY_HEAD = "9a7c5fdfaba6"
+PRESETS_REVISION = "f06b2d4a761c"
+CHECKPOINTS_REVISION = "f3a8c2d91045"
 
 
 def alembic(db_url, *args):
@@ -92,3 +94,39 @@ def test_upgrade_master_database(tmp_path, revision):
             assert db.execute("SELECT id, win_streak FROM game_wrestlers ORDER BY id").fetchall() == [
                 ("active", 3), ("legacy", 0)
             ]
+
+
+@pytest.mark.parametrize("revisions", [
+    (PRESETS_REVISION,), (CHECKPOINTS_REVISION,), (PRESETS_REVISION, CHECKPOINTS_REVISION)
+], ids=["presets", "checkpoints", "both"])
+def test_upgrade_from_presets_and_checkpoints(tmp_path, revisions):
+    db_path = tmp_path / "integration.db"
+    db_url = f"sqlite:///{db_path}"
+    for revision in revisions:
+        alembic(db_url, "upgrade", revision)
+
+    with sqlite3.connect(db_path) as db:
+        db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
+        db.execute("INSERT INTO game_federations (id, world_id, name) VALUES ('fed', 'world', 'Fed')")
+        if PRESETS_REVISION in revisions:
+            db.execute(
+                "INSERT INTO show_presets (id, world_id, federation_id, name, show_type, capacity, slots) "
+                "VALUES ('preset', 'world', 'fed', 'Weekly', 'weekly', 1000, '[]')"
+            )
+        if CHECKPOINTS_REVISION in revisions:
+            db.execute(
+                "INSERT INTO world_snapshots (id, world_id, table_counts, data, created_at) "
+                "VALUES ('snapshot', 'world', '{}', X'01', CURRENT_TIMESTAMP)"
+            )
+
+    alembic(db_url, "upgrade", "head")
+
+    assert_at_single_head(db_url, db_path)
+    with sqlite3.connect(db_path) as db:
+        assert db.execute("SELECT id FROM show_presets").fetchall() == (
+            [("preset",)] if PRESETS_REVISION in revisions else []
+        )
+        assert db.execute("SELECT id FROM world_snapshots").fetchall() == (
+            [("snapshot",)] if CHECKPOINTS_REVISION in revisions else []
+        )
+        assert db.execute("SELECT slot FROM show_segments").fetchall() == []

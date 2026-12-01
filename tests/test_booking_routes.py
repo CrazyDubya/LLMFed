@@ -212,21 +212,21 @@ def test_slot_fill_rejects_a_show_that_the_tick_completed(booking_client, match_
     from game_service.world_ticker import WorldTicker
 
     b = booking_client
-    require_open = show_service._require_open_show
+    lock_world = show_service.lock_world_for_tick
 
-    def finish_show_after_open_check(db, *args, **kwargs):
-        show = require_open(db, *args, **kwargs)
-        with b.sessions.begin() as ticking:
-            WorldTicker(ticking, b.world_id)._simulate_shows("2026-01-04", "2026-01-05")
-            assert ticking.get(ShowDB, b.show_id).is_completed
-        return show
+    def finish_show_before_booking_lock(db, world_id):
+        with b.sessions() as ticking:
+            WorldTicker(ticking, world_id).tick()
+        return lock_world(db, world_id)
 
-    monkeypatch.setattr(show_service, "_require_open_show", finish_show_after_open_check)
+    monkeypatch.setattr(show_service, "lock_world_for_tick", finish_show_before_booking_lock)
     response = b.client.post(f"/game/shows/{b.show_id}/matches", json={
         "participant_ids": b.wrestler_ids, "slot_id": match_slot,
     })
     assert response.status_code == 400, response.text
+    assert response.json()["message"] == "Cannot book segments on a completed show"
     with b.sessions() as db:
+        assert db.get(ShowDB, b.show_id).is_completed
         assert db.get(ShowSegmentDB, match_slot).slot == {"match_type": "singles"}
         assert not db.query(MatchDB).count()
 
