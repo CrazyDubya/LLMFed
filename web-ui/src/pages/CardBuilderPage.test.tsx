@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
 import { api } from '../api/client';
@@ -11,24 +11,26 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderBookingBookmark(cardResponse: Response) {
-  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
-    if (path === '/game/shows/show/card') return cardResponse;
+function renderBookingBookmark(getCard: () => Response) {
+  const fetchMock = vi.fn(async (path: string) => {
+    if (path === '/game/shows/show/card') return getCard();
     const responses: Record<string, unknown> = {
       '/game/auth/me': { id: 'user', username: 'promoter' },
       '/game/federations/fed/roster': [],
       '/game/federations/fed/championships': [],
     };
     return Response.json(responses[path] ?? {});
-  }));
+  });
+  vi.stubGlobal('fetch', fetchMock);
   Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
     .forEach(([key, value]) => localStorage.setItem(key, value));
   window.history.replaceState(null, '', '/show/show/book');
   render(<App />);
+  return fetchMock;
 }
 
 it('keeps a completed show bookmark read-only and links to the show viewer', async () => {
-  renderBookingBookmark(Response.json({
+  renderBookingBookmark(() => Response.json({
     show: { name: 'Completed Show', is_completed: true },
     segments: [],
   }));
@@ -39,8 +41,55 @@ it('keeps a completed show bookmark read-only and links to the show viewer', asy
   expect(screen.getByRole('link', { name: 'View Show' }).getAttribute('href')).toBe('/show/show');
 });
 
+it.each(['tick', 'connected'])('locks the open card on %s without refetching booking lists', async type => {
+  let completed = false;
+  const getCard = vi.fn(() => Response.json({
+    show: { name: 'Live Show', world_id: 'card-world', game_date: '2026-01-03', is_completed: completed },
+    segments: [],
+  }));
+  const sockets: TestSocket[] = [];
+  class TestSocket {
+    readonly url: string;
+    onmessage?: (event: { data: string }) => void;
+    close = vi.fn();
+    constructor(url: string) {
+      this.url = url;
+      sockets.push(this);
+    }
+  }
+  vi.stubGlobal('WebSocket', TestSocket);
+  const fetchMock = renderBookingBookmark(getCard);
+
+  await screen.findByRole('heading', { name: 'Book a Match' });
+  expect(screen.getByRole('button', { name: /Add Promo Segment/ })).toBeDefined();
+  const [socket] = sockets;
+  const send = (type: string, game_date?: string, world_id = 'card-world') => act(async () => {
+    socket?.onmessage?.({ data: JSON.stringify({ type, game_date, world_id }) });
+  });
+  await send('tick', '2026-01-02');
+  await send('tick', '2026-01-03', 'other-world');
+  expect(getCard).toHaveBeenCalledTimes(1);
+  await send('connected');
+  expect(screen.getByRole('heading', { name: 'Book a Match' })).toBeDefined();
+
+  completed = true;
+  await send(type, type === 'tick' ? '2026-01-03' : undefined);
+  await screen.findByText('This show is complete. Its card can no longer be edited.');
+  expect(screen.queryByRole('heading', { name: 'Book a Match' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Add Promo Segment/ })).toBeNull();
+  expect(socket?.url).toMatch(/\/ws\/card-world$/);
+  expect(socket?.close).toHaveBeenCalledTimes(1);
+
+  await send('tick', '2026-01-04');
+  expect(getCard).toHaveBeenCalledTimes(3);
+  expect(fetchMock.mock.calls.map(([path]) => path).filter(path => path.startsWith('/game/federations/fed/'))).toEqual([
+    '/game/federations/fed/roster',
+    '/game/federations/fed/championships',
+  ]);
+});
+
 it('shows only the load error when the bookmarked show is missing', async () => {
-  renderBookingBookmark(Response.json({ message: 'Show not found' }, { status: 404 }));
+  renderBookingBookmark(() => Response.json({ message: 'Show not found' }, { status: 404 }));
 
   await screen.findByText('Show not found');
   expect(screen.queryByRole('heading', { name: 'Current Card' })).toBeNull();
