@@ -134,6 +134,22 @@ class TestFedRoster:
 
 
 class TestCLIExitCodes:
+    def test_create_world_before_init(self, monkeypatch):
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        import cli.main as cli_main
+
+        engine = create_engine("sqlite:///:memory:")
+        monkeypatch.setattr(cli_main, "_get_db", sessionmaker(bind=engine))
+        try:
+            result = runner.invoke(app, ["world", "create", "Test World"])
+        finally:
+            engine.dispose()
+
+        assert result.exit_code == 1, result.output
+        assert "Error: (sqlite3.OperationalError) no such table: worlds" in result.stderr
+        assert not result.stdout
+
     @pytest.mark.parametrize("group", ["world", "sim"])
     def test_status_missing_world(self, replay_db, group):
         result = runner.invoke(app, [group, "status", "missing-world"])

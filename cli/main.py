@@ -118,7 +118,8 @@ def world_create(name: str = typer.Argument(..., help="World name")):
             title="New World",
         ))
     except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
+        error_console.print(f"Error: {e}", style="red", markup=False)
+        raise typer.Exit(1)
     finally:
         db.close()
 
