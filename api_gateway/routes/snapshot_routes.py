@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from agent_service.database import get_db_sync
 from api_gateway.security import get_current_user, TokenData
 from game_service.snapshot_service import (
+    SnapshotLimitError,
     delete_snapshot,
     get_snapshot,
     list_snapshots,
@@ -116,6 +117,8 @@ def api_create_snapshot(
             snapshot_type=body.snapshot_type,
             created_by_user_id=current_user.user_id,
         )
+    except SnapshotLimitError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 

@@ -123,6 +123,13 @@ def create_snapshot(
     }
 
 
+MAX_SNAPSHOTS_PER_WORLD = 20
+
+
+class SnapshotLimitError(ValueError):
+    """Raised when a world already has the maximum allowed checkpoints."""
+
+
 def save_snapshot(
     db: Session,
     world_id: str,
@@ -130,9 +137,21 @@ def save_snapshot(
     description: str = "",
     snapshot_type: str = "manual",
     created_by_user_id: Optional[str] = None,
+    max_per_world: int = MAX_SNAPSHOTS_PER_WORLD,
 ):
     """Create a world snapshot and persist it in the world_snapshots table."""
     from models.core_models import SnapshotDB
+
+    existing_count = (
+        db.query(SnapshotDB.id)
+        .filter(SnapshotDB.world_id == world_id)
+        .count()
+    )
+    if existing_count >= max_per_world:
+        raise SnapshotLimitError(
+            f"Checkpoint limit reached ({max_per_world} per world). "
+            "Delete an older checkpoint before saving a new one."
+        )
 
     result = create_snapshot(
         db,

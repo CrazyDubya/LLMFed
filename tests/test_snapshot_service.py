@@ -575,3 +575,21 @@ class TestDatabaseCheckpoints:
         assert db_session.get(PlayerDB, promoter.id).federation_id == fed_a.id
         assert db_session.get(PlayerDB, wrestler_player.id).wrestler_id == wrestler_b.id
 
+    def test_save_snapshot_enforces_per_world_quota(self, db_session, world_with_data):
+        from game_service.snapshot_service import (
+            SnapshotLimitError,
+            delete_snapshot,
+            save_snapshot,
+        )
+
+        s1 = save_snapshot(db_session, world_with_data.id, name="Save 1", max_per_world=2)
+        save_snapshot(db_session, world_with_data.id, name="Save 2", max_per_world=2)
+
+        with pytest.raises(SnapshotLimitError):
+            save_snapshot(db_session, world_with_data.id, name="Save 3", max_per_world=2)
+
+        assert delete_snapshot(db_session, s1.id) is True
+        s3 = save_snapshot(db_session, world_with_data.id, name="Save 3", max_per_world=2)
+        assert s3.name == "Save 3"
+
+
