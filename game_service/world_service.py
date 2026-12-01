@@ -137,9 +137,10 @@ def _generate_career_goals(age: int, *, player_controlled: bool = False) -> list
     goals = []
 
     if age < 25:
-        goals.append(random.choice([
-            "win_first_title", "prove_myself", "make_it_to_main_event",
-        ]))
+        rookie_goals = ["win_first_title", "prove_myself"]
+        if not player_controlled:
+            rookie_goals.append("make_it_to_main_event")
+        goals.append(random.choice(rookie_goals))
     elif age < 32:
         goals.append(random.choice([
             "become_champion", "main_event_ppv", "build_legacy",

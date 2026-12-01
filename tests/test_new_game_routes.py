@@ -73,6 +73,21 @@ def test_new_player_wrestler_has_active_career_goals(game_api, join):
                    for goal in goals)
 
 
+def test_new_player_wrestler_cannot_roll_main_event_push_goal(game_api, monkeypatch):
+    client, sessions = game_api
+    choose = world_service.random.choice
+
+    def prefer_main_event(options):
+        return "make_it_to_main_event" if "make_it_to_main_event" in options else choose(options)
+
+    monkeypatch.setattr(world_service.random, "choice", prefer_main_event)
+    response = _new_game(client, player_type="wrestler", wrestler_name="Thunder Rose")
+    assert response.status_code == 201, response.text
+    with sessions() as db:
+        wrestler = db.get(GameWrestlerDB, response.json()["wrestler_id"])
+        assert "make_it_to_main_event" not in wrestler.career_goals
+
+
 def test_invalid_new_game_leaves_no_world_and_retry_creates_one(game_api):
     client, sessions = game_api
     response = _new_game(client, player_type="promoter", federation_name="F" * 101)
