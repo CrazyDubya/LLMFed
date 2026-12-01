@@ -13,6 +13,8 @@ from sqlalchemy import create_engine
 ROOT = Path(__file__).resolve().parents[1]
 MASTER_HEAD = "3313c01b8b58"
 LEGACY_HEAD = "9a7c5fdfaba6"
+PRESETS_REVISION = "f06b2d4a761c"
+CHECKPOINTS_REVISION = "f3a8c2d91045"
 
 
 def alembic(db_url, *args):
@@ -92,3 +94,93 @@ def test_upgrade_master_database(tmp_path, revision):
             assert db.execute("SELECT id, win_streak FROM game_wrestlers ORDER BY id").fetchall() == [
                 ("active", 3), ("legacy", 0)
             ]
+
+
+@pytest.mark.parametrize(
+    ("revisions", "chained", "offline"),
+    [
+        ((PRESETS_REVISION,), False, False),
+        ((CHECKPOINTS_REVISION,), False, False),
+        ((PRESETS_REVISION, CHECKPOINTS_REVISION), False, False),
+        ((PRESETS_REVISION, CHECKPOINTS_REVISION), True, False),
+        ((PRESETS_REVISION, CHECKPOINTS_REVISION), True, True),
+    ],
+    ids=["presets", "checkpoints", "both", "chained", "chained-offline"],
+)
+def test_upgrade_from_presets_and_checkpoints(tmp_path, revisions, chained, offline):
+    db_path = tmp_path / "integration.db"
+    db_url = f"sqlite:///{db_path}"
+    had_presets = PRESETS_REVISION in revisions
+    had_checkpoints = CHECKPOINTS_REVISION in revisions
+    slot = '{"match_type": "singles"}'
+    preset_slots = '[{"segment_type": "match", "match_type": "singles"}]'
+    table_counts, snapshot_data = '{"shows": 1}', b"\x01\x02"
+    for revision in revisions:
+        alembic(db_url, "upgrade", revision)
+    if chained:
+        alembic(db_url, "stamp", "--purge", PRESETS_REVISION)
+
+    with sqlite3.connect(db_path) as db:
+        heads = db.execute("SELECT version_num FROM alembic_version").fetchall()
+        expected_heads = {PRESETS_REVISION} if chained else set(revisions)
+        assert {revision for (revision,) in heads} == expected_heads
+        tables = db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        installed_tables = {name for (name,) in tables.fetchall()}
+        assert ("show_presets" in installed_tables) == had_presets
+        assert ("world_snapshots" in installed_tables) == had_checkpoints
+        db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
+        db.execute(
+            "INSERT INTO game_federations (id, world_id, name) "
+            "VALUES ('fed', 'world', 'Fed')"
+        )
+        db.execute(
+            "INSERT INTO shows (id, world_id, federation_id, name, game_date) "
+            "VALUES ('show', 'world', 'fed', 'Weekly', '2026-01-02')"
+        )
+        db.execute(
+            "INSERT INTO show_segments (id, show_id, position, segment_type) "
+            "VALUES ('segment', 'show', 1, 'match')"
+        )
+        if had_presets:
+            db.execute(
+                "INSERT INTO show_presets "
+                "(id, world_id, federation_id, name, show_type, capacity, slots) "
+                "VALUES ('preset', 'world', 'fed', 'Weekly', 'weekly', 1000, ?)",
+                (preset_slots,),
+            )
+            db.execute(
+                "UPDATE show_segments SET slot = ? WHERE id = 'segment'", (slot,)
+            )
+        if had_checkpoints:
+            db.execute(
+                "INSERT INTO world_snapshots "
+                "(id, world_id, table_counts, data, created_at) "
+                "VALUES ('snapshot', 'world', ?, ?, CURRENT_TIMESTAMP)",
+                (table_counts, snapshot_data),
+            )
+
+    if offline:
+        sql = alembic(db_url, "upgrade", f"{PRESETS_REVISION}:head", "--sql")
+        with sqlite3.connect(db_path) as db:
+            db.executescript(sql)
+    else:
+        alembic(db_url, "upgrade", "head")
+
+    assert_at_single_head(db_url, db_path)
+    with sqlite3.connect(db_path) as db:
+        assert db.execute("SELECT id, name, slots FROM show_presets").fetchall() == (
+            [("preset", "Weekly", preset_slots)] if had_presets else []
+        )
+        snapshots = db.execute("SELECT id, table_counts, data FROM world_snapshots")
+        assert snapshots.fetchall() == (
+            [("snapshot", table_counts, snapshot_data)] if had_checkpoints else []
+        )
+        indexes = db.execute("SELECT name FROM pragma_index_list('world_snapshots')")
+        assert {
+            "ix_world_snapshots_created_at",
+            "ix_world_snapshots_created_by_user_id",
+            "ix_world_snapshots_world_id",
+        } <= {name for (name,) in indexes}
+        assert db.execute("SELECT id, slot FROM show_segments").fetchall() == [
+            ("segment", slot if had_presets else None)
+        ]

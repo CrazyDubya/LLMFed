@@ -15,6 +15,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # A briefly chained presets revision can already have installed this schema.
     op.create_table(
         "world_snapshots",
         sa.Column("id", sa.String(), nullable=False),
@@ -33,10 +34,26 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["world_id"], ["worlds.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["created_by_user_id"], ["users.id"]),
         sa.PrimaryKeyConstraint("id"),
+        if_not_exists=True,
     )
-    op.create_index("ix_world_snapshots_world_id", "world_snapshots", ["world_id"])
-    op.create_index("ix_world_snapshots_created_by_user_id", "world_snapshots", ["created_by_user_id"])
-    op.create_index("ix_world_snapshots_created_at", "world_snapshots", ["created_at"])
+    op.create_index(
+        "ix_world_snapshots_world_id",
+        "world_snapshots",
+        ["world_id"],
+        if_not_exists=True,
+    )
+    op.create_index(
+        "ix_world_snapshots_created_by_user_id",
+        "world_snapshots",
+        ["created_by_user_id"],
+        if_not_exists=True,
+    )
+    op.create_index(
+        "ix_world_snapshots_created_at",
+        "world_snapshots",
+        ["created_at"],
+        if_not_exists=True,
+    )
 
 
 def downgrade() -> None:
