@@ -82,6 +82,16 @@ export interface Championship {
 
 export type ShowStatus = 'all' | 'completed' | 'upcoming';
 
+interface MatchupHistory {
+  total_matches: number;
+  a_wins: number;
+  b_wins: number;
+  draws: number;
+  other_wins: number;
+  avg_match_rating: number;
+  best_match_rating: number;
+}
+
 interface WorldShowsPage {
   shows: ShowSummary[];
   counts: Record<ShowStatus, number>;
@@ -266,6 +276,9 @@ export const api = {
 
   getShowCard: (showId: string, signal?: AbortSignal) =>
     request<any>(`/shows/${showId}/card`, { signal }),
+
+  getMatchupHistory: (worldId: string, a: string, b: string, signal?: AbortSignal) =>
+    request<MatchupHistory>(`/analytics/world/${worldId}/head-to-head?${new URLSearchParams({ a, b })}`, { signal }),
 
   bookMatch: (showId: string, data: {
     participant_ids: string[]; match_type?: string; stipulation?: string;
