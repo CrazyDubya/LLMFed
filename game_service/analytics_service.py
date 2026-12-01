@@ -6,10 +6,10 @@ match quality trends, storyline heat, and head-to-head comparisons.
 """
 
 import logging
+import math
 from typing import Dict, Any, List, Optional
-from collections import defaultdict
 
-from sqlalchemy import case, func
+from sqlalchemy import Integer, case, cast, func
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -135,9 +135,10 @@ def match_quality_distribution(
     """Match rating distribution (star rating histogram)."""
     from models.show_models import MatchDB, ShowDB, ShowSegmentDB
 
-    query = db.query(MatchDB.match_rating).filter(
+    rating = MatchDB.match_rating
+    query = db.query(rating).filter(
         MatchDB.world_id == world_id,
-        MatchDB.match_rating.isnot(None),
+        rating.isnot(None),
     )
     if federation_id:
         # Matches don't carry a federation_id directly — join through the
@@ -149,22 +150,40 @@ def match_quality_distribution(
             .filter(ShowDB.federation_id == federation_id)
         )
 
-    ratings = [r[0] for r in query.all()]
+    doubled = rating * 2
+    integer = cast(doubled, Integer)
+    # A float-to-integer cast may round or truncate depending on the database.
+    lower = integer - case((integer > doubled, 1), else_=0)
+    fraction = doubled - lower
+    bucket = (lower + case(
+        (fraction < 0.5, 0),
+        (fraction > 0.5, 1),
+        else_=func.abs(lower % 2),
+    )).label("rating_bucket")
+    groups = query.with_entities(
+        bucket, func.count(), func.sum(rating), func.min(rating), func.max(rating),
+    ).group_by(bucket).all()
 
-    if not ratings:
+    if not groups:
         return {"total_matches": 0, "distribution": {}}
 
-    # Bucket into half-star increments
-    buckets = defaultdict(int)
-    for r in ratings:
-        bucket = round(r * 2) / 2  # Round to nearest 0.5
-        buckets[f"{bucket:.1f}"] += 1
+    total = sum(count for _, count, _, _, _ in groups)
+    average = math.fsum(subtotal for _, _, subtotal, _, _ in groups) / total
+    minimum = min(low for _, _, _, low, _ in groups)
+    maximum = max(high for _, _, _, _, high in groups)
+    buckets = {f"{bucket / 2:.1f}": count for bucket, count, _, _, _ in groups}
+
+    # Neither SQL SUM nor regrouping floats guarantees Python sum's rounding.
+    # Only stream ratings when accumulated error could change the displayed cent.
+    error = 4 * total * math.ulp(1.0) * max(abs(minimum), abs(maximum))
+    if round(average - error, 2) != round(average + error, 2):
+        average = sum(value for (value,) in query.yield_per(1000)) / total
 
     return {
-        "total_matches": len(ratings),
-        "avg_rating": round(sum(ratings) / len(ratings), 2),
-        "min_rating": round(min(ratings), 2),
-        "max_rating": round(max(ratings), 2),
+        "total_matches": total,
+        "avg_rating": round(average, 2),
+        "min_rating": round(minimum, 2),
+        "max_rating": round(maximum, 2),
         "distribution": dict(sorted(buckets.items())),
     }
 

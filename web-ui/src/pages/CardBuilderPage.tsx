@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, Navigate, useParams, useNavigate } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
 import { api, type ShowSummary } from '../api/client';
+import { useWorldSocket } from '../hooks/useWorldSocket';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, type PromoDetails } from '../utils/promo';
@@ -32,6 +33,8 @@ interface Segment extends PromoDetails {
   participants: MatchParticipant[];
 }
 
+type CardShow = Pick<ShowSummary, 'name' | 'game_date' | 'venue' | 'is_completed' | 'is_canceled'> & { world_id: string };
+
 export default function CardBuilderPage() {
   const { showId } = useParams<{ showId: string }>();
   const { worldId, federationId } = useGame();
@@ -42,7 +45,7 @@ export default function CardBuilderPage() {
 function CardBuilder({ showId, federationId }: { showId: string; federationId: string | null }) {
   const navigate = useNavigate();
 
-  const [show, setShow] = useState<Pick<ShowSummary, 'name' | 'game_date' | 'venue' | 'is_completed' | 'is_canceled'> | null>(null);
+  const [show, setShow] = useState<CardShow | null>(null);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [roster, setRoster] = useState<Wrestler[]>([]);
   const [championships, setChampionships] = useState<any[]>([]);
@@ -67,8 +70,10 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [loading, setLoading] = useState(true);
   const [booking, setBooking] = useState(false);
   const [error, setError] = useState('');
+  const liveRefresh = useRef<AbortController | null>(null);
 
   const loadData = async () => {
+    liveRefresh.current?.abort();
     setLoading(true);
     setShow(null);
     setError('');
@@ -97,7 +102,33 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
 
   useEffect(() => {
     loadData();
+    return () => liveRefresh.current?.abort();
   }, [showId, federationId]);
+
+  const pendingShow = show?.is_completed === false && !show.is_canceled ? show : null;
+  const refreshCard = async () => {
+    liveRefresh.current?.abort();
+    const controller = new AbortController();
+    liveRefresh.current = controller;
+    try {
+      const card = await api.getShowCard(showId, controller.signal);
+      if (controller.signal.aborted) return;
+      setShow(card.show);
+      setSegments(card.segments);
+    } catch {
+      // Keep the current card visible and retry on the next eligible frame.
+    }
+  };
+
+  useWorldSocket(pendingShow?.world_id ?? null, {
+    onMessage: event => {
+      if (!pendingShow || (event.world_id && event.world_id !== pendingShow.world_id)) return;
+      if (event.type === 'connected' ||
+          (event.type === 'tick' && (!event.game_date || event.game_date >= pendingShow.game_date))) {
+        void refreshCard();
+      }
+    },
+  });
 
   const toggleWrestler = (id: string) => {
     if (id === plannedWinner) setPlannedWinner('');

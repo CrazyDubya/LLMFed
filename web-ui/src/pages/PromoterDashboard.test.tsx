@@ -178,6 +178,55 @@ it('shows a newly booked show with its Build Card action after the dashboard rel
   await screen.findByRole('heading', { name: `Card Builder: ${created.name}` });
 });
 
+it('ignores repeat show bookings until the create request and dashboard refresh settle', async () => {
+  const endpoint = '/game/federations/booking-fed/shows';
+  const create = deferredResponse();
+  const refresh = deferredResponse();
+  const postShow = vi.fn()
+    .mockReturnValueOnce(create.promise)
+    .mockImplementation(() => Response.json({}, { status: 201 }));
+  const loadShows = vi.fn()
+    .mockImplementationOnce(() => Response.json([]))
+    .mockReturnValueOnce(refresh.promise)
+    .mockImplementation(() => Response.json([]));
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === endpoint && options?.method === 'POST') return postShow();
+    if (path === `${endpoint}?limit=20&order=booking`) return loadShows();
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'booking-user', username: 'promoter' },
+      '/game/federations/booking-fed': { name: 'Summit Wrestling' },
+    };
+    return Response.json(responses[path] ?? []);
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'booking-world', federationId: 'booking-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  fireEvent.click(screen.getByRole('button', { name: 'Shows' }));
+
+  const bookButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Book New Show' });
+  act(() => {
+    fireEvent.click(bookButton);
+    fireEvent.click(bookButton);
+  });
+  expect(postShow).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Booking Show...' }).disabled).toBe(true);
+
+  await act(async () => create.resolve(Response.json({}, { status: 201 })));
+  expect(loadShows).toHaveBeenCalledTimes(2);
+  const pendingButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Booking Show...' });
+  expect(pendingButton.disabled).toBe(true);
+  fireEvent.click(pendingButton);
+  expect(postShow).toHaveBeenCalledTimes(1);
+
+  await act(async () => refresh.resolve(Response.json([])));
+  expect(bookButton.disabled).toBe(false);
+  await act(async () => fireEvent.click(bookButton));
+  expect(postShow).toHaveBeenCalledTimes(2);
+});
+
 it('shows written world news separately from the Live Feed', async () => {
   const headline = 'Weekly Dirt Sheet: Behind the Curtain';
   const rumors = [
@@ -276,15 +325,21 @@ async function renderRefreshDashboard() {
     close() {}
   }
   vi.stubGlobal('WebSocket', Socket);
+  const signing = deferredResponse();
+  const submitAction = vi.fn(() => signing.promise);
   const advance = deferredResponse();
+  const advanceWorld = vi.fn(() => advance.promise);
   let federationResponse: Promise<Response> | undefined;
-  const fetchMock = vi.fn(async (path: string) => {
-    if (path === `${worldPath}/tick?days=1`) return advance.promise;
+  const fetchMock = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === `${worldPath}/actions` && options?.method === 'POST') return submitAction();
+    if (path === `${worldPath}/tick?days=1` && options?.method === 'POST') return advanceWorld();
     if (path === federationPath && federationResponse) return federationResponse;
     const responses: Record<string, unknown> = {
       '/game/auth/me': { id: 'refresh-user', username: 'promoter' },
       [worldPath]: { current_game_date: '2026-01-01', current_tick: 1 },
       [federationPath]: { name: 'Summit Wrestling' },
+      [`${worldPath}/free-agents`]: [{ id: 'razor', name: 'Razor Rock', condition: 100 }],
+      [`${worldPath}/stables?federation_id=refresh-fed`]: [{ id: 'stable-1', name: 'The Wolfpack' }],
     };
     return Response.json(responses[path] ?? []);
   });
@@ -300,6 +355,9 @@ async function renderRefreshDashboard() {
     Socket.current.onmessage?.({ data: JSON.stringify({ type, tick }) });
   return {
     advance,
+    advanceWorld,
+    signing,
+    submitAction,
     emit,
     burst: (tick: number) => {
       emit('tick', tick);
@@ -329,6 +387,43 @@ async function renderRefreshDashboard() {
     ).toEqual(Array.from({ length: count }, () => routes).flat().sort()),
   };
 }
+
+it('signs once and advances one day when Sign is clicked twice while pending', async () => {
+  const { signing, submitAction, advance, advanceWorld } = await renderRefreshDashboard();
+  fireEvent.click(screen.getByRole('button', { name: 'Free Agents (1)' }));
+  const getSign = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Sign' });
+  const sign = getSign();
+  act(() => {
+    fireEvent.click(sign);
+    fireEvent.click(sign);
+  });
+  expect(submitAction).toHaveBeenCalledTimes(1);
+  expect(advanceWorld).not.toHaveBeenCalled();
+  expect(sign.disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next Day' }).disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next Week' }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Factions (1)' }));
+  fireEvent.click(screen.getByRole('heading', { name: 'The Wolfpack' }));
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Dissolve' }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Free Agents (1)' }));
+
+  await act(async () => signing.resolve(Response.json({ status: 'pending' }, { status: 202 })));
+  expect(advanceWorld).toHaveBeenCalledTimes(1);
+  expect(getSign().disabled).toBe(true);
+  await act(async () => advance.resolve(Response.json({ current_tick: 2 })));
+  expect(getSign().disabled).toBe(false);
+});
+
+it('reenables Sign without advancing the day when signing fails', async () => {
+  const { signing, advanceWorld } = await renderRefreshDashboard();
+  fireEvent.click(screen.getByRole('button', { name: 'Free Agents (1)' }));
+  const sign = screen.getByRole<HTMLButtonElement>('button', { name: 'Sign' });
+  fireEvent.click(sign);
+  await act(async () => signing.resolve(Response.json({ message: 'Could not sign' }, { status: 500 })));
+  expect(screen.getByText('Could not sign')).toBeTruthy();
+  expect(advanceWorld).not.toHaveBeenCalled();
+  expect(sign.disabled).toBe(false);
+});
 
 it.each(['before', 'after'] as const)('refreshes once when the tick burst arrives %s the Next Day response', async (when) => {
   const { advance, burst, expectRefreshes } = await renderRefreshDashboard();

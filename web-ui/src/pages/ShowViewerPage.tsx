@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useParams, useNavigate } from 'react-router-dom';
-import { api, type ShowSummary } from '../api/client';
+import { Link, useParams, useNavigate } from 'react-router-dom';
+import { api, ApiError, type ShowSummary } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
@@ -149,6 +149,21 @@ export default function ShowViewerPage() {
     return (
       <div className="min-h-screen bg-[#0f0f14] flex items-center justify-center text-gray-400">
         Loading show...
+      </div>
+    );
+  }
+
+  if (error && (!showData || (error instanceof ApiError && error.status === 404))) {
+    return (
+      <div className="min-h-screen bg-[#0f0f14]">
+        <div className="max-w-4xl mx-auto px-6 pt-6">
+          <p role="alert" className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
+            {getErrorMessage(error)}
+          </p>
+          <Link to="/shows" className="inline-block mt-4 text-sm text-amber-400 hover:text-amber-300">
+            Back to Shows Hub
+          </Link>
+        </div>
       </div>
     );
   }

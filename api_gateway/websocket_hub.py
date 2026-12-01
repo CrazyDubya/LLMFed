@@ -199,6 +199,29 @@ def stop_reaper():
 # Public helpers for game services to push updates
 # ---------------------------------------------------------------------------
 
+async def publish_tick(world_id: str, result: dict, *, auto: bool):
+    """Send the final tick snapshot, then completion notices in day order."""
+    day_results = result["day_results"]
+    await manager.broadcast_to_world(world_id, {
+        "type": "tick",
+        "world_id": world_id,
+        "game_date": result["new_game_date"],
+        "tick": result["new_tick"],
+        "events": day_results[-1]["events"] if day_results else [],
+        "auto": auto,
+    })
+
+    for day in day_results:
+        for event in day["events"]:
+            description = event.lower()
+            if "show" in description and "completed" in description:
+                await manager.broadcast_to_world(world_id, {
+                    "type": "show_completed",
+                    "world_id": world_id,
+                    "description": event,
+                })
+
+
 async def notify_world(world_id: str, event_type: str, data: dict):
     """Push a typed event to all subscribers of a world.
 

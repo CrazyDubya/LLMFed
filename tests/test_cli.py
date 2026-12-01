@@ -237,6 +237,14 @@ class TestCLIExitCodes:
         assert f"Name: {name}" in result.stdout
         assert not result.stderr
 
+    @pytest.mark.parametrize("name", ["ScoutEvidence\\", "ScoutEvidence [/bold]\\"], ids=["plain", "markup"])
+    def test_create_world_prints_trailing_backslash_literally(self, replay_db, name):
+        result = runner.invoke(app, ["world", "create", name], env={"COLUMNS": "80"})
+
+        assert result.exit_code == 0, result.output
+        assert result.stdout.count(f"Name: {name} ") == 1, result.stdout
+        assert not result.stderr
+
     @pytest.mark.parametrize("args", [["list"], ["status", "markup-world"]], ids=["list", "status"])
     @pytest.mark.parametrize("name", ["API name [/house]", "API name [/house] \\"], ids=["markup", "backslash"])
     def test_world_reads_print_name_literally(self, replay_db, monkeypatch, args, name):

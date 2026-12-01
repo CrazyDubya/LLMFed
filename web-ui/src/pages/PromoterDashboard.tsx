@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useGame } from '../context/GameContext';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
@@ -73,9 +73,9 @@ export default function PromoterDashboard() {
   const {
     federation, roster, freeAgents, shows, championships, news,
     worldData, storylines, stables, managerBonds, managers,
-    advancing, error, setError,
+    advancing, dayActionPending, error, setError,
     onTick, onShowCompleted, onReconnect,
-    loadData, advanceDay, signWrestler,
+    loadData, advanceDay, signWrestler, dissolveStable,
   } = usePromoterData(worldId, federationId);
   const budget: number = federation?.budget ?? 0;
   const roundedBudgetMagnitude = Math.round(Math.abs(budget));
@@ -83,6 +83,8 @@ export default function PromoterDashboard() {
 
   const [tab, setTab] = useState<TabKey>('warroom');
   const [expandedStable, setExpandedStable] = useState<string | null>(null);
+  const [bookingShow, setBookingShow] = useState(false);
+  const showBookingInFlight = useRef(false);
   // Form states for management actions
   const [showStableForm, setShowStableForm] = useState(false);
   const [showManagerForm, setShowManagerForm] = useState(false);
@@ -138,14 +140,14 @@ export default function PromoterDashboard() {
             </span>
             <button
               onClick={() => advanceDay(1)}
-              disabled={advancing}
+              disabled={dayActionPending}
               className="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
             >
               {advancing ? 'Advancing...' : 'Next Day'}
             </button>
             <button
               onClick={() => advanceDay(7)}
-              disabled={advancing}
+              disabled={dayActionPending}
               className="px-4 py-2 bg-amber-700 hover:bg-amber-600 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
             >
               Next Week
@@ -279,7 +281,7 @@ export default function PromoterDashboard() {
                     <td className="p-3 text-center text-gray-300">{w.popularity}</td>
                     <td className="p-3 text-center text-gray-300">{w.condition}%</td>
                     <td className="p-3 text-center">
-                      <button onClick={() => signWrestler(w.id)} className="px-3 py-1 bg-green-700 hover:bg-green-600 text-white rounded text-xs transition-colors">Sign</button>
+                      <button onClick={() => signWrestler(w.id)} disabled={dayActionPending} className="px-3 py-1 bg-green-700 enabled:hover:bg-green-600 disabled:bg-gray-700 text-white rounded text-xs transition-colors">Sign</button>
                     </td>
                   </tr>
                 ))}
@@ -297,7 +299,9 @@ export default function PromoterDashboard() {
             <div className="flex justify-end mb-2">
               <button
                 onClick={async () => {
-                  if (!worldId || !federationId) return;
+                  if (!worldId || !federationId || showBookingInFlight.current) return;
+                  showBookingInFlight.current = true;
+                  setBookingShow(true);
                   try {
                     const nextDate = worldData?.current_game_date || '2026-01-01';
                     await api.createShow(federationId, {
@@ -308,11 +312,17 @@ export default function PromoterDashboard() {
                       game_date: nextDate,
                     });
                     await loadData();
-                  } catch (err) { setError(getErrorMessage(err)); }
+                  } catch (err) {
+                    setError(getErrorMessage(err));
+                  } finally {
+                    showBookingInFlight.current = false;
+                    setBookingShow(false);
+                  }
                 }}
-                className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded text-sm"
+                disabled={bookingShow}
+                className="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm"
               >
-                Book New Show
+                {bookingShow ? 'Booking Show...' : 'Book New Show'}
               </button>
             </div>
             {shows.map(s => (
@@ -497,7 +507,8 @@ export default function PromoterDashboard() {
             formData={formData}
             setFormData={setFormData}
             loadData={loadData}
-            advanceDay={advanceDay}
+            dayActionPending={dayActionPending}
+            dissolveStable={dissolveStable}
             setError={setError}
           />
         )}

@@ -33,7 +33,8 @@ it('requires the leader and a distinct additional founding member', async () => 
         formData={formData}
         setFormData={setFormData}
         loadData={async () => {}}
-        advanceDay={async () => {}}
+        dayActionPending={false}
+        dissolveStable={async () => {}}
         setError={() => {}}
       />
     );

@@ -29,6 +29,7 @@ function createRefreshState(scope: Scope) {
     lastSocketTick: unknownTick,
     timeline: 0,
     advancing: 0,
+    dayActionPending: false,
     deferredTick: null as number | null,
   };
 }
@@ -52,6 +53,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
   const [managerBonds, setManagerBonds] = useState<any[]>([]);
   const [managers, setManagers] = useState<any[]>([]);
   const [advancingScope, setAdvancingScope] = useState<Scope | null>(null);
+  const [dayActionScope, setDayActionScope] = useState<Scope | null>(null);
   const [error, setError] = useState('');
 
   const scope = useMemo(() => ({ worldId, federationId }), [worldId, federationId]);
@@ -183,13 +185,17 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     return requestRefresh(refresh, unknownTick);
   }, [getRefresh, requestRefresh]);
 
-  const advanceDay = useCallback(async (days: number = 1) => {
+  const runDayAction = useCallback(async (days: number, submit?: () => Promise<unknown>) => {
     const refresh = getRefresh();
-    if (!worldId || !refresh) return;
-    const { timeline } = refresh;
-    setAdvancingScope(scope);
-    refresh.advancing++;
+    if (!worldId || !refresh?.active || refresh.dayActionPending) return;
+    refresh.dayActionPending = true;
+    setDayActionScope(scope);
     try {
+      if (submit) await submit();
+      if (!refresh.active) return;
+      const { timeline } = refresh;
+      setAdvancingScope(scope);
+      refresh.advancing++;
       let tick: number;
       try {
         const result = await api.advanceWorld(worldId, days);
@@ -209,24 +215,29 @@ export function usePromoterData(worldId: string | null, federationId: string | n
         await requestRefresh(refresh, tick);
       }
     } finally {
-      if (refresh.active && !refresh.advancing) setAdvancingScope(null);
+      refresh.dayActionPending = false;
+      if (refresh.active) {
+        setAdvancingScope(null);
+        setDayActionScope(null);
+      }
     }
   }, [worldId, scope, getRefresh, requestRefresh]);
 
+  const advanceDay = useCallback((days = 1) => runDayAction(days), [runDayAction]);
+
   const signWrestler = useCallback(async (wrestlerId: string) => {
-    const refresh = getRefresh();
-    if (!worldId || !federationId || !refresh) return;
-    try {
-      await api.submitAction(worldId, 'sign_wrestler', {
-        wrestler_id: wrestlerId,
-        federation_id: federationId,
-        salary_weekly: 2000,
-      });
-      if (refresh.active) await advanceDay(1);
-    } catch (err) {
-      if (refresh.active) setError(getErrorMessage(err));
-    }
-  }, [worldId, federationId, advanceDay, getRefresh]);
+    if (!worldId || !federationId) return;
+    await runDayAction(1, () => api.submitAction(worldId, 'sign_wrestler', {
+      wrestler_id: wrestlerId,
+      federation_id: federationId,
+      salary_weekly: 2000,
+    }));
+  }, [worldId, federationId, runDayAction]);
+
+  const dissolveStable = useCallback(async (stableId: string) => {
+    if (!worldId) return;
+    await runDayAction(1, () => api.submitAction(worldId, 'dissolve_stable', { stable_id: stableId }));
+  }, [worldId, runDayAction]);
 
   return {
     // Data state
@@ -243,6 +254,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     managers,
     // UI state
     advancing: advancingScope === scope,
+    dayActionPending: dayActionScope === scope,
     error,
     setError,
     onTick,
@@ -252,5 +264,6 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     loadData,
     advanceDay,
     signWrestler,
+    dissolveStable,
   };
 }

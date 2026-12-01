@@ -565,6 +565,52 @@ class TestNewsGeneration:
             ("In a shocking development at Title Night", logs[0].description),
         ]
 
+    @pytest.mark.parametrize("vacant", [False, True], ids=["champion-absent", "vacant"])
+    def test_show_title_match_uses_reigning_champion_at_bell_time(
+        self, db_session, monkeypatch, vacant,
+    ):
+        from core_engine.match_engine import MatchResult, MatchSimulator
+        from game_service.show_service import book_match, create_show
+        from game_service.show_simulation_service import simulate_show
+
+        title_match_flags = []
+
+        def simulate(simulator, _):
+            title_match_flags.append(simulator.is_title_match)
+            return MatchResult(winner_id=simulator.planned_winner_id, match_rating=3.5)
+
+        monkeypatch.setattr(MatchSimulator, "simulate", simulate)
+        world = _create_world(db_session)
+        fed = _create_fed(db_session)
+        winner, opponent, champion = (
+            _create_wrestler(db_session, name=name) for name in ("Winner", "Opponent", "Champion")
+        )
+        belt = ChampionshipDB(world_id=world.id, federation_id=fed.id, name="World Title")
+        db_session.add(belt)
+        db_session.flush()
+        show = create_show(db_session, world.id, fed.id, "Title Night")
+        segment = book_match(
+            db_session, show.id, world.id, [winner.id, opponent.id],
+            is_title_match=True, championship_id=belt.id, planned_winner_id=winner.id,
+        )
+        if not vacant:
+            belt.current_holder_id = champion.id
+            belt.defenses = 2
+        db_session.flush()
+        db_session.autoflush = False
+
+        simulate_show(db_session, show, world, lambda *args, **kwargs: None)
+        db_session.flush()
+
+        match = db_session.get(MatchDB, segment.match_id)
+        assert match.is_completed and match.winner_id == winner.id
+        assert belt.current_holder_id == (winner.id if vacant else champion.id)
+        assert belt.defenses == (0 if vacant else 2)
+        assert title_match_flags == [vacant]
+        assert match.is_title_match is vacant
+        assert match.championship_id == (belt.id if vacant else None)
+        assert db_session.query(WorldNewsDB).filter_by(category="title_change").count() == int(vacant)
+
     def test_same_day_turns_credit_their_own_show(self, db_session):
         from game_service.news_service import generate_show_news
 

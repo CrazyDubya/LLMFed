@@ -13,6 +13,56 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('shows only the missing-show error and links directly to the Shows Hub', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(
+    { message: 'Show not found' }, { status: 404 },
+  )));
+
+  renderViewer('missing-show');
+
+  expect(await screen.findByText('Show not found')).toBeDefined();
+  expect(screen.queryByRole('heading', { name: 'Show' })).toBeNull();
+  expect(screen.queryByText('No segments on this show yet.')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+  const link = screen.getByRole('link', { name: 'Back to Shows Hub' });
+  expect(link.getAttribute('href')).toBe('/shows');
+  fireEvent.click(link);
+  expect(await screen.findByRole('heading', { name: 'Shows Hub' })).toBeDefined();
+});
+
+it('keeps the show header and empty-card message for a valid empty show', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    show: { name: 'Empty Show' }, segments: [],
+  })));
+
+  renderViewer('empty-show');
+
+  expect(await screen.findByRole('heading', { name: 'Empty Show' })).toBeDefined();
+  expect(screen.getByText('No segments on this show yet.')).toBeDefined();
+  expect(screen.getByRole('button', { name: 'Back' })).toBeDefined();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('keeps the loaded card on a transient refresh error but not when the show goes missing', async () => {
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(Response.json({ show: { name: 'Empty Show' }, segments: [] }))
+    .mockResolvedValueOnce(Response.json({ message: 'Server error' }, { status: 500 }))
+    .mockResolvedValueOnce(Response.json({ message: 'Show not found' }, { status: 404 })));
+  const queryClient = renderViewer('empty-show');
+  await screen.findByRole('heading', { name: 'Empty Show' });
+
+  const refresh = () => act(() => queryClient.invalidateQueries({ queryKey: ['show-card', 'empty-show'] }));
+  await refresh();
+  expect(await screen.findByText('Server error')).toBeDefined();
+  expect(screen.getByRole('heading', { name: 'Empty Show' })).toBeDefined();
+
+  await refresh();
+  expect((await screen.findByRole('alert')).textContent).toBe('Show not found');
+  expect(screen.getByRole('link', { name: 'Back to Shows Hub' })).toBeDefined();
+  expect(screen.queryByRole('heading', { name: 'Empty Show' })).toBeNull();
+  expect(screen.queryByText('No segments on this show yet.')).toBeNull();
+});
+
 function renderCard(isCompleted: boolean) {
   const responses: Record<string, unknown> = {
     '/game/shows/booked-show/card': {
@@ -38,17 +88,20 @@ function renderCard(isCompleted: boolean) {
 }
 
 function renderViewer(showId = 'show-1') {
+  const queryClient = new QueryClient();
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <MemoryRouter initialEntries={[`/show/${showId}`]}>
           <Routes>
             <Route path="/show/:showId" element={<ShowViewerPage />} />
+            <Route path="/shows" element={<h1>Shows Hub</h1>} />
           </Routes>
         </MemoryRouter>
       </AuthProvider>
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 it('labels an incomplete bout on a completed show as Did not run and keeps the finished bout result', async () => {
