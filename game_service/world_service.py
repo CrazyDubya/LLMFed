@@ -13,6 +13,7 @@ from models.game_models import (
     ContractDB, ChampionshipDB,
 )
 from game_service import fan_service
+from game_service.goal_service import create_wrestler_goals
 
 logger = logging.getLogger(__name__)
 
@@ -131,8 +132,11 @@ def _random_stat(base: int = 50, variance: int = 25) -> int:
     return max(1, min(100, base + random.randint(-variance, variance)))
 
 
-def _generate_career_goals(age: int) -> list:
+def _generate_career_goals(age: int, *, player_controlled: bool = False) -> list:
     """Generate career goals for a wrestler based on age."""
+    if player_controlled:
+        return ["prove_myself", random.choice(["earn_respect", "headline_biggest_show"])]
+
     goals = []
 
     if age < 25:
@@ -383,7 +387,6 @@ def _stage_world(db: Session, name: str, description: str = None,
             free_agents.append(wrestler)
 
     # Create structured goal records for each wrestler (Group 2)
-    from game_service.wrestler_lifecycle_service import create_wrestler_goals
     all_wrestlers = db.query(GameWrestlerDB).filter(
         GameWrestlerDB.world_id == world.id,
     ).all()
@@ -469,7 +472,7 @@ def _stage_player(db: Session, user_id: str, world_id: str, player_type: str,
         fed = _create_player_federation(db, world_id, kwargs)
         player.federation_id = fed.id
     elif player_type == "wrestler":
-        wrestler = _create_player_wrestler(db, world_id, kwargs)
+        wrestler = _create_player_wrestler(db, world, kwargs)
         player.wrestler_id = wrestler.id
     else:
         raise ValueError(f"Invalid player type: {player_type}")
@@ -510,19 +513,20 @@ def _create_player_federation(db: Session, world_id: str, kwargs: dict) -> GameF
     return fed
 
 
-def _create_player_wrestler(db: Session, world_id: str, kwargs: dict) -> GameWrestlerDB:
+def _create_player_wrestler(db: Session, world: WorldDB, kwargs: dict) -> GameWrestlerDB:
     """Create a player-controlled wrestler."""
     name = kwargs.get("wrestler_name", "The Rookie")
     style = kwargs.get("wrestler_style", "allrounder")
+    age = 22
 
     wrestler = GameWrestlerDB(
-        world_id=world_id,
+        world_id=world.id,
         name=name,
         is_npc=False,
         gimmick=kwargs.get("wrestler_gimmick", "A hungry newcomer looking to make a name."),
         alignment=kwargs.get("wrestler_alignment", "face"),
         popularity=25,  # Start low
-        age=22,
+        age=age,
         experience_years=0,
         weight_class=kwargs.get("weight_class", "heavyweight"),
         finisher_name=kwargs.get("finisher_name", "The Debut"),
@@ -531,9 +535,11 @@ def _create_player_wrestler(db: Session, world_id: str, kwargs: dict) -> GameWre
             "player_controlled": True,
             "style_preference": style,
         },
+        career_goals=_generate_career_goals(age, player_controlled=True),
     )
     db.add(wrestler)
     db.flush()
+    create_wrestler_goals(db, wrestler, world.current_game_date)
 
     # Stats based on chosen style
     style_bonuses = {
