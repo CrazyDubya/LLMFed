@@ -12,6 +12,7 @@ from models.game_models import (
     GameNarrativeLogDB, WorldNewsDB, WrestlerRelationshipDB,
     TagTeamDB, PPVEventDB,
 )
+from game_service.show_service import lock_show_query
 from game_service.show_simulation_service import simulate_show
 from game_service.tag_team_data import generate_tag_team_name
 from game_service.ticker_query_helpers import (
@@ -433,10 +434,7 @@ class WorldTicker:
             ShowDB.is_completed.is_(False),
             ShowDB.is_canceled.is_(False),
         )
-        if self.db.get_bind().dialect.name == "sqlite":
-            # SQLite ignores FOR UPDATE; take the writer lock before reading the card.
-            pending.update({ShowDB.updated_at: ShowDB.updated_at}, synchronize_session=False)
-        shows = pending.order_by(ShowDB.game_date, ShowDB.id).with_for_update().all()
+        shows = lock_show_query(pending).order_by(ShowDB.game_date, ShowDB.id).all()
 
         for show in shows:
             result = simulate_show(self.db, show, self.world, self._log_event)

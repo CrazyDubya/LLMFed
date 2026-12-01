@@ -4,7 +4,7 @@ from dataclasses import asdict
 
 from sqlalchemy.orm import Session
 
-from game_service.show_service import _book_match
+from game_service.show_service import _book_match, lock_show_query
 from game_service.tournament_service import (
     MatchStatus, TournamentBracket, TournamentFormat, TournamentMatch,
     TournamentParticipant, create_tournament, record_double_forfeit, record_match_result,
@@ -114,9 +114,7 @@ def book_bout(
     pending = db.query(ShowDB).filter_by(
         id=show_id, world_id=world_id, federation_id=federation_id, is_completed=False, is_canceled=False,
     )
-    if db.get_bind().dialect.name == "sqlite":
-        pending.update({ShowDB.updated_at: ShowDB.updated_at}, synchronize_session=False)
-    show = pending.with_for_update().first()
+    show = lock_show_query(pending).first()
     if not show or show.is_completed or show.is_canceled:
         raise ValueError("Select a pending show from this federation")
     current_date = db.query(WorldDB.current_game_date).filter_by(id=world_id).scalar()

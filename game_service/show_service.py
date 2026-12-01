@@ -14,7 +14,7 @@ import logging
 from datetime import date
 
 from sqlalchemy import and_, func
-from sqlalchemy.orm import Session, aliased, selectinload
+from sqlalchemy.orm import Query, Session, aliased, selectinload
 
 from models.game_models import (
     ShowDB, ShowSegmentDB, MatchDB, MatchParticipantDB, MatchType,
@@ -24,6 +24,18 @@ from models.game_models import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def lock_show_query(query: Query[ShowDB]) -> Query[ShowDB]:
+    """Lock matching shows through transaction end before reading their cards.
+
+    SQLite ignores FOR UPDATE, so take its transaction-wide writer lock with
+    an update that preserves the show's timestamp and all other data.
+    """
+    if query.session.get_bind(mapper=ShowDB).dialect.name == "sqlite":
+        query.update({ShowDB.updated_at: ShowDB.updated_at}, synchronize_session=False)
+    return query.with_for_update()
+
 
 # ---------------------------------------------------------------------------
 # Booking constants
