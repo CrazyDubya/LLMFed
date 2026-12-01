@@ -184,7 +184,19 @@ def save_show_preset(db: Session, show: ShowDB) -> ShowPresetDB:
     return preset
 
 
+def lock_open_show(db: Session, show_id: str) -> bool:
+    """Serialize card reads and slot fills until the show transaction ends."""
+    result = db.execute(
+        update(ShowDB.__table__).where(
+            ShowDB.id == show_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
+        ).values(is_completed=ShowDB.is_completed, updated_at=ShowDB.updated_at)
+    )
+    return result.rowcount == 1
+
+
 def _claim_card_slot(db: Session, show: ShowDB, slot_id: str, segment_type: str) -> tuple[ShowSegmentDB, dict]:
+    if not lock_open_show(db, show.id):
+        raise ValueError("Cannot book segments on a completed or canceled show")
     segment = db.query(ShowSegmentDB).filter(
         ShowSegmentDB.id == slot_id, ShowSegmentDB.show_id == show.id,
         ShowSegmentDB.segment_type == segment_type, ShowSegmentDB.slot.is_not(None),

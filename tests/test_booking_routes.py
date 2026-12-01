@@ -8,7 +8,8 @@ from types import SimpleNamespace
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -193,6 +194,68 @@ def test_slots_alone_do_not_run_or_pay_out_a_show(booking_client):
         assert show.is_canceled and not show.is_completed
         assert show.gate_revenue == 0
         assert len(show.segments) == 1 and not show.segments[0].is_completed
+
+
+@pytest.fixture
+def match_slot(booking_client):
+    b = booking_client
+    with b.sessions.begin() as db:
+        slot = ShowSegmentDB(show_id=b.show_id, position=2, segment_type="match",
+                             slot={"match_type": "singles"})
+        db.add_all([slot, ShowSegmentDB(show_id=b.show_id, position=1, segment_type="promo")])
+        db.flush()
+        return slot.id
+
+
+def test_slot_fill_rejects_a_show_that_the_tick_completed(booking_client, match_slot, monkeypatch):
+    from game_service import show_service
+    from game_service.world_ticker import WorldTicker
+
+    b = booking_client
+    require_open = show_service._require_open_show
+
+    def finish_show_after_open_check(db, *args, **kwargs):
+        show = require_open(db, *args, **kwargs)
+        with b.sessions.begin() as ticking:
+            WorldTicker(ticking, b.world_id)._simulate_shows("2026-01-04", "2026-01-05")
+            assert ticking.get(ShowDB, b.show_id).is_completed
+        return show
+
+    monkeypatch.setattr(show_service, "_require_open_show", finish_show_after_open_check)
+    response = b.client.post(f"/game/shows/{b.show_id}/matches", json={
+        "participant_ids": b.wrestler_ids, "slot_id": match_slot,
+    })
+    assert response.status_code == 400, response.text
+    with b.sessions() as db:
+        assert db.get(ShowSegmentDB, match_slot).slot == {"match_type": "singles"}
+        assert not db.query(MatchDB).count()
+
+
+def test_tick_cannot_read_card_until_concurrent_slot_fill_commits(booking_client, match_slot):
+    from game_service.show_service import book_match
+    from game_service.world_ticker import WorldTicker
+
+    b = booking_client
+    with b.sessions.begin() as booking:
+        segment = book_match(booking, b.show_id, b.world_id, b.wrestler_ids, slot_id=match_slot)
+        match_id = segment.match_id
+        with b.sessions() as ticking:
+            connection = ticking.connection()
+            connection.execute(text("PRAGMA busy_timeout = 0"))
+            statements = []
+
+            @event.listens_for(connection, "before_cursor_execute")
+            def capture_statement(conn, cursor, statement, parameters, context, executemany):
+                statements.append(statement)
+
+            with pytest.raises(OperationalError, match="database is locked"):
+                WorldTicker(ticking, b.world_id)._simulate_shows("2026-01-04", "2026-01-05")
+            assert not any("FROM show_segments" in statement for statement in statements)
+            ticking.rollback()
+
+    with b.sessions.begin() as ticking:
+        WorldTicker(ticking, b.world_id)._simulate_shows("2026-01-04", "2026-01-05")
+        assert ticking.get(MatchDB, match_id).is_completed
 
 
 @pytest.mark.parametrize(

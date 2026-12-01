@@ -114,6 +114,9 @@ def simulate_show(
     -------
     dict with ``attendance``, ``overall_rating``, ``events`` list.
     """
+    if not _get_show_service().lock_open_show(db, show.id):
+        return {"attendance": show.attendance, "overall_rating": show.overall_rating, "events": []}
+
     segments = db.query(ShowSegmentDB).filter(
         ShowSegmentDB.show_id == show.id,
         ShowSegmentDB.slot.is_(None),
