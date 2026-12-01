@@ -4,7 +4,7 @@ Revision ID: d5ab620ee17a
 Revises: e713ca167b92
 """
 
-from alembic import op
+from alembic import context, op
 import sqlalchemy as sa
 
 
@@ -16,8 +16,10 @@ depends_on = None
 
 def upgrade() -> None:
     op.add_column("shows", sa.Column("audience_impact", sa.JSON(none_as_null=True), nullable=True))
-    columns = sa.inspect(op.get_bind()).get_columns("game_federations")
-    if not any(column["name"] == "fan_base_snapshot" for column in columns):
+    if context.is_offline_mode() or not any(
+        column["name"] == "fan_base_snapshot"
+        for column in sa.inspect(op.get_bind()).get_columns("game_federations")
+    ):
         op.add_column("game_federations", sa.Column("fan_base_snapshot", sa.JSON(), nullable=True))
 
 
