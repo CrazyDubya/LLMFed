@@ -1,8 +1,12 @@
 """Tests for analytics service."""
 
+import json
+import math
+from collections import Counter
+
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -12,10 +16,10 @@ from api_gateway.security import get_current_user, TokenData
 from models.db_models import Base
 from models.core_models import WorldDB
 from models.wrestler_models import GameWrestlerDB
-from models.show_models import MatchDB, MatchParticipantDB, ShowDB
+from models.show_models import MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB
 from models.wrestler_models import ContractDB
 from models.federation_models import GameFederationDB
-from game_service.analytics_service import world_summary
+from game_service.analytics_service import match_quality_distribution, world_summary
 from game_service.show_service import book_match, create_show
 
 
@@ -72,6 +76,113 @@ def world_with_matches(db_session):
     ])
     db_session.commit()
     return world, winner, loser, match
+
+
+class TestMatchQuality:
+    @pytest.mark.parametrize("ratings", [
+        [i / 2 for i in range(11)] + [
+            math.nextafter(tie, direction)
+            for tie in (i / 2 + 0.25 for i in range(10))
+            for direction in (-math.inf, tie, math.inf)
+        ],
+        [0.1, 0.1, 2.1, 2.2],
+    ])
+    def test_response_matches_legacy_rounding(self, analytics_client, db_session, ratings):
+        world = WorldDB(name="Match Quality World")
+        db_session.add(world)
+        db_session.flush()
+        db_session.add_all(MatchDB(world_id=world.id, match_rating=rating) for rating in ratings)
+        db_session.commit()
+
+        response = analytics_client.get(f"/game/analytics/world/{world.id}/match-quality")
+
+        buckets = Counter(f"{round(rating * 2) / 2:.1f}" for rating in ratings)
+        expected = {
+            "total_matches": len(ratings),
+            "avg_rating": round(sum(ratings) / len(ratings), 2),
+            "min_rating": round(min(ratings), 2),
+            "max_rating": round(max(ratings), 2),
+            "distribution": dict(sorted(buckets.items())),
+        }
+        assert response.status_code == 200
+        assert response.content == json.dumps(expected, separators=(",", ":")).encode()
+
+    def test_world_and_federation_filters(self, analytics_client, db_session):
+        world = WorldDB(name="Match Quality World")
+        other_world = WorldDB(name="Other World")
+        db_session.add_all([world, other_world])
+        db_session.flush()
+        federation = GameFederationDB(world_id=world.id, name="Match Quality Federation")
+        other_federation = GameFederationDB(world_id=world.id, name="Other Federation")
+        db_session.add_all([federation, other_federation])
+        db_session.flush()
+
+        # Rated unfinished matches and repeated show links contribute as before.
+        for rating, match_world, match_fed, links in [
+            (0.0, world, federation, 2),
+            (None, world, federation, 1),
+            (2.5, world, other_federation, 1),
+            (3.0, world, federation, 0),
+            (5.0, other_world, federation, 1),
+        ]:
+            match = MatchDB(world_id=match_world.id, match_rating=rating)
+            db_session.add(match)
+            db_session.flush()
+            for _ in range(links):
+                show = ShowDB(
+                    world_id=match_world.id, federation_id=match_fed.id,
+                    name="Show", game_date="2026-01-01",
+                )
+                db_session.add(show)
+                db_session.flush()
+                db_session.add(ShowSegmentDB(show_id=show.id, match_id=match.id, position=0, segment_type="match"))
+        db_session.commit()
+
+        path = f"/game/analytics/world/{world.id}/match-quality"
+        response = analytics_client.get(path)
+        assert response.status_code == 200
+        assert response.content == (
+            b'{"total_matches":3,"avg_rating":1.83,"min_rating":0.0,"max_rating":3.0,'
+            b'"distribution":{"0.0":1,"2.5":1,"3.0":1}}'
+        )
+        response = analytics_client.get(path, params={"federation_id": federation.id})
+        assert response.status_code == 200
+        assert response.content == (
+            b'{"total_matches":2,"avg_rating":0.0,"min_rating":0.0,"max_rating":0.0,"distribution":{"0.0":2}}'
+        )
+        for path, params in [
+            (path, {"federation_id": "unknown"}),
+            ("/game/analytics/world/empty/match-quality", {}),
+        ]:
+            response = analytics_client.get(path, params=params)
+            assert response.status_code == 200
+            assert response.content == b'{"total_matches":0,"distribution":{}}'
+
+    @pytest.mark.parametrize("repeats", [1, 1000])
+    def test_database_returns_one_row_per_bucket(self, db_session, repeats):
+        world = WorldDB(name="Match Quality World")
+        db_session.add(world)
+        db_session.flush()
+        world_id = world.id
+        db_session.execute(MatchDB.__table__.insert(), [
+            {"world_id": world_id, "match_rating": i / 2}
+            for _ in range(repeats)
+            for i in range(11)
+        ])
+        db_session.commit()
+
+        selected_rows = []
+
+        @event.listens_for(db_session, "do_orm_execute", retval=True)
+        def count_result_rows(state):
+            result = state.invoke_statement().freeze()
+            selected_rows.append(len(result.data))
+            return result()
+
+        result = match_quality_distribution(db_session, world_id)
+
+        assert result["total_matches"] == 11 * repeats
+        assert selected_rows == [11]
 
 
 class TestAnalyticsRoutes:
