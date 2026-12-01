@@ -277,7 +277,8 @@ it('links to a new card even when all 20 listed shows are scheduled sooner', asy
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Book New Show' })));
   expect(screen.queryByRole('heading', { name: 'Summit Live Event' })).toBeNull();
   expect(screen.getByRole('heading', { name: 'Earlier Show 20' })).toBeTruthy();
-  expect(within(screen.getByRole('status')).getByRole('link', { name: 'Build Card' }).getAttribute('href'))
+  const form = screen.getByRole('button', { name: 'Book New Show' }).closest('form')!;
+  expect(within(within(form).getByRole('status')).getByRole('link', { name: 'Build Card' }).getAttribute('href'))
     .toBe('/show/later-show/book');
 });
 
@@ -591,7 +592,7 @@ it('shows the completed signing receipt for the submitted ID, not the newest act
 
   expect(screen.getByRole('status').textContent).toBe('Signing Razor Rock: completed.');
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss action receipt' }));
-  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.getByRole('status').textContent).toBe('');
 });
 
 it('reports a failed dissolution separately from a successful day advance', async () => {

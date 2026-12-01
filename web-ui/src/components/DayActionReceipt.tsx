@@ -15,9 +15,7 @@ export default function DayActionReceipt({
   return (
     <div className={appearance ? 'max-w-7xl mx-auto px-4 sm:px-6 mt-4' : undefined}>
       <div className={appearance ? `border rounded p-3 text-sm ${appearance.color}` : undefined}>
-        <span role={receipt ? 'status' : undefined} aria-live="polite" aria-atomic="true">
-          {receipt && `${receipt.label}: ${appearances[receipt.status].message}`}
-        </span>
+        <span role="status">{receipt && `${receipt.label}: ${appearances[receipt.status].message}`}</span>
         {receipt && (
           <button type="button" onClick={onDismiss} aria-label="Dismiss action receipt" className="ml-2 underline">dismiss</button>
         )}
