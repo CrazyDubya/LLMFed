@@ -180,14 +180,34 @@ def test_member_can_rejoin_stable(stable_api):
         assert (member.loyalty, member.influence) == (65, 30)
 
 
-def test_active_member_still_conflicts(stable_api):
+@pytest.mark.parametrize("member_ids", [["a1", "a1"], ["a1"] * 3])
+def test_create_stable_requires_two_distinct_members(stable_api, member_ids):
+    client, sessions = stable_api
+    response = _create_stable(client, member_ids=member_ids)
+    with sessions() as db:
+        counts = (db.query(StableDB).count(), db.query(StableMemberDB).count())
+    assert (response.status_code, counts) == (400, (0, 0)), response.text
+    assert response.json()["message"] == "A stable requires at least 2 distinct members"
+
+
+def test_create_stable_counts_leader_outside_founding_list(stable_api):
+    client, sessions = stable_api
+    response = _create_stable(client, member_ids=["a2", "a2"])
+    assert response.status_code == 201, response.text
+    assert {m["wrestler_id"] for m in response.json()["members"]} == {"a1", "a2"}
+
+
+def test_active_member_conflicts_with_domain_error(stable_api, caplog):
     client, sessions = stable_api
     stable_id = _create_stable(client).json()["id"]
-    response = client.post(f"/game/stables/{stable_id}/members", json={"wrestler_id": "a2"})
+    response = client.post(f"/game/stables/{stable_id}/members",
+                           json={"wrestler_id": "a2", "role": "enforcer"})
     assert response.status_code == 409, response.text
-    assert response.json()["message"] == "Database constraint violation"
+    assert response.json()["message"] == "Wrestler is already an active member of this stable"
+    assert "IntegrityError" not in caplog.text
     with sessions() as db:
-        assert db.query(StableMemberDB).filter_by(wrestler_id="a2").count() == 1
+        member = db.query(StableMemberDB).filter_by(wrestler_id="a2").one()
+        assert (member.is_active, member.role) == (True, "member")
 
 
 @pytest.mark.parametrize("new_role", ["member", "lieutenant", "enforcer", "recruit"])
