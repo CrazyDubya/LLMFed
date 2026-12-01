@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from models.game_models import (
     GameWrestlerDB, WrestlerStatsDB, MatchDB, MatchParticipantDB,
-    MatchEventDB,
+    MatchEventDB, ChampionshipDB,
 )
 from core_engine.match_constants import (
     STAMINA_WEAR_FACTOR, HEALTH_WEAR_FACTOR,
@@ -177,6 +177,15 @@ def simulate_match_from_db(
 
     if len(participant_states) < 2:
         return MatchResult(narrative_summary="Not enough competitors with stats")
+
+    if match.is_title_match and match.championship_id:
+        holder_id = db.query(ChampionshipDB.current_holder_id).filter(
+            ChampionshipDB.id == match.championship_id,
+            ChampionshipDB.world_id == match.world_id,
+        ).scalar()
+        if holder_id is not None and all(p.wrestler_id != holder_id for p in participant_states):
+            match.is_title_match = False
+            match.championship_id = None
 
     # Determine card position (may be set by world ticker, fallback to heuristic)
     card_position = getattr(match, "card_position", None) or "midcard"
