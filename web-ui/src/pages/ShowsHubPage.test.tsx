@@ -10,6 +10,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('labels a canceled show without displaying result stats', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/auth/me') return Response.json({ id: 'booker' });
+    if (path === '/scheduler/status') return Response.json({ running: false });
+    return Response.json({
+      shows: [{ id: 'empty-card', name: 'Empty Card', show_type: 'weekly', is_completed: false,
+        is_canceled: true, attendance: 0, gate_revenue: 0 }],
+      counts: { all: 1, completed: 0, upcoming: 0 },
+    });
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  localStorage.setItem('token', 'test-token');
+  localStorage.setItem('worldId', 'world-1');
+  window.history.replaceState(null, '', '/shows');
+  render(<App />);
+
+  const card = await screen.findByRole('link', { name: /Empty Card.*CANCELED/ });
+  expect(card.textContent).not.toMatch(/COMPLETED|attendance|gate/);
+  expect(screen.getByRole('button', { name: 'Upcoming (0)' })).toBeDefined();
+});
+
 it('tabs to completed and upcoming show cards and opens the focused show with Enter', async () => {
   const completed = { id: 'summit-showdown', name: 'Summit Showdown', show_type: 'ppv', is_completed: true };
   const upcoming = { id: 'friday-night-live', name: 'Friday Night Live', show_type: 'weekly', is_completed: false };

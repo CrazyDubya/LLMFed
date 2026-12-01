@@ -227,6 +227,9 @@ def test_tick_runs_show_booked_for_current_game_date(booking_client):
     future = b.client.post(shows_url, json={"name": "Future show", "game_date": "2026-01-06"})
     assert future.status_code == 201, future.text
     future_id = future.json()["id"]
+    for show_id in (b.show_id, future_id):
+        promo = b.client.post(f"/game/shows/{show_id}/promos", params={"wrestler_id": b.wrestler_ids[0]})
+        assert promo.status_code == 201, promo.text
 
     tick = b.client.post(f"/game/worlds/{b.world_id}/tick")
     assert tick.status_code == 200, tick.text
@@ -370,7 +373,7 @@ def test_queued_show_rejects_invalid_booking_fields(booking_client, invalid_fiel
     ({"game_date": "2026-01-04"}, "2026-01-04"),
     ({}, "2026-01-05"),
 ], ids=["outgoing-day", "default-incoming-day"])
-def test_tick_runs_valid_queued_show(booking_client, date_fields, expected_date):
+def test_tick_cancels_valid_queued_show_with_nothing_booked(booking_client, date_fields, expected_date):
     b = booking_client
     world_url = f"/game/worlds/{b.world_id}"
     queued = b.client.post(f"{world_url}/actions", json={
@@ -389,7 +392,8 @@ def test_tick_runs_valid_queued_show(booking_client, date_fields, expected_date)
         show = db.get(ShowDB, action["result"]["show_id"])
         assert show.game_date == expected_date
         assert (show.show_type, show.venue, show.capacity) == ("weekly", "Local Arena", 5000)
-        assert show.is_completed
+        assert not show.is_completed
+        assert show.is_canceled
 
 
 def test_queued_show_accepts_default_name_and_valid_capacity(booking_client):

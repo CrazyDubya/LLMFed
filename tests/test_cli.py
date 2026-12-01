@@ -22,6 +22,41 @@ from cli.main import app
 runner = CliRunner()
 
 
+def test_init_upgrades_existing_local_show_table(monkeypatch, tmp_path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from agent_service import database
+    from cli import main as cli_main
+    from models.db_models import Base
+    from models.game_models import GameFederationDB, ShowDB, WorldDB
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    sessions = sessionmaker(bind=engine, autoflush=False)
+    monkeypatch.setattr(database, "sync_engine", engine)
+    monkeypatch.setattr(cli_main, "_get_db", sessions)
+
+    Base.metadata.create_all(engine)
+    with sessions.begin() as db:
+        db.add(WorldDB(id="world", name="Existing World", current_game_date="2026-01-01"))
+        db.add(GameFederationDB(id="fed", world_id="world", name="Existing Fed", is_npc=False))
+        db.add(ShowDB(id="blank", world_id="world", federation_id="fed",
+                      name="Blank Card", game_date="2026-01-02"))
+    with engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE shows DROP COLUMN is_canceled")
+
+    for _ in range(2):
+        result = runner.invoke(app, ["init"])
+        assert result.exit_code == 0, result.output
+    result = runner.invoke(app, ["world", "advance", "world"])
+    assert result.exit_code == 0, result.output
+    with sessions() as db:
+        show = db.get(ShowDB, "blank")
+        assert show.is_canceled
+        assert show.gate_revenue == 0
+    engine.dispose()
+
+
 @pytest.fixture
 def user_db(monkeypatch):
     from sqlalchemy import create_engine

@@ -53,7 +53,7 @@ type PlayByPlayState =
   | { status: 'loaded'; spots: PlayByPlaySpot[] };
 
 type Show = Pick<ShowSummary,
-  'name' | 'game_date' | 'venue' | 'show_type' | 'is_completed' |
+  'name' | 'game_date' | 'venue' | 'show_type' | 'is_completed' | 'is_canceled' |
   'overall_rating' | 'attendance' | 'gate_revenue' | 'tv_rating'
 > & { world_id: string };
 
@@ -84,7 +84,7 @@ export default function ShowViewerPage() {
     })),
   });
   const matchesById = new Map(matchIds.map((matchId, i) => [matchId, matchQueries[i]]));
-  const pendingShow = showData?.is_completed === false ? showData : null;
+  const pendingShow = showData?.is_completed === false && !showData.is_canceled ? showData : null;
 
   useWorldSocket(pendingShow?.world_id ?? null, {
     onMessage: event => {
@@ -201,7 +201,12 @@ export default function ShowViewerPage() {
       )}
 
       <div className="max-w-4xl mx-auto px-6 mt-6 space-y-4">
-        {segments.length === 0 && (
+        {showData?.is_canceled ? (
+          <div className="rounded-lg border border-gray-800 bg-[#1a1a24] p-6 text-center">
+            <h2 className="mb-2 text-lg font-bold text-white">Show Canceled</h2>
+            <p className="text-sm text-gray-400">Nothing was booked for this show. It did not run or earn revenue.</p>
+          </div>
+        ) : segments.length === 0 && (
           <div className="text-center text-gray-500 py-12">
             No segments on this show yet.
           </div>

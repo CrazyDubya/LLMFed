@@ -121,6 +121,19 @@ it('still labels an incomplete bout on an upcoming show as awaiting simulation',
   expect(screen.queryByText('Did not run')).toBeNull();
 });
 
+it('shows a cancellation instead of an empty completed card', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    show: { name: 'Empty Card', is_completed: false, is_canceled: true, attendance: 0, gate_revenue: 0 },
+    segments: [],
+  })));
+
+  renderViewer('empty-card');
+
+  expect(await screen.findByRole('heading', { name: 'Show Canceled' })).toBeDefined();
+  expect(screen.queryByText('No segments on this show yet.')).toBeNull();
+  expect(screen.queryByText(/Attendance:/)).toBeNull();
+});
+
 it('shows the booked speaker and optional target on a completed card', async () => {
   const promo = { segment_type: 'promo', description: 'Promo segment', participants: [], rating: 3.5 };
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({

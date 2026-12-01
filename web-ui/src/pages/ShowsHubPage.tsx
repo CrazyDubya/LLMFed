@@ -214,7 +214,11 @@ function ShowsHub({ worldId }: { worldId: string }) {
                             {show.show_type.toUpperCase()}
                           </span>
                           <h3 className="text-lg font-semibold text-white">{show.name}</h3>
-                          {show.is_completed && (
+                          {show.is_canceled ? (
+                            <span className="px-2 py-0.5 rounded text-xs bg-gray-800 text-gray-300">
+                              CANCELED
+                            </span>
+                          ) : show.is_completed && (
                             <span className="px-2 py-0.5 rounded text-xs bg-green-900/50 text-green-300">
                               COMPLETED
                             </span>

@@ -41,10 +41,18 @@ it('keeps a completed show bookmark read-only and links to the show viewer', asy
   expect(screen.getByRole('link', { name: 'View Show' }).getAttribute('href')).toBe('/show/show');
 });
 
-it.each(['tick', 'connected'])('locks the open card on %s without refetching booking lists', async type => {
-  let completed = false;
+it.each([
+  ['tick', 'complete'],
+  ['connected', 'complete'],
+  ['tick', 'canceled'],
+  ['connected', 'canceled'],
+])('locks the open card on %s when %s without refetching booking lists', async (type, status) => {
+  let closed = false;
   const getCard = vi.fn(() => Response.json({
-    show: { name: 'Live Show', world_id: 'card-world', game_date: '2026-01-03', is_completed: completed },
+    show: {
+      name: 'Live Show', world_id: 'card-world', game_date: '2026-01-03',
+      is_completed: closed && status === 'complete', is_canceled: closed && status === 'canceled',
+    },
     segments: [],
   }));
   const sockets: TestSocket[] = [];
@@ -72,9 +80,9 @@ it.each(['tick', 'connected'])('locks the open card on %s without refetching boo
   await send('connected');
   expect(screen.getByRole('heading', { name: 'Book a Match' })).toBeDefined();
 
-  completed = true;
+  closed = true;
   await send(type, type === 'tick' ? '2026-01-03' : undefined);
-  await screen.findByText('This show is complete. Its card can no longer be edited.');
+  await screen.findByText(`This show is ${status}. Its card can no longer be edited.`);
   expect(screen.queryByRole('heading', { name: 'Book a Match' })).toBeNull();
   expect(screen.queryByRole('button', { name: /Add Promo Segment/ })).toBeNull();
   expect(socket?.url).toMatch(/\/ws\/card-world$/);
