@@ -36,8 +36,9 @@ it('explains the tag team requirement and only lets four selected wrestlers be b
   const [first, second, third, fourth, fifth] = roster.map(({ name }) =>
     screen.getByRole<HTMLButtonElement>('button', { name: new RegExp(name) }),
   );
+  fireEvent.click(third);
   fireEvent.click(first);
-  fireEvent.click(second);
+  expect(screen.getByText('Casey & Avery')).toBeTruthy();
   const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Book Match (2 wrestlers)' });
   expect(submit.disabled).toBe(true);
   expect(screen.getByRole('group', {
@@ -47,9 +48,11 @@ it('explains the tag team requirement and only lets four selected wrestlers be b
   fireEvent.click(submit);
   expect(bookMatch).not.toHaveBeenCalled();
 
-  fireEvent.click(third);
+  fireEvent.click(second);
+  expect(screen.getByText('Casey & Avery vs Blake')).toBeTruthy();
   expect(submit.disabled).toBe(true);
   fireEvent.click(fourth);
+  expect(screen.getByText('Casey & Avery vs Blake & Drew')).toBeTruthy();
   expect(submit.disabled).toBe(false);
   expect(fifth.disabled).toBe(true);
   fireEvent.click(fifth);
@@ -59,11 +62,12 @@ it('explains the tag team requirement and only lets four selected wrestlers be b
   expect(submit.disabled).toBe(true);
   expect(fifth.disabled).toBe(false);
   fireEvent.click(fifth);
+  expect(screen.getByText('Casey & Avery vs Blake & Ellis')).toBeTruthy();
   expect(submit.disabled).toBe(false);
   fireEvent.click(submit);
   expect(bookMatch).toHaveBeenCalledWith(expect.objectContaining({
     match_type: 'tag_team',
-    participant_ids: ['0', '1', '2', '4'],
+    participant_ids: ['2', '0', '1', '4'],
   }));
   await screen.findByRole('button', { name: 'Book Match (0 wrestlers)' });
 });
@@ -91,6 +95,7 @@ it.each([
   })).toBeTruthy();
 
   fireEvent.click(buttons[count - 1]);
+  expect(screen.getByText(roster.slice(0, count).map(({ name }) => name).join(' vs '))).toBeTruthy();
   expect(submit.disabled).toBe(false);
   expect(buttons[count].disabled).toBe(true);
   expect(buttons[count - 1].disabled).toBe(false);
