@@ -152,6 +152,19 @@ For dev/run commands and project layout, see [AGENTS.md](AGENTS.md).
    curl http://localhost:8091/health
    ```
 
+### Set up an Auto-Ticker admin
+
+New accounts register as players. To grant an existing account permission to
+start or stop auto-ticking or change its interval, run this from the repository
+root using the same database configuration as the API:
+
+```bash
+python -m cli promote-user <username>
+```
+
+Only operators with database access can run this command. Pausing or resuming a
+specific world still requires a player in that world, even for an admin.
+
 ### Running Your First Simulation
 
 #### Option 1: Using the Demo Script

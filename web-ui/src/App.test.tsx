@@ -9,6 +9,62 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function reloadWithStoredSession(fetchSession: typeof fetch) {
+  vi.stubGlobal('fetch', fetchSession);
+  localStorage.setItem('token', 'test-token');
+  window.history.replaceState(null, '', '/setup');
+  render(<App />);
+}
+
+it.each([
+  ['a 503 response', () => Response.json({ message: 'Service unavailable' }, { status: 503 })],
+  ['a network failure', () => { throw new TypeError('Failed to fetch'); }],
+] as const)('keeps the session on %s and returns to the page after a retry', async (_, fail) => {
+  const fetchSession = vi.fn<typeof fetch>()
+    .mockImplementationOnce(async () => fail())
+    .mockResolvedValueOnce(Response.json({ id: 'account-1', username: 'booker' }));
+  reloadWithStoredSession(fetchSession);
+
+  const retry = await screen.findByRole('button', { name: 'Try again' });
+  expect(window.location.pathname).toBe('/setup');
+  expect(localStorage.getItem('token')).toBe('test-token');
+  expect(screen.queryByRole('heading', { name: 'New Game' })).toBeNull();
+  expect(fetchSession).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(retry);
+
+  expect(await screen.findByRole('heading', { name: 'New Game' })).toBeDefined();
+  expect(window.location.pathname).toBe('/setup');
+  expect(localStorage.getItem('token')).toBe('test-token');
+  expect(fetchSession.mock.calls.map(([path, options]) => [
+    path, new Headers(options?.headers).get('Authorization'),
+  ])).toEqual([
+    ['/game/auth/me', 'Bearer test-token'],
+    ['/game/auth/me', 'Bearer test-token'],
+  ]);
+});
+
+it('lets players explicitly sign out from the session retry screen', async () => {
+  reloadWithStoredSession(vi.fn(async () => new Response(null, { status: 503 })));
+  const signOut = await screen.findByRole('button', { name: 'Sign out' });
+  expect(localStorage.getItem('token')).toBe('test-token');
+
+  fireEvent.click(signOut);
+
+  expect(await screen.findByRole('button', { name: 'Sign In' })).toBeDefined();
+  expect(window.location.pathname).toBe('/login');
+  expect(localStorage.getItem('token')).toBeNull();
+});
+
+it('clears the stored session and redirects to login on a 401 response', async () => {
+  reloadWithStoredSession(vi.fn(async () => new Response(null, { status: 401 })));
+
+  expect(await screen.findByRole('button', { name: 'Sign In' })).toBeDefined();
+  expect(window.location.pathname).toBe('/login');
+  expect(localStorage.getItem('token')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
+
 it('starts a new game with one request and opens the returned world', async () => {
   const player = { id: 'player-1', world_id: 'world-1', player_type: 'promoter', federation_id: 'promotion-1' };
   const fetchGame = vi.fn(async (path: string, options: RequestInit) => {

@@ -93,9 +93,58 @@ def _create_completed_match(db, world_id, w1_id, w2_id, winner_id, **kw):
     return m
 
 
+def _create_tag_match(db, teams, finisher, **kw):
+    """Completed tag match where both winning partners hold is_winner, partner listed first."""
+    m = MatchDB(world_id="world1", match_type="tag_team", winner_id=finisher.id, finish_type="pinfall",
+                match_rating=3.5, crowd_heat=60, is_completed=True, **kw)
+    db.add(m)
+    db.flush()
+    winning_team = next(i for i, team in enumerate(teams) if finisher in team)
+    db.add_all(MatchParticipantDB(match_id=m.id, wrestler_id=w.id, role="competitor", team=i,
+                                  is_winner=i == winning_team)
+               for i, team in enumerate(teams) for w in team)
+    db.flush()
+    return m
+
+
 # =========================================================================
 # Group 1: Post-Match Consequences
 # =========================================================================
+
+class TestTagMatchFinisher:
+    def test_champion_who_scores_the_fall_retains(self, db_session):
+        _create_world(db_session)
+        fed = _create_fed(db_session)
+        partner, champ, *challengers = (_create_wrestler(db_session, name=n) for n in "ABCD")
+        title = ChampionshipDB(world_id="world1", federation_id=fed.id, name="Title",
+                               current_holder_id=champ.id, defenses=2)
+        db_session.add(title)
+        db_session.flush()
+        match = _create_tag_match(db_session, [[partner, champ], challengers], champ,
+                                  is_title_match=True, championship_id=title.id)
+
+        from core_engine.match_aftermath import process_match_aftermath
+        process_match_aftermath(db_session, match, "2026-01-15")
+
+        db_session.refresh(title)
+        assert (title.current_holder_id, title.defenses) == (champ.id, 3)
+
+    def test_finisher_feud_gets_heat(self, db_session):
+        from game_service.storyline_service import check_match_storyline_triggers
+        from models.game_models import StorylineDB, StorylineParticipantDB
+        _create_world(db_session)
+        partner, finisher, rival, other = (_create_wrestler(db_session, name=n) for n in "ABCD")
+        feud = StorylineDB(world_id="world1", name="Feud", heat=50)
+        db_session.add(feud)
+        db_session.flush()
+        db_session.add_all(StorylineParticipantDB(storyline_id=feud.id, wrestler_id=w.id) for w in (finisher, rival))
+        match = _create_tag_match(db_session, [[partner, finisher], [rival, other]], finisher)
+
+        check_match_storyline_triggers(db_session, match, "2026-01-15")
+
+        db_session.refresh(feud)
+        assert feud.heat > 50
+
 
 class TestMatchAftermath:
     def test_popularity_morale_update(self, db_session):
@@ -454,8 +503,8 @@ class TestNewsGeneration:
 
         # Same order as the daily tick: each show's aftermath, then its news.
         for show, fed, match in shows:
-            process_match_aftermath(db_session, match, show.game_date)
-            generate_show_news(db_session, show, [3.5], fed)
+            title_change = process_match_aftermath(db_session, match, show.game_date)
+            generate_show_news(db_session, show, [3.5], fed, title_changes=[title_change])
             db_session.flush()
 
         articles = db_session.query(WorldNewsDB).filter(
@@ -468,6 +517,52 @@ class TestNewsGeneration:
              "NEW CHAMPION! Alpha Champ defeats Alpha Challenger for the Alpha Title!"),
             ("In a shocking development at Beta Night",
              "NEW CHAMPION! Beta Challenger defeats Beta Champ for the Beta Title!"),
+        ]
+
+    def test_same_day_title_defense_does_not_repeat_title_change_news(
+        self, db_session, monkeypatch,
+    ):
+        from core_engine.match_engine import MatchResult, MatchSimulator
+        from game_service.show_service import book_match, create_show
+        from game_service.show_simulation_service import simulate_show
+
+        monkeypatch.setattr(MatchSimulator, "simulate", lambda self, _: MatchResult(
+            winner_id=self.planned_winner_id, match_rating=3.5,
+        ))
+        db_session.autoflush = False
+        world = _create_world(db_session)
+        fed = _create_fed(db_session)
+        old_champ = _create_wrestler(db_session, name="Old Champ")
+        new_champ = _create_wrestler(db_session, name="New Champ")
+        belt = ChampionshipDB(
+            world_id=world.id, federation_id=fed.id,
+            name="World Title", current_holder_id=old_champ.id,
+        )
+        db_session.add(belt)
+        db_session.flush()
+        shows = [
+            create_show(db_session, world.id, fed.id, name)
+            for name in ("Title Night", "Rematch Night")
+        ]
+        for show in shows:
+            book_match(
+                db_session, show.id, world.id, [old_champ.id, new_champ.id],
+                is_title_match=True, championship_id=belt.id, planned_winner_id=new_champ.id,
+            )
+        db_session.flush()
+
+        for show in shows:
+            simulate_show(db_session, show, world, lambda *args, **kwargs: None)
+            db_session.flush()
+
+        logs = db_session.query(GameNarrativeLogDB).filter(
+            GameNarrativeLogDB.event_type.in_(["title_change", "title_defense"]),
+        ).order_by(GameNarrativeLogDB.id).all()
+        assert [event.event_type for event in logs] == ["title_change", "title_defense"]
+        assert belt.defenses == 1
+        articles = db_session.query(WorldNewsDB).filter_by(category="title_change").all()
+        assert [(article.body.split(",")[0], article.headline) for article in articles] == [
+            ("In a shocking development at Title Night", logs[0].description),
         ]
 
     def test_same_day_turns_credit_their_own_show(self, db_session):

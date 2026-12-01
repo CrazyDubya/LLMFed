@@ -96,6 +96,15 @@ export interface SchedulerStatus {
 
 const API_BASE = '/game';
 
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 function getToken(): string | null {
   return localStorage.getItem('token');
 }
@@ -116,7 +125,7 @@ async function requestJson<T>(path: string, options: RequestInit = {}): Promise<
     const body: { detail?: unknown; message?: unknown } | null = await res.json().catch(() => null);
     const message = [body?.detail, body?.message, res.statusText]
       .find((value): value is string => typeof value === 'string' && value.length > 0);
-    throw new Error(message || `HTTP ${res.status}`);
+    throw new ApiError(res.status, message || `HTTP ${res.status}`);
   }
 
   if (res.status === 204) return undefined as T;
@@ -139,7 +148,7 @@ export const api = {
       method: 'POST', body: JSON.stringify(data),
     }),
 
-  getMe: () => request<User>('/auth/me'),
+  getMe: (signal?: AbortSignal) => request<User>('/auth/me', { signal }),
 
   // Worlds
   createNewGame: (data: { world: { name: string }; player: PlayerOptions }) =>
@@ -253,8 +262,8 @@ export const api = {
   }) =>
     request<FederationShow>(`/federations/${fedId}/shows`, { method: 'POST', body: JSON.stringify(data) }),
 
-  getShowCard: (showId: string) =>
-    request<any>(`/shows/${showId}/card`),
+  getShowCard: (showId: string, signal?: AbortSignal) =>
+    request<any>(`/shows/${showId}/card`, { signal }),
 
   bookMatch: (showId: string, data: {
     participant_ids: string[]; match_type?: string; stipulation?: string;
@@ -269,8 +278,8 @@ export const api = {
       method: 'POST',
     }),
 
-  getMatch: (matchId: string) =>
-    request<any>(`/matches/${matchId}`),
+  getMatch: (matchId: string, signal?: AbortSignal) =>
+    request<any>(`/matches/${matchId}`, { signal }),
 
   getPlayByPlay: (matchId: string, highlightsOnly = false) =>
     request<any>(`/matches/${matchId}/play-by-play?highlights_only=${highlightsOnly}`),

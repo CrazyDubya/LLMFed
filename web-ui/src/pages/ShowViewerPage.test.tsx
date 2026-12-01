@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import App from '../App';
+import { AuthProvider } from '../context/AuthContext';
 import ShowViewerPage from './ShowViewerPage';
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -14,14 +18,7 @@ it('shows only the missing-show error and links directly to the Shows Hub', asyn
     { message: 'Show not found' }, { status: 404 },
   )));
 
-  render(
-    <MemoryRouter initialEntries={['/show/missing-show']}>
-      <Routes>
-        <Route path="/show/:showId" element={<ShowViewerPage />} />
-        <Route path="/shows" element={<h1>Shows Hub</h1>} />
-      </Routes>
-    </MemoryRouter>,
-  );
+  renderViewer('missing-show');
 
   expect(await screen.findByText('Show not found')).toBeDefined();
   expect(screen.queryByRole('heading', { name: 'Show' })).toBeNull();
@@ -38,18 +35,32 @@ it('keeps the show header and empty-card message for a valid empty show', async 
     show: { name: 'Empty Show' }, segments: [],
   })));
 
-  render(
-    <MemoryRouter initialEntries={['/show/empty-show']}>
-      <Routes>
-        <Route path="/show/:showId" element={<ShowViewerPage />} />
-      </Routes>
-    </MemoryRouter>,
-  );
+  renderViewer('empty-show');
 
   expect(await screen.findByRole('heading', { name: 'Empty Show' })).toBeDefined();
   expect(screen.getByText('No segments on this show yet.')).toBeDefined();
   expect(screen.getByRole('button', { name: 'Back' })).toBeDefined();
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('keeps the loaded card on a transient refresh error but not when the show goes missing', async () => {
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(Response.json({ show: { name: 'Empty Show' }, segments: [] }))
+    .mockResolvedValueOnce(Response.json({ message: 'Server error' }, { status: 500 }))
+    .mockResolvedValueOnce(Response.json({ message: 'Show not found' }, { status: 404 })));
+  const queryClient = renderViewer('empty-show');
+  await screen.findByRole('heading', { name: 'Empty Show' });
+
+  const refresh = () => act(() => queryClient.invalidateQueries({ queryKey: ['show-card', 'empty-show'] }));
+  await refresh();
+  expect(await screen.findByText('Server error')).toBeDefined();
+  expect(screen.getByRole('heading', { name: 'Empty Show' })).toBeDefined();
+
+  await refresh();
+  expect((await screen.findByRole('alert')).textContent).toBe('Show not found');
+  expect(screen.getByRole('link', { name: 'Back to Shows Hub' })).toBeDefined();
+  expect(screen.queryByRole('heading', { name: 'Empty Show' })).toBeNull();
+  expect(screen.queryByText('No segments on this show yet.')).toBeNull();
 });
 
 function renderCard(isCompleted: boolean) {
@@ -73,13 +84,24 @@ function renderCard(isCompleted: boolean) {
     ? Response.json(responses[path])
     : new Response(null, { status: 404 })));
 
+  renderViewer('booked-show');
+}
+
+function renderViewer(showId = 'show-1') {
+  const queryClient = new QueryClient();
   render(
-    <MemoryRouter initialEntries={['/show/booked-show']}>
-      <Routes>
-        <Route path="/show/:showId" element={<ShowViewerPage />} />
-      </Routes>
-    </MemoryRouter>,
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <MemoryRouter initialEntries={[`/show/${showId}`]}>
+          <Routes>
+            <Route path="/show/:showId" element={<ShowViewerPage />} />
+            <Route path="/shows" element={<h1>Shows Hub</h1>} />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>
+    </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 it('labels an incomplete bout on a completed show as Did not run and keeps the finished bout result', async () => {
@@ -118,13 +140,7 @@ it('shows the booked speaker and optional target on a completed card', async () 
     ],
   })));
 
-  render(
-    <MemoryRouter initialEntries={['/show/booked-show']}>
-      <Routes>
-        <Route path="/show/:showId" element={<ShowViewerPage />} />
-      </Routes>
-    </MemoryRouter>,
-  );
+  renderViewer('booked-show');
 
   expect(await screen.findByText('Rex Mason · Target: Kai Storm')).toBeDefined();
   expect(screen.getByText('Nova Reyes')).toBeDefined();
@@ -159,6 +175,68 @@ const match = (n: number) => ({
   is_completed: true,
 });
 
+it.each([
+  ['tick', false],
+  ['connected', false],
+  ['tick', true],
+] as const)('refreshes a pending card on %s (detail in flight: %s) and stops after completion', async (eventType, detailInFlight) => {
+  let completed = false;
+  const showId = detailInFlight ? 'show-with-loading-detail' : 'show-1';
+  const getCard = vi.fn(() => Response.json({
+    show: { name: 'Live Show', world_id: 'card-world', game_date: '2026-01-03', is_completed: completed },
+    segments: [{ ...segment(1), is_completed: completed }],
+  }));
+  const getMatch = vi.fn((): Response | Promise<Response> => Response.json({
+    ...match(1), is_completed: completed, finish_description: completed ? 'Wins by pinfall.' : null,
+  }));
+  let resolveInitialMatch: ((response: Response) => void) | undefined;
+  if (detailInFlight) {
+    getMatch.mockImplementationOnce(() => new Promise<Response>(resolve => { resolveInitialMatch = resolve; }));
+  }
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/auth/me') return Response.json({ id: 'booker' });
+    if (path === `/game/shows/${showId}/card`) return getCard();
+    if (path === '/game/matches/match-1') return getMatch();
+    return new Response(null, { status: 404 });
+  }));
+  const sockets: TestSocket[] = [];
+  class TestSocket {
+    url: string;
+    onmessage?: (event: { data: string }) => void;
+    close = vi.fn();
+    constructor(url: string) {
+      this.url = url;
+      sockets.push(this);
+    }
+  }
+  vi.stubGlobal('WebSocket', TestSocket);
+  localStorage.setItem('token', 'test-token');
+  window.history.replaceState(null, '', `/show/${showId}`);
+  render(<App />);
+
+  await screen.findByText('Awaiting simulation...');
+  const [socket] = sockets;
+  const send = (type: string, gameDate?: string) => act(async () => {
+    socket?.onmessage?.({ data: JSON.stringify({ type, world_id: 'card-world', game_date: gameDate }) });
+  });
+  await send('tick', '2026-01-02');
+  expect(getCard).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(getMatch).toHaveBeenCalledTimes(1));
+
+  completed = true;
+  await send(eventType, eventType === 'tick' ? '2026-01-03' : undefined);
+  resolveInitialMatch?.(Response.json({ ...match(1), is_completed: false, finish_description: null }));
+  expect(await screen.findByText('Wins by pinfall.')).toBeDefined();
+  expect(screen.getByRole('heading', { name: 'Show Complete' })).toBeDefined();
+  expect(screen.queryByText('Awaiting simulation...')).toBeNull();
+  expect(socket?.url).toMatch(/\/ws\/card-world$/);
+  expect(socket?.close).toHaveBeenCalledTimes(1);
+
+  await send('tick', '2026-01-04');
+  expect(getCard).toHaveBeenCalledTimes(2);
+  expect(getMatch).toHaveBeenCalledTimes(2);
+});
+
 it('requests every match at once and keeps the ones that load', async () => {
   const pending = new Map<string, (response: Response) => void>();
   vi.stubGlobal('fetch', vi.fn((path: string) => {
@@ -171,13 +249,7 @@ it('requests every match at once and keeps the ones that load', async () => {
     return new Promise<Response>(resolve => pending.set(path, resolve));
   }));
 
-  render(
-    <MemoryRouter initialEntries={['/show/show-1']}>
-      <Routes>
-        <Route path="/show/:showId" element={<ShowViewerPage />} />
-      </Routes>
-    </MemoryRouter>,
-  );
+  renderViewer();
 
   await waitFor(() => expect([...pending.keys()]).toEqual([
     '/game/matches/match-1', '/game/matches/match-2', '/game/matches/match-3',
@@ -190,6 +262,48 @@ it('requests every match at once and keeps the ones that load', async () => {
   expect(screen.getByText('Finish of match 3')).toBeDefined();
   expect(screen.queryByText('Finish of match 2')).toBeNull();
   expect(screen.getByRole('heading', { name: 'Parallel Show' })).toBeDefined();
+});
+
+it('keeps the completed matchup visible on a 503 and retries its details', async () => {
+  const getMatch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ message: 'Unavailable' }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json(match(1)));
+  const getOtherMatch = vi.fn(() => Response.json(match(2)));
+  const getCard = vi.fn(() => Response.json({
+    show: { name: 'Completed Show', is_completed: true },
+    segments: [
+      {
+        ...segment(1),
+        participants: [
+          { wrestler_id: 'rex', name: 'Rex Mason', role: 'competitor', team: null },
+          { wrestler_id: 'kai', name: 'Kai Storm', role: 'competitor', team: null },
+        ],
+      },
+      segment(2),
+    ],
+  }));
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/shows/show-1/card') return getCard();
+    if (path === '/game/matches/match-1') return getMatch();
+    if (path === '/game/matches/match-2') return getOtherMatch();
+    return new Response(null, { status: 404 });
+  }));
+
+  renderViewer();
+
+  await screen.findByText('Finish of match 2');
+  expect(screen.getByText('Rex Mason vs Kai Storm')).toBeDefined();
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not load match details');
+  expect(screen.queryByText('Did not run')).toBeNull();
+  expect(screen.queryByText('Awaiting simulation...')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+  expect(await screen.findByText('Finish of match 1')).toBeDefined();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getAllByRole('button', { name: 'Full Play-by-Play' })).toHaveLength(2);
+  expect(getMatch).toHaveBeenCalledTimes(2);
+  expect(getOtherMatch).toHaveBeenCalledTimes(1);
+  expect(getCard).toHaveBeenCalledTimes(1);
 });
 
 it.each(['Highlights', 'Full Play-by-Play'])('lets the user retry failed play-by-play in %s', async (mode) => {
@@ -207,13 +321,7 @@ it.each(['Highlights', 'Full Play-by-Play'])('lets the user retry failed play-by
     return new Response(null, { status: 404 });
   }));
 
-  render(
-    <MemoryRouter initialEntries={['/show/show-1']}>
-      <Routes>
-        <Route path="/show/:showId" element={<ShowViewerPage />} />
-      </Routes>
-    </MemoryRouter>,
-  );
+  renderViewer();
 
   fireEvent.click(await screen.findByRole('button', { name: mode }));
 

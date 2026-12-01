@@ -1,6 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useNavigate } from 'react-router-dom';
-import { api } from '../api/client';
+import { api, ApiError, type ShowSummary } from '../api/client';
+import { useWorldSocket } from '../hooks/useWorldSocket';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, type PromoDetails } from '../utils/promo';
@@ -50,44 +52,52 @@ type PlayByPlayState =
   | { status: 'loading' | 'error' }
   | { status: 'loaded'; spots: PlayByPlaySpot[] };
 
+type Show = Pick<ShowSummary,
+  'name' | 'game_date' | 'venue' | 'show_type' | 'is_completed' |
+  'overall_rating' | 'attendance' | 'gate_revenue' | 'tv_rating'
+> & { world_id: string };
+
 export default function ShowViewerPage() {
   const { showId } = useParams<{ showId: string }>();
   const navigate = useNavigate();
-  const [showData, setShowData] = useState<any>(null);
-  const [segments, setSegments] = useState<Segment[]>([]);
-  const [matchResults, setMatchResults] = useState<Record<string, MatchResult>>({});
+  const queryClient = useQueryClient();
   const [playByPlay, setPlayByPlay] = useState<Record<string, PlayByPlayState>>({});
   const [expandedMatches, setExpandedMatches] = useState<Record<string, 'highlights' | 'full' | null>>({});
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const cardQueryKey = ['show-card', showId];
+  const { data, error, isPending } = useQuery<{ show: Show; segments: Segment[] }>({
+    queryKey: cardQueryKey,
+    queryFn: ({ signal }) => api.getShowCard(showId!, signal),
+    enabled: !!showId,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  const { show: showData, segments = [] } = data ?? {};
+  const matchIds = [...new Set(segments.flatMap(seg => seg.match_id ? [seg.match_id] : []))];
+  const matchQueries = useQueries({
+    queries: matchIds.map(matchId => ({
+      queryKey: [...cardQueryKey, 'match', matchId],
+      queryFn: ({ signal }): Promise<MatchResult> => api.getMatch(matchId, signal),
+      retry: false,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+    })),
+  });
+  const matchesById = new Map(matchIds.map((matchId, i) => [matchId, matchQueries[i]]));
+  const pendingShow = showData?.is_completed === false ? showData : null;
 
-  const loadShowData = async () => {
-    try {
-      setLoading(true);
-      setError('');
-      const card = await api.getShowCard(showId!);
-      setShowData(card.show);
-      setSegments(card.segments);
-
-      const matchIds: string[] = card.segments.flatMap((seg: Segment) => seg.match_id ? [seg.match_id] : []);
-      const outcomes = await Promise.allSettled(matchIds.map(matchId => api.getMatch(matchId)));
-      const results: Record<string, MatchResult> = {};
-      outcomes.forEach((outcome, i) => {
-        // A rejected lookup means the match may not exist yet
-        if (outcome.status === 'fulfilled') results[matchIds[i]] = outcome.value;
-      });
-      setMatchResults(results);
-    } catch (err) {
-      setError(getErrorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!showId) return;
-    loadShowData();
-  }, [showId]);
+  useWorldSocket(pendingShow?.world_id ?? null, {
+    onMessage: event => {
+      if (!pendingShow || (event.world_id && event.world_id !== pendingShow.world_id)) return;
+      // The welcome frame also catches ticks missed before connecting or during a disconnect.
+      if (event.type === 'connected' ||
+          (event.type === 'tick' && (!event.game_date || event.game_date >= pendingShow.game_date))) {
+        const cardAndMatchQueries = { queryKey: cardQueryKey };
+        void queryClient.cancelQueries(cardAndMatchQueries)
+          .then(() => queryClient.invalidateQueries(cardAndMatchQueries));
+      }
+    },
+  });
 
   const loadPlayByPlay = async (matchId: string) => {
     const request = playByPlay[matchId];
@@ -135,7 +145,7 @@ export default function ShowViewerPage() {
     return 'text-yellow-400';
   };
 
-  if (loading) {
+  if (isPending) {
     return (
       <div className="min-h-screen bg-[#0f0f14] flex items-center justify-center text-gray-400">
         Loading show...
@@ -143,12 +153,12 @@ export default function ShowViewerPage() {
     );
   }
 
-  if (error) {
+  if (error && (!showData || (error instanceof ApiError && error.status === 404))) {
     return (
       <div className="min-h-screen bg-[#0f0f14]">
         <div className="max-w-4xl mx-auto px-6 pt-6">
           <p role="alert" className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
-            {error}
+            {getErrorMessage(error)}
           </p>
           <Link to="/shows" className="inline-block mt-4 text-sm text-amber-400 hover:text-amber-300">
             Back to Shows Hub
@@ -182,6 +192,14 @@ export default function ShowViewerPage() {
         </div>
       </header>
 
+      {error && (
+        <div className="max-w-4xl mx-auto px-6 mt-4">
+          <div className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
+            {getErrorMessage(error)}
+          </div>
+        </div>
+      )}
+
       <div className="max-w-4xl mx-auto px-6 mt-6 space-y-4">
         {segments.length === 0 && (
           <div className="text-center text-gray-500 py-12">
@@ -190,7 +208,8 @@ export default function ShowViewerPage() {
         )}
 
         {segments.map((seg, idx) => {
-          const match = seg.match_id ? matchResults[seg.match_id] : null;
+          const matchQuery = seg.match_id ? matchesById.get(seg.match_id) : undefined;
+          const match = matchQuery?.isError ? undefined : matchQuery?.data;
           const replay = match ? playByPlay[match.id] : undefined;
 
           return (
@@ -232,13 +251,13 @@ export default function ShowViewerPage() {
 
               {/* Segment body */}
               <div className="px-4 py-4">
+                {seg.segment_type === 'match' && seg.participants.length > 0 && (
+                  <p className="text-white text-lg font-semibold mb-1">
+                    {formatMatchup(seg.participants)}
+                  </p>
+                )}
                 {seg.segment_type === 'match' && match ? (
                   <div>
-                    {seg.participants.length > 0 && (
-                      <p className="text-white text-lg font-semibold mb-1">
-                        {formatMatchup(seg.participants)}
-                      </p>
-                    )}
                     <div className="flex items-center justify-between mb-3">
                       <span className="text-gray-400 text-sm">{match.match_type} match</span>
                       {match.stipulation && (
@@ -339,6 +358,31 @@ export default function ShowViewerPage() {
                       <p className="text-gray-400">Did not run</p>
                     ) : (
                       <p className="text-yellow-400">Awaiting simulation...</p>
+                    )}
+                  </div>
+                ) : seg.segment_type === 'match' && matchQuery ? (
+                  <div>
+                    {seg.is_completed ? (
+                      <p className="text-gray-400">Match completed</p>
+                    ) : showData?.is_completed ? (
+                      <p className="text-gray-400">Did not run</p>
+                    ) : (
+                      <p className="text-yellow-400">Awaiting simulation...</p>
+                    )}
+                    {matchQuery.isError ? (
+                      <div className="mt-3 rounded-lg border border-red-800/50 bg-red-900/20 p-4 text-sm text-red-400">
+                        <p role="alert">Could not load match details.</p>
+                        <button
+                          type="button"
+                          className="mt-3 rounded border border-gray-800 bg-[#1a1a24] px-3 py-1 text-gray-300 hover:border-gray-600 disabled:opacity-50"
+                          disabled={matchQuery.isFetching}
+                          onClick={() => void matchQuery.refetch()}
+                        >
+                          {matchQuery.isFetching ? 'Retrying...' : 'Retry'}
+                        </button>
+                      </div>
+                    ) : (
+                      <p role="status" className="mt-3 text-sm text-gray-400">Loading match details...</p>
                     )}
                   </div>
                 ) : seg.segment_type === 'promo' ? (

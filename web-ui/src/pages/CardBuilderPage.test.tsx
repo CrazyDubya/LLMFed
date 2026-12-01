@@ -11,6 +11,62 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function renderBookingBookmark(cardResponse: Response) {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/shows/show/card') return cardResponse;
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/federations/fed/roster': [],
+      '/game/federations/fed/championships': [],
+    };
+    return Response.json(responses[path] ?? {});
+  }));
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+}
+
+it('keeps a completed show bookmark read-only and links to the show viewer', async () => {
+  renderBookingBookmark(Response.json({
+    show: { name: 'Completed Show', is_completed: true },
+    segments: [],
+  }));
+
+  await screen.findByRole('heading', { name: /Completed Show/ });
+  expect(screen.queryByRole('heading', { name: 'Book a Match' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Add Promo Segment/ })).toBeNull();
+  expect(screen.getByRole('link', { name: 'View Show' }).getAttribute('href')).toBe('/show/show');
+});
+
+it('shows only the load error when the bookmarked show is missing', async () => {
+  renderBookingBookmark(Response.json({ message: 'Show not found' }, { status: 404 }));
+
+  await screen.findByText('Show not found');
+  expect(screen.queryByRole('heading', { name: 'Current Card' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Book a Match' })).toBeNull();
+});
+
+it('sends a booking bookmark without an active world to the saved-game Continue', async () => {
+  const fetchMock = vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/worlds/saved-world/my-player': { id: 'player', player_type: 'promoter' },
+    };
+    return Response.json(responses[path] ?? []);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  localStorage.setItem('token', 'test-token');
+  localStorage.setItem('savedWorldId:user', 'saved-world');
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  expect(await screen.findByRole('button', { name: 'Continue' })).toBeDefined();
+  expect(window.location.pathname).toBe('/setup');
+  expect(fetchMock.mock.calls.some(([path]) => path.startsWith('/game/shows/'))).toBe(false);
+});
+
 it('books a promo without a target when the speaker changes to the selected target', async () => {
   const bookPromo = vi.spyOn(api, 'bookPromo');
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {

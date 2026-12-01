@@ -12,6 +12,7 @@ from models.game_models import (
 from core_engine.match_engine import (
     MatchSimulator, MatchParticipantState, MatchResult, simulate_match_from_db,
 )
+from game_service.show_service import book_match, create_show
 from game_service.world_service import create_world
 
 
@@ -96,6 +97,31 @@ class TestMatchSimulator:
             if result.winner_id == "w1" and result.finish_type == "submission":
                 sub_wins += 1
         assert sub_wins > 0  # At least some submission wins
+
+    @pytest.mark.parametrize("stipulation", ["No DQ", "no_dq"])
+    def test_planned_disqualification_falls_back_to_pinfall_in_no_dq_match(self, monkeypatch, stipulation):
+        monkeypatch.setattr("core_engine.match_engine.random.random", lambda: 0.0)
+        monkeypatch.setattr(MatchSimulator, "_should_switch_control", lambda *args: False)
+        sim = MatchSimulator(planned_winner_id="w1", planned_finish="disqualification", stipulation=stipulation)
+
+        result = sim.simulate([_make_participant("A", "w1"), _make_participant("B", "w2")])
+
+        assert result.finish_type == "pinfall"
+        assert result.winner_id == "w1"
+        assert "ONE... TWO... THREE!" in result.finish_description
+
+    def test_shoot_takes_precedence_over_planned_disqualification(self, monkeypatch):
+        monkeypatch.setattr("core_engine.match_engine.random.random", lambda: 0.0)
+        monkeypatch.setattr(MatchSimulator, "_should_switch_control", lambda *args: False)
+        shooter = _make_participant("Shooter", "w1", stats={"ego": 100})
+        planned_winner = _make_participant("Planned Winner", "w2")
+        sim = MatchSimulator(planned_winner_id="w2", planned_finish="disqualification")
+
+        result = sim.simulate([shooter, planned_winner])
+
+        assert result.went_into_business
+        assert result.winner_id == shooter.wrestler_id
+        assert result.finish_type == "pinfall"
 
     def test_main_event_longer_than_opener(self):
         """Main events should tend to be longer."""
@@ -188,6 +214,43 @@ class TestMatchSimulator:
 
 
 class TestSimulateMatchFromDB:
+    @pytest.mark.parametrize(("planned_finish", "finish_text"), [
+        ("count_out", "count-out"),
+        ("disqualification", "disqualification"),
+    ])
+    def test_booked_finish_is_simulated_and_persisted(
+        self, db_session, monkeypatch, planned_finish, finish_text
+    ):
+        world = create_world(db_session, "Booked finish")
+        fed = db_session.query(GameFederationDB).filter_by(world_id=world.id).first()
+        show = create_show(db_session, world.id, fed.id, "Booked finish")
+        wrestlers = db_session.query(GameWrestlerDB).filter_by(world_id=world.id).limit(2).all()
+        winner_id, loser_id = [wrestler.id for wrestler in wrestlers]
+        segment = book_match(
+            db_session, show.id, world.id, [winner_id, loser_id],
+            planned_winner_id=winner_id, planned_finish=planned_finish,
+        )
+        db_session.commit()
+        match = db_session.get(MatchDB, segment.match_id)
+        assert match.finish_type == planned_finish
+
+        monkeypatch.setenv("LLMFED_USE_LLM", "false")
+        monkeypatch.setattr(MatchSimulator, "_should_switch_control", lambda *args: False)
+        monkeypatch.setattr("core_engine.match_engine.random.random", lambda: 0.0)
+        result = simulate_match_from_db(db_session, match)
+        db_session.commit()
+        db_session.refresh(match)
+
+        assert result.finish_type == match.finish_type == planned_finish
+        assert result.winner_id == match.winner_id == winner_id
+        assert match.is_completed
+        assert finish_text in match.finish_description.lower()
+        assert "ONE... TWO... THREE!" not in match.finish_description
+        assert match.finish_description == result.finish_description
+        assert match.finish_description in result.narrative_summary
+        assert match.simulation_log[-1]["is_finish"]
+        assert match.simulation_log[-1]["description"] == match.finish_description
+
     @pytest.mark.parametrize("participant_count", [2, 4])
     @pytest.mark.parametrize("populated", [False, True])
     def test_participant_inputs_are_batched(
@@ -388,6 +451,23 @@ class TestSimulateMatchFromDB:
 # ---------------------------------------------------------------------------
 
 class TestManagerInterference:
+    def test_interference_dq_takes_precedence_over_planned_count_out(self, monkeypatch):
+        from core_engine.match_engine import ManagerContext
+
+        monkeypatch.setattr("core_engine.match_engine.random.random", lambda: 0.0)
+        monkeypatch.setattr(MatchSimulator, "_should_switch_control", lambda *args: False)
+        manager = ManagerContext(manager_id="mgr1", manager_name="Sneaky", client_wrestler_id="w1")
+        sim = MatchSimulator(
+            planned_winner_id="w1", planned_finish="count_out", managers=[manager],
+            card_position="main_event",
+        )
+
+        result = sim.simulate([_make_participant("A", "w1"), _make_participant("B", "w2")])
+
+        assert result.interference_occurred
+        assert result.winner_id == "w2"
+        assert result.finish_type == "disqualification"
+
     def test_interference_can_occur_with_high_skill_manager(self):
         """A high-skill manager should produce interference in some matches."""
         from core_engine.match_engine import ManagerContext

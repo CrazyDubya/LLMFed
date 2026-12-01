@@ -18,8 +18,8 @@ from api_gateway.security import create_access_token
 from core_engine import match_engine, tag_match_simulator
 from models.db_models import Base
 from models.game_models import (
-    ChampionshipDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, PlayerDB, PromoDB,
-    ShowDB, ShowSegmentDB, UserDB, WorldDB, WrestlerHistoryDB, WrestlerStatsDB,
+    ChampionshipDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, MatchType,
+    PlayerDB, PromoDB, ShowDB, ShowSegmentDB, UserDB, WorldDB, WrestlerHistoryDB, WrestlerStatsDB,
 )
 
 
@@ -330,6 +330,42 @@ def test_queued_show_rejects_past_and_invalid_dates(booking_client, game_date):
         assert db.query(ShowDB).filter_by(federation_id=b.federation_id, name="Bad Date Show").count() == 0
 
 
+@pytest.mark.parametrize("invalid_fields", [
+    {"capacity": -100},
+    {"capacity": 100001},
+    {"capacity": 100.5},
+    {"name": ""},
+    {"name": "x" * 101},
+    {"show_type": "not-a-show-type"},
+    {"venue": "x" * 101},
+], ids=[
+    "negative-capacity", "excessive-capacity", "fractional-capacity",
+    "empty-name", "long-name", "invalid-show-type", "long-venue",
+])
+def test_queued_show_rejects_invalid_booking_fields(booking_client, invalid_fields):
+    b = booking_client
+    payload = {"name": "Invalid Show", "game_date": "2026-01-10", **invalid_fields}
+    direct = b.client.post(f"/game/federations/{b.federation_id}/shows", json=payload)
+    assert direct.status_code == 422, direct.text
+
+    world_url = f"/game/worlds/{b.world_id}"
+    queued = b.client.post(f"{world_url}/actions", json={
+        "action_type": "book_show",
+        "action_data": {"federation_id": b.federation_id, **payload},
+    })
+    assert queued.status_code == 202, queued.text
+    tick = b.client.post(f"{world_url}/tick")
+    assert tick.status_code == 200, tick.text
+
+    actions = b.client.get(f"{world_url}/actions")
+    assert actions.status_code == 200, actions.text
+    action, = actions.json()
+    assert action["status"] == "failed", action
+    assert action["result"] == {"error": "Invalid show booking fields"}
+    with b.sessions() as db:
+        assert db.query(ShowDB).filter_by(federation_id=b.federation_id, name=payload["name"]).count() == 0
+
+
 @pytest.mark.parametrize("date_fields, expected_date", [
     ({"game_date": "2026-01-04"}, "2026-01-04"),
     ({}, "2026-01-05"),
@@ -352,7 +388,28 @@ def test_tick_runs_valid_queued_show(booking_client, date_fields, expected_date)
     with b.sessions() as db:
         show = db.get(ShowDB, action["result"]["show_id"])
         assert show.game_date == expected_date
+        assert (show.show_type, show.venue, show.capacity) == ("weekly", "Local Arena", 5000)
         assert show.is_completed
+
+
+def test_queued_show_accepts_default_name_and_valid_capacity(booking_client):
+    b = booking_client
+    world_url = f"/game/worlds/{b.world_id}"
+    queued = b.client.post(f"{world_url}/actions", json={
+        "action_type": "book_show",
+        "action_data": {"federation_id": b.federation_id, "capacity": "100", "venue": None},
+    })
+    assert queued.status_code == 202, queued.text
+    tick = b.client.post(f"{world_url}/tick")
+    assert tick.status_code == 200, tick.text
+
+    actions = b.client.get(f"{world_url}/actions")
+    assert actions.status_code == 200, actions.text
+    action, = actions.json()
+    assert action["status"] == "completed", action
+    with b.sessions() as db:
+        show = db.get(ShowDB, action["result"]["show_id"])
+        assert (show.name, show.capacity, show.venue) == ("Live Event", 100, None)
 
 
 @pytest.mark.parametrize(
@@ -418,6 +475,57 @@ def test_tag_match_simulates_both_pairs(booking_client, monkeypatch, legacy_book
     assert teams == dict(zip(wrestlers, [0, 0, 1, 1]))
 
 
+def test_tag_match_result_credits_both_partners(booking_client, monkeypatch):
+    b = booking_client
+    wrestlers = b.roster_ids[:4]
+    response = b.client.post(f"/game/shows/{b.show_id}/matches", json={
+        "match_type": "tag_team",
+        "participant_ids": wrestlers,
+        "planned_winner_id": wrestlers[1],
+    })
+    assert response.status_code == 201, response.text
+    rng = random.Random(0)
+    monkeypatch.setattr(match_engine, "random", rng)
+    monkeypatch.setattr(tag_match_simulator, "random", rng)
+    tick = b.client.post(f"/game/worlds/{b.world_id}/tick")
+    assert tick.status_code == 200, tick.text
+
+    with b.sessions() as db:
+        match = db.get(MatchDB, response.json()["match_id"])
+        assert match.is_completed
+        winning_team = next(p.team for p in match.participants if p.wrestler_id == match.winner_id)
+        expected = {p.wrestler_id: p.team == winning_team for p in match.participants}
+    assert sorted(expected.values()) == [False, False, True, True]
+
+    for wrestler_id, won in expected.items():
+        record = b.client.get(f"/game/wrestlers/{wrestler_id}").json()["win_loss"]
+        assert record == {"wins": int(won), "losses": int(not won), "draws": 0}, wrestler_id
+        performance = b.client.get(f"/game/analytics/world/{b.world_id}/wrestler/{wrestler_id}").json()
+        assert (performance["wins"], performance["losses"]) == (int(won), int(not won)), wrestler_id
+        assert performance["recent_matches"][0]["result"] == ("win" if won else "loss")
+    leaderboard = b.client.get(f"/game/analytics/world/{b.world_id}/leaderboard").json()
+    assert {row["wrestler_id"]: row["wins"] for row in leaderboard} == {w: int(won) for w, won in expected.items()}
+
+
+def test_api_startup_credits_stored_tag_partner_wins(booking_client, monkeypatch):
+    b = booking_client
+    pinner, partner, *losers = b.roster_ids[:4]
+    with b.sessions.begin() as db:
+        match = MatchDB(world_id=b.world_id, match_type="tag_team", is_completed=True, winner_id=pinner)
+        db.add(match)
+        db.flush()
+        db.add_all(MatchParticipantDB(match_id=match.id, wrestler_id=w, team=i // 2, is_winner=w == pinner)
+                   for i, w in enumerate([pinner, partner, *losers]))
+    monkeypatch.setattr("agent_service.database.SessionLocal", b.sessions)
+
+    for _ in range(2):
+        with TestClient(app, base_url="http://localhost"):
+            pass
+
+    records = [b.client.get(f"/game/wrestlers/{w}").json()["win_loss"]["wins"] for w in b.roster_ids[:4]]
+    assert records == [1, 1, 0, 0]
+
+
 @pytest.mark.parametrize("count", [2, 3, 5])
 def test_book_tag_match_rejects_unsupported_counts(booking_client, count):
     b = booking_client
@@ -437,7 +545,9 @@ def test_book_tag_match_rejects_unsupported_counts(booking_client, count):
         ("singles", 1, 422), ("singles", 2, 201), ("singles", 3, 400),
         ("triple_threat", 2, 400), ("triple_threat", 3, 201), ("triple_threat", 4, 400),
         ("fatal_four_way", 3, 400), ("fatal_four_way", 4, 201), ("fatal_four_way", 5, 400),
-        ("custom", 3, 201),
+        ("cage", 2, 201), ("ladder", 3, 201), ("tables", 2, 201),
+        ("hell_in_a_cell", 2, 201), ("iron_man", 2, 201),
+        ("battle_royal", 5, 201), ("royal_rumble", 5, 201),
     ],
 )
 def test_book_match_enforces_standard_format_counts(booking_client, match_type, count, status):
@@ -456,6 +566,40 @@ def test_book_match_enforces_standard_format_counts(booking_client, match_type, 
             assert {p.wrestler_id for p in match.participants} == set(participant_ids)
         else:
             assert matches == []
+
+
+@pytest.mark.parametrize("bad_format", ["singels", "custom", ""])
+@pytest.mark.parametrize("via_http", [False, True], ids=["service", "http"])
+def test_book_match_rejects_unknown_format(booking_client, bad_format, via_http):
+    from game_service.show_service import book_match
+
+    b = booking_client
+    participant_ids = b.roster_ids[:3]
+    valid_formats = [mt.value for mt in MatchType]
+
+    if via_http:
+        response = b.client.post(f"/game/shows/{b.show_id}/matches", json={
+            "match_type": bad_format,
+            "participant_ids": participant_ids,
+        })
+        assert response.status_code == 422, response.text
+        errors = response.json()["details"]["validation_errors"]
+        assert any(err["field"] == "body.match_type" for err in errors)
+        msg = next(err["message"] for err in errors if err["field"] == "body.match_type")
+    else:
+        with b.sessions() as db:
+            with pytest.raises(ValueError) as exc_info:
+                book_match(db, b.show_id, b.world_id, participant_ids, match_type=bad_format)
+        msg = str(exc_info.value)
+
+    for fmt in valid_formats:
+        assert fmt in msg
+    if bad_format:
+        assert bad_format not in msg
+
+    with b.sessions() as db:
+        assert db.query(MatchDB).count() == 0
+        assert db.query(ShowSegmentDB).count() == 0
 
 
 @pytest.mark.parametrize("promo_type", ["worked_shoot", None], ids=["requested-type", "default-type"])
