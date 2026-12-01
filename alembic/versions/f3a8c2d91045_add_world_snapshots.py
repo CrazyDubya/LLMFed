@@ -37,7 +37,9 @@ def upgrade() -> None:
         if_not_exists=True,
     )
     op.create_index(
-        "ix_world_snapshots_world_id", "world_snapshots", ["world_id"],
+        "ix_world_snapshots_world_id",
+        "world_snapshots",
+        ["world_id"],
         if_not_exists=True,
     )
     op.create_index(
@@ -47,7 +49,9 @@ def upgrade() -> None:
         if_not_exists=True,
     )
     op.create_index(
-        "ix_world_snapshots_created_at", "world_snapshots", ["created_at"],
+        "ix_world_snapshots_created_at",
+        "world_snapshots",
+        ["created_at"],
         if_not_exists=True,
     )
 

@@ -175,6 +175,12 @@ def test_upgrade_from_presets_and_checkpoints(tmp_path, revisions, chained, offl
         assert snapshots.fetchall() == (
             [("snapshot", table_counts, snapshot_data)] if had_checkpoints else []
         )
+        indexes = db.execute("SELECT name FROM pragma_index_list('world_snapshots')")
+        assert {
+            "ix_world_snapshots_created_at",
+            "ix_world_snapshots_created_by_user_id",
+            "ix_world_snapshots_world_id",
+        } <= {name for (name,) in indexes}
         assert db.execute("SELECT id, slot FROM show_segments").fetchall() == [
             ("segment", slot if had_presets else None)
         ]
