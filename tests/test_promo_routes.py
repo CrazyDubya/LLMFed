@@ -70,5 +70,5 @@ def test_submit_promo_existing_world(promo_client):
 
 def test_submit_promo_missing_wrestler(promo_client):
     response = promo_client.post("/game/worlds/promo-world/promos", json={"wrestler_id": "missing-wrestler"})
-    assert response.status_code == 400, response.text
+    assert response.status_code == 404, response.text
     assert response.json()["message"] == "Wrestler not found"

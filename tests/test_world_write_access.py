@@ -107,6 +107,16 @@ def test_manager_bond_requires_manager_in_world(world_client):
     assert response.status_code == 404, response.text
 
 
+def test_promo_requires_wrestler_in_world(world_client):
+    token = create_access_token({"sub": "member"})
+    response = world_client.post(
+        "/game/worlds/home/promos",
+        json={"wrestler_id": "away-wrestler", "player_content": "See you in the ring."},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 404, response.text
+
+
 @pytest.mark.parametrize(("path", "payload"), [
     ("/game/worlds/home/managers?federation_id=away-fed", {"name": "New Manager"}),
     ("/game/worlds/home/storylines", {"federation_id": "away-fed", "wrestler_ids": ["hero", "rival"]}),

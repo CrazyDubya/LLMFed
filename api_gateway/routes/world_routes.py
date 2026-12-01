@@ -25,7 +25,7 @@ from game_service.world_service import (
 )
 from game_service.world_ticker import WorldTicker
 from game_service.player_action_handler import PlayerActionHandler
-from game_service.promo_service import generate_promo as svc_generate_promo
+from game_service.promo_service import PromoWrestlerNotFoundError, generate_promo as svc_generate_promo
 
 logger = logging.getLogger(__name__)
 
@@ -296,5 +296,7 @@ def api_generate_promo(
         db.commit()
         db.refresh(promo)
         return PromoResponse.model_validate(promo)
+    except PromoWrestlerNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
     except ValueError as e:
         _handle_value_error(e)
