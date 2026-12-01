@@ -9,25 +9,48 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderCardBuilder() {
+function renderCardBuilder(segments: unknown[] = []) {
   const roster = ['Avery', 'Blake', 'Casey', 'Drew', 'Ellis'].map((name, index) => ({ id: String(index), name }));
   const bookMatch = vi.fn();
+  const savePreset = vi.fn();
   vi.stubGlobal('fetch', vi.fn(async (path: string, options: RequestInit) => {
     const responses: Record<string, unknown> = {
       '/game/auth/me': { id: 'user', username: 'promoter' },
-      '/game/shows/show/card': { show: { name: 'Test Show' }, segments: [] },
+      '/game/shows/show/card': { show: { name: 'Test Show', federation_id: 'fed' }, segments },
       '/game/federations/fed/roster': roster,
       '/game/federations/fed/championships': [],
     };
     if (path === '/game/shows/show/matches') bookMatch(JSON.parse(options.body as string));
+    if (path === '/game/shows/show/preset' && options.method === 'POST') savePreset();
     return Response.json(responses[path] ?? {});
   }));
   Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
     .forEach(([key, value]) => localStorage.setItem(key, value));
   window.history.replaceState(null, '', '/show/show/book');
   render(<App />);
-  return { roster, bookMatch };
+  return { roster, bookMatch, savePreset };
 }
+
+it('can save the card layout and fill an empty match slot without changing its format', async () => {
+  const { bookMatch, savePreset } = renderCardBuilder([{
+    id: 'match-slot', position: 1, slot: { match_type: 'cage' }, segment_type: 'match',
+    match_id: null, participants: [], planned_duration_minutes: 25,
+  }]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Save as Preset' }));
+  await screen.findByText(/Preset saved/);
+  expect(savePreset).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('Empty match slot · Cage · 25 min')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Fill Slot' }));
+  expect(screen.getByRole('heading', { name: 'Fill Match Slot #1' })).toBeTruthy();
+  expect(screen.getByDisplayValue<HTMLSelectElement>('Cage').disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: /Avery/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Blake/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Book Match (2 wrestlers)' }));
+  expect(bookMatch).toHaveBeenCalledWith(expect.objectContaining({
+    match_type: 'cage', slot_id: 'match-slot', participant_ids: ['0', '1'],
+  }));
+  await screen.findByRole('heading', { name: 'Book a Match' });
+});
 
 it('explains the tag team requirement and only lets four selected wrestlers be booked', async () => {
   const { roster, bookMatch } = renderCardBuilder();

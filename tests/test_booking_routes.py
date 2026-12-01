@@ -78,6 +78,123 @@ async def booking_client(tmp_path, monkeypatch):
         engine.dispose()
 
 
+def test_reuse_show_preset_with_empty_slots(booking_client):
+    b = booking_client
+    source = f"/game/shows/{b.show_id}"
+    assert b.client.post(f"{source}/promos", params={"wrestler_id": b.bench_id}).status_code == 201
+    match_data = {
+        "participant_ids": b.wrestler_ids, "match_type": "cage",
+        "stipulation": "No DQ", "planned_winner_id": b.wrestler_ids[0],
+        "planned_duration_minutes": 25,
+    }
+    assert b.client.post(f"{source}/matches", json=match_data).status_code == 201
+    saved = b.client.post(f"{source}/preset")
+    assert saved.status_code == 201, saved.text
+    preset = saved.json()
+    assert preset == {
+        "id": preset["id"], "name": "Booking Show", "show_type": "weekly",
+        "venue": None, "capacity": 5000,
+        "slots": [
+            {"segment_type": "promo", "position": 1, "planned_duration_minutes": 10, "match_type": None},
+            {"segment_type": "match", "position": 2, "planned_duration_minutes": 25, "match_type": "cage"},
+        ],
+    }
+    presets = f"/game/federations/{b.federation_id}/show-presets"
+    assert b.client.get(presets).json() == [preset]
+
+    shows = f"/game/federations/{b.federation_id}/shows"
+    data = {"name": preset["name"], "preset_id": preset["id"], "game_date": "2026-01-03"}
+    assert b.client.post(shows, json=data).status_code == 400
+    data["game_date"] = "2026-01-12"
+    created = b.client.post(shows, json=data)
+    assert created.status_code == 201, created.text
+    assert created.json()["game_date"] == data["game_date"]
+    assert created.json()["venue"] is None
+    new_show = f'/game/shows/{created.json()["id"]}'
+    slots = b.client.get(f"{new_show}/card").json()["segments"]
+    assert [seg["position"] for seg in slots] == [1, 2]
+    assert [seg["slot"] for seg in slots] == [{"match_type": None}, {"match_type": "cage"}]
+    assert all(not seg["participants"] and not seg["match_id"] and not seg["promo_speaker"] for seg in slots)
+    with b.sessions() as db:
+        assert db.query(ShowDB).count() == 2
+        assert db.query(MatchDB).count() == db.query(PromoDB).count() == 1
+
+    assert b.client.delete(f'{presets}/{preset["id"]}').status_code == 204
+    assert b.client.get(presets).json() == []
+    assert b.client.post(shows, json=data).status_code == 404
+    assert b.client.post(f"{new_show}/matches", json={
+        "participant_ids": [b.roster_ids[0], b.outsider_id], "slot_id": slots[1]["id"],
+    }).status_code == 400
+    fill_match = {"participant_ids": b.wrestler_ids, "slot_id": slots[1]["id"]}
+    assert b.client.post(f"{new_show}/matches", json=fill_match).status_code == 201
+    assert b.client.post(f"{new_show}/matches", json=fill_match).status_code == 400
+    assert b.client.post(f"{new_show}/promos", params={
+        "wrestler_id": b.bench_id, "slot_id": slots[0]["id"],
+    }).status_code == 201
+    filled = b.client.get(f"{new_show}/card").json()["segments"]
+    assert [(seg["id"], seg["slot"]) for seg in filled] == [(seg["id"], None) for seg in slots]
+    assert filled[1]["planned_duration_minutes"] == 25
+    with b.sessions() as db:
+        match = db.get(MatchDB, filled[1]["match_id"])
+        assert (match.match_type, match.stipulation, match.winner_id, match.championship_id) == (
+            "cage", None, None, None,
+        )
+
+
+def test_show_presets_are_scoped_to_the_promoters_federation(booking_client):
+    b = booking_client
+    with b.sessions.begin() as db:
+        other_fed = GameFederationDB(world_id=b.world_id, name="Rival Federation")
+        db.add(other_fed)
+        db.flush()
+        rival_show = ShowDB(world_id=b.world_id, federation_id=other_fed.id, name="Rival", game_date="2026-01-06")
+        db.add(rival_show)
+        db.flush()
+        rival_fed_id, rival_show_id = other_fed.id, rival_show.id
+        another_world = WorldDB(name="Promoter's Other World")
+        db.add(another_world)
+        db.flush()
+        another_fed = GameFederationDB(world_id=another_world.id, name="Promoter's Other Federation")
+        db.add(another_fed)
+        db.flush()
+        user = db.query(UserDB).one()
+        db.add(PlayerDB(user_id=user.id, world_id=another_world.id, player_type="promoter",
+                        federation_id=another_fed.id))
+        another_fed_id = another_fed.id
+
+    saved = b.client.post(f"/game/shows/{b.show_id}/preset")
+    assert saved.status_code == 201, saved.text
+    preset_id = saved.json()["id"]
+    assert b.client.post(f"/game/shows/{rival_show_id}/preset").status_code == 403
+    assert b.client.get(f"/game/federations/{rival_fed_id}/show-presets").status_code == 403
+    assert b.client.delete(f"/game/federations/{rival_fed_id}/show-presets/{preset_id}").status_code == 403
+    another = f"/game/federations/{another_fed_id}"
+    assert b.client.get(f"{another}/show-presets").json() == []
+    assert b.client.delete(f"{another}/show-presets/{preset_id}").status_code == 404
+    assert b.client.post(f"{another}/shows", json={
+        "name": "Wrong Federation", "game_date": "2026-01-12", "preset_id": preset_id,
+    }).status_code == 404
+
+
+def test_slots_alone_do_not_run_or_pay_out_a_show(booking_client):
+    from game_service.show_simulation_service import simulate_show
+
+    b = booking_client
+    source = f"/game/shows/{b.show_id}"
+    assert b.client.post(f"{source}/promos", params={"wrestler_id": b.bench_id}).status_code == 201
+    preset_id = b.client.post(f"{source}/preset").json()["id"]
+    created = b.client.post(f"/game/federations/{b.federation_id}/shows", json={
+        "name": "Empty Show", "game_date": "2026-01-12", "preset_id": preset_id,
+    })
+    assert created.status_code == 201, created.text
+    with b.sessions.begin() as db:
+        show = db.get(ShowDB, created.json()["id"])
+        simulate_show(db, show, db.get(WorldDB, b.world_id), lambda *_: None)
+        assert show.is_canceled and not show.is_completed
+        assert show.gate_revenue == 0
+        assert len(show.segments) == 1 and not show.segments[0].is_completed
+
+
 @pytest.mark.parametrize(
     "scope", ["other-world", "other-federation", "inactive", "missing", "valid", "none"],
 )

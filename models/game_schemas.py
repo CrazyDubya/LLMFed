@@ -211,6 +211,31 @@ class ShowCreate(BaseModel):
     game_date: str  # YYYY-MM-DD
 
 
+class ShowBookingRequest(ShowCreate):
+    preset_id: Optional[str] = None
+
+
+class SlotFormat(BaseModel):
+    match_type: Optional[str]
+
+
+class ShowPresetSlot(SlotFormat):
+    segment_type: str
+    position: int
+    planned_duration_minutes: int
+
+
+class ShowPresetResponse(BaseModel):
+    id: str
+    name: str
+    show_type: str
+    venue: Optional[str]
+    capacity: int
+    slots: list[ShowPresetSlot]
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class ShowResponse(BaseModel):
     id: str
     world_id: str
@@ -251,6 +276,7 @@ class MatchBooking(BaseModel):
     planned_finish: Optional[str] = None
     planned_duration_minutes: int = Field(default=15, ge=5, le=60)
     segment_position: Optional[int] = None
+    slot_id: Optional[str] = None
 
 
 class SegmentBooking(BaseModel):
@@ -404,6 +430,7 @@ class ShowSegmentResponse(BaseModel):
     position: int
     segment_type: str
     match_id: Optional[str]
+    slot: Optional[SlotFormat] = None
     description: Optional[str]
     planned_duration_minutes: int
     actual_duration_minutes: Optional[int]

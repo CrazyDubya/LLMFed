@@ -116,6 +116,7 @@ def simulate_show(
     """
     segments = db.query(ShowSegmentDB).filter(
         ShowSegmentDB.show_id == show.id,
+        ShowSegmentDB.slot.is_(None),
     ).order_by(ShowSegmentDB.position).all()
     if not segments:
         show.is_canceled = True

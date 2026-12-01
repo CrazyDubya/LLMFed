@@ -178,6 +178,46 @@ it('shows a newly booked show with its Build Card action after the dashboard rel
   await screen.findByRole('heading', { name: `Card Builder: ${created.name}` });
 });
 
+it('prefills setup from a show preset while leaving the booking date under promoter control', async () => {
+  const endpoint = '/game/federations/preset-fed';
+  const fetch = vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'preset-user', username: 'promoter' },
+      '/game/worlds/preset-world': { current_game_date: '2026-01-04' },
+      [endpoint]: { name: 'Summit Wrestling' },
+      [`${endpoint}/show-presets`]: [{
+        id: 'weekly', name: 'Saturday Spotlight', show_type: 'special', venue: 'Summit Hall', capacity: 1200,
+        slots: [{ segment_type: 'promo', position: 1, planned_duration_minutes: 10, match_type: null }],
+      }],
+    };
+    return Response.json(responses[path] ?? []);
+  });
+  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'preset-world', federationId: 'preset-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  fireEvent.click(screen.getByRole('button', { name: 'Shows' }));
+  const date = screen.getByLabelText<HTMLInputElement>('Show date');
+  fireEvent.change(date, { target: { value: '2026-01-12' } });
+  await screen.findByRole('option', { name: 'Saturday Spotlight' });
+  fireEvent.change(screen.getByLabelText('Show preset'), { target: { value: 'weekly' } });
+  expect(screen.getByLabelText<HTMLInputElement>('Show name').value).toBe('Saturday Spotlight');
+  expect(screen.getByLabelText<HTMLSelectElement>('Show type').value).toBe('special');
+  expect(screen.getByLabelText<HTMLInputElement>('Venue').value).toBe('Summit Hall');
+  expect(screen.getByLabelText<HTMLInputElement>('Capacity').value).toBe('1200');
+  expect(date.value).toBe('2026-01-12');
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Book New Show' })));
+  expect(fetch).toHaveBeenCalledWith(`${endpoint}/shows`, expect.objectContaining({
+    method: 'POST', body: JSON.stringify({
+      name: 'Saturday Spotlight', show_type: 'special', venue: 'Summit Hall',
+      capacity: 1200, game_date: '2026-01-12', preset_id: 'weekly',
+    }),
+  }));
+});
+
 it('ignores repeat show bookings until the create request and dashboard refresh settle', async () => {
   const endpoint = '/game/federations/booking-fed/shows';
   const create = deferredResponse();

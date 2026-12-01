@@ -72,6 +72,14 @@ export interface ShowSummary {
 
 type FederationShow = Omit<ShowSummary, 'ppv_buys' | 'federation_name'>;
 
+export interface SlotFormat {
+  match_type: string | null;
+}
+
+export interface ShowPreset extends Pick<ShowSummary, 'id' | 'name' | 'show_type' | 'venue' | 'capacity'> {
+  slots: (SlotFormat & { segment_type: string; position: number; planned_duration_minutes: number })[];
+}
+
 export interface Championship {
   id: string;
   name: string;
@@ -260,9 +268,18 @@ export const api = {
 
   // Shows - booking
   createShow: (fedId: string, data: {
-    name: string; show_type?: string; venue?: string; capacity?: number; game_date: string;
+    name: string; show_type?: string; venue?: string; capacity?: number; game_date: string; preset_id?: string;
   }) =>
     request<FederationShow>(`/federations/${fedId}/shows`, { method: 'POST', body: JSON.stringify(data) }),
+
+  listShowPresets: (fedId: string, signal?: AbortSignal) =>
+    request<ShowPreset[]>(`/federations/${fedId}/show-presets`, { signal }),
+
+  saveShowPreset: (showId: string) =>
+    request<ShowPreset>(`/shows/${showId}/preset`, { method: 'POST' }),
+
+  deleteShowPreset: (fedId: string, presetId: string) =>
+    request<void>(`/federations/${fedId}/show-presets/${presetId}`, { method: 'DELETE' }),
 
   getShowCard: (showId: string, signal?: AbortSignal) =>
     request<any>(`/shows/${showId}/card`, { signal }),
@@ -271,14 +288,17 @@ export const api = {
     participant_ids: string[]; match_type?: string; stipulation?: string;
     is_title_match?: boolean; championship_id?: string;
     planned_winner_id?: string; planned_finish?: string;
-    segment_position?: number;
+    segment_position?: number; slot_id?: string;
   }) =>
     request<any>(`/shows/${showId}/matches`, { method: 'POST', body: JSON.stringify(data) }),
 
-  bookPromo: (showId: string, wrestlerId: string, targetId?: string, promoType?: string) =>
-    request<any>(`/shows/${showId}/promos?wrestler_id=${wrestlerId}${targetId ? `&target_wrestler_id=${targetId}` : ''}${promoType ? `&promo_type=${promoType}` : ''}`, {
-      method: 'POST',
-    }),
+  bookPromo: (showId: string, wrestlerId: string, targetId?: string, promoType?: string, slotId?: string) => {
+    const params = new URLSearchParams({ wrestler_id: wrestlerId });
+    if (targetId) params.set('target_wrestler_id', targetId);
+    if (promoType) params.set('promo_type', promoType);
+    if (slotId) params.set('slot_id', slotId);
+    return request<any>(`/shows/${showId}/promos?${params}`, { method: 'POST' });
+  },
 
   getMatch: (matchId: string, signal?: AbortSignal) =>
     request<any>(`/matches/${matchId}`, { signal }),
