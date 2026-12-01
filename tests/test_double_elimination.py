@@ -30,6 +30,32 @@ def play(bracket, match, slot="a"):
     return record_match_result(bracket, match.match_id, getattr(match, f"participant_{slot}_id"))
 
 
+def test_double_forfeit_eliminates_both_entrants_without_crowning_a_winner():
+    from game_service.tournament_service import record_double_forfeit
+
+    bracket = create(2)
+    forfeited = node(bracket, "winners")
+    record_double_forfeit(bracket, forfeited.match_id)
+
+    assert bracket.is_complete
+    assert bracket.winner_id is None
+    assert bracket.get_pending_matches() == []
+    assert all(p.eliminated for p in bracket.participants)
+
+
+def test_final_walkover_is_reported_in_the_result_that_triggers_it():
+    from game_service.tournament_service import record_double_forfeit
+
+    bracket = create(4)
+    play(bracket, node(bracket, "winners", match=1))
+    play(bracket, node(bracket, "winners", match=2))
+    record_double_forfeit(bracket, node(bracket, "winners", number=2).match_id)
+    result = play(bracket, node(bracket, "losers"))
+
+    assert result["tournament_complete"] == bracket.is_complete is True
+    assert result["tournament_winner_id"] == bracket.winner_id == result["winner_id"]
+
+
 @pytest.mark.parametrize("n", COUNTS)
 def test_topology_has_unique_edges_slots_and_is_acyclic(n):
     bracket = create(n)

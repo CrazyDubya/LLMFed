@@ -135,6 +135,38 @@ export interface ShowPreset extends Pick<ShowSummary, 'id' | 'name' | 'show_type
   slots: (SlotFormat & { segment_type: string; position: number; planned_duration_minutes: number })[];
 }
 
+export type TournamentFormat = 'single_elimination' | 'double_elimination';
+
+export interface TournamentSummary {
+  tournament_id: string;
+  name: string;
+  format: TournamentFormat;
+  is_complete: boolean;
+  participant_count: number;
+}
+
+export interface TournamentBout {
+  match_id: string;
+  stage: string;
+  round_number: number;
+  match_number: number;
+  active: boolean;
+  status: 'waiting' | 'ready' | 'booked' | 'completed' | 'bye' | 'skipped';
+  participant_a_id: string | null;
+  participant_b_id: string | null;
+  winner_id: string | null;
+  show_id?: string;
+  show_name?: string;
+  show_date?: string;
+  last_outcome?: 'decisive' | 'draw' | 'forfeit' | 'double_forfeit' | 'did_not_run' | null;
+}
+
+export interface Tournament extends TournamentSummary {
+  winner_id: string | null;
+  participants: { wrestler_id: string; name: string; seed: number }[];
+  bouts: TournamentBout[];
+}
+
 export interface Championship {
   id: string;
   name: string;
@@ -282,6 +314,9 @@ function request<T>(path: string, options?: RequestInit): Promise<T> {
   return requestJson<T>(`${API_BASE}${path}`, options);
 }
 
+const tournamentPath = (worldId: string, fedId: string) =>
+  `/worlds/${worldId}/federations/${fedId}/tournaments`;
+
 // Auth
 export const api = {
   register: (data: { email: string; username: string; password: string; display_name?: string }) =>
@@ -353,6 +388,23 @@ export const api = {
 
   getShows: (fedId: string, limit = 20, order?: 'booking') =>
     request<FederationShow[]>(`/federations/${fedId}/shows?limit=${limit}${order ? `&order=${order}` : ''}`),
+
+  listTournaments: (worldId: string, fedId: string, offset: number) =>
+    request<TournamentSummary[]>(`${tournamentPath(worldId, fedId)}?offset=${offset}`),
+
+  getTournament: (worldId: string, fedId: string, id: string, signal?: AbortSignal) =>
+    request<Tournament>(`${tournamentPath(worldId, fedId)}/${id}`, { signal }),
+
+  createTournament: (worldId: string, fedId: string, data: {
+    name: string; format: TournamentFormat; wrestler_ids: string[];
+  }) => request<Tournament>(tournamentPath(worldId, fedId), {
+    method: 'POST', body: JSON.stringify(data),
+  }),
+
+  bookTournamentBout: (worldId: string, fedId: string, id: string, boutId: string, showId: string) =>
+    request<Tournament>(`${tournamentPath(worldId, fedId)}/${id}/bouts/${boutId}/book`, {
+      method: 'POST', body: JSON.stringify({ show_id: showId }),
+    }),
 
   getWorldShows: (worldId: string, limit: number) =>
     requestJson<ShowSummary[]>(`/worlds/${worldId}/shows?limit=${limit}`),

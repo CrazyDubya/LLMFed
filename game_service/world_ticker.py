@@ -12,6 +12,7 @@ from models.game_models import (
     GameNarrativeLogDB, WorldNewsDB, WrestlerRelationshipDB,
     TagTeamDB, PPVEventDB,
 )
+from game_service.show_service import lock_show_query
 from game_service.show_simulation_service import simulate_show
 from game_service.tag_team_data import generate_tag_team_name
 from game_service.ticker_query_helpers import (
@@ -429,12 +430,13 @@ class WorldTicker:
 
     def _simulate_shows(self, old_date: str, new_date: str):
         """Simulate pending shows on either date of this tick."""
-        shows = self.db.query(ShowDB).filter(
+        pending = self.db.query(ShowDB).filter(
             ShowDB.world_id == self.world.id,
             ShowDB.game_date.in_((old_date, new_date)),
             ShowDB.is_completed.is_(False),
             ShowDB.is_canceled.is_(False),
-        ).order_by(ShowDB.game_date).all()
+        )
+        shows = lock_show_query(pending).order_by(ShowDB.game_date, ShowDB.id).all()
 
         for show in shows:
             result = simulate_show(self.db, show, self.world, self._log_event)
