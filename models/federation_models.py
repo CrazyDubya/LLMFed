@@ -71,24 +71,6 @@ class GameFederationDB(Base):
 
 
 # ---------------------------------------------------------------------------
-# Scouting shortlist
-# ---------------------------------------------------------------------------
-
-class ScoutingShortlistEntryDB(Base):
-    """A free agent bookmarked by a federation."""
-    __tablename__ = "scouting_shortlist_entries"
-
-    id = Column(String, primary_key=True, default=_uuid)
-    federation_id = Column(String, ForeignKey("game_federations.id", ondelete="CASCADE"), nullable=False)
-    wrestler_id = Column(String, ForeignKey("game_wrestlers.id", ondelete="CASCADE"), nullable=False)
-    created_at = Column(DateTime, nullable=False, default=_utc_now)
-
-    __table_args__ = (
-        UniqueConstraint("federation_id", "wrestler_id", name="uq_scouting_shortlist_federation_wrestler"),
-    )
-
-
-# ---------------------------------------------------------------------------
 # Talent Offers (Inter-Federation)
 # ---------------------------------------------------------------------------
 

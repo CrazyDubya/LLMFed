@@ -228,7 +228,6 @@ def process_show_impact(
 
         # Satisfaction moves toward show_score with momentum
         old_sat = segment.satisfaction
-        old_population = segment.population
         segment.satisfaction = 0.7 * segment.satisfaction + 0.3 * show_score
         segment.satisfaction = max(0, min(100, segment.satisfaction))
 
@@ -260,7 +259,6 @@ def process_show_impact(
         changes[archetype.value] = {
             "satisfaction_delta": round(segment.satisfaction - old_sat, 1),
             "population": segment.population,
-            "population_delta": segment.population - old_population,
             "buzz": round(segment.buzz, 1),
         }
 
