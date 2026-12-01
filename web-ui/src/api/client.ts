@@ -222,6 +222,11 @@ export const api = {
       method: 'POST', body: JSON.stringify(data),
     }),
 
+  openPPVShow: (worldId: string, federationId: string, ppvId: string) =>
+    requestJson<{ id: string }>(`/worlds/${worldId}/federations/${federationId}/ppv-calendar/${ppvId}/show`, {
+      method: 'POST',
+    }),
+
   // Auto-ticker
   getSchedulerStatus: (signal?: AbortSignal) =>
     requestJson<SchedulerStatus>('/scheduler/status', { signal }),

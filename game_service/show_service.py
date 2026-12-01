@@ -132,7 +132,7 @@ def validate_show_date(game_date: str, current_game_date: str | None = None) -> 
 def create_show(db: Session, world_id: str, federation_id: str,
                 name: str, show_type: str = "weekly",
                 venue: str = "Arena", capacity: int = 5000,
-                game_date: str = None) -> ShowDB:
+                game_date: str = None, *, ppv_event: PPVEventDB | None = None) -> ShowDB:
     """Create a new show for a federation."""
     world = db.get(WorldDB, world_id)
     current_game_date = world.current_game_date if world else None
@@ -149,7 +149,11 @@ def create_show(db: Session, world_id: str, federation_id: str,
     )
     db.add(show)
     db.flush()
-    link_ppv_show(db, show)
+    if ppv_event is not None:
+        ppv_event.show_id = show.id
+        db.flush()
+    else:
+        link_ppv_show(db, show)
     return show
 
 

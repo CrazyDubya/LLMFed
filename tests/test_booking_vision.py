@@ -526,6 +526,29 @@ def test_announcement_waits_for_inflight_show_date_rollover(tmp_path, monkeypatc
     engine.dispose()
 
 
+def test_build_card_after_rollover_reuses_canceled_show(db_session, calendar_client):
+    from game_service.world_ticker import WorldTicker
+    from models.game_models import PlayerDB, ShowDB, UserDB
+
+    world = _create_world(db_session)
+    fed = _create_fed(db_session, is_npc=False)
+    db_session.add(UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused"))
+    db_session.add(PlayerDB(user_id="owner", world_id=world.id, player_type="promoter", federation_id=fed.id))
+    event = PPVEventDB(world_id=world.id, federation_id=fed.id, name="Rollover", scheduled_date="2026-01-16")
+    db_session.add(event)
+    db_session.commit()
+    WorldTicker(db_session, world.id).tick()
+    canceled = db_session.get(ShowDB, event.show_id)
+    assert canceled.is_canceled
+
+    path = f"/worlds/{world.id}/federations/{fed.id}/ppv-calendar/{event.id}/show"
+    for _ in range(2):
+        response = calendar_client.post(path)
+        assert response.status_code == 200, response.text
+        assert response.json() == {"id": canceled.id}
+    assert db_session.query(ShowDB).filter_by(world_id=world.id, federation_id=fed.id).count() == 1
+
+
 # =========================================================================
 # Vision Adaptation
 # =========================================================================

@@ -28,7 +28,7 @@ function renderCalendar(promoter: boolean) {
       events.push({ ...payload, id: 'new-ppv', federation_id: 'my-fed', federation_name: 'My Federation', announced_matches: [] });
       return Response.json({ id: 'new-ppv' }, { status: 201 });
     }
-    if (path === '/game/federations/my-fed/shows') {
+    if (path === '/worlds/world-1/federations/my-fed/ppv-calendar/new-ppv/show') {
       events.pop();
       return Response.json({ id: 'new-show' }, { status: 201 });
     }

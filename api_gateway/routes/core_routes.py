@@ -30,8 +30,9 @@ from core_engine.prompt_builder import PromptBuilder
 from api_gateway.logging_config import performance_monitor
 from api_gateway.security import get_current_user, require_role, TokenData
 from game_service.ppv_calendar_service import list_announced_ppvs, lock_ppv_calendar_world, schedule_ppv
+from game_service.show_service import create_show
 from game_service.world_service import get_player_for_user
-from models.game_models import WorldDB
+from models.game_models import PPVEventDB, ShowDB, WorldDB
 
 logger = logging.getLogger(__name__)
 
@@ -624,3 +625,34 @@ def add_world_ppv(
     event_id = event.id
     db.commit()
     return {"id": event_id}
+
+
+@router.post("/worlds/{world_id}/federations/{federation_id}/ppv-calendar/{ppv_id}/show", tags=["engine"])
+def open_ppv_show(
+    world_id: str,
+    federation_id: str,
+    ppv_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Get or create the show behind a specific PPV calendar entry."""
+    require_world_write_access(db, current_user, world_id, federation_id)
+    world = lock_ppv_calendar_world(db, world_id)
+    if world is None:
+        raise HTTPException(status_code=404, detail="World not found")
+    event = db.query(PPVEventDB).filter_by(id=ppv_id, world_id=world_id, federation_id=federation_id).one_or_none()
+    if event is None:
+        raise HTTPException(status_code=404, detail="PPV not found")
+    if event.show_id:
+        show = db.query(ShowDB).filter_by(id=event.show_id, world_id=world_id, federation_id=federation_id).one_or_none()
+        if show is None:
+            raise HTTPException(status_code=404, detail="Show not found")
+    elif event.is_completed or event.scheduled_date <= world.current_game_date:
+        raise HTTPException(status_code=400, detail="This PPV is no longer available for booking")
+    else:
+        show = create_show(
+            db, world_id, federation_id, event.name, "ppv", game_date=event.scheduled_date, ppv_event=event,
+        )
+    show_id = show.id
+    db.commit()
+    return {"id": show_id}

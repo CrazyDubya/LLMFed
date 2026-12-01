@@ -59,9 +59,7 @@ export default function PPVCalendarPanel({ worldId, federationId, gameDate, even
     setBookingId(ppv.id);
     setBookingError(null);
     try {
-      const show = await api.createShow(federationId, {
-        name: ppv.name, show_type: 'ppv', game_date: ppv.scheduled_date,
-      });
+      const show = await api.openPPVShow(worldId, federationId, ppv.id);
       await onRefresh();
       navigate(`/show/${show.id}/book`);
     } catch (err) {
