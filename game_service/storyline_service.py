@@ -93,13 +93,20 @@ MANAGER_BETRAYAL_TRIGGERS = [
 # Create storylines
 # ---------------------------------------------------------------------------
 
+def validate_storyline_wrestler_ids(wrestler_ids: list[str]) -> set[str]:
+    participant_ids = set(wrestler_ids)
+    if len(participant_ids) != len(wrestler_ids):
+        raise ValueError("Storyline wrestler IDs must be unique")
+    return participant_ids
+
+
 def create_storyline(db: Session, world_id: str, federation_id: str,
                      wrestler_ids: list, storyline_type: str = "feud",
                      name: str = None, description: str = None,
                      game_date: str = None,
                      kayfabe_level: int = 100) -> StorylineDB:
     """Create a new storyline between wrestlers."""
-    participant_ids = set(wrestler_ids)
+    participant_ids = validate_storyline_wrestler_ids(wrestler_ids)
     wrestlers = db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(
         GameWrestlerDB.world_id == world_id,
         GameWrestlerDB.id.in_(participant_ids),

@@ -175,7 +175,10 @@ class PlayerActionHandler:
             if value is None:
                 continue
             model, label = models[field]
-            ids = set(value) if field in ("founding_member_ids", "wrestler_ids") else {value}
+            if field == "wrestler_ids":
+                ids = _get_storyline_service().validate_storyline_wrestler_ids(value)
+            else:
+                ids = set(value) if field == "founding_member_ids" else {value}
             targets = self.db.query(model).filter(model.id.in_(ids), model.world_id == self.world.id).all() if ids else []
             if len(targets) != len(ids):
                 raise ValueError(f"{label} not found in this world")

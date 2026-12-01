@@ -12,6 +12,7 @@ from api_gateway.security import TokenData, get_current_user
 from models.db_models import Base
 from models.game_models import (
     WorldDB, GameWrestlerDB, StorylineDB, StorylineParticipantDB, PlayerDB, GameNarrativeLogDB,
+    ContractDB, GameFederationDB, PlayerActionDB,
 )
 
 
@@ -155,6 +156,52 @@ def test_create_storyline_returns_saved_body(storyline_api):
         {"wrestler_id": "hero", "wrestler_name": "The Hero", "role": "protagonist"},
         {"wrestler_id": "villain", "wrestler_name": "The Villain", "role": "antagonist"},
     ]
+
+
+@pytest.fixture
+def promoter_storyline_api(storyline_api):
+    client, sessions, _ = storyline_api
+    with sessions.begin() as db:
+        db.add(GameFederationDB(id="story-fed", world_id="story-world", name="Story Fed", is_npc=False))
+        player = db.get(PlayerDB, "story-player")
+        player.player_type = "promoter"
+        player.wrestler_id = None
+        player.federation_id = "story-fed"
+        for wrestler_id in ("hero", "villain"):
+            db.add(ContractDB(world_id="story-world", federation_id="story-fed",
+                              wrestler_id=wrestler_id, start_date="2026-01-01", status="active"))
+    return client, sessions
+
+
+@pytest.mark.parametrize("queued", [False, True], ids=["direct", "queued"])
+def test_create_storyline_rejects_duplicate_wrestlers(promoter_storyline_api, queued):
+    client, sessions = promoter_storyline_api
+    data = {"wrestler_ids": ["hero", "hero"], "federation_id": "story-fed", "storyline_type": "feud"}
+    path = "/game/worlds/story-world"
+    if queued:
+        response = client.post(f"{path}/actions", json={"action_type": "create_storyline", "action_data": data})
+    else:
+        response = client.post(f"{path}/storylines", json=data)
+
+    assert response.status_code == 400, response.text
+    assert response.json()["message"] == "Storyline wrestler IDs must be unique"
+    with sessions() as db:
+        assert db.query(PlayerActionDB).count() == 0
+        assert db.query(StorylineDB).count() == 0
+        assert db.query(StorylineParticipantDB).count() == 0
+
+
+def test_promoter_creates_storyline_with_distinct_wrestlers(promoter_storyline_api):
+    client, sessions = promoter_storyline_api
+    response = client.post("/game/worlds/story-world/storylines", json={
+        "wrestler_ids": ["villain", "hero"], "federation_id": "story-fed", "storyline_type": "feud",
+    })
+    assert response.status_code == 201, response.text
+    expected = [("villain", "protagonist"), ("hero", "antagonist")]
+    assert [(row["wrestler_id"], row["role"]) for row in response.json()["participants"]] == expected
+    with sessions() as db:
+        assert db.query(StorylineDB).count() == 1
+        assert {(row.wrestler_id, row.role) for row in db.query(StorylineParticipantDB)} == set(expected)
 
 
 @pytest.mark.parametrize("with_participants", [False, True])
