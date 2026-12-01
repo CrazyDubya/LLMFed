@@ -207,8 +207,10 @@ async def api_advance_world(
         raise HTTPException(status_code=400, detail="days must be 1-30")
 
     try:
-        ticker = WorldTicker(db, world_id)
-        result = ticker.tick(days)
+        from game_service.snapshot_service import get_world_lock
+        with get_world_lock(world_id):
+            ticker = WorldTicker(db, world_id)
+            result = ticker.tick(days)
 
         world = get_world(db, world_id)
         pending = db.query(PlayerActionDB).filter(

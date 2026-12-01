@@ -123,9 +123,11 @@ class AutoScheduler:
                 if world.id in self._paused_worlds:
                     continue
                 try:
-                    ticker = WorldTicker(db, world.id)
-                    result = ticker.tick(1)
-                    db.commit()
+                    from game_service.snapshot_service import get_world_lock
+                    with get_world_lock(world.id):
+                        ticker = WorldTicker(db, world.id)
+                        result = ticker.tick(1)
+                        db.commit()
                     results[world.id] = result
                 except Exception as e:
                     db.rollback()

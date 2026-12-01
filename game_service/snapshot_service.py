@@ -8,6 +8,7 @@ blob, stores it as a SnapshotDB row, and can restore from it.
 import gzip
 import json
 import logging
+import threading
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, Any, Iterable, List, Optional
@@ -16,6 +17,19 @@ from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session, defer
 
 logger = logging.getLogger(__name__)
+
+_world_locks_guard = threading.Lock()
+_world_locks: Dict[str, threading.RLock] = {}
+
+
+def get_world_lock(world_id: str) -> threading.RLock:
+    """Return a per-world reentrant lock to serialize snapshots against ticks."""
+    with _world_locks_guard:
+        lock = _world_locks.get(world_id)
+        if lock is None:
+            lock = threading.RLock()
+            _world_locks[world_id] = lock
+        return lock
 
 
 def _utc_now():
@@ -72,37 +86,38 @@ def create_snapshot(
     """
     from models.game_models import WorldDB
 
-    world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
-    if world is None:
-        raise ValueError(f"World '{world_id}' not found")
+    with get_world_lock(world_id):
+        world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
+        if world is None:
+            raise ValueError(f"World '{world_id}' not found")
 
-    # Collect all related data
-    tables_to_serialize = [cls for cls in _model_classes_by_table().values() if cls is not WorldDB]
+        # Collect all related data
+        tables_to_serialize = [cls for cls in _model_classes_by_table().values() if cls is not WorldDB]
 
-    state = {
-        "world": _serialize_row(world),
-        "tables": {},
-    }
-    for model_cls in tables_to_serialize:
-        table_name = model_cls.__tablename__
-        state["tables"][table_name] = _serialize_table(db, model_cls, world_id)
+        state = {
+            "world": _serialize_row(world),
+            "tables": {},
+        }
+        for model_cls in tables_to_serialize:
+            table_name = model_cls.__tablename__
+            state["tables"][table_name] = _serialize_table(db, model_cls, world_id)
 
-    # Metadata
-    snapshot_id = str(uuid.uuid4())
-    meta = {
-        "snapshot_id": snapshot_id,
-        "world_id": world_id,
-        "world_name": world.name,
-        "name": name,
-        "game_date": getattr(world, "current_game_date", "?"),
-        "tick": getattr(world, "current_tick", 0),
-        "description": description,
-        "snapshot_type": snapshot_type,
-        "created_at": _utc_now().isoformat(),
-        "table_counts": {
-            name: len(rows) for name, rows in state["tables"].items()
-        },
-    }
+        # Metadata
+        snapshot_id = str(uuid.uuid4())
+        meta = {
+            "snapshot_id": snapshot_id,
+            "world_id": world_id,
+            "world_name": world.name,
+            "name": name,
+            "game_date": getattr(world, "current_game_date", "?"),
+            "tick": getattr(world, "current_tick", 0),
+            "description": description,
+            "snapshot_type": snapshot_type,
+            "created_at": _utc_now().isoformat(),
+            "table_counts": {
+                name: len(rows) for name, rows in state["tables"].items()
+            },
+        }
 
     # Compress
     raw_json = json.dumps(state, default=str).encode("utf-8")
