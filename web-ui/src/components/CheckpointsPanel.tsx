@@ -11,31 +11,37 @@ interface CheckpointsPanelProps {
 export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
   const { setGame } = useGame();
   const navigate = useNavigate();
-  const [checkpoints, setCheckpoints] = useState<SnapshotMeta[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState<{
+    worldId: string | null;
+    items: SnapshotMeta[];
+    error: string | null;
+  }>({ worldId: null, items: [], error: null });
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const actionInFlight = useRef(false);
+
+  const loading = loaded.worldId !== worldId;
+  const checkpoints = loaded.worldId === worldId ? loaded.items : [];
+  const error = actionError ?? (loaded.worldId === worldId ? loaded.error : null);
 
   useEffect(() => {
     const controller = new AbortController();
     api.listSnapshots(worldId, controller.signal)
       .then(list => {
         if (!controller.signal.aborted) {
-          setCheckpoints(list);
-          setError(null);
+          setLoaded({ worldId, items: list, error: null });
+          setActionError(null);
         }
       })
       .catch(err => {
         if (!controller.signal.aborted) {
-          setError(`Could not load checkpoints: ${getErrorMessage(err)}`);
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoading(false);
+          setLoaded({
+            worldId,
+            items: [],
+            error: `Could not load checkpoints: ${getErrorMessage(err)}`,
+          });
         }
       });
     return () => controller.abort();
@@ -49,13 +55,20 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
     if (!canSave || actionInFlight.current) return;
     actionInFlight.current = true;
     setSaving(true);
-    setError(null);
+    setActionError(null);
     try {
       const created = await api.createSnapshot(worldId, trimmedName);
       setName('');
-      setCheckpoints(prev => [created, ...prev.filter(c => c.snapshot_id !== created.snapshot_id)]);
+      setLoaded(prev => ({
+        worldId,
+        error: null,
+        items: [
+          created,
+          ...(prev.worldId === worldId ? prev.items.filter(c => c.snapshot_id !== created.snapshot_id) : []),
+        ],
+      }));
     } catch (err) {
-      setError(`Could not save checkpoint: ${getErrorMessage(err)}`);
+      setActionError(`Could not save checkpoint: ${getErrorMessage(err)}`);
     } finally {
       actionInFlight.current = false;
       setSaving(false);
@@ -66,17 +79,17 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
     if (actionInFlight.current) return;
     actionInFlight.current = true;
     setBusyId(snapshotId);
-    setError(null);
+    setActionError(null);
     try {
       const res = await api.branchFromSnapshot(snapshotId);
       if (!res.player) {
-        setError('Branch created, but no playable identity was attached.');
+        setActionError('Branch created, but no playable identity was attached.');
         return;
       }
       setGame(res.world_id, res.player);
       navigate(res.player.player_type === 'promoter' ? '/promoter' : '/wrestler');
     } catch (err) {
-      setError(`Could not open branch: ${getErrorMessage(err)}`);
+      setActionError(`Could not open branch: ${getErrorMessage(err)}`);
     } finally {
       actionInFlight.current = false;
       setBusyId(null);
@@ -87,12 +100,16 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
     if (actionInFlight.current) return;
     actionInFlight.current = true;
     setBusyId(snapshotId);
-    setError(null);
+    setActionError(null);
     try {
       await api.deleteSnapshot(snapshotId);
-      setCheckpoints(prev => prev.filter(c => c.snapshot_id !== snapshotId));
+      setLoaded(prev => ({
+        worldId: prev.worldId,
+        error: prev.error,
+        items: prev.worldId === worldId ? prev.items.filter(c => c.snapshot_id !== snapshotId) : [],
+      }));
     } catch (err) {
-      setError(`Could not delete checkpoint: ${getErrorMessage(err)}`);
+      setActionError(`Could not delete checkpoint: ${getErrorMessage(err)}`);
     } finally {
       actionInFlight.current = false;
       setBusyId(null);

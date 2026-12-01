@@ -178,3 +178,59 @@ it('keeps loaded checkpoints visible when deleting fails', async () => {
   expect(await screen.findByRole('alert')).toBeTruthy();
   expect(screen.getByText('Keep Me')).toBeTruthy();
 });
+
+it('hides previous world checkpoints immediately when switching to a branch world', async () => {
+  const branchLoad = deferred<Response>();
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/auth/me') {
+      return Response.json({ id: 'u1', username: 'owner', email: 'o@test', role: 'player' });
+    }
+    if (path === '/game/snapshots?world_id=world-1') {
+      return Response.json([
+        {
+          snapshot_id: 'snap-orig',
+          world_id: 'world-1',
+          world_name: 'Original World',
+          name: 'Original Save',
+          game_date: '2026-01-01',
+          tick: 0,
+          description: '',
+          snapshot_type: 'manual',
+          created_at: '2026-01-01T12:00:00Z',
+          size_bytes: 512,
+          table_counts: {},
+        },
+      ]);
+    }
+    if (path === '/game/snapshots?world_id=branch-world-2') {
+      return branchLoad.promise;
+    }
+    return Response.json([]);
+  }));
+
+  const { rerender } = render(
+    <AuthProvider>
+      <GameProvider>
+        <CheckpointsPanel worldId="world-1" />
+      </GameProvider>
+    </AuthProvider>
+  );
+
+  expect(await screen.findByText('Original Save')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy();
+
+  rerender(
+    <AuthProvider>
+      <GameProvider>
+        <CheckpointsPanel worldId="branch-world-2" />
+      </GameProvider>
+    </AuthProvider>
+  );
+
+  // Stale original checkpoint and its Delete button must not remain clickable while branch loads
+  expect(screen.queryByText('Original Save')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+
+  await act(async () => branchLoad.resolve(Response.json([])));
+  expect(await screen.findByText(/No checkpoints yet/i)).toBeTruthy();
+});
