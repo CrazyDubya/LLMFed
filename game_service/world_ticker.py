@@ -1005,10 +1005,14 @@ class WorldTicker:
             completed_types = {
                 goal.goal_type for goal in goals if goal.status == "completed" and goal.target_entity_id is None
             }
-            active_goals = [
-                goal for goal in goals if goal.status == "active"
-                and (goal.target_entity_id is not None or goal.goal_type not in completed_types)
-            ]
+            active_goals = []
+            for goal in goals:
+                if goal.status != "active":
+                    continue
+                if goal.target_entity_id is None and goal.goal_type in completed_types:
+                    goal.status = "abandoned"
+                else:
+                    active_goals.append(goal)
             if ppv_main_event_wrestlers is None and any(goal.goal_type == "main_event_ppv" for goal in active_goals):
                 self.db.flush()
                 ppv_main_event_wrestlers = load_ppv_main_event_wrestlers(self.db, self.world.id)

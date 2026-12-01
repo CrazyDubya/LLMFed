@@ -332,6 +332,9 @@ class TestCareerGoals:
         from game_service.world_ticker import WorldTicker
 
         wrestler = _make_wrestler(db, world, satisfaction=55)
+        rival = _make_wrestler(db, world, name="Rival", career_goals=[])
+        duplicate = WrestlerGoalDB(wrestler_id=wrestler.id, goal_type="become_champion", set_date="2026-06-25")
+        targeted = WrestlerGoalDB(wrestler_id=wrestler.id, goal_type="defeat_rival", target_entity_id=rival.id)
         db.add_all([
             ChampionshipDB(
                 world_id=world.id, federation_id=federation.id, name="World Title", current_holder_id=wrestler.id,
@@ -339,7 +342,8 @@ class TestCareerGoals:
             WrestlerGoalDB(
                 wrestler_id=wrestler.id, goal_type="become_champion", status="completed", completed_date="2026-06-18",
             ),
-            WrestlerGoalDB(wrestler_id=wrestler.id, goal_type="become_champion", set_date="2026-06-25"),
+            WrestlerGoalDB(wrestler_id=wrestler.id, goal_type="defeat_rival", status="completed"),
+            duplicate, targeted,
         ])
         db.commit()
         db.autoflush = False
@@ -349,7 +353,11 @@ class TestCareerGoals:
 
         assert wrestler.satisfaction == 55
         assert ticker.events == []
-        assert db.query(WrestlerGoalDB).filter_by(wrestler_id=wrestler.id, status="completed").count() == 1
+        assert duplicate.status == "abandoned"
+        assert targeted.status == "active"
+        assert db.query(WrestlerGoalDB).filter_by(
+            wrestler_id=wrestler.id, goal_type="become_champion", status="completed",
+        ).count() == 1
 
     @pytest.mark.parametrize("weekly", [False, True], ids=["direct", "weekly"])
     def test_ppv_goal_credits_only_last_completed_bout_competitors(self, db, world, federation, weekly):
