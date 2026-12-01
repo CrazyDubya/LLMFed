@@ -86,8 +86,15 @@ def _initialize_tables(conn: Connection) -> None:
     if conn.dialect.name == "sqlite":
         inspector = inspect(conn)
         if not inspector.has_table("alembic_version"):
-            if not any(column["name"] == "is_canceled" for column in inspector.get_columns("shows")):
+            show_columns = {column["name"] for column in inspector.get_columns("shows")}
+            if "is_canceled" not in show_columns:
                 conn.exec_driver_sql("ALTER TABLE shows ADD COLUMN is_canceled BOOLEAN DEFAULT 0 NOT NULL")
+            if "audience_impact" not in show_columns:
+                conn.exec_driver_sql("ALTER TABLE shows ADD COLUMN audience_impact JSON")
+            if not any(column["name"] == "fan_base_snapshot" for column in inspector.get_columns("game_federations")):
+                conn.exec_driver_sql("ALTER TABLE game_federations ADD COLUMN fan_base_snapshot JSON")
+            if not any(column["name"] == "slot" for column in inspector.get_columns("show_segments")):
+                conn.exec_driver_sql("ALTER TABLE show_segments ADD COLUMN slot JSON")
             offer_columns = {column["name"] for column in inspector.get_columns("talent_offers")}
             for name, sql_type in (("source_contract_id", "VARCHAR"), ("buyout_fee", "FLOAT"), ("outcome", "TEXT")):
                 if name not in offer_columns:

@@ -403,6 +403,50 @@ class TestAnalyticsRoutes:
         assert body["avg_match_rating"] == 4.33
         assert body["best_match_rating"] == 5.0
 
+    def test_head_to_head_returns_empty_history_for_new_pair(self, analytics_client, db_session, world_with_matches):
+        world, wrestler_a, _, _ = world_with_matches
+        wrestler_b = GameWrestlerDB(world_id=world.id, name="New Challenger")
+        db_session.add(wrestler_b)
+        db_session.commit()
+
+        response = analytics_client.get(
+            f"/game/analytics/world/{world.id}/head-to-head",
+            params={"a": wrestler_a.id, "b": wrestler_b.id},
+        )
+
+        assert response.status_code == 200
+        assert response.json() == {
+            "wrestler_a_id": wrestler_a.id, "wrestler_b_id": wrestler_b.id,
+            "total_matches": 0, "a_wins": 0, "b_wins": 0, "draws": 0, "other_wins": 0,
+            "avg_match_rating": 0.0, "best_match_rating": 0.0,
+        }
+
+    def test_head_to_head_credits_tag_partners(self, analytics_client, db_session, world_with_matches):
+        world, finisher, opponent, _ = world_with_matches
+        partner = GameWrestlerDB(world_id=world.id, name="Winning Partner")
+        other_opponent = GameWrestlerDB(world_id=world.id, name="Other Opponent")
+        db_session.add_all([partner, other_opponent])
+        db_session.flush()
+        db_session.add(MatchDB(
+            world_id=world.id, match_type="tag_team", winner_id=finisher.id, is_completed=True,
+            participants=[
+                MatchParticipantDB(wrestler_id=wrestler.id, team=team, is_winner=team == 0)
+                for wrestler, team in [(finisher, 0), (partner, 0), (opponent, 1), (other_opponent, 1)]
+            ],
+        ))
+        db_session.commit()
+
+        for second, expected in [(finisher, (1, 1)), (opponent, (1, 0))]:
+            response = analytics_client.get(
+                f"/game/analytics/world/{world.id}/head-to-head",
+                params={"a": partner.id, "b": second.id},
+            )
+            assert response.status_code == 200
+            body = response.json()
+            assert body["total_matches"] == 1
+            assert (body["a_wins"], body["b_wins"]) == expected
+            assert body["draws"] == body["other_wins"] == 0
+
     @pytest.mark.parametrize("compare_self", [False, True])
     def test_head_to_head_separates_third_party_wins(
         self, analytics_client, db_session, world_with_matches, compare_self

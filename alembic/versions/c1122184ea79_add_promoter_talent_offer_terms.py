@@ -1,14 +1,14 @@
 """Add promoter talent offer terms.
 
 Revision ID: c1122184ea79
-Revises: f3a8c2d91045
+Revises: 2870f555ed79
 """
 
 from alembic import op
 import sqlalchemy as sa
 
 revision = "c1122184ea79"
-down_revision = "f3a8c2d91045"
+down_revision = "2870f555ed79"
 branch_labels = None
 depends_on = None
 

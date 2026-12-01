@@ -176,9 +176,55 @@ class FederationUpdate(BaseModel):
     home_region: Optional[str] = None
 
 
+class AudienceSegment(BaseModel):
+    population: int
+    satisfaction: float
+
+
+class AudienceCurrent(BaseModel):
+    total_population: int
+    total_merch_revenue: float
+    segments: Dict[str, AudienceSegment]
+
+
+class AudienceSegmentChange(BaseModel):
+    population_delta: int
+    satisfaction_delta: float
+
+
+class AudienceImpact(BaseModel):
+    merch_revenue: float
+    segments: Dict[str, AudienceSegmentChange]
+
+
+class AudienceShow(BaseModel):
+    id: str
+    name: str
+    game_date: str
+    audience_impact: Optional[AudienceImpact]
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class FederationAudienceResponse(BaseModel):
+    current: Optional[AudienceCurrent]
+    shows: List[AudienceShow]
+
+
 # ---------------------------------------------------------------------------
 # Wrestler
 # ---------------------------------------------------------------------------
+
+class ScoutingShortlistAdd(BaseModel):
+    wrestler_id: str
+
+
+class ScoutingShortlistResponse(BaseModel):
+    wrestler_id: str
+    wrestler_name: str
+    status: Literal["free_agent", "signed", "inactive"]
+    signed_federation_name: str | None
+
 
 class WrestlerResponse(BaseModel):
     id: str
@@ -243,6 +289,31 @@ class ShowCreate(BaseModel):
     game_date: str  # YYYY-MM-DD
 
 
+class ShowBookingRequest(ShowCreate):
+    preset_id: Optional[str] = None
+
+
+class SlotFormat(BaseModel):
+    match_type: Optional[str]
+
+
+class ShowPresetSlot(SlotFormat):
+    segment_type: str
+    position: int
+    planned_duration_minutes: int
+
+
+class ShowPresetResponse(BaseModel):
+    id: str
+    name: str
+    show_type: str
+    venue: Optional[str]
+    capacity: int
+    slots: list[ShowPresetSlot]
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class ShowResponse(BaseModel):
     id: str
     world_id: str
@@ -283,6 +354,7 @@ class MatchBooking(BaseModel):
     planned_finish: Optional[str] = None
     planned_duration_minutes: int = Field(default=15, ge=5, le=60)
     segment_position: Optional[int] = None
+    slot_id: Optional[str] = None
 
 
 class SegmentBooking(BaseModel):
@@ -371,6 +443,17 @@ class ChampionshipResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class ChampionshipReignResponse(BaseModel):
+    id: int
+    wrestler_id: str
+    wrestler_name: Optional[str]
+    reign_start: str
+    reign_end: Optional[str]
+    defenses: int
+    how_won: Optional[str]
+    how_lost: Optional[str]
+
+
 # ---------------------------------------------------------------------------
 # Narrative / News
 # ---------------------------------------------------------------------------
@@ -436,6 +519,7 @@ class ShowSegmentResponse(BaseModel):
     position: int
     segment_type: str
     match_id: Optional[str]
+    slot: Optional[SlotFormat] = None
     description: Optional[str]
     planned_duration_minutes: int
     actual_duration_minutes: Optional[int]
