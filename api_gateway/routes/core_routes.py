@@ -25,11 +25,14 @@ from models.entities import (
 from models.db_models import EngineRequestDB, NarrativeLogDB
 from agent_service import crud
 from agent_service.database import get_db, get_db_sync
-from api_gateway.dependencies import get_engine_dependency
+from api_gateway.dependencies import get_engine_dependency, require_world_write_access
 from core_engine.prompt_builder import PromptBuilder
 from api_gateway.logging_config import performance_monitor
 from api_gateway.security import get_current_user, require_role, TokenData
-from game_service.world_service import get_player_for_user
+from game_service.ppv_calendar_service import list_announced_ppvs, schedule_ppv
+from game_service.show_service import create_ppv_show
+from game_service.world_service import get_player_for_user, lock_world_for_tick
+from models.game_models import GameFederationDB, PPVEventDB, ShowDB, WorldDB
 
 logger = logging.getLogger(__name__)
 
@@ -536,7 +539,6 @@ async def list_world_shows(
     db: Session = Depends(get_db_sync),
 ):
     """List world shows. Opt in to counts for all tabs with `include_counts`."""
-    from models.game_models import ShowDB, GameFederationDB
     scope_filters = [ShowDB.world_id == world_id]
     if federation_id is not None:
         federation = db.query(GameFederationDB.id).filter_by(id=federation_id, world_id=world_id).first()
@@ -588,3 +590,79 @@ async def list_world_shows(
         "shows": results,
         "counts": {"all": total, "completed": completed, "upcoming": upcoming},
     }
+
+
+class PPVCalendarCreate(BaseModel):
+    name: str
+    theme: str | None = None
+    scheduled_date: str
+
+
+@router.get("/worlds/{world_id}/ppv-calendar", tags=["engine"])
+def get_world_ppv_calendar(
+    world_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """List announced PPVs that don't yet have a show."""
+    world = db.get(WorldDB, world_id)
+    if not world:
+        raise HTTPException(status_code=404, detail="World not found")
+    return {"current_game_date": world.current_game_date, "events": list_announced_ppvs(db, world)}
+
+
+@router.post("/worlds/{world_id}/federations/{federation_id}/ppv-calendar", status_code=201, tags=["engine"])
+def add_world_ppv(
+    world_id: str,
+    federation_id: str,
+    data: PPVCalendarCreate,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Announce a PPV on a promoter's calendar."""
+    require_world_write_access(db, current_user, world_id, federation_id)
+    world = lock_world_for_tick(db, world_id)
+    if not world:
+        raise HTTPException(status_code=404, detail="World not found")
+    try:
+        event = schedule_ppv(db, world, federation_id, data.name, data.theme, data.scheduled_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    event_id = event.id
+    db.commit()
+    return {"id": event_id}
+
+
+@router.post("/worlds/{world_id}/federations/{federation_id}/ppv-calendar/{ppv_id}/show", tags=["engine"])
+def open_ppv_show(
+    world_id: str,
+    federation_id: str,
+    ppv_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Get or create the show behind a specific PPV calendar entry."""
+    require_world_write_access(db, current_user, world_id, federation_id)
+    world = lock_world_for_tick(db, world_id)
+    if world is None:
+        raise HTTPException(status_code=404, detail="World not found")
+    row = db.query(PPVEventDB, GameFederationDB).join(
+        GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id,
+    ).filter(
+        PPVEventDB.id == ppv_id, PPVEventDB.world_id == world_id,
+        PPVEventDB.federation_id == federation_id, GameFederationDB.world_id == world_id,
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="PPV not found")
+    event, federation = row
+    if event.show_id:
+        show = db.query(ShowDB).filter_by(id=event.show_id, world_id=world_id, federation_id=federation_id).one_or_none()
+        if show is None:
+            raise HTTPException(status_code=404, detail="Show not found")
+    elif event.is_completed or event.scheduled_date <= world.current_game_date:
+        raise HTTPException(status_code=400, detail="This PPV is no longer available for booking")
+    else:
+        show = create_ppv_show(db, federation, event)
+    show_id = show.id
+    db.commit()
+    return {"id": show_id}

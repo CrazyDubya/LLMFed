@@ -88,6 +88,27 @@ export interface Championship {
 
 export type ShowStatus = 'all' | 'completed' | 'upcoming';
 
+export interface PPVCalendarEntry {
+  id: string;
+  name: string;
+  federation_id: string;
+  federation_name: string;
+  scheduled_date: string;
+  theme: string | null;
+  announced_matches: { wrestler_names: string[]; match_type: string; is_main_event: boolean }[];
+}
+
+export interface PPVCalendar {
+  current_game_date: string;
+  events: PPVCalendarEntry[];
+}
+
+interface PPVCalendarCreate {
+  name: string;
+  theme: string;
+  scheduled_date: string;
+}
+
 interface WorldShowsPage {
   shows: ShowSummary[];
   counts: Record<ShowStatus, number>;
@@ -223,6 +244,19 @@ export const api = {
     if (federationId !== undefined) params.set('federation_id', federationId);
     return requestJson<WorldShowsPage>(`/worlds/${worldId}/shows?${params}`, { signal });
   },
+
+  getPPVCalendar: (worldId: string, signal?: AbortSignal) =>
+    requestJson<PPVCalendar>(`/worlds/${worldId}/ppv-calendar`, { signal }),
+
+  schedulePPV: (worldId: string, federationId: string, data: PPVCalendarCreate) =>
+    requestJson<{ id: string }>(`/worlds/${worldId}/federations/${federationId}/ppv-calendar`, {
+      method: 'POST', body: JSON.stringify(data),
+    }),
+
+  openPPVShow: (worldId: string, federationId: string, ppvId: string) =>
+    requestJson<{ id: string }>(`/worlds/${worldId}/federations/${federationId}/ppv-calendar/${ppvId}/show`, {
+      method: 'POST',
+    }),
 
   // Auto-ticker
   getSchedulerStatus: (signal?: AbortSignal) =>
