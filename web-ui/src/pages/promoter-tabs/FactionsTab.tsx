@@ -15,7 +15,8 @@ interface FactionsTabProps {
   formData: any;
   setFormData: (v: any) => void;
   loadData: () => Promise<void>;
-  advanceDay: (days?: number) => Promise<void>;
+  dayActionPending: boolean;
+  dissolveStable: (id: string) => Promise<void>;
   setError: (msg: string) => void;
 }
 
@@ -24,7 +25,7 @@ export default function FactionsTab({
   expandedStable, setExpandedStable,
   showStableForm, setShowStableForm,
   formData, setFormData,
-  loadData, advanceDay, setError,
+  loadData, dayActionPending, dissolveStable, setError,
 }: FactionsTabProps) {
   const availableWrestlers = roster.filter(w => !stableMemberMap[w.id]);
   const additionalWrestlers = availableWrestlers.filter(w => w.id !== formData.leader_id);
@@ -227,14 +228,12 @@ export default function FactionsTab({
                   className="px-3 py-1.5 bg-purple-700 hover:bg-purple-600 text-white rounded text-xs"
                 >Add</button>
                 <button
-                  onClick={async () => {
+                  disabled={dayActionPending}
+                  onClick={() => {
                     if (!confirm(`Dissolve ${s.name}? This cannot be undone.`)) return;
-                    try {
-                      await api.submitAction(worldId!, 'dissolve_stable', { stable_id: s.id });
-                      await advanceDay(1);
-                    } catch (err) { setError(getErrorMessage(err)); }
+                    void dissolveStable(s.id);
                   }}
-                  className="px-3 py-1.5 bg-red-800 hover:bg-red-700 text-red-200 rounded text-xs"
+                  className="px-3 py-1.5 bg-red-800 enabled:hover:bg-red-700 disabled:bg-gray-700 text-red-200 rounded text-xs"
                 >Dissolve</button>
               </div>
             </div>
