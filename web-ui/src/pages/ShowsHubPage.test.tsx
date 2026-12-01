@@ -240,6 +240,35 @@ it('filters by promotion, resets pagination, and updates all tab counts', async 
   expect(screen.getByRole('button', { name: 'Completed (12)' })).toBeDefined();
   expect(screen.getByRole('button', { name: 'Upcoming (17)' })).toBeDefined();
 });
+
+it('lets the promoter reopen a linked far-future PPV without exposing edits on other cards', async () => {
+  const upcoming = { show_type: 'ppv', game_date: '2027-01-01', is_completed: false, is_canceled: false };
+  const shows = [
+    { ...upcoming, id: 'far-future', name: 'Far Future PPV', federation_id: 'my-fed' },
+    { ...upcoming, id: 'rival', name: 'Rival PPV', federation_id: 'watch-fed' },
+    { ...upcoming, id: 'canceled', name: 'Canceled PPV', federation_id: 'my-fed', is_canceled: true },
+    { ...upcoming, id: 'completed', name: 'Completed PPV', federation_id: 'my-fed', is_completed: true },
+  ];
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/auth/me') return Response.json({ id: 'booker' });
+    if (path === '/scheduler/status') return Response.json({ running: false });
+    if (path.endsWith('/federations')) return Response.json([]);
+    if (path === calendarPath) return Response.json({ current_game_date: '2026-01-15', events: [] });
+    return Response.json({ shows, counts: { all: 4, completed: 1, upcoming: 2 } });
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  localStorage.setItem('token', 'test-token');
+  localStorage.setItem('worldId', 'world-1');
+  localStorage.setItem('playerType', 'promoter');
+  localStorage.setItem('federationId', 'my-fed');
+  window.history.replaceState(null, '', '/shows');
+  render(<App />);
+
+  expect((await screen.findByRole('link', { name: /PPV Far Future PPV/ })).getAttribute('href')).toBe('/show/far-future');
+  expect((screen.getByRole('link', { name: 'Edit card: Far Future PPV' })).getAttribute('href')).toBe('/show/far-future/book');
+  expect(screen.getAllByRole('link', { name: /Edit card:/ })).toHaveLength(1);
+});
+
 it('retries the requested page after a Next request fails', async () => {
   let nextRequests = 0;
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {
