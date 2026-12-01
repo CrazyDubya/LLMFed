@@ -13,6 +13,7 @@ from sqlalchemy import create_engine
 ROOT = Path(__file__).resolve().parents[1]
 MASTER_HEAD = "3313c01b8b58"
 LEGACY_HEAD = "9a7c5fdfaba6"
+SNAPSHOTS_REVISION = "f3a8c2d91045"
 
 
 def alembic(db_url, *args):
@@ -47,6 +48,20 @@ def test_upgrade_fresh_database(tmp_path, driver):
     with sqlite3.connect(db_path) as db:
         assert db.execute("SELECT id FROM audit_log").fetchall() == []
         assert db.execute("SELECT id FROM world_snapshots").fetchall() == []
+
+
+def test_upgrade_snapshot_database_to_show_presets(tmp_path):
+    db_path = tmp_path / "snapshots.db"
+    db_url = f"sqlite:///{db_path}"
+    alembic(db_url, "upgrade", SNAPSHOTS_REVISION)
+
+    alembic(db_url, "upgrade", "head")
+
+    assert_at_single_head(db_url, db_path)
+    with sqlite3.connect(db_path) as db:
+        assert db.execute("SELECT id FROM world_snapshots").fetchall() == []
+        assert db.execute("SELECT id FROM show_presets").fetchall() == []
+        assert db.execute("SELECT slot FROM show_segments").fetchall() == []
 
 
 @pytest.mark.parametrize("revision", [MASTER_HEAD, LEGACY_HEAD, "heads"])
