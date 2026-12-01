@@ -292,6 +292,61 @@ class TestCareerGoals:
         assert "become_champion" in completed
         assert w.satisfaction > 50  # Satisfaction increased
 
+    @pytest.mark.parametrize("weekly", [False, True], ids=["direct", "weekly"])
+    def test_ppv_goal_credits_only_last_completed_bout_competitors(self, db, world, federation, weekly):
+        from game_service.goal_service import evaluate_goals
+        from game_service.world_ticker import WorldTicker
+
+        game_date = "2026-06-18"
+        show = ShowDB(
+            world_id=world.id, federation_id=federation.id, name="PPV", show_type="ppv",
+            game_date=game_date, is_completed=True,
+        )
+        db.add(show)
+        db.flush()
+
+        wrestlers = {
+            name: _make_wrestler(db, world, name=name, career_goals=[])
+            for name in ("Opener", "Headliner", "Unplayed", "Manager")
+        }
+        goals = {
+            name: WrestlerGoalDB(wrestler_id=wrestler.id, goal_type="main_event_ppv")
+            for name, wrestler in wrestlers.items()
+        }
+        db.add_all(goals.values())
+        for position, name, played in [(2, "Headliner", True), (1, "Opener", True), (4, "Unplayed", False)]:
+            match = MatchDB(world_id=world.id, is_completed=played)
+            db.add(match)
+            db.flush()
+            db.add_all([
+                ShowSegmentDB(
+                    show_id=show.id, match_id=match.id, position=position,
+                    segment_type="match", is_completed=played,
+                ),
+                MatchParticipantDB(match_id=match.id, wrestler_id=wrestlers[name].id),
+            ])
+            if name == "Headliner":
+                db.add(MatchParticipantDB(match_id=match.id, wrestler_id=wrestlers["Manager"].id, role="manager"))
+        db.add(ShowSegmentDB(show_id=show.id, position=3, segment_type="promo", is_completed=True))
+        db.commit()
+        db.autoflush = False
+
+        if weekly:
+            WorldTicker(db, world.id)._lifecycle_weekly(game_date)
+        else:
+            for wrestler in wrestlers.values():
+                evaluate_goals(db, wrestler, game_date)
+
+        assert {name: (goal.status, goal.progress) for name, goal in goals.items()} == {
+            "Opener": ("active", 0),
+            "Headliner": ("completed", 100),
+            "Unplayed": ("active", 0),
+            "Manager": ("active", 0),
+        }
+        db.flush()
+        history = db.query(WrestlerHistoryDB).filter_by(event_type="goal_completed").all()
+        assert [entry.wrestler_id for entry in history] == [wrestlers["Headliner"].id]
+
     def test_frustration_grows_when_blocked(self, db, world):
         from game_service.wrestler_lifecycle_service import create_wrestler_goals, evaluate_goals
         w = _make_wrestler(db, world, career_goals=["become_champion"])

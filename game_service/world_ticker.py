@@ -987,7 +987,8 @@ class WorldTicker:
             return
 
         from game_service.goal_service import (
-            create_wrestler_goals, evaluate_goals, load_active_goals_by_wrestler, load_pushes_by_wrestler,
+            create_wrestler_goals, evaluate_goals, load_active_goals_by_wrestler,
+            load_ppv_main_event_wrestlers, load_pushes_by_wrestler,
         )
         from game_service.wrestler_lifecycle_service import (
             update_locker_room_dynamics, auto_assign_mentors,
@@ -997,11 +998,16 @@ class WorldTicker:
         wrestlers = get_active_wrestlers(self.db, self.world.id)
         goals_by_wrestler = load_active_goals_by_wrestler(self.db, self.world.id)
         pushes_by_wrestler = load_pushes_by_wrestler(self.db, self.world.id)
+        ppv_main_event_wrestlers = None
         for w in wrestlers:
             active_goals = goals_by_wrestler[w.id]
             create_wrestler_goals(self.db, w, game_date, active_goals=active_goals)
+            if ppv_main_event_wrestlers is None and any(goal.goal_type == "main_event_ppv" for goal in active_goals):
+                self.db.flush()
+                ppv_main_event_wrestlers = load_ppv_main_event_wrestlers(self.db, self.world.id)
             completed = evaluate_goals(
                 self.db, w, game_date, active_goals=active_goals, pushes=pushes_by_wrestler[w.id],
+                ppv_main_event_wrestlers=ppv_main_event_wrestlers,
             )
             for g in completed:
                 self.events.append(f"{w.name} achieved: {g}")
