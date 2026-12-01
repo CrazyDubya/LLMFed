@@ -507,6 +507,25 @@ def test_tag_match_result_credits_both_partners(booking_client, monkeypatch):
     assert {row["wrestler_id"]: row["wins"] for row in leaderboard} == {w: int(won) for w, won in expected.items()}
 
 
+def test_api_startup_credits_stored_tag_partner_wins(booking_client, monkeypatch):
+    b = booking_client
+    pinner, partner, *losers = b.roster_ids[:4]
+    with b.sessions.begin() as db:
+        match = MatchDB(world_id=b.world_id, match_type="tag_team", is_completed=True, winner_id=pinner)
+        db.add(match)
+        db.flush()
+        db.add_all(MatchParticipantDB(match_id=match.id, wrestler_id=w, team=i // 2, is_winner=w == pinner)
+                   for i, w in enumerate([pinner, partner, *losers]))
+    monkeypatch.setattr("agent_service.database.SessionLocal", b.sessions)
+
+    for _ in range(2):
+        with TestClient(app, base_url="http://localhost"):
+            pass
+
+    records = [b.client.get(f"/game/wrestlers/{w}").json()["win_loss"]["wins"] for w in b.roster_ids[:4]]
+    assert records == [1, 1, 0, 0]
+
+
 @pytest.mark.parametrize("count", [2, 3, 5])
 def test_book_tag_match_rejects_unsupported_counts(booking_client, count):
     b = booking_client
