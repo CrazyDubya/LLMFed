@@ -60,6 +60,7 @@ export interface ShowSummary {
   attendance: number | null;
   game_date: string;
   is_completed: boolean;
+  is_canceled: boolean;
   overall_rating: number | null;
   tv_rating: number | null;
   gate_revenue: number | null;

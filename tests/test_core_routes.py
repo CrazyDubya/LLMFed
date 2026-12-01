@@ -103,6 +103,19 @@ class TestWorldShows:
         assert len(legacy.json()) == 104
         assert all(row["is_completed"] for row in legacy.json())
 
+    def test_canceled_show_is_only_in_all(self, listing_url):
+        with SessionLocal.begin() as db:
+            show = db.query(ShowDB).filter_by(world_id=listing_url.split("/")[2], name="Show 205").one()
+            show.is_canceled = True
+
+        for status in ("all", "upcoming", "completed"):
+            response = client.get(listing_url, params={"include_counts": True, "status": status})
+            assert response.status_code == 200
+            page = response.json()
+            assert page["counts"] == {"all": 205, "completed": 104, "upcoming": 100}
+            canceled = [row["name"] for row in page["shows"] if row["is_canceled"]]
+            assert canceled == (["Show 205"] if status == "all" else [])
+
 
 # ---------------------------------------------------------------------------
 # Health & Monitoring

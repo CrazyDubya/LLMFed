@@ -42,7 +42,7 @@ export default function CardBuilderPage() {
 function CardBuilder({ showId, federationId }: { showId: string; federationId: string | null }) {
   const navigate = useNavigate();
 
-  const [show, setShow] = useState<Pick<ShowSummary, 'name' | 'game_date' | 'venue' | 'is_completed'> | null>(null);
+  const [show, setShow] = useState<Pick<ShowSummary, 'name' | 'game_date' | 'venue' | 'is_completed' | 'is_canceled'> | null>(null);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [roster, setRoster] = useState<Wrestler[]>([]);
   const [championships, setChampionships] = useState<any[]>([]);
@@ -74,7 +74,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
     setError('');
     try {
       const card = await api.getShowCard(showId);
-      if (!card.show.is_completed) {
+      if (!card.show.is_completed && !card.show.is_canceled) {
         if (!federationId) {
           setError('Booking requires a promoter federation.');
           return;
@@ -168,6 +168,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
     );
   }
 
+  const isClosed = show.is_completed || show.is_canceled;
+
   return (
     <div className="min-h-screen bg-[#0f0f14]">
       <header className="bg-[#1a1a24] border-b border-gray-800 px-6 py-4">
@@ -197,9 +199,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         </div>
       </header>
 
-      {show.is_completed && (
+      {isClosed && (
         <p className="max-w-6xl mx-auto px-6 mt-4 text-sm text-gray-400">
-          This show is complete. Its card can no longer be edited.
+          This show is {show.is_canceled ? 'canceled' : 'complete'}. Its card can no longer be edited.
         </p>
       )}
 
@@ -218,7 +220,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
           <div className="space-y-2">
             {segments.length === 0 ? (
               <div className="bg-[#1a1a24] rounded border border-gray-800 p-6 text-center text-gray-500">
-                No matches booked yet.{!show.is_completed && ' Use the form to add matches.'}
+                No matches booked yet.{!isClosed && ' Use the form to add matches.'}
               </div>
             ) : (
               segments.map((seg, idx) => (
@@ -250,7 +252,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         </div>
 
         {/* Match Booking Form */}
-        {!show.is_completed && <div>
+        {!isClosed && <div>
           <h2 className="text-lg font-semibold text-white mb-3">Book a Match</h2>
           <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 space-y-4">
             {/* Match Type */}

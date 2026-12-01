@@ -78,6 +78,8 @@ def _require_open_show(db: Session, show_id: str, *, action: str = "book") -> Sh
         raise ValueError("Show not found")
     if show.is_completed:
         raise ValueError(f"Cannot {action} segments on a completed show")
+    if show.is_canceled:
+        raise ValueError(f"Cannot {action} segments on a canceled show")
     return show
 
 

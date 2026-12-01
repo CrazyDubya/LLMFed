@@ -219,6 +219,7 @@ class ShowResponse(BaseModel):
     attendance: Optional[int]
     game_date: str
     is_completed: bool
+    is_canceled: bool
     overall_rating: Optional[float]
     tv_rating: Optional[float]
     gate_revenue: Optional[float]

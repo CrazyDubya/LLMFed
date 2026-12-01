@@ -322,7 +322,9 @@ export default function PromoterDashboard() {
                   <p className="text-sm text-gray-400">{s.game_date} | {s.venue} | {s.show_type}</p>
                 </div>
                 <div className="flex items-center gap-3">
-                  {s.is_completed ? (
+                  {s.is_canceled ? (
+                    <span className="text-sm text-gray-400">Canceled</span>
+                  ) : s.is_completed ? (
                     <div className="text-right">
                       <div className="text-amber-400">Rating: {s.overall_rating}</div>
                       <div className="text-sm text-gray-400">Attendance: {s.attendance?.toLocaleString()}</div>

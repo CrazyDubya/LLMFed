@@ -312,9 +312,10 @@ class WorldTicker:
         ppv.is_completed = True
         self.db.add(ppv)
 
-        self.events.append(
-            f"PPV: {ppv.name} ({len(segments)} matches, capacity {ppv.capacity})"
-        )
+        if segments:
+            self.events.append(
+                f"PPV: {ppv.name} ({len(segments)} matches, capacity {ppv.capacity})"
+            )
 
     def _npc_book_weekly_show(self, fed: GameFederationDB):
         """NPC federation auto-books a weekly show, building toward next PPV."""
@@ -348,9 +349,10 @@ class WorldTicker:
             game_date=self.world.current_game_date,
         )
         segments = show_svc.npc_book_card(self.db, show, next_ppv=next_ppv)
-        self.events.append(
-            f"{fed.short_name or fed.name} airs weekly show ({len(segments)} matches)"
-        )
+        if segments:
+            self.events.append(
+                f"{fed.short_name or fed.name} airs weekly show ({len(segments)} matches)"
+            )
 
     def _npc_vision_check(self, fed: GameFederationDB, game_date: str):
         """Weekly strategic check — plan PPV cards and adapt to hot/cold acts."""
@@ -427,6 +429,7 @@ class WorldTicker:
             ShowDB.world_id == self.world.id,
             ShowDB.game_date.in_((old_date, new_date)),
             ShowDB.is_completed.is_(False),
+            ShowDB.is_canceled.is_(False),
         ).order_by(ShowDB.game_date).all()
 
         for show in shows:

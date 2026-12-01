@@ -12,7 +12,7 @@ from typing import List, Literal
 from dataclasses import asdict
 from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from pydantic import BaseModel
-from sqlalchemy import func, or_
+from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.future import select
@@ -520,7 +520,7 @@ async def list_world_shows(
     if status == "completed" or (status is None and completed_only):
         query = query.filter(ShowDB.is_completed.is_(True))
     elif status == "upcoming":
-        query = query.filter(or_(ShowDB.is_completed.is_(False), ShowDB.is_completed.is_(None)))
+        query = query.filter(ShowDB.is_completed.is_not(True), ShowDB.is_canceled.is_(False))
     shows = query.order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).offset(offset).limit(limit).all()
 
     fed_names = {
@@ -539,6 +539,7 @@ async def list_world_shows(
             "attendance": show.attendance,
             "game_date": show.game_date,
             "is_completed": show.is_completed,
+            "is_canceled": show.is_canceled,
             "overall_rating": show.overall_rating,
             "tv_rating": show.tv_rating,
             "gate_revenue": show.gate_revenue,
@@ -549,12 +550,13 @@ async def list_world_shows(
     if not include_counts:
         return results
 
-    status_counts = db.query(ShowDB.is_completed, func.count()).filter(world_filter).group_by(
-        ShowDB.is_completed,
+    status_counts = db.query(ShowDB.is_completed, ShowDB.is_canceled, func.count()).filter(world_filter).group_by(
+        ShowDB.is_completed, ShowDB.is_canceled,
     ).all()
-    total = sum(count for _, count in status_counts)
-    completed = next((count for is_completed, count in status_counts if is_completed), 0)
+    total = sum(count for _, _, count in status_counts)
+    completed = sum(count for is_completed, _, count in status_counts if is_completed)
+    upcoming = sum(count for is_completed, is_canceled, count in status_counts if not is_completed and not is_canceled)
     return {
         "shows": results,
-        "counts": {"all": total, "completed": completed, "upcoming": total - completed},
+        "counts": {"all": total, "completed": completed, "upcoming": upcoming},
     }

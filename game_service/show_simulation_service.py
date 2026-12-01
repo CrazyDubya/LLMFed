@@ -103,7 +103,7 @@ def simulate_show(
     db : Session
         Active database session.
     show : ShowDB
-        The show to simulate (must not yet be completed).
+        The show to simulate (must be pending).
     world : WorldDB
         The current world.
     log_event : callable
@@ -114,6 +114,19 @@ def simulate_show(
     -------
     dict with ``attendance``, ``overall_rating``, ``events`` list.
     """
+    segments = db.query(ShowSegmentDB).filter(
+        ShowSegmentDB.show_id == show.id,
+    ).order_by(ShowSegmentDB.position).all()
+    if not segments:
+        show.is_canceled = True
+        show.attendance = 0
+        show.gate_revenue = 0
+        if show.show_type == "ppv":
+            show.ppv_buys = 0
+        event = f"Show canceled: {show.name} (nothing booked)"
+        log_event("show", event, [show.federation_id])
+        return {"attendance": 0, "overall_rating": None, "events": [event]}
+
     me = _get_match_engine()
     sl_svc = _get_storyline_service()
     aftermath = _get_match_aftermath()
@@ -123,11 +136,6 @@ def simulate_show(
     ).first()
 
     prestige_factor = (fed.prestige if fed else 50) / 100
-
-    # Simulate each match segment through the engine
-    segments = db.query(ShowSegmentDB).filter(
-        ShowSegmentDB.show_id == show.id,
-    ).order_by(ShowSegmentDB.position).all()
 
     match_segments = [s for s in segments if s.segment_type == "match" and s.match_id]
     total_segments = len(match_segments)
