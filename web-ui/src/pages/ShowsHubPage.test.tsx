@@ -240,7 +240,6 @@ it('filters by promotion, resets pagination, and updates all tab counts', async 
   expect(screen.getByRole('button', { name: 'Completed (12)' })).toBeDefined();
   expect(screen.getByRole('button', { name: 'Upcoming (17)' })).toBeDefined();
 });
-
 it('retries the requested page after a Next request fails', async () => {
   let nextRequests = 0;
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {
