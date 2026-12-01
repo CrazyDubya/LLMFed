@@ -1,12 +1,35 @@
 import { useState, useCallback, useRef } from 'react';
 import { useGame } from '../context/GameContext';
 import { useNavigate } from 'react-router-dom';
-import { api, type World } from '../api/client';
+import { api, type World, type WrestlerGoal } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import { useWrestlerRefresh } from '../hooks/useWrestlerRefresh';
 import LiveFeed from '../components/LiveFeed';
 import SchedulerControls from '../components/SchedulerControls';
+
+const goalLabels = new Map([
+  ['main_event_ppv', 'Main event a PPV'],
+  ['have_5_star_match', 'Have a 5-star match'],
+  ['5_star_match', 'Have a 5-star match'],
+  ['win_first_title', 'Win my first title'],
+  ['win_title', 'Win a title'],
+  ['build_legacy', 'Build my legacy'],
+  ['cement_legacy', 'Cement my legacy'],
+  ['become_top_draw', 'Become a top draw'],
+  ['make_it_to_main_event', 'Make it to the main event'],
+  ['defeat_rival', 'Defeat my rival'],
+  ['headline_biggest_show', 'Headline the biggest show'],
+  ['mentor_next_generation', 'Mentor the next generation'],
+  ['retirement_match', 'Have a retirement match'],
+  ['win_title_at_crown_jewel', 'Win a title at Crown Jewel'],
+]);
+
+function goalLabel(type: string) {
+  return goalLabels.get(type) ?? type.replaceAll('_', ' ').replace(/^./, char => char.toUpperCase());
+}
+
+type CareerGoals = { wrestlerId: string; goals: WrestlerGoal[] | null };
 
 export default function WrestlerDashboard() {
   const { worldId, wrestlerId, clearGame } = useGame();
@@ -14,6 +37,8 @@ export default function WrestlerDashboard() {
 
   const [wrestler, setWrestler] = useState<any>(null);
   const [career, setCareer] = useState<any>(null);
+  const [careerGoals, setCareerGoals] = useState<CareerGoals | null>(null);
+  const latestGoalsRequest = useRef(0);
   const [stats, setStats] = useState<any>(null);
   const [worldData, setWorldData] = useState<World | null>(null);
   const [narrative, setNarrative] = useState<any[]>([]);
@@ -26,6 +51,12 @@ export default function WrestlerDashboard() {
   const trainingInFlight = useRef(false);
   const [error, setError] = useState('');
 
+  const loadGoals = useCallback(async (wrestlerId: string) => {
+    const request = ++latestGoalsRequest.current;
+    const goals = await api.getWrestlerGoals(wrestlerId).catch(() => null);
+    if (request === latestGoalsRequest.current) setCareerGoals({ wrestlerId, goals });
+  }, []);
+
   const loadData = useCallback(async (worldId: string, wrestlerId: string) => {
     const requests = [
       api.getWorld(worldId),
@@ -34,6 +65,7 @@ export default function WrestlerDashboard() {
       api.listFederations(worldId),
       api.getWrestlerStable(wrestlerId).catch(() => null),
       api.getWrestlerManager(wrestlerId).catch(() => null),
+      loadGoals(wrestlerId),
     ] as const;
     const [wd, wData, narr, feds, stbl, mgr] = await Promise.all(requests).catch(async err => {
       await Promise.allSettled(requests);
@@ -49,7 +81,7 @@ export default function WrestlerDashboard() {
       setStableInfo(stbl);
       setManagerInfo(mgr);
     };
-  }, []);
+  }, [loadGoals]);
 
   const { advancing, advanceDay, onTick, onShowCompleted, onReconnect } =
     useWrestlerRefresh(worldId, wrestlerId, loadData, setError);
@@ -93,6 +125,8 @@ export default function WrestlerDashboard() {
   if (!worldId || !wrestlerId) {
     return <div className="p-8 text-center text-gray-400">No active game. <button onClick={() => navigate('/setup')} className="text-amber-400">Start a new game</button></div>;
   }
+
+  const goals = careerGoals?.wrestlerId === wrestlerId ? careerGoals.goals : undefined;
 
   return (
     <div className="min-h-screen bg-[#0f0f14]">
@@ -292,6 +326,31 @@ export default function WrestlerDashboard() {
               <p className="text-gray-400">Contract: <span className="text-gray-300">{career?.current_federation ? 'Signed' : 'Free Agent'}</span></p>
               <p className="text-gray-400">Championships: <span className="text-gray-300">{career?.current_championships?.length || 0}</span></p>
             </div>
+            <section aria-labelledby="career-goals" className="mt-6 border-t border-gray-800 pt-5">
+              <h3 id="career-goals" className="text-white font-medium mb-3">Career goals</h3>
+              {goals === undefined ? (
+                <p className="text-sm text-gray-400">Loading career goals…</p>
+              ) : goals === null ? (
+                <div className="flex flex-wrap items-center gap-3 text-sm">
+                  <p role="alert" className="text-gray-400">Could not load career goals.</p>
+                  <button type="button" className="text-amber-400 underline" onClick={() => {
+                    setCareerGoals(null);
+                    void loadGoals(wrestlerId);
+                  }}>Retry</button>
+                </div>
+              ) : goals.length === 0 ? (
+                <p className="text-sm text-gray-400">No active career goals.</p>
+              ) : (
+                <ul className="grid gap-2">
+                  {goals.map(goal => (
+                    <li key={goal.id} className="flex justify-between gap-3 rounded bg-[#0f0f14] px-4 py-3 text-sm">
+                      <span className="text-gray-300">{goalLabel(goal.goal_type)}</span>
+                      <span className="font-semibold tabular-nums text-amber-400">{goal.progress}%</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           </div>
         )}
 

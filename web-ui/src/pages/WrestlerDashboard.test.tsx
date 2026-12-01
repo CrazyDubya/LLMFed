@@ -54,9 +54,12 @@ it('refreshes the world date when the live feed reconnects without another tick'
 });
 
 it.each([
-  { federation: 'summit-fed', titles: ['World Championship', 'TV Championship'], years: 7, contract: 'Signed' },
-  { federation: null, titles: [], years: 0, contract: 'Free Agent' },
-])('renders career data from the wrestler response: $contract', async ({ federation, titles, years, contract }) => {
+  {
+    federation: 'summit-fed', titles: ['World Championship', 'TV Championship'], years: 7, contract: 'Signed',
+    goals: [{ id: 1, goal_type: 'main_event_ppv', progress: 50 }],
+  },
+  { federation: null, titles: [], years: 0, contract: 'Free Agent', goals: [] },
+])('renders career data from the wrestler response: $contract', async ({ federation, titles, years, contract, goals }) => {
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {
     const responses: Record<string, unknown> = {
       '/game/auth/me': { id: 'career-user', username: 'career' },
@@ -67,6 +70,7 @@ it.each([
         current_federation: federation,
         current_championships: titles,
       },
+      '/game/wrestlers/career-wrestler/goals': goals,
     };
     return Response.json(responses[path] ?? []);
   }));
@@ -80,6 +84,13 @@ it.each([
   expect(screen.getByText('Contract:').textContent).toBe(`Contract: ${contract}`);
   expect(screen.getByText('Championships:').textContent).toBe(`Championships: ${titles.length}`);
   expect(screen.getByText('Years Active').previousElementSibling?.textContent).toBe(String(years));
+  expect(screen.getByRole('heading', { name: 'Career goals' })).toBeDefined();
+  if (goals.length) {
+    expect(screen.getByText('Main event a PPV')).toBeDefined();
+    expect(screen.getByText('50%')).toBeDefined();
+  } else {
+    expect(screen.getByText('No active career goals.')).toBeDefined();
+  }
 });
 
 it('shows an error when career data cannot be loaded', async () => {
@@ -157,7 +168,7 @@ async function renderRefreshDashboard() {
   const world = '/game/worlds/refresh-world';
   const wrestler = '/game/wrestlers/refresh-wrestler';
   const routes = [world, wrestler, `${world}/narrative?limit=20`, `${world}/federations`,
-    `${wrestler}/stable`, `${wrestler}/manager`].sort();
+    `${wrestler}/stable`, `${wrestler}/manager`, `${wrestler}/goals`].sort();
   class Socket {
     static current: Socket;
     onopen?: () => void;
@@ -170,10 +181,12 @@ async function renderRefreshDashboard() {
   const advance = deferredResponse();
   let worldResponse: Promise<Response> | undefined;
   let worldDate = '2026-01-01';
+  let goalResponse = () => Response.json([{ id: 5, goal_type: 'prove_myself', progress: 30 }]);
   const fetchMock = vi.fn(async (path: string) => {
     if (path === `${world}/tick?days=7`) return advance.promise;
     if (path === world) return worldResponse ?? Response.json({ current_game_date: worldDate });
     if (path === wrestler) return Response.json({ wrestler: { name: 'Alex Summit' } });
+    if (path === `${wrestler}/goals`) return goalResponse();
     return Response.json([]);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -213,11 +226,40 @@ async function renderRefreshDashboard() {
       };
     },
     setWorldDate: (date: string) => { worldDate = date; },
+    setGoalResponse: (response: typeof goalResponse) => { goalResponse = response; },
     expectRefreshes: (count: number) => expect(
       fetchMock.mock.calls.map(([path]) => path).filter(path => routes.includes(path)).sort(),
     ).toEqual(Array.from({ length: count }, () => routes).flat().sort()),
   };
 }
+
+it('refreshes career goal progress when the world ticks', async () => {
+  const { burst, setGoalResponse } = await renderRefreshDashboard();
+  fireEvent.click(screen.getByRole('button', { name: 'Career' }));
+  expect(screen.getByText('Prove myself')).toBeDefined();
+  expect(screen.getByText('30%')).toBeDefined();
+
+  setGoalResponse(() => Response.json([{ id: 5, goal_type: 'prove_myself', progress: 60 }]));
+  await act(async () => burst(7));
+  expect(screen.getByText('60%')).toBeDefined();
+  expect(screen.queryByText('30%')).toBeNull();
+});
+
+it('keeps the career overview available and retries only goals if their request fails', async () => {
+  const { burst, setGoalResponse } = await renderRefreshDashboard();
+  fireEvent.click(screen.getByRole('button', { name: 'Career' }));
+  setGoalResponse(() => Response.json({}, { status: 500 }));
+  await act(async () => burst(7));
+  expect(screen.getByText('Career Overview')).toBeDefined();
+  expect(screen.getByRole('alert').textContent).toBe('Could not load career goals.');
+  const fetchMock = vi.mocked(fetch);
+  fetchMock.mockClear();
+
+  setGoalResponse(() => Response.json([]));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('No active career goals.')).toBeDefined();
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/game/wrestlers/refresh-wrestler/goals']);
+});
 
 it.each(['before', 'after', 'without'] as const)(
   'refreshes once when Next Week returns %s socket tick and show frames',
