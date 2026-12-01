@@ -497,7 +497,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
               </div>
             </div>
 
-            {matchType === 'singles' && firstSelected && secondSelected && (
+            {activeMatchType === 'singles' && firstSelected && secondSelected && (
               <MatchupHistory worldId={show.world_id} first={firstSelected} second={secondSelected} />
             )}
 

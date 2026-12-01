@@ -41,10 +41,10 @@ const history = {
   avg_match_rating: 3.75, best_match_rating: 4.5,
 };
 
-function renderHistoryBooking(worldId: string, getHistory: (path: string) => Response | Promise<Response>) {
+function renderHistoryBooking(worldId: string, getHistory: (path: string) => Response | Promise<Response>, segments: unknown[] = []) {
   vi.stubGlobal('WebSocket', class { close() {} });
   return renderBookingBookmark(
-    () => Response.json({ show: { name: 'Upcoming Show', world_id: worldId, is_completed: false }, segments: [] }),
+    () => Response.json({ show: { name: 'Upcoming Show', world_id: worldId, federation_id: 'fed', is_completed: false }, segments }),
     [{ id: 'a', name: 'Atlas' }, { id: 'b', name: 'Blaze' }, { id: 'c', name: 'Crane' }],
     getHistory,
   );
@@ -85,6 +85,29 @@ it('shows an empty history for a fresh pair', async () => {
   clickWrestler('Crane');
 
   expect(await screen.findByText('No completed matches feature both wrestlers yet.')).toBeDefined();
+});
+
+it.each([
+  ['singles', 'triple_threat', true],
+  ['cage', 'singles', false],
+])('uses the %s slot format for history when the standalone format is %s', async (slotFormat, standaloneFormat, hasHistory) => {
+  const getHistory = vi.fn(() => Response.json(history));
+  renderHistoryBooking('slot-history-world', getHistory, [{
+    id: 'slot', position: 1, segment_type: 'match', slot: { match_type: slotFormat }, participants: [],
+  }]);
+  await screen.findByRole('button', { name: /Atlas/ });
+  fireEvent.change(screen.getByDisplayValue('Singles'), { target: { value: standaloneFormat } });
+  fireEvent.click(screen.getByRole('button', { name: 'Fill Slot' }));
+  clickWrestler('Atlas');
+  clickWrestler('Blaze');
+
+  if (hasHistory) {
+    expect(await screen.findByRole('region', { name: 'Matches featuring both' })).toBeDefined();
+    expect(getHistory).toHaveBeenCalledWith('/game/analytics/world/slot-history-world/head-to-head?a=a&b=b');
+  } else {
+    expect(screen.queryByRole('region', { name: 'Matches featuring both' })).toBeNull();
+    expect(getHistory).not.toHaveBeenCalled();
+  }
 });
 
 it('does not show an old pair’s history when its request resolves after the selection changes', async () => {
