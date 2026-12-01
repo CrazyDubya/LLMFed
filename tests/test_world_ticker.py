@@ -5,13 +5,15 @@ from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import create_engine
+from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.orm import sessionmaker
 
+from core_engine.match_engine import MatchSimulator, simulate_match_from_db
 from models.db_models import Base
 from models.game_models import (
     GameWrestlerDB, MatchDB, WrestlerStatsDB, PlayerActionDB, UserDB,
     GameNarrativeLogDB, PPVEventDB, ShowDB,
-    ContractDB, GameFederationDB, TagTeamDB, WorldDB,
+    ContractDB, GameFederationDB, ManagerClientDB, ManagerDB, TagTeamDB, WorldDB,
 )
 from game_service import ppv_calendar_service
 from game_service.show_service import book_match, create_show
@@ -202,6 +204,84 @@ class TestWorldTicker:
         assert not returning.is_injured
         assert returning.injury_return_date is None
         assert day["events"].count("Returning competitor returns from injury") == 1
+
+    @pytest.mark.parametrize("standalone", [False, True], ids=["tick", "standalone"])
+    @pytest.mark.parametrize("bonds", ["shared", "missing_manager", "inactive"])
+    def test_match_resolves_ringside_managers_once(
+        self, db_session, monkeypatch, standalone, bonds,
+    ):
+        db_session.autoflush = False
+        world = WorldDB(id="world", name="Ringside Test World")
+        federation = GameFederationDB(id="fed", world_id=world.id, name="Test Fed", is_npc=False)
+        db_session.add_all([world, federation])
+        db_session.flush()
+        show = create_show(db_session, world.id, federation.id, "Ringside Show", game_date="2026-01-02")
+        wrestlers = [
+            GameWrestlerDB(id=f"client-{i}", world_id=world.id, name=f"Client {i}")
+            for i in range(2)
+        ]
+        db_session.add_all(wrestlers)
+        db_session.flush()
+        db_session.add_all(WrestlerStatsDB(wrestler_id=w.id) for w in wrestlers)
+        segment = book_match(db_session, show.id, world.id, [w.id for w in wrestlers])
+        manager = ManagerDB(
+            id="shared", world_id=world.id, name="Shared Manager",
+            is_active=False, interference_skill=0, cunning=0,
+        )
+        db_session.add(manager)
+        first_manager_id = "missing" if bonds == "missing_manager" else manager.id
+        db_session.add_all(
+            ManagerClientDB(
+                world_id=world.id, client_wrestler_id=w.id, manager_id=first_manager_id,
+                is_active=bonds != "inactive", specialization=specialization,
+            )
+            for w, specialization in zip(wrestlers, ("", "heat"))
+        )
+        db_session.flush()
+        if bonds == "missing_manager":
+            db_session.add(ManagerClientDB(
+                world_id=world.id, client_wrestler_id=wrestlers[0].id, manager_id=manager.id,
+            ))
+        db_session.commit()
+        match = db_session.get(MatchDB, segment.match_id)
+
+        contexts = []
+        simulate = MatchSimulator.simulate
+
+        def capture_contexts(simulator, participants):
+            contexts.extend(simulator.managers)
+            return simulate(simulator, participants)
+
+        monkeypatch.setattr(MatchSimulator, "simulate", capture_contexts)
+        counts = dict.fromkeys(("manager_clients", "managers"), 0)
+
+        def count_selects(conn, cursor, statement, parameters, context, executemany):
+            sql = statement.lower().split()
+            if sql and sql[0] == "select" and "from" in sql:
+                table = sql[sql.index("from") + 1]
+                if table in counts:
+                    counts[table] += 1
+
+        engine = db_session.get_bind()
+        sqlalchemy_event.listen(engine, "before_cursor_execute", count_selects)
+        try:
+            if standalone:
+                simulate_match_from_db(db_session, match)
+            else:
+                WorldTicker(db_session, world.id).tick()
+                assert segment.is_completed
+        finally:
+            sqlalchemy_event.remove(engine, "before_cursor_execute", count_selects)
+
+        assert match.is_completed
+        assert counts == {"manager_clients": 2, "managers": int(bonds != "inactive")}
+        assert sorted(
+            (ctx.client_wrestler_id, ctx.manager_id, ctx.specialization, ctx.interference_skill, ctx.cunning)
+            for ctx in contexts
+        ) == ([
+            ("client-0", "shared", "all_around", 50, 50),
+            ("client-1", "shared", "heat", 50, 50),
+        ] if bonds == "shared" else [])
 
     def test_tuesday_tick_disbands_tag_team_once_across_npc_federations(self, db_session):
         db_session.autoflush = False

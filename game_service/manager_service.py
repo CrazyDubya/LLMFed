@@ -298,14 +298,33 @@ def get_manager_clients(db: Session, manager_id: str) -> list:
     return result
 
 
+class RingsideManagers:
+    """Resolve the first active bond per wrestler, and each manager, for one match."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self._bonds: dict[str, ManagerClientDB | None] = {}
+        self._managers: dict[str, ManagerDB | None] = {}
+
+    def resolve(self, wrestler_id: str) -> tuple[ManagerClientDB | None, ManagerDB | None]:
+        if wrestler_id not in self._bonds:
+            self._bonds[wrestler_id] = self.db.query(ManagerClientDB).filter_by(
+                client_wrestler_id=wrestler_id, is_active=True
+            ).first()
+        bond = self._bonds[wrestler_id]
+        if bond is None:
+            return None, None
+
+        if bond.manager_id not in self._managers:
+            self._managers[bond.manager_id] = self.db.query(ManagerDB).filter_by(id=bond.manager_id).first()
+        return bond, self._managers[bond.manager_id]
+
+
 def get_wrestler_manager(db: Session, wrestler_id: str) -> dict:
     """Get the active manager for a wrestler, if any."""
-    bond = db.query(ManagerClientDB).filter_by(
-        client_wrestler_id=wrestler_id, is_active=True
-    ).first()
+    bond, manager = RingsideManagers(db).resolve(wrestler_id)
     if not bond:
         return {}
-    manager = db.query(ManagerDB).filter_by(id=bond.manager_id).first()
     return {
         "bond": bond,
         "manager": manager,
@@ -426,7 +445,10 @@ def calculate_interference_chance(db: Session, manager_id: str) -> float:
     manager = db.query(ManagerDB).filter_by(id=manager_id).first()
     if not manager:
         return 0.0
+    return _interference_chance(manager)
 
+
+def _interference_chance(manager: ManagerDB) -> float:
     # Base chance from interference_skill
     base = manager.interference_skill / 100.0
     # Cunning adds a bonus
@@ -445,10 +467,15 @@ def attempt_interference(
     """Attempt manager interference in a match.  Returns whether it succeeded
     and a narrative description."""
     manager = db.query(ManagerDB).filter_by(id=manager_id).first()
-    if not manager:
+    return attempt_manager_interference(manager)
+
+
+def attempt_manager_interference(manager: ManagerDB | None) -> dict:
+    """Roll pre-match interference using an already resolved ringside manager."""
+    if manager is None:
         return {"success": False, "description": ""}
 
-    chance = calculate_interference_chance(db, manager_id)
+    chance = _interference_chance(manager)
     success = random.random() < chance
 
     if success:

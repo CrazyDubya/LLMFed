@@ -18,6 +18,7 @@ from models.game_models import (
     ShowDB, ShowSegmentDB, MatchDB, MatchParticipantDB,
     PromoDB, WorldDB,
 )
+from game_service.manager_service import RingsideManagers, attempt_manager_interference
 from game_service.wrestler_lifecycle_service import recover_injury
 
 logger = logging.getLogger(__name__)
@@ -299,15 +300,13 @@ def _simulate_match_segment(
     # Manager interference: a manager at ringside may tip the match early —
     # a successful attempt gives their client a momentum boost, a caught
     # attempt is just narrative color.
+    ringside_managers = RingsideManagers(db)
     try:
-        from game_service.manager_service import get_wrestler_manager, attempt_interference
         interference_boosts = {}
         for wrestler in competitors:
             wid = wrestler.id
-            info = get_wrestler_manager(db, wid)
-            if not info:
-                continue
-            outcome = attempt_interference(db, info["bond"].manager_id, match.id, show.game_date)
+            _, manager = ringside_managers.resolve(wid)
+            outcome = attempt_manager_interference(manager)
             if outcome.get("description"):
                 events.append(outcome["description"])
             if outcome.get("success"):
@@ -317,7 +316,9 @@ def _simulate_match_segment(
         logger.debug("Manager interference check skipped: %s", e)
 
     try:
-        result = me.simulate_match_from_db(db, match, game_date=show.game_date)
+        result = me.simulate_match_from_db(
+            db, match, game_date=show.game_date, ringside_managers=ringside_managers,
+        )
         seg.is_completed = True
         seg.rating = result.match_rating
         seg.crowd_reaction = "pop" if result.crowd_heat > 60 else "mixed"

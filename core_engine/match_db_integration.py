@@ -25,6 +25,7 @@ from core_engine.match_constants import (
     FACTION_BEATDOWN_CHANCE, FACTION_SAVE_CHANCE,
     HIGHLIGHT_DAMAGE_THRESHOLD,
 )
+from game_service.manager_service import RingsideManagers
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,13 @@ def _build_stat_modifiers(morale: float, wrestler: GameWrestlerDB, conditioning:
 # Run a match from DB models
 # ---------------------------------------------------------------------------
 
-def simulate_match_from_db(db: Session, match: MatchDB, game_date: str = None):
+def simulate_match_from_db(
+    db: Session,
+    match: MatchDB,
+    game_date: str = None,
+    *,
+    ringside_managers: Optional[RingsideManagers] = None,
+):
     """Load match data from DB, simulate, and persist results.
 
     Returns a :class:`MatchResult`.
@@ -179,22 +186,19 @@ def simulate_match_from_db(db: Session, match: MatchDB, game_date: str = None):
     # Load manager context for wrestlers at ringside
     managers = []
     try:
-        from models.game_models import ManagerClientDB, ManagerDB
+        if ringside_managers is None:
+            ringside_managers = RingsideManagers(db)
         for p_state in participant_states:
-            bond = db.query(ManagerClientDB).filter_by(
-                client_wrestler_id=p_state.wrestler_id, is_active=True
-            ).first()
-            if bond:
-                mgr = db.query(ManagerDB).filter_by(id=bond.manager_id).first()
-                if mgr:
-                    managers.append(ManagerContext(
-                        manager_id=mgr.id,
-                        manager_name=mgr.name,
-                        client_wrestler_id=p_state.wrestler_id,
-                        interference_skill=mgr.interference_skill or 50,
-                        cunning=mgr.cunning or 50,
-                        specialization=bond.specialization or "all_around",
-                    ))
+            bond, mgr = ringside_managers.resolve(p_state.wrestler_id)
+            if bond is not None and mgr is not None:
+                managers.append(ManagerContext(
+                    manager_id=mgr.id,
+                    manager_name=mgr.name,
+                    client_wrestler_id=p_state.wrestler_id,
+                    interference_skill=mgr.interference_skill or 50,
+                    cunning=mgr.cunning or 50,
+                    specialization=bond.specialization or "all_around",
+                ))
     except Exception:
         pass  # Manager integration is optional
 
