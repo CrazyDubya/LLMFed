@@ -625,6 +625,34 @@ def test_book_promo(booking_client, promo_type):
         assert segment["description"] != show.world_id
         assert promo.promo_type == (promo_type or "in_ring")
         assert promo.world_id == show.world_id
+        assert promo.game_date == show.game_date
+
+
+@pytest.mark.parametrize(
+    "speaker, target, message",
+    [
+        ("missing", None, "Wrestler not found in this world"),
+        ("outsider", None, "Wrestler not found in this world"),
+        ("local", "missing", "Wrestler not found in this world"),
+        ("local", "outsider", "Wrestler not found in this world"),
+        ("local", "local", "Promo speaker and target must be different wrestlers"),
+        ("empty", "local", "A promo target requires a speaker"),
+    ],
+    ids=["missing-speaker", "foreign-speaker", "missing-target", "foreign-target", "self-target", "target-alone"],
+)
+def test_book_promo_rejects_invalid_wrestlers(booking_client, speaker, target, message):
+    b = booking_client
+    ids = {"local": b.wrestler_ids[0], "outsider": b.outsider_id, "missing": "nonexistent-id", "empty": ""}
+    params = {"wrestler_id": ids[speaker]}
+    if target is not None:
+        params["target_wrestler_id"] = ids[target]
+
+    response = b.client.post(f"/game/shows/{b.show_id}/promos", params=params)
+    assert response.status_code == 400, response.text
+    assert response.json()["message"] == message
+    with b.sessions() as db:
+        assert db.query(PromoDB).count() == 0
+        assert db.query(ShowSegmentDB).count() == 0
 
 
 @pytest.mark.parametrize(
