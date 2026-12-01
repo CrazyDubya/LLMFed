@@ -114,6 +114,9 @@ def simulate_show(
     -------
     dict with ``attendance``, ``overall_rating``, ``events`` list.
     """
+    if not _get_show_service().lock_pending_show(db, show.id):
+        return {"attendance": 0, "overall_rating": None, "events": []}
+
     segments = db.query(ShowSegmentDB).filter(
         ShowSegmentDB.show_id == show.id,
     ).order_by(ShowSegmentDB.position).all()

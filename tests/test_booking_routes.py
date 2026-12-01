@@ -844,6 +844,133 @@ def test_reorder_card_rejects_completed_show(booking_client):
     assert [(s["id"], s["position"]) for s in card.json()["segments"]] == [(first, 1), (second, 2)]
 
 
+def _book_removal_test_segment(b, kind, show_id=None, wrestlers=None):
+    url = f"/game/shows/{show_id or b.show_id}/{kind}"
+    if kind == "matches":
+        response = b.client.post(url, json={"participant_ids": wrestlers or b.wrestler_ids})
+    else:
+        response = b.client.post(url, params={"wrestler_id": b.wrestler_ids[0]})
+    assert response.status_code == 201, response.text
+    segment = response.json()
+    if kind == "promos":
+        with b.sessions() as db:
+            segment["promo_id"] = db.get(ShowSegmentDB, segment["id"]).promo_id
+            assert db.get(PromoDB, segment["promo_id"]) is not None
+    return segment
+
+
+def test_remove_match_then_tick_runs_only_remaining_bout(booking_client):
+    b = booking_client
+    removed = _book_removal_test_segment(b, "matches")
+    remaining = _book_removal_test_segment(b, "matches", wrestlers=b.roster_ids[2:4])
+    url = f"/game/shows/{b.show_id}"
+
+    response = b.client.delete(f"{url}/segments/{removed['id']}")
+    assert response.status_code == 204, response.text
+    assert response.content == b""
+    card = b.client.get(f"{url}/card").json()
+    assert [(s["id"], s["position"]) for s in card["segments"]] == [(remaining["id"], remaining["position"])]
+
+    tick = b.client.post(f"/game/worlds/{b.world_id}/tick")
+    assert tick.status_code == 200, tick.text
+    with b.sessions() as db:
+        assert db.get(ShowDB, b.show_id).is_completed
+        assert db.get(ShowSegmentDB, remaining["id"]).is_completed
+        assert db.get(MatchDB, remaining["match_id"]).is_completed
+        assert db.get(ShowSegmentDB, removed["id"]) is None
+        assert db.get(MatchDB, removed["match_id"]) is None
+        assert db.query(MatchParticipantDB).filter_by(match_id=removed["match_id"]).count() == 0
+        assert all(db.get(GameWrestlerDB, w).win_streak == 0 for w in b.wrestler_ids)
+
+
+def test_remove_promo_leaves_other_show_and_preserves_empty_show_cancellation(booking_client):
+    b = booking_client
+    removed = _book_removal_test_segment(b, "promos")
+    with b.sessions.begin() as db:
+        other_show = ShowDB(world_id=b.world_id, federation_id=b.federation_id,
+                            name="Other Show", game_date="2026-01-06")
+        db.add(other_show)
+        db.flush()
+        other_show_id = other_show.id
+        db.get(GameFederationDB, b.federation_id).weekly_revenue = 123
+    other = _book_removal_test_segment(b, "promos", other_show_id)
+
+    response = b.client.delete(f"/game/shows/{b.show_id}/segments/{removed['id']}")
+    assert response.status_code == 204, response.text
+    with b.sessions() as db:
+        assert not db.get(ShowDB, b.show_id).is_canceled
+        assert db.get(ShowSegmentDB, removed["id"]) is None
+        assert db.get(PromoDB, removed["promo_id"]) is None
+        assert db.get(ShowSegmentDB, other["id"]).position == 1
+        assert db.get(PromoDB, other["promo_id"]) is not None
+
+    tick = b.client.post(f"/game/worlds/{b.world_id}/tick")
+    assert tick.status_code == 200, tick.text
+    with b.sessions() as db:
+        show = db.get(ShowDB, b.show_id)
+        assert show.is_canceled and not show.is_completed
+        assert show.attendance == show.gate_revenue == 0
+        assert db.get(GameFederationDB, b.federation_id).weekly_revenue == 123
+
+
+@pytest.mark.parametrize("scope", ["other-show", "other-world"])
+def test_remove_segment_rejects_segment_on_another_card(booking_client, scope):
+    b = booking_client
+    with b.sessions.begin() as db:
+        fed = db.get(GameFederationDB, b.federation_id)
+        if scope == "other-world":
+            world = db.query(WorldDB).filter_by(name="Other World").one()
+            fed = GameFederationDB(world_id=world.id, name="Other Federation")
+            db.add(fed)
+            db.flush()
+        other_show = ShowDB(world_id=fed.world_id, federation_id=fed.id,
+                            name="Other Show", game_date="2026-01-06")
+        db.add(other_show)
+        db.flush()
+        segment = ShowSegmentDB(show_id=other_show.id, position=1, segment_type="promo")
+        db.add(segment)
+        db.flush()
+        segment_id = segment.id
+
+    response = b.client.delete(f"/game/shows/{b.show_id}/segments/{segment_id}")
+    assert response.status_code == 404, response.text
+    assert response.json()["message"] == "Segment not found on this show"
+    with b.sessions() as db:
+        assert db.get(ShowSegmentDB, segment_id) is not None
+
+
+def test_remove_segment_requires_show_owner(booking_client):
+    b = booking_client
+    segment = _book_removal_test_segment(b, "matches")
+    with b.sessions.begin() as db:
+        outsider = UserDB(username="spectator", email="spectator@example.test", password_hash="unused")
+        db.add(outsider)
+        db.flush()
+        token = create_access_token({"sub": outsider.id})
+
+    response = b.client.delete(f"/game/shows/{b.show_id}/segments/{segment['id']}",
+                               headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 403, response.text
+    with b.sessions() as db:
+        assert db.get(ShowSegmentDB, segment["id"]) is not None
+        assert db.get(MatchDB, segment["match_id"]) is not None
+
+
+@pytest.mark.parametrize("status", ["completed", "canceled"])
+def test_remove_segment_rejects_closed_show(booking_client, status):
+    b = booking_client
+    segment = _book_removal_test_segment(b, "promos")
+    with b.sessions.begin() as db:
+        setattr(db.get(ShowDB, b.show_id), f"is_{status}", True)
+
+    response = b.client.delete(f"/game/shows/{b.show_id}/segments/{segment['id']}")
+    assert response.status_code == 400, response.text
+    assert response.json()["message"] == f"Cannot remove segments on a {status} show"
+    with b.sessions() as db:
+        assert db.get(ShowSegmentDB, segment["id"]) is not None
+        assert db.get(PromoDB, segment["promo_id"]) is not None
+
+
 @pytest.mark.parametrize("case", ["subset", "empty", "duplicate", "extra", "unknown", "other-show"])
 def test_reorder_card_rejects_incomplete_permutation(booking_client, case):
     b = booking_client

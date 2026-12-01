@@ -75,8 +75,9 @@ def _require_free_segment_position(db: Session, show_id: str, position: int | No
         raise ValueError(f"Card position {position} is already taken on this show")
 
 
-def _require_open_show(db: Session, show_id: str, *, action: str = "book") -> ShowDB:
-    show = db.query(ShowDB).filter(ShowDB.id == show_id).first()
+def _require_open_show(db: Session, show_id: str, *, action: str = "book", refresh: bool = False) -> ShowDB:
+    query = db.query(ShowDB).filter(ShowDB.id == show_id)
+    show = (query.populate_existing() if refresh else query).first()
     if not show:
         raise ValueError("Show not found")
     if show.is_completed:
@@ -84,6 +85,15 @@ def _require_open_show(db: Session, show_id: str, *, action: str = "book") -> Sh
     if show.is_canceled:
         raise ValueError(f"Cannot {action} segments on a canceled show")
     return show
+
+
+def lock_pending_show(db: Session, show_id: str) -> bool:
+    """Serialize removal and simulation, including on SQLite."""
+    return db.query(ShowDB).filter(
+        ShowDB.id == show_id,
+        ShowDB.is_completed.is_(False),
+        ShowDB.is_canceled.is_(False),
+    ).update({ShowDB.updated_at: ShowDB.updated_at}, synchronize_session=False) == 1
 
 
 def _calculate_wrestler_score(wrestler, push_map, push_tiers, randomness=15):
@@ -370,6 +380,26 @@ def reorder_card(db: Session, show_id: str, segment_order: list):
 
     for i, seg_id in enumerate(segment_order):
         segments_by_id[seg_id].position = i + 1
+
+
+def remove_segment(db: Session, show_id: str, segment_id: str) -> bool:
+    """Delete a booking and its linked records in the caller's transaction."""
+    if not lock_pending_show(db, show_id):
+        _require_open_show(db, show_id, action="remove", refresh=True)
+
+    segment = db.query(ShowSegmentDB).filter_by(show_id=show_id, id=segment_id).first()
+    if segment is None:
+        return False
+
+    match, promo = segment.match, segment.promo
+    world_id = segment.show.world_id
+    db.delete(segment)
+    db.flush()
+    if match is not None and match.world_id == world_id:
+        db.delete(match)
+    if promo is not None and promo.world_id == world_id:
+        db.delete(promo)
+    return True
 
 
 def get_show_card(db: Session, show_id: str) -> list:
