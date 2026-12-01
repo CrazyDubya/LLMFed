@@ -11,6 +11,7 @@ import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
 import NewsTab from './promoter-tabs/NewsTab';
+import ReignHistory from './promoter-tabs/ReignHistory';
 
 export interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
@@ -365,6 +366,11 @@ export default function PromoterDashboard() {
                 <p className="mt-1 text-sm text-gray-400">
                   Prestige: {c.prestige} | Defenses: {c.defenses}
                 </p>
+                <ReignHistory
+                  championshipId={c.id}
+                  titleName={c.name}
+                  refreshKey={`${c.current_holder_id ?? ''}:${c.defenses}`}
+                />
               </div>
             ))}
             {championships.length === 0 && <div className="text-center text-gray-500 py-8">No championships</div>}

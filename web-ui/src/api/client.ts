@@ -80,6 +80,15 @@ export interface Championship {
   defenses: number;
 }
 
+export interface ChampionshipReign {
+  id: number;
+  wrestler_id: string;
+  wrestler_name: string | null;
+  reign_start: string;
+  reign_end: string | null;
+  defenses: number;
+}
+
 export type ShowStatus = 'all' | 'completed' | 'upcoming';
 
 interface WorldShowsPage {
@@ -181,6 +190,9 @@ export const api = {
 
   getChampionships: (fedId: string) =>
     request<Championship[]>(`/federations/${fedId}/championships`),
+
+  getChampionshipHistory: (championshipId: string, signal?: AbortSignal) =>
+    request<ChampionshipReign[]>(`/championships/${championshipId}/history`, { signal }),
 
   getShows: (fedId: string, limit = 20, order?: 'booking') =>
     request<FederationShow[]>(`/federations/${fedId}/shows?limit=${limit}${order ? `&order=${order}` : ''}`),
