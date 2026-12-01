@@ -9,6 +9,7 @@ import pytest
 import random
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from models.db_models import Base
 from models.game_models import (
@@ -19,7 +20,7 @@ from models.game_models import (
 
 @pytest.fixture
 def db_session():
-    engine = create_engine("sqlite:///:memory:")
+    engine = create_engine("sqlite:///:memory:", poolclass=StaticPool, connect_args={"check_same_thread": False})
     Base.metadata.create_all(bind=engine)
     Session = sessionmaker(bind=engine)
     session = Session()
@@ -342,6 +343,344 @@ class TestPPVCalendar:
         assert is_build_window("2026-01-01", "2026-03-15") is False  # 10+ weeks out
         assert is_go_home_week("2026-03-14", "2026-03-15") is True   # 1 day out
         assert is_go_home_week("2026-03-01", "2026-03-15") is False  # 2 weeks out
+
+
+@pytest.fixture
+def calendar_client(db_session, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from agent_service.database import get_db_sync
+    from api_gateway.main import app
+    from api_gateway.security import TokenData, get_current_user
+
+    monkeypatch.setitem(app.dependency_overrides, get_db_sync, lambda: db_session)
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(user_id="owner"))
+    return TestClient(app, base_url="http://localhost")
+
+
+def test_public_ppv_calendar_only_shows_upcoming_unlinked_events_with_inked_matches(db_session, calendar_client):
+    from game_service.show_service import create_show
+
+    world = _create_world(db_session)
+    fed = _create_fed(db_session, name="Watch Federation")
+    outsiders_world = WorldDB(
+        id="world2", name="Another World", current_game_date=world.current_game_date,
+    )
+    db_session.add(outsiders_world)
+    other_fed = _create_fed(db_session, world_id="world2")
+    inked = [_create_wrestler(db_session, name=name) for name in ("Ace Iron", "Duke Storm")]
+    penciled = _create_wrestler(db_session, name="Secret Contender")
+    linked = create_show(db_session, world.id, fed.id, "Already a Show", "ppv", game_date="2026-02-08")
+    db_session.add_all([
+        PPVEventDB(world_id=world.id, federation_id=fed.id, name="World Summit", theme="showcase",
+                   scheduled_date="2026-02-15",
+                   planned_main_event={"wrestler_ids": [w.id for w in inked], "status": "ink",
+                                       "match_type": "singles", "winner_id": inked[0].id},
+                   planned_matches=[
+                       {"wrestler_ids": [penciled.id, inked[0].id], "status": "penciled"},
+                       {"wrestler_ids": [w.id for w in reversed(inked)], "status": "ink", "match_type": "cage"},
+                   ]),
+        PPVEventDB(world_id=world.id, federation_id=fed.id, name=linked.name,
+                   scheduled_date=linked.game_date, show_id=linked.id),
+        PPVEventDB(world_id=world.id, federation_id=fed.id, name="Past Event", scheduled_date="2026-01-14"),
+        PPVEventDB(world_id="world2", federation_id=other_fed.id, name="Other World PPV", scheduled_date="2026-02-01"),
+    ])
+    db_session.commit()
+
+    response = calendar_client.get(f"/worlds/{world.id}/ppv-calendar")
+    assert response.status_code == 200, response.text
+    assert response.json()["current_game_date"] == world.current_game_date
+    event, = response.json()["events"]
+    assert event["name"] == "World Summit"
+    assert event["theme"] == "showcase"
+    assert event["federation_name"] == fed.name
+    assert event["scheduled_date"] == "2026-02-15"
+    assert event["announced_matches"] == [
+        {"wrestler_names": ["Ace Iron", "Duke Storm"], "match_type": "singles", "is_main_event": True},
+        {"wrestler_names": ["Duke Storm", "Ace Iron"], "match_type": "cage", "is_main_event": False},
+    ]
+    assert "Secret Contender" not in response.text
+    assert "winner_id" not in response.text
+
+
+def test_npc_go_home_ink_persists_and_announces_main_event_and_undercard(db_session, calendar_client):
+    from game_service.world_ticker import WorldTicker
+
+    world = _create_world(db_session, date="2026-01-18")
+    fed = _create_fed(db_session, name="NPC Wrestling")
+    main = [_create_wrestler(db_session, name=name) for name in ("Ace Iron", "Duke Storm")]
+    undercard = [_create_wrestler(db_session, name=name) for name in ("Jane Steel", "Tara Storm")]
+    db_session.add(BookingVisionDB(world_id=world.id, federation_id=fed.id))
+    db_session.add(PPVEventDB(
+        world_id=world.id, federation_id=fed.id, name="Go Home PPV", scheduled_date="2026-01-25",
+        planned_main_event={"status": "penciled", "wrestler_ids": [w.id for w in main]},
+        planned_matches=[{"status": "penciled", "wrestler_ids": [w.id for w in undercard]}],
+    ))
+    db_session.commit()
+
+    url = f"/worlds/{world.id}/ppv-calendar"
+    assert calendar_client.get(url).json()["events"][0]["announced_matches"] == []
+    WorldTicker(db_session, world.id).tick()
+    db_session.expunge_all()
+    matches = calendar_client.get(url).json()["events"][0]["announced_matches"]
+    assert [(match["wrestler_names"], match["is_main_event"]) for match in matches] == [
+        (["Ace Iron", "Duke Storm"], True), (["Jane Steel", "Tara Storm"], False),
+    ]
+
+
+@pytest.mark.parametrize("queued", [False, True], ids=["direct-show", "queued-show"])
+def test_promoter_can_schedule_ppv_and_book_it_as_a_show(db_session, calendar_client, queued):
+    from game_service.player_action_handler import PlayerActionHandler
+    from game_service.show_service import create_show
+    from models.game_models import PlayerActionDB, PlayerDB, UserDB
+
+    world = _create_world(db_session)
+    owned = _create_fed(db_session, is_npc=False)
+    rival = _create_fed(db_session, name="Rival")
+    db_session.add(UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused"))
+    player = PlayerDB(user_id="owner", world_id=world.id, player_type="promoter", federation_id=owned.id)
+    db_session.add(player)
+    db_session.commit()
+    path = f"/worlds/{world.id}/federations/{owned.id}/ppv-calendar"
+    payload = {"name": " Winter Classic ", "theme": " Showcase ", "scheduled_date": "2026-02-14"}
+
+    forbidden = calendar_client.post(f"/worlds/{world.id}/federations/{rival.id}/ppv-calendar", json=payload)
+    assert forbidden.status_code == 403
+    for changes in ({"scheduled_date": world.current_game_date}, {"scheduled_date": "2026-02-30"}, {"name": " "}):
+        response = calendar_client.post(path, json={**payload, **changes})
+        assert response.status_code == 400, response.text
+        assert "2026-02-30" not in response.text
+
+    created = calendar_client.post(path, json=payload)
+    assert created.status_code == 201, created.text
+    calendar_url = f"/worlds/{world.id}/ppv-calendar"
+    event, = calendar_client.get(calendar_url).json()["events"]
+    assert (event["name"], event["theme"], event["announced_matches"]) == ("Winter Classic", "Showcase", [])
+    if queued:
+        action = PlayerActionDB(
+            player_id=player.id, world_id=world.id, action_type="book_show",
+            action_data={"name": event["name"], "show_type": "ppv",
+                         "game_date": event["scheduled_date"], "federation_id": owned.id},
+        )
+        show_id = PlayerActionHandler(db_session, world, lambda *args: None).execute(action)["show_id"]
+    else:
+        show_id = create_show(db_session, world.id, owned.id, event["name"], "ppv", game_date=event["scheduled_date"]).id
+    db_session.commit()
+    assert calendar_client.get(calendar_url).json()["events"] == []
+    assert db_session.get(PPVEventDB, created.json()["id"]).show_id == show_id
+
+
+def test_tick_cancels_unbooked_promoter_ppv_without_autobooking(db_session):
+    from game_service.world_ticker import WorldTicker
+    from models.game_models import ShowDB
+
+    world = _create_world(db_session)
+    fed = _create_fed(db_session, is_npc=False)
+    event = PPVEventDB(world_id=world.id, federation_id=fed.id, name="Tomorrow's PPV", scheduled_date="2026-01-16")
+    db_session.add(event)
+    db_session.flush()
+
+    ticker = WorldTicker(db_session, world.id)
+    ticker.tick(days=2)
+
+    show, = db_session.query(ShowDB).filter_by(world_id=world.id, federation_id=fed.id).all()
+    assert event.show_id == show.id
+    assert show.name == event.name
+    assert show.show_type == "ppv"
+    assert show.is_canceled and not show.is_completed
+    assert not show.gate_revenue
+
+
+def test_announcement_waits_for_inflight_show_date_rollover(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor, wait
+    from threading import Event
+
+    from fastapi import HTTPException
+
+    from api_gateway.routes.core_routes import PPVCalendarCreate, add_world_ppv
+    from api_gateway.security import TokenData
+    from game_service.world_ticker import WorldTicker
+    from models.game_models import PlayerDB, UserDB
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'rollover.db'}")
+    Base.metadata.create_all(bind=engine)
+    sessions = sessionmaker(bind=engine, autoflush=False)
+    with sessions.begin() as db:
+        _create_world(db)
+        fed_id = _create_fed(db, is_npc=False).id
+        db.add(UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused"))
+        db.add(PlayerDB(user_id="owner", world_id="world1", player_type="promoter", federation_id=fed_id))
+
+    queried, resume = Event(), Event()
+    process_ppvs = WorldTicker._create_due_promoter_ppvs
+
+    def pause_after_ppv_query(ticker, game_date):
+        process_ppvs(ticker, game_date)
+        queried.set()
+        assert resume.wait(timeout=10)
+
+    monkeypatch.setattr(WorldTicker, "_create_due_promoter_ppvs", pause_after_ppv_query)
+
+    def tick():
+        with sessions() as db:
+            WorldTicker(db, "world1").tick()
+
+    def announce():
+        with sessions() as db:
+            try:
+                return add_world_ppv(
+                    "world1", fed_id, PPVCalendarCreate(name="Rollover", scheduled_date="2026-01-16"),
+                    TokenData(user_id="owner"), db,
+                )
+            except HTTPException as exc:
+                return exc.status_code, exc.detail
+
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        tick_result = threads.submit(tick)
+        try:
+            assert queried.wait(timeout=10)
+            announcement_result = threads.submit(announce)
+            wait([announcement_result], timeout=1)
+        finally:
+            resume.set()
+        tick_result.result(timeout=10)
+        assert announcement_result.result(timeout=10) == (400, "PPV date must be after the current game date")
+    with sessions() as db:
+        assert db.get(WorldDB, "world1").current_game_date == "2026-01-16"
+        assert db.query(PPVEventDB).count() == 0
+    engine.dispose()
+
+
+def test_build_card_after_rollover_reuses_canceled_show(db_session, calendar_client):
+    from game_service.world_ticker import WorldTicker
+    from models.game_models import PlayerDB, ShowDB, UserDB
+
+    world = _create_world(db_session)
+    fed = _create_fed(db_session, is_npc=False)
+    db_session.add(UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused"))
+    db_session.add(PlayerDB(user_id="owner", world_id=world.id, player_type="promoter", federation_id=fed.id))
+    event = PPVEventDB(world_id=world.id, federation_id=fed.id, name="Rollover", scheduled_date="2026-01-16")
+    db_session.add(event)
+    db_session.commit()
+    WorldTicker(db_session, world.id).tick()
+    canceled = db_session.get(ShowDB, event.show_id)
+    assert canceled.is_canceled
+
+    path = f"/worlds/{world.id}/federations/{fed.id}/ppv-calendar/{event.id}/show"
+    for _ in range(2):
+        response = calendar_client.post(path)
+        assert response.status_code == 200, response.text
+        assert response.json() == {"id": canceled.id}
+    assert db_session.query(ShowDB).filter_by(world_id=world.id, federation_id=fed.id).count() == 1
+
+
+@pytest.mark.parametrize("queued_manager", [False, True])
+def test_booking_first_match_while_tick_cancels_empty_ppv(tmp_path, monkeypatch, queued_manager):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, get_ident
+
+    from fastapi import HTTPException
+    from sqlalchemy import event as sqlalchemy_event
+
+    from api_gateway.routes.booking_routes import api_book_match
+    from api_gateway.security import TokenData
+    from game_service.show_service import create_show
+    from game_service.world_ticker import WorldTicker
+    from models.game_models import PlayerActionDB, PlayerDB, ShowDB, ShowSegmentDB, UserDB
+    from models.game_schemas import MatchBooking
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'booking-rollover.db'}")
+    Base.metadata.create_all(bind=engine)
+    sessions = sessionmaker(bind=engine, autoflush=False)
+    with sessions.begin() as db:
+        world = _create_world(db)
+        fed = _create_fed(db, is_npc=False)
+        db.add(UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused"))
+        player = PlayerDB(user_id="owner", world_id=world.id, player_type="promoter", federation_id=fed.id)
+        db.add(player)
+        participants = [_create_wrestler(db).id for _ in range(2)]
+        show_id = create_show(db, world.id, fed.id, "Rollover", "ppv", game_date="2026-01-16").id
+        if queued_manager:
+            db.add(PlayerActionDB(
+                world_id=world.id, player_id=player.id, action_type="create_manager",
+                action_data={"name": "Rollover Manager", "federation_id": fed.id},
+            ))
+
+    checked, booking_write, resume = Event(), Event(), Event()
+    simulate_shows = WorldTicker._simulate_shows
+
+    def pause_before_tick_commit(ticker, old_date, new_date):
+        from game_service import show_simulation_service, world_ticker
+
+        def pause_after_cancel(db, show, world, log_event):
+            result = show_simulation_service.simulate_show(db, show, world, log_event)
+            checked.set()
+            assert resume.wait(timeout=10)
+            return result
+
+        monkeypatch.setattr(world_ticker, "simulate_show", pause_after_cancel)
+        simulate_shows(ticker, old_date, new_date)
+
+    monkeypatch.setattr(WorldTicker, "_simulate_shows", pause_before_tick_commit)
+    booking_thread = None
+
+    @sqlalchemy_event.listens_for(engine, "before_cursor_execute")
+    def detect_booking_write(conn, cursor, statement, parameters, context, executemany):
+        if get_ident() == booking_thread and (
+            statement.startswith("INSERT INTO matches ") or
+            statement.startswith("UPDATE worlds ") or "FOR UPDATE" in statement
+        ):
+            booking_write.set()
+
+    def tick():
+        with sessions() as db:
+            WorldTicker(db, "world1").tick()
+
+    def book():
+        nonlocal booking_thread
+        booking_thread = get_ident()
+        with sessions() as db:
+            try:
+                return api_book_match(show_id, MatchBooking(participant_ids=participants), TokenData(user_id="owner"), db)
+            except HTTPException as exc:
+                return exc.status_code, exc.detail
+
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        tick_result = threads.submit(tick)
+        try:
+            assert checked.wait(timeout=10)
+            booking_result = threads.submit(book)
+            assert booking_write.wait(timeout=10)
+        finally:
+            resume.set()
+        tick_result.result(timeout=10)
+        assert booking_result.result(timeout=10) == (400, "Cannot book segments on a canceled show")
+
+    with sessions() as db:
+        assert db.get(ShowDB, show_id).is_canceled
+        assert db.query(ShowSegmentDB).filter_by(show_id=show_id).count() == 0
+        assert db.query(MatchDB).count() == 0
+    engine.dispose()
+
+
+def test_build_card_uses_calendar_venue_and_capacity(db_session, calendar_client):
+    from models.game_models import PlayerDB, ShowDB, UserDB
+
+    world = _create_world(db_session)
+    fed = _create_fed(db_session, is_npc=False)
+    db_session.add(UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused"))
+    db_session.add(PlayerDB(user_id="owner", world_id=world.id, player_type="promoter", federation_id=fed.id))
+    event = PPVEventDB(
+        world_id=world.id, federation_id=fed.id, name="Summer Slam", scheduled_date="2026-06-01",
+        venue="Summit Center", capacity=18000,
+    )
+    db_session.add(event)
+    db_session.commit()
+
+    response = calendar_client.post(f"/worlds/{world.id}/federations/{fed.id}/ppv-calendar/{event.id}/show")
+    assert response.status_code == 200, response.text
+    show = db_session.get(ShowDB, response.json()["id"])
+    assert (show.venue, show.capacity) == ("Summit Center", 18000)
 
 
 # =========================================================================

@@ -1,6 +1,7 @@
 """WebSocket frame contracts for manual and scheduled world ticks."""
 
 from types import SimpleNamespace
+from threading import get_ident
 from unittest.mock import AsyncMock, Mock, call
 
 import pytest
@@ -32,18 +33,32 @@ def tick_result(*days):
     }
 
 
-async def manual_tick(monkeypatch, result):
+async def manual_tick(monkeypatch, result, *, advance=None):
     world = SimpleNamespace(current_game_date=FINAL_DATE, current_tick=FINAL_TICK)
     db = Mock()
     db.query.return_value.filter.return_value.count.return_value = 0
     ticker = Mock()
     ticker.return_value.tick.return_value = result
+    ticker.return_value.tick.side_effect = advance
     monkeypatch.setattr(world_routes, "get_player_for_user", Mock())
     monkeypatch.setattr(world_routes, "get_world", Mock(return_value=world))
     monkeypatch.setattr(world_routes, "WorldTicker", ticker)
     return await world_routes.api_advance_world(
         WORLD_ID, result["days_advanced"], TokenData(user_id="promoter"), db,
     )
+
+
+@pytest.mark.asyncio
+async def test_manual_tick_runs_blocking_database_work_off_event_loop(monkeypatch, broadcast):
+    event_loop_thread = get_ident()
+    result = tick_result([])
+
+    def advance(days):
+        assert get_ident() != event_loop_thread
+        return result
+
+    response = await manual_tick(monkeypatch, result, advance=advance)
+    assert response.current_tick == FINAL_TICK
 
 
 def frames(broadcast):

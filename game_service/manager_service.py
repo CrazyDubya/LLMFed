@@ -153,6 +153,8 @@ def create_manager(
     gender: str = "male",
     personality_traits: list = None,
     catchphrase: str = None,
+    *,
+    commit: bool = True,
 ) -> ManagerDB:
     """Create a new manager character."""
     manager = ManagerDB(
@@ -171,7 +173,7 @@ def create_manager(
         interference_skill=random.randint(30, 70),
     )
     db.add(manager)
-    db.commit()
+    db.commit() if commit else db.flush()
     logger.info("Manager '%s' (%s) created in world %s", name, archetype, world_id)
     return manager
 
@@ -184,6 +186,8 @@ def assign_manager(
     role: str = "manager",
     specialization: str = "all_around",
     game_date: str = None,
+    *,
+    commit: bool = True,
 ) -> ManagerClientDB:
     """Create or reactivate a persistent manager-to-client bond."""
     manager = db.query(ManagerDB).filter_by(id=manager_id, world_id=world_id).first()
@@ -230,7 +234,7 @@ def assign_manager(
         importance=6,
     ))
 
-    db.commit()
+    db.commit() if commit else db.flush()
     logger.info("Manager '%s' assigned to wrestler '%s'", manager.name, wrestler.name)
     return bond
 
@@ -263,6 +267,8 @@ def remove_manager(
     bond_id: str,
     game_date: str = None,
     was_fired: bool = False,
+    *,
+    commit: bool = True,
 ) -> bool:
     """End a manager-client relationship."""
     bond = db.query(ManagerClientDB).filter_by(id=bond_id, is_active=True).first()
@@ -272,7 +278,7 @@ def remove_manager(
     manager = db.query(ManagerDB).filter_by(id=bond.manager_id).first()
     wrestler = db.query(GameWrestlerDB).filter_by(id=bond.client_wrestler_id).first()
     _end_manager_bond(db, bond, manager, wrestler, game_date, was_fired)
-    db.commit()
+    db.commit() if commit else db.flush()
     return True
 
 
