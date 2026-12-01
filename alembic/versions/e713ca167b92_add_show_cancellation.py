@@ -1,7 +1,7 @@
 """Add show cancellation.
 
 Revision ID: e713ca167b92
-Revises: 3313c01b8b58
+Revises: b78d0b5f9621
 """
 
 from alembic import op
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 
 
 revision = "e713ca167b92"
-down_revision = "3313c01b8b58"
+down_revision = "b78d0b5f9621"
 branch_labels = None
 depends_on = None
 

@@ -58,6 +58,50 @@ def test_init_upgrades_existing_local_show_table(monkeypatch, tmp_path):
 
 
 @pytest.fixture
+def user_db(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from models.db_models import Base
+    from models.game_models import UserDB
+    import cli.main as cli_main
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+    with session_factory.begin() as db:
+        for username in ("operator", "player"):
+            db.add(UserDB(username=username, email=f"{username}@example.test", password_hash="unused"))
+    monkeypatch.setattr(cli_main, "_get_db", session_factory)
+    yield session_factory
+    engine.dispose()
+
+
+def test_promote_user_grants_admin_only_to_named_account(user_db):
+    from models.game_models import UserDB
+
+    result = runner.invoke(app, ["promote-user", "operator"])
+
+    assert result.exit_code == 0, result.output
+    assert "operator is now an admin." in result.stdout
+    with user_db() as db:
+        assert dict(db.query(UserDB.username, UserDB.role).all()) == {
+            "operator": "admin",
+            "player": "player",
+        }
+
+
+def test_promote_user_rejects_unknown_account(user_db):
+    from models.game_models import UserDB
+
+    result = runner.invoke(app, ["promote-user", "unknown"])
+
+    assert result.exit_code == 1, result.output
+    assert "User not found" in result.stderr
+    with user_db() as db:
+        assert db.query(UserDB).filter(UserDB.role == "admin").count() == 0
+
+
+@pytest.fixture
 def replay_db(monkeypatch):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
@@ -191,6 +235,26 @@ class TestCLIExitCodes:
 
         assert result.exit_code == 0, result.output
         assert f"Name: {name}" in result.stdout
+        assert not result.stderr
+
+    @pytest.mark.parametrize("args", [["list"], ["status", "markup-world"]], ids=["list", "status"])
+    @pytest.mark.parametrize("name", ["API name [/house]", "API name [/house] \\"], ids=["markup", "backslash"])
+    def test_world_reads_print_name_literally(self, replay_db, monkeypatch, args, name):
+        from models.game_models import WorldDB
+
+        with replay_db() as db:
+            db.add(WorldDB(id="markup-world", name=name))
+            db.commit()
+        monkeypatch.setenv("COLUMNS", "100")
+
+        result = runner.invoke(app, ["world", *args])
+
+        assert result.exit_code == 0, result.exception
+        if args[0] == "status":
+            assert result.stdout.count(f"World: {name} ") == 1
+            assert result.stdout.count(f"Name: {name} ") == 1
+        else:
+            assert result.stdout.count(f"{name} ") == 1
         assert not result.stderr
 
     @pytest.mark.parametrize("group", ["world", "sim"])
@@ -445,6 +509,7 @@ class TestCLIUsageExamples:
             ContractDB,
             GameFederationDB,
             GameWrestlerDB,
+            UserDB,
             WorldDB,
         )
         from models.show_models import MatchDB, MatchEventDB
@@ -453,6 +518,7 @@ class TestCLIUsageExamples:
         Base.metadata.create_all(engine)
         session_factory = sessionmaker(bind=engine)
         with session_factory() as db:
+            db.add(UserDB(username="operator", email="operator@example.test", password_hash="unused"))
             db.add(WorldDB(id="world-1", name="Demo World"))
             db.add(GameFederationDB(id="fed-1", world_id="world-1", name="Apex Wrestling"))
             db.add(GameWrestlerDB(
@@ -480,6 +546,7 @@ class TestCLIUsageExamples:
 
         placeholders = {
             "<name>": "Created World",
+            "<username>": "operator",
             "<world_id>": "world-1",
             "<fed_id>": "fed-1",
             "<match_id>": "match-1",

@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { useGame } from '../context/GameContext';
 import { useNavigate } from 'react-router-dom';
 import { api, type World } from '../api/client';
@@ -22,6 +22,8 @@ export default function WrestlerDashboard() {
   const [managerInfo, setManagerInfo] = useState<any>(null);
   const [tab, setTab] = useState<'stats' | 'career' | 'train' | 'world'>('stats');
   const [trainingStat, setTrainingStat] = useState('stamina');
+  const [trainingPending, setTrainingPending] = useState(false);
+  const trainingInFlight = useRef(false);
   const [error, setError] = useState('');
 
   const loadData = useCallback(async (worldId: string, wrestlerId: string) => {
@@ -52,9 +54,16 @@ export default function WrestlerDashboard() {
   const { advancing, advanceDay, onTick, onShowCompleted, onReconnect } =
     useWrestlerRefresh(worldId, wrestlerId, loadData, setError);
   const { connected: wsConnected, eventLog } = useWorldSocket(worldId, { onTick, onShowCompleted, onReconnect });
+  const dayActionPending = advancing || trainingPending;
+
+  const advanceManually = (days: number) => {
+    if (!trainingInFlight.current && !advancing) void advanceDay(days);
+  };
 
   const trainStat = async () => {
-    if (!worldId || !wrestlerId) return;
+    if (!worldId || !wrestlerId || advancing || trainingInFlight.current) return;
+    trainingInFlight.current = true;
+    setTrainingPending(true);
     try {
       await api.submitAction(worldId, 'train', {
         wrestler_id: wrestlerId,
@@ -63,6 +72,9 @@ export default function WrestlerDashboard() {
       await advanceDay(1);
     } catch (err) {
       setError(getErrorMessage(err));
+    } finally {
+      trainingInFlight.current = false;
+      setTrainingPending(false);
     }
   };
 
@@ -104,15 +116,15 @@ export default function WrestlerDashboard() {
               Condition: {wrestler?.condition || 0}%
             </span>
             <button
-              onClick={() => advanceDay(1)}
-              disabled={advancing}
+              onClick={() => advanceManually(1)}
+              disabled={dayActionPending}
               className="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
             >
               {advancing ? 'Advancing...' : 'Next Day'}
             </button>
             <button
-              onClick={() => advanceDay(7)}
-              disabled={advancing}
+              onClick={() => advanceManually(7)}
+              disabled={dayActionPending}
               className="px-4 py-2 bg-amber-700 hover:bg-amber-600 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
             >
               Next Week
@@ -245,7 +257,7 @@ export default function WrestlerDashboard() {
             </select>
             <button
               onClick={trainStat}
-              disabled={advancing || (wrestler?.condition || 0) < 10}
+              disabled={dayActionPending || (wrestler?.condition || 0) < 10}
               className="w-full py-3 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white font-semibold rounded transition-colors"
             >
               {wrestler?.condition < 10 ? 'Too Tired to Train' : 'Train!'}

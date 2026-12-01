@@ -3,6 +3,7 @@ LLMFed CLI — command-line management tool for the wrestling simulation.
 
 Usage:
     llmfed init                          Initialize database
+    llmfed promote-user <username>      Grant admin to an existing account
     llmfed world create <name>           Create a new game world
     llmfed world list                    List all worlds
     llmfed world status <world_id>       Show world status
@@ -27,6 +28,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 from rich.panel import Panel
+from rich.text import Text
 
 # Ensure project root is importable
 _root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -67,6 +69,19 @@ def init():
 
 
 @app.command()
+def promote_user(username: str = typer.Argument(..., help="Existing account username")):
+    """Grant the admin role to an existing account."""
+    from game_service.auth_service import promote_user_to_admin
+    with _get_db() as db:
+        try:
+            promote_user_to_admin(db, username)
+        except ValueError as e:
+            error_console.print(f"Error: {e}", style="red", markup=False)
+            raise typer.Exit(1)
+    console.print(f"{username} is now an admin.", style="green", markup=False)
+
+
+@app.command()
 def stats():
     """Show database table statistics."""
     from game_service.maintenance_service import get_table_stats
@@ -88,7 +103,7 @@ def maintenance(
     narrative_retention: int = typer.Option(10000, help="Max narrative logs to keep"),
     request_retention: int = typer.Option(5000, help="Max engine requests to keep"),
 ):
-    """Run data lifecycle maintenance (prune old logs)."""
+    """Run data lifecycle maintenance (prune old logs, credit tag partners with stored wins)."""
     from game_service.maintenance_service import run_full_maintenance
     db = _get_db()
     try:
@@ -144,7 +159,7 @@ def world_list():
         for w in worlds:
             table.add_row(
                 str(w.id),
-                w.name,
+                Text(w.name),
                 getattr(w, "current_game_date", "?"),
                 str(getattr(w, "current_tick", 0)),
                 "Y" if getattr(w, "is_active", True) else "N",
@@ -173,13 +188,15 @@ def world_status(world_id: str = typer.Argument(..., help="World ID")):
         ).count()
 
         console.print(Panel(
-            f"Name: {world.name}\n"
-            f"Game Date: {getattr(world, 'current_game_date', '?')}\n"
-            f"Tick: {getattr(world, 'current_tick', 0)}\n"
-            f"Federations: {fed_count}\n"
-            f"Wrestlers: {wrestler_count}\n"
-            f"Active: {getattr(world, 'is_active', True)}",
-            title=f"World: {world.name}",
+            Text(
+                f"Name: {world.name}\n"
+                f"Game Date: {getattr(world, 'current_game_date', '?')}\n"
+                f"Tick: {getattr(world, 'current_tick', 0)}\n"
+                f"Federations: {fed_count}\n"
+                f"Wrestlers: {wrestler_count}\n"
+                f"Active: {getattr(world, 'is_active', True)}",
+            ),
+            title=Text(f"World: {world.name}"),
         ))
     finally:
         db.close()

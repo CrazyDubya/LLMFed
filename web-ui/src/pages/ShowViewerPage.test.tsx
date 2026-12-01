@@ -135,18 +135,27 @@ const match = (n: number) => ({
   is_completed: true,
 });
 
-it.each(['tick', 'connected'])('refreshes a pending card on %s and stops after completion', async (eventType) => {
+it.each([
+  ['tick', false],
+  ['connected', false],
+  ['tick', true],
+] as const)('refreshes a pending card on %s (detail in flight: %s) and stops after completion', async (eventType, detailInFlight) => {
   let completed = false;
+  const showId = detailInFlight ? 'show-with-loading-detail' : 'show-1';
   const getCard = vi.fn(() => Response.json({
     show: { name: 'Live Show', world_id: 'card-world', game_date: '2026-01-03', is_completed: completed },
     segments: [{ ...segment(1), is_completed: completed }],
   }));
-  const getMatch = vi.fn(() => Response.json({
+  const getMatch = vi.fn((): Response | Promise<Response> => Response.json({
     ...match(1), is_completed: completed, finish_description: completed ? 'Wins by pinfall.' : null,
   }));
+  let resolveInitialMatch: ((response: Response) => void) | undefined;
+  if (detailInFlight) {
+    getMatch.mockImplementationOnce(() => new Promise<Response>(resolve => { resolveInitialMatch = resolve; }));
+  }
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {
     if (path === '/game/auth/me') return Response.json({ id: 'booker' });
-    if (path === '/game/shows/show-1/card') return getCard();
+    if (path === `/game/shows/${showId}/card`) return getCard();
     if (path === '/game/matches/match-1') return getMatch();
     return new Response(null, { status: 404 });
   }));
@@ -162,7 +171,7 @@ it.each(['tick', 'connected'])('refreshes a pending card on %s and stops after c
   }
   vi.stubGlobal('WebSocket', TestSocket);
   localStorage.setItem('token', 'test-token');
-  window.history.replaceState(null, '', '/show/show-1');
+  window.history.replaceState(null, '', `/show/${showId}`);
   render(<App />);
 
   await screen.findByText('Awaiting simulation...');
@@ -172,9 +181,11 @@ it.each(['tick', 'connected'])('refreshes a pending card on %s and stops after c
   });
   await send('tick', '2026-01-02');
   expect(getCard).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(getMatch).toHaveBeenCalledTimes(1));
 
   completed = true;
   await send(eventType, eventType === 'tick' ? '2026-01-03' : undefined);
+  resolveInitialMatch?.(Response.json({ ...match(1), is_completed: false, finish_description: null }));
   expect(await screen.findByText('Wins by pinfall.')).toBeDefined();
   expect(screen.getByRole('heading', { name: 'Show Complete' })).toBeDefined();
   expect(screen.queryByText('Awaiting simulation...')).toBeNull();
@@ -211,6 +222,48 @@ it('requests every match at once and keeps the ones that load', async () => {
   expect(screen.getByText('Finish of match 3')).toBeDefined();
   expect(screen.queryByText('Finish of match 2')).toBeNull();
   expect(screen.getByRole('heading', { name: 'Parallel Show' })).toBeDefined();
+});
+
+it('keeps the completed matchup visible on a 503 and retries its details', async () => {
+  const getMatch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ message: 'Unavailable' }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json(match(1)));
+  const getOtherMatch = vi.fn(() => Response.json(match(2)));
+  const getCard = vi.fn(() => Response.json({
+    show: { name: 'Completed Show', is_completed: true },
+    segments: [
+      {
+        ...segment(1),
+        participants: [
+          { wrestler_id: 'rex', name: 'Rex Mason', role: 'competitor', team: null },
+          { wrestler_id: 'kai', name: 'Kai Storm', role: 'competitor', team: null },
+        ],
+      },
+      segment(2),
+    ],
+  }));
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/shows/show-1/card') return getCard();
+    if (path === '/game/matches/match-1') return getMatch();
+    if (path === '/game/matches/match-2') return getOtherMatch();
+    return new Response(null, { status: 404 });
+  }));
+
+  renderViewer();
+
+  await screen.findByText('Finish of match 2');
+  expect(screen.getByText('Rex Mason vs Kai Storm')).toBeDefined();
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not load match details');
+  expect(screen.queryByText('Did not run')).toBeNull();
+  expect(screen.queryByText('Awaiting simulation...')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+  expect(await screen.findByText('Finish of match 1')).toBeDefined();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getAllByRole('button', { name: 'Full Play-by-Play' })).toHaveLength(2);
+  expect(getMatch).toHaveBeenCalledTimes(2);
+  expect(getOtherMatch).toHaveBeenCalledTimes(1);
+  expect(getCard).toHaveBeenCalledTimes(1);
 });
 
 it.each(['Highlights', 'Full Play-by-Play'])('lets the user retry failed play-by-play in %s', async (mode) => {

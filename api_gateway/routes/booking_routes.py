@@ -173,7 +173,7 @@ def api_book_match(
         seg = svc_book_match(
             db, show_id, show.world_id,
             wrestler_ids=data.participant_ids,
-            match_type=data.match_type,
+            match_type=data.match_type.value,
             stipulation=data.stipulation,
             is_title_match=data.is_title_match,
             championship_id=data.championship_id,

@@ -198,7 +198,7 @@ def _handle_title_result(db: Session, match: MatchDB,
     if not champ:
         return
 
-    winner_id = winners[0].wrestler_id if winners else None
+    winner_id = match.winner_id
     if not winner_id:
         return
 

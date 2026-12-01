@@ -53,7 +53,7 @@ def wrestler_performance(
     ratings = []
     for part, match in participations:
         total += 1
-        is_win = match.winner_id == wrestler_id
+        is_win = bool(part.is_winner)
         if is_win:
             wins += 1
         if match.match_rating:
@@ -252,7 +252,7 @@ def top_performers(
         db.query(
             MatchParticipantDB.wrestler_id,
             func.count(MatchParticipantDB.id),
-            func.sum(case((MatchDB.winner_id == MatchParticipantDB.wrestler_id, 1), else_=0)),
+            func.sum(case((MatchParticipantDB.is_winner, 1), else_=0)),
             func.avg(func.nullif(MatchDB.match_rating, 0)),
         )
         .join(MatchDB, MatchParticipantDB.match_id == MatchDB.id)
