@@ -14,6 +14,7 @@ it('labels a canceled show without displaying result stats', async () => {
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {
     if (path === '/game/auth/me') return Response.json({ id: 'booker' });
     if (path === '/scheduler/status') return Response.json({ running: false });
+    if (path.endsWith('/federations')) return Response.json([]);
     return Response.json({
       shows: [{ id: 'empty-card', name: 'Empty Card', show_type: 'weekly', is_completed: false,
         is_canceled: true, attendance: 0, gate_revenue: 0 }],
@@ -60,6 +61,8 @@ it('tabs to completed and upcoming show cards and opens the focused show with En
     expect(document.activeElement).toBe(screen.getByRole('button', { name }));
   }
   await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Promotion' }));
+  await user.tab();
   expect(document.activeElement?.textContent).toContain(completed.name);
   expect(document.activeElement).toBe(screen.getByRole('link', { name: /Summit Showdown/ }));
 
@@ -82,6 +85,7 @@ it('shows world-wide counts and reaches the last completed show', async () => {
     const url = new URL(path, window.location.origin);
     if (url.pathname === '/game/auth/me') return Response.json({ id: 'shows-user' });
     if (url.pathname === '/scheduler/status') return Response.json({ running: false });
+    if (url.pathname.endsWith('/federations')) return Response.json([]);
     const limit = Number(url.searchParams.get('limit'));
     const offset = Number(url.searchParams.get('offset'));
     const status = url.searchParams.get('status');
@@ -113,12 +117,53 @@ it('shows world-wide counts and reaches the last completed show', async () => {
   expect(await screen.findByRole('heading', { name: 'Show 205' })).toBeDefined();
 });
 
+it('filters by promotion, resets pagination, and updates all tab counts', async () => {
+  const requests: Array<[string | null, string | null]> = [];
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    const url = new URL(path, window.location.origin);
+    if (url.pathname === '/game/auth/me') return Response.json({ id: 'spectator' });
+    if (url.pathname === '/scheduler/status') return Response.json({ running: false });
+    if (url.pathname === '/game/worlds/shows-promotion-world/federations') {
+      return Response.json([{ id: 'summit', name: 'Summit Wrestling' }, { id: 'rival', name: 'Rival Wrestling' }]);
+    }
+    const promotion = url.searchParams.get('federation_id');
+    const offset = url.searchParams.get('offset');
+    requests.push([promotion, offset]);
+    return Response.json({
+      shows: [{ id: 'test-show', name: promotion === 'summit' ? 'Summit Show' : `World Show ${offset}`, show_type: 'weekly' }],
+      counts: promotion === 'summit' ? { all: 30, completed: 12, upcoming: 17 } : { all: 70, completed: 35, upcoming: 34 },
+    });
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  localStorage.setItem('token', 'shows-test-token');
+  localStorage.setItem('worldId', 'shows-promotion-world');
+  window.history.replaceState(null, '', '/shows');
+  const user = userEvent.setup();
+  render(<App />);
+
+  await screen.findByRole('heading', { name: 'World Show 0' });
+  const selector = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Promotion' });
+  expect(selector.selectedOptions[0].textContent).toBe('All promotions');
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  await screen.findByRole('heading', { name: 'World Show 25' });
+  expect(screen.getByText('Page 2 of 3')).toBeDefined();
+
+  await user.selectOptions(selector, 'Summit Wrestling');
+  await screen.findByRole('heading', { name: 'Summit Show' });
+  expect(requests).toEqual([[null, '0'], [null, '25'], ['summit', '0']]);
+  expect(screen.getByText('Page 1 of 2')).toBeDefined();
+  expect(screen.getByRole('button', { name: 'All (30)' })).toBeDefined();
+  expect(screen.getByRole('button', { name: 'Completed (12)' })).toBeDefined();
+  expect(screen.getByRole('button', { name: 'Upcoming (17)' })).toBeDefined();
+});
+
 it('retries the requested page after a Next request fails', async () => {
   let nextRequests = 0;
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {
     const url = new URL(path, window.location.origin);
     if (url.pathname === '/game/auth/me') return Response.json({ id: 'shows-user' });
     if (url.pathname === '/scheduler/status') return Response.json({ running: false });
+    if (url.pathname.endsWith('/federations')) return Response.json([]);
     const offset = Number(url.searchParams.get('offset'));
     if (offset === 25 && ++nextRequests === 1) {
       return Response.json({ message: 'Temporarily unavailable' }, { status: 503 });
@@ -151,6 +196,7 @@ async function renderLiveShows(worldId: string) {
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {
     if (path === '/game/auth/me') return Response.json({ id: 'shows-user' });
     if (path === '/scheduler/status') return Response.json({ running: false });
+    if (path.endsWith('/federations')) return Response.json([]);
     return loadShows();
   }));
   vi.stubGlobal('WebSocket', class {
@@ -204,6 +250,7 @@ it('uses a completion received in flight to recover from a failed tick refresh',
   expect(loadShows).toHaveBeenCalledTimes(2);
   await finish(1);
   await vi.waitFor(() => expect(loadShows).toHaveBeenCalledTimes(3));
+  expect(screen.getByRole('heading', { name: 'Initial Show' })).toBeDefined();
   await finish(2, 'Recovered Show');
   await act(async () => publish({ type: 'show_completed' }));
   expect(loadShows).toHaveBeenCalledTimes(3);

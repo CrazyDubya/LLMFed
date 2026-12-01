@@ -201,7 +201,7 @@ export const api = {
 
   // Federations
   listFederations: (worldId: string) =>
-    request<any[]>(`/worlds/${worldId}/federations`),
+    request<{ id: string; name: string }[]>(`/worlds/${worldId}/federations`),
 
   getFederation: (fedId: string) =>
     request<any>(`/federations/${fedId}`),
@@ -218,8 +218,9 @@ export const api = {
   getWorldShows: (worldId: string, limit: number) =>
     requestJson<ShowSummary[]>(`/worlds/${worldId}/shows?limit=${limit}`),
 
-  getWorldShowsPage: (worldId: string, status: ShowStatus, limit: number, offset: number, signal?: AbortSignal) => {
+  getWorldShowsPage: (worldId: string, status: ShowStatus, limit: number, offset: number, federationId?: string, signal?: AbortSignal) => {
     const params = new URLSearchParams({ status, limit: String(limit), offset: String(offset), include_counts: 'true' });
+    if (federationId !== undefined) params.set('federation_id', federationId);
     return requestJson<WorldShowsPage>(`/worlds/${worldId}/shows?${params}`, { signal });
   },
 

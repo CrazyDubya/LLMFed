@@ -51,6 +51,48 @@ def _unique(prefix: str = "") -> str:
 
 
 class TestWorldShows:
+    def test_promotion_scope_before_pagination_and_across_counts(self, listing_url):
+        world_id = listing_url.split("/")[2]
+        rival_id = _unique("rival-")
+        with SessionLocal.begin() as db:
+            federation = db.query(GameFederationDB).filter_by(world_id=world_id).one()
+            fed_id = federation.id
+            other_fed_id = db.query(GameFederationDB).filter_by(name="Other Wrestling").filter(
+                GameFederationDB.world_id != world_id,
+            ).order_by(GameFederationDB.id).first().id
+            db.add(GameFederationDB(id=rival_id, world_id=world_id, name="Rival Wrestling"))
+            db.flush()
+            db.add_all([
+                ShowDB(world_id=world_id, federation_id=rival_id, name=f"Rival {i}",
+                       game_date="2026-03-01", is_completed=i < 20)
+                for i in range(42)
+            ])
+            db.query(ShowDB).filter_by(world_id=world_id, name="Show 205").one().is_canceled = True
+
+        for status, offset, expected in (
+            ("all", 0, range(205, 180, -1)),
+            ("all", 25, range(180, 155, -1)),
+            ("completed", 100, range(4, 0, -1)),
+            ("upcoming", 75, range(129, 104, -1)),
+        ):
+            response = client.get(listing_url, params={
+                "federation_id": fed_id, "include_counts": True, "status": status,
+                "limit": 25, "offset": offset,
+            })
+            assert response.status_code == 200
+            page = response.json()
+            assert page["counts"] == {"all": 205, "completed": 104, "upcoming": 100}
+            assert [row["name"] for row in page["shows"]] == [f"Show {i}" for i in expected]
+            assert all(row["federation_id"] == fed_id for row in page["shows"])
+
+        response = client.get(listing_url, params={"include_counts": True})
+        assert response.status_code == 200
+        assert response.json()["counts"] == {"all": 247, "completed": 124, "upcoming": 122}
+        for invalid_id in (other_fed_id, _unique("missing-"), ""):
+            response = client.get(listing_url, params={"federation_id": invalid_id})
+            assert response.status_code == 400
+            assert response.json()["message"] == "Federation not found in this world"
+
     @pytest.fixture
     def listing_url(self):
         world_id = _unique("shows-")

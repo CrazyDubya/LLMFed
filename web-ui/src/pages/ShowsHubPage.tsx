@@ -45,10 +45,16 @@ function ShowsHub({ worldId }: { worldId: string }) {
   const tickBurst = useRef<TickBurst | null>(null);
   const [filter, setFilter] = useState<ShowStatus>('all');
   const [page, setPage] = useState(0);
+  const [federationId, setFederationId] = useState('');
+  const promotions = useQuery({
+    queryKey: ['world-federations', worldId],
+    queryFn: () => api.listFederations(worldId),
+    retry: false,
+  });
   const { data, error, isFetching, isPending, isPlaceholderData, refetch } = useQuery({
-    queryKey: ['world-shows', worldId, filter, page],
-    queryFn: ({ signal }) => api.getWorldShowsPage(worldId, filter, pageSize, page * pageSize, signal),
-    placeholderData: previous => previous,
+    queryKey: ['world-shows', worldId, federationId, filter, page],
+    queryFn: ({ signal }) => api.getWorldShowsPage(worldId, filter, pageSize, page * pageSize, federationId || undefined, signal),
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[2] === federationId ? previous : undefined,
     retry: false,
   });
   const totalPages = Math.ceil((data?.counts[filter] ?? 0) / pageSize);
@@ -102,14 +108,6 @@ function ShowsHub({ worldId }: { worldId: string }) {
     },
   });
 
-  if (isPending) {
-    return (
-      <div className="min-h-screen bg-[#0f0f14] flex items-center justify-center text-gray-400">
-        Loading shows...
-      </div>
-    );
-  }
-
   return (
     <div className="min-h-screen bg-[#0f0f14]">
       {/* Header */}
@@ -139,7 +137,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
           {/* Main content */}
           <div className="lg:col-span-3">
             {/* Filters */}
-            {data && error === null && <div className="flex gap-2 mb-4">
+            <div className="mb-4 flex flex-wrap items-center gap-2">
               {(['all', 'completed', 'upcoming'] as const).map(f => (
                 <button
                   key={f}
@@ -156,14 +154,38 @@ function ShowsHub({ worldId }: { worldId: string }) {
                   }`}
                 >
                   {f.charAt(0).toUpperCase() + f.slice(1)}{' '}
-                  <span className="ml-1.5 text-xs opacity-70">
+                  {data && <span className="ml-1.5 text-xs opacity-70">
                     {`(${data.counts[f]})`}
-                  </span>
+                  </span>}
                 </button>
               ))}
-            </div>}
+              <label className="flex items-center gap-2 text-sm text-gray-400 sm:ml-auto">
+                Promotion
+                <select
+                  value={federationId}
+                  onChange={event => {
+                    setFederationId(event.target.value);
+                    setPage(0);
+                  }}
+                  className="rounded border border-gray-700 bg-[#1a1a24] px-3 py-1.5 text-gray-200"
+                >
+                  <option value="">All promotions</option>
+                  {promotions.data?.map(promotion => (
+                    <option key={promotion.id} value={promotion.id}>{promotion.name}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {promotions.isError && (
+              <p role="alert" className="mb-4 text-sm text-red-400">
+                Could not load promotions.{' '}
+                <button type="button" className="underline" disabled={promotions.isFetching} onClick={() => void promotions.refetch()}>
+                  Retry promotions
+                </button>
+              </p>
+            )}
 
-            {error === null && (totalPages > 1 || page > 0) && (
+            {data && (totalPages > 1 || page > 0) && (
               <nav aria-label="Shows pagination" className="mb-4 flex items-center gap-3 text-sm text-gray-400">
                 <button type="button" className={pageButtonClass} disabled={isPlaceholderData || page === 0}
                   onClick={() => setPage(Math.max(0, Math.min(page - 1, totalPages - 1)))}>
@@ -178,9 +200,9 @@ function ShowsHub({ worldId }: { worldId: string }) {
             )}
 
             {/* Shows grid */}
-            {error !== null ? (
-              <div className="rounded-lg border border-red-800/50 bg-red-900/20 p-4 text-sm text-red-400">
-                <p role="alert">Could not load shows: {getErrorMessage(error)}</p>
+            {error !== null && (
+              <div className="mb-4 rounded-lg border border-red-800/50 bg-red-900/20 p-4 text-sm text-red-400">
+                <p role="alert">{data ? 'Could not refresh shows' : 'Could not load shows'}: {getErrorMessage(error)}</p>
                 <button
                   type="button"
                   className={`mt-3 ${pageButtonClass}`}
@@ -190,9 +212,10 @@ function ShowsHub({ worldId }: { worldId: string }) {
                   Retry
                 </button>
               </div>
-            ) : isPlaceholderData ? (
+            )}
+            {isPending || isPlaceholderData ? (
               <div role="status" className="py-12 text-center text-gray-400">Loading shows...</div>
-            ) : !data?.shows.length ? (
+            ) : !data ? null : !data.shows.length ? (
               <div className="text-center text-gray-500 py-12 bg-[#1a1a24] rounded-lg border border-gray-800">
                 {page > 0 ? 'This page is no longer available.' : 'No shows found.'}
               </div>
