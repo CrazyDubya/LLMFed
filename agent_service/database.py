@@ -40,8 +40,8 @@ Base = declarative_base()
 # sqlite must not enforce same-thread checks.
 SYNC_DATABASE_URL = (
     DATABASE_URL
-    .replace("sqlite+aiosqlite:///", "sqlite:///")
-    .replace("postgresql+asyncpg://", "postgresql://")
+    .replace("sqlite+aiosqlite:///", "sqlite:///", 1)
+    .replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1)
 )
 _sync_connect_args = {"check_same_thread": False} if SYNC_DATABASE_URL.startswith("sqlite") else {}
 sync_engine = create_engine(
