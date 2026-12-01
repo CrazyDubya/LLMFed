@@ -3,6 +3,7 @@ LLMFed CLI — command-line management tool for the wrestling simulation.
 
 Usage:
     llmfed init                          Initialize database
+    llmfed promote-user <username>      Grant admin to an existing account
     llmfed world create <name>           Create a new game world
     llmfed world list                    List all worlds
     llmfed world status <world_id>       Show world status
@@ -64,6 +65,19 @@ def init():
     from agent_service.database import init_db_sync
     init_db_sync()
     console.print("[green]Database initialized successfully.[/green]")
+
+
+@app.command()
+def promote_user(username: str = typer.Argument(..., help="Existing account username")):
+    """Grant the admin role to an existing account."""
+    from game_service.auth_service import promote_user_to_admin
+    with _get_db() as db:
+        try:
+            promote_user_to_admin(db, username)
+        except ValueError as e:
+            error_console.print(f"Error: {e}", style="red", markup=False)
+            raise typer.Exit(1)
+    console.print(f"{username} is now an admin.", style="green", markup=False)
 
 
 @app.command()
