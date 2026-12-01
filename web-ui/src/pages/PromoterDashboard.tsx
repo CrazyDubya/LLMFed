@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useGame } from '../context/GameContext';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
@@ -83,6 +83,8 @@ export default function PromoterDashboard() {
 
   const [tab, setTab] = useState<TabKey>('warroom');
   const [expandedStable, setExpandedStable] = useState<string | null>(null);
+  const [bookingShow, setBookingShow] = useState(false);
+  const showBookingInFlight = useRef(false);
   // Form states for management actions
   const [showStableForm, setShowStableForm] = useState(false);
   const [showManagerForm, setShowManagerForm] = useState(false);
@@ -297,7 +299,9 @@ export default function PromoterDashboard() {
             <div className="flex justify-end mb-2">
               <button
                 onClick={async () => {
-                  if (!worldId || !federationId) return;
+                  if (!worldId || !federationId || showBookingInFlight.current) return;
+                  showBookingInFlight.current = true;
+                  setBookingShow(true);
                   try {
                     const nextDate = worldData?.current_game_date || '2026-01-01';
                     await api.createShow(federationId, {
@@ -308,11 +312,17 @@ export default function PromoterDashboard() {
                       game_date: nextDate,
                     });
                     await loadData();
-                  } catch (err) { setError(getErrorMessage(err)); }
+                  } catch (err) {
+                    setError(getErrorMessage(err));
+                  } finally {
+                    showBookingInFlight.current = false;
+                    setBookingShow(false);
+                  }
                 }}
-                className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded text-sm"
+                disabled={bookingShow}
+                className="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm"
               >
-                Book New Show
+                {bookingShow ? 'Booking Show...' : 'Book New Show'}
               </button>
             </div>
             {shows.map(s => (

@@ -178,6 +178,55 @@ it('shows a newly booked show with its Build Card action after the dashboard rel
   await screen.findByRole('heading', { name: `Card Builder: ${created.name}` });
 });
 
+it('ignores repeat show bookings until the create request and dashboard refresh settle', async () => {
+  const endpoint = '/game/federations/booking-fed/shows';
+  const create = deferredResponse();
+  const refresh = deferredResponse();
+  const postShow = vi.fn()
+    .mockReturnValueOnce(create.promise)
+    .mockImplementation(() => Response.json({}, { status: 201 }));
+  const loadShows = vi.fn()
+    .mockImplementationOnce(() => Response.json([]))
+    .mockReturnValueOnce(refresh.promise)
+    .mockImplementation(() => Response.json([]));
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === endpoint && options?.method === 'POST') return postShow();
+    if (path === `${endpoint}?limit=20&order=booking`) return loadShows();
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'booking-user', username: 'promoter' },
+      '/game/federations/booking-fed': { name: 'Summit Wrestling' },
+    };
+    return Response.json(responses[path] ?? []);
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'booking-world', federationId: 'booking-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  fireEvent.click(screen.getByRole('button', { name: 'Shows' }));
+
+  const bookButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Book New Show' });
+  act(() => {
+    fireEvent.click(bookButton);
+    fireEvent.click(bookButton);
+  });
+  expect(postShow).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Booking Show...' }).disabled).toBe(true);
+
+  await act(async () => create.resolve(Response.json({}, { status: 201 })));
+  expect(loadShows).toHaveBeenCalledTimes(2);
+  const pendingButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Booking Show...' });
+  expect(pendingButton.disabled).toBe(true);
+  fireEvent.click(pendingButton);
+  expect(postShow).toHaveBeenCalledTimes(1);
+
+  await act(async () => refresh.resolve(Response.json([])));
+  expect(bookButton.disabled).toBe(false);
+  await act(async () => fireEvent.click(bookButton));
+  expect(postShow).toHaveBeenCalledTimes(2);
+});
+
 it('shows written world news separately from the Live Feed', async () => {
   const headline = 'Weekly Dirt Sheet: Behind the Curtain';
   const rumors = [
