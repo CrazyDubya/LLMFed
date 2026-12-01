@@ -281,13 +281,15 @@ def _simulate_match_segment(
     for wrestler in competitors:
         if recover_injury(wrestler, show.game_date):
             events.append(f"{wrestler.name} returns from injury")
-    injured = [w for w in competitors if w.is_injured]
-    if injured:
+    inactive = [w for w in competitors if not w.is_active]
+    unavailable = inactive or [w for w in competitors if w.is_injured]
+    if unavailable:
         match.winner_id = None
         match.finish_type = None
-        names = ", ".join(w.name for w in injured)
-        verb = "is" if len(injured) == 1 else "are"
-        description = f"Match cancelled at {show.name}: {names} {verb} injured."
+        names = ", ".join(w.name for w in unavailable)
+        verb = "is" if len(unavailable) == 1 else "are"
+        reason = "inactive" if inactive else "injured"
+        description = f"Match cancelled at {show.name}: {names} {verb} {reason}."
         log_event("match_cancelled", description, [w.id for w in competitors], importance=5)
         events.append(description)
         return show_momentum, events, None
