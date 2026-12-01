@@ -114,11 +114,12 @@ def simulate_show(
     -------
     dict with ``attendance``, ``overall_rating``, ``events`` list.
     """
-    if not _get_show_service().lock_pending_show(db, show.id):
-        return {"attendance": 0, "overall_rating": None, "events": []}
+    if not _get_show_service().lock_open_show(db, show.id):
+        return {"attendance": show.attendance, "overall_rating": show.overall_rating, "events": []}
 
     segments = db.query(ShowSegmentDB).filter(
         ShowSegmentDB.show_id == show.id,
+        ShowSegmentDB.slot.is_(None),
     ).order_by(ShowSegmentDB.position).all()
     if not segments:
         show.is_canceled = True
