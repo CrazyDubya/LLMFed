@@ -3,7 +3,7 @@ Core world models: users, players, worlds, and world state.
 """
 
 from sqlalchemy import (
-    Column, String, Integer, DateTime, JSON, ForeignKey, Text, Boolean, UniqueConstraint,
+    Column, String, Integer, DateTime, JSON, ForeignKey, Text, Boolean, LargeBinary, UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
@@ -116,3 +116,23 @@ class WorldStateDB(Base):
     __table_args__ = (
         UniqueConstraint("world_id", "key", name="uq_world_state_key"),
     )
+
+
+class SnapshotDB(Base):
+    """Durable compressed world-state checkpoint stored in the game database."""
+    __tablename__ = "world_snapshots"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_by_user_id = Column(String, ForeignKey("users.id"), nullable=True, index=True)
+    name = Column(String(100), nullable=False, default="")
+    description = Column(Text, nullable=False, default="")
+    snapshot_type = Column(String(30), nullable=False, default="manual")
+    world_name = Column(String(100), nullable=False, default="")
+    game_date = Column(String(10), nullable=False, default="")
+    tick = Column(Integer, nullable=False, default=0)
+    size_bytes = Column(Integer, nullable=False, default=0)
+    table_counts = Column(JSON, nullable=False, default=dict)
+    data = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=_utc_now, index=True)
+

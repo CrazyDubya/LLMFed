@@ -7,6 +7,7 @@ import { useWorldSocket } from '../hooks/useWorldSocket';
 import { useWrestlerRefresh } from '../hooks/useWrestlerRefresh';
 import LiveFeed from '../components/LiveFeed';
 import SchedulerControls from '../components/SchedulerControls';
+import CheckpointsPanel from '../components/CheckpointsPanel';
 
 const goalLabels = new Map([
   ['main_event_ppv', 'Main event a PPV'],
@@ -396,6 +397,7 @@ export default function WrestlerDashboard() {
           </div>
           <div className="space-y-4">
             <SchedulerControls />
+            <CheckpointsPanel worldId={worldId} />
             <button
               onClick={() => navigate('/shows')}
               className="w-full px-4 py-2.5 bg-[#1a1a24] border border-gray-800 hover:border-amber-800 text-amber-400 rounded-lg text-sm transition"

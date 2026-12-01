@@ -102,6 +102,30 @@ export interface SchedulerStatus {
   recent_errors: string[];
 }
 
+export interface SnapshotMeta {
+  snapshot_id: string;
+  world_id: string;
+  world_name: string;
+  name: string;
+  game_date: string;
+  tick: number;
+  description: string;
+  snapshot_type: string;
+  created_at: string;
+  size_bytes: number;
+  table_counts: Record<string, number>;
+}
+
+export interface SnapshotRestoreResult {
+  world_id: string;
+  world_name: string;
+  original_world_id: string;
+  game_date: string;
+  tables_restored: string[];
+  is_branch: boolean;
+  player: (Player & { user_id?: string; world_id: string }) | null;
+}
+
 const API_BASE = '/game';
 
 export class ApiError extends Error {
@@ -361,4 +385,30 @@ export const api = {
 
   getWrestlerStable: (wrestlerId: string) =>
     request<any>(`/wrestlers/${wrestlerId}/stable`),
+
+  // Checkpoints / Snapshots
+  createSnapshot: (worldId: string, name: string, description = '') =>
+    request<SnapshotMeta>('/snapshots', {
+      method: 'POST',
+      body: JSON.stringify({ world_id: worldId, name, description }),
+    }),
+
+  listSnapshots: (worldId?: string, signal?: AbortSignal) =>
+    request<SnapshotMeta[]>(
+      `/snapshots${worldId ? `?world_id=${encodeURIComponent(worldId)}` : ''}`,
+      { signal },
+    ),
+
+  branchFromSnapshot: (snapshotId: string, branchName?: string) =>
+    request<SnapshotRestoreResult>('/snapshots/restore', {
+      method: 'POST',
+      body: JSON.stringify({
+        snapshot_id: snapshotId,
+        create_new_world: true,
+        ...(branchName ? { branch_name: branchName } : {}),
+      }),
+    }),
+
+  deleteSnapshot: (snapshotId: string) =>
+    request<void>(`/snapshots/${encodeURIComponent(snapshotId)}`, { method: 'DELETE' }),
 };

@@ -9,7 +9,6 @@ from sqlalchemy.orm import sessionmaker
 
 from agent_service.database import get_db, get_db_sync
 from api_gateway.main import app
-from api_gateway.routes import snapshot_routes
 from api_gateway.security import create_access_token
 from game_service.world_ticker import WorldTicker
 from models.db_models import Base
@@ -47,7 +46,6 @@ async def snapshot_client(tmp_path, monkeypatch):
 
     monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_db_sync)
     monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
-    monkeypatch.setattr(snapshot_routes, "_snapshots", {})
     with TestClient(app, base_url="http://localhost", raise_server_exceptions=False) as client:
         yield client, headers
     await auth_engine.dispose()
@@ -143,3 +141,108 @@ def test_manual_tick_advances_world_for_member(snapshot_client):
     world = client.get(path, headers=headers["owner"]).json()
     assert world["current_game_date"] == "2026-01-02"
     assert world["current_tick"] == 1
+
+
+def test_named_checkpoint_survives_restart_and_opens_playable_branch(tmp_path, monkeypatch):
+    from models.game_models import GameFederationDB
+
+    db_path = tmp_path / "restart.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    sessions = sessionmaker(bind=engine, autoflush=False)
+    auth_sessions = async_sessionmaker(bind=auth_engine)
+    Base.metadata.create_all(engine)
+
+    with sessions.begin() as db:
+        user = UserDB(id="u1", username="owner", email="owner@example.test", password_hash="unused")
+        world = WorldDB(id="w1", name="Main Timeline")
+        fed = GameFederationDB(id="f1", world_id="w1", name="Apex Wrestling", short_name="AW", is_npc=False)
+        db.add_all([user, world, fed])
+        db.flush()
+        db.add(PlayerDB(user_id="u1", world_id="w1", player_type="promoter", federation_id="f1"))
+        headers = {"Authorization": f"Bearer {create_access_token({'sub': 'u1'})}"}
+
+    def override_db_sync():
+        with sessions() as db:
+            yield db
+
+    async def override_db():
+        async with auth_sessions() as db:
+            yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_db_sync)
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
+
+    try:
+        # Process 1: save a named checkpoint and advance original world
+        with TestClient(app, base_url="http://localhost", raise_server_exceptions=False) as client1:
+            created = client1.post(
+                SNAPSHOTS,
+                json={"world_id": "w1", "name": "Before SummerSlam", "description": "Risky main event"},
+                headers=headers,
+            )
+            assert created.status_code == 201, created.text
+            meta = created.json()
+            assert meta["name"] == "Before SummerSlam"
+            snapshot_id = meta["snapshot_id"]
+
+            tick_orig = client1.post("/game/worlds/w1/tick", headers=headers)
+            assert tick_orig.status_code == 200, tick_orig.text
+            assert tick_orig.json()["current_game_date"] == "2026-01-02"
+
+        # Simulate process restart: open a brand-new client against the same DB
+        with TestClient(app, base_url="http://localhost", raise_server_exceptions=False) as client2:
+            listed = client2.get(SNAPSHOTS, params={"world_id": "w1"}, headers=headers)
+            assert listed.status_code == 200, listed.text
+            assert [(row["snapshot_id"], row["name"]) for row in listed.json()] == [
+                (snapshot_id, "Before SummerSlam")
+            ]
+
+            restored = client2.post(
+                f"{SNAPSHOTS}/restore",
+                json={"snapshot_id": snapshot_id, "create_new_world": True},
+                headers=headers,
+            )
+            assert restored.status_code == 200, restored.text
+            body = restored.json()
+            assert body["is_branch"] is True
+            branch_id = body["world_id"]
+            assert branch_id != "w1"
+            assert body["game_date"] == "2026-01-01"
+            assert body["player"] is not None
+            assert body["player"]["world_id"] == branch_id
+            assert body["player"]["federation_id"] not in (None, "f1")
+
+            # Branch is immediately playable as the caller's promoter
+            my_player = client2.get(f"/game/worlds/{branch_id}/my-player", headers=headers)
+            assert my_player.status_code == 200, my_player.text
+            assert my_player.json()["federation_id"] == body["player"]["federation_id"]
+
+            tick_branch = client2.post(f"/game/worlds/{branch_id}/tick", headers=headers)
+            assert tick_branch.status_code == 200, tick_branch.text
+            assert tick_branch.json()["current_game_date"] == "2026-01-02"
+
+            # Original world was not modified by branching or ticking the branch
+            orig_player = client2.get("/game/worlds/w1/my-player", headers=headers)
+            assert orig_player.status_code == 200
+            assert orig_player.json()["federation_id"] == "f1"
+    finally:
+        import asyncio
+        asyncio.run(auth_engine.dispose())
+        engine.dispose()
+
+
+def test_delete_snapshot_requires_world_access(snapshot_client):
+    client, headers = snapshot_client
+    snapshot_id = _create_snapshot(client, headers["owner"], "owner-world")
+
+    denied = client.delete(f"{SNAPSHOTS}/{snapshot_id}", headers=headers["other"])
+    assert denied.status_code == 404
+
+    deleted = client.delete(f"{SNAPSHOTS}/{snapshot_id}", headers=headers["owner"])
+    assert deleted.status_code == 204
+
+    listed = client.get(SNAPSHOTS, params={"world_id": "owner-world"}, headers=headers["owner"])
+    assert listed.status_code == 200
+    assert listed.json() == []
+

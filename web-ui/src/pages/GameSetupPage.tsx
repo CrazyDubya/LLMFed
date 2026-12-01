@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -8,13 +8,43 @@ import { getErrorMessage } from '../utils/errors';
 
 export default function GameSetupPage() {
   const { user, logout } = useAuth();
-  const { savedWorldId, setGame } = useGame();
+  const { savedWorldId, savedWorldIds, setGame } = useGame();
   const navigate = useNavigate();
   const { data: savedPlayer, isSuccess: canContinue, isError: saveUnavailable } = useQuery({
     queryKey: ['savedPlayer', user?.id, savedWorldId],
     queryFn: savedWorldId ? () => api.getMyPlayer(savedWorldId) : skipToken,
     retry: false,
   });
+  const { data: checkpoints = [] } = useQuery({
+    queryKey: ['checkpoints', user?.id],
+    queryFn: user ? ({ signal }) => api.listSnapshots(undefined, signal) : skipToken,
+    retry: false,
+  });
+  const [branchingId, setBranchingId] = useState<string | null>(null);
+  const [branchError, setBranchError] = useState('');
+  const [openingWorldId, setOpeningWorldId] = useState<string | null>(null);
+  const [reopenError, setReopenError] = useState('');
+  const branchingInFlight = useRef(false);
+
+  const otherWorldIds = savedWorldIds.filter(id => id !== savedWorldId);
+  const worldLabel = (id: string) => {
+    const match = checkpoints.find(c => c.world_id === id && c.world_name);
+    return match ? match.world_name : `Timeline ${id.slice(0, 8)}`;
+  };
+
+  const reopenWorld = async (targetWorldId: string) => {
+    if (openingWorldId !== null) return;
+    setOpeningWorldId(targetWorldId);
+    setReopenError('');
+    try {
+      const player = await api.getMyPlayer(targetWorldId);
+      openGame(targetWorldId, player);
+    } catch (err) {
+      setReopenError(getErrorMessage(err));
+    } finally {
+      setOpeningWorldId(null);
+    }
+  };
 
   const [step, setStep] = useState<'mode' | 'promoter' | 'wrestler'>('mode');
   const [worldName, setWorldName] = useState('My Wrestling World');
@@ -30,6 +60,26 @@ export default function GameSetupPage() {
   const openGame = (worldId: string, player: Player) => {
     setGame(worldId, player);
     navigate(player.player_type === 'promoter' ? '/promoter' : '/wrestler');
+  };
+
+  const openCheckpointBranch = async (snapshotId: string) => {
+    if (branchingInFlight.current) return;
+    branchingInFlight.current = true;
+    setBranchingId(snapshotId);
+    setBranchError('');
+    try {
+      const res = await api.branchFromSnapshot(snapshotId);
+      if (!res.player) {
+        setBranchError('Branch created, but no playable identity was attached.');
+        return;
+      }
+      openGame(res.world_id, res.player);
+    } catch (err) {
+      setBranchError(getErrorMessage(err));
+    } finally {
+      branchingInFlight.current = false;
+      setBranchingId(null);
+    }
   };
 
   const startGame = async (playerType: 'promoter' | 'wrestler') => {
@@ -81,6 +131,73 @@ export default function GameSetupPage() {
         )}
         {step === 'mode' && saveUnavailable && (
           <p role="status" className="text-gray-400 text-sm mb-6">Could not load your saved game.</p>
+        )}
+
+        {step === 'mode' && otherWorldIds.length > 0 && (
+          <div className="bg-[#1a1a24] rounded-lg p-6 border border-gray-800 mb-6">
+            <h2 className="text-xl text-white mb-1">Other Timelines</h2>
+            <p className="text-xs text-gray-400 mb-4">
+              Return to your original world or switch between previously opened branches.
+            </p>
+            {reopenError && (
+              <p role="alert" className="text-red-400 text-sm mb-3">{reopenError}</p>
+            )}
+            <ul className="space-y-2">
+              {otherWorldIds.map(id => (
+                <li
+                  key={id}
+                  className="bg-[#0f0f14] border border-gray-800 rounded p-3 flex items-center justify-between gap-3"
+                >
+                  <span className="text-white font-medium truncate">{worldLabel(id)}</span>
+                  <button
+                    type="button"
+                    onClick={() => reopenWorld(id)}
+                    disabled={openingWorldId !== null}
+                    className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 disabled:bg-gray-900 text-white text-sm font-semibold rounded transition-colors shrink-0"
+                  >
+                    {openingWorldId === id ? 'Opening...' : 'Reopen'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {step === 'mode' && checkpoints.length > 0 && (
+          <div className="bg-[#1a1a24] rounded-lg p-6 border border-gray-800 mb-6">
+            <h2 className="text-xl text-white mb-1">Saved Checkpoints</h2>
+            <p className="text-xs text-gray-400 mb-4">
+              Reopen a checkpoint in a separate what-if branch without changing your original world.
+            </p>
+            {branchError && (
+              <p role="alert" className="text-red-400 text-sm mb-3">{branchError}</p>
+            )}
+            <ul className="space-y-2">
+              {checkpoints.map(snap => (
+                <li
+                  key={snap.snapshot_id}
+                  className="bg-[#0f0f14] border border-gray-800 rounded p-3 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="text-white font-medium truncate">
+                      {snap.name || 'Unnamed checkpoint'}
+                    </div>
+                    <div className="text-xs text-gray-400">
+                      {snap.world_name} · {snap.game_date} · Tick {snap.tick}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openCheckpointBranch(snap.snapshot_id)}
+                    disabled={branchingId !== null}
+                    className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white text-sm font-semibold rounded transition-colors shrink-0"
+                  >
+                    {branchingId === snap.snapshot_id ? 'Opening...' : 'Open Branch'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
 
         {/* World Name */}
