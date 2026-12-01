@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
+from api_gateway import websocket_hub
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     WorldCreate, WorldResponse,
@@ -23,7 +24,6 @@ from game_service.world_service import (
 )
 from game_service.world_ticker import WorldTicker
 from game_service.player_action_handler import PlayerActionHandler
-from api_gateway.websocket_hub import manager as ws_manager
 from game_service.promo_service import generate_promo as svc_generate_promo
 
 logger = logging.getLogger(__name__)
@@ -217,25 +217,7 @@ async def api_advance_world(
 
         events_today = result["day_results"][-1]["events"] if result["day_results"] else []
 
-        # Broadcast tick to all connected WebSocket clients
-        await ws_manager.broadcast_to_world(world_id, {
-            "type": "tick",
-            "world_id": world_id,
-            "game_date": world.current_game_date,
-            "tick": world.current_tick,
-            "events": events_today,
-            "auto": False,
-        })
-
-        # Broadcast individual notable events
-        for day in result.get("day_results", []):
-            for event in day.get("events", []):
-                if "show" in event.lower() and "completed" in event.lower():
-                    await ws_manager.broadcast_to_world(world_id, {
-                        "type": "show_completed",
-                        "world_id": world_id,
-                        "description": event,
-                    })
+        await websocket_hub.publish_tick(world_id, result, auto=False)
 
         return WorldTickStatus(
             world_id=world_id,
