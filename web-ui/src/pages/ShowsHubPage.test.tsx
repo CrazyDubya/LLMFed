@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
@@ -121,6 +121,78 @@ it('retries the requested page after a Next request fails', async () => {
   expect(screen.getByText('Page 2 of 2')).toBeDefined();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(nextRequests).toBe(2);
+});
+
+async function renderLiveShows(worldId: string) {
+  let publish!: (event: { type: string; tick?: number }) => void;
+  const pending: Array<(response: Response) => void> = [];
+  const loadShows = vi.fn(() => new Promise<Response>(resolve => pending.push(resolve)));
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/auth/me') return Response.json({ id: 'shows-user' });
+    if (path === '/scheduler/status') return Response.json({ running: false });
+    return loadShows();
+  }));
+  vi.stubGlobal('WebSocket', class {
+    onmessage?: (event: { data: string }) => void;
+    constructor() {
+      publish = event => this.onmessage?.({ data: JSON.stringify(event) });
+    }
+    close() {}
+  });
+  localStorage.setItem('token', 'shows-test-token');
+  localStorage.setItem('worldId', worldId);
+  window.history.replaceState(null, '', '/shows');
+  render(<App />);
+
+  const finish = async (index: number, name?: string) => {
+    await act(async () => pending[index](name ? Response.json({
+      shows: [{ id: 'test-show', name, show_type: 'weekly' }],
+      counts: { all: 1, completed: 0, upcoming: 1 },
+    }) : Response.json({ message: 'Temporarily unavailable' }, { status: 503 })));
+    if (name) await screen.findByRole('heading', { name });
+  };
+  await vi.waitFor(() => expect(loadShows).toHaveBeenCalledTimes(1));
+  await finish(0, 'Initial Show');
+  return { loadShows, finish, publish };
+}
+
+it('refreshes once per tick burst, including after a same-tick snapshot rollback', async () => {
+  const { loadShows, finish, publish } = await renderLiveShows('shows-burst-world');
+  await act(async () => {
+    publish({ type: 'tick', tick: 7 });
+    publish({ type: 'show_completed' });
+    publish({ type: 'show_completed' });
+  });
+  expect(loadShows).toHaveBeenCalledTimes(2);
+  await finish(1, 'Updated Show');
+  await act(async () => publish({ type: 'show_completed' }));
+  expect(loadShows).toHaveBeenCalledTimes(2);
+
+  await act(async () => {
+    publish({ type: 'tick', tick: 7 });
+    publish({ type: 'show_completed' });
+  });
+  expect(loadShows).toHaveBeenCalledTimes(3);
+  await finish(2, 'Restored Show');
+});
+
+it('uses a completion received in flight to recover from a failed tick refresh', async () => {
+  const { loadShows, finish, publish } = await renderLiveShows('shows-failure-world');
+  await act(async () => publish({ type: 'tick', tick: 7 }));
+  await act(async () => publish({ type: 'show_completed' }));
+  expect(loadShows).toHaveBeenCalledTimes(2);
+  await finish(1);
+  await vi.waitFor(() => expect(loadShows).toHaveBeenCalledTimes(3));
+  await finish(2, 'Recovered Show');
+  await act(async () => publish({ type: 'show_completed' }));
+  expect(loadShows).toHaveBeenCalledTimes(3);
+});
+
+it('refreshes for a completion without a preceding usable tick', async () => {
+  const { loadShows, finish, publish } = await renderLiveShows('shows-unticked-world');
+  await act(async () => publish({ type: 'show_completed' }));
+  expect(loadShows).toHaveBeenCalledTimes(2);
+  await finish(1, 'Completed Show');
 });
 
 it('sends a signed-in user without an active world to the saved-game Continue', async () => {
