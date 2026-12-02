@@ -45,6 +45,7 @@ class ShowDB(Base):
     tv_rating = Column(Float, nullable=True)
     gate_revenue = Column(Float, nullable=True)
     ppv_buys = Column(Integer, nullable=True)
+    audience_impact = Column(JSON(none_as_null=True), nullable=True)
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
 
@@ -59,6 +60,21 @@ class ShowDB(Base):
     )
 
 
+class ShowPresetDB(Base):
+    __tablename__ = "show_presets"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False)
+    federation_id = Column(String, ForeignKey("game_federations.id", ondelete="CASCADE"), nullable=False)
+    name = Column(String(100), nullable=False)
+    show_type = Column(String(20), nullable=False)
+    venue = Column(String(100), nullable=True)
+    capacity = Column(Integer, nullable=False)
+    slots = Column(JSON, nullable=False)
+
+    __table_args__ = (Index("ix_show_presets_world_federation", "world_id", "federation_id"),)
+
+
 class ShowSegmentDB(Base):
     """A segment within a show (match, promo, backstage, etc.)."""
     __tablename__ = "show_segments"
@@ -69,6 +85,7 @@ class ShowSegmentDB(Base):
     segment_type = Column(String(20), nullable=False)  # match, promo, backstage, etc.
     match_id = Column(String, ForeignKey("matches.id"), nullable=True)
     promo_id = Column(String, ForeignKey("promos.id"), nullable=True)
+    slot = Column(JSON(none_as_null=True), nullable=True)
     description = Column(Text, nullable=True)  # For non-match/promo segments
     planned_duration_minutes = Column(Integer, default=15)
     actual_duration_minutes = Column(Integer, nullable=True)

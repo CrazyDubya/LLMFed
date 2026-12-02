@@ -19,6 +19,19 @@ def _wrestler_names(ids):
 
 
 class TestSingleElimination:
+    def test_double_forfeit_passes_no_entrant_into_the_next_round(self):
+        from game_service.tournament_service import record_double_forfeit
+
+        bracket = create_tournament("Cup", TournamentFormat.SINGLE_ELIMINATION, _wrestler_ids(4))
+        forfeited, played = bracket.get_pending_matches()
+        record_double_forfeit(bracket, forfeited.match_id)
+        record_match_result(bracket, played.match_id, played.participant_a_id)
+
+        assert bracket.is_complete
+        assert bracket.winner_id == played.participant_a_id
+        assert forfeited.winner_id is None
+        assert all(p.eliminated for p in bracket.participants if p.wrestler_id != bracket.winner_id)
+
     def test_create_4_man_bracket(self):
         ids = _wrestler_ids(4)
         bracket = create_tournament("Test Cup", TournamentFormat.SINGLE_ELIMINATION, ids)

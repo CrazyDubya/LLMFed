@@ -13,17 +13,30 @@ import random
 import logging
 from datetime import date
 
-from sqlalchemy import and_, func
-from sqlalchemy.orm import Session, aliased, selectinload
+from sqlalchemy import and_, func, update
+from sqlalchemy.orm import Query, Session, aliased, selectinload
 
+from game_service.world_service import lock_world_for_tick
 from models.game_models import (
-    ShowDB, ShowSegmentDB, MatchDB, MatchParticipantDB, MatchType,
+    ShowDB, ShowPresetDB, ShowSegmentDB, MatchDB, MatchParticipantDB, MatchType,
     GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
     ContractDB, ChampionshipDB, TagTeamDB, PromoDB,
-    WorldDB,
+    WorldDB, PPVEventDB,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def lock_show_query(query: Query[ShowDB]) -> Query[ShowDB]:
+    """Lock matching shows through transaction end before reading their cards.
+
+    SQLite ignores FOR UPDATE, so take its transaction-wide writer lock with
+    an update that preserves the show's timestamp and all other data.
+    """
+    if query.session.get_bind(mapper=ShowDB).dialect.name == "sqlite":
+        query.update({ShowDB.updated_at: ShowDB.updated_at}, synchronize_session=False)
+    return query.with_for_update()
+
 
 # ---------------------------------------------------------------------------
 # Booking constants
@@ -75,8 +88,9 @@ def _require_free_segment_position(db: Session, show_id: str, position: int | No
         raise ValueError(f"Card position {position} is already taken on this show")
 
 
-def _require_open_show(db: Session, show_id: str, *, action: str = "book") -> ShowDB:
-    show = db.query(ShowDB).filter(ShowDB.id == show_id).first()
+def _require_open_show(db: Session, show_id: str, *, action: str = "book", refresh: bool = True) -> ShowDB:
+    query = db.query(ShowDB).filter(ShowDB.id == show_id)
+    show = (query.populate_existing() if refresh else query).first()
     if not show:
         raise ValueError("Show not found")
     if show.is_completed:
@@ -84,6 +98,23 @@ def _require_open_show(db: Session, show_id: str, *, action: str = "book") -> Sh
     if show.is_canceled:
         raise ValueError(f"Cannot {action} segments on a canceled show")
     return show
+
+
+def _require_editable_card(db: Session, show_id: str, *, action: str = "book") -> ShowDB:
+    show = db.get(ShowDB, show_id)
+    if show is None:
+        raise ValueError("Show not found")
+    lock_world_for_tick(db, show.world_id)
+    return _require_open_show(db, show_id, action=action)
+
+
+def lock_pending_show(db: Session, show_id: str) -> bool:
+    """Serialize removal and simulation, including on SQLite."""
+    return db.query(ShowDB).filter(
+        ShowDB.id == show_id,
+        ShowDB.is_completed.is_(False),
+        ShowDB.is_canceled.is_(False),
+    ).update({ShowDB.updated_at: ShowDB.updated_at}, synchronize_session=False) == 1
 
 
 def _calculate_wrestler_score(wrestler, push_map, push_tiers, randomness=15):
@@ -131,8 +162,9 @@ def validate_show_date(game_date: str, current_game_date: str | None = None) -> 
 
 def create_show(db: Session, world_id: str, federation_id: str,
                 name: str, show_type: str = "weekly",
-                venue: str = "Arena", capacity: int = 5000,
-                game_date: str = None) -> ShowDB:
+                venue: str | None = "Arena", capacity: int = 5000,
+                game_date: str = None, *, ppv_event: PPVEventDB | None = None,
+                preset: ShowPresetDB | None = None) -> ShowDB:
     """Create a new show for a federation."""
     world = db.get(WorldDB, world_id)
     current_game_date = world.current_game_date if world else None
@@ -149,7 +181,98 @@ def create_show(db: Session, world_id: str, federation_id: str,
     )
     db.add(show)
     db.flush()
+    if preset is not None:
+        db.add_all(
+            ShowSegmentDB(
+                show_id=show.id, position=slot["position"], segment_type=slot["segment_type"],
+                planned_duration_minutes=slot["planned_duration_minutes"],
+                slot={"match_type": slot["match_type"]},
+            )
+            for slot in preset.slots
+        )
+        db.flush()
+    if ppv_event is not None:
+        ppv_event.show_id = show.id
+        db.flush()
+    else:
+        link_ppv_show(db, show)
     return show
+
+
+def link_ppv_show(db: Session, show: ShowDB) -> None:
+    if show.show_type != "ppv":
+        return
+    event = db.query(PPVEventDB).filter_by(
+        world_id=show.world_id, federation_id=show.federation_id, name=show.name,
+        scheduled_date=show.game_date, show_id=None, is_completed=False,
+    ).order_by(PPVEventDB.created_at, PPVEventDB.id).first()
+    if event:
+        event.show_id = show.id
+        db.flush()
+
+
+def create_ppv_show(db: Session, federation: GameFederationDB, event: PPVEventDB) -> ShowDB:
+    from game_service.world_service import pick_venue
+
+    capacity = event.capacity or 15000
+    venue = event.venue or pick_venue(federation.home_region or "Northeast", capacity)
+    return create_show(
+        db, event.world_id, federation.id, event.name, "ppv",
+        venue=venue, capacity=capacity, game_date=event.scheduled_date, ppv_event=event,
+    )
+
+
+def save_show_preset(db: Session, show: ShowDB) -> ShowPresetDB:
+    rows = db.query(ShowSegmentDB, MatchDB.match_type).outerjoin(
+        MatchDB, and_(MatchDB.id == ShowSegmentDB.match_id, MatchDB.world_id == show.world_id),
+    ).filter(ShowSegmentDB.show_id == show.id).order_by(ShowSegmentDB.position, ShowSegmentDB.id).all()
+    preset = ShowPresetDB(
+        world_id=show.world_id, federation_id=show.federation_id,
+        name=show.name, show_type=show.show_type, venue=show.venue, capacity=show.capacity,
+        slots=[
+            {
+                "segment_type": segment.segment_type,
+                "position": position,
+                "planned_duration_minutes": segment.planned_duration_minutes,
+                "match_type": segment.slot["match_type"] if segment.slot is not None else match_type,
+            }
+            for position, (segment, match_type) in enumerate(rows, 1)
+        ],
+    )
+    db.add(preset)
+    db.flush()
+    return preset
+
+
+def lock_open_show(db: Session, show_id: str) -> bool:
+    """Serialize card reads and slot fills until the show transaction ends."""
+    result = db.execute(
+        update(ShowDB.__table__).where(
+            ShowDB.id == show_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
+        ).values(is_completed=ShowDB.is_completed, updated_at=ShowDB.updated_at)
+    )
+    return result.rowcount == 1
+
+
+def _claim_card_slot(db: Session, show: ShowDB, slot_id: str, segment_type: str) -> tuple[ShowSegmentDB, dict]:
+    if not lock_open_show(db, show.id):
+        raise ValueError("Cannot book segments on a completed or canceled show")
+    segment = db.query(ShowSegmentDB).filter(
+        ShowSegmentDB.id == slot_id, ShowSegmentDB.show_id == show.id,
+        ShowSegmentDB.segment_type == segment_type, ShowSegmentDB.slot.is_not(None),
+    ).first()
+    if segment is None:
+        raise ValueError("No open slot of this type on the show")
+    slot = segment.slot
+    result = db.execute(
+        update(ShowSegmentDB).where(
+            ShowSegmentDB.id == segment.id, ShowSegmentDB.show_id == show.id,
+            ShowSegmentDB.slot.is_not(None),
+        ).values(slot=None)
+    )
+    if result.rowcount != 1:
+        raise ValueError("No open slot of this type on the show")
+    return segment, slot
 
 
 # ---------------------------------------------------------------------------
@@ -172,19 +295,25 @@ def book_match(db: Session, show_id: str, world_id: str,
                planned_winner_id: str = None,
                planned_finish: str = "pinfall",
                position: int = None,
-               planned_duration_minutes: int | None = None) -> ShowSegmentDB:
+               planned_duration_minutes: int | None = None,
+               *, slot_id: str | None = None) -> ShowSegmentDB:
     """Book a match segment on a show."""
-    show = _require_open_show(db, show_id)
+    show = _require_editable_card(db, show_id)
+    segment = None
+    if slot_id is not None:
+        segment, slot = _claim_card_slot(db, show, slot_id, "match")
+        match_type = slot["match_type"] or match_type
     match_type = _normalize_match_type(match_type)
     if match_type in STANDARD_PARTICIPANT_COUNTS:
         count, label, count_word = STANDARD_PARTICIPANT_COUNTS[match_type]
         if len(wrestler_ids) != count:
             raise ValueError(f"{label} matches require exactly {count_word} wrestlers")
-    _require_free_segment_position(db, show_id, position)
+    if segment is None:
+        _require_free_segment_position(db, show_id, position)
     return _book_match(
         db, show, world_id, wrestler_ids, match_type, stipulation,
         is_title_match, championship_id, planned_winner_id, planned_finish,
-        position, planned_duration_minutes,
+        position, planned_duration_minutes, segment=segment,
     )
 
 
@@ -195,7 +324,9 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
                 planned_winner_id: str = None,
                 planned_finish: str = "pinfall",
                 position: int = None,
-                planned_duration_minutes: int | None = None) -> ShowSegmentDB:
+                planned_duration_minutes: int | None = None,
+                *, segment: ShowSegmentDB | None = None,
+                allow_inactive: bool = False) -> ShowSegmentDB:
     match_type = _normalize_match_type(match_type)
     show_id = show.id
     if is_title_match and not championship_id:
@@ -225,7 +356,7 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
     missing = [wid for wid in wrestler_ids if wid not in wrestlers]
     if missing:
         raise ValueError(f"Wrestlers not found in this world: {', '.join(missing)}")
-    if any(not wrestler.is_active for wrestler in wrestlers.values()):
+    if not allow_inactive and any(not wrestler.is_active for wrestler in wrestlers.values()):
         raise ValueError("Match participants must be active")
     if planned_winner_id and planned_winner_id not in wrestlers:
         raise ValueError("Planned winner must be a match participant")
@@ -264,21 +395,17 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
             team=i // 2 if is_tag_match else None,
         ))
 
-    # Determine position
-    if position is None:
-        position = _get_next_segment_position(db, show_id)
-
-    if planned_duration_minutes is None:
-        planned_duration_minutes = 15 if match_type == "singles" else 20
-
-    segment = ShowSegmentDB(
-        show_id=show_id,
-        position=position,
-        segment_type="match",
-        match_id=match.id,
-        planned_duration_minutes=planned_duration_minutes,
-    )
-    db.add(segment)
+    if segment is None:
+        if position is None:
+            position = _get_next_segment_position(db, show_id)
+        if planned_duration_minutes is None:
+            planned_duration_minutes = 15 if match_type == "singles" else 20
+        segment = ShowSegmentDB(
+            show_id=show_id, position=position, segment_type="match",
+            planned_duration_minutes=planned_duration_minutes,
+        )
+        db.add(segment)
+    segment.match_id = match.id
     db.flush()
     return segment
 
@@ -290,13 +417,20 @@ def book_promo_segment(db: Session, show_id: str,
                        target_wrestler_id: str = None,
                        world_id: str = None,
                        game_date: str = None,
-                       promo_type: str = "in_ring") -> ShowSegmentDB:
+                       promo_type: str = "in_ring",
+                       *, slot_id: str | None = None) -> ShowSegmentDB:
     """Book a promo segment, creating a PromoDB record when a wrestler is identified."""
-    show = _require_open_show(db, show_id)
-    _require_free_segment_position(db, show_id, position)
+    show = _require_editable_card(db, show_id)
+    segment = None
+    if slot_id is not None:
+        if not wrestler_id:
+            raise ValueError("A promo slot requires a speaker")
+        segment, _ = _claim_card_slot(db, show, slot_id, "promo")
+    else:
+        _require_free_segment_position(db, show_id, position)
     return _book_promo_segment(
         db, show, description, position, wrestler_id, target_wrestler_id,
-        world_id, game_date, promo_type,
+        world_id, game_date, promo_type, segment=segment,
     )
 
 
@@ -307,7 +441,8 @@ def _book_promo_segment(db: Session, show: ShowDB,
                         target_wrestler_id: str = None,
                         world_id: str = None,
                         game_date: str = None,
-                        promo_type: str = "in_ring") -> ShowSegmentDB:
+                        promo_type: str = "in_ring",
+                        *, segment: ShowSegmentDB | None = None) -> ShowSegmentDB:
     if target_wrestler_id is not None:
         if not wrestler_id:
             raise ValueError("A promo target requires a speaker")
@@ -322,10 +457,6 @@ def _book_promo_segment(db: Session, show: ShowDB,
         ).all()
         if len(wrestlers) != len(wrestler_ids):
             raise ValueError("Wrestler not found in this world")
-
-    show_id = show.id
-    if position is None:
-        position = _get_next_segment_position(db, show_id)
 
     promo_id = None
     if wrestler_id:
@@ -344,15 +475,15 @@ def _book_promo_segment(db: Session, show: ShowDB,
         db.flush()
         promo_id = promo.id
 
-    segment = ShowSegmentDB(
-        show_id=show_id,
-        position=position,
-        segment_type="promo",
-        promo_id=promo_id,
-        description=description,
-        planned_duration_minutes=10,
-    )
-    db.add(segment)
+    if segment is None:
+        if position is None:
+            position = _get_next_segment_position(db, show.id)
+        segment = ShowSegmentDB(
+            show_id=show.id, position=position, segment_type="promo", planned_duration_minutes=10,
+        )
+        db.add(segment)
+    segment.promo_id = promo_id
+    segment.description = description
     db.flush()
     return segment
 
@@ -362,7 +493,7 @@ def reorder_card(db: Session, show_id: str, segment_order: list):
 
     segment_order: list of segment IDs in desired order.
     """
-    _require_open_show(db, show_id, action="reorder")
+    _require_editable_card(db, show_id, action="reorder")
     segments = db.query(ShowSegmentDB).filter(ShowSegmentDB.show_id == show_id).all()
     segments_by_id = {segment.id: segment for segment in segments}
     if len(segment_order) != len(segments) or set(segment_order) != set(segments_by_id):
@@ -370,6 +501,32 @@ def reorder_card(db: Session, show_id: str, segment_order: list):
 
     for i, seg_id in enumerate(segment_order):
         segments_by_id[seg_id].position = i + 1
+
+
+def remove_segment(db: Session, show_id: str, segment_id: str) -> bool:
+    """Delete a booking and its linked records in the caller's transaction."""
+    from game_service.promoter_tournament_service import remove_bout_booking
+
+    if not lock_pending_show(db, show_id):
+        _require_open_show(db, show_id, action="remove", refresh=True)
+
+    segment = db.query(ShowSegmentDB).filter_by(show_id=show_id, id=segment_id).first()
+    if segment is None:
+        return False
+
+    match, promo = segment.match, segment.promo
+    if segment.is_completed or (match is not None and match.is_completed):
+        raise ValueError("Cannot remove a completed segment")
+
+    world_id = segment.show.world_id
+    db.delete(segment)
+    db.flush()
+    if match is not None and match.world_id == world_id:
+        remove_bout_booking(db, segment.show, match.id)
+        db.delete(match)
+    if promo is not None and promo.world_id == world_id:
+        db.delete(promo)
+    return True
 
 
 def get_show_card(db: Session, show_id: str) -> list:

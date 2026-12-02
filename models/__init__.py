@@ -11,3 +11,4 @@ from models.game_models import (  # noqa
     PlayerActionDB, GameNarrativeLogDB, WorldNewsDB, WrestlerHistoryDB,
     WrestlerRelationshipDB, TagTeamDB, TalentOfferDB,
 )
+from models.tournament_models import PromoterTournamentDB, TournamentBoutBookingDB  # noqa: F401

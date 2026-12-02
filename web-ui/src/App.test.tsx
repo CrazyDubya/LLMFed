@@ -78,6 +78,7 @@ it('starts a new game with one request and opens the returned world', async () =
       '/game/players': player,
       '/game/worlds/world-1': { current_game_date: '2026-01-02' },
       '/game/federations/promotion-1': { name: 'Apex Pro Wrestling' },
+      '/game/worlds/world-1/federations/promotion-1/audience': { current: null, shows: [] },
     };
     return Response.json(responses[path] ?? [], { status: options.method === 'POST' ? 201 : 200 });
   });
@@ -112,6 +113,7 @@ it('continues the same saved world after Exit and a reload', async () => {
       '/game/worlds/world-1/my-player': player,
       '/game/worlds/world-1': { current_game_date: '2026-01-02' },
       '/game/federations/promotion-1': { name: 'Saved Promotion' },
+      '/game/worlds/world-1/federations/promotion-1/audience': { current: null, shows: [] },
     };
     return Response.json(responses[path] ?? []);
   });

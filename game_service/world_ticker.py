@@ -12,6 +12,7 @@ from models.game_models import (
     GameNarrativeLogDB, WorldNewsDB, WrestlerRelationshipDB,
     TagTeamDB, PPVEventDB,
 )
+from game_service.show_service import lock_show_query
 from game_service.show_simulation_service import simulate_show
 from game_service.tag_team_data import generate_tag_team_name
 from game_service.ticker_query_helpers import (
@@ -19,6 +20,7 @@ from game_service.ticker_query_helpers import (
 )
 from game_service import inter_federation_service
 from game_service.player_action_handler import PlayerActionHandler
+from game_service.world_service import lock_world_for_tick
 from game_service.wrestler_lifecycle_service import recover_injury
 import logging
 import os
@@ -122,18 +124,26 @@ class WorldTicker:
         self.events: List[str] = []
 
     def tick(self, days: int = 1) -> dict:
-        """Advance the world by N game days. Returns a summary."""
+        """Advance the world by N game days in one transaction."""
         results = []
+        if days > 0:
+            world = lock_world_for_tick(self.db, self.world.id)
+            if world is None:
+                raise ValueError("World not found")
+            self.world = world
         for _ in range(days):
-            day_result = self._tick_one_day()
-            results.append(day_result)
-        return {
+            results.append(self._tick_one_day())
+            self.db.flush()
+        summary = {
             "world_id": self.world.id,
             "new_game_date": self.world.current_game_date,
             "new_tick": self.world.current_tick,
             "days_advanced": days,
             "day_results": results,
         }
+        if results:
+            self.db.commit()
+        return summary
 
     def _tick_one_day(self) -> dict:
         """Process one game day."""
@@ -150,6 +160,7 @@ class WorldTicker:
 
         # 2. NPC AI decisions
         self._npc_decisions()
+        self._create_due_promoter_ppvs(new_date)
 
         # 3. Simulate shows scheduled for the outgoing or incoming day.
         self._simulate_shows(old_date, new_date)
@@ -199,8 +210,6 @@ class WorldTicker:
         # 18. Reset daily LLM budget window and log spend
         self._reset_llm_budget()
 
-        self.db.commit()
-
         return {
             "game_date": new_date,
             "tick": tick,
@@ -232,16 +241,6 @@ class WorldTicker:
                 action.status = "failed"
                 action.result = {"error": str(e)}
                 logger.warning(f"Player action {action.id} failed: {e}")
-                # NOTE: some action handlers (stable_service, manager_service)
-                # commit internally mid-operation, so a savepoint around this
-                # whole call can't safely roll back a partial failure without
-                # also breaking those handlers' own commits (tried and
-                # reverted — see PR history). A partial-write leak here is a
-                # real but narrower gap than it looks: it only affects
-                # handlers that stage without committing (e.g. the world.
-                # world_config write in _action_open_challenge) and would
-                # need those handlers' self-commit inconsistency resolved
-                # first to fix safely.
 
     # ------------------------------------------------------------------
     # Phase 2: NPC AI decisions
@@ -264,9 +263,11 @@ class WorldTicker:
             return
 
         todays_ppvs = self.db.query(PPVEventDB).filter(
+            PPVEventDB.world_id == self.world.id,
             PPVEventDB.federation_id.in_([fed.id for fed in npc_feds]),
             PPVEventDB.scheduled_date == game_date,
             PPVEventDB.is_completed.is_(False),
+            PPVEventDB.show_id.is_(None),
         ).order_by(PPVEventDB.created_at, PPVEventDB.id).all()
         ppv_by_fed = {}
         for ppv in todays_ppvs:
@@ -290,24 +291,26 @@ class WorldTicker:
             if day_of_week == MONDAY:  # Planning day
                 self._npc_vision_check(fed, game_date)
 
-    def _npc_book_ppv_show(self, fed: GameFederationDB, ppv):
+    def _create_due_promoter_ppvs(self, game_date: str):
+        events = self.db.query(PPVEventDB, GameFederationDB).join(
+            GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id,
+        ).filter(
+            PPVEventDB.world_id == self.world.id,
+            GameFederationDB.world_id == self.world.id,
+            GameFederationDB.is_active,
+            GameFederationDB.is_npc.is_(False),
+            PPVEventDB.scheduled_date == game_date,
+            PPVEventDB.is_completed.is_(False),
+        ).order_by(PPVEventDB.created_at, PPVEventDB.id).all()
+        for ppv, fed in events:
+            if ppv.show_id is None:
+                _get_show_service().create_ppv_show(self.db, fed, ppv)
+            ppv.is_completed = True
+
+    def _npc_book_ppv_show(self, fed: GameFederationDB, ppv: PPVEventDB):
         """Book and create a PPV show from the PPV calendar."""
         show_svc = _get_show_service()
-        ppv_capacity = ppv.capacity or 15000
-        if not ppv.venue:
-            from game_service.world_service import pick_venue
-            ppv_venue = pick_venue(fed.home_region or "Northeast", ppv_capacity)
-        else:
-            ppv_venue = ppv.venue
-        show = show_svc.create_show(
-            self.db, self.world.id, fed.id,
-            name=ppv.name,
-            show_type="ppv",
-            venue=ppv_venue,
-            capacity=ppv_capacity,
-            game_date=self.world.current_game_date,
-        )
-        ppv.show_id = show.id
+        show = show_svc.create_ppv_show(self.db, fed, ppv)
 
         # Book the card using planned matches from PPV + vision
         segments = show_svc.npc_book_card(self.db, show, ppv_event=ppv)
@@ -427,12 +430,13 @@ class WorldTicker:
 
     def _simulate_shows(self, old_date: str, new_date: str):
         """Simulate pending shows on either date of this tick."""
-        shows = self.db.query(ShowDB).filter(
+        pending = self.db.query(ShowDB).filter(
             ShowDB.world_id == self.world.id,
             ShowDB.game_date.in_((old_date, new_date)),
             ShowDB.is_completed.is_(False),
             ShowDB.is_canceled.is_(False),
-        ).order_by(ShowDB.game_date).all()
+        )
+        shows = lock_show_query(pending).order_by(ShowDB.game_date, ShowDB.id).all()
 
         for show in shows:
             result = simulate_show(self.db, show, self.world, self._log_event)
@@ -903,6 +907,10 @@ class WorldTicker:
         inter_federation_service.update_federation_momentum(
             self.db, self.world, self.events, self._log_event, game_date,
         )
+        inter_federation_service.process_promoter_offers(
+            self.db, self.world, self.events, self._log_event, game_date,
+            self._adapt_vision_for_departure,
+        )
 
         # Weekly (Sundays): market share redistribution and talent offers
         if get_day_of_week(game_date) == SUNDAY:
@@ -1123,7 +1131,7 @@ class WorldTicker:
                 world_id=self.world.id, is_active=True
             ).all()
             for stable in stables:
-                stable_svc.tick_stable_dynamics(self.db, stable, game_date)
+                stable_svc.tick_stable_dynamics(self.db, stable, game_date, commit=False)
             if stables:
                 self.events.append(f"Faction dynamics processed for {len(stables)} stable(s)")
         except Exception as e:
