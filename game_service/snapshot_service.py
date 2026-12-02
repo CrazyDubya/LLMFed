@@ -108,7 +108,10 @@ def create_snapshot(
     from models.game_models import WorldDB
 
     with get_world_lock(world_id):
-        world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
+        world_query = db.query(WorldDB).filter(WorldDB.id == world_id)
+        if db.bind is not None and db.bind.dialect.name != "sqlite":
+            world_query = world_query.with_for_update()
+        world = world_query.first()
         if world is None:
             raise ValueError(f"World '{world_id}' not found")
 
@@ -364,11 +367,46 @@ def restore_snapshot(
     _upsert_world_row(db, model_by_table["worlds"], world_data, DateTimeType)
     db.flush()
 
+    world_scoped_tables = set(model_by_table.keys())
+
     for table_name, model_cls in model_by_table.items():
         rows = tables.get(table_name, [])
         pk_is_string = isinstance(model_cls.id.type, StringType)
-        for row in rows:
-            row = {k: _remap(v) for k, v in row.items()}
+        world_fk_cols = [
+            col
+            for col in model_cls.__table__.columns
+            if any(fk.column.table.name in world_scoped_tables for fk in col.foreign_keys)
+        ]
+        for orig_row in rows:
+            if create_new_world and world_fk_cols:
+                skip_row = False
+                cleared_cols = set()
+                for col in world_fk_cols:
+                    orig_val = orig_row.get(col.name)
+                    if orig_val is not None and orig_val not in id_map:
+                        if not col.nullable or (
+                            table_name == "show_segments"
+                            and col.name in ("match_id", "promo_id")
+                        ):
+                            logger.warning(
+                                "Skipping orphaned %s row during branch restore: "
+                                "unmapped %s=%s",
+                                table_name,
+                                col.name,
+                                orig_val,
+                            )
+                            skip_row = True
+                            break
+                        cleared_cols.add(col.name)
+                if skip_row:
+                    id_map.pop(orig_row.get("id"), None)
+                    continue
+                row = {
+                    k: (None if k in cleared_cols else _remap(v))
+                    for k, v in orig_row.items()
+                }
+            else:
+                row = {k: _remap(v) for k, v in orig_row.items()}
             if table_name == "wrestler_relationships":
                 w1, w2 = row.get("wrestler1_id"), row.get("wrestler2_id")
                 if w1 and w2 and w1 > w2:

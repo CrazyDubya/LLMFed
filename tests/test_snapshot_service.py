@@ -737,6 +737,149 @@ class TestDatabaseCheckpoints:
             assert branch_id != orig_id
             assert zlib.crc32(branch_id.encode()) % 7 == orig_days[name]
 
+    def test_branch_does_not_leak_unmapped_foreign_keys_to_original_world(
+        self, db_session, world_with_data
+    ):
+        import gzip
+        import json
+        from models.federation_models import GameFederationDB, PPVEventDB
+        from models.show_models import MatchDB, ShowDB, ShowSegmentDB
+
+        fed = GameFederationDB(world_id=world_with_data.id, name="Origin Fed", is_npc=False)
+        db_session.add(fed)
+        db_session.flush()
+
+        # Original world has a show, a PPV linked to that show, and a match + segment.
+        orig_show = ShowDB(
+            world_id=world_with_data.id,
+            federation_id=fed.id,
+            name="Origin PPV Show",
+            show_type="ppv",
+            game_date="2026-02-01",
+        )
+        orig_match = MatchDB(
+            world_id=world_with_data.id,
+            match_type="singles",
+        )
+        db_session.add_all([orig_show, orig_match])
+        db_session.flush()
+
+        ppv = PPVEventDB(
+            world_id=world_with_data.id,
+            federation_id=fed.id,
+            name="Summer Bash",
+            scheduled_date="2026-02-01",
+            show_id=orig_show.id,
+        )
+        card_show = ShowDB(
+            world_id=world_with_data.id,
+            federation_id=fed.id,
+            name="Weekly TV",
+            show_type="weekly",
+            game_date="2026-01-05",
+        )
+        db_session.add_all([ppv, card_show])
+        db_session.flush()
+
+        seg = ShowSegmentDB(
+            show_id=card_show.id,
+            position=1,
+            segment_type="match",
+            match_id=orig_match.id,
+        )
+        db_session.add(seg)
+        db_session.commit()
+
+        snapshot = create_snapshot(db_session, world_with_data.id, name="Before Tear")
+        # Simulate a torn READ COMMITTED snapshot where parent orig_show & orig_match
+        # were missed while child ppv_events & show_segments were captured.
+        state = json.loads(gzip.decompress(snapshot["data"]).decode("utf-8"))
+        state["tables"]["shows"] = [
+            s for s in state["tables"]["shows"] if s["id"] != orig_show.id
+        ]
+        state["tables"]["matches"] = [
+            m for m in state["tables"]["matches"] if m["id"] != orig_match.id
+        ]
+        torn_blob = gzip.compress(json.dumps(state).encode("utf-8"))
+
+        result = restore_snapshot(db_session, torn_blob, create_new_world=True)
+        branch_id = result["world_id"]
+
+        branch_ppvs = db_session.query(PPVEventDB).filter_by(world_id=branch_id).all()
+        assert len(branch_ppvs) == 1
+        assert branch_ppvs[0].show_id is None
+
+        branch_segs = (
+            db_session.query(ShowSegmentDB)
+            .join(ShowDB, ShowSegmentDB.show_id == ShowDB.id)
+            .filter(ShowDB.world_id == branch_id)
+            .all()
+        )
+        assert all(s.match_id != orig_match.id for s in branch_segs)
+
+    def test_skipped_parent_does_not_leave_dangling_child_fk(
+        self, db_session, world_with_data
+    ):
+        import gzip
+        import json
+        from models.federation_models import GameFederationDB
+        from models.show_models import PromoDB, ShowDB, ShowSegmentDB
+        from models.wrestler_models import GameWrestlerDB
+
+        fed = GameFederationDB(world_id=world_with_data.id, name="Promo Fed", is_npc=False)
+        wrestler = GameWrestlerDB(world_id=world_with_data.id, name="Mic Worker")
+        db_session.add_all([fed, wrestler])
+        db_session.flush()
+
+        show = ShowDB(
+            world_id=world_with_data.id,
+            federation_id=fed.id,
+            name="Weekly Promo Show",
+            show_type="weekly",
+            game_date="2026-01-06",
+        )
+        promo = PromoDB(
+            world_id=world_with_data.id,
+            wrestler_id=wrestler.id,
+            content="Torn promo",
+        )
+        db_session.add_all([show, promo])
+        db_session.flush()
+
+        seg = ShowSegmentDB(
+            show_id=show.id,
+            position=1,
+            segment_type="promo",
+            promo_id=promo.id,
+        )
+        db_session.add(seg)
+        db_session.commit()
+
+        snapshot = create_snapshot(db_session, world_with_data.id, name="Before Promo Tear")
+        # Remove the wrestler so the promo is orphaned and skipped during restore;
+        # the show segment referencing that skipped promo must also be skipped,
+        # not inserted with a dangling remapped promo_id.
+        state = json.loads(gzip.decompress(snapshot["data"]).decode("utf-8"))
+        state["tables"]["game_wrestlers"] = [
+            w for w in state["tables"]["game_wrestlers"] if w["id"] != wrestler.id
+        ]
+        torn_blob = gzip.compress(json.dumps(state).encode("utf-8"))
+
+        result = restore_snapshot(db_session, torn_blob, create_new_world=True)
+        branch_id = result["world_id"]
+
+        branch_promos = db_session.query(PromoDB).filter_by(world_id=branch_id).all()
+        assert branch_promos == []
+        branch_segs = (
+            db_session.query(ShowSegmentDB)
+            .join(ShowDB, ShowSegmentDB.show_id == ShowDB.id)
+            .filter(ShowDB.world_id == branch_id, ShowSegmentDB.segment_type == "promo")
+            .all()
+        )
+        assert branch_segs == []
+
+
+
 
 
 

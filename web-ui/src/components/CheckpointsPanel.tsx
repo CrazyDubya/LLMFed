@@ -86,7 +86,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
         setActionError('Branch created, but no playable identity was attached.');
         return;
       }
-      setGame(res.world_id, res.player);
+      setGame(res.world_id, res.player, res.original_world_id ? [res.original_world_id] : undefined);
       navigate(res.player.player_type === 'promoter' ? '/promoter' : '/wrestler');
     } catch (err) {
       setActionError(`Could not open branch: ${getErrorMessage(err)}`);

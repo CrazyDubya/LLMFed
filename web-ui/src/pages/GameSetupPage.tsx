@@ -57,8 +57,8 @@ export default function GameSetupPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const openGame = (worldId: string, player: Player) => {
-    setGame(worldId, player);
+  const openGame = (worldId: string, player: Player, extraWorldIds?: string[]) => {
+    setGame(worldId, player, extraWorldIds);
     navigate(player.player_type === 'promoter' ? '/promoter' : '/wrestler');
   };
 
@@ -73,7 +73,7 @@ export default function GameSetupPage() {
         setBranchError('Branch created, but no playable identity was attached.');
         return;
       }
-      openGame(res.world_id, res.player);
+      openGame(res.world_id, res.player, res.original_world_id ? [res.original_world_id] : undefined);
     } catch (err) {
       setBranchError(getErrorMessage(err));
     } finally {

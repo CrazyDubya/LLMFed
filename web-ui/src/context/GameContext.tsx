@@ -13,7 +13,7 @@ interface GameState {
 interface GameContextType extends GameState {
   savedWorldId: string | null;
   savedWorldIds: string[];
-  setGame: (worldId: string, player: Player) => void;
+  setGame: (worldId: string, player: Player, extraWorldIds?: string[]) => void;
   clearGame: () => void;
 }
 
@@ -60,8 +60,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(savedWorldsKey, JSON.stringify(next));
   };
 
-  const setGame = (worldId: string, player: Player) => {
-    rememberWorldIds([state.worldId, worldId]);
+  const setGame = (worldId: string, player: Player, extraWorldIds?: string[]) => {
+    rememberWorldIds([state.worldId, worldId, ...(extraWorldIds ?? [])]);
     const game: GameState = {
       worldId,
       playerId: player.id,
