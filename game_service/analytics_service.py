@@ -202,29 +202,26 @@ def head_to_head(
     """Head-to-head comparison between two wrestlers."""
     from models.show_models import MatchDB, MatchParticipantDB
 
-    # Find matches where both participated
-    a_matches = db.query(MatchParticipantDB.match_id).filter(
-        MatchParticipantDB.wrestler_id == wrestler_a_id
-    ).subquery()
-    b_matches = db.query(MatchParticipantDB.match_id).filter(
-        MatchParticipantDB.wrestler_id == wrestler_b_id
-    ).subquery()
+    a_matches = db.query(MatchParticipantDB.match_id).filter(MatchParticipantDB.wrestler_id == wrestler_a_id)
+    b_matches = db.query(MatchParticipantDB.match_id).filter(MatchParticipantDB.wrestler_id == wrestler_b_id)
 
     rating = func.nullif(MatchDB.match_rating, 0)
     winner = MatchDB.winner_id
+    a_credited = (winner == wrestler_a_id) | MatchDB.id.in_(a_matches.filter(MatchParticipantDB.is_winner))
+    b_credited = (winner == wrestler_b_id) | MatchDB.id.in_(b_matches.filter(MatchParticipantDB.is_winner))
     total_matches, a_wins, b_wins, draws, other_wins, avg_rating, best_rating = (
         db.query(
             func.count(MatchDB.id),
-            func.count(case((winner == wrestler_a_id, 1))),
-            func.count(case(((winner == wrestler_b_id) & (winner != wrestler_a_id), 1))),
+            func.count(case((winner.isnot(None) & a_credited, 1))),
+            func.count(case((winner.isnot(None) & b_credited, 1))),
             func.count(case((winner.is_(None), 1))),
-            func.count(case((winner.notin_((wrestler_a_id, wrestler_b_id)), 1))),
+            func.count(case((winner.isnot(None) & ~a_credited & ~b_credited, 1))),
             func.avg(rating),
             func.max(rating),
         )
         .filter(
-            MatchDB.id.in_(db.query(a_matches)),
-            MatchDB.id.in_(db.query(b_matches)),
+            MatchDB.id.in_(a_matches),
+            MatchDB.id.in_(b_matches),
             MatchDB.world_id == world_id,
             MatchDB.is_completed,
         )
@@ -236,7 +233,7 @@ def head_to_head(
         "wrestler_b_id": wrestler_b_id,
         "total_matches": total_matches,
         "a_wins": a_wins,
-        "b_wins": b_wins,
+        "b_wins": b_wins if wrestler_a_id != wrestler_b_id else 0,
         "draws": draws,
         "other_wins": other_wins,
         "avg_match_rating": round(avg_rating or 0.0, 2),

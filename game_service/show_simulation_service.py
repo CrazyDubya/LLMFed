@@ -19,6 +19,7 @@ from models.game_models import (
     PromoDB, WorldDB, GameNarrativeLogDB,
 )
 from game_service.manager_service import RingsideManagers, attempt_manager_interference
+from game_service.promoter_tournament_service import bookings_for_show, settle_bout
 from game_service.wrestler_lifecycle_service import recover_injury
 
 logger = logging.getLogger(__name__)
@@ -114,8 +115,12 @@ def simulate_show(
     -------
     dict with ``attendance``, ``overall_rating``, ``events`` list.
     """
+    if not _get_show_service().lock_open_show(db, show.id):
+        return {"attendance": show.attendance, "overall_rating": show.overall_rating, "events": []}
+
     segments = db.query(ShowSegmentDB).filter(
         ShowSegmentDB.show_id == show.id,
+        ShowSegmentDB.slot.is_(None),
     ).order_by(ShowSegmentDB.position).all()
     if not segments:
         show.is_canceled = True
@@ -132,13 +137,15 @@ def simulate_show(
     aftermath = _get_match_aftermath()
 
     fed = db.query(GameFederationDB).filter(
-        GameFederationDB.id == show.federation_id
+        GameFederationDB.id == show.federation_id,
+        GameFederationDB.world_id == show.world_id,
     ).first()
 
     prestige_factor = (fed.prestige if fed else 50) / 100
 
     match_segments = [s for s in segments if s.segment_type == "match" and s.match_id]
     total_segments = len(match_segments)
+    tournament_bookings = bookings_for_show(db, show) if match_segments else {}
 
     match_ratings: List[float] = []
     title_changes: list[GameNarrativeLogDB] = []
@@ -151,6 +158,7 @@ def simulate_show(
             show_momentum, seg_events, title_change = _simulate_match_segment(
                 db, seg, show, world, match_segments, total_segments,
                 match_ratings, show_momentum, me, sl_svc, aftermath, log_event,
+                tournament_bookings.get(seg.match_id),
             )
             events.extend(seg_events)
             if title_change is not None:
@@ -206,7 +214,7 @@ def simulate_show(
 
     # Granular fan-segment tracking (casual/hardcore/family/smark/lapsed):
     # satisfaction, churn, and merch revenue by demographic.
-    if fed and fed.fan_base_snapshot:
+    if fed and fed.fan_base_snapshot and fed.fan_base_snapshot.get("segments"):
         try:
             from game_service import fan_service
             fan_base = fan_service.fan_base_from_json(fed.fan_base_snapshot)
@@ -220,6 +228,16 @@ def simulate_show(
             })
             fed.fan_base_snapshot = fan_service.fan_base_to_json(fan_base)
             fed.weekly_revenue += impact["merch_revenue_this_show"]
+            show.audience_impact = {
+                "merch_revenue": impact["merch_revenue_this_show"],
+                "segments": {
+                    name: {
+                        "population_delta": change["population_delta"],
+                        "satisfaction_delta": change["satisfaction_delta"],
+                    }
+                    for name, change in impact["changes"].items()
+                },
+            }
         except Exception as e:
             logger.warning("Fan base tracking failed for show %s: %s", show.id, e)
 
@@ -261,14 +279,16 @@ def simulate_show(
 
 def _simulate_match_segment(
     db, seg, show, world, match_segments, total_segments,
-    match_ratings, show_momentum, me, sl_svc, aftermath, log_event,
+    match_ratings, show_momentum, me, sl_svc, aftermath, log_event, tournament_booking=None,
 ):
     """Simulate a match segment; return updated momentum, events, and any title change."""
     events: List[str] = []
     match = db.query(MatchDB).filter(
-        MatchDB.id == seg.match_id
+        MatchDB.id == seg.match_id, MatchDB.world_id == world.id,
     ).first()
     if not match or match.is_completed:
+        if match and tournament_booking:
+            settle_bout(db, show, tournament_booking, match)
         return show_momentum, events, None
 
     competitors = db.query(GameWrestlerDB).join(
@@ -292,6 +312,10 @@ def _simulate_match_segment(
         description = f"Match cancelled at {show.name}: {names} {verb} {reason}."
         log_event("match_cancelled", description, [w.id for w in competitors], importance=5)
         events.append(description)
+        if tournament_booking:
+            settle_bout(db, show, tournament_booking, match, frozenset(
+                w.id for w in competitors if not w.is_active or w.is_injured
+            ))
         return show_momentum, events, None
 
     # Determine card position from segment index
@@ -381,7 +405,7 @@ def _simulate_match_segment(
             for loser_id in losers:
                 stable_svc.process_match_result_for_stables(
                     db, result.winner_id, loser_id,
-                    world.id, show.game_date,
+                    world.id, show.game_date, commit=False,
                 )
         except (ValueError, AttributeError) as e:
             logger.debug("Stable match processing skipped: %s", e)
@@ -411,6 +435,9 @@ def _simulate_match_segment(
         )
         seg.is_completed = False
         seg.rating = None
+
+    if tournament_booking:
+        settle_bout(db, show, tournament_booking, match)
 
     return show_momentum, events, title_change
 

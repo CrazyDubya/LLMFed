@@ -5,6 +5,7 @@ World management service - creating worlds, players, and managing game state.
 import logging
 import random
 from datetime import datetime, timedelta
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from models.game_models import (
@@ -579,6 +580,16 @@ def _create_player_wrestler(db: Session, world: WorldDB, kwargs: dict) -> GameWr
 # ---------------------------------------------------------------------------
 # World queries
 # ---------------------------------------------------------------------------
+
+def lock_world_for_tick(db: Session, world_id: str) -> WorldDB | None:
+    """Serialize show and calendar writes with the daily tick; hold until commit."""
+    if db.get_bind().dialect.name == "sqlite":
+        # SQLite ignores SELECT FOR UPDATE; acquire its write lock without changing the world.
+        db.execute(update(WorldDB).where(WorldDB.id == world_id).values(
+            current_tick=WorldDB.current_tick, updated_at=WorldDB.updated_at,
+        ).execution_options(synchronize_session=False))
+    return db.query(WorldDB).filter_by(id=world_id).populate_existing().with_for_update().one_or_none()
+
 
 def get_world(db: Session, world_id: str) -> WorldDB:
     """Get a world by ID."""

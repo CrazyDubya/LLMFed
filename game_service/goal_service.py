@@ -293,9 +293,9 @@ def _estimate_goal_progress(db: Session, wrestler: GameWrestlerDB, goal: Wrestle
         return int(max(0, min(100, (wrestler.draw_rating or 0) / GOAL_TOP_DRAW_RATING * 100)))
 
     if gt in ("earn_respect", "prove_doubters_wrong"):
-        pop_pct = (wrestler.popularity or 0) / GOAL_EARN_RESPECT_POP * 100
-        morale_pct = (wrestler.morale or 0) / GOAL_EARN_RESPECT_MORALE * 100
-        return int(max(0, min(100, (pop_pct + morale_pct) / 2)))
+        pop_pct = max(0, min(100, (wrestler.popularity or 0) / GOAL_EARN_RESPECT_POP * 100))
+        morale_pct = max(0, min(100, (wrestler.morale or 0) / GOAL_EARN_RESPECT_MORALE * 100))
+        return int((pop_pct + morale_pct) / 2)
 
     if gt == "make_it_to_main_event":
         return tier_progress

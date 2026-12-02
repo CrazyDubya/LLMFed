@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from models.game_models import (
     ChampionshipDB, PPVEventDB, BookingVisionDB, GameFederationDB,
-    WrestlerPushDB,
+    GameWrestlerDB, ShowDB, WorldDB, WrestlerPushDB,
 )
 
 logger = logging.getLogger(__name__)
@@ -55,6 +55,85 @@ PPV_THEMES = [
     "championship",      # Every title defended
     "grudge_matches",    # More feuds (weighted higher)
 ]
+
+
+def list_announced_ppvs(db: Session, world: WorldDB) -> list[dict]:
+    events = db.query(PPVEventDB, GameFederationDB.name).join(
+        GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id,
+    ).filter(
+        PPVEventDB.world_id == world.id,
+        GameFederationDB.world_id == world.id,
+        PPVEventDB.scheduled_date >= world.current_game_date,
+        PPVEventDB.show_id.is_(None),
+        PPVEventDB.is_completed.is_(False),
+    ).order_by(PPVEventDB.scheduled_date, PPVEventDB.name, PPVEventDB.id).all()
+    cards = {}
+    wrestler_ids = set()
+    for event, _ in events:
+        card = [
+            (match, is_main_event)
+            for match, is_main_event in (
+                [(event.planned_main_event or {}, True)]
+                + [(match, False) for match in event.planned_matches or []]
+            )
+            if match.get("status") == "ink" and match.get("wrestler_ids")
+        ]
+        cards[event.id] = card
+        for match, _ in card:
+            wrestler_ids.update(match["wrestler_ids"])
+
+    names = dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(
+        GameWrestlerDB.world_id == world.id, GameWrestlerDB.id.in_(wrestler_ids),
+    ).all()) if wrestler_ids else {}
+    return [
+        {
+            "id": event.id,
+            "name": event.name,
+            "theme": event.theme,
+            "scheduled_date": event.scheduled_date,
+            "federation_id": event.federation_id,
+            "federation_name": federation_name,
+            "announced_matches": [
+                {
+                    "wrestler_names": [names[wrestler_id] for wrestler_id in match["wrestler_ids"]],
+                    "match_type": match.get("match_type") or "singles",
+                    "is_main_event": is_main_event,
+                }
+                for match, is_main_event in cards[event.id]
+                if all(wrestler_id in names for wrestler_id in match["wrestler_ids"])
+            ],
+        }
+        for event, federation_name in events
+    ]
+
+
+def schedule_ppv(
+    db: Session, world: WorldDB, federation_id: str, name: str, theme: str | None, scheduled_date: str,
+) -> PPVEventDB:
+    from game_service.show_service import validate_show_date
+
+    name = name.strip()
+    theme = theme.strip() if theme else None
+    if not name or len(name) > 100:
+        raise ValueError("PPV name must be between 1 and 100 characters")
+    if theme and len(theme) > 50:
+        raise ValueError("PPV theme must be at most 50 characters")
+    validate_show_date(scheduled_date)
+    if scheduled_date <= world.current_game_date:
+        raise ValueError("PPV date must be after the current game date")
+    if db.query(PPVEventDB.id).filter_by(
+        world_id=world.id, federation_id=federation_id, name=name, scheduled_date=scheduled_date,
+    ).first() or db.query(ShowDB.id).filter_by(
+        world_id=world.id, federation_id=federation_id, name=name, game_date=scheduled_date, show_type="ppv",
+    ).first():
+        raise ValueError("A PPV with that name is already scheduled for that date")
+    event = PPVEventDB(
+        world_id=world.id, federation_id=federation_id, name=name, theme=theme or None,
+        scheduled_date=scheduled_date,
+    )
+    db.add(event)
+    db.flush()
+    return event
 
 
 # ---------------------------------------------------------------------------
@@ -226,17 +305,16 @@ def ink_ppv_match(ppv: PPVEventDB, wrestler_ids: List[str]):
     # Check main event
     me = ppv.planned_main_event or {}
     if set(me.get("wrestler_ids", [])) == set(wrestler_ids):
-        me["status"] = "ink"
-        ppv.planned_main_event = me
+        ppv.planned_main_event = {**me, "status": "ink"}
         return
 
     # Check undercard
     matches = list(ppv.planned_matches or [])
-    for m in matches:
+    for index, m in enumerate(matches):
         if set(m.get("wrestler_ids", [])) == set(wrestler_ids):
-            m["status"] = "ink"
-            break
-    ppv.planned_matches = matches
+            matches[index] = {**m, "status": "ink"}
+            ppv.planned_matches = matches
+            return
 
 
 def plan_ppv_card_from_vision(
@@ -350,14 +428,14 @@ def rollover_ppv_calendar(
     federation: GameFederationDB,
     new_year_start: str,
 ):
-    """Generate next year's PPV calendar. Called when current year's events are done."""
-    # Check if next year's PPVs already exist
-    existing = db.query(PPVEventDB).filter(
+    """Generate the new year's PPVs unless its generated crown jewel already exists."""
+    existing_crown_jewel = db.query(PPVEventDB.id).filter(
         PPVEventDB.federation_id == federation.id,
-        PPVEventDB.scheduled_date >= new_year_start,
-    ).count()
+        PPVEventDB.scheduled_date.startswith(new_year_start[:5]),
+        PPVEventDB.is_crown_jewel.is_(True),
+    ).first()
 
-    if existing > 0:
-        return  # Already have next year planned
+    if existing_crown_jewel is not None:
+        return
 
     return generate_ppv_calendar(db, federation, new_year_start)
