@@ -14,6 +14,7 @@ import { useGame } from '../context/GameContext';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import LiveFeed from '../components/LiveFeed';
 import SchedulerControls from '../components/SchedulerControls';
+import PPVCalendarPanel from '../components/PPVCalendarPanel';
 import { getErrorMessage } from '../utils/errors';
 
 const pageSize = 25;
@@ -42,22 +43,36 @@ export default function ShowsHubPage() {
 function ShowsHub({ worldId }: { worldId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { federationId, playerType } = useGame();
   const tickBurst = useRef<TickBurst | null>(null);
   const [filter, setFilter] = useState<ShowStatus>('all');
   const [page, setPage] = useState(0);
-  const [federationId, setFederationId] = useState('');
+  const [promotionFilter, setPromotionFilter] = useState('');
   const promotions = useQuery({
     queryKey: ['world-federations', worldId],
     queryFn: () => api.listFederations(worldId),
     retry: false,
   });
   const { data, error, isFetching, isPending, isPlaceholderData, refetch } = useQuery({
-    queryKey: ['world-shows', worldId, federationId, filter, page],
-    queryFn: ({ signal }) => api.getWorldShowsPage(worldId, filter, pageSize, page * pageSize, federationId || undefined, signal),
-    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[2] === federationId ? previous : undefined,
+    queryKey: ['world-shows', worldId, promotionFilter, filter, page],
+    queryFn: ({ signal }) => api.getWorldShowsPage(worldId, filter, pageSize, page * pageSize, promotionFilter || undefined, signal),
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[2] === promotionFilter ? previous : undefined,
     retry: false,
   });
   const totalPages = Math.ceil((data?.counts[filter] ?? 0) / pageSize);
+  const calendarKey = ['world-ppv-calendar', worldId];
+  const calendar = useQuery({
+    queryKey: calendarKey,
+    queryFn: ({ signal }) => api.getPPVCalendar(worldId, signal),
+    retry: false,
+  });
+  const refreshCalendar = async () => {
+    await queryClient.cancelQueries({ queryKey: calendarKey });
+    await queryClient.invalidateQueries({ queryKey: calendarKey });
+  };
+  const calendarEntries = (calendar.data?.events ?? []).filter(event => !data?.shows.some(show =>
+    show.show_type === 'ppv' && show.federation_id === event.federation_id
+    && show.name === event.name && show.game_date === event.scheduled_date));
   const refreshShows = async () => {
     const queryKey = ['world-shows', worldId];
     const activeQuery = queryClient.getQueryCache().find({ queryKey, exact: false, type: 'active' });
@@ -90,6 +105,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
   const { connected, eventLog } = useWorldSocket(worldId, {
     onTick: event => {
       if (event.world_id && event.world_id !== worldId) return;
+      void refreshCalendar();
       // Each tick frame opens a new burst, even if a snapshot restored an earlier tick.
       const burst = Number.isFinite(event.tick) ? { covered: false, running: false, retry: false } : null;
       tickBurst.current = burst;
@@ -104,6 +120,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
     },
     onReconnect: () => {
       tickBurst.current = null;
+      void refreshCalendar();
       void refreshShows().catch(() => {});
     },
   });
@@ -133,6 +150,16 @@ function ShowsHub({ worldId }: { worldId: string }) {
       </header>
 
       <div className="max-w-6xl mx-auto px-6 mt-6">
+        <PPVCalendarPanel
+          worldId={worldId}
+          federationId={playerType === 'promoter' ? federationId : null}
+          gameDate={calendar.data?.current_game_date}
+          events={calendarEntries}
+          error={calendar.error}
+          loading={calendar.isPending}
+          refreshing={calendar.isFetching}
+          onRefresh={refreshCalendar}
+        />
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
           {/* Main content */}
           <div className="lg:col-span-3">
@@ -162,9 +189,9 @@ function ShowsHub({ worldId }: { worldId: string }) {
               <label className="flex items-center gap-2 text-sm text-gray-400 sm:ml-auto">
                 Promotion
                 <select
-                  value={federationId}
+                  value={promotionFilter}
                   onChange={event => {
-                    setFederationId(event.target.value);
+                    setPromotionFilter(event.target.value);
                     setPage(0);
                   }}
                   className="rounded border border-gray-700 bg-[#1a1a24] px-3 py-1.5 text-gray-200"
@@ -222,77 +249,88 @@ function ShowsHub({ worldId }: { worldId: string }) {
             ) : (
               <div className="space-y-3">
                 {data.shows.map(show => (
-                  <Link
-                    key={show.id}
-                    to={`/show/${show.id}`}
-                    className="block bg-[#1a1a24] rounded-lg border border-gray-800 hover:border-gray-700 transition overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
-                  >
-                    <div className="flex items-center justify-between p-4">
-                      {/* Left: show info */}
-                      <div className="flex-1">
-                        <div className="flex items-center gap-2 mb-1">
-                          <span className={`px-2 py-0.5 rounded text-xs font-medium ${
-                            typeColors[show.show_type] || 'bg-gray-800 text-gray-300'
-                          }`}>
-                            {show.show_type.toUpperCase()}
-                          </span>
-                          <h3 className="text-lg font-semibold text-white">{show.name}</h3>
-                          {show.is_canceled ? (
-                            <span className="px-2 py-0.5 rounded text-xs bg-gray-800 text-gray-300">
-                              CANCELED
+                  <div key={show.id} className="flex flex-wrap items-center rounded-lg border border-gray-800 bg-[#1a1a24] transition hover:border-gray-700">
+                    <Link
+                      to={`/show/${show.id}`}
+                      className="block min-w-0 flex-1 rounded-lg overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
+                    >
+                      <div className="flex items-center justify-between p-4">
+                        {/* Left: show info */}
+                        <div className="flex-1">
+                          <div className="flex items-center gap-2 mb-1">
+                            <span className={`px-2 py-0.5 rounded text-xs font-medium ${
+                              typeColors[show.show_type] || 'bg-gray-800 text-gray-300'
+                            }`}>
+                              {show.show_type.toUpperCase()}
                             </span>
-                          ) : show.is_completed && (
-                            <span className="px-2 py-0.5 rounded text-xs bg-green-900/50 text-green-300">
-                              COMPLETED
-                            </span>
-                          )}
+                            <h3 className="text-lg font-semibold text-white">{show.name}</h3>
+                            {show.is_canceled ? (
+                              <span className="px-2 py-0.5 rounded text-xs bg-gray-800 text-gray-300">
+                                CANCELED
+                              </span>
+                            ) : show.is_completed && (
+                              <span className="px-2 py-0.5 rounded text-xs bg-green-900/50 text-green-300">
+                                COMPLETED
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-4 text-sm text-gray-400">
+                            <span>{show.game_date}</span>
+                            <span>{show.federation_name}</span>
+                            {show.venue && <span>{show.venue}</span>}
+                          </div>
                         </div>
-                        <div className="flex items-center gap-4 text-sm text-gray-400">
-                          <span>{show.game_date}</span>
-                          <span>{show.federation_name}</span>
-                          {show.venue && <span>{show.venue}</span>}
-                        </div>
-                      </div>
 
-                      {/* Right: stats (completed shows only) */}
-                      {show.is_completed && (
-                        <div className="flex items-center gap-6 text-right">
-                          {show.overall_rating != null && (
-                            <div>
-                              <div className="text-amber-400 text-lg font-bold">
-                                {ratingStars(show.overall_rating)}
+                        {/* Right: stats (completed shows only) */}
+                        {show.is_completed && (
+                          <div className="flex items-center gap-6 text-right">
+                            {show.overall_rating != null && (
+                              <div>
+                                <div className="text-amber-400 text-lg font-bold">
+                                  {ratingStars(show.overall_rating)}
+                                </div>
+                                <div className="text-xs text-gray-500">{show.overall_rating.toFixed(1)}</div>
                               </div>
-                              <div className="text-xs text-gray-500">{show.overall_rating.toFixed(1)}</div>
-                            </div>
-                          )}
-                          {show.attendance != null && (
-                            <div>
-                              <div className="text-white font-semibold">
-                                {show.attendance.toLocaleString()}
+                            )}
+                            {show.attendance != null && (
+                              <div>
+                                <div className="text-white font-semibold">
+                                  {show.attendance.toLocaleString()}
+                                </div>
+                                <div className="text-xs text-gray-500">attendance</div>
                               </div>
-                              <div className="text-xs text-gray-500">attendance</div>
-                            </div>
-                          )}
-                          {show.gate_revenue != null && (
-                            <div>
-                              <div className="text-green-400 font-semibold">
-                                ${(show.gate_revenue / 1000).toFixed(0)}k
+                            )}
+                            {show.gate_revenue != null && (
+                              <div>
+                                <div className="text-green-400 font-semibold">
+                                  ${(show.gate_revenue / 1000).toFixed(0)}k
+                                </div>
+                                <div className="text-xs text-gray-500">gate</div>
                               </div>
-                              <div className="text-xs text-gray-500">gate</div>
-                            </div>
-                          )}
-                          {show.tv_rating != null && (
-                            <div>
-                              <div className="text-blue-400 font-semibold">
-                                {show.tv_rating.toFixed(1)}
+                            )}
+                            {show.tv_rating != null && (
+                              <div>
+                                <div className="text-blue-400 font-semibold">
+                                  {show.tv_rating.toFixed(1)}
+                                </div>
+                                <div className="text-xs text-gray-500">TV rating</div>
                               </div>
-                              <div className="text-xs text-gray-500">TV rating</div>
-                            </div>
-                          )}
-                        </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </Link>
+                    {playerType === 'promoter' && federationId && show.federation_id === federationId
+                      && !show.is_completed && !show.is_canceled && (
+                        <Link
+                          to={`/show/${show.id}/book`}
+                          aria-label={`Edit card: ${show.name}`}
+                          className={`mx-4 my-2 ${pageButtonClass}`}
+                        >
+                          Edit card
+                        </Link>
                       )}
-                    </div>
-                  </Link>
+                  </div>
                 ))}
               </div>
             )}

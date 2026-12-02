@@ -160,6 +160,31 @@ class TestWorldTicker:
             assert show.is_completed is bool(show.segments)
             assert show.is_canceled is not bool(show.segments)
 
+    @pytest.mark.parametrize("announcement_date", ["2027-06-01", "2028-06-01"])
+    def test_annual_ppv_calendar_preserves_manual_announcements(self, db_session, announcement_date):
+        world = WorldDB(name="PPV Calendar World", current_game_date="2026-12-31")
+        fed = GameFederationDB(world=world, name="Player Promotion", is_npc=False)
+        db_session.add_all([world, fed])
+        db_session.flush()
+        manual = ppv_calendar_service.schedule_ppv(
+            db_session, world, fed.id, "Promoter Showcase", "showcase", announcement_date,
+        )
+        db_session.commit()
+
+        WorldTicker(db_session, world.id).tick()
+
+        events = db_session.query(PPVEventDB).filter_by(world_id=world.id, federation_id=fed.id)
+        annual_events = events.filter(
+            PPVEventDB.id != manual.id, PPVEventDB.scheduled_date.startswith("2027-"),
+        )
+        assert annual_events.count() > 1
+        assert annual_events.filter_by(is_crown_jewel=True).count() == 1
+        assert manual.id in {event["id"] for event in ppv_calendar_service.list_announced_ppvs(db_session, world)}
+
+        count = events.count()
+        ppv_calendar_service.rollover_ppv_calendar(db_session, fed, world.current_game_date)
+        assert events.count() == count
+
     @pytest.mark.parametrize("npc_count", [0, 3])
     def test_npc_decisions_batch_todays_ppv_lookup(self, db_session, monkeypatch, npc_count):
         game_date = "2026-01-05"
@@ -424,6 +449,25 @@ class TestWorldTicker:
         assert world.current_game_date == "2026-01-08"
         assert world.current_tick == 7
         assert len(result["day_results"]) == 7
+
+    def test_failed_multi_day_tick_does_not_commit_earlier_days(self, db_session, world_with_player, monkeypatch):
+        world, _ = world_with_player
+        world_id = world.id
+        ticker = WorldTicker(db_session, world_id)
+        create_due_ppvs = ticker._create_due_promoter_ppvs
+
+        def fail_on_second_day(game_date):
+            if game_date == "2026-01-03":
+                raise RuntimeError("Second day failed")
+            create_due_ppvs(game_date)
+
+        monkeypatch.setattr(ticker, "_create_due_promoter_ppvs", fail_on_second_day)
+        with pytest.raises(RuntimeError, match="Second day failed"):
+            ticker.tick(7)
+
+        db_session.rollback()
+        assert db_session.get(WorldDB, world_id).current_game_date == "2026-01-01"
+        assert db_session.get(WorldDB, world_id).current_tick == 0
 
     def test_tick_processes_player_actions(self, db_session, world_with_player):
         world, player = world_with_player
