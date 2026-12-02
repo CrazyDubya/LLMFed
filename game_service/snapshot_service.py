@@ -10,6 +10,7 @@ import json
 import logging
 import threading
 import uuid
+import zlib
 from datetime import datetime, timezone
 from typing import Dict, Any, Iterable, List, Optional
 
@@ -30,6 +31,24 @@ def get_world_lock(world_id: str) -> threading.RLock:
             lock = threading.RLock()
             _world_locks[world_id] = lock
         return lock
+
+
+def _mint_federation_id(orig_id: str, used_ids: set) -> str:
+    """Mint a fresh UUIDv4 whose crc32 % 7 matches orig_id's weekly show day."""
+    target_day = zlib.crc32(orig_id.encode()) % 7
+    new_id = str(uuid.uuid4())
+    if new_id not in used_ids and new_id != orig_id and zlib.crc32(new_id.encode()) % 7 == target_day:
+        return new_id
+    prefix = new_id[:-2]
+    for suffix in range(256):
+        candidate = f"{prefix}{suffix:02x}"
+        if (
+            candidate != orig_id
+            and candidate not in used_ids
+            and zlib.crc32(candidate.encode()) % 7 == target_day
+        ):
+            return candidate
+    return new_id
 
 
 def _utc_now():
@@ -305,6 +324,7 @@ def restore_snapshot(
     # references those rows by id.
     preserve_ids = not create_new_world and new_world_id == old_world_id
     id_map: Dict[str, str] = {old_world_id: new_world_id}
+    used_ids = {new_world_id}
     for table_name, rows in tables.items():
         model_cls = model_by_table.get(table_name)
         if model_cls is None:
@@ -312,7 +332,14 @@ def restore_snapshot(
         pk_is_string = isinstance(model_cls.id.type, StringType)
         for row in rows:
             if pk_is_string and "id" in row and row["id"]:
-                id_map[row["id"]] = row["id"] if preserve_ids else str(uuid.uuid4())
+                if preserve_ids:
+                    minted_id = row["id"]
+                elif table_name == "game_federations":
+                    minted_id = _mint_federation_id(row["id"], used_ids)
+                else:
+                    minted_id = str(uuid.uuid4())
+                id_map[row["id"]] = minted_id
+                used_ids.add(minted_id)
 
     def _remap(value):
         if isinstance(value, dict):

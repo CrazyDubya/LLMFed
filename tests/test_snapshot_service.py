@@ -706,6 +706,38 @@ class TestDatabaseCheckpoints:
         assert branch_rels[0].wrestler1_id < branch_rels[0].wrestler2_id
         assert branch_rels[0].matches_together == 5
 
+    def test_branch_preserves_npc_promotion_weekly_show_days(
+        self, db_session, world_with_data
+    ):
+        import zlib
+        from models.federation_models import GameFederationDB
+
+        feds = [
+            GameFederationDB(world_id=world_with_data.id, name=f"NPC Fed {i}", is_npc=True)
+            for i in range(10)
+        ]
+        db_session.add_all(feds)
+        db_session.commit()
+
+        orig_ids = {f.name: f.id for f in feds}
+        orig_days = {f.name: zlib.crc32(f.id.encode()) % 7 for f in feds}
+
+        snapshot = create_snapshot(db_session, world_with_data.id, name="Schedule Save")
+        result = restore_snapshot(db_session, snapshot["data"], create_new_world=True)
+        branch_feds = (
+            db_session.query(GameFederationDB)
+            .filter_by(world_id=result["world_id"], is_npc=True)
+            .all()
+        )
+        branch_by_name = {f.name: f for f in branch_feds if f.name in orig_ids}
+        assert set(branch_by_name.keys()) == set(orig_ids.keys())
+
+        for name, orig_id in orig_ids.items():
+            branch_id = branch_by_name[name].id
+            assert branch_id != orig_id
+            assert zlib.crc32(branch_id.encode()) % 7 == orig_days[name]
+
+
 
 
 
