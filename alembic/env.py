@@ -19,6 +19,8 @@ import models.game_models  # noqa: F401
 
 config = context.config
 database_url = make_url(DATABASE_URL)
+if database_url.drivername == "postgresql":
+    database_url = database_url.set(drivername="postgresql+psycopg2")
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
