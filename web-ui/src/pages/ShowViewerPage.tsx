@@ -1,17 +1,19 @@
 import { useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useNavigate } from 'react-router-dom';
-import { api, ApiError, type ShowSummary } from '../api/client';
+import { api, ApiError, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, type PromoDetails } from '../utils/promo';
+import { formatSlot } from '../utils/showSlots';
 
 interface Segment extends PromoDetails {
   id: string;
   position: number;
   segment_type: string;
   match_id: string | null;
+  slot?: SlotFormat | null;
   planned_duration_minutes: number;
   actual_duration_minutes: number | null;
   rating: number | null;
@@ -390,6 +392,8 @@ export default function ShowViewerPage() {
                       <p role="status" className="mt-3 text-sm text-gray-400">Loading match details...</p>
                     )}
                   </div>
+                ) : seg.slot ? (
+                  <p className="text-gray-300">{formatSlot(seg.segment_type, seg.slot, seg.planned_duration_minutes)}</p>
                 ) : seg.segment_type === 'promo' ? (
                   <p className="text-gray-300">{formatPromo(seg)}</p>
                 ) : (

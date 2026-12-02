@@ -3,6 +3,7 @@
 import logging
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
@@ -198,8 +199,14 @@ async def api_advance_world(
     db: Session = Depends(get_db_sync),
 ):
     """Advance the world by N game days."""
+    result, response = await run_in_threadpool(_advance_world, db, world_id, days, current_user.user_id)
+    await websocket_hub.publish_tick(world_id, result, auto=False)
+    return response
+
+
+def _advance_world(db: Session, world_id: str, days: int, user_id: str) -> tuple[dict, WorldTickStatus]:
     try:
-        get_player_for_user(db, current_user.user_id, world_id)
+        get_player_for_user(db, user_id, world_id)
     except ValueError:
         raise HTTPException(status_code=404, detail="No player in this world")
 
@@ -207,14 +214,10 @@ async def api_advance_world(
         raise HTTPException(status_code=400, detail="days must be 1-30")
 
     try:
-        import asyncio
         from game_service.snapshot_service import get_world_lock
 
-        def _tick_locked():
-            with get_world_lock(world_id):
-                return WorldTicker(db, world_id).tick(days)
-
-        result = await asyncio.to_thread(_tick_locked)
+        with get_world_lock(world_id):
+            result = WorldTicker(db, world_id).tick(days)
 
         world = get_world(db, world_id)
         pending = db.query(PlayerActionDB).filter(
@@ -224,9 +227,7 @@ async def api_advance_world(
 
         events_today = result["day_results"][-1]["events"] if result["day_results"] else []
 
-        await websocket_hub.publish_tick(world_id, result, auto=False)
-
-        return WorldTickStatus(
+        return result, WorldTickStatus(
             world_id=world_id,
             current_game_date=world.current_game_date,
             current_tick=world.current_tick,

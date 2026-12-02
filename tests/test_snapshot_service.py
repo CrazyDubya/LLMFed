@@ -79,6 +79,44 @@ class TestCreateSnapshot:
 
 
 class TestRestoreSnapshot:
+    def test_branch_remaps_a_booked_tournament_bout(self, db_session, world_with_data):
+        from game_service.promoter_tournament_service import book_bout, create_promoter_tournament, tournament_view
+        from game_service.show_service import get_show_card
+        from game_service.tournament_service import TournamentFormat
+        from models.game_models import ContractDB, GameFederationDB, GameWrestlerDB, ShowDB
+        from models.tournament_models import PromoterTournamentDB
+
+        world_id = world_with_data.id
+        fed = GameFederationDB(world_id=world_id, name="Cup Fed")
+        wrestlers = [GameWrestlerDB(world_id=world_id, name=name) for name in ("A", "B")]
+        db_session.add_all([fed, *wrestlers])
+        db_session.flush()
+        db_session.add_all([
+            ContractDB(world_id=world_id, federation_id=fed.id, wrestler_id=w.id, start_date="2026-01-01")
+            for w in wrestlers
+        ])
+        show = ShowDB(world_id=world_id, federation_id=fed.id, name="Opening", game_date="2026-01-02")
+        db_session.add(show)
+        db_session.flush()
+        cup = create_promoter_tournament(
+            db_session, world_id, fed.id, "Cup", TournamentFormat.DOUBLE_ELIMINATION, [w.id for w in wrestlers],
+        )
+        first_bout = tournament_view(db_session, cup)["bouts"][0]["match_id"]
+        book_bout(db_session, world_id, fed.id, cup.id, first_bout, show.id)
+        original = tournament_view(db_session, cup)["bouts"][0]
+
+        branch = restore_snapshot(db_session, create_snapshot(db_session, world_id)["data"], create_new_world=True)
+        restored = db_session.query(PromoterTournamentDB).filter_by(world_id=branch["world_id"]).one()
+        assert restored.id != cup.id
+        view = tournament_view(db_session, restored)
+        booked = view["bouts"][0]
+        assert booked["status"] == "booked"
+        assert booked["show_id"] != original["show_id"]
+        assert booked["match_result_id"] != original["match_result_id"]
+        assert booked["match_result_id"] == get_show_card(db_session, booked["show_id"])[0].match_id
+        assert booked["participant_a_id"] == view["participants"][0]["wrestler_id"]
+        assert booked["participant_a_id"] != original["participant_a_id"]
+
     @pytest.mark.parametrize("via_http", [False, True], ids=["service", "http"])
     def test_branch_remaps_world_config(self, db_session, world_with_data, via_http):
         from fastapi import FastAPI
@@ -667,6 +705,37 @@ class TestDatabaseCheckpoints:
         assert len(branch_rels) == 1
         assert branch_rels[0].wrestler1_id < branch_rels[0].wrestler2_id
         assert branch_rels[0].matches_together == 5
+
+    def test_branch_preserves_npc_promotion_weekly_show_days(
+        self, db_session, world_with_data
+    ):
+        import zlib
+        from models.federation_models import GameFederationDB
+
+        feds = [
+            GameFederationDB(world_id=world_with_data.id, name=f"NPC Fed {i}", is_npc=True)
+            for i in range(10)
+        ]
+        db_session.add_all(feds)
+        db_session.commit()
+
+        orig_ids = {f.name: f.id for f in feds}
+        orig_days = {f.name: zlib.crc32(f.id.encode()) % 7 for f in feds}
+
+        snapshot = create_snapshot(db_session, world_with_data.id, name="Schedule Save")
+        result = restore_snapshot(db_session, snapshot["data"], create_new_world=True)
+        branch_feds = (
+            db_session.query(GameFederationDB)
+            .filter_by(world_id=result["world_id"], is_npc=True)
+            .all()
+        )
+        branch_by_name = {f.name: f for f in branch_feds if f.name in orig_ids}
+        assert set(branch_by_name.keys()) == set(orig_ids.keys())
+
+        for name, orig_id in orig_ids.items():
+            branch_id = branch_by_name[name].id
+            assert branch_id != orig_id
+            assert zlib.crc32(branch_id.encode()) % 7 == orig_days[name]
 
     def test_branch_does_not_leak_unmapped_foreign_keys_to_original_world(
         self, db_session, world_with_data

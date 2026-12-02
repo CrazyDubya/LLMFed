@@ -347,6 +347,12 @@ def _resolve_double_elimination_byes(bracket: TournamentBracket) -> None:
                 continue
             match.winner_id = match.participant_a_id or match.participant_b_id
             match.status = MatchStatus.BYE
+            if match.is_final:
+                bracket.winner_id = match.winner_id
+                bracket.is_complete = True
+                if match.stage == "grand_final":
+                    next(m for m in bracket.matches if m.stage == "reset_final").status = MatchStatus.SKIPPED
+                continue
             _route_outcome(bracket, match, "winner", match.winner_id)
             _route_outcome(bracket, match, "loser", None)
             changed = True
@@ -462,6 +468,51 @@ def _advance_winner(bracket: TournamentBracket, match: TournamentMatch) -> None:
         next_match.participant_b_id = match.winner_id
 
 
+def _resolve_single_elimination_walkovers(bracket: TournamentBracket) -> None:
+    finished = (MatchStatus.COMPLETED, MatchStatus.BYE)
+    for match in bracket.matches:
+        if (match.round_number == 1 or match.status != MatchStatus.PENDING
+                or (match.participant_a_id and match.participant_b_id)):
+            continue
+        sources = [m for m in bracket.matches if m.next_match_id == match.match_id]
+        if len(sources) != 2 or any(m.status not in finished for m in sources):
+            continue
+        match.winner_id = match.participant_a_id or match.participant_b_id
+        match.status = MatchStatus.BYE
+        _advance_winner(bracket, match)
+        if match.is_final:
+            bracket.winner_id = match.winner_id
+            bracket.is_complete = True
+    bracket.current_round = min(
+        (m.round_number for m in bracket.matches if m.status not in finished),
+        default=bracket.total_rounds,
+    )
+
+
+def record_double_forfeit(bracket: TournamentBracket, match_id: str) -> None:
+    """Eliminate both unavailable entrants without sending either down the bracket."""
+    match = next((m for m in bracket.matches if m.match_id == match_id), None)
+    if (bracket.is_complete or match is None or match.status != MatchStatus.IN_PROGRESS
+            and not match.is_ready()):
+        raise ValueError("Match is not ready for a forfeit")
+    match.status = MatchStatus.COMPLETED
+    for participant in bracket.participants:
+        if participant.wrestler_id in (match.participant_a_id, match.participant_b_id):
+            participant.losses += 1
+            participant.eliminated = True
+    if match.is_final:
+        bracket.is_complete = True
+        if match.stage == "grand_final":
+            next(m for m in bracket.matches if m.stage == "reset_final").status = MatchStatus.SKIPPED
+    elif bracket.format == TournamentFormat.DOUBLE_ELIMINATION:
+        _route_outcome(bracket, match, "winner", None)
+        _route_outcome(bracket, match, "loser", None)
+        _resolve_double_elimination_byes(bracket)
+        _update_double_elimination_round(bracket)
+    else:
+        _resolve_single_elimination_walkovers(bracket)
+
+
 def record_match_result(
     bracket: TournamentBracket,
     match_id: str,
@@ -535,6 +586,12 @@ def record_match_result(
     if completed_in_round >= total_in_round and not bracket.is_complete:
         bracket.current_round += 1
 
+    if bracket.format == TournamentFormat.SINGLE_ELIMINATION and not bracket.is_complete:
+        _resolve_single_elimination_walkovers(bracket)
+        if bracket.is_complete:
+            result["tournament_complete"] = True
+            result["tournament_winner_id"] = bracket.winner_id
+
     return result
 
 
@@ -591,10 +648,10 @@ def _record_double_elimination_result(
     result = {
         "match_id": match.match_id, "winner_id": winner_id,
         "loser_id": match.loser_id, "round": match.round_number,
-        "is_final": match.is_final, "tournament_complete": complete,
+        "is_final": match.is_final, "tournament_complete": bracket.is_complete,
     }
-    if complete:
-        result["tournament_winner_id"] = winner_id
+    if bracket.is_complete:
+        result["tournament_winner_id"] = bracket.winner_id
     return result
 
 
