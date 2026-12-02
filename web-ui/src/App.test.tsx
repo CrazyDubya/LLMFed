@@ -186,6 +186,7 @@ it('remembers the original world when opening a server-backed checkpoint on a fr
         player: branchPlayer,
       });
     }
+    if (path.endsWith('/audience')) return Response.json({ current: null, shows: [] });
     if (path === '/game/worlds/branch-world-1/my-player') return Response.json(branchPlayer);
     if (path === '/game/worlds/orig-world-1/my-player') return Response.json(origPlayer);
     if (path === '/game/worlds/branch-world-1') return Response.json({ current_game_date: '2026-01-01' });
