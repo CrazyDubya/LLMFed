@@ -520,6 +520,11 @@ def _create_player_federation(db: Session, world_id: str, kwargs: dict) -> GameF
         name=f"{fed.short_name} Championship",
         prestige=20,
     ))
+    db.flush()
+
+    # A suggested creative plan; it fills in once the roster is big enough.
+    from game_service import creative_plan_service
+    creative_plan_service.sync_player_vision(db, fed, creative_plan_service.current_date(db, world_id))
 
     return fed
 

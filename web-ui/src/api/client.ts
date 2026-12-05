@@ -53,6 +53,33 @@ export interface TalentMarket {
   offers: TalentOffer[];
 }
 
+export type IntentStatus = 'pending' | 'granted' | 'denied' | 'expired' | 'fulfilled';
+export type IntentDecision = 'grant' | 'deny' | 'defer';
+
+export interface WrestlerIntent {
+  id: string;
+  world_id: string;
+  federation_id: string | null;
+  wrestler_id: string;
+  wrestler_name: string | null;
+  intent_type: string;
+  target_wrestler_id: string | null;
+  target_wrestler_name: string | null;
+  championship_id: string | null;
+  payload: Record<string, unknown>;
+  source: 'agent' | 'player';
+  status: IntentStatus;
+  created_date: string | null;
+  resolved_date: string | null;
+  resolution_note: string | null;
+}
+
+export interface FederationIntents {
+  federation_id: string;
+  pending_count: number;
+  intents: WrestlerIntent[];
+}
+
 export interface WorldNewsArticle {
   id: string;
   headline: string;
@@ -680,4 +707,21 @@ export const api = {
       `/worlds/${encodeURIComponent(worldId)}/llm-settings`,
       { method: 'PUT', body: JSON.stringify(update) },
     ),
+
+  // Wrestler requests to the booker (Locker Room)
+  getFederationIntents: (fedId: string, status?: string, signal?: AbortSignal) =>
+    request<FederationIntents>(
+      `/federations/${encodeURIComponent(fedId)}/intents${status ? `?status=${encodeURIComponent(status)}` : ''}`,
+      { signal },
+    ),
+
+  getWrestlerIntents: (wrestlerId: string, signal?: AbortSignal) =>
+    request<{ wrestler_id: string; intents: WrestlerIntent[] }>(
+      `/wrestlers/${encodeURIComponent(wrestlerId)}/intents`, { signal },
+    ),
+
+  resolveIntent: (intentId: string, decision: IntentDecision, note?: string) =>
+    request<WrestlerIntent>(`/intents/${encodeURIComponent(intentId)}/resolve`, {
+      method: 'POST', body: JSON.stringify({ decision, ...(note ? { note } : {}) }),
+    }),
 };

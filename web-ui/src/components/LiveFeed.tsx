@@ -6,6 +6,12 @@
  */
 
 import { type WorldEvent } from '../hooks/useWorldSocket';
+import { isBookerLine } from '../utils/intents';
+
+/** Booker answers and wrestlers' requests first, everything else in order. */
+function orderSubEvents(events: string[]): string[] {
+  return [...events.filter(isBookerLine), ...events.filter(e => !isBookerLine(e))];
+}
 
 interface LiveFeedProps {
   events: WorldEvent[];
@@ -80,8 +86,12 @@ export default function LiveFeed({ events, connected, maxItems = 50 }: LiveFeedP
                   {/* Show sub-events for ticks */}
                   {ev.type === 'tick' && ev.events && ev.events.length > 0 && (
                     <div className="mt-1 space-y-0.5">
-                      {ev.events.slice(0, 5).map((e, j) => (
-                        <div key={j} className="text-xs text-gray-500 truncate pl-2 border-l border-gray-700">
+                      {orderSubEvents(ev.events).slice(0, 5).map((e, j) => (
+                        <div
+                          key={j}
+                          data-booker={isBookerLine(e) || undefined}
+                          className={`text-xs truncate pl-2 border-l ${isBookerLine(e) ? 'text-amber-300 border-amber-600' : 'text-gray-500 border-gray-700'}`}
+                        >
                           {e}
                         </div>
                       ))}
