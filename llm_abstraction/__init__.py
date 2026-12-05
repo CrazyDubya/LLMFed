@@ -12,6 +12,7 @@ from .provider import (
     LLMProviderBase,
     OpenAIProvider,
     OllamaProvider,
+    FakeProvider,
     StreamChunk,
     TokenBudget,
     estimate_cost,
@@ -35,6 +36,7 @@ __all__ = [
     # Providers
     "OpenAIProvider",
     "OllamaProvider",
+    "FakeProvider",
     # Streaming
     "StreamChunk",
     # Errors

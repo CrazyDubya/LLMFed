@@ -718,6 +718,76 @@ class GeminiProvider(LLMProviderBase):
 
 
 # ---------------------------------------------------------------------------
+# Fake provider (tests and offline development)
+# ---------------------------------------------------------------------------
+
+
+class FakeProvider(LLMProviderBase):
+    """Offline provider that never touches the network.
+
+    Select it with ``LLMAbstraction(provider="fake")`` or by setting
+    ``LLMFED_LLM_PROVIDER=fake`` before the first :func:`get_llm` call. It is
+    never picked by ``provider="auto"``, so it cannot stand in for a real
+    provider by accident.
+
+    Replies are deterministic: queued replies (see :meth:`queue`) are returned
+    first, in order; after that each reply is derived from the last message,
+    so the same prompt always gets the same text. Every call is recorded in
+    :attr:`calls` so tests can assert on prompts. ``fake_cost_usd`` (or the
+    ``LLMFED_FAKE_COST_USD`` env var) sets a per-call cost so budget and
+    spend tracking can be exercised without spending anything.
+    """
+
+    def __init__(self, model: str = "fake", **kwargs):
+        super().__init__(model, **kwargs)
+        self.calls: List[List[LLMMessage]] = []
+        self._replies: List[str] = list(kwargs.get("replies") or [])
+        self.cost_per_call = float(
+            kwargs.get("fake_cost_usd", os.getenv("LLMFED_FAKE_COST_USD", "0"))
+        )
+        self.fail_with: Optional[Exception] = None
+
+    def validate_config(self) -> bool:
+        return True
+
+    def queue(self, *replies: str) -> None:
+        """Queue replies to return, in order, before the derived ones."""
+        self._replies.extend(replies)
+
+    def generate(
+        self,
+        messages: List[LLMMessage],
+        temperature: float = 0.7,
+        max_tokens: Optional[int] = None,
+        **kwargs,
+    ) -> LLMResponse:
+        self.calls.append(list(messages))
+        if self.fail_with is not None:
+            raise self.fail_with
+        if self._replies:
+            content = self._replies.pop(0)
+        else:
+            import hashlib
+
+            last = messages[-1].content if messages else ""
+            digest = hashlib.sha1(last.encode("utf-8")).hexdigest()[:8]
+            content = f"Fake reply {digest}: the crowd is on its feet tonight."
+        prompt_tokens = sum(len(m.content.split()) for m in messages)
+        completion_tokens = len(content.split())
+        return LLMResponse(
+            content=content,
+            model=self.model,
+            usage={
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_tokens": prompt_tokens + completion_tokens,
+            },
+            finish_reason="stop",
+            cost_usd=self.cost_per_call,
+        )
+
+
+# ---------------------------------------------------------------------------
 # Provider registry
 # ---------------------------------------------------------------------------
 
@@ -726,6 +796,7 @@ _PROVIDER_REGISTRY: Dict[str, type] = {
     "ollama": OllamaProvider,
     "anthropic": AnthropicProvider,
     "gemini": GeminiProvider,
+    "fake": FakeProvider,
 }
 
 
@@ -1026,6 +1097,9 @@ _default_llm_lock = threading.Lock()
 def get_llm() -> LLMAbstraction:
     """Get the default LLM instance (created once, reused).
 
+    ``LLMFED_LLM_PROVIDER`` picks a provider by name (for example ``fake``
+    for offline runs); unset means ``auto``.
+
     Thread-safe: uses double-checked locking to avoid creating
     duplicate instances under concurrent access.
     """
@@ -1033,7 +1107,9 @@ def get_llm() -> LLMAbstraction:
     if _default_llm is None:
         with _default_llm_lock:
             if _default_llm is None:
-                _default_llm = LLMAbstraction(provider="auto")
+                _default_llm = LLMAbstraction(
+                    provider=os.getenv("LLMFED_LLM_PROVIDER", "auto") or "auto"
+                )
     return _default_llm
 
 
