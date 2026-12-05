@@ -949,3 +949,49 @@ it('shows a Locker Room badge for waiting requests and lets the promoter answer 
   expect(await screen.findByText('Nobody is waiting on an answer.')).toBeDefined();
   expect(screen.queryByLabelText('1 waiting')).toBeNull();
 });
+
+it('loads the creative plan only when the Creative tab opens and saves a tier move', async () => {
+  const plan = {
+    federation_id: 'plan-fed', identity: 'Workrate first', long_term_goal: 'Make a new star', roster_size: 4, min_roster: 4,
+    unplaced: [], drift_warnings: [], trajectories: [], title_pipelines: [], planned_storylines: [], upcoming_ppvs: [],
+    adaptation_log: [],
+    tiers: [
+      { tier: 'main_event', label: 'Main event', expected_popularity: 70, wrestlers: [] },
+      { tier: 'midcard', label: 'Midcard', expected_popularity: 40, wrestlers: [{
+        id: 'dax', name: 'Dax Hale', popularity: 41, is_injured: false, direction: null, protected: false,
+        weeks_at_tier: 0, drift: null,
+      }] },
+    ],
+  };
+  const fetchMock = vi.fn(async (...args: [string, RequestInit?]) => {
+    const [path, options] = args;
+    if (path === '/game/federations/plan-fed/vision' && options?.method === 'PUT') {
+      return Response.json({ ...plan, adaptation_log: [{ date: '2026-03-02', change: 'Dax Hale moved from midcard to main event', reason: 'promoter' }] });
+    }
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'plan-user', username: 'promoter' },
+      '/game/federations/plan-fed': { name: 'Summit Wrestling', budget: 50000 },
+      '/game/federations/plan-fed/intents': { federation_id: 'plan-fed', pending_count: 0, intents: [] },
+      '/game/federations/plan-fed/vision': plan,
+    };
+    return Response.json(responses[path] ?? (path.endsWith('/audience') ? { current: null, shows: [] } : []));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'plan-world', federationId: 'plan-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+
+  const tab = await screen.findByRole('button', { name: 'Creative' });
+  expect(fetchMock.mock.calls.some(([path]) => path === '/game/federations/plan-fed/vision')).toBe(false);
+  fireEvent.click(tab);
+  expect(await screen.findByText('Workrate first')).toBeDefined();
+  await act(async () => {
+    fireEvent.change(screen.getByRole('combobox', { name: 'Tier for Dax Hale' }), { target: { value: 'main_event' } });
+  });
+  expect(fetchMock).toHaveBeenCalledWith('/game/federations/plan-fed/vision', expect.objectContaining({
+    method: 'PUT', body: JSON.stringify({ tiers: { dax: 'main_event' } }),
+  }));
+  expect(await screen.findByText('Dax Hale moved from midcard to main event')).toBeDefined();
+});

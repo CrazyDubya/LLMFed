@@ -19,18 +19,21 @@ import ReignHistory from './promoter-tabs/ReignHistory';
 import AudiencePanel from './promoter-tabs/AudiencePanel';
 import TalentOffersTab from './promoter-tabs/TalentOffersTab';
 import LockerRoomTab from './promoter-tabs/LockerRoomTab';
+import CreativeTab from './promoter-tabs/CreativeTab';
 import { useLockerRoom } from '../hooks/useLockerRoom';
+import { useCreativePlan } from '../hooks/useCreativePlan';
 
 export interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
   condition: number; is_injured: boolean; is_npc: boolean;
 }
 
-export type TabKey = 'warroom' | 'lockerroom' | 'roster' | 'freeagents' | 'talent' | 'shows' | 'titles' | 'storylines' | 'factions' | 'relationships' | 'news';
+export type TabKey = 'warroom' | 'lockerroom' | 'creative' | 'roster' | 'freeagents' | 'talent' | 'shows' | 'titles' | 'storylines' | 'factions' | 'relationships' | 'news';
 
 const TAB_LABELS: Record<TabKey, string> = {
   warroom: 'War Room',
   lockerroom: 'Locker Room',
+  creative: 'Creative',
   roster: 'Roster',
   freeagents: 'Free Agents',
   talent: 'Talent Offers',
@@ -100,6 +103,7 @@ export default function PromoterDashboard() {
   const [tab, setTab] = useState<TabKey>('warroom');
   const lockerRoom = useLockerRoom(federationId, worldData?.current_game_date);
   const pendingRequests = lockerRoom.data?.pending_count ?? 0;
+  const creativePlan = useCreativePlan(federationId, worldData?.current_game_date, tab === 'creative');
   const [expandedStable, setExpandedStable] = useState<string | null>(null);
   // Form states for management actions
   const [showStableForm, setShowStableForm] = useState(false);
@@ -608,6 +612,17 @@ export default function PromoterDashboard() {
         )}
 
         {tab === 'news' && <NewsTab news={news} />}
+
+        {tab === 'creative' && (
+          <CreativeTab
+            plan={creativePlan.data}
+            error={creativePlan.error}
+            saving={creativePlan.saving}
+            onSave={creativePlan.save}
+            onRegenerate={creativePlan.regenerate}
+            onRetry={creativePlan.reload}
+          />
+        )}
 
         {tab === 'lockerroom' && (
           <LockerRoomTab

@@ -80,6 +80,107 @@ export interface FederationIntents {
   intents: WrestlerIntent[];
 }
 
+// Creative plan (booking vision) for the promoter's own federation
+export type PushTier = 'main_event' | 'upper_midcard' | 'midcard' | 'lower_card' | 'jobber';
+export type PlanStatus = 'penciled' | 'ink';
+/** Injury or departure adaptation can also mark a planned storyline delayed or cancelled. */
+export type StorylineStatus = PlanStatus | 'delayed' | 'cancelled';
+export type PlannedStorylineType = 'feud' | 'championship_chase' | 'betrayal' | 'alliance';
+
+export interface VisionTierWrestler {
+  id: string;
+  name: string;
+  popularity: number;
+  is_injured: boolean;
+  direction: string | null;
+  protected: boolean;
+  weeks_at_tier: number;
+  drift: 'hot' | 'cold' | null;
+}
+
+export interface VisionTier {
+  tier: PushTier;
+  label: string;
+  expected_popularity: number;
+  wrestlers: VisionTierWrestler[];
+}
+
+export interface VisionDriftWarning {
+  wrestler_id: string;
+  name: string;
+  tier: PushTier;
+  kind: 'hot' | 'cold';
+  popularity: number;
+  expected: number;
+  message: string;
+}
+
+export interface VisionPerson { id: string; name: string | null }
+
+export interface VisionTitlePipeline {
+  championship_id: string;
+  name: string;
+  is_tag_team: boolean;
+  holder_id: string | null;
+  holder_name: string | null;
+  planned_reign_weeks: number | null;
+  next_challengers: VisionPerson[];
+}
+
+export interface VisionPlannedStoryline {
+  index: number;
+  type: PlannedStorylineType | null;
+  status: StorylineStatus | null;
+  notes: string | null;
+  wrestlers: VisionPerson[];
+  target_ppv_id: string | null;
+  target_ppv_name: string | null;
+  target_ppv_date: string | null;
+}
+
+export interface VisionUpcomingPPV { id: string; name: string; scheduled_date: string; is_crown_jewel: boolean }
+
+export interface VisionLogEntry { date: string | null; change: string; reason: string }
+
+export interface FederationVision {
+  federation_id: string;
+  identity: string | null;
+  long_term_goal: string | null;
+  roster_size: number;
+  min_roster: number;
+  unplaced: VisionPerson[];
+  tiers: VisionTier[];
+  drift_warnings: VisionDriftWarning[];
+  trajectories: { wrestler_id: string; name: string | null; direction: string | null; target_tier: string | null; notes: string | null; status: string | null }[];
+  title_pipelines: VisionTitlePipeline[];
+  planned_storylines: VisionPlannedStoryline[];
+  upcoming_ppvs: VisionUpcomingPPV[];
+  adaptation_log: VisionLogEntry[];
+}
+
+export interface PlannedStorylineInput {
+  wrestler_ids: string[];
+  type?: PlannedStorylineType;
+  status?: StorylineStatus;
+  notes?: string;
+  target_ppv_id?: string | null;
+}
+
+export interface VisionUpdateInput {
+  identity?: string;
+  long_term_goal?: string;
+  tiers?: Record<string, PushTier>;
+  title_pipelines?: Record<string, { next_challengers?: string[]; planned_reign_weeks?: number | null }>;
+  planned_storylines?: PlannedStorylineInput[];
+}
+
+export interface FederationIdentity {
+  federation_id: string;
+  name: string;
+  identity: string | null;
+  long_term_goal: string | null;
+}
+
 export interface WorldNewsArticle {
   id: string;
   headline: string;
@@ -724,4 +825,18 @@ export const api = {
     request<WrestlerIntent>(`/intents/${encodeURIComponent(intentId)}/resolve`, {
       method: 'POST', body: JSON.stringify({ decision, ...(note ? { note } : {}) }),
     }),
+  // Creative plan
+  getFederationVision: (fedId: string, signal?: AbortSignal) =>
+    request<FederationVision>(`/federations/${encodeURIComponent(fedId)}/vision`, { signal }),
+
+  updateFederationVision: (fedId: string, changes: VisionUpdateInput) =>
+    request<FederationVision>(`/federations/${encodeURIComponent(fedId)}/vision`, {
+      method: 'PUT', body: JSON.stringify(changes),
+    }),
+
+  regenerateFederationVision: (fedId: string) =>
+    request<FederationVision>(`/federations/${encodeURIComponent(fedId)}/vision/regenerate`, { method: 'POST' }),
+
+  getFederationIdentity: (fedId: string, signal?: AbortSignal) =>
+    request<FederationIdentity>(`/federations/${encodeURIComponent(fedId)}/identity`, { signal }),
 };

@@ -120,6 +120,16 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [isTitleMatch, setIsTitleMatch] = useState(false);
   const [selectedChampionship, setSelectedChampionship] = useState('');
   const missingChampionship = isTitleMatch && !championships.some(c => c.id === selectedChampionship);
+  // The creative plan's next challenger for the chosen title, as a hint (a failed read shows nothing).
+  const { data: plan } = useQuery({
+    queryKey: ['federation-vision', federationId],
+    queryFn: ({ signal }) => api.getFederationVision(federationId as string, signal),
+    enabled: isTitleMatch && Boolean(federationId),
+    retry: false,
+  });
+  const planChallenger = isTitleMatch && selectedChampionship
+    ? plan?.title_pipelines?.find(p => p.championship_id === selectedChampionship)?.next_challengers?.[0]
+    : undefined;
 
   // Promo booking form
   const [promoMode, setPromoMode] = useState(false);
@@ -573,6 +583,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 </select>
               )}
             </div>
+            {planChallenger?.name && (
+              <p className="text-sm text-amber-300">Plan says next challenger: {planChallenger.name}</p>
+            )}
             {missingChampionship && (
               <p id="championship-error" role="alert" className="text-sm text-red-400">
                 {championships.length > 0
