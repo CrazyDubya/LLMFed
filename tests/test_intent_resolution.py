@@ -127,11 +127,14 @@ def test_title_pipeline_tips_a_title_shot(db, world, fed):
         ChampionshipDB.current_holder_id.isnot(None)).first()
     intent = intent_service.create_intent(db, world.id, wrestler.id, "title_shot", DATE,
                                           championship_id=title.id)
-    without = intent_service.evaluate_intent(db, intent)[1]
     vision = db.query(BookingVisionDB).filter_by(federation_id=fed.id).first()
     if vision is None:
         vision = BookingVisionDB(world_id=world.id, federation_id=fed.id)
         db.add(vision)
+    # The generated vision may already name this wrestler, so start from an empty pipeline.
+    vision.title_pipelines = {}
+    db.flush()
+    without = intent_service.evaluate_intent(db, intent)[1]
     vision.title_pipelines = {title.id: {"next_challengers": [wrestler.id]}}
     db.flush()
     assert intent_service.evaluate_intent(db, intent)[1] == without + 25
