@@ -286,3 +286,12 @@ def test_legacy_queue_migrates_and_drops_strays(db, world, fed):
     ]
     assert intent_service.migrate_legacy_requests(db, world) == []
     assert db.query(WrestlerIntentDB).count() == 1
+
+
+def test_describe_reads_like_a_feed_line(db, world, fed):
+    a = _roster(db, world, fed)[0]
+    intent = intent_service.create_intent(db, world.id, a.id, "match_request", DATE)
+    intent_service.resolve_intent(db, intent, "deny", DATE)
+    assert intent_service.describe(db, intent) == f"[BOOKER] Booker turned down {a.name}'s match request"
+    intent.status = "expired"
+    assert intent_service.describe(db, intent) == f"[BOOKER] {a.name}'s match request went unanswered"

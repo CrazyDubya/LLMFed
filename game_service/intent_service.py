@@ -569,3 +569,18 @@ def migrate_legacy_requests(db: Session, world) -> List[WrestlerIntentDB]:
     world.world_config = config
     db.flush()
     return made
+
+
+_STATUS_WORDS = {
+    "granted": "approved", "fulfilled": "approved", "denied": "turned down", "expired": "went unanswered",
+}
+
+
+def describe(db: Session, intent: WrestlerIntentDB) -> str:
+    """One line for the live feed, e.g. "Booker approved Ace's title shot request"."""
+    wrestler = db.get(GameWrestlerDB, intent.wrestler_id)
+    name = wrestler.name if wrestler else "A wrestler"
+    word = _STATUS_WORDS.get(intent.status, intent.status)
+    if intent.status == "expired":
+        return f"[BOOKER] {name}'s {_label(intent)} {word}"
+    return f"[BOOKER] Booker {word} {name}'s {_label(intent)}"

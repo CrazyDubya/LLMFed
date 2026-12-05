@@ -1183,10 +1183,10 @@ class WorldTicker:
         """
         try:
             from game_service import intent_service
-            for intent in intent_service.expire_intents(self.db, self.world.id, game_date):
-                logger.debug("Intent %s expired", intent.id)
-            for intent in intent_service.resolve_npc_intents(self.db, self.world.id, game_date):
-                logger.debug("Intent %s %s by the NPC booker", intent.id, intent.status)
+            answered = intent_service.expire_intents(self.db, self.world.id, game_date)
+            answered += intent_service.resolve_npc_intents(self.db, self.world.id, game_date)
+            for intent in answered:
+                self.events.append(intent_service.describe(self.db, intent))
         except Exception as e:
             logger.error("Intent expiry failed: %s", e, exc_info=True)
         try:
