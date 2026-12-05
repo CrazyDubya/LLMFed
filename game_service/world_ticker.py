@@ -18,8 +18,7 @@ from game_service.tag_team_data import generate_tag_team_name
 from game_service.ticker_query_helpers import (
     get_active_wrestlers, get_npc_federations, get_active_federations,
 )
-from game_service import inter_federation_service
-from game_service import llm_policy
+from game_service import inter_federation_service, llm_policy, rng
 from game_service.player_action_handler import PlayerActionHandler
 from game_service.world_service import lock_world_for_tick
 from game_service.wrestler_lifecycle_service import recover_injury
@@ -147,6 +146,11 @@ class WorldTicker:
         return summary
 
     def _tick_one_day(self) -> dict:
+        """Process one game day, seeded from the world's seed and day number."""
+        with rng.seeded(rng.world_seed(self.world), f"tick:{(self.world.current_tick or 0) + 1}"):
+            return self._run_day()
+
+    def _run_day(self) -> dict:
         """Process one game day."""
         self.events = []
         old_date = self.world.current_game_date
