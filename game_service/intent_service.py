@@ -51,7 +51,8 @@ INTENT_MAP: Dict[str, str] = {
     "form_alliance": "alliance_proposal",
 }
 
-DEFAULT_STIPULATIONS = ("no_dq", "street_fight", "cage", "ladder", "tables")
+# Same display names the hardcore booking style uses.
+DEFAULT_STIPULATIONS = ("No DQ", "Street Fight", "Steel Cage", "Ladder", "Tables")
 
 
 def _parse(date: str) -> datetime:
