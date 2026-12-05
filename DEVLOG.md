@@ -4,6 +4,8 @@ Notable changes between commits. Supplement git history with a short note here w
 
 ---
 
+- **Fake LLM provider:** Added an offline, deterministic `fake` provider (`LLMAbstraction(provider="fake")` or `LLMFED_LLM_PROVIDER=fake`) with queued replies, recorded calls and an optional per-call cost, plus a `fake_llm` pytest fixture that routes `get_llm()` to it. `auto` never selects it.
+
 - **Tag match booking:** Keep both pairs in 2-on-2 matches, including pending bookings made with the old team numbering.
 
 - **Manager bonds:** Return HTTP 404 instead of 400 when assigning a manager in a missing world, with HTTP regression coverage.
