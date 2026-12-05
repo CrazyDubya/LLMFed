@@ -18,16 +18,22 @@ import BookShowForm from './promoter-tabs/BookShowForm';
 import ReignHistory from './promoter-tabs/ReignHistory';
 import AudiencePanel from './promoter-tabs/AudiencePanel';
 import TalentOffersTab from './promoter-tabs/TalentOffersTab';
+import LockerRoomTab from './promoter-tabs/LockerRoomTab';
+import CreativeTab from './promoter-tabs/CreativeTab';
+import { useLockerRoom } from '../hooks/useLockerRoom';
+import { useCreativePlan } from '../hooks/useCreativePlan';
 
 export interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
   condition: number; is_injured: boolean; is_npc: boolean;
 }
 
-export type TabKey = 'warroom' | 'roster' | 'freeagents' | 'talent' | 'shows' | 'titles' | 'storylines' | 'factions' | 'relationships' | 'news';
+export type TabKey = 'warroom' | 'lockerroom' | 'creative' | 'roster' | 'freeagents' | 'talent' | 'shows' | 'titles' | 'storylines' | 'factions' | 'relationships' | 'news';
 
 const TAB_LABELS: Record<TabKey, string> = {
   warroom: 'War Room',
+  lockerroom: 'Locker Room',
+  creative: 'Creative',
   roster: 'Roster',
   freeagents: 'Free Agents',
   talent: 'Talent Offers',
@@ -95,6 +101,9 @@ export default function PromoterDashboard() {
   const isNegativeBudget = budget < 0 && roundedBudgetMagnitude > 0;
 
   const [tab, setTab] = useState<TabKey>('warroom');
+  const lockerRoom = useLockerRoom(federationId, worldData?.current_game_date);
+  const pendingRequests = lockerRoom.data?.pending_count ?? 0;
+  const creativePlan = useCreativePlan(federationId, worldData?.current_game_date, tab === 'creative');
   const [expandedStable, setExpandedStable] = useState<string | null>(null);
   // Form states for management actions
   const [showStableForm, setShowStableForm] = useState(false);
@@ -190,6 +199,11 @@ export default function PromoterDashboard() {
               className={`px-4 py-2 rounded-t text-sm ${tab === t ? 'bg-[#1a1a24] text-amber-400 border-t border-x border-gray-800' : 'text-gray-500 hover:text-gray-300'}`}
             >
               {TAB_LABELS[t]}
+              {t === 'lockerroom' && pendingRequests > 0 && (
+                <span className="ml-1.5 rounded-full bg-amber-600 px-1.5 text-xs text-white" aria-label={`${pendingRequests} waiting`}>
+                  {pendingRequests}
+                </span>
+              )}
               {t === 'roster' && ` (${roster.length})`}
               {t === 'freeagents' && ` (${freeAgents.length})`}
               {t === 'factions' && stables.length > 0 && ` (${stables.length})`}
@@ -598,6 +612,27 @@ export default function PromoterDashboard() {
         )}
 
         {tab === 'news' && <NewsTab news={news} />}
+
+        {tab === 'creative' && (
+          <CreativeTab
+            plan={creativePlan.data}
+            error={creativePlan.error}
+            saving={creativePlan.saving}
+            onSave={creativePlan.save}
+            onRegenerate={creativePlan.regenerate}
+            onRetry={creativePlan.reload}
+          />
+        )}
+
+        {tab === 'lockerroom' && (
+          <LockerRoomTab
+            data={lockerRoom.data}
+            error={lockerRoom.error}
+            busyId={lockerRoom.busyId}
+            onResolve={lockerRoom.resolve}
+            onRetry={lockerRoom.reload}
+          />
+        )}
 
         {/* Live Feed & Scheduler Controls - always visible at bottom */}
         <div className="mt-8 grid grid-cols-1 lg:grid-cols-3 gap-4 pb-8">

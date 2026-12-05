@@ -54,6 +54,7 @@ def test_upgrade_fresh_database(tmp_path, driver):
         assert db.execute("SELECT federation_id, wrestler_id FROM scouting_shortlist_entries").fetchall() == []
         assert db.execute("SELECT id FROM promoter_tournaments").fetchall() == []
         assert db.execute("SELECT id FROM tournament_bout_bookings").fetchall() == []
+        assert db.execute("SELECT id, intent_type, status FROM wrestler_intents").fetchall() == []
 
 
 def test_offline_audience_upgrade_renders_both_columns(tmp_path):

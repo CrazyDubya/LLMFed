@@ -10,7 +10,7 @@ fallback so the simulation runs identically without an LLM provider configured.
 
 import logging
 import random
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -306,16 +306,22 @@ def booker_decide_storyline(db: Session, federation_id: str,
 def booker_decide_finish(db: Session, federation_id: str,
                          wrestler1_name: str, wrestler2_name: str,
                          storyline_context: str = "",
-                         is_ppv: bool = False) -> Dict[str, str]:
+                         is_ppv: bool = False,
+                         fallback_winner: Optional[str] = None) -> Dict[str, str]:
     """LLM-as-booker decides match finish and winner.
 
-    Returns dict with 'winner', 'finish_type', 'reasoning'.
+    Returns dict with 'winner', 'finish_type', 'reasoning' and 'decided_by'
+    ("llm" when the model answered, otherwise "fallback"). Pass
+    ``fallback_winner`` to keep the caller's own pick when the LLM is off or
+    fails; without it the fallback winner is chosen at random.
     """
-    fallback_winner = random.choice([wrestler1_name, wrestler2_name])
+    if fallback_winner is None:
+        fallback_winner = random.choice([wrestler1_name, wrestler2_name])
     fallback = {
         "winner": fallback_winner,
         "finish_type": "pinfall",
         "reasoning": "The better wrestler prevails.",
+        "decided_by": "fallback",
     }
 
     if not llm_policy.allowed("match_finish"):
@@ -349,6 +355,7 @@ def booker_decide_finish(db: Session, federation_id: str,
         parsed["finish_type"] = parsed["finish"]
         del parsed["finish"]
 
+    parsed["decided_by"] = "llm"
     return parsed
 
 
@@ -431,6 +438,7 @@ def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[st
         ).all()
         in_storyline = False
         rival_name = None
+        rival_id = None
         for sp in storyline_parts:
             sl = db.query(StorylineDB).filter(
                 StorylineDB.id == sp.storyline_id,
@@ -448,6 +456,7 @@ def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[st
                     ).first()
                     if rival:
                         rival_name = rival.name
+                        rival_id = rival.id
                 break
 
         # Build situation
@@ -484,8 +493,21 @@ def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[st
         action = decision["action"]
         reasoning = decision["reasoning"]
 
+        # Requests (title shots, challenges, feuds, alliances) go to the booker.
+        intent = None
+        try:
+            from game_service import intent_service
+            intent = intent_service.intent_from_action(
+                db, world_id, wrestler, action, game_date,
+                rival_id=rival_id, reasoning=reasoning,
+            )
+        except Exception:
+            logger.warning("Could not record intent for %s", wrestler.id, exc_info=True)
+
         # Log the character-driven event
         event_desc = f"{wrestler.name}: {action.replace('_', ' ')} — {reasoning}"
+        if intent is not None:
+            event_desc += " (asked the booker)"
         events.append(event_desc)
 
         db.add(GameNarrativeLogDB(
