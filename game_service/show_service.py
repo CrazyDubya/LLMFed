@@ -16,6 +16,7 @@ from datetime import date
 from sqlalchemy import and_, func, update
 from sqlalchemy.orm import Query, Session, aliased, selectinload
 
+from game_service.lifecycle_constants import INTENT_MAX_MATCHES_PER_SHOW
 from game_service.world_service import lock_world_for_tick
 from models.game_models import (
     ShowDB, ShowPresetDB, ShowSegmentDB, MatchDB, MatchParticipantDB, MatchType,
@@ -769,52 +770,82 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                 used.add(wid)
             booked_tag = True
 
-    # --- Player match requests and dark matches ---
-    # Check if any player wrestler on this roster has a pending match request
+    # --- Granted wrestler requests (intents) and dark matches ---
+    # Requests the booker granted (player match requests and open challenges,
+    # agent challenges and title shots) get booked here, up to
+    # INTENT_MAX_MATCHES_PER_SHOW per show and one per player per show.
+    from game_service import intent_service
     world = db.query(WorldDB).filter(WorldDB.id == show.world_id).first()
+    if world is not None:
+        intent_service.migrate_legacy_requests(db, world)
     player_match_booked = False
-    if world and world.world_config:
-        pending_requests = (world.world_config or {}).get("pending_match_requests", [])
-        for req in list(pending_requests):
-            if req.get("federation_id") != fed.id:
-                continue
-            pw_id = req.get("wrestler_id")
-            pw = next((w for w in wrestlers if w.id == pw_id and w.id not in used), None)
-            if not pw:
-                continue
+    intent_matches = 0
+    champs_by_id = {c.id: c for c in championships}
+    for intent in intent_service.granted_match_intents(db, fed.id):
+        if intent_matches >= INTENT_MAX_MATCHES_PER_SHOW:
+            break
+        if intent.source == "player" and player_match_booked:
+            continue
+        requester = next((w for w in wrestlers if w.id == intent.wrestler_id and w.id not in used), None)
+        if not requester or requester.is_injured:
+            continue
 
-            if req.get("type") == "open_challenge" and req.get("opponent_id"):
-                opp = next((w for w in wrestlers if w.id == req["opponent_id"] and w.id not in used), None)
-            else:
-                # Pick a random opponent close in popularity
-                candidates = [w for w in wrestlers if w.id not in used and w.id != pw_id and not w.is_injured]
-                opp = random.choice(candidates) if candidates else None
-
-            if not opp:
+        championship = None
+        if intent.intent_type == "title_shot":
+            championship = champs_by_id.get(intent.championship_id)
+            holder_id = championship.current_holder_id if championship else None
+            if championship is None or holder_id == requester.id:
+                intent.status = "denied"
+                intent.resolved_date = show.game_date
+                intent.resolution_note = "The title picture changed before the match"
                 continue
+            opp = next((w for w in wrestlers if w.id == holder_id and w.id not in used), None) \
+                if holder_id else None
+            if holder_id and not opp:
+                continue  # Champion unavailable this week; try the next show
+            if opp is None:
+                candidates = [w for w in wrestlers if w.id not in used and w.id != requester.id
+                              and not w.is_injured]
+                opp = max(candidates, key=lambda w: _calculate_wrestler_score(w, push_map, PUSH_TIERS)) \
+                    if candidates else None
+        elif intent.target_wrestler_id:
+            opp = next((w for w in wrestlers if w.id == intent.target_wrestler_id and w.id not in used), None)
+        else:
+            candidates = [w for w in wrestlers if w.id not in used and w.id != requester.id
+                          and not w.is_injured]
+            opp = random.choice(candidates) if candidates else None
+        if not opp or opp.is_injured:
+            continue
 
-            seg = _book_match(
-                db, show, show.world_id,
-                position=next_position + len(segments),
-                wrestler_ids=[pw.id, opp.id],
-                match_type="singles",
-                planned_winner_id=pw.id if random.random() < PLAYER_MATCH_WIN_RATE else opp.id,
-                planned_finish="pinfall",
-            )
-            segments.append(seg)
+        if intent.source == "player":
+            planned_winner = requester if random.random() < PLAYER_MATCH_WIN_RATE else opp
+        else:
+            planned_winner = requester if _calculate_wrestler_score(
+                requester, push_map, PUSH_TIERS) >= _calculate_wrestler_score(
+                opp, push_map, PUSH_TIERS) else opp
+        seg = _book_match(
+            db, show, show.world_id,
+            position=next_position + len(segments),
+            wrestler_ids=[requester.id, opp.id],
+            match_type="singles",
+            stipulation=(intent.payload or {}).get("stipulation"),
+            is_title_match=championship is not None,
+            championship_id=championship.id if championship else None,
+            planned_winner_id=planned_winner.id,
+            planned_finish="pinfall",
+        )
+        segments.append(seg)
+        if intent.source == "player":
             card_priority[seg.id] = 1  # Opening match — gets the player on TV
-            used.add(pw.id)
-            used.add(opp.id)
             player_match_booked = True
-
-            # Remove fulfilled request
-            pending_requests = [r for r in pending_requests if r.get("wrestler_id") != pw_id]
-            break  # One player match per show
-
-        # Update metadata
-        meta = dict(world.world_config or {})
-        meta["pending_match_requests"] = pending_requests
-        world.world_config = meta
+        elif championship is not None:
+            card_priority[seg.id] = 5_000  # Title shot: just before the main event
+        else:
+            card_priority[seg.id] = 50 + intent_matches
+        used.add(requester.id)
+        used.add(opp.id)
+        intent_matches += 1
+        intent_service.mark_fulfilled(db, intent, show.game_date, show_id=show.id, segment_id=seg.id)
 
     # Dark match: if any player wrestler (is_npc=False) is on the roster
     # and hasn't been booked this show, give them a dark match for exposure

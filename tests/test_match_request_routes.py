@@ -18,7 +18,13 @@ from game_service import show_service
 from models.db_models import Base
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, MatchParticipantDB, PlayerActionDB, PlayerDB, ShowDB, UserDB, WorldDB,
+    WrestlerIntentDB,
 )
+
+
+def _requests(db, wrestler_id="wrestler"):
+    return db.query(WrestlerIntentDB).filter_by(wrestler_id=wrestler_id).order_by(
+        WrestlerIntentDB.created_date, WrestlerIntentDB.created_at).all()
 
 
 @pytest_asyncio.fixture
@@ -86,12 +92,19 @@ def test_match_request_persists(match_client, action_type, config):
     assert actions.json()[0]["status"] == "completed", actions.text
     with sessions() as db:
         persisted = db.get(WorldDB, "world").world_config
-    print(f"Fresh database session world_config: {json.dumps(persisted, sort_keys=True)}")
-    expected = {"wrestler_id": "wrestler", "federation_id": "fed", "date": "2026-01-05", "type": action_type}
-    if action_type == "open_challenge":
-        expected["opponent_id"] = "opponent"
-    retained = [r for r in config.get("pending_match_requests", []) if r["wrestler_id"] != "wrestler"]
-    expected_config = {**config, "pending_match_requests": [*retained, expected]}
+        requests = _requests(db)
+        print(f"Fresh database session world_config: {json.dumps(persisted, sort_keys=True)}")
+        # The request is now a wrestler intent; the old world_config queue is retired.
+        assert len(requests) == 1
+        request = requests[0]
+        assert (request.federation_id, request.source, request.created_date) == ("fed", "player", "2026-01-05")
+        # A player-run federation's promoter answers it.
+        assert request.status == "pending"
+        if action_type == "open_challenge":
+            assert (request.intent_type, request.target_wrestler_id) == ("challenge", "opponent")
+        else:
+            assert (request.intent_type, request.target_wrestler_id) == ("match_request", None)
+    expected_config = {k: v for k, v in config.items() if k != "pending_match_requests"}
     if action_type == "request_match":
         expected_config["last_match_request_dates"] = {"wrestler": "2026-01-05"}
     assert persisted == expected_config
@@ -119,10 +132,12 @@ def test_match_request_rejects_missing_wrestler(match_client, action_type):
 def test_match_request_without_booking_preserves_config(match_client, action_type, case):
     client, sessions = match_client
     config = {"difficulty": "normal"}
-    if case == "unavailable" and action_type == "request_match":
-        config["pending_match_requests"] = [{"wrestler_id": "wrestler", "date": "2026-01-04"}]
     with sessions.begin() as db:
         db.get(WorldDB, "world").world_config = config
+        if case == "unavailable" and action_type == "request_match":
+            db.add(WrestlerIntentDB(world_id="world", federation_id="fed", wrestler_id="wrestler",
+                                    intent_type="match_request", source="player", status="pending",
+                                    created_date="2026-01-04"))
         if case == "no-contract":
             db.query(ContractDB).filter_by(wrestler_id="wrestler").delete()
         if case == "unavailable" and action_type == "open_challenge":
@@ -191,7 +206,8 @@ def test_match_request_cooldown_survives_booking(match_client):
         show = db.query(ShowDB).filter_by(world_id="world").one()
         assert show.is_completed
         assert db.query(MatchParticipantDB).filter_by(wrestler_id="wrestler").count() == 1
-        assert db.get(WorldDB, "world").world_config["pending_match_requests"] == []
+        assert [r.status for r in _requests(db)] == ["fulfilled"]
+        assert "pending_match_requests" not in db.get(WorldDB, "world").world_config
     assert request_and_tick() == {"message": "Match request on cooldown (6 days remaining)"}
     # A rejected request must not move the cooldown boundary.
     tick = client.post(f"{path}/tick?days=5")
@@ -237,7 +253,14 @@ def test_booked_request_is_consumed_before_later_show(match_client, monkeypatch)
         assert show.is_completed
         assert has_requested_pair(db, show)
         persisted = db.get(WorldDB, "world").world_config
-        assert persisted == {"difficulty": "normal", "pending_match_requests": [unrelated]}
+        # The legacy queue entry became a granted request and was booked; the entry
+        # pointing outside this world was dropped along with the old key.
+        assert persisted == {"difficulty": "normal"}
+        [request] = _requests(db)
+        assert (request.intent_type, request.target_wrestler_id, request.status) == (
+            "challenge", "opponent", "fulfilled")
+        assert request.payload["legacy"] is True and request.payload["show_id"] == show.id
+        assert db.query(WrestlerIntentDB).count() == 1
 
     tick = client.post("/game/worlds/world/tick?days=7")
     assert tick.status_code == 200, tick.text
@@ -271,7 +294,8 @@ def test_open_challenge_waits_for_injured_opponent(match_client, monkeypatch):
     show_date = datetime(2026, 1, 5) + timedelta(days=zlib.crc32(b"fed") % 7)
     with sessions.begin() as db:
         world = db.get(WorldDB, "world")
-        pending = world.world_config["pending_match_requests"]
+        [request] = _requests(db)
+        assert (request.status, request.target_wrestler_id) == ("pending", "opponent")
         world.current_game_date = (show_date - timedelta(days=1)).strftime("%Y-%m-%d")
         db.get(GameFederationDB, "fed").is_npc = True
         opponent = db.get(GameWrestlerDB, "opponent")
@@ -295,18 +319,19 @@ def test_open_challenge_waits_for_injured_opponent(match_client, monkeypatch):
     with sessions() as db:
         matches = show_matches(db, tick.json()["current_game_date"])
         assert matches and all("opponent" not in pair for pair in matches)
-        retained = db.get(WorldDB, "world").world_config["pending_match_requests"]
+        # Now NPC-run, the booker grants the player's challenge; it waits for the opponent.
+        retained = [(r.status, r.target_wrestler_id) for r in _requests(db)]
     print(f"POST {path}/tick -> {tick.status_code} {tick.json()['current_game_date']}; "
-          f"matches={list(map(sorted, matches))}; pending={retained}")
+          f"matches={list(map(sorted, matches))}; requests={retained}")
 
     tick = client.post(f"{path}/tick?days=7")
     assert tick.status_code == 200, tick.text
     with sessions() as db:
         assert not db.get(GameWrestlerDB, "opponent").is_injured
         matches = show_matches(db, tick.json()["current_game_date"])
-        remaining = db.get(WorldDB, "world").world_config["pending_match_requests"]
+        remaining = [r.status for r in _requests(db)]
     print(f"POST {path}/tick?days=7 -> {tick.status_code} {tick.json()['current_game_date']}; "
-          f"matches={list(map(sorted, matches))}; pending={remaining}")
-    assert retained == pending
+          f"matches={list(map(sorted, matches))}; requests={remaining}")
+    assert retained == [("granted", "opponent")]
     assert {"wrestler", "opponent"} in matches
-    assert remaining == []
+    assert remaining == ["fulfilled"]
