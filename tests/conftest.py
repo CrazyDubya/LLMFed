@@ -21,6 +21,7 @@ import pathlib
 _TEST_DB_PATH = pathlib.Path(__file__).parent / ".test_agent_service.db"
 os.environ.setdefault("DATABASE_URL", f"sqlite+aiosqlite:///{_TEST_DB_PATH}")
 
+import pytest
 import pytest_asyncio
 
 from agent_service.database import engine as agent_db_engine
@@ -34,3 +35,24 @@ async def _create_agent_service_tables():
     yield
     await agent_db_engine.dispose()
     _TEST_DB_PATH.unlink(missing_ok=True)
+
+
+@pytest.fixture
+def fake_llm(monkeypatch):
+    """Route every ``get_llm()`` caller to an offline FakeProvider.
+
+    Yields the provider so a test can queue replies (``fake_llm.queue(...)``)
+    and inspect ``fake_llm.calls``. This does not turn the LLM on: callers
+    still check their own enable switch, which a test sets as it needs.
+    """
+    from llm_abstraction import provider as llm_provider
+
+    llm = llm_provider.LLMAbstraction(provider="fake")
+    monkeypatch.setattr(llm_provider, "_default_llm", llm)
+    try:
+        from game_service import character_agent
+    except ImportError:  # pragma: no cover - game_service always importable here
+        character_agent = None
+    if character_agent is not None:
+        monkeypatch.setattr(character_agent, "_llm_instance", None)
+    yield llm.provider

@@ -942,8 +942,8 @@ class MatchSimulator:
         narrative = " ".join(narrative_parts)
 
         # LLM-as-journalist: generate a vivid match narrative
-        import os
-        if os.getenv("LLMFED_USE_LLM", "").lower() in ("1", "true", "yes"):
+        from game_service import llm_policy
+        if llm_policy.allowed("match_narrative"):
             try:
                 from game_service.character_agent import generate_match_narrative
                 llm_narrative = generate_match_narrative(

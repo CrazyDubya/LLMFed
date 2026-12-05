@@ -7,7 +7,6 @@ promo evaluation, card psychology, viewership, and news generation.
 
 import threading
 import logging
-import os
 import random
 from typing import Callable, List
 
@@ -18,13 +17,13 @@ from models.game_models import (
     ShowDB, ShowSegmentDB, MatchDB, MatchParticipantDB,
     PromoDB, WorldDB, GameNarrativeLogDB,
 )
+from game_service import llm_policy
 from game_service.manager_service import RingsideManagers, attempt_manager_interference
 from game_service.promoter_tournament_service import bookings_for_show, settle_bout
 from game_service.wrestler_lifecycle_service import recover_injury
 
 logger = logging.getLogger(__name__)
 
-USE_LLM = os.getenv("LLMFED_USE_LLM", "").lower() in ("1", "true", "yes")
 
 # ------------------------------------------------------------------
 # Service registry — replaces per-module globals with a single
@@ -374,7 +373,7 @@ def _simulate_match_segment(
         title_change = aftermath.process_match_aftermath(db, match, show.game_date)
 
         # Character reactions — LLM-driven wrestlers react to match results
-        if USE_LLM:
+        if llm_policy.allowed("character_agency"):
             try:
                 from game_service.character_agent import character_react
                 winner = db.query(GameWrestlerDB).filter(

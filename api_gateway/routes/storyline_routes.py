@@ -14,6 +14,7 @@ from models.game_schemas import (
 from models.game_models import (
     GameWrestlerDB, StorylineDB, StorylineParticipantDB, ContractDB,
 )
+from game_service import llm_policy
 from game_service.world_service import get_world
 
 logger = logging.getLogger(__name__)
@@ -119,14 +120,15 @@ def api_create_storyline(
     require_world_write_access(db, current_user, world_id, federation_id)
 
     try:
-        storyline = sl_create(
-            db, world_id, federation_id,
-            wrestler_ids=data.wrestler_ids,
-            storyline_type=data.storyline_type,
-            name=data.name,
-            description=data.description,
-            game_date=world.current_game_date,
-        )
+        with llm_policy.world_scope(db, world):
+            storyline = sl_create(
+                db, world_id, federation_id,
+                wrestler_ids=data.wrestler_ids,
+                storyline_type=data.storyline_type,
+                name=data.name,
+                description=data.description,
+                game_date=world.current_game_date,
+            )
         db.commit()
         names = _wrestler_names(db, data.wrestler_ids)
         roles = ["protagonist", "antagonist"] + ["ally"] * max(0, len(data.wrestler_ids) - 2)
