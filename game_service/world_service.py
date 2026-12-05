@@ -13,7 +13,7 @@ from models.game_models import (
     GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
     ContractDB, ChampionshipDB,
 )
-from game_service import fan_service
+from game_service import fan_service, rng
 from game_service.goal_service import create_wrestler_goals
 
 logger = logging.getLogger(__name__)
@@ -299,15 +299,27 @@ def create_world(db: Session, name: str, description: str = None,
 def _stage_world(db: Session, name: str, description: str = None,
                  is_multiplayer: bool = False, max_players: int = 1,
                  world_config: dict = None) -> WorldDB:
+    config = dict(world_config or {})
+    seed = rng.normalize_seed(config.get(rng.SEED_KEY))
+    if seed is None:
+        seed = rng.new_seed()
+    config[rng.SEED_KEY] = seed
     world = WorldDB(
         name=name,
         description=description,
         is_multiplayer=is_multiplayer,
         max_players=max_players,
-        world_config=world_config or {},
+        world_config=config,
     )
     db.add(world)
     db.flush()  # Get world.id
+
+    with rng.seeded(seed, "create"):
+        _populate_world(db, world)
+    return world
+
+
+def _populate_world(db: Session, world: WorldDB) -> None:
 
     # Initialize world state
     for key, value in [
@@ -418,8 +430,6 @@ def _stage_world(db: Session, name: str, description: str = None,
             generate_federation_vision(db, fed, fed_roster)
             # Generate PPV calendar for the year
             generate_ppv_calendar(db, fed, world.current_game_date)
-
-    return world
 
 
 def create_new_game(db: Session, user_id: str, world_options: dict, player_options: dict) -> PlayerDB:

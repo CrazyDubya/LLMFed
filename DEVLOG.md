@@ -4,6 +4,8 @@ Notable changes between commits. Supplement git history with a short note here w
 
 ---
 
+- **World seed:** New worlds store `world_config["seed"]` (given or drawn at creation). World creation and each game day run with `random` reseeded from (seed, "create" / "tick:<n>") under a lock, then the global state is restored (`game_service/rng.py`). The same seed gives the same starting roster, and with the same entity ids the same days. Entity ids are still random UUIDs, so separate worlds from one seed, or a replay after an in-place restore, can still drift; deterministic ids are the follow-up. Worlds without a seed tick exactly as before.
+
 - **Tag match booking:** Keep both pairs in 2-on-2 matches, including pending bookings made with the old team numbering.
 
 - **Manager bonds:** Return HTTP 404 instead of 400 when assigning a manager in a missing world, with HTTP regression coverage.
