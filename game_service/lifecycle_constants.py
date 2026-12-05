@@ -212,3 +212,33 @@ CONDITIONING_OVERWORK_PENALTY = 5
 CONDITIONING_REST_GAIN = 3
 CONDITIONING_WORK_GAIN = 1
 CONDITIONING_MIN = 20
+
+# ---------------------------------------------------------------------------
+# Wrestler intents (requests a booker answers)
+# ---------------------------------------------------------------------------
+
+# A pending request lapses after this many game days.
+INTENT_EXPIRY_DAYS = 14
+# Open (pending or granted, not yet booked) requests per wrestler.
+INTENT_MAX_OPEN_PER_WRESTLER = 1
+# New requests per federation in any rolling 7-day window.
+INTENT_MAX_PER_FED_PER_WEEK = 5
+# Request-driven matches booked on a single show.
+INTENT_MAX_MATCHES_PER_SHOW = 2
+# NPC booker: a request scoring at or above this is granted.
+INTENT_GRANT_THRESHOLD = 50
+# Score by push tier (WrestlerPushDB); wrestlers with no push row count as midcard.
+INTENT_PUSH_SCORES = {
+    "main_event": 35, "upper_midcard": 25, "midcard": 15,
+    "lower_card": 5, "jobber": -5, "developmental": -10,
+}
+# Bonus when the vision already pencils the wrestler in as a next challenger.
+INTENT_PIPELINE_BONUS = 25
+# Extra bar a title shot has to clear.
+INTENT_TITLE_SHOT_PENALTY = 15
+# Morale cost of a denied request: base plus ego and politics (0-100) scaled down.
+INTENT_DENY_MORALE_BASE = 2
+INTENT_DENY_MORALE_EGO_DIVISOR = 25
+INTENT_DENY_MORALE_POLITICS_DIVISOR = 50
+# Morale cost of a request nobody answered before it expired.
+INTENT_EXPIRE_MORALE_PENALTY = 2

@@ -444,33 +444,24 @@ class PlayerActionHandler:
         if not contract:
             raise ValueError("Wrestler has no active contract")
 
-        # Store the request in world metadata for the show booking phase to pick up
+        from game_service import intent_service
+        intent_service.migrate_legacy_requests(self.db, self.world)
         meta = dict(self.world.world_config or {})
-        match_requests = meta.get("pending_match_requests", [])
         last_request_dates = dict(meta.get("last_match_request_dates", {}))
 
         # Check cooldown -- only 1 request per 7 days
         game_date = self.world.current_game_date
-        request_dates = [last_request_dates.get(wrestler_id)]
-        request_dates.extend(req.get("date") for req in match_requests if req.get("wrestler_id") == wrestler_id)
-        for last_date in request_dates:
-            try:
-                days_since = (datetime.strptime(game_date, "%Y-%m-%d") -
-                              datetime.strptime(last_date, "%Y-%m-%d")).days
-                if days_since < 7:
-                    return {"message": f"Match request on cooldown ({7 - days_since} days remaining)"}
-            except (ValueError, TypeError):
-                pass
+        cooldown = self._match_request_cooldown(wrestler_id, last_request_dates.get(wrestler_id), game_date)
+        if cooldown:
+            return {"message": f"Match request on cooldown ({cooldown} days remaining)"}
 
-        # Remove old request for this wrestler if any, add new one
-        match_requests = [r for r in match_requests if r.get("wrestler_id") != wrestler_id]
-        match_requests.append({
-            "wrestler_id": wrestler_id,
-            "federation_id": contract.federation_id,
-            "date": game_date,
-            "type": "request_match",
-        })
-        meta["pending_match_requests"] = match_requests
+        intent = self._file_player_request(
+            wrestler_id, contract.federation_id, "match_request", game_date,
+            payload={"type": "request_match"},
+        )
+        if intent is None:
+            return {"message": f"{wrestler.name} already has a request with the booker"}
+        meta = dict(self.world.world_config or {})
         last_request_dates[wrestler_id] = game_date
         meta["last_match_request_dates"] = last_request_dates
         self.world.world_config = meta
@@ -480,7 +471,54 @@ class PlayerActionHandler:
             f"{wrestler.name} has requested a match on the next show!",
             [wrestler_id], importance=4,
         )
-        return {"message": f"{wrestler.name} is booked for a match on the next show", "status": "pending"}
+        if intent.status == "granted":
+            return {"message": f"{wrestler.name} is booked for a match on the next show",
+                    "status": "pending", "intent_id": intent.id}
+        return {"message": f"{wrestler.name}'s match request is with the booker",
+                "status": "pending", "intent_id": intent.id}
+
+    def _match_request_cooldown(self, wrestler_id: str, last_date: str | None, game_date: str) -> int:
+        """Days left before this wrestler may ask again (0 when free)."""
+        from game_service import intent_service
+        dates = [last_date]
+        dates.extend(i.created_date for i in intent_service.list_intents(
+            self.db, wrestler_id=wrestler_id, statuses=intent_service.OPEN_STATUSES,
+        ))
+        for value in dates:
+            try:
+                days_since = (datetime.strptime(game_date, "%Y-%m-%d") -
+                              datetime.strptime(value, "%Y-%m-%d")).days
+            except (ValueError, TypeError):
+                continue
+            if days_since < 7:
+                return 7 - days_since
+        return 0
+
+    def _file_player_request(self, wrestler_id: str, federation_id: str, intent_type: str,
+                             game_date: str, *, target_wrestler_id: str | None = None,
+                             payload: dict | None = None):
+        """Record a player wrestler's request. NPC-run federations grant it at once,
+        so it makes the next show as before; a player-run federation's promoter answers it."""
+        from game_service import intent_service
+        # A new request replaces the player's own unbooked one, as the old queue did.
+        for old in intent_service.list_intents(self.db, wrestler_id=wrestler_id,
+                                               statuses=intent_service.OPEN_STATUSES):
+            if old.source == "player":
+                old.status = "expired"
+                old.resolved_date = game_date
+                old.resolution_note = "Replaced by a newer request"
+        self.db.flush()
+        if intent_service.open_intent_count(self.db, wrestler_id) >= 1:
+            return None  # An agent request is still open; one at a time.
+        intent = intent_service.create_intent(
+            self.db, self.world.id, wrestler_id, intent_type, game_date,
+            federation_id=federation_id, target_wrestler_id=target_wrestler_id,
+            payload=payload, source="player", enforce_caps=False,
+        )
+        if not intent_service.is_player_run(self.db, federation_id):
+            intent_service.resolve_intent(self.db, intent, "grant", game_date,
+                                          note="The booker found a spot on the card")
+        return intent
 
     def _action_open_challenge(self, data: dict) -> dict:
         """Player issues an open challenge -- higher risk/reward than request_match.
@@ -527,19 +565,14 @@ class PlayerActionHandler:
 
         opponent = random.choice(candidates)
 
-        # Store in metadata for show booking
-        meta = dict(self.world.world_config or {})
-        match_requests = meta.get("pending_match_requests", [])
-        match_requests = [r for r in match_requests if r.get("wrestler_id") != wrestler_id]
-        match_requests.append({
-            "wrestler_id": wrestler_id,
-            "federation_id": contract.federation_id,
-            "opponent_id": opponent.id,
-            "date": self.world.current_game_date,
-            "type": "open_challenge",
-        })
-        meta["pending_match_requests"] = match_requests
-        self.world.world_config = meta
+        from game_service import intent_service
+        intent_service.migrate_legacy_requests(self.db, self.world)
+        intent = self._file_player_request(
+            wrestler_id, contract.federation_id, "challenge", self.world.current_game_date,
+            target_wrestler_id=opponent.id, payload={"type": "open_challenge"},
+        )
+        if intent is None:
+            return {"message": f"{wrestler.name} already has a request with the booker"}
 
         self._log_event(
             "open_challenge",
@@ -550,6 +583,7 @@ class PlayerActionHandler:
             "message": f"{wrestler.name} issues an open challenge — {opponent.name} has accepted!",
             "opponent": opponent.name,
             "opponent_id": opponent.id,
+            "intent_id": intent.id,
         }
 
     # --- Faction / stable actions ---
