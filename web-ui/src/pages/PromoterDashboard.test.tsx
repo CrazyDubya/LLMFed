@@ -707,6 +707,7 @@ it.each([
       return submit();
     }
     if (url === '/game/worlds/market/tick?days=1') return advance();
+    if (url.endsWith('/audience')) return Response.json({ current: null, shows: [] });
     const responses: Record<string, unknown> = {
       '/game/auth/me': { id: 'promoter', username: 'promoter' },
       '/game/federations/summit': { name: 'Summit Wrestling', budget: 50000 },
