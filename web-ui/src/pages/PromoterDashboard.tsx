@@ -9,6 +9,7 @@ import DayActionReceipt from '../components/DayActionReceipt';
 import LiveFeed from '../components/LiveFeed';
 import SchedulerControls from '../components/SchedulerControls';
 import CheckpointsPanel from '../components/CheckpointsPanel';
+import LLMPanel from '../components/LLMPanel';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
@@ -606,6 +607,7 @@ export default function PromoterDashboard() {
           <div className="space-y-4">
             <SchedulerControls />
             <CheckpointsPanel worldId={worldId} />
+            <LLMPanel worldId={worldId} />
             <button
               onClick={() => navigate('/shows')}
               className="w-full px-4 py-2.5 bg-[#1a1a24] border border-gray-800 hover:border-amber-800 text-amber-400 rounded-lg text-sm transition"

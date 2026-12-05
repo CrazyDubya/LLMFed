@@ -188,6 +188,19 @@ it.each([
   expect(screen.queryByText(/Internal lookup error/)).toBeNull();
 });
 
+const llmReport = {
+  world_id: 'refresh-world',
+  settings: { mode: 'off', daily_budget_usd: null, overrides: {} },
+  server_enabled: false,
+  provider: { available: false, reason: 'disabled_on_server' },
+  using_templates: true,
+  today: {
+    date: '2026-12-05', calls: 0, cost_usd: 0, by_feature: {},
+    budget_usd: null, remaining_usd: null, budget_reached: false,
+  },
+  history: [],
+};
+
 async function renderRefreshDashboard() {
   const world = '/game/worlds/refresh-world';
   const wrestler = '/game/wrestlers/refresh-wrestler';
@@ -211,6 +224,7 @@ async function renderRefreshDashboard() {
     if (path === world) return worldResponse ?? Response.json({ current_game_date: worldDate });
     if (path === wrestler) return Response.json({ wrestler: { name: 'Alex Summit' } });
     if (path === `${wrestler}/goals`) return goalResponse();
+    if (path === `${world}/llm-usage`) return Response.json(llmReport);
     return Response.json([]);
   });
   vi.stubGlobal('fetch', fetchMock);
