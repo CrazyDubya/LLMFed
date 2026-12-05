@@ -20,6 +20,7 @@ from models.game_schemas import (
 from models.game_models import (
     PlayerActionDB, GameNarrativeLogDB, WorldNewsDB,
 )
+from game_service import llm_policy
 from game_service.player_action_handler import get_signing_salary
 from game_service.world_service import (
     create_new_game, create_world, create_player, get_world, get_player_for_user,
@@ -291,15 +292,16 @@ def api_generate_promo(
     require_world_write_access(db, current_user, world_id)
 
     try:
-        promo = svc_generate_promo(
-            db, world_id, data.wrestler_id,
-            target_wrestler_id=data.target_wrestler_id,
-            promo_type=data.promo_type,
-            player_direction=data.player_direction,
-            game_date=world.current_game_date,
-            is_player_written=bool(data.player_content),
-            player_content=data.player_content,
-        )
+        with llm_policy.world_scope(db, world):
+            promo = svc_generate_promo(
+                db, world_id, data.wrestler_id,
+                target_wrestler_id=data.target_wrestler_id,
+                promo_type=data.promo_type,
+                player_direction=data.player_direction,
+                game_date=world.current_game_date,
+                is_player_written=bool(data.player_content),
+                player_content=data.player_content,
+            )
         db.commit()
         db.refresh(promo)
         return PromoResponse.model_validate(promo)

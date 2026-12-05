@@ -5,7 +5,6 @@ Generates in-character, shoot, and worked-shoot posts. Handles viral moments,
 feud exchanges, and fan engagement tracking.
 """
 
-import os
 import random
 import logging
 from sqlalchemy.orm import Session
@@ -14,6 +13,7 @@ from models.game_models import (
     GameWrestlerDB, SocialMediaPostDB, GimmickHistoryDB, ContractDB, GameFederationDB,
     WrestlerBackstoryDB, StorylineDB, StorylineParticipantDB,
 )
+from game_service import llm_policy
 from game_service.ticker_query_helpers import get_wrestler_federation, get_active_gimmick
 
 logger = logging.getLogger(__name__)
@@ -224,8 +224,7 @@ def _generate_post_content(wrestler, gimmick, backstory, post_type, db=None):
         fallback = "..."
 
     # LLM-as-character: the wrestler posts as themselves
-    import os
-    if os.getenv("LLMFED_USE_LLM", "").lower() in ("1", "true", "yes") and db:
+    if db and llm_policy.allowed("social"):
         try:
             from game_service.character_agent import character_social_media_post
             result = character_social_media_post(
@@ -463,7 +462,7 @@ def generate_feud_exchange(db: Session, wrestler1_id: str, wrestler2_id: str,
 
     # First salvo — LLM-as-character or template
     content1 = random.choice(CHALLENGE_POSTS).format(target=w2.name)
-    if os.getenv("LLMFED_USE_LLM", "").lower() in ("1", "true", "yes"):
+    if llm_policy.allowed("social"):
         try:
             from game_service.character_agent import character_social_media_post
             llm_content = character_social_media_post(
@@ -487,7 +486,7 @@ def generate_feud_exchange(db: Session, wrestler1_id: str, wrestler2_id: str,
 
     # Response — LLM-as-character or template
     content2 = random.choice(RESPONSE_POSTS).format(target=w1.name)
-    if os.getenv("LLMFED_USE_LLM", "").lower() in ("1", "true", "yes"):
+    if llm_policy.allowed("social"):
         try:
             from game_service.character_agent import character_social_media_post
             llm_content = character_social_media_post(

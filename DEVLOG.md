@@ -6,6 +6,10 @@ Notable changes between commits. Supplement git history with a short note here w
 
 - **World seed:** New worlds store `world_config["seed"]` (given or drawn at creation). World creation and each game day run with `random` reseeded from (seed, "create" / "tick:<n>") under a lock, then the global state is restored (`game_service/rng.py`). The same seed gives the same starting roster, and with the same entity ids the same days. Entity ids are still random UUIDs, so separate worlds from one seed, or a replay after an in-place restore, can still drift; deterministic ids are the follow-up. Worlds without a seed tick exactly as before.
 
+- **Per-world LLM switch and spend meter:** Each world now has `world_config["llm"]` (`mode`: off, key_moments or full, default off; `daily_budget_usd`, default $1.00 per day, `None` removes the cap; per-feature `overrides`). `LLMFED_USE_LLM` stays the server-wide ceiling. All nine LLM call sites go through `game_service/llm_policy.py`; inside a world tick (and the promo and storyline routes) the world's setting applies, spend is recorded per feature in `WorldStateDB["llm_usage"]` by UTC day, and a world that reaches its daily budget falls back to templates for the rest of the day. New routes: `GET/PUT /game/worlds/{id}/llm-settings` and `GET /game/worlds/{id}/llm-usage` (which also reports whether a provider is reachable, covering #98).
+
+- **Fake LLM provider:** Added an offline, deterministic `fake` provider (`LLMAbstraction(provider="fake")` or `LLMFED_LLM_PROVIDER=fake`) with queued replies, recorded calls and an optional per-call cost, plus a `fake_llm` pytest fixture that routes `get_llm()` to it. `auto` never selects it.
+
 - **Tag match booking:** Keep both pairs in 2-on-2 matches, including pending bookings made with the old team numbering.
 
 - **Manager bonds:** Return HTTP 404 instead of 400 when assigning a manager in a missing world, with HTTP regression coverage.
