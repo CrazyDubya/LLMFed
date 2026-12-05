@@ -19,27 +19,24 @@ from game_service.ticker_query_helpers import (
     get_active_wrestlers, get_npc_federations, get_active_federations,
 )
 from game_service import inter_federation_service
+from game_service import llm_policy
 from game_service.player_action_handler import PlayerActionHandler
 from game_service.world_service import lock_world_for_tick
 from game_service.wrestler_lifecycle_service import recover_injury
 import logging
-import os
 import random
 import zlib
 from datetime import datetime, timedelta, timezone
 from typing import List
 from sqlalchemy.orm import Session
 
-# LLM integration gate — set LLMFED_USE_LLM=1 to enable LLM-generated narrative
-USE_LLM = os.getenv("LLMFED_USE_LLM", "").lower() in ("1", "true", "yes")
-
-
-def _llm_generate(prompt: str, fallback: str, system_msg: str = None) -> str:
-    """Generate text via LLM if enabled, otherwise return fallback.
+def _llm_generate(prompt: str, fallback: str, system_msg: str = None,
+                  feature: str = "character_agency") -> str:
+    """Generate text via LLM if the world's LLM policy allows it, else return fallback.
 
     Never raises — any failure returns the fallback text silently.
     """
-    if not USE_LLM:
+    if not llm_policy.allowed(feature):
         return fallback
     try:
         from llm_abstraction.provider import get_llm
@@ -131,9 +128,13 @@ class WorldTicker:
             if world is None:
                 raise ValueError("World not found")
             self.world = world
-        for _ in range(days):
-            results.append(self._tick_one_day())
-            self.db.flush()
+        # The world's LLM settings (mode, daily budget) apply to everything
+        # the tick runs; its LLM spend is written to the world's ledger
+        # before the commit below.
+        with llm_policy.world_scope(self.db, self.world):
+            for _ in range(days):
+                results.append(self._tick_one_day())
+                self.db.flush()
         summary = {
             "world_id": self.world.id,
             "new_game_date": self.world.current_game_date,
@@ -1173,7 +1174,7 @@ class WorldTicker:
 
         This is the core of 'LLMFed' — wrestlers are LLM-driven agents that
         call out rivals, propose alliances, demand title shots, react to events,
-        and generate in-character content. When LLMFED_USE_LLM is not set,
+        and generate in-character content. When the LLM is off for this world,
         template-based fallbacks drive the same mechanical effects.
         """
         try:
@@ -1196,7 +1197,7 @@ class WorldTicker:
         Logs the spend for the previous window so operators can track
         cost-per-game-day. The lifetime counters survive the reset.
         """
-        if not USE_LLM:
+        if not llm_policy.env_enabled():
             return
         try:
             from llm_abstraction.provider import get_llm

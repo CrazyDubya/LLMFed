@@ -870,6 +870,7 @@ class TokenBudget:
             self.lifetime_completion_tokens += completion
         # Drop heavy raw_response to prevent memory growth
         response.raw_response = None
+        _notify_usage(response)
 
     def reset(self) -> Dict[str, Any]:
         """Reset window counters and return the snapshot before reset."""
@@ -902,6 +903,36 @@ class TokenBudget:
             "hard_limit_usd": self.hard_limit_usd,
             "is_over_soft_limit": self.is_over_soft_limit,
         }
+
+
+# ---------------------------------------------------------------------------
+# Usage listeners
+# ---------------------------------------------------------------------------
+
+_usage_listeners: List[Any] = []
+
+
+def add_usage_listener(listener) -> None:
+    """Call ``listener(response)`` after every recorded LLM response.
+
+    Used by per-world spend tracking. Listeners must not raise; any error is
+    logged and ignored so bookkeeping can never break a generation.
+    """
+    if listener not in _usage_listeners:
+        _usage_listeners.append(listener)
+
+
+def remove_usage_listener(listener) -> None:
+    if listener in _usage_listeners:
+        _usage_listeners.remove(listener)
+
+
+def _notify_usage(response: "LLMResponse") -> None:
+    for listener in list(_usage_listeners):
+        try:
+            listener(response)
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.warning("LLM usage listener failed: %s", exc)
 
 
 # ---------------------------------------------------------------------------
