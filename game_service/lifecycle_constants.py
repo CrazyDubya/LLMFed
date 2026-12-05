@@ -242,3 +242,21 @@ INTENT_DENY_MORALE_EGO_DIVISOR = 25
 INTENT_DENY_MORALE_POLITICS_DIVISOR = 50
 # Morale cost of a request nobody answered before it expired.
 INTENT_EXPIRE_MORALE_PENALTY = 2
+
+# ---------------------------------------------------------------------------
+# Creative plan (booking vision) for player federations
+# ---------------------------------------------------------------------------
+
+# A player federation's suggested plan is filled in once its roster reaches this size.
+VISION_MIN_ROSTER = 4
+# Popularity each push tier is expected to have; the weekly vision check and
+# the creative plan's drift warnings compare against it.
+PUSH_TIER_POPULARITY_EXPECTATIONS = {
+    "main_event": 70, "upper_midcard": 55,
+    "midcard": 40, "lower_card": 25, "jobber": 15,
+}
+# How far above (hot act) or below (cold act, top two tiers only) the expectation counts as drift.
+PUSH_HOT_ACT_MARGIN = 20
+PUSH_COLD_ACT_MARGIN = 15
+# Next challengers kept per title.
+VISION_MAX_NEXT_CHALLENGERS = 3
