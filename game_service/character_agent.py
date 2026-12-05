@@ -431,6 +431,7 @@ def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[st
         ).all()
         in_storyline = False
         rival_name = None
+        rival_id = None
         for sp in storyline_parts:
             sl = db.query(StorylineDB).filter(
                 StorylineDB.id == sp.storyline_id,
@@ -448,6 +449,7 @@ def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[st
                     ).first()
                     if rival:
                         rival_name = rival.name
+                        rival_id = rival.id
                 break
 
         # Build situation
@@ -484,8 +486,21 @@ def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[st
         action = decision["action"]
         reasoning = decision["reasoning"]
 
+        # Requests (title shots, challenges, feuds, alliances) go to the booker.
+        intent = None
+        try:
+            from game_service import intent_service
+            intent = intent_service.intent_from_action(
+                db, world_id, wrestler, action, game_date,
+                rival_id=rival_id, reasoning=reasoning,
+            )
+        except Exception:
+            logger.warning("Could not record intent for %s", wrestler.id, exc_info=True)
+
         # Log the character-driven event
         event_desc = f"{wrestler.name}: {action.replace('_', ' ')} — {reasoning}"
+        if intent is not None:
+            event_desc += " (asked the booker)"
         events.append(event_desc)
 
         db.add(GameNarrativeLogDB(
