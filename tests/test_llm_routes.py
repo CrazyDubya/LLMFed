@@ -64,7 +64,7 @@ def test_get_settings_defaults(llm_client):
     response = llm_client.get(URL, headers=llm_client.member)
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["settings"] == {"mode": "off", "daily_budget_usd": None, "overrides": {}}
+    assert body["settings"] == {"mode": "off", "daily_budget_usd": 1.0, "overrides": {}}
     assert body["modes"] == ["off", "key_moments", "full"]
     assert "promo" in body["key_moment_features"]
     assert body["server_enabled"] is False

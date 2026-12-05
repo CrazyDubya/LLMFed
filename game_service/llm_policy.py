@@ -8,7 +8,7 @@ Two switches decide whether an LLM call happens:
 
       {
           "mode": "off" | "key_moments" | "full",   # default "off"
-          "daily_budget_usd": float | None,          # default None (no cap)
+          "daily_budget_usd": float | None,          # default 1.0; None = no cap
           "overrides": {feature: bool, ...},         # optional
       }
 
@@ -59,8 +59,13 @@ def env_enabled() -> bool:
     return os.getenv("LLMFED_USE_LLM", "").lower() in ("1", "true", "yes")
 
 
+# Daily LLM spend cap (USD) for a world that has not set its own. A world can
+# raise or lower it, or store None to remove the cap.
+DEFAULT_DAILY_BUDGET_USD = 1.0
+
+
 def default_settings() -> Dict[str, Any]:
-    return {"mode": "off", "daily_budget_usd": None, "overrides": {}}
+    return {"mode": "off", "daily_budget_usd": DEFAULT_DAILY_BUDGET_USD, "overrides": {}}
 
 
 def normalize_settings(raw: Any) -> Dict[str, Any]:
@@ -71,14 +76,19 @@ def normalize_settings(raw: Any) -> Dict[str, Any]:
     mode = raw.get("mode")
     if mode in MODES:
         settings["mode"] = mode
-    budget = raw.get("daily_budget_usd")
-    if budget is not None:
-        try:
-            budget = float(budget)
-        except (TypeError, ValueError):
-            budget = None
-        if budget is not None and budget >= 0:
-            settings["daily_budget_usd"] = budget
+    if "daily_budget_usd" in raw:
+        budget = raw["daily_budget_usd"]
+        if budget is None:
+            # An explicit None is the world owner removing the cap.
+            settings["daily_budget_usd"] = None
+        else:
+            try:
+                budget = float(budget)
+            except (TypeError, ValueError):
+                budget = -1.0
+            if budget >= 0:
+                settings["daily_budget_usd"] = budget
+            # Anything invalid keeps the default cap.
     overrides = raw.get("overrides")
     if isinstance(overrides, dict):
         settings["overrides"] = {
