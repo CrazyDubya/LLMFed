@@ -128,6 +128,70 @@ def _calculate_wrestler_score(wrestler, push_map, push_tiers, randomness=15):
     return score
 
 
+# The LLM booker's finish vocabulary, mapped to the simulator's.
+_LLM_FINISHES = {
+    "pinfall": "pinfall",
+    "submission": "submission",
+    "dq": "disqualification",
+    "countout": "count_out",
+    "ref_stoppage": "submission",
+}
+_NON_TITLE_FINISHES = ("count_out", "disqualification")
+
+
+def _booker_finish(db: Session, show: ShowDB, contestants: list, winner, finish: str, *,
+                   storyline=None, championship=None, keep_finish: bool = False):
+    """Let the LLM booker pick the winner and finish of a storyline or title match.
+
+    Only for singles matches between two NPC wrestlers, and only when the
+    world's LLM policy allows ``match_finish``; otherwise the rule-based pick
+    stands and no randomness is consumed. Returns ``(winner, finish, reasoning)``
+    where ``reasoning`` is None unless the LLM answered. ``keep_finish`` keeps
+    the given finish (for gimmick matches with a fixed finish).
+    """
+    from game_service import llm_policy
+
+    if len(contestants) != 2 or any(getattr(w, "is_npc", True) is False for w in contestants):
+        return winner, finish, None
+    w1, w2 = contestants
+    n1, n2 = (w1.name or "").strip(), (w2.name or "").strip()
+    if not n1 or not n2 or n1.lower() in n2.lower() or n2.lower() in n1.lower():
+        return winner, finish, None  # Names can't be told apart in the reply
+    if not llm_policy.allowed("match_finish"):
+        return winner, finish, None
+
+    from game_service.character_agent import booker_decide_finish
+
+    context = []
+    if storyline is not None:
+        context.append(
+            f"Storyline: {storyline.name} ({storyline.storyline_type}, {storyline.status}, heat {storyline.heat})"
+        )
+    if championship is not None:
+        holder = next((w for w in contestants if w.id == championship.current_holder_id), None)
+        context.append(f"Title match for the {championship.name}"
+                       + (f"; {holder.name} is the champion" if holder else "; the title is vacant"))
+    decision = booker_decide_finish(
+        db, show.federation_id, n1, n2,
+        storyline_context=". ".join(context),
+        is_ppv=show.show_type == "ppv",
+        fallback_winner=winner.name,
+    )
+    if decision.get("decided_by") != "llm":
+        return winner, finish, None
+    picked = {n1: w1, n2: w2}.get((decision.get("winner") or "").strip(), winner)
+    new_finish = finish if keep_finish else _LLM_FINISHES.get(decision.get("finish_type") or "", finish)
+    if championship is not None and new_finish in _NON_TITLE_FINISHES:
+        new_finish = "pinfall"  # Title matches end clean so the belt can change hands
+    reasoning = (decision.get("reasoning") or "").strip() or None
+    return picked, new_finish, reasoning
+
+
+def _note_booker_reasoning(segment: ShowSegmentDB, reasoning) -> None:
+    if reasoning:
+        segment.notes = f"Booker: {reasoning}"[:1000]
+
+
 def _get_available_wrestlers(db: Session, wrestler_ids: list):
     """Get active, non-injured wrestlers from a list of IDs."""
     return db.query(GameWrestlerDB).filter(
@@ -716,6 +780,10 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                     match_type = config["match_type"]
                     finish = config["finish"]
 
+                planned_winner, finish, reasoning = _booker_finish(
+                    db, show, [w1, w2], planned_winner, finish,
+                    storyline=sl, keep_finish=stipulation is not None,
+                )
                 seg = _book_match(
                     db, show, show.world_id,
                     position=next_position + len(segments),
@@ -725,6 +793,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                     planned_winner_id=planned_winner.id,
                     planned_finish=finish,
                 )
+                _note_booker_reasoning(seg, reasoning)
                 segments.append(seg)
                 # A hot climax storyline claims the main-event slot;
                 # otherwise storylines sit just ahead of the regular card.
@@ -817,12 +886,18 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
         if not opp or opp.is_injured:
             continue
 
+        reasoning = None
+        planned_finish = "pinfall"
         if intent.source == "player":
             planned_winner = requester if random.random() < PLAYER_MATCH_WIN_RATE else opp
         else:
             planned_winner = requester if _calculate_wrestler_score(
                 requester, push_map, PUSH_TIERS) >= _calculate_wrestler_score(
                 opp, push_map, PUSH_TIERS) else opp
+            if championship is not None:
+                planned_winner, planned_finish, reasoning = _booker_finish(
+                    db, show, [requester, opp], planned_winner, planned_finish, championship=championship,
+                )
         seg = _book_match(
             db, show, show.world_id,
             position=next_position + len(segments),
@@ -832,8 +907,9 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
             is_title_match=championship is not None,
             championship_id=championship.id if championship else None,
             planned_winner_id=planned_winner.id,
-            planned_finish="pinfall",
+            planned_finish=planned_finish,
         )
+        _note_booker_reasoning(seg, reasoning)
         segments.append(seg)
         if intent.source == "player":
             card_priority[seg.id] = 1  # Opening match — gets the player on TV
@@ -942,6 +1018,12 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
         # Title matches almost always end clean
         if is_title and finish in ("count_out", "disqualification"):
             finish = "pinfall"
+        reasoning = None
+        if is_title:
+            planned_winner, finish, reasoning = _booker_finish(
+                db, show, [w1, w2], planned_winner, finish,
+                championship=champ,
+            )
         position = actual_pos + 1
 
         seg = _book_match(
@@ -955,6 +1037,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
             planned_winner_id=planned_winner.id,
             planned_finish=finish,
         )
+        _note_booker_reasoning(seg, reasoning)
         segments.append(seg)
         card_priority[seg.id] = 100 + position
 
@@ -1014,6 +1097,7 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
         return max((wrestler_map[wid] for wid in wids), key=lambda w: _calculate_wrestler_score(w, push_map, PUSH_TIERS))
 
     vacant_title_ids = {champ.id for champ in championships if champ.current_holder_id is None}
+    champs_by_id = {champ.id: champ for champ in championships}
 
     def title_id_for_match(planned):
         title_id = planned.get("title_id")
@@ -1029,16 +1113,24 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
         used.update(available)
 
         title_id = title_id_for_match(planned)
+        winner = pick_winner(available)
+        finish, reasoning = "pinfall", None
+        if title_id and planned.get("match_type", "singles") == "singles":
+            winner, finish, reasoning = _booker_finish(
+                db, show, [wrestler_map[wid] for wid in available], winner, finish,
+                championship=champs_by_id.get(title_id),
+            )
         seg = _book_match(
             db, show, show.world_id,
             wrestler_ids=available,
             match_type=planned.get("match_type", "singles"),
             is_title_match=bool(title_id),
             championship_id=title_id,
-            planned_winner_id=pick_winner(available).id,
-            planned_finish="pinfall",
+            planned_winner_id=winner.id,
+            planned_finish=finish,
             position=position,
         )
+        _note_booker_reasoning(seg, reasoning)
         segments.append(seg)
         position += 1
 
@@ -1069,16 +1161,24 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
         else:
             planned_winner = pick_winner(me_available)
 
+        me_type = "tag_team" if main_event.get("match_type") == "tag_team" else "singles"
+        finish, reasoning = "pinfall", None
+        if title_id and me_type == "singles":
+            planned_winner, finish, reasoning = _booker_finish(
+                db, show, [wrestler_map[wid] for wid in me_available], planned_winner, finish,
+                championship=champ or champs_by_id.get(title_id),
+            )
         seg = _book_match(
             db, show, show.world_id,
             wrestler_ids=me_available,
-            match_type="tag_team" if main_event.get("match_type") == "tag_team" else "singles",
+            match_type=me_type,
             is_title_match=bool(title_id),
             championship_id=title_id,
             planned_winner_id=planned_winner.id,
-            planned_finish="pinfall",
+            planned_finish=finish,
             position=position,
         )
+        _note_booker_reasoning(seg, reasoning)
         segments.append(seg)
         position += 1
 
