@@ -4,6 +4,8 @@ Notable changes between commits. Supplement git history with a short note here w
 
 ---
 
+- **Web UI LLM control:** Promoter and wrestler dashboards get an "AI Storytelling" panel to set the world's LLM mode (off, key moments, full) and daily budget, show today's spend and calls, and say plainly when the world is using templates and why (server switch off, no provider reachable, budget spent).
+
 - **Tag match booking:** Keep both pairs in 2-on-2 matches, including pending bookings made with the old team numbering.
 
 - **Manager bonds:** Return HTTP 404 instead of 400 when assigning a manager in a missing world, with HTTP regression coverage.
