@@ -262,6 +262,42 @@ export interface SnapshotRestoreResult {
   player: (Player & { user_id?: string; world_id: string }) | null;
 }
 
+export type LLMMode = 'off' | 'key_moments' | 'full';
+
+export interface LLMSettings {
+  mode: LLMMode;
+  daily_budget_usd: number | null;
+  overrides: Record<string, boolean>;
+}
+
+export interface LLMSettingsUpdate {
+  mode?: LLMMode;
+  daily_budget_usd?: number;
+  clear_daily_budget?: boolean;
+  overrides?: Record<string, boolean>;
+}
+
+export interface LLMUsageDay {
+  date: string;
+  calls: number;
+  cost_usd: number;
+  by_feature: Record<string, { calls: number; cost_usd: number }>;
+}
+
+export interface LLMUsageReport {
+  world_id: string;
+  settings: LLMSettings;
+  server_enabled: boolean;
+  provider: { available: boolean; provider?: string; reason?: string; detail?: string };
+  using_templates: boolean;
+  today: LLMUsageDay & {
+    budget_usd: number | null;
+    remaining_usd: number | null;
+    budget_reached: boolean;
+  };
+  history: LLMUsageDay[];
+}
+
 export interface PlayerAction {
   id: string;
   action_type: string;
@@ -634,4 +670,14 @@ export const api = {
 
   deleteSnapshot: (snapshotId: string) =>
     request<void>(`/snapshots/${encodeURIComponent(snapshotId)}`, { method: 'DELETE' }),
+
+  // Per-world LLM settings and spend
+  getLLMUsage: (worldId: string, signal?: AbortSignal) =>
+    request<LLMUsageReport>(`/worlds/${encodeURIComponent(worldId)}/llm-usage`, { signal }),
+
+  updateLLMSettings: (worldId: string, update: LLMSettingsUpdate) =>
+    request<{ world_id: string; settings: LLMSettings; server_enabled: boolean }>(
+      `/worlds/${encodeURIComponent(worldId)}/llm-settings`,
+      { method: 'PUT', body: JSON.stringify(update) },
+    ),
 };
