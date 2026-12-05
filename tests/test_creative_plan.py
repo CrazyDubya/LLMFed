@@ -131,6 +131,7 @@ def test_moving_a_wrestler_up_syncs_the_push_row_and_logs_it(db, world, fed):
     ({"planned_storylines": [{"wrestler_ids": ["A"], "type": "feud"}]}, "two to four"),
     ({"planned_storylines": [{"wrestler_ids": ["A", "B"], "target_ppv_id": "old"}]}, "upcoming PPVs"),
     ({"trajectories": {"A": {"status": "chiseled"}}}, "penciled or ink"),
+    ({"planned_storylines": [{"wrestler_ids": ["A", "B"], "status": "chiseled"}]}, "penciled, ink"),
 ])
 def test_bad_edits_are_refused_and_change_nothing(db, world, fed, bad, message):
     signed, vision = _full_roster(db, world, fed)
@@ -175,6 +176,16 @@ def test_pipelines_storylines_and_trajectories_are_saved(db, world, fed):
     assert pipeline["planned_reign_weeks"] == 12
     assert plan["planned_storylines"][0]["target_ppv_name"] == "Summit Slam"
     assert any(t["wrestler_id"] == signed[3].id and t["status"] == "ink" for t in plan["trajectories"])
+
+
+def test_adapted_storyline_statuses_can_be_sent_back(db, world, fed):
+    """Injury and departure adaptation marks plans delayed or cancelled; a later edit must not reject them."""
+    signed, vision = _full_roster(db, world, fed)
+    plan_service.update_vision(db, fed, vision, {"planned_storylines": [
+        {"wrestler_ids": [signed[0].id, signed[1].id], "status": "delayed"},
+        {"wrestler_ids": [signed[2].id, signed[3].id], "status": "cancelled"},
+    ]}, world.current_game_date)
+    assert [p["status"] for p in vision.planned_storylines] == ["delayed", "cancelled"]
 
 
 def test_drift_warnings_name_hot_and_cold_acts(db, world, fed):

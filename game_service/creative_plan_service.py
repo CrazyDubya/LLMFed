@@ -41,6 +41,8 @@ TIER_LABELS = {
 }
 DIRECTIONS = ("rising", "established", "transitional", "cooling_off")
 PLAN_STATUSES = ("penciled", "ink")
+# Planned storylines can also be delayed or cancelled by injury/departure adaptation.
+STORYLINE_STATUSES = PLAN_STATUSES + ("delayed", "cancelled")
 STORYLINE_TYPES = ("feud", "championship_chase", "betrayal", "alliance")
 MAX_NOTE = 200
 MAX_PLANNED_STORYLINES = 8
@@ -457,8 +459,8 @@ def update_vision(db: Session, federation: GameFederationDB, vision: BookingVisi
             if stype not in STORYLINE_TYPES:
                 raise ValueError(f"planned_storylines: unknown type {stype!r}")
             status = entry.get("status", "penciled")
-            if status not in PLAN_STATUSES:
-                raise ValueError("planned_storylines: status must be penciled or ink")
+            if status not in STORYLINE_STATUSES:
+                raise ValueError("planned_storylines: status must be penciled, ink, delayed or cancelled")
             ppv_id = entry.get("target_ppv_id")
             if ppv_id is not None and ppv_id not in ppv_ids:
                 raise ValueError("planned_storylines: target_ppv_id must be one of your upcoming PPVs")
