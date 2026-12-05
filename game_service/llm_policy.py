@@ -1,0 +1,323 @@
+"""Per-world LLM policy: whether a world may call the LLM, for what, and what it spent.
+
+Two switches decide whether an LLM call happens:
+
+* ``LLMFED_USE_LLM`` (env) is the server-wide ceiling. Unset means no world
+  can call the LLM, whatever its own settings say.
+* ``world_config["llm"]`` is the per-world setting::
+
+      {
+          "mode": "off" | "key_moments" | "full",   # default "off"
+          "daily_budget_usd": float | None,          # default None (no cap)
+          "overrides": {feature: bool, ...},         # optional
+      }
+
+  ``key_moments`` covers the few calls that matter most per show (promos,
+  storyline booking, match finishes, narratives, commentary, fan reviews);
+  ``full`` adds the high-volume ones (daily character agency, social posts,
+  memory). ``overrides`` force a single feature on or off.
+
+Inside :func:`world_scope` the world's setting applies, spend is counted per
+feature, and a world that reached its daily budget falls back to templates
+for the rest of that (UTC) day. Spend is stored in ``WorldStateDB`` under the
+``llm_usage`` key, one entry per UTC date. Outside any world scope (scripts,
+the legacy agent engine) only the env switch applies, as before.
+"""
+
+from __future__ import annotations
+
+import contextvars
+import logging
+import os
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Dict, Iterator, Optional
+
+logger = logging.getLogger(__name__)
+
+MODES = ("off", "key_moments", "full")
+
+KEY_MOMENT_FEATURES = frozenset({
+    "promo",
+    "storyline_booker",
+    "match_finish",
+    "match_narrative",
+    "commentary",
+    "fan_review",
+})
+FULL_ONLY_FEATURES = frozenset({"character_agency", "social", "memory"})
+FEATURES = tuple(sorted(KEY_MOMENT_FEATURES | FULL_ONLY_FEATURES))
+
+USAGE_KEY = "llm_usage"
+# Keep this many days of spend history per world.
+USAGE_HISTORY_DAYS = 30
+
+
+def env_enabled() -> bool:
+    """The server-wide ceiling: is ``LLMFED_USE_LLM`` switched on?"""
+    return os.getenv("LLMFED_USE_LLM", "").lower() in ("1", "true", "yes")
+
+
+def default_settings() -> Dict[str, Any]:
+    return {"mode": "off", "daily_budget_usd": None, "overrides": {}}
+
+
+def normalize_settings(raw: Any) -> Dict[str, Any]:
+    """Return a clean settings dict, dropping anything unknown or invalid."""
+    settings = default_settings()
+    if not isinstance(raw, dict):
+        return settings
+    mode = raw.get("mode")
+    if mode in MODES:
+        settings["mode"] = mode
+    budget = raw.get("daily_budget_usd")
+    if budget is not None:
+        try:
+            budget = float(budget)
+        except (TypeError, ValueError):
+            budget = None
+        if budget is not None and budget >= 0:
+            settings["daily_budget_usd"] = budget
+    overrides = raw.get("overrides")
+    if isinstance(overrides, dict):
+        settings["overrides"] = {
+            k: bool(v) for k, v in overrides.items() if k in FEATURES
+        }
+    return settings
+
+
+def get_settings(world) -> Dict[str, Any]:
+    """The world's LLM settings, with defaults filled in."""
+    config = getattr(world, "world_config", None) or {}
+    return normalize_settings(config.get("llm"))
+
+
+def set_settings(world, settings: Dict[str, Any]) -> Dict[str, Any]:
+    """Store normalized settings on the world (reassigns world_config)."""
+    clean = normalize_settings(settings)
+    config = dict(world.world_config or {})
+    config["llm"] = clean
+    world.world_config = config
+    return clean
+
+
+def feature_enabled(settings: Dict[str, Any], feature: str) -> bool:
+    """Whether the world's mode and overrides allow this feature (ignores env and budget)."""
+    override = settings.get("overrides", {}).get(feature)
+    if override is not None:
+        return bool(override) and settings.get("mode") != "off"
+    mode = settings.get("mode", "off")
+    if mode == "full":
+        return True
+    if mode == "key_moments":
+        return feature in KEY_MOMENT_FEATURES
+    return False
+
+
+def _today() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def _empty_day() -> Dict[str, Any]:
+    return {"calls": 0, "cost_usd": 0.0, "by_feature": {}}
+
+
+# ---------------------------------------------------------------------------
+# World scope
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class _Scope:
+    world_id: str
+    settings: Dict[str, Any]
+    date: str
+    spent_before: float
+    pending: Dict[str, Any] = field(default_factory=_empty_day)
+    feature: Optional[str] = None
+    budget_hit: bool = False
+
+    @property
+    def spent_today(self) -> float:
+        return self.spent_before + self.pending["cost_usd"]
+
+
+_current: contextvars.ContextVar[Optional[_Scope]] = contextvars.ContextVar(
+    "llmfed_llm_world_scope", default=None
+)
+
+
+def current_world_id() -> Optional[str]:
+    scope = _current.get()
+    return scope.world_id if scope else None
+
+
+def allowed(feature: str) -> bool:
+    """May the code about to run call the LLM for ``feature``?
+
+    Call this right before each LLM call. When it returns True inside a
+    world scope, the next recorded call is attributed to ``feature``.
+    """
+    if not env_enabled():
+        return False
+    scope = _current.get()
+    if scope is None:
+        return True
+    if not feature_enabled(scope.settings, feature):
+        return False
+    budget = scope.settings.get("daily_budget_usd")
+    if budget is not None and scope.spent_today >= budget:
+        if not scope.budget_hit:
+            scope.budget_hit = True
+            logger.info(
+                "World %s reached its daily LLM budget ($%.4f); using templates",
+                scope.world_id, budget,
+            )
+        return False
+    scope.feature = feature
+    return True
+
+
+def _record_usage(response) -> None:
+    scope = _current.get()
+    if scope is None:
+        return
+    cost = float(getattr(response, "cost_usd", 0.0) or 0.0)
+    feature = scope.feature or "other"
+    pending = scope.pending
+    pending["calls"] += 1
+    pending["cost_usd"] += cost
+    entry = pending["by_feature"].setdefault(feature, {"calls": 0, "cost_usd": 0.0})
+    entry["calls"] += 1
+    entry["cost_usd"] += cost
+
+
+def _register_listener() -> None:
+    try:
+        from llm_abstraction.provider import add_usage_listener
+    except ImportError:  # pragma: no cover - llm_abstraction ships with the repo
+        return
+    add_usage_listener(_record_usage)
+
+
+_register_listener()
+
+
+def _load_usage(db, world_id: str) -> Dict[str, Any]:
+    from models.core_models import WorldStateDB
+
+    row = db.query(WorldStateDB).filter(
+        WorldStateDB.world_id == world_id, WorldStateDB.key == USAGE_KEY,
+    ).first()
+    return dict(row.value) if row and isinstance(row.value, dict) else {}
+
+
+def _flush(db, scope: _Scope) -> None:
+    if scope.pending["calls"] == 0:
+        return
+    from models.core_models import WorldStateDB
+
+    row = db.query(WorldStateDB).filter(
+        WorldStateDB.world_id == scope.world_id, WorldStateDB.key == USAGE_KEY,
+    ).first()
+    usage = dict(row.value) if row and isinstance(row.value, dict) else {}
+    day = usage.get(scope.date) or _empty_day()
+    day = {
+        "calls": int(day.get("calls", 0)) + scope.pending["calls"],
+        "cost_usd": round(float(day.get("cost_usd", 0.0)) + scope.pending["cost_usd"], 6),
+        "by_feature": dict(day.get("by_feature") or {}),
+    }
+    for feature, entry in scope.pending["by_feature"].items():
+        prev = day["by_feature"].get(feature) or {"calls": 0, "cost_usd": 0.0}
+        day["by_feature"][feature] = {
+            "calls": int(prev.get("calls", 0)) + entry["calls"],
+            "cost_usd": round(float(prev.get("cost_usd", 0.0)) + entry["cost_usd"], 6),
+        }
+    usage[scope.date] = day
+    for old in sorted(usage)[:-USAGE_HISTORY_DAYS]:
+        usage.pop(old, None)
+    if row is None:
+        db.add(WorldStateDB(world_id=scope.world_id, key=USAGE_KEY, value=usage))
+    else:
+        row.value = usage
+    db.flush()
+    scope.spent_before += scope.pending["cost_usd"]
+    scope.pending = _empty_day()
+
+
+@contextmanager
+def world_scope(db, world) -> Iterator[None]:
+    """Apply ``world``'s LLM settings to everything run inside the block.
+
+    Spend recorded inside the block is written to the world's ledger on the
+    session when the block exits; the caller commits as usual. Nesting a
+    scope for the same world reuses the outer one.
+    """
+    outer = _current.get()
+    if outer is not None and outer.world_id == world.id:
+        yield
+        return
+    date = _today()
+    usage = _load_usage(db, world.id)
+    spent = float((usage.get(date) or {}).get("cost_usd", 0.0))
+    scope = _Scope(world_id=world.id, settings=get_settings(world), date=date, spent_before=spent)
+    token = _current.set(scope)
+    try:
+        yield
+    finally:
+        _current.reset(token)
+        try:
+            _flush(db, scope)
+        except Exception as exc:  # never let bookkeeping break a tick
+            logger.warning("Could not record LLM spend for world %s: %s", world.id, exc)
+
+
+# ---------------------------------------------------------------------------
+# Reporting
+# ---------------------------------------------------------------------------
+
+
+def provider_status() -> Dict[str, Any]:
+    """Whether an LLM provider can be reached right now, without spending."""
+    if not env_enabled():
+        return {"available": False, "reason": "disabled_on_server"}
+    try:
+        from llm_abstraction.provider import get_llm
+
+        provider = get_llm().provider
+        return {"available": True, "provider": type(provider).__name__}
+    except Exception as exc:
+        return {"available": False, "reason": "no_provider", "detail": str(exc)}
+
+
+def usage_report(db, world, days: int = 7) -> Dict[str, Any]:
+    """Settings, today's spend and recent history for one world."""
+    settings = get_settings(world)
+    usage = _load_usage(db, world.id)
+    today = _today()
+    today_entry = usage.get(today) or _empty_day()
+    budget = settings["daily_budget_usd"]
+    spent = float(today_entry.get("cost_usd", 0.0))
+    status = provider_status()
+    active = settings["mode"] != "off" and status["available"]
+    return {
+        "world_id": world.id,
+        "settings": settings,
+        "server_enabled": env_enabled(),
+        "provider": status,
+        # True when the world wants the LLM but will get templates instead.
+        "using_templates": not active or (budget is not None and spent >= budget),
+        "today": {
+            "date": today,
+            "calls": int(today_entry.get("calls", 0)),
+            "cost_usd": round(spent, 6),
+            "budget_usd": budget,
+            "remaining_usd": None if budget is None else round(max(0.0, budget - spent), 6),
+            "budget_reached": budget is not None and spent >= budget,
+            "by_feature": today_entry.get("by_feature", {}),
+        },
+        "history": [
+            {"date": d, **usage[d]} for d in sorted(usage, reverse=True)[:max(1, days)]
+        ],
+    }

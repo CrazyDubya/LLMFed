@@ -143,8 +143,8 @@ def create_storyline(db: Session, world_id: str, federation_id: str,
             description = f"A new {storyline_type} storyline unfolds."
 
     # LLM-as-booker: the head booker AI crafts the storyline
-    import os
-    if os.getenv("LLMFED_USE_LLM", "").lower() in ("1", "true", "yes"):
+    from game_service import llm_policy
+    if llm_policy.allowed("storyline_booker"):
         try:
             from game_service.character_agent import booker_decide_storyline
             names = [w_names.get(wid, "Unknown") for wid in wrestler_ids[:2]]

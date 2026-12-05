@@ -6,7 +6,6 @@ archetype, voice style, character depth, and real-life emotional state.
 Falls back to alignment-based templates when persona data is unavailable.
 """
 
-import os
 import random
 import logging
 from sqlalchemy.orm import Session
@@ -15,6 +14,7 @@ from models.game_models import (
     PromoDB, GameWrestlerDB, WrestlerStatsDB,
     LifeEventDB,
 )
+from game_service import llm_policy
 from game_service.ticker_query_helpers import get_wrestler_federation, get_active_gimmick
 
 logger = logging.getLogger(__name__)
@@ -500,7 +500,7 @@ def _generate_persona_promo(wrestler, stats, target_id, db, promo_type):
     gimmick = _get_current_gimmick(db, wrestler.id)
 
     # LLM-as-character: the wrestler speaks for themselves
-    if os.getenv("LLMFED_USE_LLM", "").lower() in ("1", "true", "yes"):
+    if llm_policy.allowed("promo"):
         try:
             from game_service.character_agent import character_speak
             target = _get_target_wrestler(db, target_id)
