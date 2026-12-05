@@ -1182,6 +1182,12 @@ class WorldTicker:
         template-based fallbacks drive the same mechanical effects.
         """
         try:
+            from game_service import intent_service
+            for intent in intent_service.expire_intents(self.db, self.world.id, game_date):
+                logger.debug("Intent %s expired", intent.id)
+        except Exception as e:
+            logger.error("Intent expiry failed: %s", e, exc_info=True)
+        try:
             from game_service.character_agent import tick_character_agency
             agent_events = tick_character_agency(
                 self.db, self.world.id, game_date,

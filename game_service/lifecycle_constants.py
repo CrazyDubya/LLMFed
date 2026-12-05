@@ -212,3 +212,16 @@ CONDITIONING_OVERWORK_PENALTY = 5
 CONDITIONING_REST_GAIN = 3
 CONDITIONING_WORK_GAIN = 1
 CONDITIONING_MIN = 20
+
+# ---------------------------------------------------------------------------
+# Wrestler intents (requests a booker answers)
+# ---------------------------------------------------------------------------
+
+# A pending request lapses after this many game days.
+INTENT_EXPIRY_DAYS = 14
+# Open (pending or granted, not yet booked) requests per wrestler.
+INTENT_MAX_OPEN_PER_WRESTLER = 1
+# New requests per federation in any rolling 7-day window.
+INTENT_MAX_PER_FED_PER_WEEK = 5
+# Request-driven matches booked on a single show.
+INTENT_MAX_MATCHES_PER_SHOW = 2
