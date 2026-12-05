@@ -4,6 +4,8 @@ Notable changes between commits. Supplement git history with a short note here w
 
 ---
 
+- **Wrestler requests (intents):** New `wrestler_intents` table (with migration) records what a wrestler asks the booker for: a match, a challenge, a title shot, a feud or an alliance. Character agency actions that ask for something (`demand_title_shot`, `issue_open_challenge`, `demand_stipulation_match`, `challenge_someone_above`, `call_out_specific_rival`, `form_alliance`) now create a pending request through `game_service/intent_service.py`; flavor actions keep their stat effects only. Caps: one open request per wrestler and five new requests per federation per week. Pending requests expire after 14 game days. Nothing answers requests yet; booker resolution comes next. Works with the LLM on or off.
+
 - **World seed:** New worlds store `world_config["seed"]` (given or drawn at creation). World creation and each game day run with `random` reseeded from (seed, "create" / "tick:<n>") under a lock, then the global state is restored (`game_service/rng.py`). The same seed gives the same starting roster, and with the same entity ids the same days. Entity ids are still random UUIDs, so separate worlds from one seed, or a replay after an in-place restore, can still drift; deterministic ids are the follow-up. Worlds without a seed tick exactly as before.
 
 - **Web UI LLM control:** Promoter and wrestler dashboards get an "AI Storytelling" panel to set the world's LLM mode (off, key moments, full) and daily budget, show today's spend and calls, and say plainly when the world is using templates and why (server switch off, no provider reachable, budget spent).
