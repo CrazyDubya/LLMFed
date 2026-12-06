@@ -80,8 +80,11 @@ def test_upgrade_from_presets_and_checkpoints(
         else:
             alembic(db_url, "stamp", "--purge", PRESETS_REVISION)
     if start == CHAINED_HEAD:
-        # Apply the downstream schema independently of the checkpoint table.
         alembic(db_url, "upgrade", CHAINED_HEAD)
+        if not has_checkpoints:
+            # The previous graph could reach this revision without this table.
+            with sqlite3.connect(db_path) as db:
+                db.execute("DROP TABLE world_snapshots")
 
     slot = '{"match_type": "singles"}'
     preset_slots = '[{"segment_type": "match", "match_type": "singles"}]'
@@ -171,6 +174,29 @@ def test_offline_audience_upgrade_renders_both_columns(tmp_path):
     assert "ALTER TABLE shows ADD COLUMN audience_impact JSON;" in sql
     assert "ALTER TABLE game_federations ADD COLUMN fan_base_snapshot JSON;" in sql
     assert not db_path.exists()
+
+
+def test_downgrade_to_previous_release_preserves_checkpoints(tmp_path):
+    db_path = tmp_path / "previous-release.db"
+    db_url = f"sqlite:///{db_path}"
+    alembic(db_url, "upgrade", "head")
+    with sqlite3.connect(db_path) as db:
+        db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
+        db.execute(
+            "INSERT INTO world_snapshots "
+            "(id, world_id, table_counts, data, created_at) "
+            "VALUES ('keep-me', 'world', '{}', X'FF', CURRENT_TIMESTAMP)"
+        )
+
+    alembic(db_url, "downgrade", CHAINED_HEAD)
+
+    with sqlite3.connect(db_path) as db:
+        assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [
+            (CHAINED_HEAD,)
+        ]
+        assert db.execute("SELECT id, data FROM world_snapshots").fetchall() == [
+            ("keep-me", b"\xff")
+        ]
 
 
 @pytest.mark.parametrize("revision", [MASTER_HEAD, LEGACY_HEAD, "heads"])
