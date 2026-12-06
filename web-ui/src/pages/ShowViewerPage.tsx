@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useNavigate } from 'react-router-dom';
-import { api, ApiError, type ShowSummary, type SlotFormat } from '../api/client';
+import { api, ApiError, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
+import { linesBySpot } from '../utils/commentary';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, type PromoDetails } from '../utils/promo';
@@ -37,6 +38,7 @@ interface MatchResult {
 }
 
 interface PlayByPlaySpot {
+  index?: number;
   tick: number;
   move: string;
   move_type: string;
@@ -52,7 +54,7 @@ interface PlayByPlaySpot {
 
 type PlayByPlayState =
   | { status: 'loading' | 'error' }
-  | { status: 'loaded'; spots: PlayByPlaySpot[] };
+  | { status: 'loaded'; spots: PlayByPlaySpot[]; commentary: MatchCommentary | null };
 
 type Show = Pick<ShowSummary,
   'name' | 'game_date' | 'venue' | 'show_type' | 'is_completed' | 'is_canceled' |
@@ -65,6 +67,7 @@ export default function ShowViewerPage() {
   const queryClient = useQueryClient();
   const [playByPlay, setPlayByPlay] = useState<Record<string, PlayByPlayState>>({});
   const [expandedMatches, setExpandedMatches] = useState<Record<string, 'highlights' | 'full' | null>>({});
+  const [commentaryOff, setCommentaryOff] = useState<Record<string, boolean>>({});
   const cardQueryKey = ['show-card', showId];
   const { data, error, isPending } = useQuery<{ show: Show; segments: Segment[] }>({
     queryKey: cardQueryKey,
@@ -108,7 +111,14 @@ export default function ShowViewerPage() {
     setPlayByPlay(prev => ({ ...prev, [matchId]: { status: 'loading' } }));
     try {
       const data = await api.getPlayByPlay(matchId, false);
-      setPlayByPlay(prev => ({ ...prev, [matchId]: { status: 'loaded', spots: data.spots || [] } }));
+      setPlayByPlay(prev => ({
+        ...prev,
+        [matchId]: {
+          status: 'loaded',
+          spots: (data.spots || []) as unknown as PlayByPlaySpot[],
+          commentary: data.commentary ?? null,
+        },
+      }));
     } catch {
       setPlayByPlay(prev => ({ ...prev, [matchId]: { status: 'error' } }));
     }
@@ -328,38 +338,82 @@ export default function ShowViewerPage() {
                             </button>
                           </div>
                         )}
-                        {expandedMatches[match.id] && replay?.status === 'loaded' && (
-                          <div className="mt-3 space-y-1 max-h-96 overflow-y-auto">
-                            {replay.spots
-                              .filter(spot =>
-                                expandedMatches[match.id] === 'full' || spot.highlight_tier >= 2
-                              )
-                              .map((spot, i) => (
-                                <div
-                                  key={i}
-                                  className={`border-l-2 pl-3 py-1 text-sm ${getSpotStyle(spot)}`}
-                                >
-                                  <span className="text-gray-500 text-xs mr-2">
-                                    {spot.tick}:00
-                                  </span>
-                                  <span className={
-                                    spot.is_finisher || spot.is_finish ? 'text-red-300 font-bold' :
-                                    spot.is_near_fall ? 'text-amber-300' :
-                                    spot.reversed ? 'text-blue-300' :
-                                    'text-gray-300'
-                                  }>
-                                    {spot.description}
-                                  </span>
-                                  {spot.crowd_reaction && (
-                                    <span className="text-green-500 text-xs ml-2">
-                                      {spot.crowd_reaction}
-                                    </span>
-                                  )}
-                                </div>
-                              ))
-                            }
-                          </div>
-                        )}
+                        {expandedMatches[match.id] && replay?.status === 'loaded' && (() => {
+                          const booth = commentaryOff[match.id] ? null : replay.commentary;
+                          const calls = linesBySpot(booth);
+                          return (
+                            <div className="mt-3">
+                              {replay.commentary && (
+                                <label className="flex items-center gap-2 text-xs text-gray-400">
+                                  <input
+                                    type="checkbox"
+                                    checked={!commentaryOff[match.id]}
+                                    onChange={event => setCommentaryOff(prev => ({
+                                      ...prev, [match.id]: !event.target.checked,
+                                    }))}
+                                  />
+                                  Commentary
+                                </label>
+                              )}
+                              {booth && (
+                                <section aria-label="Commentary intro" className="mt-2 space-y-1 text-sm">
+                                  <p className="text-xs text-gray-500">
+                                    On the call: {booth.team.pbp.name} and {booth.team.color.name}
+                                  </p>
+                                  {booth.intro.map((line, i) => (
+                                    <p key={i} className="text-gray-300">
+                                      <span className="font-semibold text-sky-300">{line.name}:</span> {line.line}
+                                    </p>
+                                  ))}
+                                </section>
+                              )}
+                              <div className="mt-2 space-y-1 max-h-96 overflow-y-auto">
+                                {replay.spots
+                                  .map((spot, i) => ({ spot, index: spot.index ?? i }))
+                                  .filter(({ spot, index }) =>
+                                    expandedMatches[match.id] === 'full' || spot.highlight_tier >= 2 || calls.has(index)
+                                  )
+                                  .map(({ spot, index }) => (
+                                    <div
+                                      key={index}
+                                      className={`border-l-2 pl-3 py-1 text-sm ${getSpotStyle(spot)}`}
+                                    >
+                                      <span className="text-gray-500 text-xs mr-2">
+                                        {spot.tick}:00
+                                      </span>
+                                      <span className={
+                                        spot.is_finisher || spot.is_finish ? 'text-red-300 font-bold' :
+                                        spot.is_near_fall ? 'text-amber-300' :
+                                        spot.reversed ? 'text-blue-300' :
+                                        'text-gray-300'
+                                      }>
+                                        {spot.description}
+                                      </span>
+                                      {spot.crowd_reaction && (
+                                        <span className="text-green-500 text-xs ml-2">
+                                          {spot.crowd_reaction}
+                                        </span>
+                                      )}
+                                      {calls.get(index)?.map((line, j) => (
+                                        <p
+                                          key={j}
+                                          className={`mt-1 text-xs ${line.speaker === 'color' ? 'text-purple-300' : 'text-sky-300'}`}
+                                        >
+                                          <span className="font-semibold">{line.name}:</span> {line.line}
+                                        </p>
+                                      ))}
+                                    </div>
+                                  ))
+                                }
+                              </div>
+                              {booth?.recap && (
+                                <p className="mt-2 text-sm text-gray-300">
+                                  <span className="font-semibold text-gray-400">Recap:</span> {booth.recap}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     ) : showData?.is_completed && !match.is_completed ? (
                       <p className="text-gray-400">Did not run</p>

@@ -346,3 +346,78 @@ it.each(['Highlights', 'Full Play-by-Play'])('lets the user retry failed play-by
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   expect(playByPlay).toHaveBeenCalledTimes(2);
 });
+
+function renderWithBooth(commentary: unknown) {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/shows/show-1/card') {
+      return Response.json({ show: { name: 'Completed Show' }, segments: [segment(1)] });
+    }
+    if (path === '/game/matches/match-1') return Response.json(match(1));
+    if (path === '/game/matches/match-1/play-by-play?highlights_only=false') {
+      return Response.json({
+        spots: [
+          { index: 0, tick: 1, description: 'Lock-up in the middle.', highlight_tier: 1 },
+          { index: 1, tick: 2, description: 'A huge lariat.', highlight_tier: 2 },
+          { index: 2, tick: 3, description: 'Rolled up for the win.', highlight_tier: 1, is_finish: true },
+        ],
+        commentary,
+      });
+    }
+    return new Response(null, { status: 404 });
+  }));
+  renderViewer();
+}
+
+const booth = {
+  source: 'template',
+  team: {
+    pbp: { name: 'Dale Pruitt', style: 'excitable' },
+    color: { name: 'Rhonda Vance', style: 'dry', lean: 'heel' },
+  },
+  intro: [{ speaker: 'pbp', name: 'Dale Pruitt', line: 'Here we go!' }],
+  lines: [
+    { spot_index: 1, speaker: 'pbp', name: 'Dale Pruitt', line: 'What a lariat!' },
+    { spot_index: 2, speaker: 'pbp', name: 'Dale Pruitt', line: 'One, two, three!' },
+    { spot_index: 2, speaker: 'color', name: 'Rhonda Vance', line: 'Lucky.' },
+  ],
+  recap: 'A wins by pinfall.',
+  generated_date: null,
+};
+
+it('shows the booth calling the highlights, with the finish even when it is not a highlight', async () => {
+  renderWithBooth(booth);
+  fireEvent.click(await screen.findByRole('button', { name: 'Highlights' }));
+
+  expect(await screen.findByText('What a lariat!')).toBeDefined();
+  expect(screen.getByText('On the call: Dale Pruitt and Rhonda Vance')).toBeDefined();
+  expect(screen.getByText('Here we go!')).toBeDefined();
+  expect(screen.getByText('Rolled up for the win.')).toBeDefined();
+  expect(screen.getByText('Lucky.')).toBeDefined();
+  expect(screen.getByText('A wins by pinfall.')).toBeDefined();
+  expect(screen.queryByText('Lock-up in the middle.')).toBeNull();
+});
+
+it('turns the booth off and back on', async () => {
+  renderWithBooth(booth);
+  fireEvent.click(await screen.findByRole('button', { name: 'Full Play-by-Play' }));
+  const toggle = await screen.findByRole('checkbox', { name: 'Commentary' });
+
+  fireEvent.click(toggle);
+  expect(screen.queryByText('What a lariat!')).toBeNull();
+  expect(screen.queryByText('A wins by pinfall.')).toBeNull();
+  expect(screen.getByText('A huge lariat.')).toBeDefined();
+  expect(screen.getByText('Lock-up in the middle.')).toBeDefined();
+
+  fireEvent.click(toggle);
+  expect(screen.getByText('What a lariat!')).toBeDefined();
+});
+
+it('shows the play-by-play without a booth when the match has no commentary', async () => {
+  renderWithBooth(null);
+  fireEvent.click(await screen.findByRole('button', { name: 'Highlights' }));
+
+  expect(await screen.findByText('A huge lariat.')).toBeDefined();
+  expect(screen.queryByRole('checkbox', { name: 'Commentary' })).toBeNull();
+  expect(screen.queryByText(/On the call/)).toBeNull();
+  expect(screen.queryByText('Rolled up for the win.')).toBeNull();
+});
