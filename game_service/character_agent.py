@@ -3,17 +3,18 @@ Character Agent — LLMs operating AS wrestlers and bookers in the simulation.
 
 Each wrestler is an LLM-driven character with persistent identity, memory of
 recent events, and the ability to make decisions that shape the simulation.
-When LLMFED_USE_LLM is not set, every function returns a template-based
+When LLMFED_USE_LLM is not set, or the world's LLM setting leaves a call off
+(see game_service.llm_policy), every function returns a template-based
 fallback so the simulation runs identically without an LLM provider configured.
 """
 
 import logging
-import os
 import random
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import llm_policy
 from game_service.ticker_query_helpers import get_active_gimmick
 from game_service.character_prompts import (
     FALLBACK_DECISIONS, FALLBACK_REACTIONS,
@@ -30,7 +31,6 @@ from game_service.character_prompts import (
 
 logger = logging.getLogger(__name__)
 
-USE_LLM = os.getenv("LLMFED_USE_LLM", "").lower() in ("1", "true", "yes")
 
 # Cache the LLM instance to avoid repeated initialization
 _llm_instance = None
@@ -51,9 +51,15 @@ def _get_llm():
 
 
 def _llm_call(system_msg: str, user_msg: str, fallback: str,
-              temperature: float = 0.8, max_tokens: int = 200) -> str:
-    """Call the LLM with a system/user prompt pair. Returns fallback on any failure."""
-    if not USE_LLM:
+              temperature: float = 0.8, max_tokens: int = 200,
+              feature: str = "character_agency") -> str:
+    """Call the LLM with a system/user prompt pair. Returns fallback on any failure.
+
+    ``feature`` names the call for the per-world LLM policy (see
+    ``game_service.llm_policy``); a world that has it off, or has spent its
+    daily budget, gets the fallback.
+    """
+    if not llm_policy.allowed(feature):
         return fallback
     llm = _get_llm()
     if not llm:
@@ -130,13 +136,14 @@ def _character_decide(db, wrestler, gimmick, situation, options):
     fallback_action = random.choice(fallback_actions)
     fallback = {"action": fallback_action, "reasoning": f"{wrestler.name} acts on instinct."}
 
-    if not USE_LLM:
+    if not llm_policy.allowed("character_agency"):
         return fallback
 
     system_prompt = _build_character_system_prompt(db, wrestler, gimmick)
     user_prompt = build_decide_prompt(wrestler.name, situation, options)
 
-    result = _llm_call(system_prompt, user_prompt, "", max_tokens=100)
+    result = _llm_call(system_prompt, user_prompt, "", max_tokens=100,
+                       feature="character_agency")
     if not result:
         return fallback
 
@@ -174,13 +181,14 @@ def character_speak(db: Session, wrestler_id: str,
     closers = ARCHETYPE_CLOSERS.get(archetype, ["..."])
     fallback = f"{random.choice(openers)} {random.choice(bodies)} {random.choice(closers)}"
 
-    if not USE_LLM:
+    if not llm_policy.allowed("promo"):
         return fallback
 
     system_prompt = build_character_system_prompt(db, wrestler_id)
     user_prompt = build_speak_prompt(wrestler.name, context, tone)
 
-    return _llm_call(system_prompt, user_prompt, fallback, max_tokens=200)
+    return _llm_call(system_prompt, user_prompt, fallback, max_tokens=200,
+                     feature="promo")
 
 
 def character_react(db: Session, wrestler_id: str,
@@ -201,13 +209,14 @@ def character_react(db: Session, wrestler_id: str,
     reactions = FALLBACK_REACTIONS.get(event_type, FALLBACK_REACTIONS["win"])
     fallback = f"{wrestler.name} {random.choice(reactions)}"
 
-    if not USE_LLM:
+    if not llm_policy.allowed("character_agency"):
         return fallback
 
     system_prompt = build_character_system_prompt(db, wrestler_id)
     user_prompt = build_react_prompt(wrestler.name, event_type, event_details)
 
-    return _llm_call(system_prompt, user_prompt, fallback, max_tokens=100)
+    return _llm_call(system_prompt, user_prompt, fallback, max_tokens=100,
+                     feature="character_agency")
 
 
 def character_social_media_post(db: Session, wrestler_id: str,
@@ -227,14 +236,15 @@ def character_social_media_post(db: Session, wrestler_id: str,
         return "..."
 
     # Fallback handled by caller (social_media_service templates)
-    if not USE_LLM:
+    if not llm_policy.allowed("social"):
         return ""  # Empty string signals caller to use its own templates
 
     system_prompt = build_character_system_prompt(db, wrestler_id)
     user_prompt = build_social_media_prompt(wrestler.name, platform,
                                             post_type, recent_event)
 
-    return _llm_call(system_prompt, user_prompt, "", max_tokens=80)
+    return _llm_call(system_prompt, user_prompt, "", max_tokens=80,
+                     feature="social")
 
 
 # -- Booker AI ----------------------------------------------------------------
@@ -265,14 +275,15 @@ def booker_decide_storyline(db: Session, federation_id: str,
         "hook": f"{wrestler1_name} and {wrestler2_name} are on a collision course.",
     }
 
-    if not USE_LLM:
+    if not llm_policy.allowed("storyline_booker"):
         return fallback
 
     user_prompt = build_booker_storyline_prompt(fed_name, fed_style,
                                                 wrestler1_name, wrestler2_name,
                                                 context)
 
-    result = _llm_call(BOOKER_SYSTEM, user_prompt, "", max_tokens=150)
+    result = _llm_call(BOOKER_SYSTEM, user_prompt, "", max_tokens=150,
+                       feature="storyline_booker")
     if not result:
         return fallback
 
@@ -295,25 +306,32 @@ def booker_decide_storyline(db: Session, federation_id: str,
 def booker_decide_finish(db: Session, federation_id: str,
                          wrestler1_name: str, wrestler2_name: str,
                          storyline_context: str = "",
-                         is_ppv: bool = False) -> Dict[str, str]:
+                         is_ppv: bool = False,
+                         fallback_winner: Optional[str] = None) -> Dict[str, str]:
     """LLM-as-booker decides match finish and winner.
 
-    Returns dict with 'winner', 'finish_type', 'reasoning'.
+    Returns dict with 'winner', 'finish_type', 'reasoning' and 'decided_by'
+    ("llm" when the model answered, otherwise "fallback"). Pass
+    ``fallback_winner`` to keep the caller's own pick when the LLM is off or
+    fails; without it the fallback winner is chosen at random.
     """
-    fallback_winner = random.choice([wrestler1_name, wrestler2_name])
+    if fallback_winner is None:
+        fallback_winner = random.choice([wrestler1_name, wrestler2_name])
     fallback = {
         "winner": fallback_winner,
         "finish_type": "pinfall",
         "reasoning": "The better wrestler prevails.",
+        "decided_by": "fallback",
     }
 
-    if not USE_LLM:
+    if not llm_policy.allowed("match_finish"):
         return fallback
 
     user_prompt = build_booker_finish_prompt(wrestler1_name, wrestler2_name,
                                              storyline_context, is_ppv)
 
-    result = _llm_call(BOOKER_SYSTEM, user_prompt, "", max_tokens=100)
+    result = _llm_call(BOOKER_SYSTEM, user_prompt, "", max_tokens=100,
+                       feature="match_finish")
     if not result:
         return fallback
 
@@ -337,6 +355,7 @@ def booker_decide_finish(db: Session, federation_id: str,
         parsed["finish_type"] = parsed["finish"]
         del parsed["finish"]
 
+    parsed["decided_by"] = "llm"
     return parsed
 
 
@@ -356,7 +375,7 @@ def generate_match_narrative(winner_name: str, loser_name: str,
         f"{winner_name} defeated {loser_name} via {finish_type}."
     )
 
-    if not USE_LLM:
+    if not llm_policy.allowed("match_narrative"):
         return fallback
 
     user_prompt = build_match_narrative_prompt(
@@ -364,7 +383,8 @@ def generate_match_narrative(winner_name: str, loser_name: str,
         rating, key_spots, stipulation, is_title_match,
     )
 
-    return _llm_call(MATCH_NARRATOR_SYSTEM, user_prompt, fallback, max_tokens=120)
+    return _llm_call(MATCH_NARRATOR_SYSTEM, user_prompt, fallback, max_tokens=120,
+                     feature="match_narrative")
 
 
 # -- Character agency tick ----------------------------------------------------
@@ -418,6 +438,7 @@ def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[st
         ).all()
         in_storyline = False
         rival_name = None
+        rival_id = None
         for sp in storyline_parts:
             sl = db.query(StorylineDB).filter(
                 StorylineDB.id == sp.storyline_id,
@@ -435,6 +456,7 @@ def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[st
                     ).first()
                     if rival:
                         rival_name = rival.name
+                        rival_id = rival.id
                 break
 
         # Build situation
@@ -471,8 +493,21 @@ def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[st
         action = decision["action"]
         reasoning = decision["reasoning"]
 
+        # Requests (title shots, challenges, feuds, alliances) go to the booker.
+        intent = None
+        try:
+            from game_service import intent_service
+            intent = intent_service.intent_from_action(
+                db, world_id, wrestler, action, game_date,
+                rival_id=rival_id, reasoning=reasoning,
+            )
+        except Exception:
+            logger.warning("Could not record intent for %s", wrestler.id, exc_info=True)
+
         # Log the character-driven event
         event_desc = f"{wrestler.name}: {action.replace('_', ' ')} — {reasoning}"
+        if intent is not None:
+            event_desc += " (asked the booker)"
         events.append(event_desc)
 
         db.add(GameNarrativeLogDB(

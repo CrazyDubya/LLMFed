@@ -26,7 +26,7 @@ def test_agency_select_budget(db, monkeypatch, count, acts):
                                popularity=60, is_active=True, is_injured=False)
                 for i in range(count)])
     db.flush()
-    monkeypatch.setattr(agency, 'USE_LLM', False)
+    monkeypatch.delenv('LLMFED_USE_LLM', raising=False)
     monkeypatch.setattr(agency.random, 'random', lambda: 0 if acts else 1)
     monkeypatch.setattr(agency.random, 'choice', lambda choices: choices[0])
     selects = []
@@ -62,7 +62,7 @@ def test_agency_gimmick_order_and_fallback(db, monkeypatch, earlier_id, seconds)
     db.flush()
     monkeypatch.setattr(agency.random, 'random', lambda: 0)
     monkeypatch.setattr(agency.random, 'choice', lambda choices: choices[0])
-    monkeypatch.setattr(agency, 'USE_LLM', True)
+    monkeypatch.setenv('LLMFED_USE_LLM', '1')
     prompts = []
     selects = []
 

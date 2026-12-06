@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
 import { api } from '../api/client';
@@ -11,12 +11,19 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderBookingBookmark(getCard: () => Response) {
-  const fetchMock = vi.fn(async (path: string) => {
+function renderBookingBookmark(
+  getCard: () => Response,
+  roster: { id: string; name: string }[] = [],
+  getHistory?: (path: string) => Response | Promise<Response>,
+  removeSegment: () => Response | Promise<Response> = async () => new Response(null, { status: 204 }),
+) {
+  const fetchMock = vi.fn(async (...[path, options]: [string, RequestInit?]) => {
     if (path === '/game/shows/show/card') return getCard();
+    if (options?.method === 'DELETE') return removeSegment();
+    if (getHistory && path.startsWith('/game/analytics/')) return getHistory(path);
     const responses: Record<string, unknown> = {
       '/game/auth/me': { id: 'user', username: 'promoter' },
-      '/game/federations/fed/roster': [],
+      '/game/federations/fed/roster': roster,
       '/game/federations/fed/championships': [],
     };
     return Response.json(responses[path] ?? {});
@@ -29,6 +36,121 @@ function renderBookingBookmark(getCard: () => Response) {
   return fetchMock;
 }
 
+const history = {
+  total_matches: 7, a_wins: 3, b_wins: 1, draws: 1, other_wins: 2,
+  avg_match_rating: 3.75, best_match_rating: 4.5,
+};
+
+function renderHistoryBooking(worldId: string, getHistory: (path: string) => Response | Promise<Response>, segments: unknown[] = []) {
+  vi.stubGlobal('WebSocket', class { close() {} });
+  return renderBookingBookmark(
+    () => Response.json({ show: { name: 'Upcoming Show', world_id: worldId, federation_id: 'fed', is_completed: false }, segments }),
+    [{ id: 'a', name: 'Atlas' }, { id: 'b', name: 'Blaze' }, { id: 'c', name: 'Crane' }],
+    getHistory,
+  );
+}
+
+const clickWrestler = (name: string) => fireEvent.click(screen.getByRole('button', { name: new RegExp(name) }));
+
+it('previews shared completions, credited wins, draws, other winners, and ratings for singles only', async () => {
+  const getHistory = vi.fn(() => Response.json(history));
+  renderHistoryBooking('history-world', getHistory);
+  await screen.findByRole('button', { name: /Atlas/ });
+  clickWrestler('Atlas');
+  expect(getHistory).not.toHaveBeenCalled();
+  clickWrestler('Blaze');
+
+  const preview = within(screen.getByRole('region', { name: 'Matches featuring both' }));
+  expect(await preview.findByText('7 completed matches, including tag and multi-person matches.')).toBeDefined();
+  expect(getHistory).toHaveBeenCalledWith('/game/analytics/world/history-world/head-to-head?a=a&b=b');
+  expect(preview.getAllByRole('term').map(term => [term.textContent, term.nextElementSibling?.textContent])).toEqual([
+    ['Atlas wins', '3'], ['Blaze wins', '1'], ['Draws', '1'], ['Wins by someone else', '2'],
+    ['Average rating', '3.75 / 5'], ['Best rating', '4.50 / 5'],
+  ]);
+
+  fireEvent.change(screen.getByRole('option', { name: 'Triple Threat' }).closest('select')!, {
+    target: { value: 'triple_threat' },
+  });
+  clickWrestler('Atlas');
+  clickWrestler('Blaze');
+  clickWrestler('Crane');
+  expect(screen.queryByRole('region', { name: 'Matches featuring both' })).toBeNull();
+  expect(getHistory).toHaveBeenCalledTimes(1);
+});
+
+it('shows an empty history for a fresh pair', async () => {
+  renderHistoryBooking('empty-world', () => Response.json({ total_matches: 0 }));
+  await screen.findByRole('button', { name: /Atlas/ });
+  clickWrestler('Atlas');
+  clickWrestler('Crane');
+
+  expect(await screen.findByText('No completed matches feature both wrestlers yet.')).toBeDefined();
+});
+
+it.each([
+  ['singles', 'triple_threat', true],
+  ['cage', 'singles', false],
+])('uses the %s slot format for history when the standalone format is %s', async (slotFormat, standaloneFormat, hasHistory) => {
+  const getHistory = vi.fn(() => Response.json(history));
+  renderHistoryBooking('slot-history-world', getHistory, [{
+    id: 'slot', position: 1, segment_type: 'match', slot: { match_type: slotFormat }, participants: [],
+  }]);
+  await screen.findByRole('button', { name: /Atlas/ });
+  fireEvent.change(screen.getByDisplayValue('Singles'), { target: { value: standaloneFormat } });
+  fireEvent.click(screen.getByRole('button', { name: 'Fill Slot' }));
+  clickWrestler('Atlas');
+  clickWrestler('Blaze');
+
+  if (hasHistory) {
+    expect(await screen.findByRole('region', { name: 'Matches featuring both' })).toBeDefined();
+    expect(getHistory).toHaveBeenCalledWith('/game/analytics/world/slot-history-world/head-to-head?a=a&b=b');
+  } else {
+    expect(screen.queryByRole('region', { name: 'Matches featuring both' })).toBeNull();
+    expect(getHistory).not.toHaveBeenCalled();
+  }
+});
+
+it('does not show an old pair’s history when its request resolves after the selection changes', async () => {
+  let resolveOld!: (response: Response) => void;
+  const old = new Promise<Response>(resolve => { resolveOld = resolve; });
+  const getHistory = vi.fn((path: string) => (
+    path.endsWith('b=b') ? old : Response.json({ total_matches: 0 })
+  ));
+  const fetchMock = renderHistoryBooking('race-world', getHistory);
+  await screen.findByRole('button', { name: /Atlas/ });
+  clickWrestler('Atlas');
+  clickWrestler('Blaze');
+  await waitFor(() => expect(getHistory).toHaveBeenCalledTimes(1));
+  const oldSignal = fetchMock.mock.calls.find(([path]) => path.endsWith('a=a&b=b'))?.[1]?.signal;
+  expect(oldSignal?.aborted).toBe(false);
+  clickWrestler('Blaze');
+  clickWrestler('Crane');
+  expect(await screen.findByText('No completed matches feature both wrestlers yet.')).toBeDefined();
+  expect(oldSignal?.aborted).toBe(true);
+
+  await act(async () => { resolveOld(Response.json(history)); });
+
+  expect(screen.getByText('No completed matches feature both wrestlers yet.')).toBeDefined();
+  expect(screen.queryByText('Blaze wins')).toBeNull();
+});
+
+it('can retry just the failed history request without disabling match booking', async () => {
+  const getHistory = vi.fn()
+    .mockImplementationOnce(() => Response.json({ message: 'Unavailable' }, { status: 503 }))
+    .mockImplementationOnce(() => Response.json(history));
+  renderHistoryBooking('retry-world', getHistory);
+  await screen.findByRole('button', { name: /Atlas/ });
+  clickWrestler('Atlas');
+  clickWrestler('Blaze');
+
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('Could not load matchup history.');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Book Match (2 wrestlers)' }).disabled).toBe(false);
+  fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('Blaze wins')).toBeDefined();
+  expect(getHistory).toHaveBeenCalledTimes(2);
+});
+
 it('keeps a completed show bookmark read-only and links to the show viewer', async () => {
   renderBookingBookmark(() => Response.json({
     show: { name: 'Completed Show', is_completed: true },
@@ -39,6 +161,67 @@ it('keeps a completed show bookmark read-only and links to the show viewer', asy
   expect(screen.queryByRole('heading', { name: 'Book a Match' })).toBeNull();
   expect(screen.queryByRole('button', { name: /Add Promo Segment/ })).toBeNull();
   expect(screen.getByRole('link', { name: 'View Show' }).getAttribute('href')).toBe('/show/show');
+});
+
+const bookedPromo = {
+  id: 'promo', segment_type: 'promo', description: 'Promo segment', participants: [],
+  promo_speaker: { wrestler_id: 'rex', name: 'Rex Mason' },
+};
+
+it('sends one removal request and refreshes only the card once it succeeds', async () => {
+  const match = {
+    id: 'match', segment_type: 'match', match_id: 'bout', participants: [],
+    description: 'Main event bout',
+  };
+  let segments = [bookedPromo, match];
+  let finishRemoval!: () => void;
+  const removal = new Promise<Response>(resolve => {
+    finishRemoval = () => {
+      segments = [bookedPromo];
+      resolve(new Response(null, { status: 204 }));
+    };
+  });
+  const fetchMock = renderBookingBookmark(
+    () => Response.json({
+      show: { name: 'Upcoming Show', is_completed: false, federation_id: 'fed' },
+      segments,
+    }),
+    [],
+    undefined,
+    () => removal,
+  );
+  const remove = await screen.findByRole<HTMLButtonElement>('button', { name: 'Remove Main event bout' });
+  const removePromo = screen.getByRole<HTMLButtonElement>('button', { name: 'Remove Rex Mason' });
+  fireEvent.click(remove);
+  expect(remove.disabled).toBe(true);
+  expect(removePromo.disabled).toBe(true);
+  fireEvent.click(remove);
+  fireEvent.click(removePromo);
+
+  const deletes = () => fetchMock.mock.calls.filter(([, options]) => options?.method === 'DELETE');
+  expect(deletes()).toEqual([
+    ['/game/shows/show/segments/match', expect.objectContaining({ method: 'DELETE' })],
+  ]);
+  const cardRequests = () => fetchMock.mock.calls.filter(([path]) => path === '/game/shows/show/card');
+  expect(cardRequests()).toHaveLength(1);
+  await act(async () => finishRemoval());
+  expect(cardRequests()).toHaveLength(2);
+  expect(fetchMock.mock.calls.filter(([path]) => path.startsWith('/game/federations/'))).toHaveLength(2);
+  expect(screen.queryByText('Main event bout')).toBeNull();
+  expect(removePromo.disabled).toBe(false);
+});
+
+it.each([
+  ['completed', { is_completed: true, is_canceled: false, federation_id: 'fed' }],
+  ['canceled', { is_completed: false, is_canceled: true, federation_id: 'fed' }],
+  ['different federation’s', { is_completed: false, is_canceled: false, federation_id: 'other-fed' }],
+])('does not offer removal on a %s card with segments', async (_, status) => {
+  renderBookingBookmark(() => Response.json({
+    show: { name: 'Show', ...status },
+    segments: [bookedPromo],
+  }));
+  expect(await screen.findByText('Rex Mason')).toBeDefined();
+  expect(screen.queryByRole('button', { name: /Remove Rex Mason/ })).toBeNull();
 });
 
 it.each([
@@ -299,3 +482,36 @@ it.each([[], [{ id: 'belt', name: 'World Championship' }]].map(championships => 
     }
   },
 );
+
+it('shows the creative plan’s next challenger for the chosen title', async () => {
+  const visionPath = '/game/federations/fed/vision';
+  const fetchMock = vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/shows/show/card': { show: { name: 'Test Show' }, segments: [] },
+      '/game/federations/fed/roster': [{ id: 'a', name: 'First Wrestler' }, { id: 'b', name: 'Second Wrestler' }],
+      '/game/federations/fed/championships': [{ id: 'belt', name: 'World Championship' }, { id: 'tv', name: 'TV Title' }],
+      [visionPath]: {
+        title_pipelines: [
+          { championship_id: 'belt', name: 'World Championship', next_challengers: [{ id: 'b', name: 'Second Wrestler' }] },
+          { championship_id: 'tv', name: 'TV Title', next_challengers: [] },
+        ],
+      },
+    };
+    return Response.json(responses[path] ?? {});
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  await screen.findByRole('button', { name: /First Wrestler/ });
+  expect(fetchMock.mock.calls.some(([path]) => path === visionPath)).toBe(false);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Title Match' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Championship' }), { target: { value: 'belt' } });
+  expect(await screen.findByText('Plan says next challenger: Second Wrestler')).toBeDefined();
+
+  fireEvent.change(screen.getByRole('combobox', { name: 'Championship' }), { target: { value: 'tv' } });
+  expect(screen.queryByText(/Plan says next challenger/)).toBeNull();
+});

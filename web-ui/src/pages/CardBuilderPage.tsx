@@ -1,11 +1,13 @@
 import { useState, useEffect, useRef } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useParams, useNavigate } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
-import { api, type ShowSummary } from '../api/client';
+import { api, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, type PromoDetails } from '../utils/promo';
+import { formatSlot, matchFormatLabel } from '../utils/showSlots';
 
 const MATCH_FORMATS = {
   singles: { label: 'Singles', count: 2 },
@@ -29,11 +31,61 @@ interface Segment extends PromoDetails {
   position: number;
   segment_type: string;
   match_id: string | null;
+  slot?: SlotFormat | null;
+  planned_duration_minutes: number;
   is_completed: boolean;
   participants: MatchParticipant[];
 }
 
-type CardShow = Pick<ShowSummary, 'name' | 'game_date' | 'venue' | 'is_completed' | 'is_canceled'> & { world_id: string };
+type CardShow = Pick<ShowSummary, 'name' | 'game_date' | 'venue' | 'is_completed' | 'is_canceled' | 'federation_id'>
+  & { world_id: string };
+
+function MatchupHistory({ worldId, first, second }: { worldId: string; first: Wrestler; second: Wrestler }) {
+  const { data, isError, isPending, refetch } = useQuery({
+    queryKey: ['matchup-history', worldId, first.id, second.id],
+    queryFn: ({ signal }) => api.getMatchupHistory(worldId, first.id, second.id, signal),
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+
+  return (
+    <section aria-labelledby="matchup-history-heading" className="rounded border border-gray-700 bg-[#0f0f14] p-3 text-sm">
+      <h3 id="matchup-history-heading" className="font-semibold text-white">Matches featuring both</h3>
+      {isError ? (
+        <div role="alert" className="mt-2 text-red-400">
+          Could not load matchup history.{' '}
+          <button type="button" onClick={() => void refetch()} className="underline">Retry</button>
+        </div>
+      ) : isPending ? (
+        <p role="status" className="mt-2 text-gray-400">Loading matchup history…</p>
+      ) : data.total_matches === 0 ? (
+        <p className="mt-2 text-gray-400">No completed matches feature both wrestlers yet.</p>
+      ) : (
+        <>
+          <p className="mt-1 text-gray-400">
+            {data.total_matches} completed {data.total_matches === 1 ? 'match' : 'matches'}, including tag and multi-person matches.
+          </p>
+          <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {[
+              [`${first.name} wins`, data.a_wins],
+              [`${second.name} wins`, data.b_wins],
+              ['Draws', data.draws],
+              ['Wins by someone else', data.other_wins],
+              ['Average rating', data.avg_match_rating ? `${data.avg_match_rating.toFixed(2)} / 5` : '—'],
+              ['Best rating', data.best_match_rating ? `${data.best_match_rating.toFixed(2)} / 5` : '—'],
+            ].map(([label, value], index) => (
+              <div key={index}>
+                <dt className="text-gray-400">{label}</dt>
+                <dd className="font-medium text-amber-300">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </>
+      )}
+    </section>
+  );
+}
 
 export default function CardBuilderPage() {
   const { showId } = useParams<{ showId: string }>();
@@ -44,6 +96,7 @@ export default function CardBuilderPage() {
 
 function CardBuilder({ showId, federationId }: { showId: string; federationId: string | null }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const [show, setShow] = useState<CardShow | null>(null);
   const [segments, setSegments] = useState<Segment[]>([]);
@@ -53,23 +106,46 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   // Match booking form
   const [selectedWrestlers, setSelectedWrestlers] = useState<string[]>([]);
   const [matchType, setMatchType] = useState<MatchFormat>('singles');
-  const { count, label } = MATCH_FORMATS[matchType];
-  const hasRequiredParticipants = selectedWrestlers.length === count;
+  const [matchSlotId, setMatchSlotId] = useState<string | null>(null);
+  const matchSlot = segments.find(segment => segment.id === matchSlotId && segment.slot);
+  const activeMatchType = matchSlot?.slot?.match_type || matchType;
+  const standardFormat = MATCH_FORMATS[activeMatchType as MatchFormat];
+  const count = standardFormat?.count ?? 2;
+  const label = standardFormat?.label ?? matchFormatLabel(activeMatchType);
+  const variableCount = !standardFormat;
+  const hasRequiredParticipants = variableCount ? selectedWrestlers.length >= count : selectedWrestlers.length === count;
   const [plannedWinner, setPlannedWinner] = useState('');
   const [plannedFinish, setPlannedFinish] = useState('pinfall');
   const [stipulation, setStipulation] = useState('');
   const [isTitleMatch, setIsTitleMatch] = useState(false);
   const [selectedChampionship, setSelectedChampionship] = useState('');
   const missingChampionship = isTitleMatch && !championships.some(c => c.id === selectedChampionship);
+  // The creative plan's next challenger for the chosen title, as a hint (a failed read shows nothing).
+  const { data: plan } = useQuery({
+    queryKey: ['federation-vision', federationId],
+    queryFn: ({ signal }) => api.getFederationVision(federationId as string, signal),
+    enabled: isTitleMatch && Boolean(federationId),
+    retry: false,
+  });
+  const planChallenger = isTitleMatch && selectedChampionship
+    ? plan?.title_pipelines?.find(p => p.championship_id === selectedChampionship)?.next_challengers?.[0]
+    : undefined;
 
   // Promo booking form
   const [promoMode, setPromoMode] = useState(false);
+  const [promoSlotId, setPromoSlotId] = useState<string | null>(null);
+  const promoSlot = segments.find(segment => segment.id === promoSlotId && segment.slot);
   const [promoWrestler, setPromoWrestler] = useState('');
   const [promoTarget, setPromoTarget] = useState('');
 
   const [loading, setLoading] = useState(true);
   const [booking, setBooking] = useState(false);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const removing = useRef(false);
   const [error, setError] = useState('');
+  const [presetStatus, setPresetStatus] = useState<'saving' | 'saved' | null>(null);
+  const saveInFlight = useRef(false);
+  const bookingInFlight = useRef(false);
   const liveRefresh = useRef<AbortController | null>(null);
 
   const loadData = async () => {
@@ -106,6 +182,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   }, [showId, federationId]);
 
   const pendingShow = show?.is_completed === false && !show.is_canceled ? show : null;
+  const canRemove = Boolean(pendingShow && federationId && pendingShow.federation_id === federationId);
   const refreshCard = async () => {
     liveRefresh.current?.abort();
     const controller = new AbortController();
@@ -134,46 +211,69 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
     if (id === plannedWinner) setPlannedWinner('');
     setSelectedWrestlers(prev => {
       if (prev.includes(id)) return prev.filter(w => w !== id);
-      if (prev.length >= count) return prev;
+      if (!variableCount && prev.length >= count) return prev;
       return [...prev, id];
     });
   };
 
   const bookMatch = async () => {
-    if (!hasRequiredParticipants || missingChampionship) return;
+    if (bookingInFlight.current || !hasRequiredParticipants || missingChampionship || removing.current || (matchSlotId && !matchSlot)) return;
+    bookingInFlight.current = true;
     setBooking(true);
     setError('');
     try {
       await api.bookMatch(showId, {
         participant_ids: selectedWrestlers,
-        match_type: matchType,
+        match_type: activeMatchType,
         planned_winner_id: plannedWinner || undefined,
         planned_finish: plannedFinish,
         stipulation: stipulation || undefined,
         is_title_match: isTitleMatch,
         championship_id: isTitleMatch ? selectedChampionship : undefined,
+        slot_id: matchSlotId ?? undefined,
       });
       // Reset form and reload
       setSelectedWrestlers([]);
       setPlannedWinner('');
       setStipulation('');
       setIsTitleMatch(false);
+      setMatchSlotId(null);
       await loadData();
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
+      bookingInFlight.current = false;
       setBooking(false);
+    }
+  };
+
+  const removeSegment = async (segmentId: string) => {
+    if (!canRemove || booking || removing.current) return;
+    removing.current = true;
+    setRemovingId(segmentId);
+    setError('');
+    try {
+      await api.removeShowSegment(showId, segmentId);
+      setSegments(current => current.filter(segment => segment.id !== segmentId));
+      await refreshCard();
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      removing.current = false;
+      setRemovingId(null);
     }
   };
 
   const bookedIds = new Set(segments.flatMap(seg => seg.participants.map(p => p.wrestler_id)));
 
   const availableRoster = roster.filter(w => !bookedIds.has(w.id));
+  const firstSelected = availableRoster.find(w => w.id === selectedWrestlers[0]);
+  const secondSelected = availableRoster.find(w => w.id === selectedWrestlers[1]);
   const selectedMatchup = formatMatchup(selectedWrestlers.map((id, index) => ({
     wrestler_id: id,
     name: roster.find(w => w.id === id)?.name || '???',
     role: 'competitor',
-    team: matchType === 'tag_team' ? Math.floor(index / 2) : null,
+    team: activeMatchType === 'tag_team' ? Math.floor(index / 2) : null,
   })));
 
   if (loading) {
@@ -200,20 +300,50 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   }
 
   const isClosed = show.is_completed || show.is_canceled;
+  const ownsShow = federationId !== null && federationId === show.federation_id;
+  const slotsCount = segments.filter(segment => segment.slot).length;
+
+  const saveAsPreset = async () => {
+    if (!ownsShow || saveInFlight.current) return;
+    saveInFlight.current = true;
+    setPresetStatus('saving');
+    setError('');
+    try {
+      await api.saveShowPreset(showId);
+      await queryClient.invalidateQueries({ queryKey: ['show-presets', federationId] });
+      setPresetStatus('saved');
+    } catch (err) {
+      setPresetStatus(null);
+      setError(getErrorMessage(err));
+    } finally {
+      saveInFlight.current = false;
+    }
+  };
+
+  const chooseMatchSlot = (id: string | null) => {
+    setMatchSlotId(id);
+    setSelectedWrestlers([]);
+    setPlannedWinner('');
+  };
 
   return (
     <div className="min-h-screen bg-[#0f0f14]">
       <header className="bg-[#1a1a24] border-b border-gray-800 px-6 py-4">
-        <div className="max-w-6xl mx-auto flex items-center justify-between">
+        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold text-amber-400">
               Card Builder: {show.name}
             </h1>
             <p className="text-sm text-gray-400">
-              {show.game_date} | {show.venue} | {segments.length} segments booked
+              {show.game_date} | {show.venue} | {segments.length - slotsCount} segments booked
+              {slotsCount > 0 && ` | ${slotsCount} empty ${slotsCount === 1 ? 'slot' : 'slots'}`}
             </p>
           </div>
           <div className="flex gap-3">
+            {ownsShow && <button type="button" onClick={saveAsPreset} disabled={presetStatus === 'saving'}
+              className="rounded border border-amber-700 px-4 py-2 text-sm text-amber-300 hover:border-amber-500 disabled:opacity-50">
+              {presetStatus === 'saving' ? 'Saving…' : 'Save as Preset'}
+            </button>}
             <Link
               to={`/show/${showId}`}
               className="px-4 py-2 bg-[#1a1a24] border border-gray-700 hover:border-gray-500 text-gray-300 rounded text-sm"
@@ -230,6 +360,11 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         </div>
       </header>
 
+      {presetStatus === 'saved' && (
+        <p role="status" className="max-w-6xl mx-auto px-6 mt-4 text-sm text-green-400">
+          Preset saved. Use it under Book New Show in the promoter dashboard.
+        </p>
+      )}
       {isClosed && (
         <p className="max-w-6xl mx-auto px-6 mt-4 text-sm text-gray-400">
           This show is {show.is_canceled ? 'canceled' : 'complete'}. Its card can no longer be edited.
@@ -238,7 +373,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
 
       {error && (
         <div className="max-w-6xl mx-auto px-6 mt-4">
-          <div className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
+          <div role="alert" className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
             {error}
           </div>
         </div>
@@ -254,43 +389,73 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 No matches booked yet.{!isClosed && ' Use the form to add matches.'}
               </div>
             ) : (
-              segments.map((seg, idx) => (
-                <div
-                  key={seg.id}
-                  className="bg-[#1a1a24] rounded border border-gray-800 px-4 py-3 flex items-center justify-between"
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="text-gray-600 text-xs font-mono w-6">#{idx + 1}</span>
-                    <span className={`px-2 py-0.5 rounded text-xs ${
-                      seg.segment_type === 'match' ? 'bg-amber-900/50 text-amber-300' :
-                      'bg-purple-900/50 text-purple-300'
-                    }`}>
-                      {seg.segment_type}
-                    </span>
-                    <span className="text-gray-300 text-sm">
-                      {seg.segment_type === 'promo'
-                        ? formatPromo(seg)
-                        : formatMatchup(seg.participants) || seg.description || (seg.match_id ? 'Match' : seg.segment_type)}
-                    </span>
+              segments.map((seg, idx) => {
+                const segmentName = seg.slot ? formatSlot(seg.segment_type, seg.slot, seg.planned_duration_minutes) : seg.segment_type === 'promo'
+                  ? formatPromo(seg)
+                  : formatMatchup(seg.participants) || seg.description || (seg.match_id ? 'Match' : seg.segment_type);
+                return (
+                  <div
+                    key={seg.id}
+                    className="bg-[#1a1a24] rounded border border-gray-800 px-4 py-3 flex items-center justify-between"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="text-gray-600 text-xs font-mono w-6">#{idx + 1}</span>
+                      <span className={`px-2 py-0.5 rounded text-xs ${
+                        seg.segment_type === 'match' ? 'bg-amber-900/50 text-amber-300' :
+                        'bg-purple-900/50 text-purple-300'
+                      }`}>
+                        {seg.segment_type}
+                      </span>
+                      <span className="text-gray-300 text-sm">
+                        {segmentName}
+                      </span>
+                    </div>
+                    {!isClosed && ownsShow && seg.slot && ['match', 'promo'].includes(seg.segment_type) && (
+                      <button type="button" disabled={booking || removingId !== null} className="shrink-0 text-sm text-amber-300 disabled:opacity-50"
+                        onClick={() => {
+                          if (seg.segment_type === 'match') chooseMatchSlot(seg.id);
+                          else {
+                            setPromoSlotId(seg.id);
+                            setPromoMode(true);
+                          }
+                        }}>
+                        Fill Slot
+                      </button>
+                    )}
+                    {canRemove ? (
+                      <button
+                        type="button"
+                        aria-label={`Remove ${segmentName}`}
+                        onClick={() => void removeSegment(seg.id)}
+                        disabled={booking || removingId !== null}
+                        className="ml-3 shrink-0 rounded border border-red-900 px-2 py-1 text-xs text-red-300 hover:bg-red-900/30 disabled:opacity-50"
+                      >
+                        {removingId === seg.id ? 'Removing…' : 'Remove'}
+                      </button>
+                    ) : seg.is_completed && (
+                      <span className="text-green-400 text-xs">Done</span>
+                    )}
                   </div>
-                  {seg.is_completed && (
-                    <span className="text-green-400 text-xs">Done</span>
-                  )}
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
 
         {/* Match Booking Form */}
         {!isClosed && <div>
-          <h2 className="text-lg font-semibold text-white mb-3">Book a Match</h2>
+          <h2 className="text-lg font-semibold text-white mb-3">
+            {matchSlotId ? `Fill Match Slot${matchSlot ? ` #${matchSlot.position}` : ''}` : 'Book a Match'}
+          </h2>
           <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 space-y-4">
+            {matchSlotId && <button type="button" onClick={() => chooseMatchSlot(null)}
+              className="text-sm text-gray-400 hover:text-white">Cancel filling match slot</button>}
             {/* Match Type */}
             <div>
               <label className="block text-sm text-gray-400 mb-1">Match Type</label>
               <select
-                value={matchType}
+                value={activeMatchType}
+                disabled={Boolean(matchSlot?.slot?.match_type)}
                 onChange={e => {
                   setMatchType(e.target.value as MatchFormat);
                   setSelectedWrestlers([]);
@@ -298,6 +463,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 }}
                 className="w-full bg-[#0f0f14] border border-gray-700 rounded p-2 text-white text-sm"
               >
+                {!standardFormat && <option value={activeMatchType}>{label}</option>}
                 {Object.entries(MATCH_FORMATS).map(([value, format]) => (
                   <option key={value} value={value}>{format.label}</option>
                 ))}
@@ -311,7 +477,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 {selectedMatchup && <span className="text-amber-400 ml-2">{selectedMatchup}</span>}
               </div>
               <p id="participants-hint" className="text-sm text-gray-400 mb-2">
-                Select exactly {count} wrestlers for a {label.toLowerCase()} match.
+                Select {variableCount ? 'at least' : 'exactly'} {count} wrestlers for a {label.toLowerCase()} match.
               </p>
               <div className="max-h-48 overflow-y-auto bg-[#0f0f14] border border-gray-700 rounded">
                 {availableRoster.map(w => {
@@ -321,7 +487,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       key={w.id}
                       onClick={() => toggleWrestler(w.id)}
                       aria-pressed={isSelected}
-                      disabled={hasRequiredParticipants && !isSelected}
+                      disabled={!variableCount && hasRequiredParticipants && !isSelected}
                       className={`w-full text-left px-3 py-2 text-sm border-b border-gray-800 transition-colors ${
                         isSelected
                           ? 'bg-amber-900/30 text-amber-300'
@@ -340,6 +506,10 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 })}
               </div>
             </div>
+
+            {activeMatchType === 'singles' && firstSelected && secondSelected && (
+              <MatchupHistory worldId={show.world_id} first={firstSelected} second={secondSelected} />
+            )}
 
             {/* Planned Winner */}
             {selectedWrestlers.length >= 2 && (
@@ -413,6 +583,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 </select>
               )}
             </div>
+            {planChallenger?.name && (
+              <p className="text-sm text-amber-300">Plan says next challenger: {planChallenger.name}</p>
+            )}
             {missingChampionship && (
               <p id="championship-error" role="alert" className="text-sm text-red-400">
                 {championships.length > 0
@@ -424,7 +597,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             {/* Book Button */}
             <button
               onClick={bookMatch}
-              disabled={!hasRequiredParticipants || booking || missingChampionship}
+              disabled={!hasRequiredParticipants || booking || removingId !== null || missingChampionship || Boolean(matchSlotId && !matchSlot)}
               className="w-full py-3 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 disabled:text-gray-500 text-white rounded font-medium text-sm transition-colors"
             >
               {booking ? 'Booking...' : `Book Match (${selectedWrestlers.length} wrestlers)`}
@@ -433,13 +606,19 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             {/* Promo Segment Section */}
             <div className="mt-6 pt-4 border-t border-gray-800">
               <button
-                onClick={() => setPromoMode(!promoMode)}
+                onClick={() => {
+                  setPromoSlotId(null);
+                  setPromoMode(!promoMode);
+                }}
                 className="text-sm text-purple-400 hover:text-purple-300"
               >
                 {promoMode ? 'Cancel Promo' : '+ Add Promo Segment'}
               </button>
               {promoMode && (
                 <div className="mt-3 space-y-3">
+                  {promoSlotId && <p className="text-sm text-purple-300">
+                    {promoSlot ? `Fill Promo Slot #${promoSlot.position}` : 'This promo slot is no longer open.'}
+                  </p>}
                   <div>
                     <label className="text-xs text-gray-400 block mb-1">Speaker</label>
                     <select
@@ -472,21 +651,26 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                   </div>
                   <button
                     onClick={async () => {
-                      if (!promoWrestler) return;
+                      if (bookingInFlight.current || !promoWrestler || removing.current || (promoSlotId && !promoSlot)) return;
+                      bookingInFlight.current = true;
                       try {
                         setBooking(true);
-                        await api.bookPromo(showId, promoWrestler, promoTarget || undefined);
+                        setError('');
+                        if (promoSlotId) await api.bookPromo(showId, promoWrestler, promoTarget || undefined, undefined, promoSlotId);
+                        else await api.bookPromo(showId, promoWrestler, promoTarget || undefined);
                         setPromoWrestler('');
                         setPromoTarget('');
                         setPromoMode(false);
+                        setPromoSlotId(null);
                         await loadData();
                       } catch (err) {
                         setError(getErrorMessage(err));
                       } finally {
+                        bookingInFlight.current = false;
                         setBooking(false);
                       }
                     }}
-                    disabled={!promoWrestler || booking}
+                    disabled={!promoWrestler || booking || removingId !== null || Boolean(promoSlotId && !promoSlot)}
                     className="w-full py-2 bg-purple-600 hover:bg-purple-500 disabled:bg-gray-700 disabled:text-gray-500 text-white rounded text-sm"
                   >
                     Book Promo

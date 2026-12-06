@@ -5,6 +5,7 @@ World management service - creating worlds, players, and managing game state.
 import logging
 import random
 from datetime import datetime, timedelta
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from models.game_models import (
@@ -12,7 +13,7 @@ from models.game_models import (
     GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
     ContractDB, ChampionshipDB,
 )
-from game_service import fan_service
+from game_service import fan_service, rng
 from game_service.goal_service import create_wrestler_goals
 
 logger = logging.getLogger(__name__)
@@ -298,15 +299,27 @@ def create_world(db: Session, name: str, description: str = None,
 def _stage_world(db: Session, name: str, description: str = None,
                  is_multiplayer: bool = False, max_players: int = 1,
                  world_config: dict = None) -> WorldDB:
+    config = dict(world_config or {})
+    seed = rng.normalize_seed(config.get(rng.SEED_KEY))
+    if seed is None:
+        seed = rng.new_seed()
+    config[rng.SEED_KEY] = seed
     world = WorldDB(
         name=name,
         description=description,
         is_multiplayer=is_multiplayer,
         max_players=max_players,
-        world_config=world_config or {},
+        world_config=config,
     )
     db.add(world)
     db.flush()  # Get world.id
+
+    with rng.seeded(seed, "create"):
+        _populate_world(db, world)
+    return world
+
+
+def _populate_world(db: Session, world: WorldDB) -> None:
 
     # Initialize world state
     for key, value in [
@@ -418,8 +431,6 @@ def _stage_world(db: Session, name: str, description: str = None,
             # Generate PPV calendar for the year
             generate_ppv_calendar(db, fed, world.current_game_date)
 
-    return world
-
 
 def create_new_game(db: Session, user_id: str, world_options: dict, player_options: dict) -> PlayerDB:
     """Create the world and its first player in one transaction."""
@@ -510,6 +521,11 @@ def _create_player_federation(db: Session, world_id: str, kwargs: dict) -> GameF
         name=f"{fed.short_name} Championship",
         prestige=20,
     ))
+    db.flush()
+
+    # A suggested creative plan; it fills in once the roster is big enough.
+    from game_service import creative_plan_service
+    creative_plan_service.sync_player_vision(db, fed, creative_plan_service.current_date(db, world_id))
 
     return fed
 
@@ -580,6 +596,16 @@ def _create_player_wrestler(db: Session, world: WorldDB, kwargs: dict) -> GameWr
 # ---------------------------------------------------------------------------
 # World queries
 # ---------------------------------------------------------------------------
+
+def lock_world_for_tick(db: Session, world_id: str) -> WorldDB | None:
+    """Serialize show and calendar writes with the daily tick; hold until commit."""
+    if db.get_bind().dialect.name == "sqlite":
+        # SQLite ignores SELECT FOR UPDATE; acquire its write lock without changing the world.
+        db.execute(update(WorldDB).where(WorldDB.id == world_id).values(
+            current_tick=WorldDB.current_tick, updated_at=WorldDB.updated_at,
+        ).execution_options(synchronize_session=False))
+    return db.query(WorldDB).filter_by(id=world_id).populate_existing().with_for_update().one_or_none()
+
 
 def get_world(db: Session, world_id: str) -> WorldDB:
     """Get a world by ID."""

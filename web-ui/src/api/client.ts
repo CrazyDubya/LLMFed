@@ -21,6 +21,192 @@ export interface World {
   is_active: boolean;
 }
 
+export type TalentOfferKind = 'expiring' | 'buyout';
+
+export interface TalentOfferTerms {
+  wrestler_id: string;
+  kind: TalentOfferKind;
+  salary_offered: number;
+}
+
+export interface TalentOffer {
+  id: string;
+  wrestler_name: string;
+  kind: TalentOfferKind;
+  salary_offered: number;
+  buyout_fee: number | null;
+  status: 'pending' | 'accepted' | 'rejected' | 'expired';
+  expires_date: string;
+  outcome: string | null;
+}
+
+export interface TalentMarket {
+  targets: {
+    wrestler_id: string;
+    wrestler_name: string;
+    federation_name: string;
+    contract_end_date: string | null;
+    salary_weekly: number;
+    can_make_expiring_offer: boolean;
+    buyout_fee: number | null;
+  }[];
+  offers: TalentOffer[];
+}
+
+export type IntentStatus = 'pending' | 'granted' | 'denied' | 'expired' | 'fulfilled';
+export type IntentDecision = 'grant' | 'deny' | 'defer';
+
+export interface WrestlerIntent {
+  id: string;
+  world_id: string;
+  federation_id: string | null;
+  wrestler_id: string;
+  wrestler_name: string | null;
+  intent_type: string;
+  target_wrestler_id: string | null;
+  target_wrestler_name: string | null;
+  championship_id: string | null;
+  payload: Record<string, unknown>;
+  source: 'agent' | 'player';
+  status: IntentStatus;
+  created_date: string | null;
+  resolved_date: string | null;
+  resolution_note: string | null;
+}
+
+export interface FederationIntents {
+  federation_id: string;
+  pending_count: number;
+  intents: WrestlerIntent[];
+}
+
+// Creative plan (booking vision) for the promoter's own federation
+export type PushTier = 'main_event' | 'upper_midcard' | 'midcard' | 'lower_card' | 'jobber';
+export type PlanStatus = 'penciled' | 'ink';
+/** Injury or departure adaptation can also mark a planned storyline delayed or cancelled. */
+export type CommentarySpeaker = 'pbp' | 'color';
+
+export interface CommentaryLine {
+  spot_index: number;
+  speaker: CommentarySpeaker;
+  name: string;
+  line: string;
+}
+
+export interface MatchCommentary {
+  source: 'llm' | 'template';
+  team: {
+    pbp: { name: string; style: string };
+    color: { name: string; style: string; lean: 'heel' | 'face' };
+  };
+  intro: Omit<CommentaryLine, 'spot_index'>[];
+  lines: CommentaryLine[];
+  recap: string;
+  generated_date: string | null;
+}
+
+export interface PlayByPlayResponse {
+  spots?: Record<string, unknown>[];
+  commentary?: MatchCommentary | null;
+}
+
+export type StorylineStatus = PlanStatus | 'delayed' | 'cancelled';
+export type PlannedStorylineType = 'feud' | 'championship_chase' | 'betrayal' | 'alliance';
+
+export interface VisionTierWrestler {
+  id: string;
+  name: string;
+  popularity: number;
+  is_injured: boolean;
+  direction: string | null;
+  protected: boolean;
+  weeks_at_tier: number;
+  drift: 'hot' | 'cold' | null;
+}
+
+export interface VisionTier {
+  tier: PushTier;
+  label: string;
+  expected_popularity: number;
+  wrestlers: VisionTierWrestler[];
+}
+
+export interface VisionDriftWarning {
+  wrestler_id: string;
+  name: string;
+  tier: PushTier;
+  kind: 'hot' | 'cold';
+  popularity: number;
+  expected: number;
+  message: string;
+}
+
+export interface VisionPerson { id: string; name: string | null }
+
+export interface VisionTitlePipeline {
+  championship_id: string;
+  name: string;
+  is_tag_team: boolean;
+  holder_id: string | null;
+  holder_name: string | null;
+  planned_reign_weeks: number | null;
+  next_challengers: VisionPerson[];
+}
+
+export interface VisionPlannedStoryline {
+  index: number;
+  type: PlannedStorylineType | null;
+  status: StorylineStatus | null;
+  notes: string | null;
+  wrestlers: VisionPerson[];
+  target_ppv_id: string | null;
+  target_ppv_name: string | null;
+  target_ppv_date: string | null;
+}
+
+export interface VisionUpcomingPPV { id: string; name: string; scheduled_date: string; is_crown_jewel: boolean }
+
+export interface VisionLogEntry { date: string | null; change: string; reason: string }
+
+export interface FederationVision {
+  federation_id: string;
+  identity: string | null;
+  long_term_goal: string | null;
+  roster_size: number;
+  min_roster: number;
+  unplaced: VisionPerson[];
+  tiers: VisionTier[];
+  drift_warnings: VisionDriftWarning[];
+  trajectories: { wrestler_id: string; name: string | null; direction: string | null; target_tier: string | null; notes: string | null; status: string | null }[];
+  title_pipelines: VisionTitlePipeline[];
+  planned_storylines: VisionPlannedStoryline[];
+  upcoming_ppvs: VisionUpcomingPPV[];
+  adaptation_log: VisionLogEntry[];
+}
+
+export interface PlannedStorylineInput {
+  wrestler_ids: string[];
+  type?: PlannedStorylineType;
+  status?: StorylineStatus;
+  notes?: string;
+  target_ppv_id?: string | null;
+}
+
+export interface VisionUpdateInput {
+  identity?: string;
+  long_term_goal?: string;
+  tiers?: Record<string, PushTier>;
+  title_pipelines?: Record<string, { next_challengers?: string[]; planned_reign_weeks?: number | null }>;
+  planned_storylines?: PlannedStorylineInput[];
+}
+
+export interface FederationIdentity {
+  federation_id: string;
+  name: string;
+  identity: string | null;
+  long_term_goal: string | null;
+}
+
 export interface WorldNewsArticle {
   id: string;
   headline: string;
@@ -29,6 +215,64 @@ export interface WorldNewsArticle {
   game_date: string;
   is_kayfabe: boolean;
   source: string;
+  related_entities?: string[] | null;
+}
+
+export interface NewsQuery {
+  limit?: number;
+  category?: string;
+  entityId?: string;
+}
+
+export type SocialPostType = 'kayfabe' | 'shoot' | 'worked_shoot' | 'personal';
+
+export interface SocialPost {
+  id: string;
+  wrestler_id: string;
+  wrestler_name: string | null;
+  target_wrestler_id: string | null;
+  target_wrestler_name: string | null;
+  game_date: string;
+  platform: string | null;
+  post_type: SocialPostType;
+  content: string;
+  is_viral: boolean;
+  fan_reaction: string | null;
+  is_own: boolean;
+  engagement: { engagement_score: number; controversy_level: number; popularity_impact: number } | null;
+}
+
+export interface SocialFeedPage {
+  world_id: string;
+  page: number;
+  page_size: number;
+  total: number;
+  posts: SocialPost[];
+}
+
+export interface SocialFeedQuery {
+  federationId?: string;
+  wrestlerId?: string;
+  postType?: SocialPostType;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface FederationAudience {
+  current: {
+    total_population: number;
+    total_merch_revenue: number;
+    segments: Record<string, { population: number; satisfaction: number }>;
+  } | null;
+  shows: {
+    id: string;
+    name: string;
+    game_date: string;
+    audience_impact: {
+      merch_revenue: number;
+      segments: Record<string, { population_delta: number; satisfaction_delta: number }>;
+    } | null;
+  }[];
 }
 
 export interface Player {
@@ -78,6 +322,46 @@ export interface ShowSummary {
 
 type FederationShow = Omit<ShowSummary, 'ppv_buys' | 'federation_name'>;
 
+export interface SlotFormat {
+  match_type: string | null;
+}
+
+export interface ShowPreset extends Pick<ShowSummary, 'id' | 'name' | 'show_type' | 'venue' | 'capacity'> {
+  slots: (SlotFormat & { segment_type: string; position: number; planned_duration_minutes: number })[];
+}
+
+export type TournamentFormat = 'single_elimination' | 'double_elimination';
+
+export interface TournamentSummary {
+  tournament_id: string;
+  name: string;
+  format: TournamentFormat;
+  is_complete: boolean;
+  participant_count: number;
+}
+
+export interface TournamentBout {
+  match_id: string;
+  stage: string;
+  round_number: number;
+  match_number: number;
+  active: boolean;
+  status: 'waiting' | 'ready' | 'booked' | 'completed' | 'bye' | 'skipped';
+  participant_a_id: string | null;
+  participant_b_id: string | null;
+  winner_id: string | null;
+  show_id?: string;
+  show_name?: string;
+  show_date?: string;
+  last_outcome?: 'decisive' | 'draw' | 'forfeit' | 'double_forfeit' | 'did_not_run' | null;
+}
+
+export interface Tournament extends TournamentSummary {
+  winner_id: string | null;
+  participants: { wrestler_id: string; name: string; seed: number }[];
+  bouts: TournamentBout[];
+}
+
 export interface Championship {
   id: string;
   name: string;
@@ -86,7 +370,54 @@ export interface Championship {
   defenses: number;
 }
 
+export interface ChampionshipReign {
+  id: number;
+  wrestler_id: string;
+  wrestler_name: string | null;
+  reign_start: string;
+  reign_end: string | null;
+  defenses: number;
+}
+
+export interface ScoutingProspect {
+  wrestler_id: string;
+  wrestler_name: string;
+  status: 'free_agent' | 'signed' | 'inactive';
+  signed_federation_name: string | null;
+}
+
 export type ShowStatus = 'all' | 'completed' | 'upcoming';
+
+export interface PPVCalendarEntry {
+  id: string;
+  name: string;
+  federation_id: string;
+  federation_name: string;
+  scheduled_date: string;
+  theme: string | null;
+  announced_matches: { wrestler_names: string[]; match_type: string; is_main_event: boolean }[];
+}
+
+export interface PPVCalendar {
+  current_game_date: string;
+  events: PPVCalendarEntry[];
+}
+
+interface PPVCalendarCreate {
+  name: string;
+  theme: string;
+  scheduled_date: string;
+}
+
+interface MatchupHistory {
+  total_matches: number;
+  a_wins: number;
+  b_wins: number;
+  draws: number;
+  other_wins: number;
+  avg_match_rating: number;
+  best_match_rating: number;
+}
 
 interface WorldShowsPage {
   shows: ShowSummary[];
@@ -124,6 +455,52 @@ export interface SnapshotRestoreResult {
   tables_restored: string[];
   is_branch: boolean;
   player: (Player & { user_id?: string; world_id: string }) | null;
+}
+
+export type LLMMode = 'off' | 'key_moments' | 'full';
+
+export interface LLMSettings {
+  mode: LLMMode;
+  daily_budget_usd: number | null;
+  overrides: Record<string, boolean>;
+}
+
+export interface LLMSettingsUpdate {
+  mode?: LLMMode;
+  daily_budget_usd?: number;
+  clear_daily_budget?: boolean;
+  overrides?: Record<string, boolean>;
+}
+
+export interface LLMUsageDay {
+  date: string;
+  calls: number;
+  cost_usd: number;
+  by_feature: Record<string, { calls: number; cost_usd: number }>;
+}
+
+export interface LLMUsageReport {
+  world_id: string;
+  settings: LLMSettings;
+  server_enabled: boolean;
+  provider: { available: boolean; provider?: string; reason?: string; detail?: string };
+  using_templates: boolean;
+  today: LLMUsageDay & {
+    budget_usd: number | null;
+    remaining_usd: number | null;
+    budget_reached: boolean;
+  };
+  history: LLMUsageDay[];
+}
+
+export interface PlayerAction {
+  id: string;
+  action_type: string;
+  action_data: Record<string, unknown>;
+  status: string;
+  result: Record<string, unknown> | null;
+  submitted_at: string;
+  processed_at: string | null;
 }
 
 const API_BASE = '/game';
@@ -168,6 +545,9 @@ function request<T>(path: string, options?: RequestInit): Promise<T> {
   return requestJson<T>(`${API_BASE}${path}`, options);
 }
 
+const tournamentPath = (worldId: string, fedId: string) =>
+  `/worlds/${worldId}/federations/${fedId}/tournaments`;
+
 // Auth
 export const api = {
   register: (data: { email: string; username: string; password: string; display_name?: string }) =>
@@ -206,14 +586,56 @@ export const api = {
   getFederation: (fedId: string) =>
     request<any>(`/federations/${fedId}`),
 
+  getFederationAudience: (worldId: string, federationId: string) =>
+    request<FederationAudience>(`/worlds/${worldId}/federations/${federationId}/audience`),
+
   getRoster: (fedId: string) =>
     request<any[]>(`/federations/${fedId}/roster`),
+
+  getScoutingShortlist: (fedId: string) =>
+    request<ScoutingProspect[]>(`/federations/${fedId}/scouting-shortlist`),
+
+  starProspect: (fedId: string, wrestlerId: string) =>
+    request<void>(`/federations/${fedId}/scouting-shortlist`, {
+      method: 'POST', body: JSON.stringify({ wrestler_id: wrestlerId }),
+    }),
+
+  unstarProspect: (fedId: string, wrestlerId: string) =>
+    request<void>(`/federations/${fedId}/scouting-shortlist/${wrestlerId}`, { method: 'DELETE' }),
+
+  getTalentMarket: (worldId: string, fedId: string) =>
+    request<TalentMarket>(`/worlds/${worldId}/federations/${fedId}/talent-offers`),
+
+  makeTalentOffer: (worldId: string, fedId: string, terms: TalentOfferTerms) =>
+    request<TalentOffer>(`/worlds/${worldId}/federations/${fedId}/talent-offers`, {
+      method: 'POST', body: JSON.stringify(terms),
+    }),
 
   getChampionships: (fedId: string) =>
     request<Championship[]>(`/federations/${fedId}/championships`),
 
+  getChampionshipHistory: (championshipId: string, signal?: AbortSignal) =>
+    request<ChampionshipReign[]>(`/championships/${championshipId}/history`, { signal }),
+
   getShows: (fedId: string, limit = 20, order?: 'booking') =>
     request<FederationShow[]>(`/federations/${fedId}/shows?limit=${limit}${order ? `&order=${order}` : ''}`),
+
+  listTournaments: (worldId: string, fedId: string, offset: number) =>
+    request<TournamentSummary[]>(`${tournamentPath(worldId, fedId)}?offset=${offset}`),
+
+  getTournament: (worldId: string, fedId: string, id: string, signal?: AbortSignal) =>
+    request<Tournament>(`${tournamentPath(worldId, fedId)}/${id}`, { signal }),
+
+  createTournament: (worldId: string, fedId: string, data: {
+    name: string; format: TournamentFormat; wrestler_ids: string[];
+  }) => request<Tournament>(tournamentPath(worldId, fedId), {
+    method: 'POST', body: JSON.stringify(data),
+  }),
+
+  bookTournamentBout: (worldId: string, fedId: string, id: string, boutId: string, showId: string) =>
+    request<Tournament>(`${tournamentPath(worldId, fedId)}/${id}/bouts/${boutId}/book`, {
+      method: 'POST', body: JSON.stringify({ show_id: showId }),
+    }),
 
   getWorldShows: (worldId: string, limit: number) =>
     requestJson<ShowSummary[]>(`/worlds/${worldId}/shows?limit=${limit}`),
@@ -223,6 +645,19 @@ export const api = {
     if (federationId !== undefined) params.set('federation_id', federationId);
     return requestJson<WorldShowsPage>(`/worlds/${worldId}/shows?${params}`, { signal });
   },
+
+  getPPVCalendar: (worldId: string, signal?: AbortSignal) =>
+    requestJson<PPVCalendar>(`/worlds/${worldId}/ppv-calendar`, { signal }),
+
+  schedulePPV: (worldId: string, federationId: string, data: PPVCalendarCreate) =>
+    requestJson<{ id: string }>(`/worlds/${worldId}/federations/${federationId}/ppv-calendar`, {
+      method: 'POST', body: JSON.stringify(data),
+    }),
+
+  openPPVShow: (worldId: string, federationId: string, ppvId: string) =>
+    requestJson<{ id: string }>(`/worlds/${worldId}/federations/${federationId}/ppv-calendar/${ppvId}/show`, {
+      method: 'POST',
+    }),
 
   // Auto-ticker
   getSchedulerStatus: (signal?: AbortSignal) =>
@@ -250,14 +685,14 @@ export const api = {
     request<WrestlerGoal[]>(`/wrestlers/${wrestlerId}/goals`),
 
   // Actions
-  submitAction: (worldId: string, actionType: string, actionData: any) =>
-    request<any>(`/worlds/${worldId}/actions`, {
+  submitAction: (worldId: string, actionType: string, actionData: Record<string, unknown>) =>
+    request<PlayerAction>(`/worlds/${worldId}/actions`, {
       method: 'POST',
       body: JSON.stringify({ action_type: actionType, action_data: actionData }),
     }),
 
   listActions: (worldId: string, status?: string) =>
-    request<any[]>(`/worlds/${worldId}/actions${status ? `?status=${status}` : ''}`),
+    request<PlayerAction[]>(`/worlds/${worldId}/actions${status ? `?status=${status}` : ''}`),
 
   // World tick
   advanceWorld: (worldId: string, days = 1) =>
@@ -267,8 +702,21 @@ export const api = {
   getNarrative: (worldId: string, limit = 50) =>
     request<any[]>(`/worlds/${worldId}/narrative?limit=${limit}`),
 
-  getNews: (worldId: string, limit = 20) =>
-    request<WorldNewsArticle[]>(`/worlds/${worldId}/news?limit=${limit}`),
+  getNews: (worldId: string, query: number | NewsQuery = {}, signal?: AbortSignal) => {
+    const { limit = 20, category, entityId } = typeof query === 'number' ? { limit: query } : query;
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (category) params.set('category', category);
+    if (entityId) params.set('entity_id', entityId);
+    return request<WorldNewsArticle[]>(`/worlds/${worldId}/news?${params}`, { signal });
+  },
+
+  getSocialFeed: (worldId: string, query: SocialFeedQuery = {}, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ page: String(query.page ?? 1), page_size: String(query.pageSize ?? 20) });
+    if (query.federationId) params.set('federation_id', query.federationId);
+    if (query.wrestlerId) params.set('wrestler_id', query.wrestlerId);
+    if (query.postType) params.set('post_type', query.postType);
+    return request<SocialFeedPage>(`/worlds/${worldId}/social?${params}`, { signal });
+  },
 
   // Storylines
   listStorylines: (worldId: string, status?: string, federationId?: string) => {
@@ -294,31 +742,49 @@ export const api = {
 
   // Shows - booking
   createShow: (fedId: string, data: {
-    name: string; show_type?: string; venue?: string; capacity?: number; game_date: string;
+    name: string; show_type?: string; venue?: string; capacity?: number; game_date: string; preset_id?: string;
   }) =>
     request<FederationShow>(`/federations/${fedId}/shows`, { method: 'POST', body: JSON.stringify(data) }),
 
+  listShowPresets: (fedId: string, signal?: AbortSignal) =>
+    request<ShowPreset[]>(`/federations/${fedId}/show-presets`, { signal }),
+
+  saveShowPreset: (showId: string) =>
+    request<ShowPreset>(`/shows/${showId}/preset`, { method: 'POST' }),
+
+  deleteShowPreset: (fedId: string, presetId: string) =>
+    request<void>(`/federations/${fedId}/show-presets/${presetId}`, { method: 'DELETE' }),
+
   getShowCard: (showId: string, signal?: AbortSignal) =>
     request<any>(`/shows/${showId}/card`, { signal }),
+
+  getMatchupHistory: (worldId: string, a: string, b: string, signal?: AbortSignal) =>
+    request<MatchupHistory>(`/analytics/world/${worldId}/head-to-head?${new URLSearchParams({ a, b })}`, { signal }),
+
+  removeShowSegment: (showId: string, segmentId: string) =>
+    request<void>(`/shows/${showId}/segments/${segmentId}`, { method: 'DELETE' }),
 
   bookMatch: (showId: string, data: {
     participant_ids: string[]; match_type?: string; stipulation?: string;
     is_title_match?: boolean; championship_id?: string;
     planned_winner_id?: string; planned_finish?: string;
-    segment_position?: number;
+    segment_position?: number; slot_id?: string;
   }) =>
     request<any>(`/shows/${showId}/matches`, { method: 'POST', body: JSON.stringify(data) }),
 
-  bookPromo: (showId: string, wrestlerId: string, targetId?: string, promoType?: string) =>
-    request<any>(`/shows/${showId}/promos?wrestler_id=${wrestlerId}${targetId ? `&target_wrestler_id=${targetId}` : ''}${promoType ? `&promo_type=${promoType}` : ''}`, {
-      method: 'POST',
-    }),
+  bookPromo: (showId: string, wrestlerId: string, targetId?: string, promoType?: string, slotId?: string) => {
+    const params = new URLSearchParams({ wrestler_id: wrestlerId });
+    if (targetId) params.set('target_wrestler_id', targetId);
+    if (promoType) params.set('promo_type', promoType);
+    if (slotId) params.set('slot_id', slotId);
+    return request<any>(`/shows/${showId}/promos?${params}`, { method: 'POST' });
+  },
 
   getMatch: (matchId: string, signal?: AbortSignal) =>
     request<any>(`/matches/${matchId}`, { signal }),
 
   getPlayByPlay: (matchId: string, highlightsOnly = false) =>
-    request<any>(`/matches/${matchId}/play-by-play?highlights_only=${highlightsOnly}`),
+    request<PlayByPlayResponse>(`/matches/${matchId}/play-by-play?highlights_only=${highlightsOnly}`),
 
   // Promos
   generatePromo: (worldId: string, data: {
@@ -412,4 +878,45 @@ export const api = {
 
   deleteSnapshot: (snapshotId: string) =>
     request<void>(`/snapshots/${encodeURIComponent(snapshotId)}`, { method: 'DELETE' }),
+
+  // Per-world LLM settings and spend
+  getLLMUsage: (worldId: string, signal?: AbortSignal) =>
+    request<LLMUsageReport>(`/worlds/${encodeURIComponent(worldId)}/llm-usage`, { signal }),
+
+  updateLLMSettings: (worldId: string, update: LLMSettingsUpdate) =>
+    request<{ world_id: string; settings: LLMSettings; server_enabled: boolean }>(
+      `/worlds/${encodeURIComponent(worldId)}/llm-settings`,
+      { method: 'PUT', body: JSON.stringify(update) },
+    ),
+
+  // Wrestler requests to the booker (Locker Room)
+  getFederationIntents: (fedId: string, status?: string, signal?: AbortSignal) =>
+    request<FederationIntents>(
+      `/federations/${encodeURIComponent(fedId)}/intents${status ? `?status=${encodeURIComponent(status)}` : ''}`,
+      { signal },
+    ),
+
+  getWrestlerIntents: (wrestlerId: string, signal?: AbortSignal) =>
+    request<{ wrestler_id: string; intents: WrestlerIntent[] }>(
+      `/wrestlers/${encodeURIComponent(wrestlerId)}/intents`, { signal },
+    ),
+
+  resolveIntent: (intentId: string, decision: IntentDecision, note?: string) =>
+    request<WrestlerIntent>(`/intents/${encodeURIComponent(intentId)}/resolve`, {
+      method: 'POST', body: JSON.stringify({ decision, ...(note ? { note } : {}) }),
+    }),
+  // Creative plan
+  getFederationVision: (fedId: string, signal?: AbortSignal) =>
+    request<FederationVision>(`/federations/${encodeURIComponent(fedId)}/vision`, { signal }),
+
+  updateFederationVision: (fedId: string, changes: VisionUpdateInput) =>
+    request<FederationVision>(`/federations/${encodeURIComponent(fedId)}/vision`, {
+      method: 'PUT', body: JSON.stringify(changes),
+    }),
+
+  regenerateFederationVision: (fedId: string) =>
+    request<FederationVision>(`/federations/${encodeURIComponent(fedId)}/vision/regenerate`, { method: 'POST' }),
+
+  getFederationIdentity: (fedId: string, signal?: AbortSignal) =>
+    request<FederationIdentity>(`/federations/${encodeURIComponent(fedId)}/identity`, { signal }),
 };

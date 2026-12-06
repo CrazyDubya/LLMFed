@@ -1,25 +1,27 @@
-"""Booking routes: show creation, match booking, promo booking, show card, match details, play-by-play."""
+"""Booking routes: show creation, card edits, match details and play-by-play."""
 
 import logging
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
+from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
-    ShowCreate, ShowResponse, ShowSegmentResponse, ShowCardResponse,
+    ShowBookingRequest, ShowResponse, ShowSegmentResponse, ShowCardResponse,
     MatchResultResponse, PromoWrestlerSummary,
-    MatchBooking, CardReorderRequest,
+    MatchBooking, CardReorderRequest, ShowPresetResponse,
 )
 from models.game_models import (
-    GameFederationDB, ShowDB, MatchDB, ShowSegmentDB,
+    GameFederationDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB,
 )
+from game_service import commentary_service
 from game_service.world_service import require_federation_owner
 from game_service.show_service import (
     create_show as svc_create_show, book_match as svc_book_match,
     book_promo_segment as svc_book_promo_segment, get_show_card, get_card_promo_people,
-    reorder_card as svc_reorder_card,
+    remove_segment as svc_remove_segment, reorder_card as svc_reorder_card, save_show_preset,
 )
 
 logger = logging.getLogger(__name__)
@@ -61,30 +63,79 @@ def _require_show_owner(db: Session, user_id: str, show: ShowDB):
 # Show creation
 # ---------------------------------------------------------------------------
 
+def _require_booking_federation(db: Session, user: TokenData, federation_id: str) -> GameFederationDB:
+    fed = db.get(GameFederationDB, federation_id)
+    if fed is None:
+        raise HTTPException(status_code=404, detail="Federation not found")
+    require_world_write_access(db, user, fed.world_id, federation_id)
+    return fed
+
+
+def _federation_presets(db: Session, federation: GameFederationDB):
+    return db.query(ShowPresetDB).filter(
+        ShowPresetDB.world_id == federation.world_id, ShowPresetDB.federation_id == federation.id,
+    )
+
+
+def _get_preset_or_404(db: Session, federation: GameFederationDB, preset_id: str) -> ShowPresetDB:
+    preset = _federation_presets(db, federation).filter(ShowPresetDB.id == preset_id).first()
+    if preset is None:
+        raise HTTPException(status_code=404, detail="Show preset not found")
+    return preset
+
+
+@router.get("/federations/{federation_id}/show-presets", response_model=list[ShowPresetResponse])
+def api_list_show_presets(
+    federation_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    fed = _require_booking_federation(db, current_user, federation_id)
+    return _federation_presets(db, fed).order_by(ShowPresetDB.name, ShowPresetDB.id).all()
+
+
+@router.post("/shows/{show_id}/preset", response_model=ShowPresetResponse, status_code=201)
+def api_save_show_preset(
+    show_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    show = _get_show_or_404(db, show_id)
+    require_world_write_access(db, current_user, show.world_id, show.federation_id)
+    preset = save_show_preset(db, show)
+    db.commit()
+    return preset
+
+
+@router.delete("/federations/{federation_id}/show-presets/{preset_id}", status_code=204)
+def api_delete_show_preset(
+    federation_id: str,
+    preset_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    fed = _require_booking_federation(db, current_user, federation_id)
+    db.delete(_get_preset_or_404(db, fed, preset_id))
+    db.commit()
+
+
 @router.post("/federations/{federation_id}/shows", response_model=ShowResponse, status_code=201)
 def api_create_show(
     federation_id: str,
-    data: ShowCreate,
+    data: ShowBookingRequest,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
     """Create a new show for a federation (promoter action)."""
-    try:
-        require_federation_owner(db, current_user.user_id, federation_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
-
-    fed = db.query(GameFederationDB).filter(
-        GameFederationDB.id == federation_id
-    ).first()
+    fed = _require_booking_federation(db, current_user, federation_id)
+    preset = _get_preset_or_404(db, fed, data.preset_id) if data.preset_id is not None else None
+    venue = data.venue or (None if preset is not None and preset.venue is None else "Arena")
 
     try:
         show = svc_create_show(
             db, fed.world_id, federation_id,
-            data.name, data.show_type, data.venue or "Arena",
-            data.capacity, data.game_date,
+            data.name, data.show_type, venue,
+            data.capacity, data.game_date, preset=preset,
         )
     except ValueError as e:
         _handle_value_error(e)
@@ -154,6 +205,28 @@ def api_reorder_card(
     )
 
 
+@router.delete("/shows/{show_id}/segments/{segment_id}", status_code=204)
+def api_remove_segment(
+    show_id: str,
+    segment_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Remove a booked segment from an upcoming show."""
+    show = _get_show_or_404(db, show_id)
+    _require_show_owner(db, current_user.user_id, show)
+
+    try:
+        removed = svc_remove_segment(db, show_id, segment_id)
+    except ValueError as e:
+        _handle_value_error(e)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Segment not found on this show")
+
+    db.commit()
+    return Response(status_code=204)
+
+
 # ---------------------------------------------------------------------------
 # Match booking
 # ---------------------------------------------------------------------------
@@ -184,6 +257,7 @@ def api_book_match(
                 data.planned_duration_minutes
                 if "planned_duration_minutes" in data.model_fields_set else None
             ),
+            slot_id=data.slot_id,
         )
         db.commit()
         db.refresh(seg)
@@ -202,6 +276,7 @@ def api_book_promo(
     wrestler_id: str,
     target_wrestler_id: Optional[str] = None,
     promo_type: str = "in_ring",
+    slot_id: Optional[str] = None,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
@@ -213,7 +288,7 @@ def api_book_promo(
             db, show_id, world_id=show.world_id,
             wrestler_id=wrestler_id,
             target_wrestler_id=target_wrestler_id,
-            promo_type=promo_type,
+            promo_type=promo_type, slot_id=slot_id,
         )
         db.commit()
         db.refresh(seg)
@@ -248,12 +323,27 @@ def api_get_play_by_play(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Get match play-by-play from simulation log."""
+    """Get match play-by-play from simulation log, with the booth's commentary.
+
+    Each spot carries ``index``, its position in the full log, which is what a
+    commentary line's ``spot_index`` points at. A match the booth hasn't called
+    yet is called now from templates (the LLM is only used while the show runs,
+    so viewing a match never spends a world's budget).
+    """
     match = _get_match_or_404(db, match_id)
     if not match.is_completed:
         raise HTTPException(status_code=400, detail="Match not yet completed")
 
-    log = match.simulation_log or []
+    commentary = match.commentary
+    if not commentary:
+        try:
+            commentary = commentary_service.ensure_commentary(db, match, allow_llm=False, commit=True)
+        except Exception as e:
+            db.rollback()
+            logger.warning("Commentary failed for match %s: %s", match.id, e)
+            commentary = None
+
+    log = [{**entry, "index": i} for i, entry in enumerate(match.simulation_log or [])]
     if highlights_only:
         log = [entry for entry in log if entry.get("highlight_tier", 1) >= 2]
 
@@ -266,4 +356,5 @@ def api_get_play_by_play(
         "crowd_heat": match.crowd_heat,
         "duration_minutes": match.duration_minutes,
         "spots": log,
+        "commentary": commentary,
     }

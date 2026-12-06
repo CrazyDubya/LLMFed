@@ -12,32 +12,35 @@ from models.game_models import (
     GameNarrativeLogDB, WorldNewsDB, WrestlerRelationshipDB,
     TagTeamDB, PPVEventDB,
 )
+from game_service.show_service import lock_show_query
 from game_service.show_simulation_service import simulate_show
 from game_service.tag_team_data import generate_tag_team_name
 from game_service.ticker_query_helpers import (
     get_active_wrestlers, get_npc_federations, get_active_federations,
 )
-from game_service import inter_federation_service
+from game_service import inter_federation_service, llm_policy, rng
+from game_service.lifecycle_constants import (
+    PUSH_COLD_ACT_MARGIN,
+    PUSH_HOT_ACT_MARGIN,
+    PUSH_TIER_POPULARITY_EXPECTATIONS,
+)
 from game_service.player_action_handler import PlayerActionHandler
+from game_service.world_service import lock_world_for_tick
 from game_service.wrestler_lifecycle_service import recover_injury
 import logging
-import os
 import random
 import zlib
 from datetime import datetime, timedelta, timezone
 from typing import List
 from sqlalchemy.orm import Session
 
-# LLM integration gate — set LLMFED_USE_LLM=1 to enable LLM-generated narrative
-USE_LLM = os.getenv("LLMFED_USE_LLM", "").lower() in ("1", "true", "yes")
-
-
-def _llm_generate(prompt: str, fallback: str, system_msg: str = None) -> str:
-    """Generate text via LLM if enabled, otherwise return fallback.
+def _llm_generate(prompt: str, fallback: str, system_msg: str = None,
+                  feature: str = "character_agency") -> str:
+    """Generate text via LLM if the world's LLM policy allows it, else return fallback.
 
     Never raises — any failure returns the fallback text silently.
     """
-    if not USE_LLM:
+    if not llm_policy.allowed(feature):
         return fallback
     try:
         from llm_abstraction.provider import get_llm
@@ -122,20 +125,37 @@ class WorldTicker:
         self.events: List[str] = []
 
     def tick(self, days: int = 1) -> dict:
-        """Advance the world by N game days. Returns a summary."""
+        """Advance the world by N game days in one transaction."""
         results = []
-        for _ in range(days):
-            day_result = self._tick_one_day()
-            results.append(day_result)
-        return {
+        if days > 0:
+            world = lock_world_for_tick(self.db, self.world.id)
+            if world is None:
+                raise ValueError("World not found")
+            self.world = world
+        # The world's LLM settings (mode, daily budget) apply to everything
+        # the tick runs; its LLM spend is written to the world's ledger
+        # before the commit below.
+        with llm_policy.world_scope(self.db, self.world):
+            for _ in range(days):
+                results.append(self._tick_one_day())
+                self.db.flush()
+        summary = {
             "world_id": self.world.id,
             "new_game_date": self.world.current_game_date,
             "new_tick": self.world.current_tick,
             "days_advanced": days,
             "day_results": results,
         }
+        if results:
+            self.db.commit()
+        return summary
 
     def _tick_one_day(self) -> dict:
+        """Process one game day, seeded from the world's seed and day number."""
+        with rng.seeded(rng.world_seed(self.world), f"tick:{(self.world.current_tick or 0) + 1}"):
+            return self._run_day()
+
+    def _run_day(self) -> dict:
         """Process one game day."""
         self.events = []
         old_date = self.world.current_game_date
@@ -150,6 +170,8 @@ class WorldTicker:
 
         # 2. NPC AI decisions
         self._npc_decisions()
+        self._create_due_promoter_ppvs(new_date)
+        self._player_vision_tick(new_date)
 
         # 3. Simulate shows scheduled for the outgoing or incoming day.
         self._simulate_shows(old_date, new_date)
@@ -199,8 +221,6 @@ class WorldTicker:
         # 18. Reset daily LLM budget window and log spend
         self._reset_llm_budget()
 
-        self.db.commit()
-
         return {
             "game_date": new_date,
             "tick": tick,
@@ -232,16 +252,6 @@ class WorldTicker:
                 action.status = "failed"
                 action.result = {"error": str(e)}
                 logger.warning(f"Player action {action.id} failed: {e}")
-                # NOTE: some action handlers (stable_service, manager_service)
-                # commit internally mid-operation, so a savepoint around this
-                # whole call can't safely roll back a partial failure without
-                # also breaking those handlers' own commits (tried and
-                # reverted — see PR history). A partial-write leak here is a
-                # real but narrower gap than it looks: it only affects
-                # handlers that stage without committing (e.g. the world.
-                # world_config write in _action_open_challenge) and would
-                # need those handlers' self-commit inconsistency resolved
-                # first to fix safely.
 
     # ------------------------------------------------------------------
     # Phase 2: NPC AI decisions
@@ -264,9 +274,11 @@ class WorldTicker:
             return
 
         todays_ppvs = self.db.query(PPVEventDB).filter(
+            PPVEventDB.world_id == self.world.id,
             PPVEventDB.federation_id.in_([fed.id for fed in npc_feds]),
             PPVEventDB.scheduled_date == game_date,
             PPVEventDB.is_completed.is_(False),
+            PPVEventDB.show_id.is_(None),
         ).order_by(PPVEventDB.created_at, PPVEventDB.id).all()
         ppv_by_fed = {}
         for ppv in todays_ppvs:
@@ -290,24 +302,26 @@ class WorldTicker:
             if day_of_week == MONDAY:  # Planning day
                 self._npc_vision_check(fed, game_date)
 
-    def _npc_book_ppv_show(self, fed: GameFederationDB, ppv):
+    def _create_due_promoter_ppvs(self, game_date: str):
+        events = self.db.query(PPVEventDB, GameFederationDB).join(
+            GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id,
+        ).filter(
+            PPVEventDB.world_id == self.world.id,
+            GameFederationDB.world_id == self.world.id,
+            GameFederationDB.is_active,
+            GameFederationDB.is_npc.is_(False),
+            PPVEventDB.scheduled_date == game_date,
+            PPVEventDB.is_completed.is_(False),
+        ).order_by(PPVEventDB.created_at, PPVEventDB.id).all()
+        for ppv, fed in events:
+            if ppv.show_id is None:
+                _get_show_service().create_ppv_show(self.db, fed, ppv)
+            ppv.is_completed = True
+
+    def _npc_book_ppv_show(self, fed: GameFederationDB, ppv: PPVEventDB):
         """Book and create a PPV show from the PPV calendar."""
         show_svc = _get_show_service()
-        ppv_capacity = ppv.capacity or 15000
-        if not ppv.venue:
-            from game_service.world_service import pick_venue
-            ppv_venue = pick_venue(fed.home_region or "Northeast", ppv_capacity)
-        else:
-            ppv_venue = ppv.venue
-        show = show_svc.create_show(
-            self.db, self.world.id, fed.id,
-            name=ppv.name,
-            show_type="ppv",
-            venue=ppv_venue,
-            capacity=ppv_capacity,
-            game_date=self.world.current_game_date,
-        )
-        ppv.show_id = show.id
+        show = show_svc.create_ppv_show(self.db, fed, ppv)
 
         # Book the card using planned matches from PPV + vision
         segments = show_svc.npc_book_card(self.db, show, ppv_event=ppv)
@@ -355,6 +369,19 @@ class WorldTicker:
             self.events.append(
                 f"{fed.short_name or fed.name} airs weekly show ({len(segments)} matches)"
             )
+
+    def _player_vision_tick(self, game_date: str):
+        """Keep player federations' creative plans in step with their rosters."""
+        def _tick():
+            from game_service import creative_plan_service
+            for fed in self.db.query(GameFederationDB).filter(
+                GameFederationDB.world_id == self.world.id,
+                GameFederationDB.is_npc.is_(False),
+                GameFederationDB.is_active.is_(True),
+            ).all():
+                for line in creative_plan_service.sync_player_vision(self.db, fed, game_date):
+                    self.events.append(f"[CREATIVE] {fed.short_name}: {line}")
+        self._safe_tick("Player creative plan sync", _tick)
 
     def _npc_vision_check(self, fed: GameFederationDB, game_date: str):
         """Weekly strategic check — plan PPV cards and adapt to hot/cold acts."""
@@ -410,15 +437,12 @@ class WorldTicker:
                 continue
 
             # Hot act: popularity way above their tier
-            tier_expectations = {
-                "main_event": 70, "upper_midcard": 55,
-                "midcard": 40, "lower_card": 25, "jobber": 15,
-            }
-            expected = tier_expectations.get(push.push_tier, 40)
+            expected = PUSH_TIER_POPULARITY_EXPECTATIONS.get(push.push_tier, 40)
 
-            if wrestler.popularity > expected + 20 and push.direction != "rising":
+            if wrestler.popularity > expected + PUSH_HOT_ACT_MARGIN and push.direction != "rising":
                 adapt_vision_for_hot_act(self.db, vision, wrestler.id, game_date)
-            elif wrestler.popularity < expected - 15 and push.push_tier in ("main_event", "upper_midcard"):
+            elif (wrestler.popularity < expected - PUSH_COLD_ACT_MARGIN
+                  and push.push_tier in ("main_event", "upper_midcard")):
                 adapt_vision_for_cold_act(self.db, vision, wrestler.id, game_date)
 
     # ------------------------------------------------------------------
@@ -427,12 +451,13 @@ class WorldTicker:
 
     def _simulate_shows(self, old_date: str, new_date: str):
         """Simulate pending shows on either date of this tick."""
-        shows = self.db.query(ShowDB).filter(
+        pending = self.db.query(ShowDB).filter(
             ShowDB.world_id == self.world.id,
             ShowDB.game_date.in_((old_date, new_date)),
             ShowDB.is_completed.is_(False),
             ShowDB.is_canceled.is_(False),
-        ).order_by(ShowDB.game_date).all()
+        )
+        shows = lock_show_query(pending).order_by(ShowDB.game_date, ShowDB.id).all()
 
         for show in shows:
             result = simulate_show(self.db, show, self.world, self._log_event)
@@ -903,6 +928,10 @@ class WorldTicker:
         inter_federation_service.update_federation_momentum(
             self.db, self.world, self.events, self._log_event, game_date,
         )
+        inter_federation_service.process_promoter_offers(
+            self.db, self.world, self.events, self._log_event, game_date,
+            self._adapt_vision_for_departure,
+        )
 
         # Weekly (Sundays): market share redistribution and talent offers
         if get_day_of_week(game_date) == SUNDAY:
@@ -1123,7 +1152,7 @@ class WorldTicker:
                 world_id=self.world.id, is_active=True
             ).all()
             for stable in stables:
-                stable_svc.tick_stable_dynamics(self.db, stable, game_date)
+                stable_svc.tick_stable_dynamics(self.db, stable, game_date, commit=False)
             if stables:
                 self.events.append(f"Faction dynamics processed for {len(stables)} stable(s)")
         except Exception as e:
@@ -1165,9 +1194,17 @@ class WorldTicker:
 
         This is the core of 'LLMFed' — wrestlers are LLM-driven agents that
         call out rivals, propose alliances, demand title shots, react to events,
-        and generate in-character content. When LLMFED_USE_LLM is not set,
+        and generate in-character content. When the LLM is off for this world,
         template-based fallbacks drive the same mechanical effects.
         """
+        try:
+            from game_service import intent_service
+            answered = intent_service.expire_intents(self.db, self.world.id, game_date)
+            answered += intent_service.resolve_npc_intents(self.db, self.world.id, game_date)
+            for intent in answered:
+                self.events.append(intent_service.describe(self.db, intent))
+        except Exception as e:
+            logger.error("Intent expiry failed: %s", e, exc_info=True)
         try:
             from game_service.character_agent import tick_character_agency
             agent_events = tick_character_agency(
@@ -1188,7 +1225,7 @@ class WorldTicker:
         Logs the spend for the previous window so operators can track
         cost-per-game-day. The lifetime counters survive the reset.
         """
-        if not USE_LLM:
+        if not llm_policy.env_enabled():
             return
         try:
             from llm_abstraction.provider import get_llm
@@ -1397,7 +1434,7 @@ class WorldTicker:
             category="year_end",
             game_date=game_date,
             is_kayfabe=False,
-            source="Wrestling Observer Year-End Issue",
+            source=_get_news_service().OUTLETS["year_end"],
         ))
 
         self.events.append(f"Year-end awards generated for {year}")

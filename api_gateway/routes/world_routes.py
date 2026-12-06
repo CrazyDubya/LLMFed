@@ -2,7 +2,8 @@
 
 import logging
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
@@ -19,6 +20,7 @@ from models.game_schemas import (
 from models.game_models import (
     PlayerActionDB, GameNarrativeLogDB, WorldNewsDB,
 )
+from game_service import llm_policy
 from game_service.player_action_handler import get_signing_salary
 from game_service.world_service import (
     create_new_game, create_world, create_player, get_world, get_player_for_user,
@@ -30,6 +32,9 @@ from game_service.promo_service import PromoWrestlerNotFoundError, generate_prom
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/game", tags=["game-world"])
+
+# How many recent articles an entity filter looks through.
+NEWS_ENTITY_SCAN = 500
 
 
 def _handle_value_error(e: ValueError):
@@ -198,8 +203,14 @@ async def api_advance_world(
     db: Session = Depends(get_db_sync),
 ):
     """Advance the world by N game days."""
+    result, response = await run_in_threadpool(_advance_world, db, world_id, days, current_user.user_id)
+    await websocket_hub.publish_tick(world_id, result, auto=False)
+    return response
+
+
+def _advance_world(db: Session, world_id: str, days: int, user_id: str) -> tuple[dict, WorldTickStatus]:
     try:
-        get_player_for_user(db, current_user.user_id, world_id)
+        get_player_for_user(db, user_id, world_id)
     except ValueError:
         raise HTTPException(status_code=404, detail="No player in this world")
 
@@ -207,14 +218,10 @@ async def api_advance_world(
         raise HTTPException(status_code=400, detail="days must be 1-30")
 
     try:
-        import asyncio
         from game_service.snapshot_service import get_world_lock
 
-        def _tick_locked():
-            with get_world_lock(world_id):
-                return WorldTicker(db, world_id).tick(days)
-
-        result = await asyncio.to_thread(_tick_locked)
+        with get_world_lock(world_id):
+            result = WorldTicker(db, world_id).tick(days)
 
         world = get_world(db, world_id)
         pending = db.query(PlayerActionDB).filter(
@@ -224,9 +231,7 @@ async def api_advance_world(
 
         events_today = result["day_results"][-1]["events"] if result["day_results"] else []
 
-        await websocket_hub.publish_tick(world_id, result, auto=False)
-
-        return WorldTickStatus(
+        return result, WorldTickStatus(
             world_id=world_id,
             current_game_date=world.current_game_date,
             current_tick=world.current_tick,
@@ -260,14 +265,29 @@ def api_get_narrative(
 @router.get("/worlds/{world_id}/news", response_model=List[WorldNewsResponse])
 def api_get_news(
     world_id: str,
-    limit: int = 20,
+    limit: int = Query(20, ge=1, le=200),
+    category: Optional[str] = None,
+    entity_id: Optional[str] = None,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Get world news articles."""
-    news = db.query(WorldNewsDB).filter(
-        WorldNewsDB.world_id == world_id,
-    ).order_by(WorldNewsDB.created_at.desc()).limit(limit).all()
+    """Get world news articles, newest first.
+
+    ``category`` keeps one kind of article. Without it, fan mail (letters to
+    one wrestler) is left out. ``entity_id`` keeps articles about that
+    wrestler, show, federation or match.
+    """
+    query = db.query(WorldNewsDB).filter(WorldNewsDB.world_id == world_id)
+    if category:
+        query = query.filter(WorldNewsDB.category == category)
+    else:
+        query = query.filter(WorldNewsDB.category != "fan_mail")
+    query = query.order_by(WorldNewsDB.created_at.desc())
+    if entity_id:
+        # related_entities is a JSON list; filter in Python over a bounded window.
+        news = [n for n in query.limit(NEWS_ENTITY_SCAN).all() if entity_id in (n.related_entities or [])][:limit]
+    else:
+        news = query.limit(limit).all()
     return [WorldNewsResponse.model_validate(n) for n in news]
 
 
@@ -290,15 +310,16 @@ def api_generate_promo(
     require_world_write_access(db, current_user, world_id)
 
     try:
-        promo = svc_generate_promo(
-            db, world_id, data.wrestler_id,
-            target_wrestler_id=data.target_wrestler_id,
-            promo_type=data.promo_type,
-            player_direction=data.player_direction,
-            game_date=world.current_game_date,
-            is_player_written=bool(data.player_content),
-            player_content=data.player_content,
-        )
+        with llm_policy.world_scope(db, world):
+            promo = svc_generate_promo(
+                db, world_id, data.wrestler_id,
+                target_wrestler_id=data.target_wrestler_id,
+                promo_type=data.promo_type,
+                player_direction=data.player_direction,
+                game_date=world.current_game_date,
+                is_player_written=bool(data.player_content),
+                player_content=data.player_content,
+            )
         db.commit()
         db.refresh(promo)
         return PromoResponse.model_validate(promo)

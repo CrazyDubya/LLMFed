@@ -10,6 +10,7 @@ import json
 import logging
 import threading
 import uuid
+import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Dict, Any, Iterable, List, Literal, Optional
@@ -31,6 +32,24 @@ def get_world_lock(world_id: str) -> threading.RLock:
             lock = threading.RLock()
             _world_locks[world_id] = lock
         return lock
+
+
+def _mint_federation_id(orig_id: str, used_ids: set) -> str:
+    """Mint a fresh UUIDv4 whose crc32 % 7 matches orig_id's weekly show day."""
+    target_day = zlib.crc32(orig_id.encode()) % 7
+    new_id = str(uuid.uuid4())
+    if new_id not in used_ids and new_id != orig_id and zlib.crc32(new_id.encode()) % 7 == target_day:
+        return new_id
+    prefix = new_id[:-2]
+    for suffix in range(256):
+        candidate = f"{prefix}{suffix:02x}"
+        if (
+            candidate != orig_id
+            and candidate not in used_ids
+            and zlib.crc32(candidate.encode()) % 7 == target_day
+        ):
+            return candidate
+    return new_id
 
 
 def _utc_now():
@@ -66,6 +85,8 @@ def _world_scope(table, world_id: str):
         "show_segments": "show_id", "match_participants": "match_id",
         "match_events": "match_id", "championship_history": "championship_id",
         "storyline_participants": "storyline_id", "stable_members": "stable_id",
+        "scouting_shortlist_entries": "federation_id",
+        "tournament_bout_bookings": "tournament_id",
     }
     if table.name not in parent_columns:
         raise ValueError(f"No world-scoping parent configured for table '{table.name}'")
@@ -88,7 +109,10 @@ def create_snapshot(
     from models.game_models import WorldDB
 
     with get_world_lock(world_id):
-        world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
+        world_query = db.query(WorldDB).filter(WorldDB.id == world_id)
+        if db.bind is not None and db.bind.dialect.name != "sqlite":
+            world_query = world_query.with_for_update()
+        world = world_query.first()
         if world is None:
             raise ValueError(f"World '{world_id}' not found")
 
@@ -321,6 +345,7 @@ def restore_snapshot(
     # references those rows by id.
     preserve_ids = not create_new_world and new_world_id == old_world_id
     id_map: Dict[str, str] = {old_world_id: new_world_id}
+    used_ids = {new_world_id}
     for table_name, rows in tables.items():
         model_cls = model_by_table.get(table_name)
         if model_cls is None:
@@ -328,7 +353,14 @@ def restore_snapshot(
         pk_is_string = isinstance(model_cls.id.type, StringType)
         for row in rows:
             if pk_is_string and "id" in row and row["id"]:
-                id_map[row["id"]] = row["id"] if preserve_ids else str(uuid.uuid4())
+                if preserve_ids:
+                    minted_id = row["id"]
+                elif table_name == "game_federations":
+                    minted_id = _mint_federation_id(row["id"], used_ids)
+                else:
+                    minted_id = str(uuid.uuid4())
+                id_map[row["id"]] = minted_id
+                used_ids.add(minted_id)
 
     def _remap(value):
         if isinstance(value, dict):
@@ -353,11 +385,46 @@ def restore_snapshot(
     _upsert_world_row(db, model_by_table["worlds"], world_data, DateTimeType)
     db.flush()
 
+    world_scoped_tables = set(model_by_table.keys())
+
     for table_name, model_cls in model_by_table.items():
         rows = tables.get(table_name, [])
         pk_is_string = isinstance(model_cls.id.type, StringType)
-        for row in rows:
-            row = {k: _remap(v) for k, v in row.items()}
+        world_fk_cols = [
+            col
+            for col in model_cls.__table__.columns
+            if any(fk.column.table.name in world_scoped_tables for fk in col.foreign_keys)
+        ]
+        for orig_row in rows:
+            if create_new_world and world_fk_cols:
+                skip_row = False
+                cleared_cols = set()
+                for col in world_fk_cols:
+                    orig_val = orig_row.get(col.name)
+                    if orig_val is not None and orig_val not in id_map:
+                        if not col.nullable or (
+                            table_name == "show_segments"
+                            and col.name in ("match_id", "promo_id")
+                        ):
+                            logger.warning(
+                                "Skipping orphaned %s row during branch restore: "
+                                "unmapped %s=%s",
+                                table_name,
+                                col.name,
+                                orig_val,
+                            )
+                            skip_row = True
+                            break
+                        cleared_cols.add(col.name)
+                if skip_row:
+                    id_map.pop(orig_row.get("id"), None)
+                    continue
+                row = {
+                    k: (None if k in cleared_cols else _remap(v))
+                    for k, v in orig_row.items()
+                }
+            else:
+                row = {k: _remap(v) for k, v in orig_row.items()}
             if table_name == "wrestler_relationships":
                 w1, w2 = row.get("wrestler1_id"), row.get("wrestler2_id")
                 if w1 and w2 and w1 > w2:

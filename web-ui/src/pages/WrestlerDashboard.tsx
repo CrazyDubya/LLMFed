@@ -5,9 +5,14 @@ import { api, type World, type WrestlerGoal } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import { useWrestlerRefresh } from '../hooks/useWrestlerRefresh';
+import { useDayActionReceipt } from '../hooks/useDayActionReceipt';
+import DayActionReceipt from '../components/DayActionReceipt';
 import LiveFeed from '../components/LiveFeed';
+import FanMailPanel from '../components/FanMailPanel';
+import MyRequestsPanel from '../components/MyRequestsPanel';
 import SchedulerControls from '../components/SchedulerControls';
 import CheckpointsPanel from '../components/CheckpointsPanel';
+import LLMPanel from '../components/LLMPanel';
 
 const goalLabels = new Map([
   ['main_event_ppv', 'Main event a PPV'],
@@ -51,6 +56,7 @@ export default function WrestlerDashboard() {
   const [trainingPending, setTrainingPending] = useState(false);
   const trainingInFlight = useRef(false);
   const [error, setError] = useState('');
+  const { receipt, dismissReceipt, trackAction } = useDayActionReceipt(worldId, wrestlerId);
 
   const loadGoals = useCallback(async (wrestlerId: string) => {
     const request = ++latestGoalsRequest.current;
@@ -98,11 +104,13 @@ export default function WrestlerDashboard() {
     trainingInFlight.current = true;
     setTrainingPending(true);
     try {
-      await api.submitAction(worldId, 'train', {
+      const action = await api.submitAction(worldId, 'train', {
         wrestler_id: wrestlerId,
         stat: trainingStat,
       });
+      const checkReceipt = trackAction(action, `Training ${trainingStat.replaceAll('_', ' ')}`);
       await advanceDay(1);
+      void checkReceipt();
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -176,6 +184,7 @@ export default function WrestlerDashboard() {
           </div>
         </div>
       )}
+      <DayActionReceipt receipt={receipt} onDismiss={dismissReceipt} />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6">
         {/* Tabs */}
@@ -392,12 +401,15 @@ export default function WrestlerDashboard() {
 
         {/* Live Feed & Scheduler Controls */}
         <div className="mt-8 grid grid-cols-1 lg:grid-cols-3 gap-4 pb-8">
-          <div className="lg:col-span-2">
+          <div className="lg:col-span-2 space-y-4">
+            <MyRequestsPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
+            <FanMailPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
             <LiveFeed events={eventLog} connected={wsConnected} />
           </div>
           <div className="space-y-4">
             <SchedulerControls />
             <CheckpointsPanel worldId={worldId} />
+            <LLMPanel worldId={worldId} />
             <button
               onClick={() => navigate('/shows')}
               className="w-full px-4 py-2.5 bg-[#1a1a24] border border-gray-800 hover:border-amber-800 text-amber-400 rounded-lg text-sm transition"

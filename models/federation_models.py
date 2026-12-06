@@ -54,6 +54,8 @@ class GameFederationDB(Base):
     kayfabe_strictness = Column(Integer, default=50)  # 0-100, how strictly kayfabe is enforced
     allows_worked_shoots = Column(Boolean, default=True)  # Whether worked shoots are permitted
     social_media_policy = Column(String(20), default="guided")  # strict_kayfabe, guided, free
+    # The announce team (game_service.commentary_service), made on first use
+    commentary_team = Column(JSON(none_as_null=True), nullable=True)
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
 
@@ -67,6 +69,24 @@ class GameFederationDB(Base):
 
     __table_args__ = (
         UniqueConstraint("world_id", "name", name="uq_federation_name_world"),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Scouting shortlist
+# ---------------------------------------------------------------------------
+
+class ScoutingShortlistEntryDB(Base):
+    """A free agent bookmarked by a federation."""
+    __tablename__ = "scouting_shortlist_entries"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    federation_id = Column(String, ForeignKey("game_federations.id", ondelete="CASCADE"), nullable=False)
+    wrestler_id = Column(String, ForeignKey("game_wrestlers.id", ondelete="CASCADE"), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=_utc_now)
+
+    __table_args__ = (
+        UniqueConstraint("federation_id", "wrestler_id", name="uq_scouting_shortlist_federation_wrestler"),
     )
 
 
@@ -87,6 +107,9 @@ class TalentOfferDB(Base):
     status = Column(String(20), default="pending")  # pending, accepted, rejected, expired
     offered_date = Column(String(10), nullable=False)
     expires_date = Column(String(10), nullable=True)
+    source_contract_id = Column(String, nullable=True)
+    buyout_fee = Column(Float, nullable=True)
+    outcome = Column(Text, nullable=True)
     created_at = Column(DateTime, default=_utc_now)
 
     federation = relationship("GameFederationDB", back_populates="talent_offers")
