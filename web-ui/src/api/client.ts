@@ -215,6 +215,47 @@ export interface WorldNewsArticle {
   game_date: string;
   is_kayfabe: boolean;
   source: string;
+  related_entities?: string[] | null;
+}
+
+export interface NewsQuery {
+  limit?: number;
+  category?: string;
+  entityId?: string;
+}
+
+export type SocialPostType = 'kayfabe' | 'shoot' | 'worked_shoot' | 'personal';
+
+export interface SocialPost {
+  id: string;
+  wrestler_id: string;
+  wrestler_name: string | null;
+  target_wrestler_id: string | null;
+  target_wrestler_name: string | null;
+  game_date: string;
+  platform: string | null;
+  post_type: SocialPostType;
+  content: string;
+  is_viral: boolean;
+  fan_reaction: string | null;
+  is_own: boolean;
+  engagement: { engagement_score: number; controversy_level: number; popularity_impact: number } | null;
+}
+
+export interface SocialFeedPage {
+  world_id: string;
+  page: number;
+  page_size: number;
+  total: number;
+  posts: SocialPost[];
+}
+
+export interface SocialFeedQuery {
+  federationId?: string;
+  wrestlerId?: string;
+  postType?: SocialPostType;
+  page?: number;
+  pageSize?: number;
 }
 
 export interface FederationAudience {
@@ -661,8 +702,21 @@ export const api = {
   getNarrative: (worldId: string, limit = 50) =>
     request<any[]>(`/worlds/${worldId}/narrative?limit=${limit}`),
 
-  getNews: (worldId: string, limit = 20) =>
-    request<WorldNewsArticle[]>(`/worlds/${worldId}/news?limit=${limit}`),
+  getNews: (worldId: string, query: number | NewsQuery = {}, signal?: AbortSignal) => {
+    const { limit = 20, category, entityId } = typeof query === 'number' ? { limit: query } : query;
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (category) params.set('category', category);
+    if (entityId) params.set('entity_id', entityId);
+    return request<WorldNewsArticle[]>(`/worlds/${worldId}/news?${params}`, { signal });
+  },
+
+  getSocialFeed: (worldId: string, query: SocialFeedQuery = {}, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ page: String(query.page ?? 1), page_size: String(query.pageSize ?? 20) });
+    if (query.federationId) params.set('federation_id', query.federationId);
+    if (query.wrestlerId) params.set('wrestler_id', query.wrestlerId);
+    if (query.postType) params.set('post_type', query.postType);
+    return request<SocialFeedPage>(`/worlds/${worldId}/social?${params}`, { signal });
+  },
 
   // Storylines
   listStorylines: (worldId: string, status?: string, federationId?: string) => {

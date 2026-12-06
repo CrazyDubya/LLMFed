@@ -490,7 +490,7 @@ it('shows written world news separately from the Live Feed', async () => {
         body: `- ${rumors[0]}\n\n- ${rumors[1]}\n- ${rumors[2]}`,
         category: 'dirt_sheet',
         game_date: '2026-01-07',
-        source: 'Wrestling Observer Newsletter',
+        source: 'The Ringside Ledger',
         is_kayfabe: false,
       }, {
         id: 'report',
@@ -520,7 +520,7 @@ it('shows written world news separately from the Live Feed', async () => {
   expect(Array.from(showResults.querySelectorAll('p')).map(p => p.textContent))
     .toEqual(['Summit Report', reportParagraph, 'Fans filled the arena.']);
   expect(article.getByText('dirt sheet')).toBeTruthy();
-  expect(article.getByText('Wrestling Observer Newsletter')).toBeTruthy();
+  expect(article.getByText('The Ringside Ledger')).toBeTruthy();
   expect(article.getByText('2026-01-07').getAttribute('datetime')).toBe('2026-01-07');
   expect(screen.queryByText(rawNarrative)).toBeNull();
 

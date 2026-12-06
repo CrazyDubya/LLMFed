@@ -611,7 +611,7 @@ export default function PromoterDashboard() {
           />
         )}
 
-        {tab === 'news' && <NewsTab news={news} />}
+        {tab === 'news' && <NewsTab news={news} worldId={worldId} />}
 
         {tab === 'creative' && (
           <CreativeTab
