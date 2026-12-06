@@ -172,6 +172,10 @@ def simulate_show(
             elif promo_rating < 2.0:
                 show_momentum = max(30, show_momentum - 3)
 
+    # The booth calls PPV and title matches as they happen; the rest are
+    # called the first time someone watches them.
+    _call_key_matches(db, show, fed, match_segments, world)
+
     # Calculate show overall rating
     show.is_completed = True
     card_bonus = _calculate_card_psychology_bonus(match_ratings)
@@ -275,6 +279,24 @@ def simulate_show(
 # ------------------------------------------------------------------
 # Internal helpers
 # ------------------------------------------------------------------
+
+def _call_key_matches(db, show, fed, match_segments, world) -> None:
+    """Write commentary for this show's PPV and title matches. Never fails the show."""
+    from game_service import commentary_service
+
+    for seg in match_segments:
+        match = db.query(MatchDB).filter(
+            MatchDB.id == seg.match_id, MatchDB.world_id == world.id,
+        ).first()
+        if not match or not match.is_completed or match.commentary:
+            continue
+        if not commentary_service.wants_eager_commentary(show, match):
+            continue
+        try:
+            commentary_service.ensure_commentary(db, match, show=show, fed=fed)
+        except Exception as e:
+            logger.warning("Commentary failed for match %s: %s", match.id, e)
+
 
 def _simulate_match_segment(
     db, seg, show, world, match_segments, total_segments,
