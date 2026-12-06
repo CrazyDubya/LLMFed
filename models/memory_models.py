@@ -12,13 +12,13 @@ federation's own year in review.
 """
 
 from datetime import datetime, timezone
-import uuid
 
 from sqlalchemy import (
     Column, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint,
 )
 
 from models.db_models import Base
+from models.ids import new_id
 
 __all__ = ["WrestlerMemoryDB", "MEMORY_TIER_MONTH", "MEMORY_TIER_YEAR"]
 
@@ -31,7 +31,7 @@ def _utc_now():
 
 
 def _uuid():
-    return str(uuid.uuid4())
+    return new_id()
 
 
 class WrestlerMemoryDB(Base):

@@ -19,6 +19,7 @@ from game_service.ticker_query_helpers import (
     get_active_wrestlers, get_npc_federations, get_active_federations,
 )
 from game_service import inter_federation_service, llm_policy, rng
+from models import ids
 from game_service.lifecycle_constants import (
     PUSH_COLD_ACT_MARGIN,
     PUSH_HOT_ACT_MARGIN,
@@ -152,7 +153,8 @@ class WorldTicker:
 
     def _tick_one_day(self) -> dict:
         """Process one game day, seeded from the world's seed and day number."""
-        with rng.seeded(rng.world_seed(self.world), f"tick:{(self.world.current_tick or 0) + 1}"):
+        with rng.seeded(rng.world_seed(self.world), f"tick:{(self.world.current_tick or 0) + 1}",
+                        world_id=self.world.id):
             return self._run_day()
 
     def _run_day(self) -> dict:
@@ -296,8 +298,10 @@ class WorldTicker:
                 # Regular weekly show on the fed's designated day. Uses a
                 # stable hash (not the builtin hash(), which is randomized
                 # per-process for strings) and the immutable id rather than
-                # the name, so a fed's show day survives a restart.
-                show_day = zlib.crc32(fed.id.encode()) % 7
+                # the name, so a fed's show day survives a restart. A seeded
+                # world's ids drop their world namespace here, so same-seed
+                # worlds share show days.
+                show_day = zlib.crc32(ids.stable_key(fed.id).encode()) % 7
                 if day_of_week == show_day:
                     self._npc_book_weekly_show(fed)
 
