@@ -482,3 +482,36 @@ it.each([[], [{ id: 'belt', name: 'World Championship' }]].map(championships => 
     }
   },
 );
+
+it('shows the creative plan’s next challenger for the chosen title', async () => {
+  const visionPath = '/game/federations/fed/vision';
+  const fetchMock = vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/shows/show/card': { show: { name: 'Test Show' }, segments: [] },
+      '/game/federations/fed/roster': [{ id: 'a', name: 'First Wrestler' }, { id: 'b', name: 'Second Wrestler' }],
+      '/game/federations/fed/championships': [{ id: 'belt', name: 'World Championship' }, { id: 'tv', name: 'TV Title' }],
+      [visionPath]: {
+        title_pipelines: [
+          { championship_id: 'belt', name: 'World Championship', next_challengers: [{ id: 'b', name: 'Second Wrestler' }] },
+          { championship_id: 'tv', name: 'TV Title', next_challengers: [] },
+        ],
+      },
+    };
+    return Response.json(responses[path] ?? {});
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  await screen.findByRole('button', { name: /First Wrestler/ });
+  expect(fetchMock.mock.calls.some(([path]) => path === visionPath)).toBe(false);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Title Match' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Championship' }), { target: { value: 'belt' } });
+  expect(await screen.findByText('Plan says next challenger: Second Wrestler')).toBeDefined();
+
+  fireEvent.change(screen.getByRole('combobox', { name: 'Championship' }), { target: { value: 'tv' } });
+  expect(screen.queryByText(/Plan says next challenger/)).toBeNull();
+});
