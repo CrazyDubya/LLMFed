@@ -10,7 +10,7 @@ from models.game_models import (
     WrestlerStatsDB, ContractDB, ShowDB, MatchDB,
     MatchParticipantDB, StorylineDB, LIVE_STORYLINE_STATUSES,
     GameNarrativeLogDB, WorldNewsDB, WrestlerRelationshipDB,
-    TagTeamDB, PPVEventDB,
+    TagTeamDB, PPVEventDB, ShowSegmentDB,
 )
 from game_service.show_service import lock_show_query
 from game_service.show_simulation_service import simulate_show
@@ -205,6 +205,9 @@ class WorldTicker:
 
         # 13. Wrestler lifecycle (Groups 1-6)
         self._wrestler_lifecycle(new_date)
+
+        # 13b. Character memory: last month on the 1st, last year on Jan 1
+        self._safe_tick("Character memory", lambda: self._compact_memories(new_date))
 
         # 14. Persona & social media (Group 7)
         self._persona_tick(new_date)
@@ -1072,6 +1075,16 @@ class WorldTicker:
                 except (ValueError, TypeError):
                     pass
 
+    def _compact_memories(self, game_date: str):
+        """Fold last month (and, on Jan 1, last year) into each wrestler's memory."""
+        from game_service import memory_service
+
+        counts = memory_service.compact_due(self.db, self.world.id, game_date)
+        if counts["months"]:
+            self.events.append(f"Character memory: {counts['months']} wrestlers remembered last month")
+        if counts["years"]:
+            self.events.append(f"Character memory: {counts['years']} wrestlers remembered last year")
+
     # ------------------------------------------------------------------
     # Phase 14: Persona & Social Media (Group 7)
     # ------------------------------------------------------------------
@@ -1348,7 +1361,8 @@ class WorldTicker:
         ).all()
 
         # Best show of the year
-        best_show = max(shows, key=lambda s: s.overall_rating or 0) if shows else None
+        rated = [s for s in shows if s.overall_rating is not None]
+        best_show = max(rated, key=lambda s: (s.overall_rating, s.id)) if rated else None
 
         # Most popular wrestler (current popularity)
         wrestlers = self.db.query(GameWrestlerDB).filter(
@@ -1358,12 +1372,16 @@ class WorldTicker:
         wrestler_of_year = wrestlers[0] if wrestlers else None
 
         # Best match of the year
-        best_match = self.db.query(MatchDB).filter(
+        # Matches carry no date of their own; a match's date is its show's.
+        best_match = self.db.query(MatchDB).join(
+            ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id,
+        ).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).filter(
             MatchDB.world_id == self.world.id,
             MatchDB.is_completed,
             MatchDB.match_rating != None,
-            MatchDB.game_date >= year_start,
-        ).order_by(MatchDB.match_rating.desc()).first()
+            ShowDB.game_date >= year_start,
+            ShowDB.game_date <= game_date,
+        ).order_by(MatchDB.match_rating.desc(), MatchDB.id).first()
 
         # Most dominant (highest win count)
         from sqlalchemy import func
@@ -1373,14 +1391,17 @@ class WorldTicker:
                 func.count(MatchParticipantDB.id).label("wins"),
             )
             .join(MatchDB)
+            .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
+            .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
             .filter(
+                MatchDB.world_id == self.world.id,
                 MatchParticipantDB.is_winner,
                 MatchDB.is_completed,
-                MatchDB.game_date >= year_start,
-                MatchDB.game_date <= game_date,
+                ShowDB.game_date >= year_start,
+                ShowDB.game_date <= game_date,
             )
             .group_by(MatchParticipantDB.wrestler_id)
-            .order_by(func.count(MatchParticipantDB.id).desc())
+            .order_by(func.count(MatchParticipantDB.id).desc(), MatchParticipantDB.wrestler_id)
             .first()
         )
 
