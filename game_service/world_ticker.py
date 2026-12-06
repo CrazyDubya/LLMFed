@@ -19,6 +19,11 @@ from game_service.ticker_query_helpers import (
     get_active_wrestlers, get_npc_federations, get_active_federations,
 )
 from game_service import inter_federation_service, llm_policy, rng
+from game_service.lifecycle_constants import (
+    PUSH_COLD_ACT_MARGIN,
+    PUSH_HOT_ACT_MARGIN,
+    PUSH_TIER_POPULARITY_EXPECTATIONS,
+)
 from game_service.player_action_handler import PlayerActionHandler
 from game_service.world_service import lock_world_for_tick
 from game_service.wrestler_lifecycle_service import recover_injury
@@ -166,6 +171,7 @@ class WorldTicker:
         # 2. NPC AI decisions
         self._npc_decisions()
         self._create_due_promoter_ppvs(new_date)
+        self._player_vision_tick(new_date)
 
         # 3. Simulate shows scheduled for the outgoing or incoming day.
         self._simulate_shows(old_date, new_date)
@@ -364,6 +370,19 @@ class WorldTicker:
                 f"{fed.short_name or fed.name} airs weekly show ({len(segments)} matches)"
             )
 
+    def _player_vision_tick(self, game_date: str):
+        """Keep player federations' creative plans in step with their rosters."""
+        def _tick():
+            from game_service import creative_plan_service
+            for fed in self.db.query(GameFederationDB).filter(
+                GameFederationDB.world_id == self.world.id,
+                GameFederationDB.is_npc.is_(False),
+                GameFederationDB.is_active.is_(True),
+            ).all():
+                for line in creative_plan_service.sync_player_vision(self.db, fed, game_date):
+                    self.events.append(f"[CREATIVE] {fed.short_name}: {line}")
+        self._safe_tick("Player creative plan sync", _tick)
+
     def _npc_vision_check(self, fed: GameFederationDB, game_date: str):
         """Weekly strategic check — plan PPV cards and adapt to hot/cold acts."""
         from models.game_models import BookingVisionDB
@@ -418,15 +437,12 @@ class WorldTicker:
                 continue
 
             # Hot act: popularity way above their tier
-            tier_expectations = {
-                "main_event": 70, "upper_midcard": 55,
-                "midcard": 40, "lower_card": 25, "jobber": 15,
-            }
-            expected = tier_expectations.get(push.push_tier, 40)
+            expected = PUSH_TIER_POPULARITY_EXPECTATIONS.get(push.push_tier, 40)
 
-            if wrestler.popularity > expected + 20 and push.direction != "rising":
+            if wrestler.popularity > expected + PUSH_HOT_ACT_MARGIN and push.direction != "rising":
                 adapt_vision_for_hot_act(self.db, vision, wrestler.id, game_date)
-            elif wrestler.popularity < expected - 15 and push.push_tier in ("main_event", "upper_midcard"):
+            elif (wrestler.popularity < expected - PUSH_COLD_ACT_MARGIN
+                  and push.push_tier in ("main_event", "upper_midcard")):
                 adapt_vision_for_cold_act(self.db, vision, wrestler.id, game_date)
 
     # ------------------------------------------------------------------

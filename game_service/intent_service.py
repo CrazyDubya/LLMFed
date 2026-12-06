@@ -400,6 +400,10 @@ def resolve_intent(db: Session, intent: WrestlerIntentDB, decision: str, game_da
              f"The booker approved {wrestler.name}'s {_label(intent)}")
     if intent.intent_type in ("feud_proposal", "alliance_proposal"):
         _start_storyline(db, intent, game_date)
+    elif intent.intent_type == "title_shot" and intent.federation_id and intent.championship_id:
+        from game_service import creative_plan_service
+        creative_plan_service.add_title_challenger(
+            db, intent.federation_id, intent.championship_id, intent.wrestler_id, game_date)
     db.flush()
     return intent
 
