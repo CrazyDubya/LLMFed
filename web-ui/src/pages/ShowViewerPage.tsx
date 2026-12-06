@@ -3,6 +3,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import { api, ApiError, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
+import ChantMeter from '../components/ChantMeter';
 import { linesBySpot } from '../utils/commentary';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
@@ -59,7 +60,7 @@ type PlayByPlayState =
 type Show = Pick<ShowSummary,
   'name' | 'game_date' | 'venue' | 'show_type' | 'is_completed' | 'is_canceled' |
   'overall_rating' | 'attendance' | 'gate_revenue' | 'tv_rating'
-> & { world_id: string };
+> & { world_id: string; federation_id?: string };
 
 export default function ShowViewerPage() {
   const { showId } = useParams<{ showId: string }>();
@@ -89,6 +90,18 @@ export default function ShowViewerPage() {
     })),
   });
   const matchesById = new Map(matchIds.map((matchId, i) => [matchId, matchQueries[i]]));
+  const hasCompletedMatch = matchQueries.some(q => q.data?.is_completed);
+  const { data: audience } = useQuery({
+    queryKey: ['federation-audience', showData?.world_id, showData?.federation_id],
+    queryFn: () => api.getFederationAudience(showData!.world_id, showData!.federation_id!),
+    enabled: !!showData?.world_id && !!showData?.federation_id && hasCompletedMatch,
+    retry: false,
+    refetchOnWindowFocus: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  const fanMix = audience?.current
+    ? Object.fromEntries(Object.entries(audience.current.segments).map(([name, seg]) => [name, seg.population]))
+    : null;
   const pendingShow = showData?.is_completed === false && !showData.is_canceled ? showData : null;
 
   useWorldSocket(pendingShow?.world_id ?? null, {
@@ -297,6 +310,17 @@ export default function ShowViewerPage() {
                             </span>
                           )}
                         </div>
+
+                        <ChantMeter
+                          matchId={match.id}
+                          crowdHeat={match.crowd_heat}
+                          rating={match.match_rating}
+                          finishType={match.finish_type}
+                          isTitleMatch={match.is_title_match}
+                          stipulation={match.stipulation}
+                          winnerName={seg.participants.find(p => p.wrestler_id === match.winner_id)?.name ?? null}
+                          fanMix={fanMix}
+                        />
 
                         {/* Play-by-play controls */}
                         <div className="flex gap-2 mt-3">

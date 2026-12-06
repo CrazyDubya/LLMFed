@@ -8,6 +8,7 @@ import { useWrestlerRefresh } from '../hooks/useWrestlerRefresh';
 import { useDayActionReceipt } from '../hooks/useDayActionReceipt';
 import DayActionReceipt from '../components/DayActionReceipt';
 import LiveFeed from '../components/LiveFeed';
+import FanMailPanel from '../components/FanMailPanel';
 import MyRequestsPanel from '../components/MyRequestsPanel';
 import SchedulerControls from '../components/SchedulerControls';
 import CheckpointsPanel from '../components/CheckpointsPanel';
@@ -402,6 +403,7 @@ export default function WrestlerDashboard() {
         <div className="mt-8 grid grid-cols-1 lg:grid-cols-3 gap-4 pb-8">
           <div className="lg:col-span-2 space-y-4">
             <MyRequestsPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
+            <FanMailPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
             <LiveFeed events={eventLog} connected={wsConnected} />
           </div>
           <div className="space-y-4">
