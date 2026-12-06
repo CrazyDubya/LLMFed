@@ -10,7 +10,7 @@ fallback so the simulation runs identically without an LLM provider configured.
 
 import logging
 import random
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -306,16 +306,22 @@ def booker_decide_storyline(db: Session, federation_id: str,
 def booker_decide_finish(db: Session, federation_id: str,
                          wrestler1_name: str, wrestler2_name: str,
                          storyline_context: str = "",
-                         is_ppv: bool = False) -> Dict[str, str]:
+                         is_ppv: bool = False,
+                         fallback_winner: Optional[str] = None) -> Dict[str, str]:
     """LLM-as-booker decides match finish and winner.
 
-    Returns dict with 'winner', 'finish_type', 'reasoning'.
+    Returns dict with 'winner', 'finish_type', 'reasoning' and 'decided_by'
+    ("llm" when the model answered, otherwise "fallback"). Pass
+    ``fallback_winner`` to keep the caller's own pick when the LLM is off or
+    fails; without it the fallback winner is chosen at random.
     """
-    fallback_winner = random.choice([wrestler1_name, wrestler2_name])
+    if fallback_winner is None:
+        fallback_winner = random.choice([wrestler1_name, wrestler2_name])
     fallback = {
         "winner": fallback_winner,
         "finish_type": "pinfall",
         "reasoning": "The better wrestler prevails.",
+        "decided_by": "fallback",
     }
 
     if not llm_policy.allowed("match_finish"):
@@ -349,6 +355,7 @@ def booker_decide_finish(db: Session, federation_id: str,
         parsed["finish_type"] = parsed["finish"]
         del parsed["finish"]
 
+    parsed["decided_by"] = "llm"
     return parsed
 
 
