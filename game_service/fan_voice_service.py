@@ -27,6 +27,7 @@ import random
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
+from models.ids import stable_key
 from models.game_models import (
     GameFederationDB,
     GameWrestlerDB,
@@ -133,7 +134,7 @@ def _segments(show: ShowDB) -> Dict[str, Dict[str, float]]:
 
 def template_reviews(show: ShowDB, segments: Dict[str, Dict[str, float]]) -> Dict[str, str]:
     """One line per archetype from its satisfaction and population change."""
-    rng = random.Random(f"fan-review:{show.id}")
+    rng = random.Random(f"fan-review:{stable_key(show.id)}")
     reviews = {}
     for archetype in ARCHETYPES:
         data = segments.get(archetype)
@@ -262,7 +263,7 @@ def write_fan_mail(db, show: ShowDB) -> List[WorldNewsDB]:
         ).order_by(MatchParticipantDB.id).first()
         opponent_name = opponent[0] if opponent else "your opponent"
         alignment = wrestler.alignment if wrestler.alignment in FAN_MAIL_LINES else "face"
-        rng = random.Random(f"fan-mail:{match.id}:{wrestler.id}")
+        rng = random.Random(f"fan-mail:{stable_key(match.id)}:{stable_key(wrestler.id)}")
         pool = FAN_MAIL_LINES[alignment]
         picked = rng.sample(pool, min(2, len(pool)))
         article = WorldNewsDB(

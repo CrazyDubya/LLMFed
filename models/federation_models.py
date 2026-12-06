@@ -8,9 +8,9 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
-import uuid
 
 from models.db_models import Base
+from models.ids import new_id
 
 
 def _utc_now():
@@ -18,7 +18,7 @@ def _utc_now():
 
 
 def _uuid():
-    return str(uuid.uuid4())
+    return new_id()
 
 
 # ---------------------------------------------------------------------------
