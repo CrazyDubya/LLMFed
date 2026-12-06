@@ -54,6 +54,8 @@ class GameFederationDB(Base):
     kayfabe_strictness = Column(Integer, default=50)  # 0-100, how strictly kayfabe is enforced
     allows_worked_shoots = Column(Boolean, default=True)  # Whether worked shoots are permitted
     social_media_policy = Column(String(20), default="guided")  # strict_kayfabe, guided, free
+    # The announce team (game_service.commentary_service), made on first use
+    commentary_team = Column(JSON(none_as_null=True), nullable=True)
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
 
