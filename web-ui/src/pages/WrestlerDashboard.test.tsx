@@ -37,16 +37,18 @@ it('refreshes the world date when the live feed reconnects without another tick'
   window.history.replaceState(null, '', '/wrestler');
   render(<App />);
   await screen.findByText(new RegExp(before));
+  // The dashboard and the checkpoints panel (for the world seed) each load the world once.
+  const loads = getWorld.mock.calls.length;
   vi.useFakeTimers();
   act(() => sockets[0].onopen?.());
   expect(screen.getByText('LIVE')).toBeDefined();
-  expect(getWorld).toHaveBeenCalledTimes(1);
+  expect(getWorld).toHaveBeenCalledTimes(loads);
 
   act(() => sockets[0].close());
   expect(screen.getByText('OFFLINE')).toBeDefined();
   worldDate = after;
   act(() => vi.advanceTimersByTime(1000));
-  expect(getWorld).toHaveBeenCalledTimes(1);
+  expect(getWorld).toHaveBeenCalledTimes(loads);
   await act(async () => sockets[1].onopen?.());
 
   expect(screen.getByText('LIVE')).toBeDefined();
