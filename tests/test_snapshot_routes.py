@@ -246,3 +246,37 @@ def test_delete_snapshot_requires_world_access(snapshot_client):
     assert listed.status_code == 200
     assert listed.json() == []
 
+
+@pytest.mark.parametrize(("payload", "status", "seed"), [
+    ({}, 200, None),
+    ({"seed_mode": "alternate", "seed": 42}, 200, 42),
+    ({"seed_mode": "replay", "seed": 42}, 422, None),
+    ({"seed_mode": "alternate", "seed": -1}, 422, None),
+    ({"seed_mode": "alternate", "seed": 2**53}, 422, None),
+    ({"seed_mode": "sideways"}, 422, None),
+], ids=["replay-default", "alternate-seed", "seed-needs-alternate", "negative", "too-big", "unknown-mode"])
+def test_branch_seed_choice(snapshot_client, payload, status, seed):
+    client, headers = snapshot_client
+    snapshot_id = _create_snapshot(client, headers["owner"], "owner-world")
+    response = client.post(
+        f"{SNAPSHOTS}/restore", json={"snapshot_id": snapshot_id, **payload}, headers=headers["owner"],
+    )
+    assert response.status_code == status, response.text
+    if status == 200:
+        body = response.json()
+        assert body["seed"] == seed
+        assert body["seed_mode"] == payload.get("seed_mode", "replay")
+        world = client.get(f"/game/worlds/{body['world_id']}", headers=headers["owner"]).json()
+        assert world["world_config"].get("seed") == seed
+
+
+def test_alternate_branch_without_a_seed_gets_a_new_one(snapshot_client):
+    client, headers = snapshot_client
+    snapshot_id = _create_snapshot(client, headers["owner"], "owner-world")
+    response = client.post(
+        f"{SNAPSHOTS}/restore",
+        json={"snapshot_id": snapshot_id, "seed_mode": "alternate"},
+        headers=headers["owner"],
+    )
+    assert response.status_code == 200, response.text
+    assert isinstance(response.json()["seed"], int)

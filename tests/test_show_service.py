@@ -410,6 +410,22 @@ class TestNPCBooking:
                 book()
         assert get_show_card(db_session, show.id) == []
 
+    @pytest.mark.parametrize("state", ["is_completed", "is_canceled"])
+    def test_closed_show_is_refused_even_with_nobody_to_book(self, db_session, state):
+        # Was flaky: a federation with fewer than two available wrestlers
+        # returned an empty card before the show's state was checked.
+        world = WorldDB(name="Empty world")
+        db_session.add(world)
+        db_session.flush()
+        fed = GameFederationDB(world_id=world.id, name="Empty federation")
+        db_session.add(fed)
+        db_session.flush()
+        show = create_show(db_session, world.id, fed.id, "Closed show")
+        setattr(show, state, True)
+        db_session.flush()
+        with pytest.raises(ValueError, match="Cannot book segments on a"):
+            npc_book_card(db_session, show)
+
     @pytest.mark.parametrize("roster_size", [0, 12])
     def test_npc_booking_select_count(self, db_session, roster_size):
         world = WorldDB(name="SQL count world")

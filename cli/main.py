@@ -192,6 +192,7 @@ def world_status(world_id: str = typer.Argument(..., help="World ID")):
                 f"Name: {world.name}\n"
                 f"Game Date: {getattr(world, 'current_game_date', '?')}\n"
                 f"Tick: {getattr(world, 'current_tick', 0)}\n"
+                f"Seed: {(world.world_config or {}).get('seed', 'none')}\n"
                 f"Federations: {fed_count}\n"
                 f"Wrestlers: {wrestler_count}\n"
                 f"Active: {getattr(world, 'is_active', True)}",
@@ -219,6 +220,37 @@ def world_advance(
     except Exception as e:
         db.rollback()
         error_console.print(f"[red]Error: {e}[/red]")
+        raise typer.Exit(1)
+    finally:
+        db.close()
+
+
+@world_app.command("replay")
+def world_replay(
+    world_id: str = typer.Argument(..., help="World ID"),
+    days: Optional[int] = typer.Option(
+        None, "-d", "--days", min=0, help="Days to run (default: as many as the world has run)",
+    ),
+):
+    """Replay a seeded world from day one (LLM off) and check it comes out the same."""
+    from game_service.replay_service import replay_from_day_one
+    db = _get_db()
+    try:
+        with console.status("Replaying from day one..."):
+            result = replay_from_day_one(db, world_id, days)
+        console.print(f"Replay world: {result['replay_world_id']} (seed {result['seed']}, {result['days']} days, inactive)",
+                      markup=False)
+        if not result["compared"]:
+            console.print("Not compared.", markup=False)
+        elif result["matches"]:
+            console.print("[green]Same world: every table matches.[/green]")
+        else:
+            console.print("Different in: " + ", ".join(result["differences"]), style="yellow", markup=False)
+        for note in result["notes"]:
+            console.print(note, markup=False)
+    except ValueError as e:
+        db.rollback()
+        error_console.print(str(e), style="red", markup=False)
         raise typer.Exit(1)
     finally:
         db.close()
@@ -347,6 +379,11 @@ def snapshot_import(
     target_world_id: Optional[str] = typer.Option(
         None, "--target", help="Overwrite this world instead of creating a new one",
     ),
+    seed_mode: str = typer.Option(
+        "replay", "--seed-mode",
+        help="replay: keep the snapshot's seed; alternate: a new seed (--seed or random)",
+    ),
+    seed: Optional[int] = typer.Option(None, "--seed", help="Seed for --seed-mode alternate"),
 ):
     """Restore a world from a snapshot file."""
     from game_service.snapshot_service import import_snapshot_from_file, restore_snapshot
@@ -357,6 +394,8 @@ def snapshot_import(
             db, snapshot_data=data,
             target_world_id=target_world_id,
             create_new_world=target_world_id is None,
+            seed_mode=seed_mode,
+            seed=seed,
         )
         console.print(f"[green]Restored: {result}[/green]")
     except (EOFError, gzip.BadGzipFile, zlib.error, json.JSONDecodeError, UnicodeError):
