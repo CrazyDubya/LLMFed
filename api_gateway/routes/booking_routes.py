@@ -16,6 +16,7 @@ from models.game_schemas import (
 from models.game_models import (
     GameFederationDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB,
 )
+from game_service import commentary_service
 from game_service.world_service import require_federation_owner
 from game_service.show_service import (
     create_show as svc_create_show, book_match as svc_book_match,
@@ -322,12 +323,27 @@ def api_get_play_by_play(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Get match play-by-play from simulation log."""
+    """Get match play-by-play from simulation log, with the booth's commentary.
+
+    Each spot carries ``index``, its position in the full log, which is what a
+    commentary line's ``spot_index`` points at. A match the booth hasn't called
+    yet is called now from templates (the LLM is only used while the show runs,
+    so viewing a match never spends a world's budget).
+    """
     match = _get_match_or_404(db, match_id)
     if not match.is_completed:
         raise HTTPException(status_code=400, detail="Match not yet completed")
 
-    log = match.simulation_log or []
+    commentary = match.commentary
+    if not commentary:
+        try:
+            commentary = commentary_service.ensure_commentary(db, match, allow_llm=False, commit=True)
+        except Exception as e:
+            db.rollback()
+            logger.warning("Commentary failed for match %s: %s", match.id, e)
+            commentary = None
+
+    log = [{**entry, "index": i} for i, entry in enumerate(match.simulation_log or [])]
     if highlights_only:
         log = [entry for entry in log if entry.get("highlight_tier", 1) >= 2]
 
@@ -340,4 +356,5 @@ def api_get_play_by_play(
         "crowd_heat": match.crowd_heat,
         "duration_minutes": match.duration_minutes,
         "spots": log,
+        "commentary": commentary,
     }

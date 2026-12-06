@@ -1278,3 +1278,68 @@ def test_promo_segment_has_no_participants(booking_client):
     response = b.client.post(f"/game/shows/{b.show_id}/promos", params={"wrestler_id": b.bench_id})
     assert response.status_code == 201, response.text
     assert response.json()["participants"] == []
+
+
+def _played_singles(b):
+    response = b.client.post(f"/game/shows/{b.show_id}/matches", json={"participant_ids": b.roster_ids[:2]})
+    assert response.status_code == 201, response.text
+    match_id = response.json()["match_id"]
+    tick = b.client.post(f"/game/worlds/{b.world_id}/tick")
+    assert tick.status_code == 200, tick.text
+    return match_id
+
+
+def test_play_by_play_carries_the_booth_call(booking_client, monkeypatch):
+    monkeypatch.delenv("LLMFED_USE_LLM", raising=False)
+    b = booking_client
+    match_id = _played_singles(b)
+
+    full = b.client.get(f"/game/matches/{match_id}/play-by-play")
+    assert full.status_code == 200, full.text
+    body = full.json()
+    assert [spot["index"] for spot in body["spots"]] == list(range(len(body["spots"])))
+    commentary = body["commentary"]
+    assert commentary["source"] == "template"
+    assert {"pbp", "color"} <= set(commentary["team"])
+    assert commentary["lines"] and commentary["recap"]
+    assert all(0 <= line["spot_index"] < len(body["spots"]) for line in commentary["lines"])
+
+    highlights = b.client.get(f"/game/matches/{match_id}/play-by-play?highlights_only=true").json()
+    assert highlights["commentary"] == commentary
+    for spot in highlights["spots"]:
+        assert body["spots"][spot["index"]]["tick"] == spot["tick"]
+    with b.sessions() as db:
+        assert db.get(MatchDB, match_id).commentary == commentary
+
+
+def test_viewing_a_match_never_calls_the_llm(booking_client, monkeypatch, fake_llm):
+    from game_service import llm_policy
+    from models.game_models import WorldDB
+
+    monkeypatch.delenv("LLMFED_USE_LLM", raising=False)
+    b = booking_client
+    match_id = _played_singles(b)
+    with b.sessions.begin() as db:
+        llm_policy.set_settings(db.get(WorldDB, b.world_id), {"mode": "full"})
+    monkeypatch.setenv("LLMFED_USE_LLM", "1")
+
+    response = b.client.get(f"/game/matches/{match_id}/play-by-play")
+    assert response.status_code == 200, response.text
+    assert response.json()["commentary"]["source"] == "template"
+    assert fake_llm.calls == []
+
+
+def test_play_by_play_still_answers_when_the_booth_fails(booking_client, monkeypatch):
+    from game_service import commentary_service
+
+    monkeypatch.delenv("LLMFED_USE_LLM", raising=False)
+    b = booking_client
+    match_id = _played_singles(b)
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("booth down")
+
+    monkeypatch.setattr(commentary_service, "build_commentary", broken)
+    response = b.client.get(f"/game/matches/{match_id}/play-by-play")
+    assert response.status_code == 200, response.text
+    assert response.json()["commentary"] is None and response.json()["spots"]
