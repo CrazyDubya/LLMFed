@@ -18,7 +18,8 @@ from models.game_models import (
 from game_service.world_service import (
     get_world_wrestlers, get_wrestler_with_stats,
 )
-from game_service import stable_service, manager_service
+from game_service import intent_service, manager_service, memory_prompt, memory_service, stable_service
+from models.memory_models import MEMORY_TIER_MONTH, MEMORY_TIER_YEAR
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +114,40 @@ def api_get_wrestler_goals(
         WrestlerGoalDB.wrestler_id == wrestler_id,
         WrestlerGoalDB.status == "active",
     ).order_by(WrestlerGoalDB.id).all()
+
+
+@router.get("/wrestlers/{wrestler_id}/career")
+def api_get_wrestler_career(
+    wrestler_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Career so far: all-time record, each remembered year and the last 12 months.
+
+    For that wrestler's player, their promoter, or an admin: these are the
+    wrestler's own memories.
+    """
+    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    if wrestler is None:
+        raise HTTPException(status_code=404, detail="Wrestler not found")
+    player = db.query(PlayerDB).filter(
+        PlayerDB.user_id == current_user.user_id, PlayerDB.world_id == wrestler.world_id,
+    ).first()
+    allowed = current_user.role == "admin" or (player is not None and player.wrestler_id == wrestler_id)
+    if not allowed and player is not None and player.federation_id:
+        allowed = intent_service.active_federation_id(db, wrestler.world_id, wrestler_id) == player.federation_id
+    if not allowed:
+        raise HTTPException(status_code=403, detail="You can only see your own wrestler's career")
+
+    years = memory_service.memories_for(db, wrestler_id, tier=MEMORY_TIER_YEAR)
+    months = memory_service.memories_for(db, wrestler_id, tier=MEMORY_TIER_MONTH, limit=12)
+    return {
+        "wrestler_id": wrestler_id,
+        "name": wrestler.name,
+        "record": memory_prompt.career_record(db, wrestler_id),
+        "years": [memory_service.serialize(m) for m in years],
+        "months": [memory_service.serialize(m) for m in months],
+    }
 
 
 @router.get("/wrestlers/{wrestler_id}/manager")

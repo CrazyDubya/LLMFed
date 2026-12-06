@@ -345,3 +345,12 @@ def memory_parts(db: Session, wrestler: GameWrestlerDB, budget: int = TOKEN_BUDG
         keep = max(0, len(text) - over)
         sections["month"] = [text[:keep].rstrip() + "…"] if keep > 40 else []
     return render()
+
+
+def career_record(db: Session, wrestler_id: str) -> Dict[str, int]:
+    """All-time wins, losses and draws in completed matches on a show."""
+    record = _record(db, wrestler_id)
+    out = {"wins": 0, "losses": 0, "draws": 0, "matches": len(record.bouts)}
+    for bout in record.bouts:
+        out["draws" if bout.draw else "wins" if bout.won else "losses"] += 1
+    return out

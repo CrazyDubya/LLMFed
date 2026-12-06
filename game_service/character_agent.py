@@ -249,6 +249,16 @@ def character_social_media_post(db: Session, wrestler_id: str,
 
 # -- Booker AI ----------------------------------------------------------------
 
+def _federation_history(db: Session, federation_id: str) -> str:
+    """The federation's last two years in review, or "" if it has none yet."""
+    try:
+        from game_service.memory_service import federation_history
+        return federation_history(db, federation_id)
+    except Exception:
+        logger.debug("No federation history for %s", federation_id, exc_info=True)
+        return ""
+
+
 def booker_decide_storyline(db: Session, federation_id: str,
                             wrestler1_name: str, wrestler2_name: str,
                             context: str = "") -> Dict[str, str]:
@@ -280,7 +290,7 @@ def booker_decide_storyline(db: Session, federation_id: str,
 
     user_prompt = build_booker_storyline_prompt(fed_name, fed_style,
                                                 wrestler1_name, wrestler2_name,
-                                                context)
+                                                context, history=_federation_history(db, federation_id))
 
     result = _llm_call(BOOKER_SYSTEM, user_prompt, "", max_tokens=150,
                        feature="storyline_booker")
@@ -328,7 +338,8 @@ def booker_decide_finish(db: Session, federation_id: str,
         return fallback
 
     user_prompt = build_booker_finish_prompt(wrestler1_name, wrestler2_name,
-                                             storyline_context, is_ppv)
+                                             storyline_context, is_ppv,
+                                             history=_federation_history(db, federation_id))
 
     result = _llm_call(BOOKER_SYSTEM, user_prompt, "", max_tokens=100,
                        feature="match_finish")

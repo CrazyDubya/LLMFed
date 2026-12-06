@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from models.game_models import (
     ChampionshipDB,
     ChampionshipHistoryDB,
+    GameFederationDB,
     GameNarrativeLogDB,
     GameWrestlerDB,
     MatchDB,
@@ -451,15 +452,148 @@ def compact_year(db: Session, world_id: str, year: int, today: str,
     return _compact(db, world_id, MEMORY_TIER_YEAR, start, end, today, allow_llm)
 
 
+# ---------------------------------------------------------------------------
+# A federation's year in review
+# ---------------------------------------------------------------------------
+
+def federation_year_facts(db: Session, federation: GameFederationDB, start: str, end: str) -> Dict[str, Any]:
+    """Shows, ratings, title changes, the biggest winner and best match for one federation's year."""
+    shows = (
+        db.query(ShowDB)
+        .filter(ShowDB.federation_id == federation.id, ShowDB.is_completed,
+                ShowDB.is_canceled.is_(False), ShowDB.game_date >= start, ShowDB.game_date <= end)
+        .order_by(ShowDB.game_date, ShowDB.id)
+        .all()
+    )
+    rated = [sh for sh in shows if sh.overall_rating is not None]
+    best_show = max(rated, key=lambda sh: (sh.overall_rating, sh.game_date, sh.id)) if rated else None
+
+    title_changes = (
+        db.query(ChampionshipHistoryDB.id)
+        .join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id)
+        .filter(ChampionshipDB.federation_id == federation.id,
+                ChampionshipHistoryDB.reign_start >= start, ChampionshipHistoryDB.reign_start <= end)
+        .count()
+    )
+
+    rows = (
+        db.query(MatchDB.id, MatchDB.match_rating, MatchParticipantDB.wrestler_id, MatchParticipantDB.is_winner)
+        .join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id)
+        .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
+        .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
+        .filter(ShowDB.federation_id == federation.id, MatchDB.is_completed,
+                ShowDB.game_date >= start, ShowDB.game_date <= end,
+                MatchParticipantDB.role == "competitor")
+        .order_by(MatchDB.id, MatchParticipantDB.id)
+        .all()
+    )
+    wins: Dict[str, int] = defaultdict(int)
+    best_match: Optional[Tuple[float, str]] = None
+    match_people: Dict[str, List[str]] = defaultdict(list)
+    for match_id, rating, wid, is_winner in rows:
+        match_people[match_id].append(wid)
+        if is_winner:
+            wins[wid] += 1
+        if rating is not None and (best_match is None or (rating, match_id) > best_match):
+            best_match = (rating, match_id)
+
+    ids = set(wins) | (set(match_people[best_match[1]]) if best_match else set())
+    names = {w.id: w.name for w in db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(
+        GameWrestlerDB.id.in_(ids))} if ids else {}
+    top = sorted(wins.items(), key=lambda kv: (-kv[1], names.get(kv[0], "")))[:1]
+
+    return {
+        "federation": federation.short_name or federation.name,
+        "shows": len(shows),
+        "average_rating": round(sum(sh.overall_rating for sh in rated) / len(rated), 1) if rated else None,
+        "best_show": {"name": best_show.name, "rating": round(best_show.overall_rating, 1),
+                      "date": best_show.game_date} if best_show else None,
+        "title_changes": title_changes,
+        "most_wins": {"id": top[0][0], "name": names.get(top[0][0], "someone"), "wins": top[0][1]} if top else None,
+        "best_match": {"rating": round(best_match[0], 1),
+                       "wrestlers": [names.get(w, "someone") for w in match_people[best_match[1]]]}
+        if best_match else None,
+    }
+
+
+def federation_year_summary(facts: Dict[str, Any], year: int) -> str:
+    fed = facts["federation"]
+    if not facts["shows"]:
+        return f"In {year} {fed} didn't run a show."
+    noun = "show" if facts["shows"] == 1 else "shows"
+    first = f"In {year} {fed} ran {facts['shows']} {noun}"
+    if facts["average_rating"] is not None:
+        first += f" averaging {facts['average_rating']:.1f} stars"
+    if facts["best_show"]:
+        first += f"; the best was {facts['best_show']['name']} ({facts['best_show']['rating']:.1f} stars)"
+    sentences = [first + "."]
+    changes = facts["title_changes"]
+    if changes:
+        sentences.append(f"Titles changed hands {_times(changes)}.")
+    if facts["most_wins"]:
+        sentences.append(f"{facts['most_wins']['name']} won the most matches ({facts['most_wins']['wins']}).")
+    best = facts["best_match"]
+    if best and len(best["wrestlers"]) >= 2:
+        sentences.append(f"The best match was {best['rating']:.1f} stars, {' vs '.join(best['wrestlers'][:4])}.")
+    return _clip(" ".join(sentences), MAX_SUMMARY_CHARS)
+
+
+def compact_federation_year(db: Session, world_id: str, year: int, today: str) -> List[WrestlerMemoryDB]:
+    """One year-in-review row per active federation, once."""
+    start, end = year_bounds(year)
+    done = {
+        fid for (fid,) in db.query(WrestlerMemoryDB.federation_id).filter(
+            WrestlerMemoryDB.world_id == world_id,
+            WrestlerMemoryDB.tier == MEMORY_TIER_YEAR,
+            WrestlerMemoryDB.period_start == start,
+            WrestlerMemoryDB.federation_id.isnot(None),
+        )
+    }
+    feds = (
+        db.query(GameFederationDB)
+        .filter(GameFederationDB.world_id == world_id, GameFederationDB.is_active)
+        .order_by(GameFederationDB.id)
+        .all()
+    )
+    rows = []
+    for fed in feds:
+        if fed.id in done:
+            continue
+        facts = federation_year_facts(db, fed, start, end)
+        row = WrestlerMemoryDB(
+            world_id=world_id, federation_id=fed.id, tier=MEMORY_TIER_YEAR,
+            period_start=start, period_end=end,
+            summary=federation_year_summary(facts, year), salient=facts,
+            source="template", created_date=today,
+        )
+        db.add(row)
+        rows.append(row)
+    db.flush()
+    return rows
+
+
+def federation_history(db: Session, federation_id: str, years: int = 2) -> str:
+    """The federation's last few years in review, newest first, for the booker's prompt."""
+    rows = (
+        db.query(WrestlerMemoryDB)
+        .filter(WrestlerMemoryDB.federation_id == federation_id, WrestlerMemoryDB.tier == MEMORY_TIER_YEAR)
+        .order_by(WrestlerMemoryDB.period_start.desc())
+        .limit(years)
+        .all()
+    )
+    return " ".join(r.summary for r in rows)
+
+
 def compact_due(db: Session, world_id: str, game_date: str) -> Dict[str, int]:
     """On the 1st, remember last month; on January 1, last year too."""
-    counts = {"months": 0, "years": 0}
+    counts = {"months": 0, "years": 0, "federations": 0}
     if not game_date.endswith("-01"):
         return counts
     year, month = previous_month(game_date)
     counts["months"] = len(compact_month(db, world_id, year, month, game_date))
     if game_date[5:7] == "01":
         counts["years"] = len(compact_year(db, world_id, year, game_date))
+        counts["federations"] = len(compact_federation_year(db, world_id, year, game_date))
     return counts
 
 
