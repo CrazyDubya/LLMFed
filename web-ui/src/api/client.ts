@@ -80,6 +80,26 @@ export interface FederationIntents {
   intents: WrestlerIntent[];
 }
 
+// Career so far: a wrestler's compacted memories
+export interface CareerMemory {
+  id: string;
+  tier: number;
+  label: string;
+  period_start: string;
+  period_end: string;
+  summary: string;
+  salient: Record<string, unknown>;
+  source: 'template' | 'llm';
+}
+
+export interface CareerSoFar {
+  wrestler_id: string;
+  name: string;
+  record: { wins: number; losses: number; draws: number; matches: number };
+  years: CareerMemory[];
+  months: CareerMemory[];
+}
+
 // Creative plan (booking vision) for the promoter's own federation
 export type PushTier = 'main_event' | 'upper_midcard' | 'midcard' | 'lower_card' | 'jobber';
 export type PlanStatus = 'penciled' | 'ink';
@@ -900,6 +920,9 @@ export const api = {
     request<{ wrestler_id: string; intents: WrestlerIntent[] }>(
       `/wrestlers/${encodeURIComponent(wrestlerId)}/intents`, { signal },
     ),
+
+  getWrestlerCareer: (wrestlerId: string, signal?: AbortSignal) =>
+    request<CareerSoFar>(`/wrestlers/${encodeURIComponent(wrestlerId)}/career`, { signal }),
 
   resolveIntent: (intentId: string, decision: IntentDecision, note?: string) =>
     request<WrestlerIntent>(`/intents/${encodeURIComponent(intentId)}/resolve`, {

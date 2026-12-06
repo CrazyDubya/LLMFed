@@ -156,8 +156,10 @@ def test_due_only_on_the_first_and_year_on_january_first(db, llm_off):
     _match(db, world, "2027-06-05", a, b, b)
     db.commit()
 
-    assert memory_service.compact_due(db, world.id, "2027-12-31") == {"months": 0, "years": 0}
-    assert memory_service.compact_due(db, world.id, "2028-01-01") == {"months": 2, "years": 2}
+    assert memory_service.compact_due(db, world.id, "2027-12-31") == {"months": 0, "years": 0, "federations": 0}
+    counts = memory_service.compact_due(db, world.id, "2028-01-01")
+    assert (counts["months"], counts["years"]) == (2, 2)
+    assert counts["federations"] == db.query(GameFederationDB).filter_by(world_id=world.id, is_active=True).count()
 
     year = db.query(WrestlerMemoryDB).filter_by(wrestler_id=a.id, tier=MEMORY_TIER_YEAR).one()
     assert (year.period_start, year.period_end) == ("2027-01-01", "2027-12-31")

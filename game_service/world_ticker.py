@@ -1084,6 +1084,8 @@ class WorldTicker:
             self.events.append(f"Character memory: {counts['months']} wrestlers remembered last month")
         if counts["years"]:
             self.events.append(f"Character memory: {counts['years']} wrestlers remembered last year")
+        if counts.get("federations"):
+            self.events.append(f"Character memory: {counts['federations']} federations wrote their year in review")
 
     # ------------------------------------------------------------------
     # Phase 14: Persona & Social Media (Group 7)

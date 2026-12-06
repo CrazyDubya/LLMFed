@@ -367,14 +367,18 @@ def build_social_media_prompt(wrestler_name: str, platform: str,
     )
 
 
+def _history_note(history: str) -> str:
+    return f"\n\nYour federation's recent years: {history}" if history else ""
+
+
 def build_booker_storyline_prompt(fed_name: str, fed_style: str,
                                   wrestler1_name: str, wrestler2_name: str,
-                                  context: str = "") -> str:
+                                  context: str = "", history: str = "") -> str:
     """Build the user prompt for booker_decide_storyline()."""
     return (
         f"You are booking {fed_name} (style: {fed_style}). "
         f"Create a storyline between {wrestler1_name} and {wrestler2_name}. "
-        f"{context}\n\n"
+        f"{context}{_history_note(history)}\n\n"
         f"Respond in this exact format:\n"
         f"TYPE: <feud|alliance|betrayal|championship_chase>\n"
         f"NAME: <creative storyline name, 2-4 words>\n"
@@ -385,13 +389,13 @@ def build_booker_storyline_prompt(fed_name: str, fed_style: str,
 
 def build_booker_finish_prompt(wrestler1_name: str, wrestler2_name: str,
                                storyline_context: str = "",
-                               is_ppv: bool = False) -> str:
+                               is_ppv: bool = False, history: str = "") -> str:
     """Build the user prompt for booker_decide_finish()."""
     ppv_note = " This is a PPV match — the finish needs to feel special." if is_ppv else ""
 
     return (
         f"Book the finish for: {wrestler1_name} vs {wrestler2_name}. "
-        f"{storyline_context}{ppv_note}\n\n"
+        f"{storyline_context}{ppv_note}{_history_note(history)}\n\n"
         f"Respond in this exact format:\n"
         f"WINNER: <{wrestler1_name} or {wrestler2_name}>\n"
         f"FINISH: <pinfall|submission|dq|countout|ref_stoppage>\n"
