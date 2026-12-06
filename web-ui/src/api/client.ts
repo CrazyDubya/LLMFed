@@ -84,6 +84,32 @@ export interface FederationIntents {
 export type PushTier = 'main_event' | 'upper_midcard' | 'midcard' | 'lower_card' | 'jobber';
 export type PlanStatus = 'penciled' | 'ink';
 /** Injury or departure adaptation can also mark a planned storyline delayed or cancelled. */
+export type CommentarySpeaker = 'pbp' | 'color';
+
+export interface CommentaryLine {
+  spot_index: number;
+  speaker: CommentarySpeaker;
+  name: string;
+  line: string;
+}
+
+export interface MatchCommentary {
+  source: 'llm' | 'template';
+  team: {
+    pbp: { name: string; style: string };
+    color: { name: string; style: string; lean: 'heel' | 'face' };
+  };
+  intro: Omit<CommentaryLine, 'spot_index'>[];
+  lines: CommentaryLine[];
+  recap: string;
+  generated_date: string | null;
+}
+
+export interface PlayByPlayResponse {
+  spots?: Record<string, unknown>[];
+  commentary?: MatchCommentary | null;
+}
+
 export type StorylineStatus = PlanStatus | 'delayed' | 'cancelled';
 export type PlannedStorylineType = 'feud' | 'championship_chase' | 'betrayal' | 'alliance';
 
@@ -704,7 +730,7 @@ export const api = {
     request<any>(`/matches/${matchId}`, { signal }),
 
   getPlayByPlay: (matchId: string, highlightsOnly = false) =>
-    request<any>(`/matches/${matchId}/play-by-play?highlights_only=${highlightsOnly}`),
+    request<PlayByPlayResponse>(`/matches/${matchId}/play-by-play?highlights_only=${highlightsOnly}`),
 
   // Promos
   generatePromo: (worldId: string, data: {
