@@ -6,6 +6,7 @@ import sys
 
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 import pytest
 from sqlalchemy import create_engine
 
@@ -15,6 +16,9 @@ MASTER_HEAD = "3313c01b8b58"
 LEGACY_HEAD = "9a7c5fdfaba6"
 SHOW_CANCELLATION_REVISION = "e713ca167b92"
 AUDIENCE_REVISION = "d5ab620ee17a"
+PRESETS_REVISION = "f06b2d4a761c"
+CHECKPOINTS_REVISION = "f3a8c2d91045"
+CHAINED_HEAD = "a4c7e2f19b83"
 
 
 def alembic(db_url, *args):
@@ -35,6 +39,109 @@ def assert_at_single_head(db_url, db_path):
     with sqlite3.connect(db_path) as db:
         assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [
             (heads[0].split()[0],)
+        ]
+
+
+@pytest.mark.parametrize(
+    ("start", "has_presets", "has_checkpoints", "offline"),
+    [
+        (PRESETS_REVISION, True, False, False),
+        (CHECKPOINTS_REVISION, False, True, False),
+        (None, True, True, False),
+        (CHAINED_HEAD, True, False, False),
+        (CHAINED_HEAD, True, True, False),
+        (CHAINED_HEAD, True, True, True),
+    ],
+    ids=[
+        "presets-only", "checkpoints-only", "both-original-heads",
+        "already-upgraded-without-checkpoints", "already-upgraded",
+        "already-upgraded-offline",
+    ],
+)
+def test_upgrade_from_presets_and_checkpoints(
+    tmp_path, start, has_presets, has_checkpoints, offline,
+):
+    db_path = tmp_path / "integration.db"
+    db_url = f"sqlite:///{db_path}"
+    initial = CHECKPOINTS_REVISION if has_checkpoints else SHOW_CANCELLATION_REVISION
+    alembic(db_url, "upgrade", initial)
+    if has_presets:
+        presets = ScriptDirectory(str(ROOT / "alembic")).get_revision(PRESETS_REVISION)
+        engine = create_engine(db_url)
+        with engine.begin() as conn:
+            with Operations.context(MigrationContext.configure(conn)):
+                presets.module.upgrade()
+        engine.dispose()
+        if start is None:
+            with sqlite3.connect(db_path) as db:
+                db.execute(
+                    "INSERT INTO alembic_version VALUES (?)", (PRESETS_REVISION,)
+                )
+        else:
+            alembic(db_url, "stamp", "--purge", PRESETS_REVISION)
+    if start == CHAINED_HEAD:
+        # Apply the downstream schema independently of the checkpoint table.
+        alembic(db_url, "upgrade", CHAINED_HEAD)
+
+    slot = '{"match_type": "singles"}'
+    preset_slots = '[{"segment_type": "match", "match_type": "singles"}]'
+    table_counts, snapshot_data = '{"shows": 1}', b"\x01\x02"
+    with sqlite3.connect(db_path) as db:
+        db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
+        db.execute(
+            "INSERT INTO game_federations (id, world_id, name) "
+            "VALUES ('fed', 'world', 'Fed')"
+        )
+        db.execute(
+            "INSERT INTO shows (id, world_id, federation_id, name, game_date) "
+            "VALUES ('show', 'world', 'fed', 'Weekly', '2026-01-02')"
+        )
+        db.execute(
+            "INSERT INTO show_segments (id, show_id, position, segment_type) "
+            "VALUES ('segment', 'show', 1, 'match')"
+        )
+        if has_presets:
+            db.execute(
+                "INSERT INTO show_presets "
+                "(id, world_id, federation_id, name, show_type, capacity, slots) "
+                "VALUES ('preset', 'world', 'fed', 'Weekly', 'weekly', 1000, ?)",
+                (preset_slots,),
+            )
+            db.execute(
+                "UPDATE show_segments SET slot = ? WHERE id = 'segment'", (slot,)
+            )
+        if has_checkpoints:
+            db.execute(
+                "INSERT INTO world_snapshots "
+                "(id, world_id, table_counts, data, created_at) "
+                "VALUES ('snapshot', 'world', ?, ?, CURRENT_TIMESTAMP)",
+                (table_counts, snapshot_data),
+            )
+
+    if offline:
+        sql = alembic(db_url, "upgrade", f"{start}:head", "--sql")
+        with sqlite3.connect(db_path) as db:
+            db.executescript(sql)
+    else:
+        alembic(db_url, "upgrade", "head")
+
+    assert_at_single_head(db_url, db_path)
+    with sqlite3.connect(db_path) as db:
+        assert db.execute("SELECT id, name, slots FROM show_presets").fetchall() == (
+            [("preset", "Weekly", preset_slots)] if has_presets else []
+        )
+        snapshots = db.execute("SELECT id, table_counts, data FROM world_snapshots")
+        assert snapshots.fetchall() == (
+            [("snapshot", table_counts, snapshot_data)] if has_checkpoints else []
+        )
+        indexes = db.execute("SELECT name FROM pragma_index_list('world_snapshots')")
+        assert {
+            "ix_world_snapshots_created_at",
+            "ix_world_snapshots_created_by_user_id",
+            "ix_world_snapshots_world_id",
+        } <= {name for (name,) in indexes}
+        assert db.execute("SELECT id, slot FROM show_segments").fetchall() == [
+            ("segment", slot if has_presets else None)
         ]
 
 
