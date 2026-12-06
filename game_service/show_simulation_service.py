@@ -261,6 +261,14 @@ def simulate_show(
     except Exception as e:
         logger.error("News generation failed for show %s: %s", show.id, e, exc_info=True)
 
+    # What the fans thought, and letters for player wrestlers after big matches
+    try:
+        from game_service import fan_voice_service
+        fan_voice_service.write_fan_reviews(db, show, fed)
+        fan_voice_service.write_fan_mail(db, show)
+    except Exception as e:
+        logger.warning("Fan voice failed for show %s: %s", show.id, e)
+
     log_event(
         "show",
         f"{show.name} drew {attendance} fans, TV: {show.tv_rating} (Rating: {show.overall_rating})",

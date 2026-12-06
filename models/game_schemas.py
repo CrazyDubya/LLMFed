@@ -477,6 +477,7 @@ class WorldNewsResponse(BaseModel):
     game_date: str
     is_kayfabe: bool
     source: str
+    related_entities: Optional[List[str]] = None
 
     model_config = ConfigDict(from_attributes=True)
 
