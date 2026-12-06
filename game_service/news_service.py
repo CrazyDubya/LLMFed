@@ -20,6 +20,16 @@ from game_service.persona_service import POSITIVE_LIFE_EVENT_TYPES
 
 logger = logging.getLogger(__name__)
 
+# Fictional outlets. No real publication's name belongs in generated news.
+OUTLETS = {
+    "dirt_sheet": "The Ringside Ledger",
+    "year_end": "The Ringside Ledger Year-End Issue",
+    "newswire": "Turnbuckle Wire",
+    "insider": "Backstage Pass Weekly",
+    "fan_review": "The Cheap Seats",
+    "fan_mail": "Fan Mail",
+}
+
 
 def generate_show_news(db: Session, show: ShowDB, match_ratings: list,
                        fed: GameFederationDB = None, *,
@@ -83,7 +93,7 @@ def generate_show_news(db: Session, show: ShowDB, match_ratings: list,
             category="alignment_turn",
             game_date=show.game_date,
             is_kayfabe=True,
-            source="Wrestling Insider",
+            source=OUTLETS["insider"],
         ))
 
 
@@ -121,7 +131,7 @@ def generate_signing_news(db: Session, world_id: str, wrestler_name: str,
         category="signing",
         game_date=game_date,
         is_kayfabe=False,
-        source="Wrestling Observer",
+        source=OUTLETS["newswire"],
     ))
 
 
@@ -195,7 +205,7 @@ def generate_weekly_dirt_sheet(db: Session, world_id: str, game_date: str):
         category="dirt_sheet",
         game_date=game_date,
         is_kayfabe=False,
-        source="Wrestling Observer Newsletter",
+        source=OUTLETS["dirt_sheet"],
     ))
 
 
@@ -260,10 +270,10 @@ def generate_life_event_news(db: Session, world_id: str, game_date: str):
         name = wrestler.name
         if event.event_type in POSITIVE_LIFE_EVENT_TYPES:
             headline = f"Congratulations! {name} shares personal good news"
-            source = "Wrestling Insider"
+            source = OUTLETS["insider"]
         else:
             headline = f"Sources say {name} dealing with personal issues"
-            source = "Wrestling Observer"
+            source = OUTLETS["dirt_sheet"]
 
         db.add(WorldNewsDB(
             world_id=world_id,
@@ -289,6 +299,6 @@ def generate_gimmick_change_news(db: Session, world_id: str, wrestler: GameWrest
         category="repackage",
         game_date=game_date,
         is_kayfabe=False,
-        source="Wrestling Observer",
+        source=OUTLETS["newswire"],
         related_entities=[wrestler.id],
     ))

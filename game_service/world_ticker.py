@@ -1434,7 +1434,7 @@ class WorldTicker:
             category="year_end",
             game_date=game_date,
             is_kayfabe=False,
-            source="Wrestling Observer Year-End Issue",
+            source=_get_news_service().OUTLETS["year_end"],
         ))
 
         self.events.append(f"Year-end awards generated for {year}")

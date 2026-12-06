@@ -266,7 +266,7 @@ class WorldNewsDB(Base):
     category = Column(String(30), default="general")  # results, rumors, injury, business
     game_date = Column(String(10), nullable=False)
     is_kayfabe = Column(Boolean, default=True)  # In-character vs "dirt sheet"
-    source = Column(String(50), default="Wrestling Observer")
+    source = Column(String(50), default="Turnbuckle Wire")
     related_entities = Column(JSON, default=list)
     created_at = Column(DateTime, default=_utc_now)
 

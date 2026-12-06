@@ -2,7 +2,7 @@
 
 import logging
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
@@ -32,6 +32,9 @@ from game_service.promo_service import PromoWrestlerNotFoundError, generate_prom
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/game", tags=["game-world"])
+
+# How many recent articles an entity filter looks through.
+NEWS_ENTITY_SCAN = 500
 
 
 def _handle_value_error(e: ValueError):
@@ -262,14 +265,29 @@ def api_get_narrative(
 @router.get("/worlds/{world_id}/news", response_model=List[WorldNewsResponse])
 def api_get_news(
     world_id: str,
-    limit: int = 20,
+    limit: int = Query(20, ge=1, le=200),
+    category: Optional[str] = None,
+    entity_id: Optional[str] = None,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Get world news articles."""
-    news = db.query(WorldNewsDB).filter(
-        WorldNewsDB.world_id == world_id,
-    ).order_by(WorldNewsDB.created_at.desc()).limit(limit).all()
+    """Get world news articles, newest first.
+
+    ``category`` keeps one kind of article. Without it, fan mail (letters to
+    one wrestler) is left out. ``entity_id`` keeps articles about that
+    wrestler, show, federation or match.
+    """
+    query = db.query(WorldNewsDB).filter(WorldNewsDB.world_id == world_id)
+    if category:
+        query = query.filter(WorldNewsDB.category == category)
+    else:
+        query = query.filter(WorldNewsDB.category != "fan_mail")
+    query = query.order_by(WorldNewsDB.created_at.desc())
+    if entity_id:
+        # related_entities is a JSON list; filter in Python over a bounded window.
+        news = [n for n in query.limit(NEWS_ENTITY_SCAN).all() if entity_id in (n.related_entities or [])][:limit]
+    else:
+        news = query.limit(limit).all()
     return [WorldNewsResponse.model_validate(n) for n in news]
 
 
