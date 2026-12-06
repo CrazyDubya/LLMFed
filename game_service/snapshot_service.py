@@ -17,7 +17,14 @@ from typing import Dict, Any, Iterable, List, Optional
 from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session, defer
 
+from game_service import rng
+from models import ids
+
 logger = logging.getLogger(__name__)
+
+SEED_REPLAY = "replay"
+SEED_ALTERNATE = "alternate"
+SEED_MODES = (SEED_REPLAY, SEED_ALTERNATE)
 
 _world_locks_guard = threading.Lock()
 _world_locks: Dict[str, threading.RLock] = {}
@@ -286,14 +293,27 @@ def restore_snapshot(
     create_new_world: bool = True,
     branch_player: Optional[Any] = None,
     branch_name: Optional[str] = None,
+    seed_mode: str = SEED_REPLAY,
+    seed: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Restore a world state from a compressed snapshot blob.
 
     If create_new_world is True, creates a new world (timeline branch).
     Otherwise overwrites the target_world_id.
 
+    ``seed_mode`` decides the restored world's seed: ``"replay"`` keeps the
+    snapshot's seed, so the days after it play out as they did (LLM off,
+    same player actions); ``"alternate"`` gives it ``seed`` (or a new one if
+    None), so the days after it go differently. Ids minted from the source
+    world's seed are moved into the new world's namespace in the same order,
+    so a replaying branch also books, sorts and names things the same way.
+
     Returns metadata about the restored world.
     """
+    if seed_mode not in SEED_MODES:
+        raise ValueError(f"seed_mode must be one of {', '.join(SEED_MODES)}")
+    if seed is not None and seed_mode != SEED_ALTERNATE:
+        raise ValueError("A seed can only be given for an alternate branch")
     from sqlalchemy import String as StringType, DateTime as DateTimeType
 
     raw = gzip.decompress(snapshot_data)
@@ -337,6 +357,12 @@ def restore_snapshot(
             if pk_is_string and "id" in row and row["id"]:
                 if preserve_ids:
                     minted_id = row["id"]
+                elif ids.is_world_id(row["id"]):
+                    # Same position in the new world's id stream: keeps sort
+                    # order and stable_key (show day, booth, fan voice).
+                    minted_id = ids.rebase(row["id"], new_world_id)
+                    if minted_id in used_ids:
+                        minted_id = str(uuid.uuid4())
                 elif table_name == "game_federations":
                     minted_id = _mint_federation_id(row["id"], used_ids)
                 else:
@@ -358,6 +384,10 @@ def restore_snapshot(
     # real datetime objects for DateTime-typed columns.
     world_data = {k: _remap(v) for k, v in world_data.items() if k != "id"}
     world_data["id"] = new_world_id
+    config = dict(world_data.get("world_config") or {})
+    if seed_mode == SEED_ALTERNATE:
+        config[rng.SEED_KEY] = seed if seed is not None else rng.new_seed()
+    world_data["world_config"] = config
     player_links: List[tuple] = []
     if not create_new_world:
         player_links = _detach_player_links(db, new_world_id)
@@ -450,6 +480,8 @@ def restore_snapshot(
         "tables_restored": list(tables.keys()),
         "is_branch": create_new_world,
         "player": created_player_payload,
+        "seed": rng.normalize_seed(config.get(rng.SEED_KEY)),
+        "seed_mode": seed_mode,
     }
 
 

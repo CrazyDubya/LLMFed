@@ -33,6 +33,8 @@ from typing import Any, Iterator, Optional
 from models import ids
 
 SEED_KEY = "seed"
+# Largest seed a player can type: what a browser can hold as an exact number.
+MAX_SEED = 2**53 - 1
 _SEED_BITS = 48
 _lock = threading.RLock()
 
