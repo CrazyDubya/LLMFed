@@ -410,6 +410,75 @@ it('prefills setup from a show preset while leaving the booking date under promo
   }));
 });
 
+it('distinguishes same-name show presets and applies or deletes the selected ID', async () => {
+  const endpoint = '/game/federations/duplicate-fed';
+  const presetsEndpoint = `${endpoint}/show-presets`;
+  const slot = { segment_type: 'promo', position: 1, planned_duration_minutes: 10, match_type: null };
+  const weekly = {
+    id: 'weekly-a', name: 'Friday Live', show_type: 'weekly', venue: 'Summit Hall',
+    capacity: 1200, slots: [slot],
+  };
+  const special = {
+    id: 'special', name: 'Friday Live', show_type: 'special', venue: 'Riverside Arena',
+    capacity: 3200, slots: [slot, { ...slot, position: 2 }],
+  };
+  let presets = [special, weekly, { ...weekly, id: 'weekly-b' }];
+  const fetch = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path.startsWith(`${presetsEndpoint}/`) && options?.method === 'DELETE') {
+      presets = presets.filter(preset => preset.id !== path.split('/').at(-1));
+      return new Response(null, { status: 204 });
+    }
+    if (path === `${endpoint}/shows` && options?.method === 'POST') {
+      return Response.json({ id: 'friday-show', name: special.name }, { status: 201 });
+    }
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'duplicate-user', username: 'promoter' },
+      '/game/worlds/duplicate-world': { current_game_date: '2026-01-04' },
+      '/game/worlds/duplicate-world/federations/duplicate-fed/audience': { current: null, shows: [] },
+      [endpoint]: { name: 'Summit Wrestling' },
+      [presetsEndpoint]: presets,
+    };
+    return Response.json(responses[path] ?? []);
+  });
+  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'duplicate-world', federationId: 'duplicate-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  fireEvent.click(screen.getByRole('button', { name: 'Shows' }));
+
+  const picker = screen.getByLabelText('Show preset');
+  await within(picker).findAllByRole('option', { name: /^Friday Live/ });
+  expect(within(picker).getAllByRole('option').map(option => option.textContent)).toEqual([
+    'No preset',
+    'Friday Live — Special · Riverside Arena · 2 slots',
+    'Friday Live — Weekly · Summit Hall · 1 slot (#1)',
+    'Friday Live — Weekly · Summit Hall · 1 slot (#2)',
+  ]);
+
+  const specialOption = within(picker).getByRole<HTMLOptionElement>('option', { name: /Special · Riverside Arena/ });
+  fireEvent.change(picker, { target: { value: specialOption.value } });
+  expect(screen.getByLabelText<HTMLInputElement>('Venue').value).toBe('Riverside Arena');
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Book New Show' })));
+  expect(fetch).toHaveBeenCalledWith(`${endpoint}/shows`, expect.objectContaining({
+    method: 'POST', body: expect.stringContaining('"preset_id":"special"'),
+  }));
+
+  const secondWeekly = within(picker).getByRole<HTMLOptionElement>('option', { name: /\(#2\)$/ });
+  fireEvent.change(picker, { target: { value: secondWeekly.value } });
+  fireEvent.change(screen.getByLabelText('Show name'), { target: { value: 'Different booking name' } });
+  const deleteButton = screen.getByRole('button', {
+    name: 'Delete Preset', description: 'Selected preset: Friday Live — Weekly · Summit Hall · 1 slot (#2)',
+  });
+  await act(async () => fireEvent.click(deleteButton));
+  expect(fetch.mock.calls.filter(([, options]) => options?.method === 'DELETE').map(([path]) => path))
+    .toEqual([`${presetsEndpoint}/weekly-b`]);
+  expect(within(picker).getAllByRole<HTMLOptionElement>('option').map(option => option.value))
+    .toEqual(['', 'special', 'weekly-a']);
+});
+
 it('ignores repeat show bookings until the create request and dashboard refresh settle', async () => {
   const endpoint = '/game/federations/booking-fed/shows';
   const create = deferredResponse();
