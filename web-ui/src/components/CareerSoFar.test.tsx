@@ -37,15 +37,16 @@ it('says when memories are written if there are none yet', async () => {
   expect(screen.queryByText(/All-time record/)).toBeNull();
 });
 
-it('reloads only when the month changes', async () => {
+it('reloads each game day, so the all-time record stays current', async () => {
   const get = vi.spyOn(api, 'getWrestlerCareer').mockResolvedValue({
     wrestler_id: 'me', name: 'Me', record: { wins: 0, losses: 0, draws: 0, matches: 0 }, years: [], months: [],
   });
   const { rerender } = render(<CareerSoFar wrestlerId="me" dayKey="2028-02-10" />);
   await screen.findByText(/Each month/);
-  rerender(<CareerSoFar wrestlerId="me" dayKey="2028-02-11" />);
   expect(get).toHaveBeenCalledTimes(1);
-  rerender(<CareerSoFar wrestlerId="me" dayKey="2028-03-01" />);
+  rerender(<CareerSoFar wrestlerId="me" dayKey="2028-02-10" />);
+  expect(get).toHaveBeenCalledTimes(1);
+  rerender(<CareerSoFar wrestlerId="me" dayKey="2028-02-11" />);
   await screen.findByText(/Each month/);
   expect(get).toHaveBeenCalledTimes(2);
 });
