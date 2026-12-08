@@ -40,9 +40,11 @@ OPEN_ON_PURPOSE: Dict[Tuple[str, str], str] = {
     ("POST", "/game/players"): "Joining a world: anyone with its id may join while it has room (max_players).",
 }
 
-# Routes an outsider can still reach today. Each one is a known failure; closing a
-# hole means deleting its line here, and strict xfail makes a closed hole fail until
-# its line goes.
+# Routes any signed-in player can use today, whatever world they're in: 37 reads and
+# the manager promo (which saves nothing). Older tests treat world reads as open on
+# purpose (test_world_write_access.py::test_outsider_can_read_world), so whether each
+# should stay open is still to be decided. Each is a strict expected failure: closing
+# one, or deciding it stays open (move it to OPEN_ON_PURPOSE), means editing this list.
 KNOWN_OPEN = {
     ("GET", "/game/analytics/world/{world_id}/federation/{federation_id}"),
     ("GET", "/game/analytics/world/{world_id}/head-to-head"),
@@ -346,7 +348,7 @@ def _call(w: World, user: str, method: str, path: str):
 
 def _outsider_cases():
     for method, path in ROUTES:
-        marks = [pytest.mark.xfail(strict=True, reason="open to outsiders today")] if (method, path) in KNOWN_OPEN else []
+        marks = [pytest.mark.xfail(strict=True, reason="open to any signed-in player today")] if (method, path) in KNOWN_OPEN else []
         yield pytest.param(method, path, id=f"{method} {path}", marks=marks)
 
 
