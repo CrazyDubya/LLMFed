@@ -3,7 +3,7 @@ import { useGame } from '../context/GameContext';
 import { useNavigate } from 'react-router-dom';
 import { api, type World, type WrestlerGoal } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
-import { useWorldSocket } from '../hooks/useWorldSocket';
+import { useWorldSocket, type WorldEvent } from '../hooks/useWorldSocket';
 import { useWrestlerRefresh } from '../hooks/useWrestlerRefresh';
 import { useDayActionReceipt } from '../hooks/useDayActionReceipt';
 import AwayDigestPanel from '../components/AwayDigestPanel';
@@ -63,7 +63,7 @@ export default function WrestlerDashboard() {
   const [canAdvance, setCanAdvance] = useState(true);
   const trainingInFlight = useRef(false);
   const [error, setError] = useState('');
-  const { receipt, dismissReceipt, trackAction } = useDayActionReceipt(worldId, wrestlerId);
+  const { receipt, dismissReceipt, trackAction, refreshReceipt } = useDayActionReceipt(worldId, wrestlerId);
 
   const loadGoals = useCallback(async (wrestlerId: string) => {
     const request = ++latestGoalsRequest.current;
@@ -99,11 +99,19 @@ export default function WrestlerDashboard() {
 
   const { advancing, advanceDay, onTick, onShowCompleted, onReconnect } =
     useWrestlerRefresh(worldId, wrestlerId, loadData, setError);
-  const { connected: wsConnected, eventLog } = useWorldSocket(worldId, { onTick, onShowCompleted, onReconnect });
+  const { connected: wsConnected, eventLog } = useWorldSocket(worldId, {
+    onTick: (event: WorldEvent) => {
+      if (event.world_id && event.world_id !== worldId) return;
+      onTick(event);
+      void refreshReceipt();
+    },
+    onShowCompleted,
+    onReconnect,
+  });
   const dayActionPending = advancing || trainingPending;
 
-  const advanceManually = (days: number) => {
-    if (!trainingInFlight.current && !advancing) void advanceDay(days);
+  const advanceManually = async (days: number) => {
+    if (!trainingInFlight.current && !advancing && await advanceDay(days)) void refreshReceipt();
   };
 
   const trainStat = async () => {
@@ -115,10 +123,10 @@ export default function WrestlerDashboard() {
         wrestler_id: wrestlerId,
         stat: trainingStat,
       });
-      const checkReceipt = trackAction(action, `Training ${trainingStat.replaceAll('_', ' ')}`);
+      trackAction(action, `Training ${trainingStat.replaceAll('_', ' ')}`);
       // A guest in a shared world can't move the day on; the training happens when the day does.
       if (canAdvance) await advanceDay(1);
-      void checkReceipt();
+      void refreshReceipt();
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {

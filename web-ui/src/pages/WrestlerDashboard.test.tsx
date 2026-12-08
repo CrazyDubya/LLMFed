@@ -118,11 +118,11 @@ async function renderTrainingDashboard() {
   const tick = deferredResponse();
   const submitAction = vi.fn(() => action.promise);
   const advanceWorld = vi.fn(() => tick.promise);
-  const listActions = vi.fn(() => Response.json([]));
+  const getAction = vi.fn(() => Response.json({}, { status: 404 }));
   vi.stubGlobal('WebSocket', class { close() {} });
   vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
     if (path === '/game/worlds/training-world/actions' && options?.method === 'POST') return submitAction();
-    if (path === '/game/worlds/training-world/actions') return listActions();
+    if (path === '/game/worlds/training-world/actions/training') return getAction();
     if (path === '/game/worlds/training-world/tick?days=1' && options?.method === 'POST') return advanceWorld();
     if (path === '/game/auth/me') return Response.json({ id: 'training-user', username: 'trainer' });
     if (path === '/game/wrestlers/training-wrestler') {
@@ -137,7 +137,7 @@ async function renderTrainingDashboard() {
   await screen.findByRole('heading', { name: 'Alex Summit' });
   fireEvent.click(screen.getByRole('button', { name: 'Train' }));
   const train = screen.getByRole<HTMLButtonElement>('button', { name: 'Train!' });
-  return { action, tick, submitAction, advanceWorld, listActions, train };
+  return { action, tick, submitAction, advanceWorld, getAction, train };
 }
 
 it('submits one training action and advances one day when Train is clicked twice while pending', async () => {
@@ -170,24 +170,45 @@ it('reenables Train without advancing the day when the training request fails', 
 });
 
 it.each([
-  { outcome: 'completed', rows: [{ id: 'training', status: 'completed' }], text: 'completed.' },
-  { outcome: 'pending', rows: [{ id: 'training', status: 'pending' }], text: 'pending.' },
-  { outcome: 'missing from the list', rows: [{ id: 'other-training', status: 'completed' }], text: 'queued; status could not be confirmed.' },
-  { outcome: 'lookup error', rows: null, text: 'queued; status could not be confirmed.' },
-])('shows the training receipt when the result is $outcome', async ({ rows, text }) => {
-  const { action, tick, listActions, train } = await renderTrainingDashboard();
-  listActions.mockReturnValueOnce(rows
-    ? Response.json(rows)
-    : Response.json({ message: 'Internal lookup error' }, { status: 500 }));
+  { outcome: 'completed', status: 'completed', text: 'completed.' },
+  { outcome: 'pending', status: 'pending', text: 'pending.' },
+  { outcome: 'missing', errorCode: 404, text: 'queued; status could not be confirmed.' },
+  { outcome: 'lookup error', errorCode: 500, text: 'queued; status could not be confirmed.' },
+])('shows the training receipt when the result is $outcome', async ({ status, errorCode, text }) => {
+  const { action, tick, getAction, train } = await renderTrainingDashboard();
+  getAction.mockReturnValueOnce(errorCode
+    ? Response.json({ message: 'Internal lookup error' }, { status: errorCode })
+    : Response.json({ id: 'training', status }));
   fireEvent.click(train);
   await act(async () => action.resolve(Response.json({ id: 'training', status: 'pending' }, { status: 202 })));
   expect(screen.getByRole('status').textContent).toBe('Training stamina: pending.');
-  expect(listActions).not.toHaveBeenCalled();
+  expect(getAction).not.toHaveBeenCalled();
   await act(async () => tick.resolve(Response.json({ current_tick: 1 })));
 
-  expect(listActions).toHaveBeenCalledTimes(1);
+  expect(getAction).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('status').textContent).toBe(`Training stamina: ${text}`);
   expect(screen.queryByText(/Internal lookup error/)).toBeNull();
+});
+
+it.each([
+  { firstStatus: 'pending', text: 'pending.' },
+  { firstStatus: 'error', text: 'queued; status could not be confirmed.' },
+])('rechecks a training receipt after $firstStatus on a later manual tick without retraining', async ({ firstStatus, text }) => {
+  const { action, tick, advanceWorld, submitAction, getAction, train } = await renderTrainingDashboard();
+  const failure = () => Response.json({ message: 'Internal lookup error' }, { status: 500 });
+  getAction
+    .mockReturnValueOnce(firstStatus === 'error' ? failure() : Response.json({ id: 'training', status: 'pending' }))
+    .mockReturnValueOnce(Response.json({ id: 'training', status: 'completed' }));
+  fireEvent.click(train);
+  await act(async () => action.resolve(Response.json({ id: 'training', status: 'pending' }, { status: 202 })));
+  await act(async () => tick.resolve(Response.json({ current_tick: 1 })));
+  expect(screen.getByRole('status').textContent).toBe(`Training stamina: ${text}`);
+
+  advanceWorld.mockResolvedValueOnce(Response.json({ current_tick: 2 }));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Next Day' })));
+  expect(screen.getByRole('status').textContent).toBe('Training stamina: completed.');
+  expect(submitAction).toHaveBeenCalledTimes(1);
+  expect(advanceWorld).toHaveBeenCalledTimes(2);
 });
 
 const llmReport = {

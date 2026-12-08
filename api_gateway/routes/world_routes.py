@@ -367,6 +367,25 @@ def api_list_actions(
     return [PlayerActionResponse.model_validate(a) for a in actions]
 
 
+@router.get("/worlds/{world_id}/actions/{action_id}", response_model=PlayerActionResponse)
+def api_get_action(
+    world_id: str,
+    action_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Look up one of the current player's actions by ID."""
+    try:
+        player = get_player_for_user(db, current_user.user_id, world_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="No player in this world")
+
+    action = db.query(PlayerActionDB).filter_by(id=action_id, world_id=world_id, player_id=player.id).one_or_none()
+    if action is None:
+        raise HTTPException(status_code=404, detail="Action not found")
+    return PlayerActionResponse.model_validate(action)
+
+
 # ---------------------------------------------------------------------------
 # World tick (advance game)
 # ---------------------------------------------------------------------------
