@@ -621,6 +621,7 @@ async function renderRefreshDashboard() {
   const signing = deferredResponse();
   const submitAction = vi.fn(() => signing.promise);
   const listActions = vi.fn(() => Response.json([]));
+  const getAction = vi.fn<(path: string) => Response>(() => Response.json({}, { status: 404 }));
   const advance = deferredResponse();
   let currentGameDate = '2026-01-01';
   const advanceWorld = vi.fn(async () => {
@@ -632,6 +633,7 @@ async function renderRefreshDashboard() {
   const fetchMock = vi.fn(async (path: string, options?: RequestInit) => {
     if (path === `${worldPath}/actions` && options?.method === 'POST') return submitAction();
     if (path === `${worldPath}/actions`) return listActions();
+    if (path.startsWith(`${worldPath}/actions/`)) return getAction(path);
     if (path === `${worldPath}/tick?days=1` && options?.method === 'POST') return advanceWorld();
     if (path === federationPath && federationResponse) return federationResponse;
     const responses: Record<string, unknown> = {
@@ -651,14 +653,15 @@ async function renderRefreshDashboard() {
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
   await act(async () => Socket.current.onopen?.());
   fetchMock.mockClear();
-  const emit = (type: string, tick?: number | string) =>
-    Socket.current.onmessage?.({ data: JSON.stringify({ type, tick }) });
+  const emit = (type: string, tick?: number | string, world_id?: string) =>
+    Socket.current.onmessage?.({ data: JSON.stringify({ type, tick, world_id }) });
   return {
     advance,
     advanceWorld,
     signing,
     submitAction,
     listActions,
+    getAction,
     emit,
     burst: (tick: number) => {
       emit('tick', tick);
@@ -791,29 +794,63 @@ it('reenables Sign without advancing the day when signing fails', async () => {
 });
 
 it('shows the completed signing receipt for the submitted ID, not the newest action', async () => {
-  const { signing, advance, listActions } = await renderRefreshDashboard();
-  listActions.mockReturnValueOnce(Response.json([
-    { id: 'newer', action_type: 'sign_wrestler', status: 'failed' },
+  const { signing, advance, getAction } = await renderRefreshDashboard();
+  getAction.mockReturnValueOnce(Response.json(
     { id: 'new-signing', action_type: 'sign_wrestler', status: 'completed' },
-  ]));
+  ));
   fireEvent.click(screen.getByRole('button', { name: 'Free Agents (1)' }));
   fireEvent.click(screen.getByRole('button', { name: 'Sign' }));
   await act(async () => signing.resolve(Response.json({ id: 'new-signing', status: 'pending' }, { status: 202 })));
-  expect(listActions).not.toHaveBeenCalled();
+  expect(getAction).not.toHaveBeenCalled();
   await act(async () => advance.resolve(Response.json({ current_tick: 2 })));
 
+  expect(getAction).toHaveBeenCalledExactlyOnceWith('/game/worlds/refresh-world/actions/new-signing');
   expect(screen.getByRole('status').textContent).toBe('Signing Razor Rock: completed.');
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss action receipt' }));
   expect(screen.getByRole('status').textContent).toBe('');
 });
 
+it('looks up the tracked signing beyond page one', async () => {
+  const { signing, advance, listActions, getAction } = await renderRefreshDashboard();
+  listActions.mockReturnValueOnce(Response.json(Array.from({ length: 50 }, (_, i) => ({
+    id: `newer-${i}`, status: 'failed',
+  }))));
+  getAction.mockReturnValueOnce(Response.json({ id: 'older-signing', status: 'completed' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Free Agents (1)' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Sign' }));
+  await act(async () => signing.resolve(Response.json({ id: 'older-signing', status: 'pending' }, { status: 202 })));
+  await act(async () => advance.resolve(Response.json({ current_tick: 2 })));
+
+  expect(screen.getByRole('status').textContent).toBe('Signing Razor Rock: completed.');
+  expect(getAction).toHaveBeenCalledExactlyOnceWith('/game/worlds/refresh-world/actions/older-signing');
+  expect(listActions).not.toHaveBeenCalled();
+});
+
+it('rechecks a pending signing on later same-world socket ticks, then stops once complete', async () => {
+  const { signing, advance, getAction, submitAction, emit } = await renderRefreshDashboard();
+  getAction
+    .mockReturnValueOnce(Response.json({ id: 'new-signing', status: 'pending' }))
+    .mockReturnValueOnce(Response.json({ id: 'new-signing', status: 'completed' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Free Agents (1)' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Sign' }));
+  await act(async () => signing.resolve(Response.json({ id: 'new-signing', status: 'pending' }, { status: 202 })));
+  await act(async () => advance.resolve(Response.json({ current_tick: 2 })));
+
+  await act(async () => emit('tick', 3, 'other-world'));
+  expect(screen.getByRole('status').textContent).toBe('Signing Razor Rock: pending.');
+  await act(async () => emit('tick', 3, 'refresh-world'));
+  expect(screen.getByRole('status').textContent).toBe('Signing Razor Rock: completed.');
+  await act(async () => emit('tick', 4, 'refresh-world'));
+  expect(getAction).toHaveBeenCalledTimes(2);
+  expect(submitAction).toHaveBeenCalledTimes(1);
+});
+
 it('reports a failed dissolution separately from a successful day advance', async () => {
-  const { signing, advance, listActions } = await renderRefreshDashboard();
+  const { signing, advance, getAction } = await renderRefreshDashboard();
   vi.stubGlobal('confirm', () => true);
-  listActions.mockReturnValueOnce(Response.json([
-    { id: 'other', status: 'completed' },
+  getAction.mockReturnValueOnce(Response.json(
     { id: 'dissolution', status: 'failed', result: { error: 'Internal stable error' } },
-  ]));
+  ));
   fireEvent.click(screen.getByRole('button', { name: 'Factions (1)' }));
   fireEvent.click(screen.getByRole('heading', { name: 'The Wolfpack' }));
   fireEvent.click(screen.getByRole('button', { name: 'Dissolve' }));

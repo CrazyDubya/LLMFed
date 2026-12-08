@@ -1,5 +1,7 @@
 """Queued actions must not escape their world or their player's control."""
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
@@ -91,6 +93,35 @@ def test_http_rejects_foreign_or_missing_train(action_db, monkeypatch, target):
     assert response.status_code == 400, response.text
     assert "not found in this world" in response.json()["message"]
     assert action_db.query(PlayerActionDB).count() == 0
+
+
+def test_http_get_action_beyond_first_page_is_scoped_to_own_player_and_world(action_db, monkeypatch):
+    now = datetime.now(timezone.utc)
+    action_db.add_all([
+        PlayerDB(id="other-b", user_id="other", world_id="b", player_type="promoter"),
+        PlayerDB(id="own-a", user_id="user", world_id="a", player_type="promoter"),
+    ])
+    action_db.add_all([
+        PlayerActionDB(id="tracked", world_id="b", player_id="player", action_type="train",
+                       action_data={}, status="completed", submitted_at=now - timedelta(days=1)),
+        PlayerActionDB(id="foreign", world_id="b", player_id="other-b", action_type="train", action_data={}),
+        PlayerActionDB(id="wrong-world", world_id="a", player_id="player", action_type="train", action_data={}),
+        *(PlayerActionDB(world_id="b", player_id="player", action_type="train",
+                         action_data={}, submitted_at=now) for _ in range(50)),
+    ])
+    action_db.commit()
+
+    monkeypatch.setitem(app.dependency_overrides, get_db_sync, lambda: action_db)
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(user_id="user"))
+    with TestClient(app, base_url="http://localhost") as client:
+        actions = client.get("/game/worlds/b/actions").json()
+        assert len(actions) == 50
+        assert all(row["id"] != "tracked" for row in actions)
+        response = client.get("/game/worlds/b/actions/tracked")
+        assert response.status_code == 200, response.text
+        assert (response.json()["id"], response.json()["status"]) == ("tracked", "completed")
+        for path in ("a/actions/tracked", "b/actions/wrong-world", "b/actions/foreign", "b/actions/missing"):
+            assert client.get(f"/game/worlds/{path}").status_code == 404
 
 
 def test_train_only_owned_wrestler(action_db):

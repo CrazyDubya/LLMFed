@@ -70,7 +70,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
   const [advancingScope, setAdvancingScope] = useState<Scope | null>(null);
   const [dayActionScope, setDayActionScope] = useState<Scope | null>(null);
   const [error, setError] = useState('');
-  const { receipt, dismissReceipt, trackAction } = useDayActionReceipt(worldId, federationId);
+  const { receipt, dismissReceipt, trackAction, refreshReceipt } = useDayActionReceipt(worldId, federationId);
 
   const scope = useMemo(() => ({ worldId, federationId }), [worldId, federationId]);
   const refreshRef = useRef<RefreshState | null>(null);
@@ -224,6 +224,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
   const onTick = useCallback((event: WorldEvent) => {
     const refresh = getRefresh();
     if (!refresh || (event.world_id && event.world_id !== worldId)) return;
+    void refreshReceipt();
     const tick = tickNumber(event.tick);
     if (tick !== unknownTick && tick <= refresh.lastSocketTick) {
       refresh.timeline++;
@@ -233,7 +234,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     }
     refresh.lastSocketTick = tick;
     if (needsRefresh(refresh, tick)) refreshFromSocket(refresh, tick);
-  }, [getRefresh, refreshFromSocket, worldId]);
+  }, [getRefresh, refreshFromSocket, refreshReceipt, worldId]);
 
   const onShowCompleted = useCallback((event: WorldEvent) => {
     const refresh = getRefresh();
@@ -259,11 +260,14 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     if (!worldId || !refresh?.active || refresh.dayActionPending) return;
     refresh.dayActionPending = true;
     setDayActionScope(scope);
-    let checkReceipt: (() => Promise<void>) | undefined;
+    let shouldCheckReceipt = false;
     try {
       if (action) {
         const submitted = await action.submit();
-        if (refresh.active && 'label' in action) checkReceipt = trackAction(submitted as PlayerAction, action.label);
+        if (refresh.active && 'label' in action) {
+          trackAction(submitted as PlayerAction, action.label);
+          shouldCheckReceipt = true;
+        }
       }
       if (!refresh.active) return;
       const { timeline } = refresh;
@@ -272,6 +276,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
       let tick: number;
       try {
         const result = await api.advanceWorld(worldId, days);
+        shouldCheckReceipt = true;
         tick = timeline === refresh.timeline ? tickNumber(result.current_tick) : unknownTick;
       } finally {
         refresh.advancing--;
@@ -292,10 +297,10 @@ export function usePromoterData(worldId: string | null, federationId: string | n
       if (refresh.active) {
         setAdvancingScope(null);
         setDayActionScope(null);
-        void checkReceipt?.();
+        if (shouldCheckReceipt) void refreshReceipt();
       }
     }
-  }, [worldId, scope, getRefresh, requestRefresh, trackAction]);
+  }, [worldId, scope, getRefresh, requestRefresh, trackAction, refreshReceipt]);
 
   const advanceDay = useCallback((days = 1) => runDayAction(days), [runDayAction]);
 

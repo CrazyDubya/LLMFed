@@ -722,8 +722,8 @@ export const api = {
       body: JSON.stringify({ action_type: actionType, action_data: actionData }),
     }),
 
-  listActions: (worldId: string, status?: string) =>
-    request<PlayerAction[]>(`/worlds/${worldId}/actions${status ? `?status=${status}` : ''}`),
+  getAction: (worldId: string, actionId: string) =>
+    request<PlayerAction>(`/worlds/${worldId}/actions/${encodeURIComponent(actionId)}`),
 
   // World tick
   advanceWorld: (worldId: string, days = 1) =>

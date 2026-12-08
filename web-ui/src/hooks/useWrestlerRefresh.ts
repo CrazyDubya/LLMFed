@@ -133,6 +133,7 @@ export function useWrestlerRefresh(
       const deferredTick = refresh.deferredTick;
       refresh.deferredTick = null;
       await requestRefresh(refresh, Math.max(tick, deferredTick ?? unknownTick));
+      return refresh.active;
     } catch (err) {
       if (!refresh.active) return;
       setError(getErrorMessage(err));
