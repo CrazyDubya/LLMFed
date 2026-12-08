@@ -1,10 +1,43 @@
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { api, type ShowSummary } from '../../api/client';
+import { api, type ShowPreset, type ShowSummary } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
 
 const fieldClass = 'w-full rounded border border-gray-700 bg-surface p-2 text-sm text-white';
+
+const showTypes = [
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'ppv', label: 'PPV' },
+  { value: 'special', label: 'Special' },
+  { value: 'house_show', label: 'House show' },
+];
+
+function describePreset(preset: ShowPreset) {
+  const type = showTypes.find(option => option.value === preset.show_type)?.label ?? preset.show_type;
+  const count = preset.slots.length;
+  return `${preset.name} — ${type} · ${preset.venue?.trim() || 'No venue'} · ${count} ${count === 1 ? 'slot' : 'slots'}`;
+}
+
+function labelPresets(presets: ShowPreset[]) {
+  const names = new Map<string, number>();
+  const descriptions = new Map<string, number>();
+  const rows = presets.map(preset => {
+    const description = describePreset(preset);
+    names.set(preset.name, (names.get(preset.name) ?? 0) + 1);
+    descriptions.set(description, (descriptions.get(description) ?? 0) + 1);
+    return { preset, description };
+  });
+  const ordinals = new Map<string, number>();
+  return rows.map(({ preset, description }) => {
+    if ((descriptions.get(description) ?? 0) > 1) {
+      const ordinal = (ordinals.get(description) ?? 0) + 1;
+      ordinals.set(description, ordinal);
+      description += ` (#${ordinal})`;
+    }
+    return { preset, description, label: names.get(preset.name) === 1 ? preset.name : description };
+  });
+}
 
 export default function BookShowForm({ id, federationId, currentDate, defaultName, defaultVenue, refreshShows, visible }: {
   federationId: string;
@@ -32,7 +65,9 @@ export default function BookShowForm({ id, federationId, currentDate, defaultNam
   const [bookedShow, setBookedShow] = useState<Pick<ShowSummary, 'id' | 'name'> | null>(null);
   const inFlight = useRef(false);
   const [error, setError] = useState('');
-  const selected = presets.data?.find(preset => preset.id === presetId);
+  const presetOptions = labelPresets(presets.data ?? []);
+  const selectedOption = presetOptions.find(({ preset }) => preset.id === presetId);
+  const selected = selectedOption?.preset;
   const showName = name ?? defaultName;
   const showVenue = venue ?? defaultVenue;
   const showDate = date ?? currentDate;
@@ -82,24 +117,28 @@ export default function BookShowForm({ id, federationId, currentDate, defaultNam
       }}>
       <h2 className="text-lg font-semibold text-white">Book a new show</h2>
       <fieldset disabled={pending !== null} className="space-y-3">
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="min-w-56 flex-1 space-y-1 text-sm text-gray-300">
-            <span>Show preset</span>
-            <select id="show-preset" className={fieldClass} value={presetId}
-              onChange={event => selectPreset(event.target.value)} aria-describedby="show-preset-hint">
-              <option value="">No preset</option>
-              {presets.data?.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
-            </select>
-          </label>
-          {selected && <button type="button" className="rounded border border-red-900 px-3 py-2 text-sm text-red-300"
+        <label className="block space-y-1 text-sm text-gray-300">
+          <span>Show preset</span>
+          <select id="show-preset" className={fieldClass} value={presetId}
+            onChange={event => selectPreset(event.target.value)} aria-describedby="show-preset-hint">
+            <option value="">No preset</option>
+            {presetOptions.map(({ preset, label }) => <option key={preset.id} value={preset.id}>{label}</option>)}
+          </select>
+        </label>
+        {selectedOption && <div className="flex flex-wrap items-center justify-between gap-2">
+          <p id="selected-show-preset" className="min-w-0 flex-1 text-sm text-gray-300 [overflow-wrap:anywhere]">
+            <span className="text-gray-400">Selected preset:</span>{' '}{selectedOption.description}
+          </p>
+          <button type="button" aria-describedby="selected-show-preset"
+            className="shrink-0 rounded border border-red-900 px-3 py-2 text-sm text-red-300"
             onClick={() => void perform('delete', async () => {
-              await api.deleteShowPreset(federationId, selected.id);
+              await api.deleteShowPreset(federationId, selectedOption.preset.id);
               selectPreset('');
               await queryClient.invalidateQueries({ queryKey });
             })}>
             {pending === 'delete' ? 'Deleting…' : 'Delete Preset'}
-          </button>}
-        </div>
+          </button>
+        </div>}
         <p id="show-preset-hint" className="text-xs text-gray-400">
           {selected
             ? `${selected.slots.length} empty segment ${selected.slots.length === 1 ? 'slot' : 'slots'} will be copied. The date is yours to choose.`
@@ -122,10 +161,7 @@ export default function BookShowForm({ id, federationId, currentDate, defaultNam
           <label className="space-y-1 text-sm text-gray-300">
             <span>Show type</span>
             <select className={fieldClass} value={type} onChange={event => setType(event.target.value)}>
-              <option value="weekly">Weekly</option>
-              <option value="ppv">PPV</option>
-              <option value="special">Special</option>
-              <option value="house_show">House show</option>
+              {showTypes.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
           <label className="space-y-1 text-sm text-gray-300">
