@@ -199,6 +199,7 @@ def api_restore_snapshot(
             branch_name=branch_name,
             seed_mode=body.seed_mode,
             seed=body.seed,
+            snapshot_id=snap.id,
         )
     except BranchPlayerMissingError as e:
         raise HTTPException(status_code=409, detail=str(e))
