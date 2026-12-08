@@ -19,6 +19,7 @@ AUDIENCE_REVISION = "d5ab620ee17a"
 PRESETS_REVISION = "f06b2d4a761c"
 CHECKPOINTS_REVISION = "f3a8c2d91045"
 CHAINED_HEAD = "a4c7e2f19b83"
+MEMORY_REVISION = "c5d18e2a7f34"
 
 
 def alembic(db_url, *args):
@@ -51,11 +52,12 @@ def assert_at_single_head(db_url, db_path):
         (CHAINED_HEAD, True, False, False),
         (CHAINED_HEAD, True, True, False),
         (CHAINED_HEAD, True, True, True),
+        (MEMORY_REVISION, True, False, False),
     ],
     ids=[
         "presets-only", "checkpoints-only", "both-original-heads",
         "already-upgraded-without-checkpoints", "already-upgraded",
-        "already-upgraded-offline",
+        "already-upgraded-offline", "character-memory-without-checkpoints",
     ],
 )
 def test_upgrade_from_presets_and_checkpoints(
@@ -79,8 +81,8 @@ def test_upgrade_from_presets_and_checkpoints(
                 )
         else:
             alembic(db_url, "stamp", "--purge", PRESETS_REVISION)
-    if start == CHAINED_HEAD:
-        alembic(db_url, "upgrade", CHAINED_HEAD)
+    if start in (CHAINED_HEAD, MEMORY_REVISION):
+        alembic(db_url, "upgrade", start)
         if not has_checkpoints:
             # The previous graph could reach this revision without this table.
             with sqlite3.connect(db_path) as db:
@@ -165,6 +167,7 @@ def test_upgrade_fresh_database(tmp_path, driver):
         assert db.execute("SELECT id FROM promoter_tournaments").fetchall() == []
         assert db.execute("SELECT id FROM tournament_bout_bookings").fetchall() == []
         assert db.execute("SELECT id, intent_type, status FROM wrestler_intents").fetchall() == []
+        assert db.execute("SELECT id FROM wrestler_memories").fetchall() == []
 
 
 def test_offline_audience_upgrade_renders_both_columns(tmp_path):
@@ -176,7 +179,8 @@ def test_offline_audience_upgrade_renders_both_columns(tmp_path):
     assert not db_path.exists()
 
 
-def test_downgrade_to_previous_release_preserves_checkpoints(tmp_path):
+@pytest.mark.parametrize("previous_head", [CHAINED_HEAD, MEMORY_REVISION])
+def test_downgrade_to_previous_release_preserves_checkpoints(tmp_path, previous_head):
     db_path = tmp_path / "previous-release.db"
     db_url = f"sqlite:///{db_path}"
     alembic(db_url, "upgrade", "head")
@@ -188,11 +192,11 @@ def test_downgrade_to_previous_release_preserves_checkpoints(tmp_path):
             "VALUES ('keep-me', 'world', '{}', X'FF', CURRENT_TIMESTAMP)"
         )
 
-    alembic(db_url, "downgrade", CHAINED_HEAD)
+    alembic(db_url, "downgrade", previous_head)
 
     with sqlite3.connect(db_path) as db:
         assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [
-            (CHAINED_HEAD,)
+            (previous_head,)
         ]
         assert db.execute("SELECT id, data FROM world_snapshots").fetchall() == [
             ("keep-me", b"\xff")
