@@ -117,7 +117,8 @@ def test_snapshot_branches_shortlist_with_its_federation_and_wrestler(scouting):
     assert client.post(HOME, json={"wrestler_id": "prospect"}, headers=auth("promoter")).status_code == 204
     with sessions() as db:
         snapshot = create_snapshot(db, "home")["data"]
-        branch = restore_snapshot(db, snapshot)["world_id"]
+        promoter = db.query(PlayerDB).filter_by(user_id="promoter", world_id="home").one()
+        branch = restore_snapshot(db, snapshot, branch_player=promoter)["world_id"]
         federation_id = db.query(GameFederationDB).filter_by(world_id=branch, name="Summit").one().id
         wrestler_id = db.query(GameWrestlerDB).filter_by(world_id=branch, name="Nova Reyes").one().id
     response = client.get(f"/game/federations/{federation_id}/scouting-shortlist", headers=auth("promoter"))

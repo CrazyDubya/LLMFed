@@ -40,13 +40,11 @@ OPEN_ON_PURPOSE: Dict[Tuple[str, str], str] = {
     ("POST", "/game/players"): "Joining a world: anyone with its id may join while it has room (max_players).",
 }
 
-# Routes any signed-in player can use today, whatever world they're in: 37 reads and
-# the manager promo (which saves nothing). Older tests treat world reads as open on
-# purpose (test_world_write_access.py::test_outsider_can_read_world), so whether each
-# should stay open is still to be decided. Each is a strict expected failure: closing
-# one, or deciding it stays open (move it to OPEN_ON_PURPOSE), means editing this list.
-KNOWN_OPEN = {
-    ("GET", "/game/analytics/world/{world_id}/federation/{federation_id}"),
+# Reads any signed-in player may watch, like a spectator, whatever world they're in.
+# Older tests rely on this (test_world_write_access.py::test_outsider_can_read_world).
+# A world's private reads (federation money and health, AI settings and spend, the
+# scouting shortlist, audience) are for its own players and are not listed here.
+SPECTATOR_READS = {
     ("GET", "/game/analytics/world/{world_id}/head-to-head"),
     ("GET", "/game/analytics/world/{world_id}/leaderboard"),
     ("GET", "/game/analytics/world/{world_id}/match-quality"),
@@ -56,7 +54,6 @@ KNOWN_OPEN = {
     ("GET", "/game/federations/{federation_id}"),
     ("GET", "/game/federations/{federation_id}/championships"),
     ("GET", "/game/federations/{federation_id}/roster"),
-    ("GET", "/game/federations/{federation_id}/scouting-shortlist"),
     ("GET", "/game/federations/{federation_id}/shows"),
     ("GET", "/game/matches/{match_id}"),
     ("GET", "/game/matches/{match_id}/play-by-play"),
@@ -64,12 +61,9 @@ KNOWN_OPEN = {
     ("GET", "/game/stables/{stable_id}"),
     ("GET", "/game/worlds/{world_id}"),
     ("GET", "/game/worlds/{world_id}/federations"),
-    ("GET", "/game/worlds/{world_id}/federations/{federation_id}/audience"),
     ("GET", "/game/worlds/{world_id}/federations/{federation_id}/tournaments"),
     ("GET", "/game/worlds/{world_id}/federations/{federation_id}/tournaments/{tournament_id}"),
     ("GET", "/game/worlds/{world_id}/free-agents"),
-    ("GET", "/game/worlds/{world_id}/llm-settings"),
-    ("GET", "/game/worlds/{world_id}/llm-usage"),
     ("GET", "/game/worlds/{world_id}/manager-bonds"),
     ("GET", "/game/worlds/{world_id}/managers"),
     ("GET", "/game/worlds/{world_id}/narrative"),
@@ -83,7 +77,13 @@ KNOWN_OPEN = {
     ("GET", "/game/wrestlers/{wrestler_id}/stable"),
     ("GET", "/worlds/{world_id}/ppv-calendar"),
     ("GET", "/worlds/{world_id}/shows"),
-    ("POST", "/game/managers/{manager_id}/promo"),
+}
+
+# Spectator reads that show a federation, with its money left out for outsiders.
+FEDERATION_MONEY = ("budget", "weekly_revenue", "weekly_expenses", "tv_deal_value")
+SHOWS_FEDERATIONS = {
+    ("GET", "/game/federations/{federation_id}"),
+    ("GET", "/game/worlds/{world_id}/federations"),
 }
 
 # Routes that belong to a wrestler player, so the promoter seeded here is rightly refused too.
@@ -346,17 +346,15 @@ def _call(w: World, user: str, method: str, path: str):
 # The checks
 # ---------------------------------------------------------------------------
 
-def _outsider_cases():
-    for method, path in ROUTES:
-        marks = [pytest.mark.xfail(strict=True, reason="open to any signed-in player today")] if (method, path) in KNOWN_OPEN else []
-        yield pytest.param(method, path, id=f"{method} {path}", marks=marks)
-
-
-@pytest.mark.parametrize("method,path", list(_outsider_cases()))
+@pytest.mark.parametrize("method,path", ROUTES, ids=[f"{m} {p}" for m, p in ROUTES])
 def test_an_outsider_is_turned_away(world, method, path):
     if (method, path) in OPEN_ON_PURPOSE:
         pytest.skip(OPEN_ON_PURPOSE[(method, path)])
     response = _call(world, OUTSIDER, method, path)
+    if (method, path) in SPECTATOR_READS:
+        assert response.status_code == 200, (
+            f"{method} {path} should be watchable, gave {response.status_code}: {response.text[:300]}")
+        return
     assert response.status_code in REFUSED, (
         f"{method} {path} gave an outsider {response.status_code}: {response.text[:300]}")
 
@@ -373,5 +371,15 @@ def test_the_worlds_own_promoter_gets_past_the_door(world, method, path):
 
 def test_every_open_route_is_still_a_route():
     known = set(_routes())
-    for listed in (OPEN_ON_PURPOSE, NOT_FOR_A_PROMOTER, KNOWN_OPEN):
+    for listed in (OPEN_ON_PURPOSE, NOT_FOR_A_PROMOTER, SPECTATOR_READS, SHOWS_FEDERATIONS):
         assert set(listed) <= known, set(listed) - known
+
+
+@pytest.mark.parametrize("method,path", sorted(SHOWS_FEDERATIONS), ids=[f"{m} {p}" for m, p in sorted(SHOWS_FEDERATIONS)])
+def test_an_outsider_never_sees_a_federations_money(world, method, path):
+    outsider = _call(world, OUTSIDER, method, path).json()
+    owner = _call(world, OWNER, method, path).json()
+    for fed in outsider if isinstance(outsider, list) else [outsider]:
+        assert all(fed[field] is None for field in FEDERATION_MONEY), fed
+    for fed in owner if isinstance(owner, list) else [owner]:
+        assert all(fed[field] is not None for field in FEDERATION_MONEY), fed

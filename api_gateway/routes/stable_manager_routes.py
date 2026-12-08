@@ -159,7 +159,12 @@ def api_manager_promo(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Generate a promo where a manager speaks on behalf of their client."""
+    """Generate a promo where a manager speaks on behalf of their client. Their promoter only."""
+    from models.game_models import ManagerDB
+    manager = db.query(ManagerDB).filter_by(id=manager_id).first()
+    if manager is None:
+        raise HTTPException(status_code=404, detail="Manager or client not found")
+    require_world_write_access(db, current_user, manager.world_id, manager.federation_id)
     result = manager_service.generate_manager_promo(
         db, manager_id, client_wrestler_id, target_wrestler_id, promo_type
     )

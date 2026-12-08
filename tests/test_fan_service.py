@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 
 from agent_service.database import get_db_sync
 from api_gateway.main import app
-from api_gateway.security import get_current_user
+from api_gateway.security import TokenData, get_current_user
 from game_service.fan_service import (
     FanArchetype,
     FanSegment,
@@ -34,7 +34,7 @@ def audience_game(tmp_path, monkeypatch):
             yield db
 
     monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_db)
-    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: "spectator")
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(user_id="spectator", role="admin"))
     try:
         with sessions() as db, TestClient(app, base_url="http://localhost") as client:
             world = WorldDB(id="world", name="Audience World", current_game_date="2026-01-01")
