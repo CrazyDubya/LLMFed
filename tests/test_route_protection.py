@@ -1,0 +1,375 @@
+"""Every world-scoped route turns away a player who isn't in that world.
+
+This walks the app's own route table, so a new route is covered as soon as it
+exists: it must refuse an outsider (401, 403 or 404), or be listed below with
+the reason it is open. Each route is also called by the world's own promoter
+with the same ids and body; that call must not come back "not found" or
+"invalid", which shows the outsider's refusal is about access and not about a
+bad id or a malformed request.
+
+The outsider is a real logged-in player with a world of their own. Worlds are
+seeded once per module; the promoter's destructive calls run last.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Tuple
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from agent_service.database import get_db_sync
+from api_gateway.main import app
+from api_gateway.security import TokenData, get_current_user
+from game_service.intent_service import create_intent
+from models.core_models import UserDB
+from models.db_models import Base
+from models.game_models import (
+    ChampionshipDB, ContractDB, GameWrestlerDB, MatchDB, WorldDB,
+)
+
+OWNER, OUTSIDER = "owner-user", "outsider-user"
+REFUSED = {401, 403, 404}
+
+# Routes an outsider may use on purpose, with why.
+OPEN_ON_PURPOSE: Dict[Tuple[str, str], str] = {
+    ("POST", "/game/players"): "Joining a world: anyone with its id may join while it has room (max_players).",
+}
+
+# Routes an outsider can still reach today. Each one is a known failure; closing a
+# hole means deleting its line here, and strict xfail makes a closed hole fail until
+# its line goes.
+KNOWN_OPEN = {
+    ("GET", "/game/analytics/world/{world_id}/federation/{federation_id}"),
+    ("GET", "/game/analytics/world/{world_id}/head-to-head"),
+    ("GET", "/game/analytics/world/{world_id}/leaderboard"),
+    ("GET", "/game/analytics/world/{world_id}/match-quality"),
+    ("GET", "/game/analytics/world/{world_id}/summary"),
+    ("GET", "/game/analytics/world/{world_id}/wrestler/{wrestler_id}"),
+    ("GET", "/game/championships/{championship_id}/history"),
+    ("GET", "/game/federations/{federation_id}"),
+    ("GET", "/game/federations/{federation_id}/championships"),
+    ("GET", "/game/federations/{federation_id}/roster"),
+    ("GET", "/game/federations/{federation_id}/scouting-shortlist"),
+    ("GET", "/game/federations/{federation_id}/shows"),
+    ("GET", "/game/matches/{match_id}"),
+    ("GET", "/game/matches/{match_id}/play-by-play"),
+    ("GET", "/game/shows/{show_id}/card"),
+    ("GET", "/game/stables/{stable_id}"),
+    ("GET", "/game/worlds/{world_id}"),
+    ("GET", "/game/worlds/{world_id}/federations"),
+    ("GET", "/game/worlds/{world_id}/federations/{federation_id}/audience"),
+    ("GET", "/game/worlds/{world_id}/federations/{federation_id}/tournaments"),
+    ("GET", "/game/worlds/{world_id}/federations/{federation_id}/tournaments/{tournament_id}"),
+    ("GET", "/game/worlds/{world_id}/free-agents"),
+    ("GET", "/game/worlds/{world_id}/llm-settings"),
+    ("GET", "/game/worlds/{world_id}/llm-usage"),
+    ("GET", "/game/worlds/{world_id}/manager-bonds"),
+    ("GET", "/game/worlds/{world_id}/managers"),
+    ("GET", "/game/worlds/{world_id}/narrative"),
+    ("GET", "/game/worlds/{world_id}/news"),
+    ("GET", "/game/worlds/{world_id}/social"),
+    ("GET", "/game/worlds/{world_id}/stables"),
+    ("GET", "/game/worlds/{world_id}/storylines"),
+    ("GET", "/game/worlds/{world_id}/wrestlers"),
+    ("GET", "/game/wrestlers/{wrestler_id}"),
+    ("GET", "/game/wrestlers/{wrestler_id}/manager"),
+    ("GET", "/game/wrestlers/{wrestler_id}/stable"),
+    ("GET", "/worlds/{world_id}/ppv-calendar"),
+    ("GET", "/worlds/{world_id}/shows"),
+    ("POST", "/game/managers/{manager_id}/promo"),
+}
+
+# Routes that belong to a wrestler player, so the promoter seeded here is rightly refused too.
+NOT_FOR_A_PROMOTER: Dict[Tuple[str, str], str] = {
+    ("GET", "/game/wrestlers/{wrestler_id}/goals"): "A wrestler player's own career goals.",
+}
+
+# Routes that take no world, federation or game entity, so "outsider" means
+# nothing for them. Legacy agent-simulator routes outside /game are here too.
+NOT_WORLD_SCOPED = re.compile(
+    r"^(/$|/health|/metrics|/match-profiles|/api/tags|/agents|/engine|/federations|/prompter"
+    r"|/scheduler/(start|stop|status|interval)$"
+    r"|/game/auth/|/game/analytics/llm-usage$|/game/new-game$|/game/worlds$)"
+)
+
+
+def _routes() -> List[Tuple[str, str]]:
+    spec = app.openapi()
+    out = []
+    for path, ops in spec["paths"].items():
+        if NOT_WORLD_SCOPED.match(path):
+            continue
+        for method in ops:
+            out.append((method.upper(), path))
+    return sorted(out)
+
+
+ROUTES = _routes()
+# The promoter's calls that destroy or replace what later calls use run last.
+OWNER_ORDER = sorted(ROUTES, key=lambda r: (r[0] == "DELETE", r[1].endswith("/restore"), r))
+
+
+# ---------------------------------------------------------------------------
+# One seeded world, its promoter, and an outsider with a world of their own
+# ---------------------------------------------------------------------------
+
+class World:
+    def __init__(self, client: TestClient, sessions, who: Dict[str, str]):
+        self.client, self.sessions, self.who = client, sessions, who
+        self.ids: Dict[str, str] = {}
+
+    def as_user(self, user_id: str):
+        self.who["id"] = user_id
+        return self.client
+
+    def ok(self, response, *codes):
+        assert response.status_code in (codes or (200, 201)), response.text
+        return response.json() if response.content else None
+
+
+@pytest.fixture(scope="module")
+def world():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False)
+    with sessions.begin() as db:
+        for uid in (OWNER, OUTSIDER):
+            db.add(UserDB(id=uid, username=uid, email=f"{uid}@example.test", password_hash="unused"))
+
+    def get_db():
+        with sessions() as db:
+            yield db
+
+    who = {"id": OWNER}
+    app.dependency_overrides[get_db_sync] = get_db
+    app.dependency_overrides[get_current_user] = lambda: TokenData(user_id=who["id"])
+    try:
+        with TestClient(app, base_url="http://localhost", raise_server_exceptions=False) as client:
+            w = World(client, sessions, who)
+            _seed(w)
+            yield w
+    finally:
+        app.dependency_overrides.pop(get_db_sync, None)
+        app.dependency_overrides.pop(get_current_user, None)
+        engine.dispose()
+
+
+def _hand_over_talent(w: World, wid: str, fid: str) -> None:
+    """A new promotion starts empty: give it eight wrestlers and a title from an NPC one."""
+    with w.sessions.begin() as db:
+        contracts = (db.query(ContractDB)
+                     .join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id)
+                     .filter(GameWrestlerDB.world_id == wid, ContractDB.status == "active",
+                             ContractDB.federation_id != fid)
+                     .order_by(ContractDB.federation_id, ContractDB.id).limit(10).all())
+        donor = contracts[0].federation_id
+        for contract in contracts:
+            contract.federation_id = fid
+        if not db.query(ChampionshipDB).filter_by(federation_id=fid).count():
+            title = db.query(ChampionshipDB).filter_by(world_id=wid, federation_id=donor).first()
+            title.federation_id = fid
+            title.current_holder_id = None
+
+
+def _seed(w: World) -> None:
+    ids = w.ids
+    c = w.as_user(OUTSIDER)
+    w.ok(c.post("/game/new-game", json={
+        "world": {"name": "Outsider World", "world_config": {"seed": 3}},
+        "player": {"player_type": "promoter", "federation_name": "Outsider Fed"}}), 201)
+
+    c = w.as_user(OWNER)
+    player = w.ok(c.post("/game/new-game", json={
+        "world": {"name": "Owner World", "world_config": {"seed": 11}},
+        "player": {"player_type": "promoter", "federation_name": "Owner Fed"}}), 201)
+    wid, fid = player["world_id"], player["federation_id"]
+    ids.update(world_id=wid, federation_id=fid)
+    w.ok(c.post(f"/game/worlds/{wid}/tick", params={"days": 8}))
+    _hand_over_talent(w, wid, fid)
+
+    roster = w.ok(c.get(f"/game/federations/{fid}/roster"))
+    wrestlers = [r["id"] for r in roster]
+    assert len(wrestlers) >= 8
+    ids["wrestler_id"] = wrestlers[0]
+    ids["wrestlers"] = wrestlers
+    titles = w.ok(c.get(f"/game/federations/{fid}/championships"))
+    ids["championship_id"] = titles[0]["id"]
+
+    with w.sessions() as db:
+        today = db.get(WorldDB, wid).current_game_date
+        match = (db.query(MatchDB).filter(MatchDB.world_id == wid, MatchDB.is_completed).first())
+        ids["match_id"] = match.id
+        intent = create_intent(db, wid, wrestlers[0], "title_shot", today,
+                               federation_id=fid, source="player", enforce_caps=False)
+        db.commit()
+        ids["intent_id"] = intent.id
+    ids["today"] = today
+    year, month, day = (int(x) for x in today.split("-"))
+    ids["later"] = f"{year + 1}-{month:02d}-{min(day, 28):02d}"
+
+    show = w.ok(c.post(f"/game/federations/{fid}/shows",
+                       json={"name": "Protection Test Show", "game_date": ids["later"]}), 201)
+    ids["show_id"] = show["id"]
+    w.ok(c.post(f"/game/shows/{show['id']}/matches",
+                json={"participant_ids": wrestlers[:2]}), 201)
+    card = w.ok(c.get(f"/game/shows/{show['id']}/card"))
+    ids["segment_id"] = card[0]["id"] if isinstance(card, list) else card["segments"][0]["id"]
+    preset = w.ok(c.post(f"/game/shows/{show['id']}/preset"), 200, 201)
+    ids["preset_id"] = preset["id"]
+
+    storyline = w.ok(c.post(f"/game/worlds/{wid}/storylines",
+                            json={"wrestler_ids": wrestlers[2:4], "federation_id": fid}), 201)
+    ids["storyline_id"] = storyline["id"]
+    stable = w.ok(c.post(f"/game/worlds/{wid}/stables", json={
+        "name": "Test Stable", "founding_member_ids": [wrestlers[4], wrestlers[0]], "leader_id": wrestlers[4]}), 201)
+    ids["stable_id"] = stable["id"]
+    manager = w.ok(c.post(f"/game/worlds/{wid}/managers", params={"federation_id": fid},
+                          json={"name": "Test Manager"}), 201)
+    ids["manager_id"] = manager["id"]
+    bond = w.ok(c.post(f"/game/worlds/{wid}/manager-bonds", json={
+        "manager_id": manager["id"], "client_wrestler_id": wrestlers[6]}), 201)
+    ids["bond_id"] = bond["id"]
+    cup = w.ok(c.post(f"/game/worlds/{wid}/federations/{fid}/tournaments", json={
+        "name": "Test Cup", "format": "single_elimination", "wrestler_ids": wrestlers[:4]}), 201)
+    ids["tournament_id"] = cup["tournament_id"]
+    view = w.ok(c.get(f"/game/worlds/{wid}/federations/{fid}/tournaments/{ids['tournament_id']}"))
+    ids["bout_id"] = view["bouts"][0]["match_id"]
+    ppv = w.ok(c.post(f"/worlds/{wid}/federations/{fid}/ppv-calendar", json={
+        "name": "Test PPV", "scheduled_date": ids["later"]}), 200, 201)
+    ids["ppv_id"] = ppv["id"]
+
+    snaps = [w.ok(c.post("/game/snapshots", json={"world_id": wid, "name": f"cp{i}"}), 201)
+             for i in (1, 2)]
+    ids["snapshot_id"], ids["snapshot_b"] = snaps[0]["snapshot_id"], snaps[1]["snapshot_id"]
+    branch = w.ok(c.post("/game/snapshots/restore", json={
+        "snapshot_id": snaps[0]["snapshot_id"], "create_new_world": True}))
+    ids["other_world_id"] = branch["world_id"]
+
+
+# ---------------------------------------------------------------------------
+# Building a request for a route
+# ---------------------------------------------------------------------------
+
+def _value(name: str, ids: Dict[str, Any]) -> Any:
+    w = ids["wrestlers"]
+    by_name = {
+        "client_wrestler_id": w[6], "target_wrestler_id": w[1], "leader_id": w[7],
+        "a": w[0], "b": w[1], "snapshot_a": ids["snapshot_id"], "snapshot_b": ids["snapshot_b"],
+        "participant_ids": w[:2], "wrestler_ids": w[:4], "founding_member_ids": [w[7], w[0]],
+        "game_date": ids["later"], "scheduled_date": ids["later"],
+        "name": "Route Test", "days": 1, "n_ticks": 1, "decision": "defer",
+    }
+    if name in by_name:
+        return by_name[name]
+    if name in ids:
+        return ids[name]
+    return None
+
+
+def _sample(schema: Dict[str, Any], comps: Dict[str, Any], ids: Dict[str, Any], name: str = "") -> Any:
+    if "$ref" in schema:
+        return _sample(comps[schema["$ref"].split("/")[-1]], comps, ids, name)
+    for key in ("anyOf", "oneOf", "allOf"):
+        if key in schema:
+            options = [s for s in schema[key] if s.get("type") != "null"]
+            return _sample(options[0], comps, ids, name) if options else None
+    known = _value(name, ids)
+    if known is not None:
+        return known
+    if "enum" in schema:
+        return schema["enum"][0]
+    choices = re.fullmatch(r"\^\(([\w|]+)\)\$", schema.get("pattern", ""))
+    if choices:
+        return choices.group(1).split("|")[-1]
+    if "default" in schema:
+        return schema["default"]
+    kind = schema.get("type")
+    if kind == "object":
+        props = schema.get("properties", {})
+        return {k: _sample(v, comps, ids, k) for k, v in props.items() if k in schema.get("required", [])}
+    if kind == "array":
+        return []
+    if kind == "integer":
+        return max(1, int(schema.get("minimum", 1)))
+    if kind == "number":
+        return float(schema.get("minimum", 1))
+    if kind == "boolean":
+        return False
+    return "Route Test"
+
+
+# Bodies the schema alone can't get right.
+BODY_OVERRIDES: Dict[Tuple[str, str], Any] = {}
+
+
+def _request(method: str, path: str, ids: Dict[str, Any]) -> Tuple[str, Dict, Any]:
+    spec = app.openapi()
+    op = spec["paths"][path][method.lower()]
+    comps = spec["components"]["schemas"]
+
+    def fill(match):
+        key = match.group(1)
+        value = _value(key, ids)
+        assert value is not None, f"No id for {{{key}}} in {path}"
+        return value
+
+    url = re.sub(r"\{(\w+)\}", fill, path)
+    params = {}
+    for param in op.get("parameters", []):
+        if param["in"] == "query" and param.get("required"):
+            params[param["name"]] = _value(param["name"], ids) or _sample(param["schema"], comps, ids)
+    body = None
+    if (method, path) in BODY_OVERRIDES:
+        body = BODY_OVERRIDES[(method, path)](ids)
+    elif op.get("requestBody"):
+        schema = op["requestBody"]["content"]["application/json"]["schema"]
+        body = _sample(schema, comps, ids)
+    if path in ("/game/snapshots",) and method == "GET":
+        params["world_id"] = ids["world_id"]
+    return url, params, body
+
+
+def _call(w: World, user: str, method: str, path: str):
+    url, params, body = _request(method, path, w.ids)
+    client = w.as_user(user)
+    return client.request(method, url, params=params, json=body)
+
+
+# ---------------------------------------------------------------------------
+# The checks
+# ---------------------------------------------------------------------------
+
+def _outsider_cases():
+    for method, path in ROUTES:
+        marks = [pytest.mark.xfail(strict=True, reason="open to outsiders today")] if (method, path) in KNOWN_OPEN else []
+        yield pytest.param(method, path, id=f"{method} {path}", marks=marks)
+
+
+@pytest.mark.parametrize("method,path", list(_outsider_cases()))
+def test_an_outsider_is_turned_away(world, method, path):
+    if (method, path) in OPEN_ON_PURPOSE:
+        pytest.skip(OPEN_ON_PURPOSE[(method, path)])
+    response = _call(world, OUTSIDER, method, path)
+    assert response.status_code in REFUSED, (
+        f"{method} {path} gave an outsider {response.status_code}: {response.text[:300]}")
+
+
+@pytest.mark.parametrize("method,path", OWNER_ORDER, ids=[f"{m} {p}" for m, p in OWNER_ORDER])
+def test_the_worlds_own_promoter_gets_past_the_door(world, method, path):
+    if (method, path) in NOT_FOR_A_PROMOTER:
+        pytest.skip(NOT_FOR_A_PROMOTER[(method, path)])
+    response = _call(world, OWNER, method, path)
+    assert response.status_code < 500, f"{method} {path}: {response.status_code} {response.text[:300]}"
+    assert response.status_code not in (401, 404, 422), (
+        f"{method} {path} gave the promoter {response.status_code}: {response.text[:300]}")
+
+
+def test_every_open_route_is_still_a_route():
+    known = set(_routes())
+    for listed in (OPEN_ON_PURPOSE, NOT_FOR_A_PROMOTER, KNOWN_OPEN):
+        assert set(listed) <= known, set(listed) - known
