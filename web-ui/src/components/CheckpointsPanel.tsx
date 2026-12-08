@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, type BranchSeedChoice, type BranchSeedMode, type SnapshotMeta } from '../api/client';
 import { useGame } from '../context/GameContext';
 import { getErrorMessage } from '../utils/errors';
 import { parseSeedInput } from '../utils/seed';
+import TimelineCompareDrawer from './TimelineCompareDrawer';
 
 interface CheckpointsPanelProps {
   worldId: string;
@@ -27,6 +28,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
   const [seedMode, setSeedMode] = useState<BranchSeedMode>('replay');
   const [seedText, setSeedText] = useState('');
   const actionInFlight = useRef(false);
+  const [comparing, setComparing] = useState(false);
 
   const loading = loaded.worldId !== worldId;
   const checkpoints = loaded.worldId === worldId ? loaded.items : [];
@@ -66,6 +68,8 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
       });
     return () => controller.abort();
   }, [worldId]);
+
+  const closeCompare = useCallback(() => setComparing(false), []);
 
   const worldSeed = seedInfo.worldId === worldId ? seedInfo.seed : null;
   const parsedSeed = parseSeedInput(seedText);
@@ -147,8 +151,19 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
     <div className="bg-[#12121a] border border-gray-800 rounded-lg p-4">
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-sm font-semibold text-gray-300">Checkpoints</h3>
-        <span className="text-xs text-gray-500">{checkpoints.length} saved</span>
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-gray-500">{checkpoints.length} saved</span>
+          <button
+            type="button"
+            onClick={() => setComparing(true)}
+            className="px-2 py-1 border border-gray-700 hover:border-amber-600 text-gray-300 text-xs rounded transition"
+          >
+            Compare timelines
+          </button>
+        </div>
       </div>
+
+      {comparing && <TimelineCompareDrawer worldId={worldId} onClose={closeCompare} />}
 
       {worldSeed !== null && (
         <p data-testid="world-seed" className="text-xs text-gray-500 mb-3">
