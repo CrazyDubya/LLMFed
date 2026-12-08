@@ -62,11 +62,14 @@ const audiencePayload = {
     },
     { id: 'old', name: 'Old Show', game_date: '2026-01-01', audience_impact: null },
   ],
+  next_cursor: null,
 };
 
-function renderAudience(loadAudience: () => Response | Promise<Response>) {
+function renderAudience(loadAudience: (cursor: string | null) => Response | Promise<Response>) {
   const fetchMock = vi.fn(async (path: string) => {
-    if (path === audiencePath) return loadAudience();
+    if (path === audiencePath || path.startsWith(`${audiencePath}?`)) {
+      return loadAudience(new URL(path, 'http://localhost').searchParams.get('cursor'));
+    }
     if (path === '/game/auth/me') return Response.json({ id: 'audience-user', username: 'promoter' });
     if (path === '/game/federations/audience-fed') return Response.json({ name: 'Summit Wrestling' });
     return Response.json([]);
@@ -120,6 +123,44 @@ it('keeps the dashboard usable when the audience request fails and retries only 
   expect(await panel.findByText('$123.45')).toBeTruthy();
   expect(panel.queryByRole('alert')).toBeNull();
   expect(fetchMock.mock.calls).toEqual([[audiencePath, expect.any(Object)]]);
+});
+
+it('loads older audience shows on demand and retries a failed page without replacing totals or rows', async () => {
+  const pending = deferredResponse();
+  const older = vi.fn<() => Response | Promise<Response>>(() => Response.json({
+    current: null,
+    shows: [{ ...audiencePayload.shows[1], id: 'earliest', name: 'Earliest Show' }],
+    next_cursor: null,
+  })).mockImplementationOnce(() => pending.promise);
+  const cursor = 'old+page';
+  const fetchMock = renderAudience(value => value === cursor
+    ? older()
+    : Response.json({ ...audiencePayload, next_cursor: cursor }));
+  const panel = within(await screen.findByRole('region', { name: 'Audience' }));
+  const more = await panel.findByRole('button', { name: 'Load older shows' }) as HTMLButtonElement;
+  expect(older).not.toHaveBeenCalled();
+  expect(panel.queryByText('Earliest Show')).toBeNull();
+
+  fetchMock.mockClear();
+  fireEvent.click(more);
+  expect(more.disabled).toBe(true);
+  expect(more.textContent).toBe('Loading older shows…');
+  fireEvent.click(more);
+  await act(async () => pending.resolve(new Response(null, { status: 503 })));
+  expect((await panel.findByRole('alert')).textContent).toBe('Could not load older shows.');
+  expect(panel.getByText('Old Show')).toBeTruthy();
+  expect(panel.getByText('$123.45')).toBeTruthy();
+
+  fireEvent.click(panel.getByRole('button', { name: 'Retry loading older shows' }));
+  expect(await panel.findByText('Earliest Show')).toBeTruthy();
+  expect(panel.getAllByText(/^(New|Old|Earliest) Show$/).map(row => row.textContent))
+    .toEqual(['New Show', 'Old Show', 'Earliest Show']);
+  expect(panel.getByText('$123.45')).toBeTruthy();
+  expect(panel.queryByRole('alert')).toBeNull();
+  expect(panel.queryByRole('button', { name: 'Load older shows' })).toBeNull();
+  expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
+    `${audiencePath}?cursor=old%2Bpage`, `${audiencePath}?cursor=old%2Bpage`,
+  ]);
 });
 
 it('keeps all roster columns in a horizontally scrollable region', async () => {

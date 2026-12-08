@@ -346,6 +346,7 @@ class AudienceShow(BaseModel):
 class FederationAudienceResponse(BaseModel):
     current: Optional[AudienceCurrent]
     shows: List[AudienceShow]
+    next_cursor: str | None
 
 
 # ---------------------------------------------------------------------------

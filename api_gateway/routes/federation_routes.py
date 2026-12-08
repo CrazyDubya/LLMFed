@@ -3,7 +3,7 @@
 import logging
 from typing import List, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import and_, case
+from sqlalchemy import and_, case, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -11,6 +11,7 @@ from agent_service.database import get_db_sync
 from api_gateway.dependencies import can_read_federation, require_federation_read_access, require_world_write_access
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
+    AudienceCurrent,
     FederationAudienceResponse,
     FederationResponse,
     WrestlerResponse,
@@ -92,18 +93,7 @@ def api_get_roster(
     return [WrestlerResponse.model_validate(w) for w in wrestlers]
 
 
-@router.get(
-    "/worlds/{world_id}/federations/{federation_id}/audience",
-    response_model=FederationAudienceResponse,
-)
-def api_get_federation_audience(
-    world_id: str,
-    federation_id: str,
-    current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
-):
-    """Get current audience estimates and changes recorded by completed shows. Not for rivals or outsiders."""
-    require_federation_read_access(db, current_user, world_id, federation_id)
+def _audience_current(db: Session, world_id: str, federation_id: str) -> dict | None:
     fed = db.query(GameFederationDB.fan_base_snapshot).filter(
         GameFederationDB.id == federation_id,
         GameFederationDB.world_id == world_id,
@@ -112,14 +102,71 @@ def api_get_federation_audience(
         raise HTTPException(status_code=404, detail="Federation not found in this world")
 
     snapshot = fed.fan_base_snapshot
-    current = fan_base_from_json(snapshot).to_dict() if snapshot and snapshot.get("segments") else None
-    shows = db.query(ShowDB.id, ShowDB.name, ShowDB.game_date, ShowDB.audience_impact).filter(
+    return fan_base_from_json(snapshot).to_dict() if snapshot and snapshot.get("segments") else None
+
+
+@router.get(
+    "/worlds/{world_id}/federations/{federation_id}/audience/current",
+    response_model=AudienceCurrent | None,
+)
+def api_get_federation_audience_current(
+    world_id: str,
+    federation_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Get current audience estimates without loading show history."""
+    require_federation_read_access(db, current_user, world_id, federation_id)
+    return _audience_current(db, world_id, federation_id)
+
+
+@router.get(
+    "/worlds/{world_id}/federations/{federation_id}/audience",
+    response_model=FederationAudienceResponse,
+)
+def api_get_federation_audience(
+    world_id: str,
+    federation_id: str,
+    limit: int = Query(20, ge=1, le=100),
+    cursor: str | None = None,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Get current audience estimates and one page of completed shows, newest first."""
+    require_federation_read_access(db, current_user, world_id, federation_id)
+    current = _audience_current(db, world_id, federation_id)
+    completed = db.query(ShowDB.id, ShowDB.name, ShowDB.game_date, ShowDB.audience_impact).filter(
         ShowDB.world_id == world_id,
         ShowDB.federation_id == federation_id,
         ShowDB.is_completed.is_(True),
         ShowDB.is_canceled.is_(False),
-    ).order_by(ShowDB.game_date.desc(), ShowDB.created_at.desc(), ShowDB.id.desc()).all()
-    return {"current": current, "shows": shows}
+    )
+    if cursor is not None:
+        boundary = completed.with_entities(ShowDB.game_date, ShowDB.created_at).filter(
+            ShowDB.id == cursor,
+        ).one_or_none()
+        if boundary is None:
+            raise HTTPException(status_code=400, detail="Invalid audience history cursor")
+
+        date, created_at = boundary
+        # DESC sorts NULLs first in PostgreSQL and last in SQLite.
+        nulls_first = db.get_bind().dialect.name == "postgresql"
+        same_timestamp = and_(ShowDB.created_at == created_at, ShowDB.id < cursor)
+        if created_at is None:
+            older_on_date = or_(ShowDB.created_at.is_not(None), same_timestamp) if nulls_first else same_timestamp
+        else:
+            older_on_date = or_(ShowDB.created_at < created_at, same_timestamp)
+            if not nulls_first:
+                older_on_date = or_(older_on_date, ShowDB.created_at.is_(None))
+        completed = completed.filter(or_(
+            ShowDB.game_date < date,
+            and_(ShowDB.game_date == date, older_on_date),
+        ))
+
+    shows = completed.order_by(ShowDB.game_date.desc(), ShowDB.created_at.desc(), ShowDB.id.desc()).limit(
+        limit + 1,
+    ).all()
+    return {"current": current, "shows": shows[:limit], "next_cursor": shows[limit - 1].id if len(shows) > limit else None}
 
 
 @router.get("/worlds/{world_id}/free-agents", response_model=List[WrestlerResponse])

@@ -439,10 +439,10 @@ it('shows a chant meter for a finished match, shaped by the federation\'s fans',
     if (path === '/game/matches/match-1') {
       return Response.json({ ...match(1), winner_id: 'atlas', is_title_match: true, crowd_heat: 90, match_rating: 4.5 });
     }
-    if (path === '/game/worlds/w/federations/f/audience') {
-      return Response.json({ current: { total_population: 900, total_merch_revenue: 0, segments: {
+    if (path === '/game/worlds/w/federations/f/audience/current') {
+      return Response.json({ total_population: 900, total_merch_revenue: 0, segments: {
         hardcore: { population: 600, satisfaction: 70 }, casual: { population: 300, satisfaction: 60 },
-      } }, shows: [] });
+      } });
     }
     return new Response(null, { status: 404 });
   }));
