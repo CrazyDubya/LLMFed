@@ -566,3 +566,88 @@ class TestNPCBooking:
 
         # No wrestler should appear twice
         assert len(all_wrestler_ids) == len(set(all_wrestler_ids))
+
+
+class TestShowSimulationCardPosition:
+    """Card position assignment during show simulation."""
+
+    @staticmethod
+    def _make_wrestlers(db_session, world, count):
+        wrestlers = [GameWrestlerDB(world_id=world.id, name=f"CardPos Wrestler {i}") for i in range(count)]
+        db_session.add_all(wrestlers)
+        db_session.flush()
+        for wrestler in wrestlers:
+            db_session.add(WrestlerStatsDB(wrestler_id=wrestler.id))
+        db_session.flush()
+        return wrestlers
+
+    @staticmethod
+    def _record_card_positions(monkeypatch):
+        from core_engine.match_engine import MatchSimulator
+
+        seen = []
+        orig_simulate = MatchSimulator.simulate
+
+        def wrapped_simulate(self, participants):
+            seen.append(self.card_position)
+            return orig_simulate(self, participants)
+
+        monkeypatch.setattr(MatchSimulator, "simulate", wrapped_simulate)
+        return seen
+
+    @pytest.mark.parametrize("with_promo", [False, True], ids=["match_only", "with_promo"])
+    def test_single_match_ppv_simulates_as_main_event(self, db_session, world_with_fed, monkeypatch, with_promo):
+        from game_service.show_simulation_service import simulate_show
+
+        world, fed = world_with_fed
+        wrestlers = self._make_wrestlers(db_session, world, 2)
+        show = create_show(db_session, world.id, fed.id, "Solo PPV", show_type="ppv", game_date="2026-01-10")
+        if with_promo:
+            book_promo_segment(db_session, show.id, position=1, description="Main event hype")
+        match_pos = 2 if with_promo else 1
+        book_match(db_session, show.id, world.id, [wrestlers[0].id, wrestlers[1].id], position=match_pos)
+        db_session.commit()
+
+        seen = self._record_card_positions(monkeypatch)
+        simulate_show(db_session, show, world, lambda *args, **kwargs: None)
+
+        assert seen == ["main_event"]
+
+    def test_single_match_weekly_remains_opener(self, db_session, world_with_fed, monkeypatch):
+        from game_service.show_simulation_service import simulate_show
+
+        world, fed = world_with_fed
+        wrestlers = self._make_wrestlers(db_session, world, 2)
+        show = create_show(db_session, world.id, fed.id, "Solo Weekly", show_type="weekly", game_date="2026-01-11")
+        book_match(db_session, show.id, world.id, [wrestlers[0].id, wrestlers[1].id], position=1)
+        db_session.commit()
+
+        seen = self._record_card_positions(monkeypatch)
+        simulate_show(db_session, show, world, lambda *args, **kwargs: None)
+
+        assert seen == ["opener"]
+
+    @pytest.mark.parametrize(
+        "match_count,expected",
+        [
+            (2, ["opener", "main_event"]),
+            (3, ["opener", "semifinal", "main_event"]),
+            (4, ["opener", "midcard", "semifinal", "main_event"]),
+        ],
+    )
+    def test_multi_match_ppv_preserves_card_positions(
+        self, db_session, world_with_fed, monkeypatch, match_count, expected,
+    ):
+        from game_service.show_simulation_service import simulate_show
+
+        world, fed = world_with_fed
+        wrestlers = self._make_wrestlers(db_session, world, match_count * 2)
+        show = create_show(db_session, world.id, fed.id, f"{match_count}-Match PPV", show_type="ppv", game_date="2026-01-12")
+        for i in range(match_count):
+            book_match(db_session, show.id, world.id, [wrestlers[2 * i].id, wrestlers[2 * i + 1].id], position=i + 1)
+        db_session.commit()
+
+        seen = self._record_card_positions(monkeypatch)
+        simulate_show(db_session, show, world, lambda *args, **kwargs: None)
+
+        assert seen == expected
