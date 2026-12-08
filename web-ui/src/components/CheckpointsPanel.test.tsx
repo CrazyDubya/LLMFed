@@ -353,3 +353,19 @@ it('asks for a random seed when the new-seed box is left empty', async () => {
     seed_mode: 'alternate',
   });
 });
+
+it('opens and closes the timeline compare drawer', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/auth/me') {
+      return Response.json({ id: 'u1', username: 'owner', email: 'o@test', role: 'player' });
+    }
+    return Response.json([]);
+  }));
+  renderPanel();
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Compare timelines' }));
+  expect(screen.getByRole('dialog', { name: 'Compare timelines' })).toBeTruthy();
+  expect(await screen.findByText(/You have no other worlds to compare with yet/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
