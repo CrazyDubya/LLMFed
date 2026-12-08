@@ -41,8 +41,12 @@ def get_world_lock(world_id: str) -> threading.RLock:
 
 
 def _mint_federation_id(orig_id: str, used_ids: set) -> str:
-    """Mint a fresh UUIDv4 whose crc32 % 7 matches orig_id's weekly show day."""
-    target_day = zlib.crc32(orig_id.encode()) % 7
+    """Mint a fresh UUIDv4 whose crc32 % 7 matches orig_id's weekly show day.
+
+    The ticker hashes a seeded (world-namespaced) id without its namespace,
+    so the target day comes from the same stable key.
+    """
+    target_day = zlib.crc32(ids.stable_key(orig_id).encode()) % 7
     new_id = str(uuid.uuid4())
     if new_id not in used_ids and new_id != orig_id and zlib.crc32(new_id.encode()) % 7 == target_day:
         return new_id
@@ -362,7 +366,8 @@ def restore_snapshot(
                     # order and stable_key (show day, booth, fan voice).
                     minted_id = ids.rebase(row["id"], new_world_id)
                     if minted_id in used_ids:
-                        minted_id = str(uuid.uuid4())
+                        minted_id = (_mint_federation_id(row["id"], used_ids)
+                                     if table_name == "game_federations" else str(uuid.uuid4()))
                 elif table_name == "game_federations":
                     minted_id = _mint_federation_id(row["id"], used_ids)
                 else:

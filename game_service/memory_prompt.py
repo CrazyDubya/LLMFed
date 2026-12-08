@@ -64,6 +64,7 @@ class _Bout:
     draw: bool
     title: bool
     opponents: List[str]
+    winners: List[str] = field(default_factory=list)  # the opponents who won, when you lost
 
 
 @dataclass
@@ -109,17 +110,21 @@ def _record(db: Session, wrestler_id: str) -> _Record:
             continue
         draw = m["finish"] in DRAW_FINISHES or not any(p[2] for p in m["parts"])
         won = me[2] and not draw
-        opponents = [p[0] for p in m["parts"] if p[0] != wrestler_id and (me[1] is None or p[1] != me[1])]
-        record.bouts.append(_Bout(match_id, m["day"], won, draw, m["title"], opponents))
+        rivals = [p for p in m["parts"] if p[0] != wrestler_id and (me[1] is None or p[1] != me[1])]
+        opponents = [p[0] for p in rivals]
+        winners = [p[0] for p in rivals if p[2]] if not (won or draw) else []
+        record.bouts.append(_Bout(match_id, m["day"], won, draw, m["title"], opponents, winners))
         for opp in opponents:
             h = record.h2h.setdefault(opp, _HeadToHead())
             h.matches += 1
             h.last = m["day"]
-            if not draw:
-                if won:
-                    h.wins += 1
-                else:
-                    h.losses += 1
+            if draw:
+                continue
+            if won:
+                h.wins += 1
+            elif opp in winners:
+                # In a multi-way match you lose to the winner, not to the others who lost.
+                h.losses += 1
     return record
 
 
@@ -261,6 +266,12 @@ def _bout_line(bout: _Bout, names: Dict[str, str]) -> str:
         return f"{bout.day}: you fought {who} to a draw{title}."
     if bout.won:
         return f"{bout.day}: you beat {who}{title}."
+    beaten_by = [o for o in bout.opponents if o in bout.winners]
+    others = [o for o in bout.opponents if o not in bout.winners]
+    if beaten_by and others:
+        winner = " and ".join(names.get(o, "someone") for o in beaten_by)
+        also = " and ".join(names.get(o, "someone") for o in others)
+        return f"{bout.day}: you lost to {winner}{title}; {also} also took part."
     return f"{bout.day}: you lost to {who}{title}."
 
 

@@ -120,8 +120,9 @@ def gather_facts(db: Session, world_id: str, start: str, end: str, tier: int) ->
         for w in db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(GameWrestlerDB.world_id == world_id)
     }
 
-    _gather_matches(db, world_id, start, end, facts, names)
-    _gather_reigns(db, world_id, start, end, facts)
+    reigns = _world_reigns(db, world_id)
+    _gather_matches(db, world_id, start, end, facts, names, reigns)
+    _gather_reigns(reigns, start, end, facts)
     _gather_log(db, world_id, start, end, facts, names, NOTABLE_IMPORTANCE[tier])
     _gather_history(db, start, end, facts, names)
 
@@ -142,7 +143,28 @@ def gather_facts(db: Session, world_id: str, start: str, end: str, tier: int) ->
     return out
 
 
-def _gather_matches(db, world_id, start, end, facts, names) -> None:
+def _world_reigns(db, world_id):
+    """Every title reign in the world, oldest first, with the title's name."""
+    return (
+        db.query(ChampionshipHistoryDB, ChampionshipDB.name)
+        .join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id)
+        .filter(ChampionshipDB.world_id == world_id)
+        .order_by(ChampionshipHistoryDB.reign_start, ChampionshipHistoryDB.id)
+        .all()
+    )
+
+
+def _held_going_in(reigns, championship_id, wrestler_id, day) -> bool:
+    """Did this wrestler hold the title before this match day (so a win defends it)?"""
+    for reign, _title in reigns:
+        if (reign.championship_id == championship_id and reign.wrestler_id == wrestler_id
+                and (reign.reign_start or "") < day
+                and (reign.reign_end is None or reign.reign_end >= day)):
+            return True
+    return False
+
+
+def _gather_matches(db, world_id, start, end, facts, names, reigns) -> None:
     rows = (
         db.query(MatchDB, MatchParticipantDB, ShowDB.game_date)
         .join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id)
@@ -174,8 +196,10 @@ def _gather_matches(db, world_id, start, end, facts, names) -> None:
                 f["record"]["wins"] += 1
             else:
                 f["record"]["losses"] += 1
-            if match.is_title_match and won:
-                f["title_defenses"] += 1  # corrected below for the night a title changed hands
+            # Only the champion going in defends: not a tag partner, not a new champion.
+            if (match.is_title_match and won and match.championship_id
+                    and _held_going_in(reigns, match.championship_id, part.wrestler_id, day)):
+                f["title_defenses"] += 1
             rivals = [p for p in parts if p.wrestler_id != part.wrestler_id
                       and (part.team is None or p.team != part.team)]
             for rival in rivals:
@@ -183,8 +207,13 @@ def _gather_matches(db, world_id, start, end, facts, names) -> None:
                     rival.wrestler_id, {"name": names.get(rival.wrestler_id, "someone"),
                                         "matches": 0, "wins": 0, "losses": 0})
                 o["matches"] += 1
-                if not draw:
-                    o["wins" if won else "losses"] += 1
+                if draw:
+                    continue
+                if won:
+                    o["wins"] += 1
+                elif rival.is_winner:
+                    # In a multi-way match you lose to the winner, not to the others who lost.
+                    o["losses"] += 1
             rating = match.match_rating
             best = f["best_match"]
             if rating is not None and (best is None or rating > best["rating"]):
@@ -196,21 +225,11 @@ def _gather_matches(db, world_id, start, end, facts, names) -> None:
                 }
 
 
-def _gather_reigns(db, world_id, start, end, facts) -> None:
-    reigns = (
-        db.query(ChampionshipHistoryDB, ChampionshipDB.name)
-        .join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id)
-        .filter(ChampionshipDB.world_id == world_id)
-        .order_by(ChampionshipHistoryDB.reign_start, ChampionshipHistoryDB.id)
-        .all()
-    )
+def _gather_reigns(reigns, start, end, facts) -> None:
     for reign, title in reigns:
         if start <= (reign.reign_start or "") <= end:
-            f = facts[reign.wrestler_id]
-            f["titles_won"].append({"championship_id": reign.championship_id, "name": title,
-                                    "date": reign.reign_start})
-            # The win itself was a title match, not a defense.
-            f["title_defenses"] = max(0, f["title_defenses"] - 1)
+            facts[reign.wrestler_id]["titles_won"].append(
+                {"championship_id": reign.championship_id, "name": title, "date": reign.reign_start})
         if reign.reign_end and start <= reign.reign_end <= end:
             facts[reign.wrestler_id]["titles_lost"].append(
                 {"championship_id": reign.championship_id, "name": title, "date": reign.reign_end})
