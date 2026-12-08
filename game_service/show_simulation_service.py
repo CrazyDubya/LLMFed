@@ -349,7 +349,9 @@ def _simulate_match_segment(
 
     # Determine card position from segment index
     match_idx = match_segments.index(seg)
-    if match_idx == 0:
+    if show.show_type == "ppv" and total_segments == 1:
+        card_position = "main_event"
+    elif match_idx == 0:
         card_position = "opener"
     elif match_idx == total_segments - 1:
         card_position = "main_event"
