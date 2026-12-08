@@ -19,7 +19,12 @@ function tickNumber(tick: unknown) {
 
 type Scope = { worldId: string | null; federationId: string | null };
 
-type AudienceState = { scope: Scope; data: FederationAudience | null; error: boolean };
+type AudienceState = {
+  scope: Scope;
+  data: FederationAudience | null;
+  pending?: 'recent' | 'older';
+  error?: 'recent' | 'older';
+};
 type ScoutingBoard = {
   scope: Scope;
   entries: ScoutingProspect[] | null;
@@ -42,6 +47,7 @@ function createRefreshState(scope: Scope) {
     scoutingRequest: 0,
     deferredTick: null as number | null,
     audienceRequest: 0,
+    audiencePending: false,
   };
 }
 
@@ -79,20 +85,34 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     return refresh?.scope === scope ? refresh : null;
   }, [scope]);
 
-  const fetchAudience = useCallback(async (refresh: RefreshState, timeline: number) => {
+  const fetchAudience = useCallback(async (refresh: RefreshState, timeline: number, cursor?: string) => {
     const { worldId, federationId } = refresh.scope;
     if (!worldId || !federationId) return;
+    const page = cursor ? 'older' : 'recent';
     const request = ++refresh.audienceRequest;
+    refresh.audiencePending = true;
     const isCurrent = () => refresh.active && refresh.timeline === timeline && refresh.audienceRequest === request;
+    setAudience(previous => ({
+      scope: refresh.scope,
+      data: previous?.scope === refresh.scope ? previous.data : null,
+      pending: page,
+    }));
     try {
-      const data = await api.getFederationAudience(worldId, federationId);
-      if (isCurrent()) setAudience({ scope: refresh.scope, data, error: false });
+      const data = await api.getFederationAudience(worldId, federationId, cursor);
+      if (isCurrent()) setAudience(previous => ({
+        scope: refresh.scope,
+        data: cursor && previous?.data
+          ? { ...previous.data, shows: [...previous.data.shows, ...data.shows], next_cursor: data.next_cursor }
+          : data,
+      }));
     } catch {
       if (isCurrent()) setAudience(previous => ({
         scope: refresh.scope,
         data: previous?.scope === refresh.scope ? previous.data : null,
-        error: true,
+        error: page,
       }));
+    } finally {
+      if (refresh.audienceRequest === request) refresh.audiencePending = false;
     }
   }, []);
 
@@ -202,6 +222,14 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     const refresh = getRefresh();
     if (refresh?.active) void fetchAudience(refresh, refresh.timeline);
   }, [getRefresh, fetchAudience]);
+
+  const loadOlderAudience = useCallback(() => {
+    const refresh = getRefresh();
+    const cursor = audience?.scope === scope && audience.data?.next_cursor;
+    if (cursor && refresh?.active && !refresh.audiencePending) {
+      void fetchAudience(refresh, refresh.timeline, cursor);
+    }
+  }, [audience, scope, getRefresh, fetchAudience]);
 
   useEffect(() => {
     const refresh = createRefreshState(scope);
@@ -371,6 +399,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     // Actions
     loadData,
     retryAudience,
+    loadOlderAudience,
     advanceDay,
     signWrestler,
     setProspectStar,

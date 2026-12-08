@@ -294,6 +294,7 @@ export interface FederationAudience {
       segments: Record<string, { population_delta: number; satisfaction_delta: number }>;
     } | null;
   }[];
+  next_cursor: string | null;
 }
 
 export interface Player {
@@ -617,8 +618,11 @@ export const api = {
   getFederation: (fedId: string) =>
     request<any>(`/federations/${fedId}`),
 
-  getFederationAudience: (worldId: string, federationId: string) =>
-    request<FederationAudience>(`/worlds/${worldId}/federations/${federationId}/audience`),
+  getFederationAudience: (worldId: string, federationId: string, cursor?: string) =>
+    request<FederationAudience>(`/worlds/${worldId}/federations/${federationId}/audience${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`),
+
+  getFederationAudienceCurrent: (worldId: string, federationId: string) =>
+    request<FederationAudience['current']>(`/worlds/${worldId}/federations/${federationId}/audience/current`),
 
   getRoster: (fedId: string) =>
     request<any[]>(`/federations/${fedId}/roster`),

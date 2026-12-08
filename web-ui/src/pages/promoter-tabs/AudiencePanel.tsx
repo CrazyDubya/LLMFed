@@ -8,11 +8,13 @@ const signedCount = new Intl.NumberFormat(undefined, { signDisplay: 'exceptZero'
 const signedScore = new Intl.NumberFormat(undefined, { signDisplay: 'exceptZero', maximumFractionDigits: 1 });
 
 export default function AudiencePanel({
-  data, error, retry,
+  data, error, pending, retry, loadOlder,
 }: {
   data: FederationAudience | null;
-  error: boolean;
+  error?: 'recent' | 'older';
+  pending?: 'recent' | 'older';
   retry: () => void;
+  loadOlder: () => void;
 }) {
   const current = data?.current;
   return (
@@ -36,7 +38,7 @@ export default function AudiencePanel({
         )}
       </div>
 
-      {error && (
+      {error === 'recent' && (
         <div role="alert" className="mt-4 flex flex-wrap items-center gap-3 rounded border border-red-800 bg-red-900/20 p-3 text-sm text-red-300">
           Could not load audience data.
           <button type="button" onClick={retry} className="font-semibold text-red-200 underline">Retry</button>
@@ -121,6 +123,19 @@ export default function AudiencePanel({
               </li>
             ))}
           </ul>
+          {error === 'older' && (
+            <p role="alert" className="mt-3 text-sm text-red-300">Could not load older shows.</p>
+          )}
+          {data.next_cursor && (
+            <button
+              type="button"
+              disabled={!!pending}
+              onClick={loadOlder}
+              className="mt-3 rounded border border-gray-700 px-3 py-2 text-sm font-semibold text-gray-200 hover:bg-gray-800 disabled:opacity-60"
+            >
+              {pending === 'older' ? 'Loading older shows…' : error === 'older' ? 'Retry loading older shows' : 'Load older shows'}
+            </button>
+          )}
         </div>
       )}
     </section>
