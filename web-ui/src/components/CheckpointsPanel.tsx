@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, type SnapshotMeta } from '../api/client';
+import { api, type BranchSeedChoice, type BranchSeedMode, type SnapshotMeta } from '../api/client';
 import { useGame } from '../context/GameContext';
 import { getErrorMessage } from '../utils/errors';
+import { parseSeedInput } from '../utils/seed';
 
 interface CheckpointsPanelProps {
   worldId: string;
@@ -20,6 +21,11 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [seedInfo, setSeedInfo] = useState<{ worldId: string | null; seed: number | null }>(
+    { worldId: null, seed: null },
+  );
+  const [seedMode, setSeedMode] = useState<BranchSeedMode>('replay');
+  const [seedText, setSeedText] = useState('');
   const actionInFlight = useRef(false);
 
   const loading = loaded.worldId !== worldId;
@@ -46,6 +52,27 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
       });
     return () => controller.abort();
   }, [worldId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.getWorld(worldId, controller.signal)
+      .then(world => {
+        if (controller.signal.aborted) return;
+        const seed = world?.world_config?.seed;
+        setSeedInfo({ worldId, seed: typeof seed === 'number' ? seed : null });
+      })
+      .catch(() => {
+        // The seed is a detail; checkpoints still work without it.
+      });
+    return () => controller.abort();
+  }, [worldId]);
+
+  const worldSeed = seedInfo.worldId === worldId ? seedInfo.seed : null;
+  const parsedSeed = parseSeedInput(seedText);
+  const seedChoice: BranchSeedChoice = seedMode === 'alternate'
+    ? { mode: 'alternate', ...(parsedSeed.seed !== undefined ? { seed: parsedSeed.seed } : {}) }
+    : { mode: 'replay' };
+  const canBranch = seedMode === 'replay' || parsedSeed.valid;
 
   const trimmedName = name.trim();
   const canSave = trimmedName.length > 0 && trimmedName.length <= 100 && !saving && busyId === null;
@@ -76,12 +103,12 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
   };
 
   const handleOpenBranch = async (snapshotId: string) => {
-    if (actionInFlight.current) return;
+    if (actionInFlight.current || !canBranch) return;
     actionInFlight.current = true;
     setBusyId(snapshotId);
     setActionError(null);
     try {
-      const res = await api.branchFromSnapshot(snapshotId);
+      const res = await api.branchFromSnapshot(snapshotId, undefined, seedChoice);
       if (!res.player) {
         setActionError('Branch created, but no playable identity was attached.');
         return;
@@ -123,6 +150,13 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
         <span className="text-xs text-gray-500">{checkpoints.length} saved</span>
       </div>
 
+      {worldSeed !== null && (
+        <p data-testid="world-seed" className="text-xs text-gray-500 mb-3">
+          World seed <span className="text-gray-300 font-mono">{worldSeed}</span>. The same seed
+          gives the same world only while AI storytelling is off.
+        </p>
+      )}
+
       <form onSubmit={handleSave} className="space-y-2 mb-3">
         <label htmlFor="checkpoint-name-input" className="sr-only">
           Checkpoint name
@@ -148,6 +182,63 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
           {saving ? 'Saving...' : 'Save Checkpoint'}
         </button>
       </form>
+
+      {checkpoints.length > 0 && (
+        <fieldset className="mb-3 space-y-1.5">
+          <legend className="text-xs text-gray-400 mb-1">When you open a branch</legend>
+          <label className="flex items-start gap-2 text-sm text-gray-300 cursor-pointer">
+            <input
+              type="radio"
+              name={`branch-seed-${worldId}`}
+              value="replay"
+              checked={seedMode === 'replay'}
+              onChange={() => setSeedMode('replay')}
+              className="mt-1 accent-amber-500"
+            />
+            <span>
+              Replay with the same seed
+              <span className="block text-xs text-gray-500">
+                With AI storytelling off and the same choices, the days after the checkpoint go as they did.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2 text-sm text-gray-300 cursor-pointer">
+            <input
+              type="radio"
+              name={`branch-seed-${worldId}`}
+              value="alternate"
+              checked={seedMode === 'alternate'}
+              onChange={() => setSeedMode('alternate')}
+              className="mt-1 accent-amber-500"
+            />
+            <span>
+              Try a new seed
+              <span className="block text-xs text-gray-500">The days after the checkpoint go differently.</span>
+            </span>
+          </label>
+          {seedMode === 'alternate' && (
+            <div className="pl-6">
+              <label htmlFor={`branch-seed-input-${worldId}`} className="sr-only">New seed</label>
+              <input
+                id={`branch-seed-input-${worldId}`}
+                type="text"
+                inputMode="numeric"
+                value={seedText}
+                onChange={e => setSeedText(e.target.value)}
+                placeholder="Random"
+                aria-invalid={!parsedSeed.valid}
+                aria-describedby={`branch-seed-help-${worldId}`}
+                className="w-full bg-[#0f0f14] border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+              />
+              <p id={`branch-seed-help-${worldId}`} className="text-xs text-gray-500 mt-1">
+                {parsedSeed.valid
+                  ? 'Leave empty for a random seed, or enter one to reuse later.'
+                  : 'Enter a whole number of 0 or more, or leave it empty.'}
+              </p>
+            </div>
+          )}
+        </fieldset>
+      )}
 
       {error && (
         <div role="alert" className="mb-3 p-2 bg-red-900/20 border border-red-800/50 rounded text-xs text-red-400">
@@ -180,7 +271,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
                 <button
                   type="button"
                   onClick={() => handleOpenBranch(snap.snapshot_id)}
-                  disabled={saving || busyId !== null}
+                  disabled={saving || busyId !== null || !canBranch}
                   className="px-2 py-1 bg-amber-900/50 hover:bg-amber-800/70 disabled:opacity-50 text-amber-300 text-xs rounded transition"
                 >
                   {busyId === snap.snapshot_id ? 'Opening...' : 'Open Branch'}

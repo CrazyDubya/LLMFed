@@ -1,7 +1,7 @@
 """Store audience impact per completed show.
 
 Revision ID: d5ab620ee17a
-Revises: f06b2d4a761c
+Revises: f06b2d4a761c, f3a8c2d91045
 """
 
 from alembic import context, op
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 
 
 revision = "d5ab620ee17a"
-down_revision = "f06b2d4a761c"
+down_revision = ("f06b2d4a761c", "f3a8c2d91045")
 branch_labels = None
 depends_on = None
 

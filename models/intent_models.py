@@ -7,11 +7,11 @@ A granted match intent becomes ``fulfilled`` once it is booked.
 """
 
 from datetime import datetime, timezone
-import uuid
 
 from sqlalchemy import Column, DateTime, ForeignKey, JSON, String, Text
 
 from models.db_models import Base
+from models.ids import new_id
 
 __all__ = ["WrestlerIntentDB"]
 
@@ -21,7 +21,7 @@ def _utc_now():
 
 
 def _uuid():
-    return str(uuid.uuid4())
+    return new_id()
 
 
 class WrestlerIntentDB(Base):

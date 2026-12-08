@@ -207,27 +207,31 @@ def match_slot(booking_client):
         return slot.id
 
 
-def test_slot_fill_rejects_a_show_that_the_tick_completed(booking_client, match_slot, monkeypatch):
+def test_slot_fill_rejects_a_show_that_the_tick_completed(
+    booking_client, match_slot, monkeypatch,
+):
     from game_service import show_service
     from game_service.world_ticker import WorldTicker
 
     b = booking_client
     lock_world = show_service.lock_world_for_tick
 
-    # The booking waits on the world lock while a tick completes the show; once it
-    # gets the lock it must re-read the show and refuse to fill the slot.
-    def finish_show_before_world_lock(db, world_id):
-        with b.sessions.begin() as ticking:
-            WorldTicker(ticking, b.world_id)._simulate_shows("2026-01-04", "2026-01-05")
-            assert ticking.get(ShowDB, b.show_id).is_completed
+    # Complete the show in a separate transaction before booking takes the lock.
+    def finish_show_before_booking_lock(db, world_id):
+        with b.sessions() as ticking:
+            WorldTicker(ticking, world_id).tick()
         return lock_world(db, world_id)
 
-    monkeypatch.setattr(show_service, "lock_world_for_tick", finish_show_before_world_lock)
+    monkeypatch.setattr(
+        show_service, "lock_world_for_tick", finish_show_before_booking_lock,
+    )
     response = b.client.post(f"/game/shows/{b.show_id}/matches", json={
         "participant_ids": b.wrestler_ids, "slot_id": match_slot,
     })
     assert response.status_code == 400, response.text
+    assert response.json()["message"] == "Cannot book segments on a completed show"
     with b.sessions() as db:
+        assert db.get(ShowDB, b.show_id).is_completed
         assert db.get(ShowSegmentDB, match_slot).slot == {"match_type": "singles"}
         assert not db.query(MatchDB).count()
 

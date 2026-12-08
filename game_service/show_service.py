@@ -676,6 +676,12 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     When next_ppv is provided, weekly TV builds toward it.
     Returns list of created segments.
     """
+    # Checked first (on the show passed in, no extra query), so a completed or
+    # canceled show is refused even when there is no one available to book.
+    if show.is_completed:
+        raise ValueError("Cannot book segments on a completed show")
+    if show.is_canceled:
+        raise ValueError("Cannot book segments on a canceled show")
     fed = db.query(GameFederationDB).filter(
         GameFederationDB.id == show.federation_id
     ).first()

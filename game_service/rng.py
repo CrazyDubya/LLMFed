@@ -9,10 +9,11 @@ example after restoring a checkpoint in place) produces the same days.
 
 Limits worth knowing:
 
-* Entity ids are still random UUIDs and a few systems use them (show day
-  from a federation id hash, ``ORDER BY id``), so two *separate* worlds made
-  from the same seed get the same starting roster but can drift apart once
-  ticking. Same world, same point, same seed: same result.
+* Entity ids made while a seeded step runs are minted from the seed too
+  (``models.ids``), in the world's own namespace, so two separate worlds made
+  from the same seed sort their rows the same way and play out the same.
+  Ids made outside a step (a player's request between days) are random.
+* With the LLM on, replies are not repeatable, so neither is the world.
 * The reseed is process-wide and guarded by a lock, so seeded days of
   different worlds run one at a time. Code outside a seeded block that draws
   from ``random`` while a day runs (another request on another thread) still
@@ -29,7 +30,11 @@ import threading
 from contextlib import contextmanager
 from typing import Any, Iterator, Optional
 
+from models import ids
+
 SEED_KEY = "seed"
+# Largest seed a player can type: what a browser can hold as an exact number.
+MAX_SEED = 2**53 - 1
 _SEED_BITS = 48
 _lock = threading.RLock()
 
@@ -63,11 +68,14 @@ def derive(seed: int, label: str) -> int:
 
 
 @contextmanager
-def seeded(seed: Optional[int], label: str) -> Iterator[None]:
+def seeded(seed: Optional[int], label: str, world_id: Optional[str] = None) -> Iterator[None]:
     """Run the block with ``random`` seeded from (seed, label).
 
-    With ``seed`` None the block runs unchanged. Nested seeded blocks are
-    allowed (the lock is re-entrant); each restores what it found.
+    With ``world_id``, new entity ids in the block are minted from
+    (seed, label) too, in that world's namespace (see ``models.ids``); ids
+    come from their own generator, so they don't change what ``random``
+    draws. With ``seed`` None the block runs unchanged. Nested seeded blocks
+    are allowed (the lock is re-entrant); each restores what it found.
     """
     if seed is None:
         yield
@@ -76,6 +84,10 @@ def seeded(seed: Optional[int], label: str) -> Iterator[None]:
         saved = random.getstate()
         random.seed(derive(seed, label))
         try:
-            yield
+            if world_id is None:
+                yield
+            else:
+                with ids.id_stream(world_id, derive(seed, f"{label}:ids")):
+                    yield
         finally:
             random.setstate(saved)

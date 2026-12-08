@@ -19,6 +19,7 @@ export interface World {
   current_game_date: string;
   current_tick: number;
   is_active: boolean;
+  world_config?: { seed?: number | null; [key: string]: unknown };
 }
 
 export type TalentOfferKind = 'expiring' | 'buyout';
@@ -78,6 +79,26 @@ export interface FederationIntents {
   federation_id: string;
   pending_count: number;
   intents: WrestlerIntent[];
+}
+
+// Career so far: a wrestler's compacted memories
+export interface CareerMemory {
+  id: string;
+  tier: number;
+  label: string;
+  period_start: string;
+  period_end: string;
+  summary: string;
+  salient: Record<string, unknown>;
+  source: 'template' | 'llm';
+}
+
+export interface CareerSoFar {
+  wrestler_id: string;
+  name: string;
+  record: { wins: number; losses: number; draws: number; matches: number };
+  years: CareerMemory[];
+  months: CareerMemory[];
 }
 
 // Creative plan (booking vision) for the promoter's own federation
@@ -455,6 +476,16 @@ export interface SnapshotRestoreResult {
   tables_restored: string[];
   is_branch: boolean;
   player: (Player & { user_id?: string; world_id: string }) | null;
+  seed?: number | null;
+  seed_mode?: BranchSeedMode;
+}
+
+/** replay: the branch keeps the world's seed. alternate: a new seed (given or random). */
+export type BranchSeedMode = 'replay' | 'alternate';
+
+export interface BranchSeedChoice {
+  mode: BranchSeedMode;
+  seed?: number;
 }
 
 export type LLMMode = 'off' | 'key_moments' | 'full';
@@ -569,8 +600,8 @@ export const api = {
   createWorld: (data: { name: string; description?: string; is_multiplayer?: boolean }) =>
     request<World>('/worlds', { method: 'POST', body: JSON.stringify(data) }),
 
-  getWorld: (worldId: string) =>
-    request<World>(`/worlds/${worldId}`),
+  getWorld: (worldId: string, signal?: AbortSignal) =>
+    request<World>(`/worlds/${worldId}`, { signal }),
 
   getMyPlayer: (worldId: string) =>
     request<Player>(`/worlds/${worldId}/my-player`),
@@ -866,13 +897,16 @@ export const api = {
       { signal },
     ),
 
-  branchFromSnapshot: (snapshotId: string, branchName?: string) =>
+  branchFromSnapshot: (snapshotId: string, branchName?: string, seedChoice?: BranchSeedChoice) =>
     request<SnapshotRestoreResult>('/snapshots/restore', {
       method: 'POST',
       body: JSON.stringify({
         snapshot_id: snapshotId,
         create_new_world: true,
         ...(branchName ? { branch_name: branchName } : {}),
+        ...(seedChoice?.mode === 'alternate'
+          ? { seed_mode: 'alternate', ...(seedChoice.seed !== undefined ? { seed: seedChoice.seed } : {}) }
+          : {}),
       }),
     }),
 
@@ -900,6 +934,9 @@ export const api = {
     request<{ wrestler_id: string; intents: WrestlerIntent[] }>(
       `/wrestlers/${encodeURIComponent(wrestlerId)}/intents`, { signal },
     ),
+
+  getWrestlerCareer: (wrestlerId: string, signal?: AbortSignal) =>
+    request<CareerSoFar>(`/wrestlers/${encodeURIComponent(wrestlerId)}/career`, { signal }),
 
   resolveIntent: (intentId: string, decision: IntentDecision, note?: string) =>
     request<WrestlerIntent>(`/intents/${encodeURIComponent(intentId)}/resolve`, {

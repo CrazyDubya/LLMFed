@@ -8,6 +8,7 @@ import { useWrestlerRefresh } from '../hooks/useWrestlerRefresh';
 import { useDayActionReceipt } from '../hooks/useDayActionReceipt';
 import DayActionReceipt from '../components/DayActionReceipt';
 import LiveFeed from '../components/LiveFeed';
+import CareerSoFar from '../components/CareerSoFar';
 import FanMailPanel from '../components/FanMailPanel';
 import MyRequestsPanel from '../components/MyRequestsPanel';
 import SchedulerControls from '../components/SchedulerControls';
@@ -361,6 +362,7 @@ export default function WrestlerDashboard() {
                 </ul>
               )}
             </section>
+            <CareerSoFar wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
           </div>
         )}
 

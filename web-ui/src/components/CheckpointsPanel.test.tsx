@@ -234,3 +234,122 @@ it('hides previous world checkpoints immediately when switching to a branch worl
   await act(async () => branchLoad.resolve(Response.json([])));
   expect(await screen.findByText(/No checkpoints yet/i)).toBeTruthy();
 });
+
+it('shows the world seed and opens a branch on a new seed', async () => {
+  const fetchMock = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === '/game/auth/me') {
+      return Response.json({ id: 'u1', username: 'owner', email: 'o@test', role: 'player' });
+    }
+    if (path === '/game/worlds/world-1') {
+      return Response.json({
+        id: 'world-1', name: 'Main', is_multiplayer: false, max_players: 1,
+        current_game_date: '2026-01-05', current_tick: 4, is_active: true,
+        world_config: { seed: 1234 },
+      });
+    }
+    if (path === '/game/snapshots?world_id=world-1') {
+      return Response.json([
+        {
+          snapshot_id: 'snap-1',
+          world_id: 'world-1',
+          world_name: 'Main',
+          name: 'Week 1',
+          game_date: '2026-01-01',
+          tick: 0,
+          description: '',
+          snapshot_type: 'manual',
+          created_at: '2026-01-01T12:00:00Z',
+          size_bytes: 512,
+          table_counts: {},
+        },
+      ]);
+    }
+    if (path === '/game/snapshots/restore' && options?.method === 'POST') {
+      return Response.json({
+        world_id: 'branch-world-3',
+        world_name: 'Main - Week 1',
+        original_world_id: 'world-1',
+        game_date: '2026-01-01',
+        tables_restored: [],
+        is_branch: true,
+        seed: 7,
+        seed_mode: 'alternate',
+        player: {
+          id: 'branch-player-3',
+          user_id: 'u1',
+          world_id: 'branch-world-3',
+          player_type: 'promoter',
+          federation_id: 'branch-fed-3',
+          wrestler_id: null,
+        },
+      });
+    }
+    return Response.json([]);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  renderPanel();
+  expect(await screen.findByText('Week 1')).toBeTruthy();
+  expect((await screen.findByTestId('world-seed')).textContent).toContain('1234');
+
+  const replay = screen.getByRole<HTMLInputElement>('radio', { name: /Replay with the same seed/ });
+  expect(replay.checked).toBe(true);
+  fireEvent.click(screen.getByRole('radio', { name: /Try a new seed/ }));
+
+  const seedInput = screen.getByLabelText('New seed');
+  const openButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Open Branch' });
+  fireEvent.change(seedInput, { target: { value: 'abc' } });
+  expect(openButton.disabled).toBe(true);
+  expect(screen.getByText(/Enter a whole number/)).toBeTruthy();
+
+  fireEvent.change(seedInput, { target: { value: '7' } });
+  expect(openButton.disabled).toBe(false);
+  await act(async () => {
+    fireEvent.click(openButton);
+  });
+
+  const restoreCall = fetchMock.mock.calls.find(([p, o]) => p === '/game/snapshots/restore' && o?.method === 'POST');
+  expect(JSON.parse(restoreCall![1]!.body as string)).toEqual({
+    snapshot_id: 'snap-1',
+    create_new_world: true,
+    seed_mode: 'alternate',
+    seed: 7,
+  });
+  expect(localStorage.getItem('worldId')).toBe('branch-world-3');
+});
+
+it('asks for a random seed when the new-seed box is left empty', async () => {
+  const fetchMock = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === '/game/auth/me') {
+      return Response.json({ id: 'u1', username: 'owner', email: 'o@test', role: 'player' });
+    }
+    if (path === '/game/snapshots?world_id=world-1') {
+      return Response.json([
+        {
+          snapshot_id: 'snap-1', world_id: 'world-1', world_name: 'Main', name: 'Week 1',
+          game_date: '2026-01-01', tick: 0, description: '', snapshot_type: 'manual',
+          created_at: '2026-01-01T12:00:00Z', size_bytes: 512, table_counts: {},
+        },
+      ]);
+    }
+    if (path === '/game/snapshots/restore' && options?.method === 'POST') {
+      return Response.json({ message: 'nope' }, { status: 500 });
+    }
+    return Response.json([]);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  renderPanel();
+  expect(await screen.findByText('Week 1')).toBeTruthy();
+  expect(screen.queryByTestId('world-seed')).toBeNull();
+  fireEvent.click(screen.getByRole('radio', { name: /Try a new seed/ }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Open Branch' }));
+  });
+  const restoreCall = fetchMock.mock.calls.find(([p, o]) => p === '/game/snapshots/restore' && o?.method === 'POST');
+  expect(JSON.parse(restoreCall![1]!.body as string)).toEqual({
+    snapshot_id: 'snap-1',
+    create_new_world: true,
+    seed_mode: 'alternate',
+  });
+});

@@ -8,7 +8,7 @@ import logging
 from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
@@ -25,6 +25,7 @@ from game_service.snapshot_service import (
     restore_snapshot,
     save_snapshot,
 )
+from game_service.rng import MAX_SEED
 from game_service.world_service import get_player_for_user
 from models.core_models import SnapshotDB
 from models.game_models import PlayerDB
@@ -82,6 +83,16 @@ class SnapshotRestore(BaseModel):
     create_new_world: bool = True
     branch_name: Optional[str] = Field(default=None, max_length=100)
     role: BranchRole = Field(default_factory=SelfRole, description="Player role for a new branch only.")
+    # "replay": keep the checkpoint's seed, so the days after it play out as
+    # they did (LLM off). "alternate": a new seed (``seed`` or a random one).
+    seed_mode: Literal["replay", "alternate"] = "replay"
+    seed: Optional[int] = Field(default=None, ge=0, le=MAX_SEED)
+
+    @model_validator(mode="after")
+    def _seed_only_for_alternate(self):
+        if self.seed is not None and self.seed_mode != "alternate":
+            raise ValueError("A seed can only be given for an alternate branch")
+        return self
 
 
 class SnapshotDiff(BaseModel):
@@ -213,6 +224,8 @@ def api_restore_snapshot(
             create_new_world=body.create_new_world,
             branch_player=source_player if body.create_new_world else None,
             branch_name=branch_name,
+            seed_mode=body.seed_mode,
+            seed=body.seed,
             branch_role=branch_role,
         )
     except BranchPlayerMissingError as e:
