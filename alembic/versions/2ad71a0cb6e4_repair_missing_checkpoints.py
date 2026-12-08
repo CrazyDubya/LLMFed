@@ -4,7 +4,7 @@ from alembic import op
 from alembic.script import ScriptDirectory
 
 revision = "2ad71a0cb6e4"
-down_revision = "a4c7e2f19b83"
+down_revision = "c5d18e2a7f34"
 branch_labels = None
 depends_on = None
 
