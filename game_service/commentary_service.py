@@ -33,6 +33,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from models.ids import stable_key
 from models.game_models import (
     ChampionshipDB,
     GameFederationDB,
@@ -79,7 +80,7 @@ def _lock_for(match_id: str) -> threading.Lock:
 
 def make_team(seed_key: str) -> Dict[str, Dict[str, str]]:
     """A booth drawn from its own generator, so the world's RNG is untouched."""
-    rng = random.Random(f"commentary:{seed_key}")
+    rng = random.Random(f"commentary:{stable_key(seed_key)}")
     first = rng.sample(FIRST_NAMES, 2)
     last = rng.sample(LAST_NAMES, 2)
     return {
@@ -511,7 +512,7 @@ def build_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
     end = finish_index(log)
     if end is not None:
         log[end]["is_finish"] = True
-    rng = random.Random(f"commentary-lines:{match.id}")
+    rng = random.Random(f"commentary-lines:{stable_key(match.id)}")
 
     template: Dict[int, List[Dict[str, Any]]] = {
         i: _template_spot_lines(i, log[i], ctx, team, rng) for i in indices

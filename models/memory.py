@@ -7,14 +7,15 @@ Tier 2: 1-10 years, season-level
 Tier 3: 10-100 years, decade-level
 Tier 9: Absolute immutables — card dates, attendance, match card and results,
         title holder and changes. Append-only, never contradicted.
+
+A wrestler's compacted months (tier 1) and years (tier 2) live in
+``models.memory_models.WrestlerMemoryDB``; see ``game_service.memory_service``.
 """
 
 from __future__ import annotations
 
 from enum import IntEnum
-from typing import Dict, List, Optional
-from datetime import date, datetime
-from pydantic import BaseModel, Field
+from typing import Dict
 
 
 class ArchiveTier(IntEnum):
@@ -34,32 +35,3 @@ TIER_WINDOWS: Dict[int, str] = {
     3: "100 years",
     9: "forever",  # Immutables never expire
 }
-
-
-class ImmutableMatchRecord(BaseModel):
-    """One match in Tier 9 — immutable fact."""
-    match_id: str
-    participant_ids: List[str]
-    winner_id: Optional[str]
-    stipulation: str = "StandardMatch"
-    title_id: Optional[str] = None
-    title_changed: bool = False
-
-
-class ImmutableTitleChange(BaseModel):
-    """One title change in Tier 9 — immutable fact."""
-    title_id: str
-    new_champion_id: str
-    previous_champion_id: Optional[str] = None
-
-
-class Tier9CardRecord(BaseModel):
-    """Tier 9 immutable record for one card. Append-only."""
-    card_id: str
-    card_date: date
-    card_name: str
-    federation_id: str
-    attendance: int = 0
-    match_records: List[ImmutableMatchRecord] = Field(default_factory=list)
-    title_changes: List[ImmutableTitleChange] = Field(default_factory=list)
-    recorded_at: Optional[datetime] = None

@@ -21,6 +21,7 @@ from models.show_models import *        # noqa: F401,F403
 from models.social_models import *      # noqa: F401,F403
 from models.audit_models import *      # noqa: F401,F403
 from models.intent_models import *     # noqa: F401,F403
+from models.memory_models import *     # noqa: F401,F403
 
 
 # ---------------------------------------------------------------------------

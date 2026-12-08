@@ -314,7 +314,7 @@ def _stage_world(db: Session, name: str, description: str = None,
     db.add(world)
     db.flush()  # Get world.id
 
-    with rng.seeded(seed, "create"):
+    with rng.seeded(seed, "create", world_id=world.id):
         _populate_world(db, world)
     return world
 
