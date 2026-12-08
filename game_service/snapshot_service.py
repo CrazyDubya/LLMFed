@@ -511,7 +511,9 @@ def _branch_lineage(source_world: dict, tables: dict, id_map: Dict[str, str],
     """Where a new branch came from, so two timelines can be lined up later.
 
     ``origin_world_id`` is the first world in the chain (a branch of a branch
-    keeps its grandparent's origin), and ``id_map`` maps each origin
+    keeps its grandparent's origin), ``path`` lists every world in the chain
+    from the origin to the parent with the date this line left it, and
+    ``id_map`` maps each origin
     wrestler, federation and championship id to its id in this branch.
     Rows that were born after the origin (a later signing, a new title) have
     no origin id and are left out; rows skipped as orphans on restore are
@@ -532,12 +534,16 @@ def _branch_lineage(source_world: dict, tables: dict, id_map: Dict[str, str],
                 origin: to_branch[mid]
                 for origin, mid in parent_map.items() if mid in to_branch
             }
+    branched_at = source_world.get("current_game_date")
+    path = [dict(step) for step in (parent or {}).get("path") or [] if isinstance(step, dict)]
+    path.append({"world_id": source_id, "branched_at_date": branched_at})
     return {
         "origin_world_id": (parent or {}).get("origin_world_id") or source_id,
         "parent_world_id": source_id,
         "snapshot_id": snapshot_id,
-        "branched_at_date": source_world.get("current_game_date"),
+        "branched_at_date": branched_at,
         "branched_at_tick": source_world.get("current_tick"),
+        "path": path,
         "id_map": branch_map,
     }
 

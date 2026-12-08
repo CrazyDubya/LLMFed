@@ -48,6 +48,7 @@ def test_a_branch_records_its_origin_and_maps_every_wrestler(db, origin):
     assert lineage["parent_world_id"] == origin.id
     assert lineage["snapshot_id"] == "checkpoint-1"
     assert lineage["branched_at_date"] == origin.current_game_date
+    assert lineage["path"] == [{"world_id": origin.id, "branched_at_date": origin.current_game_date}]
     for table, model in (("game_wrestlers", GameWrestlerDB),
                          ("game_federations", GameFederationDB),
                          ("championships", ChampionshipDB)):
@@ -60,13 +61,18 @@ def test_a_branch_records_its_origin_and_maps_every_wrestler(db, origin):
 
 
 def test_a_branch_of_a_branch_maps_back_to_the_first_world(db, origin):
+    left_origin = origin.current_game_date
     first = restore_snapshot(db, create_snapshot(db, origin.id)["data"])
     WorldTicker(db, first["world_id"]).tick(2)
+    left_first = db.get(WorldDB, first["world_id"]).current_game_date
     second = restore_snapshot(db, create_snapshot(db, first["world_id"])["data"])
 
     lineage = _lineage(db, second["world_id"])
     assert lineage["origin_world_id"] == origin.id
     assert lineage["parent_world_id"] == first["world_id"]
+    assert lineage["path"] == [{"world_id": origin.id, "branched_at_date": left_origin},
+                               {"world_id": first["world_id"], "branched_at_date": left_first}]
+    assert left_first > left_origin
     here = _names(db, GameWrestlerDB, origin.id)
     there = _names(db, GameWrestlerDB, second["world_id"])
     mapping = lineage["id_map"]["game_wrestlers"]
