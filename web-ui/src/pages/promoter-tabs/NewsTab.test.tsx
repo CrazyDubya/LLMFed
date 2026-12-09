@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type SocialPost, type WorldNewsArticle } from '../../api/client';
 import NewsTab from './NewsTab';
@@ -12,7 +13,11 @@ afterEach(() => {
 
 function renderTab(news: WorldNewsArticle[] = []) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><NewsTab news={news} worldId="w" /></QueryClientProvider>);
+  render(
+    <MemoryRouter>
+      <QueryClientProvider client={client}><NewsTab news={news} worldId="w" /></QueryClientProvider>
+    </MemoryRouter>,
+  );
 }
 
 const review: WorldNewsArticle = {
@@ -20,6 +25,24 @@ const review: WorldNewsArticle = {
   body: 'Casual fans: Loved the main event.\n\nHardcore fans: Wanted more violence.', is_kayfabe: false,
   source: 'The Cheap Seats',
 };
+
+it('links a fan review to the show in its first related entity', () => {
+  renderTab([{ ...review, related_entities: ['spring-slam', 'federation'] }]);
+
+  expect(screen.getByRole('link', { name: 'View show' }).getAttribute('href')).toBe('/show/spring-slam');
+});
+
+it.each([
+  { category: 'show_results', related_entities: ['spring-slam'] },
+  { category: 'fan_review', related_entities: undefined },
+  { category: 'fan_review', related_entities: null },
+  { category: 'fan_review', related_entities: [] },
+  { category: 'fan_review', related_entities: ['', 'federation'] },
+])('omits the show link for $category with references $related_entities', (article) => {
+  renderTab([{ ...review, ...article }]);
+
+  expect(within(screen.getByRole('article')).queryByRole('link', { name: 'View show' })).toBeNull();
+});
 
 const post = (id: string, extra: Partial<SocialPost> = {}): SocialPost => ({
   id, wrestler_id: 'star', wrestler_name: 'Star', target_wrestler_id: null, target_wrestler_name: null,

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { api, type SocialPost, type SocialPostType, type WorldNewsArticle } from '../../api/client';
 
 type BodyBlock =
@@ -70,6 +71,7 @@ function StatusLine({ text }: { text: string }) {
 }
 
 export function ArticleCard({ article }: { article: WorldNewsArticle }) {
+  const showId = article.category === 'fan_review' ? article.related_entities?.[0] : undefined;
   return (
     <article className="rounded-lg border border-gray-800 bg-panel p-4 sm:px-6">
       <header className="mb-3">
@@ -99,6 +101,11 @@ export function ArticleCard({ article }: { article: WorldNewsArticle }) {
           return <p key={index}>{block.text}</p>;
         })}
       </div>
+      {showId && (
+        <Link to={`/show/${showId}`} className="mt-3 inline-block text-sm text-amber-300 underline">
+          View show
+        </Link>
+      )}
     </article>
   );
 }
