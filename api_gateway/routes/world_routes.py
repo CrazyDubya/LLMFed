@@ -17,12 +17,12 @@ from models.game_schemas import (
     NarrativeLogResponse, WorldNewsResponse, WorldTickStatus,
     PromoRequest, PromoResponse,
     WorldInviteCreate, WorldInviteResponse,
-    TurnStatus, TurnSettings, ReadyRequest, ReadyResult,
+    TurnStatus, TurnSettings, ReadyRequest, ReadyResult, PromotionWarResponse,
 )
 from models.game_models import (
     PlayerActionDB, GameNarrativeLogDB, WorldNewsDB,
 )
-from game_service import invite_service, llm_policy, tick_feed, turn_service
+from game_service import invite_service, llm_policy, promotion_war_service, tick_feed, turn_service
 from game_service.player_action_handler import get_signing_salary
 from game_service.world_service import (
     create_new_game, create_world, join_world, get_world, get_player_for_user,
@@ -342,6 +342,21 @@ def _world_player(db: Session, user: TokenData, world_id: str):
             raise HTTPException(status_code=404, detail="No player in this world")
         player = None
     return world, player
+
+
+@router.get("/worlds/{world_id}/promotion-war", response_model=PromotionWarResponse)
+def api_promotion_war(
+    world_id: str,
+    weeks: int = Query(promotion_war_service.DEFAULT_WEEKS, ge=1, le=52),
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """How the promotions stack up: market share, show ratings and weeks won. Public, like the ratings."""
+    try:
+        world = get_world(db, world_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="World not found")
+    return promotion_war_service.scoreboard(db, world, current_user.user_id, weeks)
 
 
 @router.get("/worlds/{world_id}/turn", response_model=TurnStatus)
