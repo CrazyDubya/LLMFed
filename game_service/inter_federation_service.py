@@ -22,6 +22,7 @@ from models.game_models import (
 )
 from models.game_schemas import TalentMarketResponse, TalentOfferCreate, TalentOfferResponse, TalentOfferTarget
 from game_service.manager_service import end_foreign_bonds
+from game_service.multiplayer_service import OUTBID, rank_offers
 from game_service.player_action_handler import get_active_contract
 from game_service.salary_calculator import calculate_salary_from_db
 from game_service.wrestler_lifecycle_service import vacate_wrestler_titles
@@ -316,7 +317,11 @@ def process_promoter_offers(
         TalentOfferDB.world_id == world.id, TalentOfferDB.status == "pending",
         TalentOfferDB.source_contract_id.is_not(None),
     ).order_by(TalentOfferDB.created_at, TalentOfferDB.id).all()
-    for offer in offers:
+    signed = set()
+    for offer in rank_offers(db, world.id, offers):
+        if offer.wrestler_id in signed:
+            _finish_promoter_offer(db, offer, "rejected", OUTBID)
+            continue
         if offer.expires_date <= game_date:
             _finish_promoter_offer(db, offer, "expired", "The offer deadline passed.")
             continue
@@ -372,11 +377,12 @@ def process_promoter_offers(
             db, world, offer, wrestler, buyer, events, log_event, game_date,
             end_date=advance_game_date(game_date, offer.contract_length_weeks * 7),
         )
+        signed.add(wrestler.id)
         db.query(TalentOfferDB).filter(
             TalentOfferDB.world_id == world.id, TalentOfferDB.wrestler_id == wrestler.id,
             TalentOfferDB.status == "pending", TalentOfferDB.source_contract_id.is_(None),
             or_(TalentOfferDB.expires_date.is_(None), TalentOfferDB.expires_date > game_date),
-        ).update({"status": "rejected"}, synchronize_session=False)
+        ).update({"status": "rejected", "outcome": OUTBID}, synchronize_session=False)
 
 
 def _sign_offered_talent(
@@ -408,9 +414,18 @@ def process_talent_offers(db: Session, world: WorldDB, events: List[str],
         TalentOfferDB.world_id == world.id,
         TalentOfferDB.status == "pending",
         TalentOfferDB.source_contract_id.is_(None),
-    ).all()
+    ).order_by(TalentOfferDB.created_at, TalentOfferDB.id).all()
 
-    for offer in offers:
+    # Rival offers for the same wrestler are weighed best first: pay, then
+    # prestige, then time. Once one is accepted, the rest lose.
+    signed = set()
+    for offer in rank_offers(db, world.id, offers):
+        if offer.status != "pending":
+            continue
+        if offer.wrestler_id in signed:
+            offer.status = "rejected"
+            offer.outcome = OUTBID
+            continue
         # Expired?
         if offer.expires_date and offer.expires_date <= game_date:
             offer.status = "expired"
@@ -443,6 +458,7 @@ def process_talent_offers(db: Session, world: WorldDB, events: List[str],
                 GameFederationDB.id == offer.federation_id
             ).first()
             _sign_offered_talent(db, world, offer, wrestler, fed, events, log_event, game_date)
+            signed.add(wrestler.id)
         else:
             offer.status = "rejected"
 
