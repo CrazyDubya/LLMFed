@@ -226,6 +226,7 @@ def api_restore_snapshot(
             branch_name=branch_name,
             seed_mode=body.seed_mode,
             seed=body.seed,
+            snapshot_id=snap.id,
             branch_role=branch_role,
         )
     except BranchPlayerMissingError as e:

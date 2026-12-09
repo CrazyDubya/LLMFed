@@ -21,6 +21,7 @@ from api_gateway.routes.llm_routes import router as llm_router
 from api_gateway.routes.intent_routes import router as intent_router
 from api_gateway.routes.vision_routes import router as vision_router
 from api_gateway.routes.social_routes import router as social_router
+from api_gateway.routes.timeline_routes import router as timeline_router
 
 router = APIRouter()
 
@@ -38,3 +39,4 @@ router.include_router(llm_router)
 router.include_router(intent_router)
 router.include_router(vision_router)
 router.include_router(social_router)
+router.include_router(timeline_router)

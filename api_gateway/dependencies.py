@@ -25,6 +25,25 @@ def require_world_write_access(
             raise HTTPException(status_code=403, detail=str(e))
 
 
+def can_read_world(db: Session, user: TokenData, world_id: str | None) -> bool:
+    """True for an admin or a player in the world."""
+    if user.role == "admin":
+        return True
+    if world_id is None:
+        return False
+    try:
+        get_player_for_user(db, user.user_id, world_id)
+    except ValueError:
+        return False
+    return True
+
+
+def require_world_read_access(db: Session, user: TokenData, world_id: str | None) -> None:
+    """Private reads: a player in the world, or an admin. Anyone else gets 404, as if it weren't there."""
+    if not can_read_world(db, user, world_id):
+        raise HTTPException(status_code=404, detail="World not found")
+
+
 def get_engine_dependency(request: Request):
     """
     Dependency to get the core engine from the application state instead of

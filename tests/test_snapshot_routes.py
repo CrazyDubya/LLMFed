@@ -10,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from agent_service.database import get_db, get_db_sync
 from api_gateway.main import app
 from api_gateway.security import create_access_token
+from game_service.snapshot_service import LINEAGE_KEY
 from game_service.world_ticker import WorldTicker
 from models.db_models import Base
 from models.game_models import GameFederationDB, GameWrestlerDB, PlayerDB, UserDB, WorldDB
@@ -107,6 +108,14 @@ def test_branch_honors_selected_role(branch_choices, snapshot_sessions, role, na
         assert db.query(GameFederationDB).filter_by(world_id=branch_id, name="Owner Fed").one().is_npc
         assert not db.get(GameFederationDB, "owner-fed").is_npc
         assert db.query(PlayerDB).filter_by(world_id=branch_id).count() == 1
+        lineage = db.get(WorldDB, branch_id).world_config[LINEAGE_KEY]
+        assert lineage["snapshot_id"] == snapshot_id
+        assert lineage["parent_world_id"] == "owner-world"
+        origins = lineage["id_map"][model.__tablename__]
+        if role["mode"] == "existing":
+            assert origins[role["entity_id"]] == entity.id
+        else:
+            assert entity.id not in origins.values()
     tick = client.post(f"/game/worlds/{branch_id}/tick", headers=headers)
     assert tick.status_code == 200, tick.text
 
@@ -116,6 +125,7 @@ def test_branch_honors_selected_role(branch_choices, snapshot_sessions, role, na
     ({"mode": "existing", "player_type": "promoter"}, 422),
     ({"mode": "new", "player_type": "viewer"}, 422),
     ({"mode": "existing", "player_type": "promoter", "entity_id": "foreign-fed"}, 400),
+    ({"mode": "existing", "player_type": "promoter", "entity_id": "missing-fed"}, 400),
     ({"mode": "existing", "player_type": "promoter", "entity_id": "rival-wrestler"}, 400),
 ])
 def test_invalid_branch_choice_leaves_no_branch(branch_choices, snapshot_sessions, role, status):
@@ -127,6 +137,20 @@ def test_invalid_branch_choice_leaves_no_branch(branch_choices, snapshot_session
     with snapshot_sessions() as db:
         assert db.query(WorldDB).count() == 2
         assert db.query(PlayerDB).count() == 2
+
+
+def test_outsider_cannot_select_a_role_from_another_worlds_checkpoint(branch_choices, snapshot_client):
+    client, _, snapshot_id = branch_choices
+    _, users = snapshot_client
+    responses = [
+        client.post(f"{SNAPSHOTS}/restore", headers=users["other"], json={
+            "snapshot_id": snapshot_id,
+            "role": {"mode": "existing", "player_type": "promoter", "entity_id": entity_id},
+        })
+        for entity_id in ("rival-fed", "missing-fed")
+    ]
+    assert [response.status_code for response in responses] == [404, 404]
+    assert responses[0].json() == responses[1].json()
 
 
 def test_create_snapshot_requires_world_access(snapshot_client):
@@ -297,6 +321,11 @@ def test_named_checkpoint_survives_restart_and_opens_playable_branch(tmp_path, m
             orig_player = client2.get("/game/worlds/w1/my-player", headers=headers)
             assert orig_player.status_code == 200
             assert orig_player.json()["federation_id"] == "f1"
+            with sessions() as db:
+                lineage = db.get(WorldDB, branch_id).world_config[LINEAGE_KEY]
+                assert lineage["snapshot_id"] == snapshot_id
+                assert lineage["parent_world_id"] == "w1"
+                assert lineage["id_map"]["game_federations"]["f1"] == my_player.json()["federation_id"]
     finally:
         import asyncio
         asyncio.run(auth_engine.dispose())
