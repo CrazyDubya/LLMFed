@@ -12,11 +12,12 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
-from models.core_models import PlayerDB, WorldDB, WorldInviteDB
+from models.core_models import PlayerDB, WorldDB, WorldInviteDB, WorldSpectatorDB
 
 DEFAULT_EXPIRY_DAYS = 7
 MAX_EXPIRY_DAYS = 30
 MAX_USES = 100
+PLAY, WATCH = "player", "watch"
 
 
 class InviteError(PermissionError):
@@ -33,8 +34,10 @@ def is_host(world: WorldDB, user_id: str) -> bool:
 
 def create_invite(
     db: Session, world: WorldDB, user_id: str,
-    expires_in_days: int = DEFAULT_EXPIRY_DAYS, max_uses: int = 1,
+    expires_in_days: int = DEFAULT_EXPIRY_DAYS, max_uses: int = 1, role: str = PLAY,
 ) -> WorldInviteDB:
+    if role not in (PLAY, WATCH):
+        raise ValueError("role must be player or watch")
     if not 1 <= expires_in_days <= MAX_EXPIRY_DAYS:
         raise ValueError(f"expires_in_days must be 1-{MAX_EXPIRY_DAYS}")
     if not 1 <= max_uses <= MAX_USES:
@@ -45,6 +48,7 @@ def create_invite(
         created_by_user_id=user_id,
         expires_at=_now() + timedelta(days=expires_in_days),
         max_uses=max_uses,
+        role=role,
     )
     db.add(invite)
     db.flush()
@@ -76,12 +80,17 @@ def invite_state(invite: WorldInviteDB) -> str:
     return "open"
 
 
-def _redeem(db: Session, world: WorldDB, code: str | None) -> None:
+def _redeem(db: Session, world: WorldDB, code: str | None, role: str = PLAY) -> None:
     if not code:
         raise InviteError("This world is invite-only. Ask its host for an invite code.")
     invite = db.query(WorldInviteDB).filter_by(code=code.strip(), world_id=world.id).first()
     if invite is None:
         raise InviteError("That invite code isn't for this world.")
+    if (invite.role or PLAY) != role:
+        raise InviteError(
+            "That invite is for watching this world, not playing in it." if role == PLAY
+            else "That invite is for playing in this world. Ask its host for a watch invite."
+        )
     state = invite_state(invite)
     if state != "open":
         raise InviteError({
@@ -112,3 +121,33 @@ def check_join(db: Session, world: WorldDB, user_id: str, invite_code: str | Non
     if is_host(world, user_id):
         return
     _redeem(db, world, invite_code)
+
+
+def watch(db: Session, world: WorldDB, user_id: str, invite_code: str | None) -> WorldSpectatorDB:
+    """Start watching a world with a watch invite. The host and its players are already in it."""
+    if is_host(world, user_id) or db.query(PlayerDB.id).filter_by(world_id=world.id, user_id=user_id).first():
+        raise ValueError("You're already in this world.")
+    if db.query(WorldSpectatorDB.id).filter_by(world_id=world.id, user_id=user_id).first():
+        raise ValueError("You're already watching this world.")
+    _redeem(db, world, invite_code, WATCH)
+    spectator = WorldSpectatorDB(world_id=world.id, user_id=user_id)
+    db.add(spectator)
+    db.flush()
+    return spectator
+
+
+def spectators(db: Session, world_id: str) -> list[WorldSpectatorDB]:
+    return db.query(WorldSpectatorDB).filter_by(world_id=world_id).order_by(
+        WorldSpectatorDB.created_at, WorldSpectatorDB.id,
+    ).all()
+
+
+def is_watching(db: Session, world_id: str, user_id: str) -> bool:
+    return db.query(WorldSpectatorDB.id).filter_by(world_id=world_id, user_id=user_id).first() is not None
+
+
+def stop_watching(db: Session, world_id: str, user_id: str) -> bool:
+    """Remove a watcher. True if they were watching."""
+    return db.query(WorldSpectatorDB).filter_by(world_id=world_id, user_id=user_id).delete(
+        synchronize_session=False,
+    ) == 1

@@ -116,7 +116,20 @@ class WorldInviteDB(Base):
     max_uses = Column(Integer, nullable=False, default=1)
     uses = Column(Integer, nullable=False, default=0)
     revoked_at = Column(DateTime, nullable=True)
+    role = Column(String(10), nullable=False, default="player", server_default="player")  # player or watch
     created_at = Column(DateTime, default=_utc_now)
+
+
+class WorldSpectatorDB(Base):
+    """Someone watching a world: they follow it but play no part in it."""
+    __tablename__ = "world_spectators"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=_utc_now)
+
+    __table_args__ = (UniqueConstraint("world_id", "user_id", name="uq_world_spectators_world_user"),)
 
 
 class WorldStateDB(Base):
