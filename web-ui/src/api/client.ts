@@ -321,6 +321,7 @@ export interface PlayerOptions {
 
 export interface PlayerCreateData extends PlayerOptions {
   world_id: string;
+  invite_code?: string;
 }
 
 export interface ShowSummary {
@@ -588,6 +589,106 @@ export interface PlayerAction {
   processed_at: string | null;
 }
 
+export type InviteRole = 'player' | 'watch';
+
+export interface WorldInvite {
+  id: string;
+  world_id: string;
+  code: string;
+  expires_at: string;
+  max_uses: number;
+  uses: number;
+  revoked_at: string | null;
+  created_at: string | null;
+  state: 'open' | 'used' | 'expired' | 'revoked';
+  role: InviteRole;
+}
+
+export interface TurnPlayer {
+  name: string;
+  player_type: string;
+  is_host: boolean;
+  ready: boolean;
+  days: number | null;
+  is_you: boolean;
+}
+
+export type TickMode = 'host' | 'ready';
+
+export interface TurnStatus {
+  world_id: string;
+  shared: boolean;
+  tick_mode: TickMode;
+  current_tick: number;
+  current_game_date: string;
+  is_host: boolean;
+  can_advance: boolean;
+  you_are_ready: boolean;
+  players: TurnPlayer[];
+}
+
+export interface ReadyResult {
+  advanced: boolean;
+  tick: unknown;
+  turn: TurnStatus;
+}
+
+export interface Spectator {
+  user_id: string;
+  username: string | null;
+  since: string | null;
+  is_you: boolean;
+}
+
+export interface WatchedWorld {
+  world_id: string;
+  name: string;
+  current_game_date: string;
+  since: string | null;
+}
+
+export interface WarPromotion {
+  federation_id: string;
+  name: string;
+  short_name: string | null;
+  player_run: boolean;
+  is_yours: boolean;
+  market_share: number;
+  momentum: number;
+  prestige: number;
+  shows: number;
+  average_rating: number | null;
+  average_tv_rating: number | null;
+  weeks_won: number;
+  best_show: { show_id: string; name: string; game_date: string; rating: number } | null;
+}
+
+export interface WarHeadToHead {
+  federation_id: string;
+  name: string;
+  wins: number;
+  opponent_id: string;
+  opponent_name: string;
+  losses: number;
+  ties: number;
+}
+
+export interface WarWeek {
+  week_of: string;
+  winner_federation_id: string | null;
+  ratings: { federation_id: string; name: string; average_rating: number }[];
+}
+
+export interface PromotionWar {
+  world_id: string;
+  game_date: string;
+  since: string;
+  weeks: number;
+  promotions: WarPromotion[];
+  head_to_head: WarHeadToHead[];
+  recent_weeks: WarWeek[];
+}
+
 const API_BASE = '/game';
 
 export class ApiError extends Error {
@@ -648,7 +749,10 @@ export const api = {
   getMe: (signal?: AbortSignal) => request<User>('/auth/me', { signal }),
 
   // Worlds
-  createNewGame: (data: { world: { name: string }; player: PlayerOptions }) =>
+  createNewGame: (data: {
+    world: { name: string; is_multiplayer?: boolean; max_players?: number };
+    player: PlayerOptions;
+  }) =>
     request<Player & { world_id: string }>('/new-game', { method: 'POST', body: JSON.stringify(data) }),
 
   createWorld: (data: { name: string; description?: string; is_multiplayer?: boolean }) =>
@@ -1020,4 +1124,40 @@ export const api = {
 
   getFederationIdentity: (fedId: string, signal?: AbortSignal) =>
     request<FederationIdentity>(`/federations/${encodeURIComponent(fedId)}/identity`, { signal }),
+  // Shared worlds: invites, turns, watchers and the promotion war
+  createInvite: (worldId: string, data: { role?: InviteRole; max_uses?: number; expires_in_days?: number } = {}) =>
+    request<WorldInvite>(`/worlds/${worldId}/invites`, { method: 'POST', body: JSON.stringify(data) }),
+
+  listInvites: (worldId: string, signal?: AbortSignal) =>
+    request<WorldInvite[]>(`/worlds/${worldId}/invites`, { signal }),
+
+  revokeInvite: (worldId: string, inviteId: string) =>
+    request<WorldInvite>(`/worlds/${worldId}/invites/${inviteId}`, { method: 'DELETE' }),
+
+  getTurn: (worldId: string, signal?: AbortSignal) =>
+    request<TurnStatus>(`/worlds/${worldId}/turn`, { signal }),
+
+  setTickMode: (worldId: string, tickMode: TickMode) =>
+    request<TurnStatus>(`/worlds/${worldId}/turn`, { method: 'PUT', body: JSON.stringify({ tick_mode: tickMode }) }),
+
+  markReady: (worldId: string, days = 1) =>
+    request<ReadyResult>(`/worlds/${worldId}/ready`, { method: 'POST', body: JSON.stringify({ days }) }),
+
+  unmarkReady: (worldId: string) =>
+    request<TurnStatus>(`/worlds/${worldId}/ready`, { method: 'DELETE' }),
+
+  getPromotionWar: (worldId: string, signal?: AbortSignal) =>
+    request<PromotionWar>(`/worlds/${worldId}/promotion-war`, { signal }),
+
+  watchWorld: (worldId: string, inviteCode: string) =>
+    request<Spectator>(`/worlds/${worldId}/spectators`, {
+      method: 'POST', body: JSON.stringify({ invite_code: inviteCode }),
+    }),
+
+  stopWatching: (worldId: string, userId: string) =>
+    request<void>(`/worlds/${worldId}/spectators/${userId}`, { method: 'DELETE' }),
+
+  listWatching: (signal?: AbortSignal) =>
+    request<WatchedWorld[]>('/watching', { signal }),
 };
+

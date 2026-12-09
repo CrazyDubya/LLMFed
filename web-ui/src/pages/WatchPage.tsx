@@ -1,0 +1,101 @@
+import { useState } from 'react';
+import { skipToken, useQuery } from '@tanstack/react-query';
+import { useNavigate, useParams } from 'react-router-dom';
+import { api } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import PromotionWarPanel from '../components/PromotionWarPanel';
+import { getErrorMessage } from '../utils/errors';
+
+/** A world you watch: its standings and its news, with nothing to play. */
+export default function WatchPage() {
+  const { worldId } = useParams<{ worldId: string }>();
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const [leaving, setLeaving] = useState(false);
+  const [leaveError, setLeaveError] = useState('');
+
+  const world = useQuery({
+    queryKey: ['watchWorld', worldId],
+    queryFn: worldId ? ({ signal }) => api.getWorld(worldId, signal) : skipToken,
+    retry: false,
+  });
+  const news = useQuery({
+    queryKey: ['watchNews', worldId, world.data?.current_game_date],
+    queryFn: worldId ? ({ signal }) => api.getNews(worldId, { limit: 15 }, signal) : skipToken,
+    retry: false,
+  });
+
+  const stopWatching = async () => {
+    if (!worldId || !user || leaving) return;
+    setLeaving(true);
+    setLeaveError('');
+    try {
+      await api.stopWatching(worldId, user.id);
+      navigate('/setup');
+    } catch (err) {
+      setLeaveError(getErrorMessage(err));
+      setLeaving(false);
+    }
+  };
+
+  if (!worldId) return null;
+  const articles = Array.isArray(news.data) ? news.data : [];
+
+  return (
+    <div className="min-h-screen bg-[#0f0f14] p-8">
+      <div className="max-w-4xl mx-auto">
+        <header className="flex flex-wrap items-center justify-between gap-3 mb-6">
+          <div>
+            <p className="text-xs uppercase tracking-wide text-gray-500">Watching</p>
+            <h1 className="text-2xl font-bold text-amber-400">{world.data?.name ?? 'Shared world'}</h1>
+            {world.data && <p className="text-sm text-gray-400">{world.data.current_game_date}</p>}
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => navigate('/setup')}
+              className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-200 text-sm rounded"
+            >
+              Back
+            </button>
+            <button
+              type="button"
+              onClick={stopWatching}
+              disabled={leaving}
+              className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 disabled:opacity-50 text-red-300 text-sm rounded"
+            >
+              {leaving ? 'Leaving...' : 'Stop watching'}
+            </button>
+          </div>
+        </header>
+
+        {world.isError && (
+          <p role="alert" className="text-red-400 text-sm mb-4">
+            Could not open this world: {getErrorMessage(world.error)}
+          </p>
+        )}
+        {leaveError && <p role="alert" className="text-red-400 text-sm mb-4">{leaveError}</p>}
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <section className="lg:col-span-2 bg-[#12121a] border border-gray-800 rounded-lg p-4">
+            <h2 className="text-sm font-semibold text-gray-300 mb-3">News</h2>
+            {news.isError && <p role="alert" className="text-xs text-red-400">Could not load the news.</p>}
+            {!news.isError && articles.length === 0 && (
+              <p className="text-xs text-gray-500">{news.isPending ? 'Loading news...' : 'No news yet.'}</p>
+            )}
+            <ul className="space-y-3">
+              {articles.map(a => (
+                <li key={a.id}>
+                  <p className="text-sm text-white">{a.headline}</p>
+                  <p className="text-xs text-gray-500">{a.game_date} · {a.category}</p>
+                  <p className="text-xs text-gray-400 mt-1">{a.body}</p>
+                </li>
+              ))}
+            </ul>
+          </section>
+          <PromotionWarPanel worldId={worldId} dayKey={world.data?.current_game_date} />
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -10,6 +10,7 @@ import ShowViewerPage from './pages/ShowViewerPage';
 import CardBuilderPage from './pages/CardBuilderPage';
 import ShowsHubPage from './pages/ShowsHubPage';
 import TournamentsPage from './pages/TournamentsPage';
+import WatchPage from './pages/WatchPage';
 
 const queryClient = new QueryClient();
 
@@ -69,6 +70,7 @@ function AppRoutes() {
       <Route path="/show/:showId/book" element={<ProtectedRoute><CardBuilderPage /></ProtectedRoute>} />
       <Route path="/shows" element={<ProtectedRoute><ShowsHubPage /></ProtectedRoute>} />
       <Route path="/tournaments/:tournamentId?" element={<ProtectedRoute><TournamentsPage /></ProtectedRoute>} />
+      <Route path="/watch/:worldId" element={<ProtectedRoute><WatchPage /></ProtectedRoute>} />
       <Route path="*" element={<Navigate to="/setup" />} />
     </Routes>
   );

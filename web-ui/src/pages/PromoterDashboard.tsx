@@ -10,6 +10,8 @@ import LiveFeed from '../components/LiveFeed';
 import SchedulerControls from '../components/SchedulerControls';
 import CheckpointsPanel from '../components/CheckpointsPanel';
 import LLMPanel from '../components/LLMPanel';
+import MultiplayerPanel from '../components/MultiplayerPanel';
+import PromotionWarPanel from '../components/PromotionWarPanel';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
@@ -101,6 +103,8 @@ export default function PromoterDashboard() {
   const isNegativeBudget = budget < 0 && roundedBudgetMagnitude > 0;
 
   const [tab, setTab] = useState<TabKey>('warroom');
+  // In a shared world only the host (or a ready check) moves the day on.
+  const [canAdvance, setCanAdvance] = useState(true);
   const lockerRoom = useLockerRoom(federationId, worldData?.current_game_date);
   const pendingRequests = lockerRoom.data?.pending_count ?? 0;
   const creativePlan = useCreativePlan(federationId, worldData?.current_game_date, tab === 'creative');
@@ -161,20 +165,24 @@ export default function PromoterDashboard() {
             <Link to="/tournaments" className="rounded border border-amber-800 px-4 py-2 text-sm text-amber-300 hover:bg-amber-950">
               Tournaments
             </Link>
-            <button
-              onClick={() => advanceDay(1)}
-              disabled={dayActionPending}
-              className="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
-            >
-              {advancing ? 'Advancing...' : 'Next Day'}
-            </button>
-            <button
-              onClick={() => advanceDay(7)}
-              disabled={dayActionPending}
-              className="px-4 py-2 bg-amber-700 hover:bg-amber-600 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
-            >
-              Next Week
-            </button>
+            {canAdvance && (
+              <>
+                <button
+                  onClick={() => advanceDay(1)}
+                  disabled={dayActionPending}
+                  className="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
+                >
+                  {advancing ? 'Advancing...' : 'Next Day'}
+                </button>
+                <button
+                  onClick={() => advanceDay(7)}
+                  disabled={dayActionPending}
+                  className="px-4 py-2 bg-amber-700 hover:bg-amber-600 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
+                >
+                  Next Week
+                </button>
+              </>
+            )}
             <button onClick={exitGame} className="text-gray-500 hover:text-gray-300 text-sm">Exit</button>
           </div>
         </div>
@@ -640,6 +648,8 @@ export default function PromoterDashboard() {
             <LiveFeed events={eventLog} connected={wsConnected} />
           </div>
           <div className="space-y-4">
+            <MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={t => setCanAdvance(!t.shared || t.can_advance)} />
+            <PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} />
             <SchedulerControls />
             <CheckpointsPanel worldId={worldId} />
             <LLMPanel worldId={worldId} />
