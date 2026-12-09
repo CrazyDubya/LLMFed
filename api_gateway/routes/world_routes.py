@@ -22,7 +22,7 @@ from models.game_schemas import (
 from models.game_models import (
     PlayerActionDB, GameNarrativeLogDB, WorldNewsDB,
 )
-from game_service import invite_service, llm_policy, turn_service
+from game_service import invite_service, llm_policy, tick_feed, turn_service
 from game_service.player_action_handler import get_signing_salary
 from game_service.world_service import (
     create_new_game, create_world, join_world, get_world, get_player_for_user,
@@ -294,10 +294,10 @@ def _advance_world(db: Session, world_id: str, days: int, user: TokenData) -> tu
     if not turn_service.may_advance(world, user.user_id, user.role == "admin"):
         hint = " Mark yourself ready instead." if turn_service.tick_mode(world) == turn_service.READY else ""
         raise HTTPException(status_code=403, detail="Only the host can advance this world." + hint)
-    return _run_tick(db, world_id, days)
+    return _run_tick(db, world_id, days, user)
 
 
-def _run_tick(db: Session, world_id: str, days: int) -> tuple[dict, WorldTickStatus]:
+def _run_tick(db: Session, world_id: str, days: int, user: TokenData) -> tuple[dict, WorldTickStatus]:
     try:
         from game_service.snapshot_service import get_world_lock
 
@@ -310,7 +310,10 @@ def _run_tick(db: Session, world_id: str, days: int) -> tuple[dict, WorldTickSta
             PlayerActionDB.status == "pending",
         ).count()
 
-        events_today = result["day_results"][-1]["events"] if result["day_results"] else []
+        # Only the lines this player may see: a rival's own plans stay with them.
+        events_today = tick_feed.events_for(
+            result["day_results"][-1], user.user_id, user.role == "admin",
+        ) if result["day_results"] else []
 
         return result, WorldTickStatus(
             world_id=world_id,
@@ -402,7 +405,7 @@ def _mark_ready(db: Session, world_id: str, days: int, user: TokenData) -> tuple
         db.commit()
         result, tick = (None, None)
         if days_to_go:
-            result, tick = _run_tick(db, world_id, days_to_go)
+            result, tick = _run_tick(db, world_id, days_to_go, user)
             db.refresh(world)
     return result, ReadyResult(
         advanced=tick is not None, tick=tick,

@@ -79,10 +79,11 @@ def test_shortlist_is_shared_but_isolated_by_federation_and_world(scouting):
     assert board.json() == [
         {"wrestler_id": "prospect", "wrestler_name": "Nova Reyes", "status": "free_agent", "signed_federation_name": None},
     ]
-    for fed in ("rival-fed", "away-fed"):
-        res = client.get(f"/game/federations/{fed}/scouting-shortlist", headers=auth("promoter"))
-        assert res.status_code == 200, res.text
-        assert res.json() == []
+    res = client.get("/game/federations/away-fed/scouting-shortlist", headers=auth("promoter"))
+    assert res.status_code == 200, res.text
+    assert res.json() == []
+    # A rival promotion's shortlist is private to it.
+    assert client.get("/game/federations/rival-fed/scouting-shortlist", headers=auth("promoter")).status_code == 404
     assert client.delete(f"{HOME}/prospect", headers=auth("rival")).status_code == 403
     assert client.delete(f"{HOME}/prospect", headers=auth("co-promoter")).status_code == 204
     assert client.get(HOME, headers=auth("promoter")).json() == []

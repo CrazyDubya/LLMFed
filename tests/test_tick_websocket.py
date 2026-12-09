@@ -20,6 +20,11 @@ FINAL_TICK = 5
 def broadcast(monkeypatch):
     broadcaster = AsyncMock()
     monkeypatch.setattr(websocket_hub.manager, "broadcast_to_world", broadcaster)
+
+    async def send_each(world_id, build):
+        await broadcaster(world_id, build("promoter", False))
+
+    monkeypatch.setattr(websocket_hub.manager, "send_each", send_each)
     return broadcaster
 
 

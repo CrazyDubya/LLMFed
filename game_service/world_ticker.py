@@ -18,7 +18,8 @@ from game_service.tag_team_data import generate_tag_team_name
 from game_service.ticker_query_helpers import (
     get_active_wrestlers, get_npc_federations, get_active_federations,
 )
-from game_service import inter_federation_service, llm_policy, multiplayer_service, rng
+from game_service import inter_federation_service, llm_policy, multiplayer_service, rng, tick_feed
+from models.core_models import PlayerDB
 from models import ids
 from game_service.lifecycle_constants import (
     PUSH_COLD_ACT_MARGIN,
@@ -123,7 +124,8 @@ class WorldTicker:
         self.world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
         if not self.world:
             raise ValueError(f"World {world_id} not found")
-        self.events: List[str] = []
+        self.feed: list = []
+        self.events: List[str] = tick_feed.PublicLines(self.feed)
 
     def tick(self, days: int = 1) -> dict:
         """Advance the world by N game days in one transaction."""
@@ -159,7 +161,8 @@ class WorldTicker:
 
     def _run_day(self) -> dict:
         """Process one game day."""
-        self.events = []
+        self.feed = []  # every line in order, each for everyone or only some users
+        self.events = tick_feed.PublicLines(self.feed)  # the public lines
         old_date = self.world.current_game_date
         new_date = advance_game_date(old_date)
 
@@ -229,7 +232,8 @@ class WorldTicker:
         return {
             "game_date": new_date,
             "tick": tick,
-            "events": self.events,
+            "events": list(self.events),
+            "feed": self.feed,
         }
 
     # ------------------------------------------------------------------
@@ -254,7 +258,7 @@ class WorldTicker:
                 action.status = "completed"
                 action.result = result
                 action.processed_at = datetime.now(timezone.utc)
-                self.events.append(f"Processed action: {action.action_type}")
+                self._private_event(f"Processed action: {action.action_type}", player_ids=[action.player_id])
                 if target:
                     signed_today[target] = action.player_id
             except Exception as e:
@@ -395,7 +399,7 @@ class WorldTicker:
                 GameFederationDB.is_active.is_(True),
             ).all():
                 for line in creative_plan_service.sync_player_vision(self.db, fed, game_date):
-                    self.events.append(f"[CREATIVE] {fed.short_name}: {line}")
+                    self._private_event(f"[CREATIVE] {fed.short_name}: {line}", federation_ids=[fed.id])
         self._safe_tick("Player creative plan sync", _tick)
 
     def _npc_vision_check(self, fed: GameFederationDB, game_date: str):
@@ -1229,7 +1233,10 @@ class WorldTicker:
             answered = intent_service.expire_intents(self.db, self.world.id, game_date)
             answered += intent_service.resolve_npc_intents(self.db, self.world.id, game_date)
             for intent in answered:
-                self.events.append(intent_service.describe(self.db, intent))
+                self._private_event(
+                    intent_service.describe(self.db, intent),
+                    federation_ids=[intent.federation_id], wrestler_ids=[intent.wrestler_id],
+                )
         except Exception as e:
             logger.error("Intent expiry failed: %s", e, exc_info=True)
         try:
@@ -1479,6 +1486,30 @@ class WorldTicker:
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    def _private_event(self, text: str, *, player_ids=(), federation_ids=(), wrestler_ids=()):
+        """A feed line about players' own plans: only they (and admins) see it.
+
+        A line that touches no player (an NPC booker answering an NPC wrestler)
+        stays public, as before.
+        """
+        filters = []
+        if player_ids:
+            filters.append(PlayerDB.id.in_([p for p in player_ids if p]))
+        if federation_ids:
+            filters.append(PlayerDB.federation_id.in_([f for f in federation_ids if f]))
+        if wrestler_ids:
+            filters.append(PlayerDB.wrestler_id.in_([w for w in wrestler_ids if w]))
+        users = set()
+        if filters:
+            from sqlalchemy import or_
+            users = {user_id for (user_id,) in self.db.query(PlayerDB.user_id).filter(
+                PlayerDB.world_id == self.world.id, PlayerDB.is_active.is_(True), or_(*filters),
+            )}
+        if users:
+            self.feed.append(tick_feed.entry(text, users))
+        else:
+            self.events.append(text)
 
     def _log_event(self, event_type: str, description: str,
                    involved: list = None, importance: int = 5):
