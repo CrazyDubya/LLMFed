@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 
 from agent_service.database import get_db_sync
 from api_gateway.main import app
-from api_gateway.security import get_current_user
+from api_gateway.security import TokenData, get_current_user
 from game_service.fan_service import (
     FanArchetype,
     FanSegment,
@@ -36,7 +36,7 @@ def audience_game(tmp_path, monkeypatch):
             yield db
 
     monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_db)
-    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: "spectator")
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(user_id="spectator", role="admin"))
     try:
         with sessions() as db, TestClient(app, base_url="http://localhost") as client:
             world = WorldDB(id="world", name="Audience World", current_game_date="2026-01-01")
@@ -121,8 +121,9 @@ def test_audience_no_data_and_world_scope(audience_game):
     assert client.get(f"/game/worlds/{world.id}/federations/legacy/audience").status_code == 404
 
 
-def test_audience_pages_keep_date_creation_and_id_order(audience_game):
+def test_audience_pages_keep_date_creation_and_id_order(audience_game, monkeypatch):
     db, client, world, fed = audience_game
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(user_id="owner"))
     url = f"/game/worlds/{world.id}/federations/{fed.id}/audience"
     newest_date, older_date = "2026-01-02", "2026-01-01"
     newest_created, older_created = datetime(2026, 1, 2), datetime(2026, 1, 1)
@@ -169,6 +170,32 @@ def test_audience_pages_keep_date_creation_and_id_order(audience_game):
         assert response.json()["message"] == "Invalid audience history cursor"
     assert client.get(url, params={"limit": 0}).status_code == 422
     assert client.get(url, params={"limit": 101}).status_code == 422
+
+
+def test_outsider_cannot_read_audience_pages_or_current(audience_game, monkeypatch):
+    db, client, world, fed = audience_game
+    url = f"/game/worlds/{world.id}/federations/{fed.id}/audience"
+    db.add_all(
+        ShowDB(
+            id=f"completed-{i}", name="Completed Show", world_id=world.id,
+            federation_id=fed.id, game_date="2026-01-01", is_completed=True,
+        )
+        for i in range(2)
+    )
+    db.commit()
+    cursor = client.get(url, params={"limit": 1}).json()["next_cursor"]
+    assert cursor
+
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(user_id="outsider"))
+    for path, params in (
+        (url, {}),
+        (url, {"cursor": cursor}),
+        (url, {"cursor": "missing"}),
+        (f"{url}/current", {}),
+    ):
+        response = client.get(path, params=params)
+        assert response.status_code == 404
+        assert response.json()["message"] == "World not found"
 
 
 class TestFanSegment:

@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_write_access
+from api_gateway.dependencies import can_read_world, require_world_read_access, require_world_write_access
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     AudienceCurrent,
@@ -43,15 +43,28 @@ router = APIRouter(prefix="/game", tags=["game-federation"])
 # Federation endpoints
 # ---------------------------------------------------------------------------
 
+FEDERATION_MONEY = ("budget", "weekly_revenue", "weekly_expenses", "tv_deal_value")
+
+
+def _federation_view(federation: GameFederationDB, show_money: bool) -> FederationResponse:
+    """A federation as anyone may watch it; its money only for players in its world."""
+    view = FederationResponse.model_validate(federation)
+    if not show_money:
+        for field in FEDERATION_MONEY:
+            setattr(view, field, None)
+    return view
+
+
 @router.get("/worlds/{world_id}/federations", response_model=List[FederationResponse])
 def api_list_federations(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """List all federations in a world."""
+    """List all federations in a world. Their money only for players in the world."""
     feds = get_world_federations(db, world_id)
-    return [FederationResponse.model_validate(f) for f in feds]
+    show_money = can_read_world(db, current_user, world_id)
+    return [_federation_view(f, show_money) for f in feds]
 
 
 @router.get("/federations/{federation_id}", response_model=FederationResponse)
@@ -60,12 +73,12 @@ def api_get_federation(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Get federation details."""
+    """Get federation details. Its money only for players in its world."""
     try:
         fed = get_federation(db, federation_id)
-        return FederationResponse.model_validate(fed)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    return _federation_view(fed, can_read_world(db, current_user, fed.world_id))
 
 
 @router.get("/federations/{federation_id}/roster", response_model=List[WrestlerResponse])
@@ -79,7 +92,8 @@ def api_get_roster(
     return [WrestlerResponse.model_validate(w) for w in wrestlers]
 
 
-def _audience_current(db: Session, world_id: str, federation_id: str) -> dict | None:
+def _audience_current(db: Session, current_user: TokenData, world_id: str, federation_id: str) -> dict | None:
+    require_world_read_access(db, current_user, world_id)
     fed = db.query(GameFederationDB.fan_base_snapshot).filter(
         GameFederationDB.id == federation_id,
         GameFederationDB.world_id == world_id,
@@ -102,7 +116,7 @@ def api_get_federation_audience_current(
     db: Session = Depends(get_db_sync),
 ):
     """Get current audience estimates without loading show history."""
-    return _audience_current(db, world_id, federation_id)
+    return _audience_current(db, current_user, world_id, federation_id)
 
 
 @router.get(
@@ -118,7 +132,7 @@ def api_get_federation_audience(
     db: Session = Depends(get_db_sync),
 ):
     """Get current audience estimates and one page of completed shows, newest first."""
-    current = _audience_current(db, world_id, federation_id)
+    current = _audience_current(db, current_user, world_id, federation_id)
     completed = db.query(ShowDB.id, ShowDB.name, ShowDB.game_date, ShowDB.audience_impact).filter(
         ShowDB.world_id == world_id,
         ShowDB.federation_id == federation_id,
@@ -219,8 +233,9 @@ def api_list_scouting_shortlist(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """List a federation's prospects and their current availability."""
+    """List a federation's prospects and their current availability. Players in its world only."""
     federation = _scouting_federation(db, federation_id)
+    require_world_read_access(db, current_user, federation.world_id)
     rows = (
         db.query(GameWrestlerDB.id, GameWrestlerDB.name, GameWrestlerDB.is_active, GameFederationDB.name)
         .select_from(ScoutingShortlistEntryDB)

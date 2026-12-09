@@ -154,21 +154,27 @@ class TestRestoreSnapshot:
             with TestClient(app, base_url="http://localhost") as client:
                 response = client.post("/game/snapshots", json={"world_id": world_with_data.id})
                 assert response.status_code == 201, response.text
+                snapshot_id = response.json()["snapshot_id"]
                 response = client.post("/game/snapshots/restore", json={
-                    "snapshot_id": response.json()["snapshot_id"], "create_new_world": True,
+                    "snapshot_id": snapshot_id, "create_new_world": True,
                 })
                 assert response.status_code == 200, response.text
                 result = response.json()
         else:
+            snapshot_id = None
             snapshot = create_snapshot(db_session, world_with_data.id)
             result = restore_snapshot(db_session, snapshot["data"])
         db_session.expire_all()
         branch_id = result["world_id"]
         branch = db_session.get(WorldDB, branch_id)
+        branch_config = dict(branch.world_config)
+        lineage = branch_config.pop("lineage")
+        assert lineage["origin_world_id"] == world_with_data.id
+        assert lineage["snapshot_id"] == snapshot_id
         new_ids = {w.name: w.id for w in db_session.query(GameWrestlerDB).filter_by(world_id=branch_id)}
         new_fed = db_session.query(GameFederationDB).filter_by(world_id=branch_id).one()
         assert set(new_ids.values()).isdisjoint(w.id for w in wrestlers)
-        assert branch.world_config == {
+        assert branch_config == {
             **config,
             "pending_match_requests": [{**config["pending_match_requests"][0],
                                         "wrestler_id": new_ids["A"], "opponent_id": new_ids["B"],

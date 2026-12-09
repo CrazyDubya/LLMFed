@@ -157,10 +157,11 @@ class FederationResponse(BaseModel):
     description: Optional[str]
     is_npc: bool
     prestige: int
-    budget: float
-    weekly_revenue: float
-    weekly_expenses: float
-    tv_deal_value: float
+    # Money is None for a viewer who isn't a player in the world.
+    budget: Optional[float]
+    weekly_revenue: Optional[float]
+    weekly_expenses: Optional[float]
+    tv_deal_value: Optional[float]
     home_region: str
     style: str
     is_active: bool

@@ -47,7 +47,7 @@ def db_session():
 def analytics_client(db_session):
     overrides = app.dependency_overrides.copy()
     app.dependency_overrides[get_db_sync] = lambda: db_session
-    app.dependency_overrides[get_current_user] = lambda: TokenData(user_id="analytics-user")
+    app.dependency_overrides[get_current_user] = lambda: TokenData(user_id="analytics-user", role="admin")
     try:
         yield TestClient(app, base_url="http://localhost")
     finally:

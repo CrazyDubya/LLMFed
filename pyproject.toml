@@ -12,7 +12,7 @@ dependencies = [
     "fastapi>=0.100",
     "uvicorn[standard]",
     "sqlalchemy",
-    "alembic",
+    "alembic>=1.13.3",
     "psycopg2-binary",
     "pydantic>=2.0,<3",
     "python-dotenv",

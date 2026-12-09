@@ -8,12 +8,11 @@ function recordText({ wins, losses, draws }: Career['record']) {
 /**
  * What the wrestler remembers of their career: all-time record, a line per
  * year, and the last twelve months. Memories are written on the 1st of each
- * game month, so this reloads when `dayKey`'s month changes.
+ * game month, but the all-time record changes with every match, so this
+ * reloads each game day (whenever `dayKey` changes).
  */
 export default function CareerSoFar({ wrestlerId, dayKey }: { wrestlerId: string; dayKey?: string | null }) {
   const [career, setCareer] = useState<Career | 'error' | null>(null);
-  const month = dayKey ? dayKey.slice(0, 7) : null;
-
   useEffect(() => {
     const controller = new AbortController();
     api.getWrestlerCareer(wrestlerId, controller.signal)
@@ -23,7 +22,7 @@ export default function CareerSoFar({ wrestlerId, dayKey }: { wrestlerId: string
       })
       .catch(() => { if (!controller.signal.aborted) setCareer('error'); });
     return () => controller.abort();
-  }, [wrestlerId, month]);
+  }, [wrestlerId, dayKey]);
 
   return (
     <section aria-labelledby="career-so-far" className="mt-6 border-t border-gray-800 pt-5">

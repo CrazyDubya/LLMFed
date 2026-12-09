@@ -26,6 +26,11 @@ SEED_REPLAY = "replay"
 SEED_ALTERNATE = "alternate"
 SEED_MODES = (SEED_REPLAY, SEED_ALTERNATE)
 
+# world_config key holding where a branch came from (see _branch_lineage).
+LINEAGE_KEY = "lineage"
+# The rows a timeline comparison lines up across branches.
+LINEAGE_TABLES = ("game_wrestlers", "game_federations", "championships")
+
 _world_locks_guard = threading.Lock()
 _world_locks: Dict[str, threading.RLock] = {}
 
@@ -41,8 +46,12 @@ def get_world_lock(world_id: str) -> threading.RLock:
 
 
 def _mint_federation_id(orig_id: str, used_ids: set) -> str:
-    """Mint a fresh UUIDv4 whose crc32 % 7 matches orig_id's weekly show day."""
-    target_day = zlib.crc32(orig_id.encode()) % 7
+    """Mint a fresh UUIDv4 whose crc32 % 7 matches orig_id's weekly show day.
+
+    The ticker hashes a seeded (world-namespaced) id without its namespace,
+    so the target day comes from the same stable key.
+    """
+    target_day = zlib.crc32(ids.stable_key(orig_id).encode()) % 7
     new_id = str(uuid.uuid4())
     if new_id not in used_ids and new_id != orig_id and zlib.crc32(new_id.encode()) % 7 == target_day:
         return new_id
@@ -295,6 +304,7 @@ def restore_snapshot(
     branch_name: Optional[str] = None,
     seed_mode: str = SEED_REPLAY,
     seed: Optional[int] = None,
+    snapshot_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Restore a world state from a compressed snapshot blob.
 
@@ -307,6 +317,9 @@ def restore_snapshot(
     None), so the days after it go differently. Ids minted from the source
     world's seed are moved into the new world's namespace in the same order,
     so a replaying branch also books, sorts and names things the same way.
+
+    A branch records its lineage in ``world_config["lineage"]`` (see
+    ``_branch_lineage``); ``snapshot_id`` is the checkpoint it came from.
 
     Returns metadata about the restored world.
     """
@@ -362,7 +375,8 @@ def restore_snapshot(
                     # order and stable_key (show day, booth, fan voice).
                     minted_id = ids.rebase(row["id"], new_world_id)
                     if minted_id in used_ids:
-                        minted_id = str(uuid.uuid4())
+                        minted_id = (_mint_federation_id(row["id"], used_ids)
+                                     if table_name == "game_federations" else str(uuid.uuid4()))
                 elif table_name == "game_federations":
                     minted_id = _mint_federation_id(row["id"], used_ids)
                 else:
@@ -449,6 +463,13 @@ def restore_snapshot(
     if player_links:
         _reattach_player_links(db, player_links, tables, id_map)
 
+    if create_new_world:
+        lineage = _branch_lineage(state["world"], tables, id_map, snapshot_id)
+        world_row = db.get(model_by_table["worlds"], new_world_id)
+        world_row.world_config = {**(world_row.world_config or {}), LINEAGE_KEY: lineage}
+        config[LINEAGE_KEY] = lineage
+        db.flush()
+
     created_player_payload = None
     if create_new_world:
         created_player = _setup_branch_player_and_npcs(
@@ -482,6 +503,48 @@ def restore_snapshot(
         "player": created_player_payload,
         "seed": rng.normalize_seed(config.get(rng.SEED_KEY)),
         "seed_mode": seed_mode,
+    }
+
+
+def _branch_lineage(source_world: dict, tables: dict, id_map: Dict[str, str],
+                    snapshot_id: Optional[str]) -> Dict[str, Any]:
+    """Where a new branch came from, so two timelines can be lined up later.
+
+    ``origin_world_id`` is the first world in the chain (a branch of a branch
+    keeps its grandparent's origin), ``path`` lists every world in the chain
+    from the origin to the parent with the date this line left it, and
+    ``id_map`` maps each origin
+    wrestler, federation and championship id to its id in this branch.
+    Rows that were born after the origin (a later signing, a new title) have
+    no origin id and are left out; rows skipped as orphans on restore are
+    left out too, since they are not in this world.
+    """
+    source_id = source_world.get("id")
+    parent = (source_world.get("world_config") or {}).get(LINEAGE_KEY)
+    parent = parent if isinstance(parent, dict) else None
+    branch_map: Dict[str, Dict[str, str]] = {}
+    for table_name in LINEAGE_TABLES:
+        present = {row.get("id") for row in tables.get(table_name, [])}
+        to_branch = {old: id_map[old] for old in present if old in id_map}
+        if parent is None:
+            branch_map[table_name] = to_branch
+        else:
+            parent_map = (parent.get("id_map") or {}).get(table_name) or {}
+            branch_map[table_name] = {
+                origin: to_branch[mid]
+                for origin, mid in parent_map.items() if mid in to_branch
+            }
+    branched_at = source_world.get("current_game_date")
+    path = [dict(step) for step in (parent or {}).get("path") or [] if isinstance(step, dict)]
+    path.append({"world_id": source_id, "branched_at_date": branched_at})
+    return {
+        "origin_world_id": (parent or {}).get("origin_world_id") or source_id,
+        "parent_world_id": source_id,
+        "snapshot_id": snapshot_id,
+        "branched_at_date": branched_at,
+        "branched_at_tick": source_world.get("current_tick"),
+        "path": path,
+        "id_map": branch_map,
     }
 
 

@@ -481,6 +481,60 @@ export interface SnapshotRestoreResult {
   seed_mode?: BranchSeedMode;
 }
 
+/** One of the user's other worlds, for the timeline compare picker. */
+export interface RelatedTimeline {
+  world_id: string;
+  name: string;
+  game_date: string;
+  /** True when it shares this world's first world (lined up by id, not name). */
+  related: boolean;
+  branched_at_date: string | null;
+  split_date: string | null;
+}
+
+export interface TimelineRecord {
+  wins: number;
+  losses: number;
+  draws: number;
+}
+
+export interface FederationFinances {
+  budget: number;
+  momentum: number;
+  market_share: number;
+}
+
+export interface TimelineComparison {
+  world_a: { id: string; name: string; game_date: string };
+  world_b: { id: string; name: string; game_date: string };
+  origin_world_id: string | null;
+  matched_by: 'lineage' | 'name';
+  split_date: string | null;
+  warnings: string[];
+  first_divergence: {
+    date: string;
+    show: string;
+    kind: 'winner' | 'card';
+    a: string | null;
+    b: string | null;
+  } | null;
+  champions: {
+    title: string;
+    a: string | null;
+    b: string | null;
+    in_a: boolean;
+    in_b: boolean;
+    same: boolean;
+  }[];
+  title_changes: Record<'a' | 'b', { date: string; title: string; champion: string }[]>;
+  most_popular: Record<'a' | 'b', { name: string; popularity: number }[]>;
+  feuds: Record<'a' | 'b', { name: string; heat: number; wrestlers: string[] }[]>;
+  federations: { name: string; a: FederationFinances | null; b: FederationFinances | null }[];
+  records: { name: string; a: TimelineRecord; b: TimelineRecord }[];
+  big_moments: Record<'only_in_a' | 'only_in_b', { date: string; description: string }[]>;
+  recap: string;
+}
+
 /** replay: the branch keeps the world's seed. alternate: a new seed (given or random). */
 export type BranchSeedMode = 'replay' | 'alternate';
 
@@ -916,6 +970,16 @@ export const api = {
 
   deleteSnapshot: (snapshotId: string) =>
     request<void>(`/snapshots/${encodeURIComponent(snapshotId)}`, { method: 'DELETE' }),
+
+  // Timeline compare
+  listTimelines: (worldId: string, signal?: AbortSignal) =>
+    request<RelatedTimeline[]>(`/worlds/${encodeURIComponent(worldId)}/timelines`, { signal }),
+
+  compareTimelines: (worldId: string, otherWorldId: string, signal?: AbortSignal) =>
+    request<TimelineComparison>(
+      `/worlds/${encodeURIComponent(worldId)}/compare/${encodeURIComponent(otherWorldId)}`,
+      { signal },
+    ),
 
   // Per-world LLM settings and spend
   getLLMUsage: (worldId: string, signal?: AbortSignal) =>

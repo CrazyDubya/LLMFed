@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_write_access
+from api_gateway.dependencies import require_world_read_access, require_world_write_access
 from api_gateway.security import TokenData, get_current_user
 from game_service import llm_policy
 from game_service.world_service import get_world
@@ -39,6 +39,7 @@ def api_get_llm_settings(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
+    require_world_read_access(db, current_user, world_id)
     world = _world_or_404(db, world_id)
     return {
         "world_id": world.id,
@@ -89,6 +90,7 @@ def api_get_llm_usage(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
+    require_world_read_access(db, current_user, world_id)
     world = _world_or_404(db, world_id)
     if days < 1 or days > llm_policy.USAGE_HISTORY_DAYS:
         raise HTTPException(
