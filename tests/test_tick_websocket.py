@@ -34,7 +34,7 @@ def tick_result(*days):
 
 
 async def manual_tick(monkeypatch, result, *, advance=None):
-    world = SimpleNamespace(current_game_date=FINAL_DATE, current_tick=FINAL_TICK)
+    world = SimpleNamespace(current_game_date=FINAL_DATE, current_tick=FINAL_TICK, is_multiplayer=False)
     db = Mock()
     db.query.return_value.filter.return_value.count.return_value = 0
     ticker = Mock()

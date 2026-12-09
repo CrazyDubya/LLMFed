@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
+from api_gateway.dependencies import require_host_if_shared
 from api_gateway.security import get_current_user, TokenData
 from game_service.snapshot_service import (
     BranchPlayerMissingError,
@@ -120,6 +121,7 @@ def api_create_snapshot(
 ):
     """Create and persist a named checkpoint of the current world state."""
     _require_world_access(db, current_user.user_id, body.world_id)
+    require_host_if_shared(db, current_user, body.world_id, "save checkpoints")
     try:
         snap = save_snapshot(
             db,
@@ -166,6 +168,7 @@ def api_delete_snapshot(
     if snap is None:
         raise HTTPException(status_code=404, detail="Snapshot not found")
     _require_world_access(db, current_user.user_id, snap.world_id)
+    require_host_if_shared(db, current_user, snap.world_id, "delete checkpoints")
     delete_snapshot(db, snapshot_id)
     return Response(status_code=204)
 
@@ -181,6 +184,8 @@ def api_restore_snapshot(
     if snap is None:
         raise HTTPException(status_code=404, detail="Snapshot not found")
     source_player = _require_world_access(db, current_user.user_id, snap.world_id)
+    # A rewind moves everyone back, and a branch copies every promotion's private plans.
+    require_host_if_shared(db, current_user, snap.world_id, "restore or branch checkpoints")
 
     branch_name = None
     if body.create_new_world:

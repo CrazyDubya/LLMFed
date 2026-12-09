@@ -17,11 +17,12 @@ from models.game_schemas import (
     NarrativeLogResponse, WorldNewsResponse, WorldTickStatus,
     PromoRequest, PromoResponse,
     WorldInviteCreate, WorldInviteResponse,
+    TurnStatus, TurnSettings, ReadyRequest, ReadyResult,
 )
 from models.game_models import (
     PlayerActionDB, GameNarrativeLogDB, WorldNewsDB,
 )
-from game_service import invite_service, llm_policy
+from game_service import invite_service, llm_policy, turn_service
 from game_service.player_action_handler import get_signing_salary
 from game_service.world_service import (
     create_new_game, create_world, join_world, get_world, get_player_for_user,
@@ -274,21 +275,29 @@ async def api_advance_world(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Advance the world by N game days."""
-    result, response = await run_in_threadpool(_advance_world, db, world_id, days, current_user.user_id)
+    """Advance the world by N game days. In a shared world, only its host may."""
+    result, response = await run_in_threadpool(_advance_world, db, world_id, days, current_user)
     await websocket_hub.publish_tick(world_id, result, auto=False)
     return response
 
 
-def _advance_world(db: Session, world_id: str, days: int, user_id: str) -> tuple[dict, WorldTickStatus]:
+def _advance_world(db: Session, world_id: str, days: int, user: TokenData) -> tuple[dict, WorldTickStatus]:
     try:
-        get_player_for_user(db, user_id, world_id)
+        get_player_for_user(db, user.user_id, world_id)
     except ValueError:
         raise HTTPException(status_code=404, detail="No player in this world")
 
     if days < 1 or days > 30:
         raise HTTPException(status_code=400, detail="days must be 1-30")
 
+    world = get_world(db, world_id)
+    if not turn_service.may_advance(world, user.user_id, user.role == "admin"):
+        hint = " Mark yourself ready instead." if turn_service.tick_mode(world) == turn_service.READY else ""
+        raise HTTPException(status_code=403, detail="Only the host can advance this world." + hint)
+    return _run_tick(db, world_id, days)
+
+
+def _run_tick(db: Session, world_id: str, days: int) -> tuple[dict, WorldTickStatus]:
     try:
         from game_service.snapshot_service import get_world_lock
 
@@ -312,6 +321,112 @@ def _advance_world(db: Session, world_id: str, days: int, user_id: str) -> tuple
         )
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# Turns: who advances the day in a shared world
+# ---------------------------------------------------------------------------
+
+def _world_player(db: Session, user: TokenData, world_id: str):
+    try:
+        world = get_world(db, world_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="World not found")
+    try:
+        player = get_player_for_user(db, user.user_id, world_id)
+    except ValueError:
+        if user.role != "admin":
+            raise HTTPException(status_code=404, detail="No player in this world")
+        player = None
+    return world, player
+
+
+@router.get("/worlds/{world_id}/turn", response_model=TurnStatus)
+def api_get_turn(
+    world_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Who advances the day here, and who is ready. Players in the world only."""
+    world, player = _world_player(db, current_user, world_id)
+    return turn_service.status(db, world, player, current_user.role == "admin")
+
+
+@router.put("/worlds/{world_id}/turn", response_model=TurnStatus)
+def api_set_turn_mode(
+    world_id: str,
+    data: TurnSettings,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Choose host-only advancing or a ready check. The host of a shared world only."""
+    world, player = _world_player(db, current_user, world_id)
+    if not turn_service.is_shared(world):
+        raise HTTPException(status_code=400, detail="Only a multiplayer world has turns to set.")
+    if current_user.role != "admin" and not invite_service.is_host(world, current_user.user_id):
+        raise HTTPException(status_code=403, detail="Only the host can change how the day advances.")
+    turn_service.set_tick_mode(world, data.tick_mode)
+    db.commit()
+    return turn_service.status(db, world, player, current_user.role == "admin")
+
+
+@router.post("/worlds/{world_id}/ready", response_model=ReadyResult)
+async def api_mark_ready(
+    world_id: str,
+    data: ReadyRequest = ReadyRequest(),
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Say you're ready for the day to move on. When everyone is, the world advances
+    by the fewest days anyone asked for."""
+    result, response = await run_in_threadpool(_mark_ready, db, world_id, data.days, current_user)
+    if result is not None:
+        await websocket_hub.publish_tick(world_id, result, auto=False)
+    return response
+
+
+def _mark_ready(db: Session, world_id: str, days: int, user: TokenData) -> tuple[dict | None, ReadyResult]:
+    from game_service.snapshot_service import get_world_lock
+
+    world, player = _world_player(db, user, world_id)
+    if player is None:
+        raise HTTPException(status_code=404, detail="No player in this world")
+    # One lock around the vote and the tick, so the last two votes can't both advance the day.
+    with get_world_lock(world_id):
+        db.refresh(world)
+        try:
+            days_to_go = turn_service.mark_ready(db, world, player, days)
+        except ValueError as e:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(e))
+        db.commit()
+        result, tick = (None, None)
+        if days_to_go:
+            result, tick = _run_tick(db, world_id, days_to_go)
+            db.refresh(world)
+    return result, ReadyResult(
+        advanced=tick is not None, tick=tick,
+        turn=turn_service.status(db, world, player, user.role == "admin"),
+    )
+
+
+@router.delete("/worlds/{world_id}/ready", response_model=TurnStatus)
+def api_unmark_ready(
+    world_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Take back your ready mark before everyone else is ready."""
+    from game_service.snapshot_service import get_world_lock
+
+    world, player = _world_player(db, current_user, world_id)
+    if player is None:
+        raise HTTPException(status_code=404, detail="No player in this world")
+    with get_world_lock(world_id):
+        db.refresh(world)
+        turn_service.unmark_ready(db, world, player)
+        db.commit()
+    return turn_service.status(db, world, player, current_user.role == "admin")
 
 
 # ---------------------------------------------------------------------------

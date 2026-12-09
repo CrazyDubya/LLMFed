@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_read_access, require_world_write_access
+from api_gateway.dependencies import require_host_if_shared, require_world_read_access, require_world_write_access
 from api_gateway.security import TokenData, get_current_user
 from game_service import llm_policy
 from game_service.world_service import get_world
@@ -60,6 +60,7 @@ def api_update_llm_settings(
 ) -> Dict[str, Any]:
     world = _world_or_404(db, world_id)
     require_world_write_access(db, current_user, world_id)
+    require_host_if_shared(db, current_user, world_id, "change AI settings")
 
     if data.mode is not None and data.mode not in llm_policy.MODES:
         raise HTTPException(

@@ -125,6 +125,35 @@ class WorldInviteResponse(BaseModel):
     state: str  # open, used, expired, revoked
 
 
+class TurnPlayer(BaseModel):
+    name: str
+    player_type: str
+    is_host: bool
+    ready: bool
+    days: Optional[int] = None
+    is_you: bool
+
+
+class TurnStatus(BaseModel):
+    world_id: str
+    shared: bool
+    tick_mode: str  # host or ready
+    current_tick: int
+    current_game_date: str
+    is_host: bool
+    can_advance: bool
+    you_are_ready: bool
+    players: List[TurnPlayer]
+
+
+class TurnSettings(BaseModel):
+    tick_mode: str = Field(pattern=r"^(host|ready)$")
+
+
+class ReadyRequest(BaseModel):
+    days: int = Field(default=1, ge=1, le=30)
+
+
 # ---------------------------------------------------------------------------
 # Player
 # ---------------------------------------------------------------------------
@@ -513,6 +542,12 @@ class WorldTickStatus(BaseModel):
     current_tick: int
     events_today: List[str] = []
     pending_actions: int = 0
+
+
+class ReadyResult(BaseModel):
+    advanced: bool  # everyone was ready, so the world moved on
+    tick: Optional[WorldTickStatus] = None
+    turn: TurnStatus
 
 
 # ---------------------------------------------------------------------------

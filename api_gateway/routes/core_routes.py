@@ -25,7 +25,7 @@ from models.entities import (
 from models.db_models import EngineRequestDB, NarrativeLogDB
 from agent_service import crud
 from agent_service.database import get_db, get_db_sync
-from api_gateway.dependencies import get_engine_dependency, require_world_write_access
+from api_gateway.dependencies import get_engine_dependency, require_host_if_shared, require_world_write_access
 from core_engine.prompt_builder import PromptBuilder
 from api_gateway.logging_config import performance_monitor
 from api_gateway.security import get_current_user, require_role, TokenData
@@ -468,6 +468,7 @@ def _require_scheduler_world_member(
         get_player_for_user(db, current_user.user_id, world_id)
     except ValueError:
         raise HTTPException(status_code=403, detail="No player in this world")
+    require_host_if_shared(db, current_user, world_id, "pause or resume the clock")
 
 
 @router.get("/scheduler/status", summary="Get auto-scheduler status", tags=["engine"])
