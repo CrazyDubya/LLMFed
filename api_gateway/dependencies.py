@@ -57,3 +57,20 @@ def get_llm_dependency(request: Request):
     Dependency to get the LLM abstraction from the application state.
     """
     return getattr(request.app.state, 'llm', None)
+
+
+def require_host_if_shared(db: Session, user: TokenData, world_id: str, what: str) -> None:
+    """In a multiplayer world, only the host (or an admin) may do this; elsewhere anyone in it may.
+
+    Call after the usual membership check. ``what`` finishes "Only the host can ...".
+    """
+    from game_service import invite_service, turn_service
+    from models.core_models import WorldDB
+
+    if user.role == "admin":
+        return
+    world = db.get(WorldDB, world_id)
+    if world is None or not turn_service.is_shared(world):
+        return
+    if not invite_service.is_host(world, user.user_id):
+        raise HTTPException(status_code=403, detail=f"Only the host can {what} in a shared world.")
