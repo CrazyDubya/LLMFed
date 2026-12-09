@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api, type Tournament, type TournamentBout, type TournamentFormat } from '../api/client';
@@ -12,6 +13,7 @@ const frame = 'mx-auto min-h-screen max-w-6xl space-y-6 px-5 py-8 text-gray-200'
 const panel = 'rounded-xl border border-gray-800 bg-[#1a1a24] p-5';
 const link = 'text-amber-300 underline-offset-4 hover:underline';
 const input = 'rounded border border-gray-700 bg-[#0f0f14] px-3 py-2 text-gray-100';
+const moveButton = 'rounded border border-gray-700 px-2 py-1 text-xs text-gray-200 hover:border-amber-400 hover:text-amber-200 disabled:opacity-35 disabled:hover:border-gray-700 disabled:hover:text-gray-200';
 const button = 'rounded bg-amber-500 px-3 py-2 text-sm font-semibold text-gray-950 hover:bg-amber-400 disabled:opacity-45';
 const formats = { single_elimination: 'Single elimination', double_elimination: 'Double elimination' };
 const statusLabels = { waiting: 'Awaiting entrants', ready: 'Ready to book', booked: 'Booked', completed: 'Completed',
@@ -41,6 +43,7 @@ function TournamentHub({ scope }: { scope: Scope }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const locked = useRef(false);
+  const moveButtons = useRef(new Map<string, HTMLButtonElement | null>());
   const tournaments = useQuery({
     queryKey: [...listKey(scope), offset], queryFn: () => api.listTournaments(worldId, federationId, offset),
   });
@@ -49,6 +52,16 @@ function TournamentHub({ scope }: { scope: Scope }) {
     queryFn: async (): Promise<{ id: string; name: string }[]> =>
       (await api.getRoster(federationId)).filter(w => w.is_active && w.world_id === worldId),
   });
+
+  function move(index: number, offset: -1 | 1) {
+    const target = index + offset;
+    const next = [...entrants];
+    [next[index], next[target]] = [next[target], next[index]];
+    flushSync(() => setEntrants(next));
+    const canKeepMoving = offset < 0 ? target > 0 : target < next.length - 1;
+    const direction = (offset < 0) === canKeepMoving ? 'up' : 'down';
+    moveButtons.current.get(`${next[target]}:${direction}`)?.focus();
+  }
 
   async function create(event: FormEvent) {
     event.preventDefault();
@@ -107,7 +120,7 @@ function TournamentHub({ scope }: { scope: Scope }) {
           </label>
           <fieldset disabled={pending} aria-describedby="tournament-seed-help">
             <legend>Roster entrants</legend>
-            <p id="tournament-seed-help" className="mb-2 text-sm text-gray-400">Select at least two wrestlers. The order you select them sets their seeds.</p>
+            <p id="tournament-seed-help" className="mb-2 text-sm text-gray-400">Select at least two wrestlers, then move them up or down to set their seeds.</p>
             {roster.isPending && <p role="status">Loading roster…</p>}
             {roster.isError && <p role="alert">Could not load the roster. <button type="button" className={link} onClick={() => roster.refetch()}>Retry</button></p>}
             {roster.data?.length === 0 && <p>No active wrestlers on this roster.</p>}
@@ -123,6 +136,29 @@ function TournamentHub({ scope }: { scope: Scope }) {
                 );
               })}
             </div>
+            {entrants.length > 0 && <>
+              <h3 id="tournament-seed-order" className="mt-4 mb-2 text-sm font-semibold text-gray-300">Seed order</h3>
+              <ol aria-labelledby="tournament-seed-order" className="space-y-1">
+                {entrants.map((id, index) => {
+                  const wrestler = roster.data?.find(w => w.id === id);
+                  const name = wrestler?.name ?? id;
+                  return (
+                    <li key={id} className="flex items-center gap-3 rounded-lg border border-gray-800 bg-[#121219] px-3 py-2">
+                      <span className="w-14 shrink-0 text-sm font-semibold text-amber-300">Seed {index + 1}</span>
+                      <span className="grow truncate">{name}</span>
+                      {(['up', 'down'] as const).map(direction => (
+                        <button key={direction} type="button" className={moveButton}
+                          ref={el => { moveButtons.current.set(`${id}:${direction}`, el); }}
+                          disabled={direction === 'up' ? index === 0 : index === entrants.length - 1}
+                          onClick={() => move(index, direction === 'up' ? -1 : 1)}>
+                          Move {direction} <span className="sr-only">{name}</span>
+                        </button>
+                      ))}
+                    </li>
+                  );
+                })}
+              </ol>
+            </>}
           </fieldset>
           {error && <p role="alert" className="text-red-300">{error}</p>}
           <button className={button} disabled={pending || !name.trim() || entrants.length < 2}>
