@@ -1,168 +1,91 @@
-"""
-Multi-Player Service — federation-scoped ownership and conflict resolution.
+"""Contested moves between promotions in the same world.
 
-Allows multiple users to each control their own federation in the same
-world.  When two players issue conflicting actions in the same tick
-(e.g., both try to sign the same free-agent), the conflict resolver
-determines the outcome.
+When promotions go after the same wrestler on the same day, the better offer
+wins: the higher weekly salary, then the more prestigious promotion, then
+whoever asked first. The others are told only that another promotion made a
+better offer, never what it was.
 """
 
-import logging
-import uuid
-from datetime import datetime, timezone
-from typing import Dict, Any, List, Optional
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Dict, Iterable, List, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
-logger = logging.getLogger(__name__)
+from models.federation_models import GameFederationDB
+
+OUTBID = "Another promotion made a better offer."
+
+_EPOCH = datetime.min
 
 
-# ---------------------------------------------------------------------------
-# Federation ownership mapping
-# ---------------------------------------------------------------------------
-
-def assign_federation_owner(
-    db: Session,
-    world_id: str,
-    federation_id: str,
-    user_id: str,
-) -> Dict[str, Any]:
-    """Assign a user as the controller of a federation in a world."""
-    from models.game_models import GameFederationDB
-
-    fed = db.query(GameFederationDB).filter(
-        GameFederationDB.id == federation_id,
-        GameFederationDB.world_id == world_id,
-    ).first()
-    if fed is None:
-        raise ValueError(f"Federation {federation_id} not found in world {world_id}")
-
-    current_owner = getattr(fed, "owner_user_id", None)
-    if current_owner and current_owner != user_id:
-        raise ValueError(
-            f"Federation {federation_id} is already owned by user {current_owner}"
-        )
-
-    fed.owner_user_id = user_id
-    db.commit()
-
-    logger.info(
-        "User %s assigned as owner of federation %s in world %s",
-        user_id, federation_id, world_id,
-    )
-    return {
-        "federation_id": federation_id,
-        "owner_user_id": user_id,
-        "federation_name": fed.name,
-    }
+def offer_rank(salary: Optional[float], prestige: Optional[int], asked_at: Optional[datetime], tiebreak: str) -> tuple:
+    """Sort key that puts the winning offer first: pay, then prestige, then time."""
+    return (-(salary or 0.0), -(prestige or 0), asked_at or _EPOCH, tiebreak or "")
 
 
-def get_user_federations(
-    db: Session,
-    world_id: str,
-    user_id: str,
-) -> List[Dict[str, Any]]:
-    """Return all federations a user controls in a given world."""
-    from models.game_models import GameFederationDB
-
-    feds = db.query(GameFederationDB).filter(
-        GameFederationDB.world_id == world_id,
-        GameFederationDB.owner_user_id == user_id,
+def _prestige(db: Session, world_id: str, federation_ids: Iterable[Optional[str]]) -> Dict[str, int]:
+    ids = {fed_id for fed_id in federation_ids if fed_id}
+    if not ids:
+        return {}
+    rows = db.query(GameFederationDB.id, GameFederationDB.prestige).filter(
+        GameFederationDB.world_id == world_id, GameFederationDB.id.in_(ids),
     ).all()
-
-    return [
-        {
-            "federation_id": f.id,
-            "name": f.name,
-            "prestige": getattr(f, "prestige", 50),
-            "balance": getattr(f, "balance", 0),
-        }
-        for f in feds
-    ]
+    return {fed_id: prestige or 0 for fed_id, prestige in rows}
 
 
-# ---------------------------------------------------------------------------
-# Action queue with conflict detection
-# ---------------------------------------------------------------------------
+def _signing_salary(action) -> float:
+    try:
+        return float((action.action_data or {}).get("salary_weekly", 1000))
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
 
-class ConflictResolver:
-    """Detects and resolves conflicting player actions within a single tick.
 
-    Design:
-    - All player actions for a tick are collected first.
-    - Before execution, the resolver groups them by "conflict key" — a
-      natural-language description of the shared resource they touch
-      (e.g., "sign_wrestler:wrestler-123").
-    - If two or more actions share a conflict key, the resolver picks a
-      winner based on priority rules (higher prestige, earlier submission,
-      or random tiebreaker).
+def signing_target(action) -> Optional[str]:
+    """The wrestler a queued action tries to sign, if it is a signing."""
+    if action.action_type != "sign_wrestler":
+        return None
+    return (action.action_data or {}).get("wrestler_id")
+
+
+def order_actions(db: Session, world_id: str, actions: Sequence) -> List:
+    """Put a day's queued player actions in the order they should run.
+
+    Actions run in the order they were asked for, except that signings of the
+    same wrestler swap places among themselves so the best offer runs first
+    and the others then find the wrestler taken.
     """
+    ordered = sorted(actions, key=lambda a: (a.submitted_at or _EPOCH, a.id or ""))
+    groups: Dict[str, List[int]] = {}
+    for index, action in enumerate(ordered):
+        wrestler_id = signing_target(action)
+        if wrestler_id:
+            groups.setdefault(wrestler_id, []).append(index)
+    contested = [slots for slots in groups.values() if len(slots) > 1]
+    if not contested:
+        return ordered
+    prestige = _prestige(db, world_id, (
+        (ordered[i].action_data or {}).get("federation_id") for slots in contested for i in slots
+    ))
+    for slots in contested:
+        ranked = sorted((ordered[i] for i in slots), key=lambda a: offer_rank(
+            _signing_salary(a), prestige.get((a.action_data or {}).get("federation_id")), a.submitted_at, a.id,
+        ))
+        for slot, action in zip(slots, ranked):
+            ordered[slot] = action
+    return ordered
 
-    def __init__(self):
-        self._pending: List[Dict[str, Any]] = []
 
-    def submit_action(
-        self,
-        user_id: str,
-        federation_id: str,
-        action_type: str,
-        target_id: str,
-        params: Optional[Dict[str, Any]] = None,
-        priority: float = 0.0,
-    ):
-        """Queue an action for conflict resolution."""
-        self._pending.append({
-            "id": str(uuid.uuid4()),
-            "user_id": user_id,
-            "federation_id": federation_id,
-            "action_type": action_type,
-            "target_id": target_id,
-            "params": params or {},
-            "priority": priority,
-            "submitted_at": datetime.now(timezone.utc).isoformat(),
-        })
+def rank_offers(db: Session, world_id: str, offers: Sequence) -> List:
+    """Talent offers grouped by wrestler, each group best offer first.
 
-    def resolve(self) -> Dict[str, List[Dict[str, Any]]]:
-        """Resolve all pending actions and return approved vs rejected.
-
-        Returns {"approved": [...], "rejected": [...]}.
-        """
-        # Group by conflict key
-        groups: Dict[str, List[Dict[str, Any]]] = {}
-        for action in self._pending:
-            key = f"{action['action_type']}:{action['target_id']}"
-            groups.setdefault(key, []).append(action)
-
-        approved = []
-        rejected = []
-
-        for key, actions in groups.items():
-            if len(actions) == 1:
-                approved.append(actions[0])
-            else:
-                # Conflict! Sort by priority descending, then submission time
-                actions.sort(
-                    key=lambda a: (-a["priority"], a["submitted_at"])
-                )
-                winner = actions[0]
-                winner["conflict_resolved"] = True
-                winner["conflict_reason"] = (
-                    f"Won conflict for {key} against "
-                    f"{len(actions) - 1} other action(s)"
-                )
-                approved.append(winner)
-                for loser in actions[1:]:
-                    loser["conflict_resolved"] = True
-                    loser["conflict_reason"] = (
-                        f"Lost conflict for {key} to federation "
-                        f"{winner['federation_id']}"
-                    )
-                    rejected.append(loser)
-
-        self._pending.clear()
-
-        logger.info(
-            "Conflict resolution: %d approved, %d rejected",
-            len(approved), len(rejected),
-        )
-        return {"approved": approved, "rejected": rejected}
+    Groups keep the order in which their wrestler first appears.
+    """
+    prestige = _prestige(db, world_id, (offer.federation_id for offer in offers))
+    first_seen: Dict[str, int] = {}
+    for index, offer in enumerate(offers):
+        first_seen.setdefault(offer.wrestler_id, index)
+    return sorted(offers, key=lambda o: (first_seen[o.wrestler_id], offer_rank(
+        o.salary_offered, prestige.get(o.federation_id), o.created_at, o.id,
+    )))

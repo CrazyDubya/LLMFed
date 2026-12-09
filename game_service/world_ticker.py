@@ -18,7 +18,7 @@ from game_service.tag_team_data import generate_tag_team_name
 from game_service.ticker_query_helpers import (
     get_active_wrestlers, get_npc_federations, get_active_federations,
 )
-from game_service import inter_federation_service, llm_policy, rng
+from game_service import inter_federation_service, llm_policy, multiplayer_service, rng
 from models import ids
 from game_service.lifecycle_constants import (
     PUSH_COLD_ACT_MARGIN,
@@ -245,7 +245,9 @@ class WorldTicker:
             PlayerActionDB.status == "pending",
         ).all()
 
-        for action in pending:
+        signed_today = {}  # wrestler id -> player who signed them this tick
+        for action in multiplayer_service.order_actions(self.db, self.world.id, pending):
+            target = multiplayer_service.signing_target(action)
             try:
                 action.status = "processing"
                 result = handler.execute(action)
@@ -253,9 +255,15 @@ class WorldTicker:
                 action.result = result
                 action.processed_at = datetime.now(timezone.utc)
                 self.events.append(f"Processed action: {action.action_type}")
+                if target:
+                    signed_today[target] = action.player_id
             except Exception as e:
                 action.status = "failed"
-                action.result = {"error": str(e)}
+                # Losing to a rival's signing says so without revealing their offer.
+                outbid = target in signed_today and signed_today[target] != action.player_id
+                error = multiplayer_service.OUTBID if outbid else str(e)
+                action.result = {"error": error}
+                action.processed_at = datetime.now(timezone.utc)
                 logger.warning(f"Player action {action.id} failed: {e}")
 
     # ------------------------------------------------------------------
