@@ -3,7 +3,7 @@ import { skipToken, useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useGame } from '../context/GameContext';
-import { api, type Player, type PlayerOptions } from '../api/client';
+import { api, type Player, type PlayerCreateData, type PlayerOptions } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 
 export default function GameSetupPage() {
@@ -18,6 +18,11 @@ export default function GameSetupPage() {
   const { data: checkpoints = [] } = useQuery({
     queryKey: ['checkpoints', user?.id],
     queryFn: user ? ({ signal }) => api.listSnapshots(undefined, signal) : skipToken,
+    retry: false,
+  });
+  const { data: watching = [] } = useQuery({
+    queryKey: ['watching', user?.id],
+    queryFn: user ? ({ signal }) => api.listWatching(signal) : skipToken,
     retry: false,
   });
   const [branchingId, setBranchingId] = useState<string | null>(null);
@@ -54,8 +59,40 @@ export default function GameSetupPage() {
   const [wrestlerGimmick, setWrestlerGimmick] = useState('');
   const [wrestlerStyle, setWrestlerStyle] = useState('allrounder');
   const [alignment, setAlignment] = useState('face');
+  const [shared, setShared] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [joinWorldId, setJoinWorldId] = useState('');
+  const [joinCode, setJoinCode] = useState('');
+  const [joinAs, setJoinAs] = useState<'promoter' | 'wrestler' | 'watch'>('promoter');
+  const [joinName, setJoinName] = useState('');
+  const [joining, setJoining] = useState(false);
+  const [joinError, setJoinError] = useState('');
+
+  const joinWorld = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const worldId = joinWorldId.trim();
+    const code = joinCode.trim();
+    if (joining || !worldId || !code) return;
+    setJoining(true);
+    setJoinError('');
+    try {
+      if (joinAs === 'watch') {
+        await api.watchWorld(worldId, code);
+        navigate(`/watch/${worldId}`);
+        return;
+      }
+      const data: PlayerCreateData = { world_id: worldId, invite_code: code, player_type: joinAs };
+      if (joinAs === 'promoter') data.federation_name = joinName.trim() || 'My Wrestling Federation';
+      else data.wrestler_name = joinName.trim() || 'The Rookie';
+      const player = await api.createPlayer(data);
+      openGame(worldId, player);
+    } catch (err) {
+      setJoinError(getErrorMessage(err));
+    } finally {
+      setJoining(false);
+    }
+  };
 
   const openGame = (worldId: string, player: Player, extraWorldIds?: string[]) => {
     setGame(worldId, player, extraWorldIds);
@@ -98,7 +135,8 @@ export default function GameSetupPage() {
         playerData.wrestler_style = wrestlerStyle;
       }
 
-      const player = await api.createNewGame({ world: { name: worldName }, player: playerData });
+      const world = shared ? { name: worldName, is_multiplayer: true, max_players: 4 } : { name: worldName };
+      const player = await api.createNewGame({ world, player: playerData });
       openGame(player.world_id, player);
     } catch (err) {
       setError(getErrorMessage(err));
@@ -200,6 +238,93 @@ export default function GameSetupPage() {
           </div>
         )}
 
+        {step === 'mode' && watching.length > 0 && (
+          <div className="bg-[#1a1a24] rounded-lg p-6 border border-gray-800 mb-6">
+            <h2 className="text-xl text-white mb-4">Worlds You Watch</h2>
+            <ul className="space-y-2">
+              {watching.map(w => (
+                <li
+                  key={w.world_id}
+                  className="bg-[#0f0f14] border border-gray-800 rounded p-3 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="text-white font-medium truncate">{w.name}</div>
+                    <div className="text-xs text-gray-400">{w.current_game_date}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/watch/${w.world_id}`)}
+                    className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-white text-sm font-semibold rounded transition-colors shrink-0"
+                  >
+                    Watch
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {step === 'mode' && (
+          <form
+            onSubmit={joinWorld}
+            aria-label="Join a shared world"
+            className="bg-[#1a1a24] rounded-lg p-6 border border-gray-800 mb-6 space-y-3"
+          >
+            <div>
+              <h2 className="text-xl text-white">Join a Shared World</h2>
+              <p className="text-xs text-gray-400">Use the world ID and invite code its host sent you.</p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                aria-label="World ID"
+                value={joinWorldId}
+                onChange={e => setJoinWorldId(e.target.value)}
+                className="p-2.5 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm focus:border-amber-500 focus:outline-none"
+                placeholder="World ID"
+              />
+              <input
+                type="text"
+                aria-label="Invite code"
+                value={joinCode}
+                onChange={e => setJoinCode(e.target.value)}
+                className="p-2.5 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm focus:border-amber-500 focus:outline-none"
+                placeholder="Invite code"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <select
+                aria-label="Join as"
+                value={joinAs}
+                onChange={e => setJoinAs(e.target.value as 'promoter' | 'wrestler' | 'watch')}
+                className="p-2.5 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm focus:border-amber-500 focus:outline-none"
+              >
+                <option value="promoter">Play as a promoter</option>
+                <option value="wrestler">Play as a wrestler</option>
+                <option value="watch">Just watch</option>
+              </select>
+              {joinAs !== 'watch' && (
+                <input
+                  type="text"
+                  aria-label={joinAs === 'promoter' ? 'Federation name' : 'Ring name'}
+                  value={joinName}
+                  onChange={e => setJoinName(e.target.value)}
+                  className="p-2.5 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm focus:border-amber-500 focus:outline-none"
+                  placeholder={joinAs === 'promoter' ? 'Federation name' : 'Ring name'}
+                />
+              )}
+            </div>
+            {joinError && <p role="alert" className="text-red-400 text-sm">{joinError}</p>}
+            <button
+              type="submit"
+              disabled={joining || !joinWorldId.trim() || !joinCode.trim()}
+              className="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white text-sm font-semibold rounded transition-colors"
+            >
+              {joining ? 'Joining...' : joinAs === 'watch' ? 'Start watching' : 'Join world'}
+            </button>
+          </form>
+        )}
+
         {/* World Name */}
         <div className="bg-[#1a1a24] rounded-lg p-6 border border-gray-800 mb-6">
           <h2 className="text-xl text-white mb-4">World Name</h2>
@@ -210,6 +335,20 @@ export default function GameSetupPage() {
             className="w-full p-3 bg-[#0f0f14] border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
             placeholder="Name your wrestling world..."
           />
+          <label className="mt-3 flex items-start gap-2 text-sm text-gray-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={shared}
+              onChange={e => setShared(e.target.checked)}
+              className="mt-1 accent-amber-500"
+            />
+            <span>
+              Shared world
+              <span className="block text-xs text-gray-500">
+                Invite up to three friends to run rival promotions or wrestlers, or just watch.
+              </span>
+            </span>
+          </label>
         </div>
 
         {step === 'mode' && (

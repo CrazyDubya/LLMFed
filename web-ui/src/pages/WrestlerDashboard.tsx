@@ -14,6 +14,8 @@ import MyRequestsPanel from '../components/MyRequestsPanel';
 import SchedulerControls from '../components/SchedulerControls';
 import CheckpointsPanel from '../components/CheckpointsPanel';
 import LLMPanel from '../components/LLMPanel';
+import MultiplayerPanel from '../components/MultiplayerPanel';
+import PromotionWarPanel from '../components/PromotionWarPanel';
 
 const goalLabels = new Map([
   ['main_event_ppv', 'Main event a PPV'],
@@ -55,6 +57,8 @@ export default function WrestlerDashboard() {
   const [tab, setTab] = useState<'stats' | 'career' | 'train' | 'world'>('stats');
   const [trainingStat, setTrainingStat] = useState('stamina');
   const [trainingPending, setTrainingPending] = useState(false);
+  // In a shared world only the host (or a ready check) moves the day on.
+  const [canAdvance, setCanAdvance] = useState(true);
   const trainingInFlight = useRef(false);
   const [error, setError] = useState('');
   const { receipt, dismissReceipt, trackAction } = useDayActionReceipt(worldId, wrestlerId);
@@ -110,7 +114,8 @@ export default function WrestlerDashboard() {
         stat: trainingStat,
       });
       const checkReceipt = trackAction(action, `Training ${trainingStat.replaceAll('_', ' ')}`);
-      await advanceDay(1);
+      // A guest in a shared world can't move the day on; the training happens when the day does.
+      if (canAdvance) await advanceDay(1);
       void checkReceipt();
     } catch (err) {
       setError(getErrorMessage(err));
@@ -159,20 +164,24 @@ export default function WrestlerDashboard() {
             <span className={`basis-full text-sm sm:basis-auto ${wrestler?.condition > 70 ? 'text-green-400' : wrestler?.condition > 40 ? 'text-yellow-400' : 'text-red-400'}`}>
               Condition: {wrestler?.condition || 0}%
             </span>
-            <button
-              onClick={() => advanceManually(1)}
-              disabled={dayActionPending}
-              className="px-3 sm:px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
-            >
-              {advancing ? 'Advancing...' : 'Next Day'}
-            </button>
-            <button
-              onClick={() => advanceManually(7)}
-              disabled={dayActionPending}
-              className="px-3 sm:px-4 py-2 bg-amber-700 hover:bg-amber-600 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
-            >
-              Next Week
-            </button>
+            {canAdvance && (
+              <>
+                <button
+                  onClick={() => advanceManually(1)}
+                  disabled={dayActionPending}
+                  className="px-3 sm:px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
+                >
+                  {advancing ? 'Advancing...' : 'Next Day'}
+                </button>
+                <button
+                  onClick={() => advanceManually(7)}
+                  disabled={dayActionPending}
+                  className="px-3 sm:px-4 py-2 bg-amber-700 hover:bg-amber-600 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
+                >
+                  Next Week
+                </button>
+              </>
+            )}
             <button onClick={exitGame} className="px-2 py-2 text-gray-500 hover:text-gray-300 text-sm sm:px-0 sm:py-0">Exit</button>
           </div>
         </div>
@@ -409,6 +418,8 @@ export default function WrestlerDashboard() {
             <LiveFeed events={eventLog} connected={wsConnected} />
           </div>
           <div className="space-y-4">
+            <MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={t => setCanAdvance(!t.shared || t.can_advance)} />
+            {worldData?.is_multiplayer && <PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} />}
             <SchedulerControls />
             <CheckpointsPanel worldId={worldId} />
             <LLMPanel worldId={worldId} />
