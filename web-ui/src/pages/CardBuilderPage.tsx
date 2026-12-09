@@ -105,6 +105,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
 
   // Match booking form
   const [selectedWrestlers, setSelectedWrestlers] = useState<string[]>([]);
+  const [participantSearch, setParticipantSearch] = useState('');
   const [matchType, setMatchType] = useState<MatchFormat>('singles');
   const [matchSlotId, setMatchSlotId] = useState<string | null>(null);
   const matchSlot = segments.find(segment => segment.id === matchSlotId && segment.slot);
@@ -234,6 +235,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       });
       // Reset form and reload
       setSelectedWrestlers([]);
+      setParticipantSearch('');
       setPlannedWinner('');
       setStipulation('');
       setIsTitleMatch(false);
@@ -267,6 +269,14 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const bookedIds = new Set(segments.flatMap(seg => seg.participants.map(p => p.wrestler_id)));
 
   const availableRoster = roster.filter(w => !bookedIds.has(w.id));
+  const normalizedParticipantSearch = participantSearch.trim().toLowerCase();
+  const selectedWrestlerIds = new Set(selectedWrestlers);
+  const matchingAvailableRoster = normalizedParticipantSearch
+    ? availableRoster.filter(w => w.name.toLowerCase().includes(normalizedParticipantSearch))
+    : availableRoster;
+  const visibleRoster = normalizedParticipantSearch
+    ? availableRoster.filter(w => selectedWrestlerIds.has(w.id) || w.name.toLowerCase().includes(normalizedParticipantSearch))
+    : availableRoster;
   const firstSelected = availableRoster.find(w => w.id === selectedWrestlers[0]);
   const secondSelected = availableRoster.find(w => w.id === selectedWrestlers[1]);
   const selectedMatchup = formatMatchup(selectedWrestlers.map((id, index) => ({
@@ -479,9 +489,33 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
               <p id="participants-hint" className="text-sm text-gray-400 mb-2">
                 Select {variableCount ? 'at least' : 'exactly'} {count} wrestlers for a {label.toLowerCase()} match.
               </p>
+              <div className="mb-2">
+                <label htmlFor="participant-search" className="block text-xs text-gray-400 mb-1">
+                  Search participants
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="participant-search"
+                    type="search"
+                    value={participantSearch}
+                    onChange={e => setParticipantSearch(e.target.value)}
+                    placeholder="Filter by wrestler name..."
+                    className="w-full bg-[#0f0f14] border border-gray-700 rounded px-2.5 py-1.5 text-white text-sm placeholder:text-gray-500 [&::-webkit-search-cancel-button]:hidden"
+                  />
+                  {participantSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setParticipantSearch('')}
+                      className="shrink-0 rounded border border-gray-700 bg-[#0f0f14] px-2.5 py-1.5 text-xs text-gray-300 hover:border-gray-500 hover:text-white"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
               <div className="max-h-48 overflow-y-auto bg-[#0f0f14] border border-gray-700 rounded">
-                {availableRoster.map(w => {
-                  const isSelected = selectedWrestlers.includes(w.id);
+                {visibleRoster.map(w => {
+                  const isSelected = selectedWrestlerIds.has(w.id);
                   return (
                     <button
                       key={w.id}
@@ -504,6 +538,11 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                     </button>
                   );
                 })}
+                {normalizedParticipantSearch && matchingAvailableRoster.length === 0 && (
+                  <p role="status" className="px-3 py-2 text-sm text-gray-400">
+                    No available wrestlers match "{participantSearch.trim()}".
+                  </p>
+                )}
               </div>
             </div>
 

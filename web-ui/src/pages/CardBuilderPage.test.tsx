@@ -515,3 +515,108 @@ it('shows the creative plan’s next challenger for the chosen title', async () 
   fireEvent.change(screen.getByRole('combobox', { name: 'Championship' }), { target: { value: 'tv' } });
   expect(screen.queryByText(/Plan says next challenger/)).toBeNull();
 });
+
+it('filters available match participants case-insensitively across two picks while preserving selection, winner, and matchup preview', async () => {
+  const bookMatch = vi.fn();
+  const getHistory = vi.fn((path: string) => {
+    void path;
+    return Response.json(history);
+  });
+  vi.stubGlobal('WebSocket', class { close() {} });
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === '/game/shows/show/matches') {
+      bookMatch(JSON.parse(options?.body as string));
+      return Response.json({});
+    }
+    if (path.startsWith('/game/analytics/')) return getHistory(path);
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/shows/show/card': {
+        show: { name: 'Upcoming Show', world_id: 'search-world', federation_id: 'fed', is_completed: false },
+        segments: [
+          {
+            id: 'existing-match',
+            position: 1,
+            segment_type: 'match',
+            match_id: 'm1',
+            participants: [{ wrestler_id: 'booked', name: 'Booked Star', role: 'competitor' }],
+          },
+        ],
+      },
+      '/game/federations/fed/roster': [
+        { id: 'a', name: 'Atlas Vance', popularity: 84, alignment: 'face', condition: 92, is_injured: false },
+        { id: 'b', name: 'Blaze Mercer', popularity: 79, alignment: 'heel', condition: 88, is_injured: false },
+        { id: 'c', name: 'Crane Cole', popularity: 81, alignment: 'face', condition: 95, is_injured: false },
+        { id: 'booked', name: 'Booked Star', popularity: 85, alignment: 'heel', condition: 90, is_injured: false },
+        { id: 'injured', name: 'Injured Star', popularity: 80, alignment: 'face', condition: 40, is_injured: true },
+      ],
+      '/game/federations/fed/championships': [],
+    };
+    return Response.json(responses[path] ?? {});
+  }));
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  const search = await screen.findByRole<HTMLInputElement>('searchbox', { name: 'Search participants' });
+  expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
+
+  // First pick via uppercase partial search
+  fireEvent.change(search, { target: { value: 'CRANE' } });
+  expect(screen.getByRole('button', { name: /Crane Cole/ })).toBeDefined();
+  expect(screen.queryByRole('button', { name: /Atlas Vance/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Blaze Mercer/ })).toBeNull();
+  clickWrestler('Crane Cole');
+
+  // Second pick via lowercase partial search; first pick stays visible and ordered first
+  fireEvent.change(search, { target: { value: 'atla' } });
+  expect(screen.getByRole('button', { name: /Crane Cole/ }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('button', { name: /Atlas Vance/ })).toBeDefined();
+  expect(screen.queryByRole('button', { name: /Blaze Mercer/ })).toBeNull();
+  clickWrestler('Atlas Vance');
+
+  expect(screen.getByText('Crane Cole vs Atlas Vance')).toBeDefined();
+  const preview = within(screen.getByRole('region', { name: 'Matches featuring both' }));
+  expect(await preview.findByText('Crane Cole wins')).toBeDefined();
+  expect(getHistory).toHaveBeenCalledWith('/game/analytics/world/search-world/head-to-head?a=c&b=a');
+
+  // Choose planned winner, then change search to an unmatched query; winner, selections, and preview stay intact
+  fireEvent.change(screen.getByRole('option', { name: 'Let it play out' }).closest('select')!, {
+    target: { value: 'c' },
+  });
+  fireEvent.change(search, { target: { value: 'zzzz' } });
+  expect(screen.getByText('No available wrestlers match "zzzz".')).toBeDefined();
+  expect(screen.getByRole('button', { name: /Crane Cole/ }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('button', { name: /Atlas Vance/ }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole<HTMLOptionElement>('option', { name: 'Crane Cole' }).selected).toBe(true);
+  expect(screen.getByRole('region', { name: 'Matches featuring both' })).toBeDefined();
+
+  // Booked and injured wrestlers remain excluded even when searched directly
+  const participantsGroup = within(screen.getByRole('group', { name: /Participants/ }));
+  fireEvent.change(search, { target: { value: 'booked star' } });
+  expect(participantsGroup.getByText('No available wrestlers match "booked star".')).toBeDefined();
+  expect(participantsGroup.queryByRole('button', { name: /Booked Star/ })).toBeNull();
+
+  fireEvent.change(search, { target: { value: 'injured star' } });
+  expect(participantsGroup.getByText('No available wrestlers match "injured star".')).toBeDefined();
+  expect(participantsGroup.queryByRole('button', { name: /Injured Star/ })).toBeNull();
+
+  // Clear restores all available wrestlers without dropping selections or winner
+  fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+  expect(search.value).toBe('');
+  expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
+  expect(screen.getByRole('button', { name: /Blaze Mercer/ })).toBeDefined();
+  expect(screen.getByRole<HTMLOptionElement>('option', { name: 'Crane Cole' }).selected).toBe(true);
+
+  // Booking submits preserved order and winner and clears any active search
+  fireEvent.change(search, { target: { value: 'crane' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Book Match (2 wrestlers)' }));
+  await screen.findByRole('button', { name: 'Book Match (0 wrestlers)' });
+  expect(bookMatch).toHaveBeenCalledWith(expect.objectContaining({
+    participant_ids: ['c', 'a'],
+    match_type: 'singles',
+    planned_winner_id: 'c',
+  }));
+  expect(search.value).toBe('');
+});
