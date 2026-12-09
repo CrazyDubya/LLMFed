@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_read_access
+from api_gateway.dependencies import require_federation_read_access
 from api_gateway.security import get_current_user, TokenData
 
 logger = logging.getLogger(__name__)
@@ -48,8 +48,8 @@ def api_federation_health(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Get federation health metrics, including its balance. Players in the world only."""
-    require_world_read_access(db, current_user, world_id)
+    """Get federation health metrics, including its balance. Not for rivals or outsiders."""
+    require_federation_read_access(db, current_user, world_id, federation_id)
     from game_service.analytics_service import federation_health
     health = federation_health(db, world_id, federation_id)
     if health is None:

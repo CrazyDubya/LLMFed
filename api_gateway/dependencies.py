@@ -2,6 +2,7 @@ from fastapi import HTTPException, Request
 from sqlalchemy.orm import Session
 
 from api_gateway.security import TokenData
+from models.core_models import PlayerDB
 from game_service.world_service import get_player_for_user, require_federation_owner
 
 
@@ -42,6 +43,32 @@ def require_world_read_access(db: Session, user: TokenData, world_id: str | None
     """Private reads: a player in the world, or an admin. Anyone else gets 404, as if it weren't there."""
     if not can_read_world(db, user, world_id):
         raise HTTPException(status_code=404, detail="World not found")
+
+
+def can_read_federation(db: Session, user: TokenData, world_id: str | None, federation_id: str | None) -> bool:
+    """A federation's private reads: an admin, the player who runs it, or, for an AI-run federation,
+    any player in the world. A rival promoter can't read another player's federation."""
+    if user.role == "admin":
+        return True
+    if world_id is None or federation_id is None:
+        return False
+    owners = {user_id for (user_id,) in db.query(PlayerDB.user_id).filter(
+        PlayerDB.world_id == world_id,
+        PlayerDB.federation_id == federation_id,
+        PlayerDB.player_type == "promoter",
+        PlayerDB.is_active.is_(True),
+    )}
+    if owners:
+        return user.user_id in owners
+    return can_read_world(db, user, world_id)
+
+
+def require_federation_read_access(
+    db: Session, user: TokenData, world_id: str | None, federation_id: str | None,
+) -> None:
+    """Anyone who can't read the federation gets 404, as if it weren't there."""
+    if not can_read_federation(db, user, world_id, federation_id):
+        raise HTTPException(status_code=404, detail="Federation not found")
 
 
 def get_engine_dependency(request: Request):

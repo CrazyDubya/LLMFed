@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import can_read_world, require_world_read_access, require_world_write_access
+from api_gateway.dependencies import can_read_federation, require_federation_read_access, require_world_write_access
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     FederationAudienceResponse,
@@ -60,10 +60,10 @@ def api_list_federations(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """List all federations in a world. Their money only for players in the world."""
+    """List all federations in a world. Each one's money only for those who can read it:
+    its own promoter, or any player in the world for an AI-run federation."""
     feds = get_world_federations(db, world_id)
-    show_money = can_read_world(db, current_user, world_id)
-    return [_federation_view(f, show_money) for f in feds]
+    return [_federation_view(f, can_read_federation(db, current_user, world_id, f.id)) for f in feds]
 
 
 @router.get("/federations/{federation_id}", response_model=FederationResponse)
@@ -72,12 +72,12 @@ def api_get_federation(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Get federation details. Its money only for players in its world."""
+    """Get federation details. Its money only for those who can read it."""
     try:
         fed = get_federation(db, federation_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    return _federation_view(fed, can_read_world(db, current_user, fed.world_id))
+    return _federation_view(fed, can_read_federation(db, current_user, fed.world_id, fed.id))
 
 
 @router.get("/federations/{federation_id}/roster", response_model=List[WrestlerResponse])
@@ -101,8 +101,8 @@ def api_get_federation_audience(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Get current audience estimates and changes recorded by completed shows. Players in the world only."""
-    require_world_read_access(db, current_user, world_id)
+    """Get current audience estimates and changes recorded by completed shows. Not for rivals or outsiders."""
+    require_federation_read_access(db, current_user, world_id, federation_id)
     fed = db.query(GameFederationDB.fan_base_snapshot).filter(
         GameFederationDB.id == federation_id,
         GameFederationDB.world_id == world_id,
@@ -187,9 +187,9 @@ def api_list_scouting_shortlist(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """List a federation's prospects and their current availability. Players in its world only."""
+    """List a federation's prospects and their current availability. Not for rivals or outsiders."""
     federation = _scouting_federation(db, federation_id)
-    require_world_read_access(db, current_user, federation.world_id)
+    require_federation_read_access(db, current_user, federation.world_id, federation.id)
     rows = (
         db.query(GameWrestlerDB.id, GameWrestlerDB.name, GameWrestlerDB.is_active, GameFederationDB.name)
         .select_from(ScoutingShortlistEntryDB)
