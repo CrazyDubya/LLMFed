@@ -83,6 +83,9 @@ class WorldDB(Base):
     description = Column(Text, nullable=True)
     is_multiplayer = Column(Boolean, default=False)
     max_players = Column(Integer, default=1)
+    # The user who runs the world: hands out invites, and in a multiplayer world
+    # decides when the day advances. Null only for a world nobody has joined yet.
+    host_user_id = Column(String, nullable=True, index=True)  # a users.id
     current_game_date = Column(String(10), default="2026-01-01")  # YYYY-MM-DD in-game
     current_tick = Column(Integer, default=0)
     is_active = Column(Boolean, default=True)
@@ -99,6 +102,21 @@ class WorldDB(Base):
     world_state = relationship("WorldStateDB", back_populates="world", cascade="all, delete-orphan")
     narrative_logs = relationship("GameNarrativeLogDB", back_populates="world")
     world_news = relationship("WorldNewsDB", back_populates="world")
+
+
+class WorldInviteDB(Base):
+    """A code the host hands out so someone else can join their world."""
+    __tablename__ = "world_invites"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
+    code = Column(String(32), nullable=False, unique=True, index=True)
+    created_by_user_id = Column(String, ForeignKey("users.id"), nullable=True)
+    expires_at = Column(DateTime, nullable=False)
+    max_uses = Column(Integer, nullable=False, default=1)
+    uses = Column(Integer, nullable=False, default=0)
+    revoked_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
 
 
 class WorldStateDB(Base):

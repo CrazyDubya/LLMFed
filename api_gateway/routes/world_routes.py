@@ -16,14 +16,15 @@ from models.game_schemas import (
     PlayerActionSubmit, PlayerActionResponse,
     NarrativeLogResponse, WorldNewsResponse, WorldTickStatus,
     PromoRequest, PromoResponse,
+    WorldInviteCreate, WorldInviteResponse,
 )
 from models.game_models import (
     PlayerActionDB, GameNarrativeLogDB, WorldNewsDB,
 )
-from game_service import llm_policy
+from game_service import invite_service, llm_policy
 from game_service.player_action_handler import get_signing_salary
 from game_service.world_service import (
-    create_new_game, create_world, create_player, get_world, get_player_for_user,
+    create_new_game, create_world, join_world, get_world, get_player_for_user,
 )
 from game_service.world_ticker import WorldTicker
 from game_service.player_action_handler import PlayerActionHandler
@@ -70,7 +71,7 @@ def api_create_world(
     """Create a new game world."""
     world = create_world(
         db, data.name, data.description, data.is_multiplayer,
-        data.max_players, data.world_config,
+        data.max_players, data.world_config, host_user_id=current_user.user_id,
     )
     return WorldResponse.model_validate(world)
 
@@ -113,10 +114,11 @@ def api_create_player(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Create a player in a world (choose promoter or wrestler)."""
+    """Join a world as a promoter or wrestler. Anyone but its host needs an invite code."""
     try:
-        player = create_player(
+        player = join_world(
             db, current_user.user_id, data.world_id, data.player_type,
+            invite_code=data.invite_code,
             federation_name=data.federation_name,
             federation_description=data.federation_description,
             wrestler_name=data.wrestler_name,
@@ -125,8 +127,78 @@ def api_create_player(
             wrestler_style=data.wrestler_style,
         )
         return PlayerResponse.model_validate(player)
+    except invite_service.InviteError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
         _handle_value_error(e)
+
+
+# ---------------------------------------------------------------------------
+# Invites: the host hands out codes so others can join
+# ---------------------------------------------------------------------------
+
+def _hosted_world(db: Session, user: TokenData, world_id: str):
+    """The world, if this user hosts it (or is an admin). Anyone else gets 404."""
+    try:
+        world = get_world(db, world_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="World not found")
+    if user.role != "admin" and not invite_service.is_host(world, user.user_id):
+        raise HTTPException(status_code=404, detail="World not found")
+    return world
+
+
+def _invite_view(invite) -> WorldInviteResponse:
+    return WorldInviteResponse(
+        id=invite.id, world_id=invite.world_id, code=invite.code,
+        expires_at=invite.expires_at, max_uses=invite.max_uses, uses=invite.uses,
+        revoked_at=invite.revoked_at, created_at=invite.created_at,
+        state=invite_service.invite_state(invite),
+    )
+
+
+@router.post("/worlds/{world_id}/invites", response_model=WorldInviteResponse, status_code=201)
+def api_create_invite(
+    world_id: str,
+    data: WorldInviteCreate = WorldInviteCreate(),
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Make an invite code for this world. Its host only."""
+    world = _hosted_world(db, current_user, world_id)
+    invite = invite_service.create_invite(
+        db, world, current_user.user_id, data.expires_in_days, data.max_uses,
+    )
+    db.commit()
+    return _invite_view(invite)
+
+
+@router.get("/worlds/{world_id}/invites", response_model=List[WorldInviteResponse])
+def api_list_invites(
+    world_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """This world's invite codes, newest first. Its host only."""
+    _hosted_world(db, current_user, world_id)
+    return [_invite_view(i) for i in invite_service.list_invites(db, world_id)]
+
+
+@router.delete("/worlds/{world_id}/invites/{invite_id}", response_model=WorldInviteResponse)
+def api_revoke_invite(
+    world_id: str,
+    invite_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Cancel an invite so nobody else can use it. Players who already joined stay."""
+    _hosted_world(db, current_user, world_id)
+    try:
+        invite = invite_service.revoke_invite(db, world_id, invite_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    db.commit()
+    return _invite_view(invite)
 
 
 # ---------------------------------------------------------------------------

@@ -20,6 +20,7 @@ PRESETS_REVISION = "f06b2d4a761c"
 CHECKPOINTS_REVISION = "f3a8c2d91045"
 CHAINED_HEAD = "a4c7e2f19b83"
 MEMORY_REVISION = "c5d18e2a7f34"
+REPAIR_REVISION = "2ad71a0cb6e4"
 
 
 def alembic(db_url, *args):
@@ -168,6 +169,38 @@ def test_upgrade_fresh_database(tmp_path, driver):
         assert db.execute("SELECT id FROM tournament_bout_bookings").fetchall() == []
         assert db.execute("SELECT id, intent_type, status FROM wrestler_intents").fetchall() == []
         assert db.execute("SELECT id FROM wrestler_memories").fetchall() == []
+        assert db.execute("SELECT id, code, uses FROM world_invites").fetchall() == []
+        assert db.execute("SELECT host_user_id FROM worlds").fetchall() == []
+
+
+def test_existing_worlds_are_hosted_by_whoever_joined_first(tmp_path):
+    db_path = tmp_path / "hosts.db"
+    db_url = f"sqlite:///{db_path}"
+    alembic(db_url, "upgrade", REPAIR_REVISION)
+    with sqlite3.connect(db_path) as db:
+        for uid in ("first", "second"):
+            db.execute(
+                "INSERT INTO users (id, email, username, password_hash) VALUES (?, ?, ?, 'x')",
+                (uid, f"{uid}@example.test", uid),
+            )
+        db.execute("INSERT INTO worlds (id, name) VALUES ('played', 'Played'), ('empty', 'Empty')")
+        db.execute(
+            "INSERT INTO players (id, user_id, world_id, player_type, created_at) VALUES "
+            "('p2', 'second', 'played', 'promoter', '2026-01-02 00:00:00'), "
+            "('p1', 'first', 'played', 'promoter', '2026-01-01 00:00:00')"
+        )
+
+    alembic(db_url, "upgrade", "head")
+
+    with sqlite3.connect(db_path) as db:
+        hosts = dict(db.execute("SELECT id, host_user_id FROM worlds").fetchall())
+    assert hosts == {"played": "first", "empty": None}
+
+    alembic(db_url, "downgrade", REPAIR_REVISION)
+    with sqlite3.connect(db_path) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(worlds)")}
+        assert "host_user_id" not in columns
+        assert db.execute("SELECT count(*) FROM worlds").fetchone() == (2,)
 
 
 def test_offline_audience_upgrade_renders_both_columns(tmp_path):
