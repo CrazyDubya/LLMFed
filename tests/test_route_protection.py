@@ -44,6 +44,7 @@ OPEN_ON_PURPOSE: Dict[Tuple[str, str], str] = {}
 # A world's private reads (federation money and health, AI settings and spend, the
 # scouting shortlist, audience) are for its own players and are not listed here.
 SPECTATOR_READS = {
+    ("GET", "/game/worlds/{world_id}/promotion-war"),
     ("GET", "/game/analytics/world/{world_id}/head-to-head"),
     ("GET", "/game/analytics/world/{world_id}/leaderboard"),
     ("GET", "/game/analytics/world/{world_id}/match-quality"),

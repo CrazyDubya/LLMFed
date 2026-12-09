@@ -134,6 +134,61 @@ class TurnPlayer(BaseModel):
     is_you: bool
 
 
+class WarBestShow(BaseModel):
+    show_id: str
+    name: str
+    game_date: str
+    rating: float
+
+
+class WarPromotion(BaseModel):
+    federation_id: str
+    name: str
+    short_name: Optional[str] = None
+    player_run: bool
+    is_yours: bool
+    market_share: float
+    momentum: int
+    prestige: int
+    shows: int
+    average_rating: Optional[float] = None
+    average_tv_rating: Optional[float] = None
+    weeks_won: int
+    best_show: Optional[WarBestShow] = None
+
+
+class WarHeadToHead(BaseModel):
+    federation_id: str
+    name: str
+    wins: int
+    opponent_id: str
+    opponent_name: str
+    losses: int
+    ties: int
+
+
+class WarWeekRating(BaseModel):
+    federation_id: str
+    name: str
+    average_rating: float
+
+
+class WarWeek(BaseModel):
+    week_of: str
+    winner_federation_id: Optional[str] = None  # None on a tie
+    ratings: List[WarWeekRating]
+
+
+class PromotionWarResponse(BaseModel):
+    world_id: str
+    game_date: str
+    since: str
+    weeks: int
+    promotions: List[WarPromotion]
+    head_to_head: List[WarHeadToHead]
+    recent_weeks: List[WarWeek]
+
+
 class TurnStatus(BaseModel):
     world_id: str
     shared: bool
