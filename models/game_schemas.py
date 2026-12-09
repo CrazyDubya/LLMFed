@@ -103,8 +103,26 @@ class WorldResponse(BaseModel):
     is_active: bool
     world_config: Dict[str, Any]
     created_at: datetime
+    host_user_id: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class WorldInviteCreate(BaseModel):
+    expires_in_days: int = Field(default=7, ge=1, le=30)
+    max_uses: int = Field(default=1, ge=1, le=100)
+
+
+class WorldInviteResponse(BaseModel):
+    id: str
+    world_id: str
+    code: str
+    expires_at: datetime
+    max_uses: int
+    uses: int
+    revoked_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    state: str  # open, used, expired, revoked
 
 
 # ---------------------------------------------------------------------------
@@ -125,6 +143,8 @@ class PlayerOptions(BaseModel):
 
 class PlayerCreate(PlayerOptions):
     world_id: str
+    # Needed unless you host the world.
+    invite_code: Optional[str] = Field(default=None, max_length=64)
 
 
 class NewGameCreate(BaseModel):

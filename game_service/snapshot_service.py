@@ -286,7 +286,8 @@ def _model_classes_by_table() -> Dict[str, Any]:
     owned = {WorldDB.__tablename__}
     result = {}
     for table in Base.metadata.sorted_tables:
-        if table.name in {"players", "player_actions", "world_snapshots"}:
+        # Who plays and who may join belong to the live world, not to a checkpoint.
+        if table.name in {"players", "player_actions", "world_snapshots", "world_invites"}:
             continue
         if (table.name in owned or "world_id" in table.c
                 or any(fk.column.table.name in owned for fk in table.foreign_keys)):
@@ -402,6 +403,12 @@ def restore_snapshot(
     if seed_mode == SEED_ALTERNATE:
         config[rng.SEED_KEY] = seed if seed is not None else rng.new_seed()
     world_data["world_config"] = config
+    if create_new_world:
+        # A branch is run by whoever opened it, not by the source world's host.
+        world_data["host_user_id"] = branch_player.user_id if branch_player is not None else None
+    else:
+        # Rewinding a world in place keeps its current host.
+        world_data.pop("host_user_id", None)
     player_links: List[tuple] = []
     if not create_new_world:
         player_links = _detach_player_links(db, new_world_id)

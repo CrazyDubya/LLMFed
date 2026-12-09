@@ -35,10 +35,9 @@ from models.game_models import (
 OWNER, OUTSIDER = "owner-user", "outsider-user"
 REFUSED = {401, 403, 404}
 
-# Routes an outsider may use on purpose, with why.
-OPEN_ON_PURPOSE: Dict[Tuple[str, str], str] = {
-    ("POST", "/game/players"): "Joining a world: anyone with its id may join while it has room (max_players).",
-}
+# Routes an outsider may use on purpose, with why. (Joining a world needs the
+# host's invite code, so POST /game/players refuses an outsider like any other.)
+OPEN_ON_PURPOSE: Dict[Tuple[str, str], str] = {}
 
 # Reads any signed-in player may watch, like a spectator, whatever world they're in.
 # Older tests rely on this (test_world_write_access.py::test_outsider_can_read_world).
@@ -244,6 +243,9 @@ def _seed(w: World) -> None:
     ppv = w.ok(c.post(f"/worlds/{wid}/federations/{fid}/ppv-calendar", json={
         "name": "Test PPV", "scheduled_date": ids["later"]}), 200, 201)
     ids["ppv_id"] = ppv["id"]
+
+    invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)
+    ids["invite_id"] = invite["id"]
 
     snaps = [w.ok(c.post("/game/snapshots", json={"world_id": wid, "name": f"cp{i}"}), 201)
              for i in (1, 2)]

@@ -287,9 +287,9 @@ def _generate_npc_wrestler(world_id: str) -> tuple:
 
 def create_world(db: Session, name: str, description: str = None,
                  is_multiplayer: bool = False, max_players: int = 1,
-                 world_config: dict = None) -> WorldDB:
+                 world_config: dict = None, host_user_id: str = None) -> WorldDB:
     """Create a new game world with NPC federations and wrestlers."""
-    world = _stage_world(db, name, description, is_multiplayer, max_players, world_config)
+    world = _stage_world(db, name, description, is_multiplayer, max_players, world_config, host_user_id)
     db.commit()
     db.refresh(world)
     logger.info("Created world '%s'", name)
@@ -298,7 +298,7 @@ def create_world(db: Session, name: str, description: str = None,
 
 def _stage_world(db: Session, name: str, description: str = None,
                  is_multiplayer: bool = False, max_players: int = 1,
-                 world_config: dict = None) -> WorldDB:
+                 world_config: dict = None, host_user_id: str = None) -> WorldDB:
     config = dict(world_config or {})
     seed = rng.normalize_seed(config.get(rng.SEED_KEY))
     if seed is None:
@@ -310,6 +310,7 @@ def _stage_world(db: Session, name: str, description: str = None,
         is_multiplayer=is_multiplayer,
         max_players=max_players,
         world_config=config,
+        host_user_id=host_user_id,
     )
     db.add(world)
     db.flush()  # Get world.id
@@ -435,8 +436,31 @@ def _populate_world(db: Session, world: WorldDB) -> None:
 def create_new_game(db: Session, user_id: str, world_options: dict, player_options: dict) -> PlayerDB:
     """Create the world and its first player in one transaction."""
     with db.begin():
-        world = _stage_world(db, **world_options)
+        world = _stage_world(db, **world_options, host_user_id=user_id)
         player = _stage_player(db, user_id, world.id, **player_options)
+    return player
+
+
+def join_world(db: Session, user_id: str, world_id: str, player_type: str,
+               invite_code: str = None, **kwargs) -> PlayerDB:
+    """Join a world as its host, or with one of the host's invite codes.
+
+    Raises invite_service.InviteError when the invite is missing or can't be
+    used, and ValueError for anything else (no world, full, already in it).
+    """
+    from game_service import invite_service
+
+    world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
+    if not world:
+        raise ValueError("World not found")
+    try:
+        invite_service.check_join(db, world, user_id, invite_code)
+        player = _stage_player(db, user_id, world_id, player_type, **kwargs)
+    except Exception:
+        db.rollback()
+        raise
+    db.commit()
+    db.refresh(player)
     return player
 
 
