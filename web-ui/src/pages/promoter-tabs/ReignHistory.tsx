@@ -8,10 +8,19 @@ interface Props {
   refreshKey: string;
 }
 
+interface ReignWithReasons extends ChampionshipReign {
+  how_won?: string | null;
+  how_lost?: string | null;
+}
+
+function formatReason(reason: string) {
+  return reason.replaceAll('_', ' ').replace(/^./, first => first.toUpperCase());
+}
+
 export default function ReignHistory({ championshipId, titleName, refreshKey }: Props) {
   const panelId = useId();
   const [open, setOpen] = useState(false);
-  const [reigns, setReigns] = useState<ChampionshipReign[] | null>(null);
+  const [reigns, setReigns] = useState<ReignWithReasons[] | null>(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
 
@@ -74,6 +83,12 @@ export default function ReignHistory({ championshipId, titleName, refreshKey }: 
                     {' | '}
                     {reign.defenses} {reign.defenses === 1 ? 'defense' : 'defenses'}
                   </span>
+                  {(reign.how_won || reign.how_lost) && (
+                    <div className="flex basis-full flex-wrap gap-x-3 gap-y-1 text-xs text-gray-400">
+                      {reign.how_won && <span>Won by: {formatReason(reign.how_won)}</span>}
+                      {reign.how_lost && <span>Ended by: {formatReason(reign.how_lost)}</span>}
+                    </div>
+                  )}
                 </li>
               ))}
             </ol>
