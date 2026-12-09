@@ -171,6 +171,8 @@ def test_upgrade_fresh_database(tmp_path, driver):
         assert db.execute("SELECT id FROM wrestler_memories").fetchall() == []
         assert db.execute("SELECT id, code, uses FROM world_invites").fetchall() == []
         assert db.execute("SELECT host_user_id FROM worlds").fetchall() == []
+        assert db.execute("SELECT role FROM world_invites").fetchall() == []
+        assert db.execute("SELECT world_id, user_id FROM world_spectators").fetchall() == []
 
 
 def test_existing_worlds_are_hosted_by_whoever_joined_first(tmp_path):

@@ -287,7 +287,7 @@ def _model_classes_by_table() -> Dict[str, Any]:
     result = {}
     for table in Base.metadata.sorted_tables:
         # Who plays and who may join belong to the live world, not to a checkpoint.
-        if table.name in {"players", "player_actions", "world_snapshots", "world_invites"}:
+        if table.name in {"players", "player_actions", "world_snapshots", "world_invites", "world_spectators"}:
             continue
         if (table.name in owned or "world_id" in table.c
                 or any(fk.column.table.name in owned for fk in table.foreign_keys)):

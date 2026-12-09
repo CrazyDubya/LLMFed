@@ -111,6 +111,7 @@ class WorldResponse(BaseModel):
 class WorldInviteCreate(BaseModel):
     expires_in_days: int = Field(default=7, ge=1, le=30)
     max_uses: int = Field(default=1, ge=1, le=100)
+    role: str = Field(default="player", pattern=r"^(player|watch)$")  # play in the world, or only watch it
 
 
 class WorldInviteResponse(BaseModel):
@@ -123,6 +124,25 @@ class WorldInviteResponse(BaseModel):
     revoked_at: Optional[datetime] = None
     created_at: Optional[datetime] = None
     state: str  # open, used, expired, revoked
+    role: str = "player"
+
+
+class WatchRequest(BaseModel):
+    invite_code: str = Field(min_length=1, max_length=64)
+
+
+class SpectatorResponse(BaseModel):
+    user_id: str
+    username: Optional[str] = None
+    since: Optional[datetime] = None
+    is_you: bool = False
+
+
+class WatchedWorld(BaseModel):
+    world_id: str
+    name: str
+    current_game_date: str
+    since: Optional[datetime] = None
 
 
 class TurnPlayer(BaseModel):

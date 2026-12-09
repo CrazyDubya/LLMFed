@@ -18,7 +18,9 @@ from models.game_schemas import (
     PromoRequest, PromoResponse,
     WorldInviteCreate, WorldInviteResponse,
     TurnStatus, TurnSettings, ReadyRequest, ReadyResult, PromotionWarResponse,
+    WatchRequest, SpectatorResponse, WatchedWorld,
 )
+from models.core_models import UserDB, WorldDB, WorldSpectatorDB
 from models.game_models import (
     PlayerActionDB, GameNarrativeLogDB, WorldNewsDB,
 )
@@ -154,7 +156,7 @@ def _invite_view(invite) -> WorldInviteResponse:
         id=invite.id, world_id=invite.world_id, code=invite.code,
         expires_at=invite.expires_at, max_uses=invite.max_uses, uses=invite.uses,
         revoked_at=invite.revoked_at, created_at=invite.created_at,
-        state=invite_service.invite_state(invite),
+        state=invite_service.invite_state(invite), role=invite.role or invite_service.PLAY,
     )
 
 
@@ -168,7 +170,7 @@ def api_create_invite(
     """Make an invite code for this world. Its host only."""
     world = _hosted_world(db, current_user, world_id)
     invite = invite_service.create_invite(
-        db, world, current_user.user_id, data.expires_in_days, data.max_uses,
+        db, world, current_user.user_id, data.expires_in_days, data.max_uses, data.role,
     )
     db.commit()
     return _invite_view(invite)
@@ -200,6 +202,83 @@ def api_revoke_invite(
         raise HTTPException(status_code=404, detail=str(e))
     db.commit()
     return _invite_view(invite)
+
+
+# ---------------------------------------------------------------------------
+# Spectators: people who watch a world without playing in it
+# ---------------------------------------------------------------------------
+
+def _spectator_view(db: Session, spectator, viewer_id: str) -> SpectatorResponse:
+    user = db.get(UserDB, spectator.user_id)
+    return SpectatorResponse(
+        user_id=spectator.user_id, username=user.username if user else None,
+        since=spectator.created_at, is_you=spectator.user_id == viewer_id,
+    )
+
+
+@router.post("/worlds/{world_id}/spectators", response_model=SpectatorResponse, status_code=201)
+def api_watch_world(
+    world_id: str,
+    data: WatchRequest,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Start watching a world with a watch invite from its host. Watchers play no part in it."""
+    try:
+        world = get_world(db, world_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="World not found")
+    try:
+        spectator = invite_service.watch(db, world, current_user.user_id, data.invite_code)
+    except invite_service.InviteError as e:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e))
+    db.commit()
+    return _spectator_view(db, spectator, current_user.user_id)
+
+
+@router.get("/worlds/{world_id}/spectators", response_model=List[SpectatorResponse])
+def api_list_spectators(
+    world_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Who is watching this world. Its host only."""
+    _hosted_world(db, current_user, world_id)
+    return [_spectator_view(db, s, current_user.user_id) for s in invite_service.spectators(db, world_id)]
+
+
+@router.delete("/worlds/{world_id}/spectators/{spectator_user_id}", status_code=204)
+def api_stop_watching(
+    world_id: str,
+    spectator_user_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Stop watching (yourself), or remove a watcher (the host)."""
+    if spectator_user_id != current_user.user_id:
+        _hosted_world(db, current_user, world_id)
+    if not invite_service.stop_watching(db, world_id, spectator_user_id):
+        raise HTTPException(status_code=404, detail="Not watching this world")
+    db.commit()
+
+
+@router.get("/watching", response_model=List[WatchedWorld])
+def api_worlds_watched(
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """The worlds you watch, oldest first."""
+    rows = db.query(WorldSpectatorDB, WorldDB).join(WorldDB, WorldDB.id == WorldSpectatorDB.world_id).filter(
+        WorldSpectatorDB.user_id == current_user.user_id,
+    ).order_by(WorldSpectatorDB.created_at, WorldSpectatorDB.id).all()
+    return [
+        WatchedWorld(world_id=w.id, name=w.name, current_game_date=w.current_game_date, since=s.created_at)
+        for s, w in rows
+    ]
 
 
 # ---------------------------------------------------------------------------

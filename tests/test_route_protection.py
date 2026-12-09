@@ -26,7 +26,7 @@ from agent_service.database import get_db_sync
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
 from game_service.intent_service import create_intent
-from models.core_models import UserDB
+from models.core_models import UserDB, WorldSpectatorDB
 from models.db_models import Base
 from models.game_models import (
     ChampionshipDB, ContractDB, GameWrestlerDB, MatchDB, WorldDB,
@@ -96,7 +96,7 @@ NOT_FOR_A_PROMOTER: Dict[Tuple[str, str], str] = {
 NOT_WORLD_SCOPED = re.compile(
     r"^(/$|/health|/metrics|/match-profiles|/api/tags|/agents|/engine|/federations|/prompter"
     r"|/scheduler/(start|stop|status|interval)$"
-    r"|/game/auth/|/game/analytics/llm-usage$|/game/new-game$|/game/worlds$)"
+    r"|/game/auth/|/game/analytics/llm-usage$|/game/new-game$|/game/worlds$|/game/watching$)"
 )
 
 
@@ -247,6 +247,11 @@ def _seed(w: World) -> None:
 
     invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)
     ids["invite_id"] = invite["id"]
+    with w.sessions.begin() as db:
+        db.add(UserDB(id="watcher-user", username="watcher", email="watcher@example.test", password_hash="unused"))
+        db.flush()
+        db.add(WorldSpectatorDB(world_id=wid, user_id="watcher-user"))
+    ids["spectator_user_id"] = "watcher-user"
 
     snaps = [w.ok(c.post("/game/snapshots", json={"world_id": wid, "name": f"cp{i}"}), 201)
              for i in (1, 2)]
