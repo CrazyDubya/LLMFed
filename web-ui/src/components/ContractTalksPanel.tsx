@@ -23,9 +23,9 @@ export default function ContractTalksPanel({ wrestlerId, dayKey }: { wrestlerId:
           setError('');
         }
       })
-      .catch(err => {
-        if (!controller.signal.aborted) setError(getErrorMessage(err));
-      });
+      // A failed load shows nothing: the panel only matters while talks are on,
+      // and the dashboard already reports when the wrestler's data can't load.
+      .catch(() => {});
     return () => controller.abort();
   }, [wrestlerId, dayKey]);
 
