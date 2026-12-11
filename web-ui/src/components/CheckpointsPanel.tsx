@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, type BranchSeedChoice, type BranchSeedMode, type SnapshotMeta } from '../api/client';
+import { api, type BranchSeedChoice, type BranchSeedMode, type SnapshotMeta, type TapeSize } from '../api/client';
 import { useGame } from '../context/GameContext';
 import { getErrorMessage } from '../utils/errors';
 import { parseSeedInput } from '../utils/seed';
@@ -29,6 +29,9 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
   const [seedText, setSeedText] = useState('');
   const actionInFlight = useRef(false);
   const [comparing, setComparing] = useState(false);
+  const [tape, setTape] = useState<{ worldId: string | null; size: TapeSize | null }>(
+    { worldId: null, size: null },
+  );
 
   const loading = loaded.worldId !== worldId;
   const checkpoints = loaded.worldId === worldId ? loaded.items : [];
@@ -69,7 +72,22 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
     return () => controller.abort();
   }, [worldId]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    api.getTapeSize(worldId, controller.signal)
+      .then(size => {
+        if (!controller.signal.aborted && typeof size?.replies === 'number') {
+          setTape({ worldId, size });
+        }
+      })
+      .catch(() => {
+        // The tape size is a detail; checkpoints still work without it.
+      });
+    return () => controller.abort();
+  }, [worldId]);
+
   const closeCompare = useCallback(() => setComparing(false), []);
+  const tapeSize = tape.worldId === worldId ? tape.size : null;
 
   const worldSeed = seedInfo.worldId === worldId ? seedInfo.seed : null;
   const parsedSeed = parseSeedInput(seedText);
@@ -168,7 +186,15 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
       {worldSeed !== null && (
         <p data-testid="world-seed" className="text-xs text-gray-500 mb-3">
           World seed <span className="text-gray-300 font-mono">{worldSeed}</span>. The same seed
-          gives the same world only while AI storytelling is off.
+          and the same choices give the same world, AI storytelling included.
+        </p>
+      )}
+
+      {tapeSize && tapeSize.replies > 0 && (
+        <p data-testid="llm-tape-size" className="text-xs text-gray-500 mb-3">
+          Kept for replays: {tapeSize.replies} AI {tapeSize.replies === 1 ? 'reply' : 'replies'} from{' '}
+          {tapeSize.days} {tapeSize.days === 1 ? 'day' : 'days'} ({formatKb(tapeSize.text_bytes)}). Days before
+          your oldest checkpoint are let go.
         </p>
       )}
 
@@ -213,7 +239,8 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
             <span>
               Replay with the same seed
               <span className="block text-xs text-gray-500">
-                With AI storytelling off and the same choices, the days after the checkpoint go as they did.
+                With the same choices, the days after the checkpoint go as they did. AI replies are read
+                back, not asked again, so they match and cost nothing.
               </span>
             </span>
           </label>
@@ -306,4 +333,9 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
       )}
     </div>
   );
+}
+
+function formatKb(bytes: number): string {
+  if (bytes < 1024) return `${bytes} bytes`;
+  return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
 }

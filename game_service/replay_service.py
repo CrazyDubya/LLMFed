@@ -3,7 +3,8 @@
 A fingerprint is every world-owned row (``snapshot_service``'s scoping), with
 what is meant to differ between two copies of a world left out: the world id,
 the namespace of ids minted from the seed (``models.ids``), integer row ids,
-and timestamps. Two worlds with equal fingerprints played out the same.
+timestamps, and the LLM spend ledger (a replay branch reads its replies from
+the tape, see ``game_service.llm_tape``, and spends nothing). Two worlds with equal fingerprints played out the same.
 
 ``replay_from_day_one`` makes a fresh world from a world's seed, with the LLM
 off, runs it for as many days as the original has run, and reports which
@@ -62,6 +63,7 @@ def world_fingerprint(db: Session, world_id: str) -> Dict[str, List[str]]:
         ).mappings()
         out[name] = sorted(
             json.dumps(_norm(dict(r), world_id), sort_keys=True, default=str) for r in rows
+            if not (name == "world_state" and r.get("key") == llm_policy.USAGE_KEY)
         )
     return out
 

@@ -23,7 +23,7 @@ from game_service.snapshot_service import (
     restore_snapshot,
     save_snapshot,
 )
-from game_service import advance_jobs
+from game_service import advance_jobs, llm_tape
 from game_service.rng import MAX_SEED
 from game_service.world_service import get_player_for_user
 from models.core_models import SnapshotDB
@@ -156,6 +156,23 @@ def api_list_snapshots(
             for (player_world_id,) in db.query(PlayerDB.world_id).filter(PlayerDB.user_id == current_user.user_id)
         ]
     return [_to_snapshot_meta(snap) for snap in list_snapshots(db, accessible_worlds)]
+
+
+class TapeSize(BaseModel):
+    replies: int = 0
+    days: int = 0
+    text_bytes: int = 0
+
+
+@router.get("/tape", response_model=TapeSize)
+def api_tape_size(
+    world_id: str = Query(...),
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """How many AI replies the world keeps so a replay branch can read them back."""
+    _require_world_access(db, current_user.user_id, world_id)
+    return TapeSize(**llm_tape.size(db, world_id))
 
 
 @router.delete("/{snapshot_id}", status_code=204)

@@ -369,3 +369,19 @@ it('opens and closes the timeline compare drawer', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   expect(screen.queryByRole('dialog')).toBeNull();
 });
+
+it('says how many AI replies are kept for replays', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/auth/me') {
+      return Response.json({ id: 'u1', username: 'owner', email: 'o@test', role: 'player' });
+    }
+    if (path === '/game/snapshots/tape?world_id=world-1') {
+      return Response.json({ replies: 42, days: 6, text_bytes: 12800 });
+    }
+    return Response.json([]);
+  }));
+  renderPanel();
+
+  const line = await screen.findByTestId('llm-tape-size');
+  expect(line.textContent).toContain('42 AI replies from 6 days (13 KB)');
+});

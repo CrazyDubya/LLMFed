@@ -541,6 +541,12 @@ export interface SnapshotMeta {
   table_counts: Record<string, number>;
 }
 
+export interface TapeSize {
+  replies: number;
+  days: number;
+  text_bytes: number;
+}
+
 export interface SnapshotRestoreResult {
   world_id: string;
   world_name: string;
@@ -1160,6 +1166,9 @@ export const api = {
       `/snapshots${worldId ? `?world_id=${encodeURIComponent(worldId)}` : ''}`,
       { signal },
     ),
+
+  getTapeSize: (worldId: string, signal?: AbortSignal) =>
+    request<TapeSize>(`/snapshots/tape?world_id=${encodeURIComponent(worldId)}`, { signal }),
 
   branchFromSnapshot: (snapshotId: string, branchName?: string, seedChoice?: BranchSeedChoice) =>
     request<SnapshotRestoreResult>('/snapshots/restore', {

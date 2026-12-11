@@ -14,7 +14,7 @@ from typing import Dict, Any, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import llm_policy
+from game_service import llm_policy, llm_tape
 from game_service.ticker_query_helpers import get_active_gimmick
 from game_service.character_prompts import (
     FALLBACK_DECISIONS, FALLBACK_REACTIONS,
@@ -61,19 +61,25 @@ def _llm_call(system_msg: str, user_msg: str, fallback: str,
     """
     if not llm_policy.allowed(feature):
         return fallback
-    llm = _get_llm()
-    if not llm:
-        return fallback
-    try:
-        response = llm.generate(
-            user_msg, system_message=system_msg,
-            temperature=temperature, max_tokens=max_tokens,
-        )
-        if response and response.content and len(response.content.strip()) > 10:
-            return response.content.strip()
-    except Exception as e:
-        logger.debug("LLM call failed, using fallback: %s", e)
-    return fallback
+
+    def call() -> Optional[str]:
+        llm = _get_llm()
+        if not llm:
+            return None
+        try:
+            response = llm.generate(
+                user_msg, system_message=system_msg,
+                temperature=temperature, max_tokens=max_tokens,
+            )
+            if response and response.content and len(response.content.strip()) > 10:
+                return response.content.strip()
+        except Exception as e:
+            logger.debug("LLM call failed, using fallback: %s", e)
+        return None
+
+    # Inside a seeded game day a replay reads the reply its original got.
+    reply = llm_tape.reply(feature, system_msg, user_msg, call, llm_policy.within_budget)
+    return fallback if reply is None else reply
 
 
 # -- Shared response-parsing helper ------------------------------------------

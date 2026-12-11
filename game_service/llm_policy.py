@@ -39,6 +39,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, Optional
 
+from game_service import llm_tape
+
 logger = logging.getLogger(__name__)
 
 MODES = ("off", "key_moments", "full")
@@ -199,6 +201,19 @@ def allowed(feature: str) -> bool:
         return True
     if not feature_enabled(scope.settings, feature):
         return False
+    # Inside a seeded game day the budget's answer is taped, so a replay
+    # takes the same turns as the day it replays (see game_service.llm_tape).
+    if not llm_tape.allow(feature, within_budget):
+        return False
+    scope.feature = feature
+    return True
+
+
+def within_budget() -> bool:
+    """Has the current world spent less than its daily budget? True outside a world scope."""
+    scope = _current.get()
+    if scope is None:
+        return True
     budget = scope.settings.get("daily_budget_usd")
     if budget is not None and scope.spent_today >= budget:
         if not scope.budget_hit:
@@ -208,7 +223,6 @@ def allowed(feature: str) -> bool:
                 scope.world_id, budget,
             )
         return False
-    scope.feature = feature
     return True
 
 
