@@ -1,0 +1,1 @@
+- A branch that replays its seed now replays AI storytelling too: each game day records the AI's replies and budget answers, a replay branch (or a rewind) reads them back instead of asking again, so it matches its original and costs nothing; Checkpoints shows how much is kept, and days before the oldest checkpoint are let go.

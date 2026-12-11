@@ -18,7 +18,10 @@ from game_service.tag_team_data import generate_tag_team_name
 from game_service.ticker_query_helpers import (
     get_active_wrestlers, get_npc_federations, get_active_federations,
 )
-from game_service import backstage_talk_service, contract_renewal_service, inter_federation_service, llm_policy, multiplayer_service, rng, tick_feed
+from game_service import (
+    backstage_talk_service, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
+    multiplayer_service, rng, tick_feed,
+)
 from models.core_models import PlayerDB
 from models import ids
 from game_service.lifecycle_constants import (
@@ -44,15 +47,21 @@ def _llm_generate(prompt: str, fallback: str, system_msg: str = None,
     """
     if not llm_policy.allowed(feature):
         return fallback
-    try:
-        from llm_abstraction.provider import get_llm
-        llm = get_llm()
-        response = llm.generate(prompt, system_message=system_msg, max_tokens=200)
-        if response and response.content:
-            return response.content.strip()
-    except Exception as e:
-        logging.getLogger(__name__).debug("LLM generation failed, using fallback: %s", e)
-    return fallback
+
+    def call():
+        try:
+            from llm_abstraction.provider import get_llm
+            llm = get_llm()
+            response = llm.generate(prompt, system_message=system_msg, max_tokens=200)
+            if response and response.content and response.content.strip():
+                return response.content.strip()
+        except Exception as e:
+            logging.getLogger(__name__).debug("LLM generation failed, using fallback: %s", e)
+        return None
+
+    # Inside a seeded game day a replay reads the reply its original got.
+    reply = llm_tape.reply(feature, system_msg, prompt, call, llm_policy.within_budget)
+    return fallback if reply is None else reply
 
 
 logger = logging.getLogger(__name__)
@@ -142,6 +151,8 @@ class WorldTicker:
             for _ in range(days):
                 results.append(self._tick_one_day())
                 self.db.flush()
+        if results:
+            llm_tape.prune(self.db, self.world)
         summary = {
             "world_id": self.world.id,
             "new_game_date": self.world.current_game_date,
@@ -155,8 +166,10 @@ class WorldTicker:
 
     def _tick_one_day(self) -> dict:
         """Process one game day, seeded from the world's seed and day number."""
-        with rng.seeded(rng.world_seed(self.world), f"tick:{(self.world.current_tick or 0) + 1}",
-                        world_id=self.world.id):
+        seed = rng.world_seed(self.world)
+        tick = (self.world.current_tick or 0) + 1
+        with rng.seeded(seed, f"tick:{tick}", world_id=self.world.id), \
+                llm_tape.day(self.db, self.world, seed, tick):
             return self._run_day()
 
     def _run_day(self) -> dict:
