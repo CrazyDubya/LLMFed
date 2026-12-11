@@ -76,4 +76,4 @@ python -m pytest tests/ -v
 ## Commit & Pull Request Guidelines
 
 - Commits: focused; describe feature and scope (e.g. `🚀 UI: council presets + streaming fixes`).
-- PRs: summary, screenshots for UI changes, reproduction steps. Note backend or dependency changes (e.g. `pip install -e .`, `uv sync`). Update DEVLOG.md for notable changes between commits.
+- PRs: summary, screenshots for UI changes, reproduction steps. Note backend or dependency changes (e.g. `pip install -e .`, `uv sync`). For notable changes, add a change note under `changes/` (see `changes/README.md`) instead of editing DEVLOG.md.
