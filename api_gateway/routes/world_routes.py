@@ -414,7 +414,7 @@ def _run_tick(db: Session, world_id: str, days: int, user: TokenData) -> tuple[d
 
         world = get_world(db, world_id)
         # They moved the day themselves, so these days aren't news to them.
-        away_digest_service.mark_seen_for(db, world, user.user_id)
+        away_digest_service.mark_seen_for(db, world_id, result["new_tick"], user.user_id)
         db.commit()
         pending = db.query(PlayerActionDB).filter(
             PlayerActionDB.world_id == world_id,

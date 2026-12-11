@@ -55,15 +55,19 @@ def _date_plus(date: str, days: int) -> str:
 
 def mark_seen(player: PlayerDB, world: WorldDB) -> None:
     """The player has seen the world as it is now."""
-    player.last_seen_tick = world.current_tick or 0
+    _mark(player, world.current_tick)
+
+
+def _mark(player: PlayerDB, tick) -> None:
+    player.last_seen_tick = tick or 0
     player.away_digest = None
 
 
-def mark_seen_for(db: Session, world: WorldDB, user_id: str) -> None:
-    """Mark the user's player in this world as caught up, if they have one."""
-    player = db.query(PlayerDB).filter(PlayerDB.world_id == world.id, PlayerDB.user_id == user_id).one_or_none()
+def mark_seen_for(db: Session, world_id: str, tick: int, user_id: str) -> None:
+    """Mark the user's player in this world as caught up to ``tick``, if they have one."""
+    player = db.query(PlayerDB).filter(PlayerDB.world_id == world_id, PlayerDB.user_id == user_id).one_or_none()
     if player is not None:
-        mark_seen(player, world)
+        _mark(player, tick)
 
 
 def _names(db: Session, ids) -> Dict[str, str]:

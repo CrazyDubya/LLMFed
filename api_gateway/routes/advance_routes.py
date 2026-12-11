@@ -134,7 +134,7 @@ def _mark_seen(sessions: sessionmaker, job: advance_jobs.AdvanceJob) -> None:
     with sessions() as db:
         world = db.get(WorldDB, job.world_id)
         if world is not None:
-            away_digest_service.mark_seen_for(db, world, job.started_by)
+            away_digest_service.mark_seen_for(db, world.id, world.current_tick, job.started_by)
             db.commit()
 
 
