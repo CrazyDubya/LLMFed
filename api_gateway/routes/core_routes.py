@@ -38,9 +38,10 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Most ticks one /engine/advance call may run. The legacy engine is shared by
-# every user on the server, so only an admin may advance it at all.
-MAX_ADVANCE_TICKS = 100
+# Most ticks one /engine/advance call may run (MAX_TICKS_PER_ADVANCE, default
+# 100). The legacy engine is shared by every user on the server, so only an
+# admin may advance it at all.
+MAX_ADVANCE_TICKS = int(os.getenv("MAX_TICKS_PER_ADVANCE", "100"))
 
 
 def _is_admin(user: TokenData) -> bool:
