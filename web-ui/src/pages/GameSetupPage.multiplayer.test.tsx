@@ -149,7 +149,30 @@ it('hides the day buttons from a guest who cannot move the day on', async () => 
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
 
-  expect(await screen.findByText('The host moves the day on in this world.')).toBeDefined();
-  await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Next Day' })).toBeNull());
+  // Every screen says who moves the day on and links to the World screen.
+  const waiting = await screen.findByRole('link', { name: 'Waiting on the host to move the day' });
+  expect(screen.queryByRole('button', { name: 'Next Day' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Next Week' })).toBeNull();
+  fireEvent.click(waiting);
+  expect(window.location.pathname).toBe('/promoter/world');
+  expect(await screen.findByText('The host moves the day on in this world.')).toBeDefined();
+});
+
+it('points a guest in a ready-check world to the World screen to mark ready', async () => {
+  stubApi({
+    'GET /game/federations/fed-2': () => Response.json({ name: 'Harbor Pro', budget: 50000 }),
+    'GET /game/worlds/shared-1/turn': () => Response.json({
+      world_id: 'shared-1', shared: true, tick_mode: 'ready', current_tick: 3, current_game_date: '2026-01-04',
+      is_host: false, can_advance: false, you_are_ready: false,
+      players: [{ name: 'Harbor Pro', player_type: 'promoter', is_host: false, ready: false, days: null, is_you: true }],
+    }),
+  });
+  Object.entries({ worldId: 'shared-1', federationId: 'fed-2', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter/roster');
+  render(<App />);
+
+  const link = await screen.findByRole('link', { name: 'Ready check: mark yourself ready' });
+  expect(link.getAttribute('href')).toBe('/promoter/world');
+  expect(screen.queryByRole('button', { name: 'Next Day' })).toBeNull();
 });

@@ -1,6 +1,6 @@
 // The promoter's screens, their addresses and how the menu groups them.
 
-export type TabKey = 'warroom' | 'lockerroom' | 'creative' | 'roster' | 'freeagents' | 'talent' | 'shows' | 'titles' | 'storylines' | 'factions' | 'relationships' | 'news';
+export type TabKey = 'warroom' | 'lockerroom' | 'creative' | 'roster' | 'freeagents' | 'talent' | 'shows' | 'titles' | 'storylines' | 'factions' | 'relationships' | 'news' | 'world';
 
 export const TAB_LABELS: Record<TabKey, string> = {
   warroom: 'War Room',
@@ -15,6 +15,7 @@ export const TAB_LABELS: Record<TabKey, string> = {
   factions: 'Factions',
   relationships: 'Relationships',
   news: 'News',
+  world: 'World',
 };
 
 // Each screen has its own address, so Back, refresh and shared links land
@@ -32,6 +33,7 @@ const TAB_SLUGS: Record<TabKey, string> = {
   factions: 'factions',
   relationships: 'relationships',
   news: 'news',
+  world: 'world',
 };
 
 export function tabPath(tab: TabKey): string {
@@ -63,7 +65,7 @@ export const SCREEN_GROUPS: ScreenGroup[] = [
   { key: 'roster', label: 'Roster', screens: [{ tab: 'roster' }, { tab: 'freeagents' }, { tab: 'talent' }, { tab: 'lockerroom' }] },
   { key: 'shows', label: 'Shows', screens: [{ tab: 'shows' }, { tab: 'titles' }, { href: '/tournaments', label: 'Tournaments' }] },
   { key: 'story', label: 'Story', screens: [{ tab: 'creative' }, { tab: 'storylines' }, { tab: 'factions' }, { tab: 'relationships' }] },
-  { key: 'world', label: 'World', screens: [{ tab: 'news' }] },
+  { key: 'world', label: 'World', screens: [{ tab: 'world' }, { tab: 'news' }] },
 ];
 
 export function groupOf(tab: TabKey): ScreenGroup {

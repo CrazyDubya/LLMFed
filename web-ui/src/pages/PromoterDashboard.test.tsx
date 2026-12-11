@@ -525,9 +525,13 @@ it('shows written world news separately from the Live Feed', async () => {
   expect(screen.queryByText(rawNarrative)).toBeNull();
 
   await act(async () => emitLiveEvent());
+  expect(screen.queryByText('Live Feed')).toBeNull();
+  expect(screen.queryByText(liveEvent)).toBeNull();
+
+  // The live feed sits on the World screen and keeps what arrived meanwhile.
+  fireEvent.click(screen.getByRole('link', { name: 'World' }));
   expect(screen.getByText('Live Feed')).toBeTruthy();
   expect(screen.getByText(liveEvent)).toBeTruthy();
-  expect(article.queryByText(liveEvent)).toBeNull();
 });
 
 function deferredResponse() {
@@ -1030,4 +1034,29 @@ it('gives each promoter screen its own address', async () => {
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
   expect(window.location.pathname).toBe('/promoter');
   expect(screen.getByRole('link', { name: 'War Room' }).getAttribute('aria-current')).toBe('page');
+});
+
+it('keeps the shared-world panels on the World screen instead of under every screen', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'world-user', username: 'promoter' },
+      '/game/federations/world-fed': { name: 'Summit Wrestling', budget: 50000 },
+    };
+    return Response.json(responses[path] ?? (path.endsWith('/audience') ? { current: null, shows: [] } : []));
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'world-world', federationId: 'world-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter/roster');
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  expect(screen.queryByText('Live Feed')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Shows Hub - View All Results' })).toBeNull();
+
+  fireEvent.click(screen.getByRole('link', { name: 'World' }));
+  expect(window.location.pathname).toBe('/promoter/world');
+  expect(screen.getByText('Live Feed')).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Shows Hub - View All Results' }).getAttribute('href')).toBe('/shows');
+  // A solo world keeps the day buttons on every screen.
+  expect(screen.getByRole('button', { name: 'Next Day' })).toBeTruthy();
 });
