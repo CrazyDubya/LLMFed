@@ -24,7 +24,7 @@ from models.core_models import UserDB, WorldDB, WorldSpectatorDB
 from models.game_models import (
     PlayerActionDB, GameNarrativeLogDB, WorldNewsDB,
 )
-from game_service import invite_service, llm_policy, promotion_war_service, tick_feed, turn_service
+from game_service import advance_jobs, invite_service, llm_policy, promotion_war_service, tick_feed, turn_service
 from game_service.player_action_handler import get_signing_salary
 from game_service.world_service import (
     create_new_game, create_world, join_world, get_world, get_player_for_user,
@@ -391,11 +391,16 @@ def _advance_world(db: Session, world_id: str, days: int, user: TokenData) -> tu
     if days < 1 or days > 30:
         raise HTTPException(status_code=400, detail="days must be 1-30")
 
+    if advance_jobs.is_busy(world_id):
+        raise HTTPException(status_code=409, detail=BUSY)
     world = get_world(db, world_id)
     if not turn_service.may_advance(world, user.user_id, user.role == "admin"):
         hint = " Mark yourself ready instead." if turn_service.tick_mode(world) == turn_service.READY else ""
         raise HTTPException(status_code=403, detail="Only the host can advance this world." + hint)
     return _run_tick(db, world_id, days, user)
+
+
+BUSY = "The world is already advancing. Wait for it to finish, or stop it."
 
 
 def _run_tick(db: Session, world_id: str, days: int, user: TokenData) -> tuple[dict, WorldTickStatus]:
@@ -510,6 +515,8 @@ def _mark_ready(db: Session, world_id: str, days: int, user: TokenData) -> tuple
     world, player = _world_player(db, user, world_id)
     if player is None:
         raise HTTPException(status_code=404, detail="No player in this world")
+    if advance_jobs.is_busy(world_id):
+        raise HTTPException(status_code=409, detail=BUSY)
     # One lock around the vote and the tick, so the last two votes can't both advance the day.
     with get_world_lock(world_id):
         db.refresh(world)

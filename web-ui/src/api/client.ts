@@ -976,6 +976,12 @@ export const api = {
   // World tick
   advanceWorld: (worldId: string, days = 1) =>
     request<any>(`/worlds/${worldId}/tick?days=${days}`, { method: 'POST' }),
+  startAdvance: (worldId: string, body: { days?: number; until?: 'next_ppv' }) =>
+    request<AdvanceJob>(`/worlds/${worldId}/advance`, { method: 'POST', body: JSON.stringify(body) }),
+  getAdvance: (worldId: string) =>
+    request<AdvanceJob | null>(`/worlds/${worldId}/advance`),
+  stopAdvance: (worldId: string) =>
+    request<AdvanceJob>(`/worlds/${worldId}/advance/stop`, { method: 'POST' }),
 
   // Narrative
   getNarrative: (worldId: string, limit = 50) =>
@@ -1327,4 +1333,22 @@ export interface CardDraftBooking {
   planned_finish?: string | null;
   request_id?: string | null;
   wrestler_id?: string;
+}
+
+export interface AdvanceJob {
+  id: string;
+  world_id: string;
+  started_by: string;
+  status: 'running' | 'done' | 'stopped' | 'failed';
+  days_total: number;
+  days_done: number;
+  until: string | null;
+  ppv_name: string | null;
+  start_date: string;
+  target_date: string;
+  game_date: string;
+  stop_requested: boolean;
+  error: string | null;
+  started_at: string;
+  finished_at: string | null;
 }

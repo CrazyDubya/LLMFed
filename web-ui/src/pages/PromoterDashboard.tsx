@@ -4,6 +4,7 @@ import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket } from '../hooks/useWorldSocket';
+import AdvanceJobControl from '../components/AdvanceJobControl';
 import { usePromoterData } from '../hooks/usePromoterData';
 import DayActionReceipt from '../components/DayActionReceipt';
 import LiveFeed from '../components/LiveFeed';
@@ -145,6 +146,7 @@ export default function PromoterDashboard() {
                 >
                   Next Week
                 </button>
+                <AdvanceJobControl worldId={worldId} events={eventLog} disabled={dayActionPending} />
               </>
             )}
             <button onClick={exitGame} className="text-gray-500 hover:text-gray-300 text-sm">Exit</button>

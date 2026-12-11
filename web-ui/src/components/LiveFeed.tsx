@@ -55,7 +55,8 @@ function formatEvent(ev: WorldEvent): string {
 }
 
 export default function LiveFeed({ events, connected, maxItems = 50 }: LiveFeedProps) {
-  const visible = events.slice(0, maxItems);
+  // An advance's progress shows on its own bar, not as feed lines.
+  const visible = events.filter(ev => ev.type !== 'advance').slice(0, maxItems);
 
   return (
     <div className="bg-inset border border-gray-800 rounded-lg overflow-hidden">
