@@ -2,6 +2,12 @@ import pytest
 from core_engine.engine import create_engine
 
 
+@pytest.fixture(autouse=True)
+def _server_llm_on(monkeypatch):
+    """These tests drive the legacy engine's LLM path, which needs the server switch on."""
+    monkeypatch.setenv("LLMFED_USE_LLM", "1")
+
+
 @pytest.mark.asyncio
 async def test_engine_prompt_includes_state_and_actions(monkeypatch):
     engine = create_engine()

@@ -1,6 +1,11 @@
 import pytest
 from core_engine.engine import create_engine, AppliedAction
 
+@pytest.fixture(autouse=True)
+def _server_llm_on(monkeypatch):
+    """These tests drive the legacy engine's LLM path, which needs the server switch on."""
+    monkeypatch.setenv("LLMFED_USE_LLM", "1")
+
 
 @pytest.mark.asyncio
 async def test_run_multiple_ticks(monkeypatch):
