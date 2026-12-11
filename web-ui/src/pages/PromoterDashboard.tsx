@@ -6,6 +6,7 @@ import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import AdvanceJobControl from '../components/AdvanceJobControl';
 import { usePromoterData } from '../hooks/usePromoterData';
+import AwayDigestPanel from '../components/AwayDigestPanel';
 import DayActionReceipt from '../components/DayActionReceipt';
 import LiveFeed from '../components/LiveFeed';
 import SchedulerControls from '../components/SchedulerControls';
@@ -183,6 +184,7 @@ export default function PromoterDashboard() {
         </div>
       )}
       <DayActionReceipt receipt={receipt} onDismiss={dismissReceipt} />
+      {worldId && <AwayDigestPanel worldId={worldId} kind="promoter" />}
 
       {/* Screen content */}
       <div className="max-w-7xl mx-auto px-6 mt-6">

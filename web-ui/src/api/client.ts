@@ -982,6 +982,10 @@ export const api = {
     request<AdvanceJob | null>(`/worlds/${worldId}/advance`),
   stopAdvance: (worldId: string) =>
     request<AdvanceJob>(`/worlds/${worldId}/advance/stop`, { method: 'POST' }),
+  getAwayDigest: (worldId: string) =>
+    request<AwayDigest>(`/worlds/${worldId}/digest`),
+  markDigestSeen: (worldId: string) =>
+    request<void>(`/worlds/${worldId}/digest/seen`, { method: 'POST' }),
 
   // Narrative
   getNarrative: (worldId: string, limit = 50) =>
@@ -1351,4 +1355,21 @@ export interface AdvanceJob {
   error: string | null;
   started_at: string;
   finished_at: string | null;
+}
+
+export interface AwayDigestSection {
+  lines: string[];
+  more: number;
+}
+
+export interface AwayDigest {
+  world_id: string;
+  days_away: number;
+  since_date: string;
+  until_date: string;
+  since_tick: number;
+  until_tick: number;
+  opener: string;
+  written_by_ai: boolean;
+  sections: Record<'results' | 'lost' | 'waiting' | 'rivals', AwayDigestSection>;
 }
