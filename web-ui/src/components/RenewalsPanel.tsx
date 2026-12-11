@@ -1,0 +1,147 @@
+import { useEffect, useState } from 'react';
+import { api, type ContractRenewal, type RenewalStatus } from '../api/client';
+import { getErrorMessage } from '../utils/errors';
+
+export const RENEWAL_STATUS_LABELS: Record<RenewalStatus, string> = {
+  open: 'Waiting on your offer',
+  offered: 'Offer made',
+  countered: 'Counter-offer',
+  signed: 'Re-signed',
+  walked: 'Leaving',
+  released: 'Released',
+  lapsed: 'Ran out',
+};
+
+export function money(amount: number | null | undefined): string {
+  return amount == null ? '' : `$${Math.round(amount).toLocaleString('en-US')}/week`;
+}
+
+/**
+ * Contract renewals for a promoter: wrestlers whose deals end soon, what they
+ * ask to stay, and the promoter's offers. Reloads when `dayKey` changes.
+ */
+export default function RenewalsPanel({ federationId, dayKey }: { federationId: string; dayKey?: string | null }) {
+  const [rows, setRows] = useState<ContractRenewal[] | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [offers, setOffers] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.getFederationRenewals(federationId, controller.signal)
+      .then(res => {
+        if (!controller.signal.aborted) {
+          setRows(res.renewals);
+          setError('');
+        }
+      })
+      .catch(err => {
+        if (!controller.signal.aborted) setError(getErrorMessage(err));
+      });
+    return () => controller.abort();
+  }, [federationId, dayKey]);
+
+  async function act(row: ContractRenewal, run: () => Promise<ContractRenewal>) {
+    setBusy(row.id);
+    try {
+      const updated = await run();
+      setRows(prev => (prev ?? []).map(r => (r.id === updated.id ? updated : r)));
+      setError('');
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const open = (rows ?? []).filter(r => ['open', 'offered', 'countered'].includes(r.status));
+  const closed = (rows ?? []).filter(r => !['open', 'offered', 'countered'].includes(r.status)).slice(0, 5);
+
+  return (
+    <section aria-label="Contract renewals" className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 mb-4">
+      <h2 className="font-semibold text-white">Contract renewals</h2>
+      <p className="mt-1 text-xs text-gray-500">
+        Talks open eight weeks before a deal ends. Anyone without a new deal when it ends becomes a free agent.
+      </p>
+      {error && <p role="alert" className="mt-3 text-sm text-red-400">{error}</p>}
+      {!rows && !error && <p className="mt-3 text-sm text-gray-500">Loading…</p>}
+      {rows && open.length === 0 && <p className="mt-3 text-sm text-gray-500">No deals are up for renewal.</p>}
+      {open.length > 0 && (
+        <ul className="mt-3 space-y-3">
+          {open.map(row => {
+            const value = offers[row.id] ?? String(row.ask_salary);
+            const amount = Number(value);
+            return (
+              <li key={row.id} className="rounded border border-gray-800 p-3 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-white font-medium">{row.wrestler_name}</span>
+                  <span className="text-xs text-gray-400">Deal ends {row.deadline}</span>
+                </div>
+                <p className="mt-1 text-gray-300">
+                  Asks {money(row.ask_salary)} (now {money(row.current_salary)}).
+                  {row.status === 'open' && row.offers_left > 0 && ` ${row.offers_left} offer(s) before they walk.`}
+                </p>
+                {row.outcome && <p className="mt-1 text-xs text-amber-300">{row.outcome}</p>}
+                {row.status === 'offered' && (
+                  <p className="mt-1 text-xs text-gray-400">You offered {money(row.offer_salary)}. Waiting on their answer.</p>
+                )}
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {row.status === 'countered' && row.counter_salary != null && (
+                    <button
+                      type="button"
+                      disabled={busy === row.id}
+                      onClick={() => { void act(row, () => api.answerRenewal(row.id, 'accept-counter')); }}
+                      className="rounded bg-green-700 px-3 py-1.5 text-xs text-white hover:bg-green-600 disabled:opacity-50"
+                    >
+                      Sign at {money(row.counter_salary)}
+                    </button>
+                  )}
+                  {row.status !== 'offered' && (
+                    <>
+                      <label className="text-xs text-gray-400" htmlFor={`offer-${row.id}`}>Offer per week</label>
+                      <input
+                        id={`offer-${row.id}`}
+                        type="number"
+                        min={500}
+                        step={50}
+                        value={value}
+                        onChange={e => setOffers(prev => ({ ...prev, [row.id]: e.target.value }))}
+                        className="w-28 rounded border border-gray-700 bg-black px-2 py-1 text-white"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy === row.id || !(amount >= 500)}
+                        onClick={() => { void act(row, () => api.offerRenewal(row.id, amount)); }}
+                        className="rounded border border-amber-800 px-3 py-1.5 text-xs text-amber-300 hover:bg-amber-950 disabled:opacity-50"
+                      >
+                        Offer a year
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy === row.id}
+                    onClick={() => { void act(row, () => api.answerRenewal(row.id, 'release')); }}
+                    className="rounded border border-gray-700 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-900 disabled:opacity-50"
+                  >
+                    Let them go
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {closed.length > 0 && (
+        <ul className="mt-4 space-y-1 text-xs text-gray-400">
+          {closed.map(row => (
+            <li key={row.id}>
+              {row.wrestler_name}: {RENEWAL_STATUS_LABELS[row.status]}
+              {row.closed_date && ` on ${row.closed_date}`}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

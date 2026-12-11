@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TurnStatus, WorldInvite } from '../api/client';
 import MultiplayerPanel from './MultiplayerPanel';
@@ -70,7 +70,7 @@ it('lets the host switch to a ready check, make a watch invite and cancel an inv
 
   expect(await screen.findByText('ABCD1234')).toBeDefined();
   expect(screen.getByText('You host')).toBeDefined();
-  expect(onTurnChange).toHaveBeenCalledWith(expect.objectContaining({ is_host: true }));
+  await waitFor(() => expect(onTurnChange).toHaveBeenCalledWith(expect.objectContaining({ is_host: true })));
 
   fireEvent.click(screen.getByRole('button', { name: 'Ready check' }));
   expect(await screen.findByText(/Waiting on you, Harbor Pro\./)).toBeDefined();

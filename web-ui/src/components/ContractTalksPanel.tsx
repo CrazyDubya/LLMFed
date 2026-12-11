@@ -1,0 +1,110 @@
+import { useEffect, useState } from 'react';
+import { api, type ContractRenewal } from '../api/client';
+import { getErrorMessage } from '../utils/errors';
+import { RENEWAL_STATUS_LABELS, money } from './RenewalsPanel';
+
+/**
+ * A wrestler's own contract talks: the federation's offer, and accept,
+ * counter or walk. Shows nothing until talks have opened. Reloads when
+ * `dayKey` changes.
+ */
+export default function ContractTalksPanel({ wrestlerId, dayKey }: { wrestlerId: string; dayKey?: string | null }) {
+  const [renewal, setRenewal] = useState<ContractRenewal | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [counter, setCounter] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.getWrestlerRenewal(wrestlerId, controller.signal)
+      .then(res => {
+        if (!controller.signal.aborted) {
+          setRenewal(res.renewal);
+          setError('');
+        }
+      })
+      .catch(err => {
+        if (!controller.signal.aborted) setError(getErrorMessage(err));
+      });
+    return () => controller.abort();
+  }, [wrestlerId, dayKey]);
+
+  async function act(run: () => Promise<ContractRenewal>) {
+    setBusy(true);
+    try {
+      setRenewal(await run());
+      setError('');
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!renewal && !error) return null;
+  const amount = Number(counter);
+
+  return (
+    <section aria-label="Contract talks" className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4">
+      <h3 className="text-white font-medium">Contract talks</h3>
+      {error && <p role="alert" className="mt-2 text-sm text-red-400">{error}</p>}
+      {renewal && (
+        <>
+          <p className="mt-1 text-sm text-gray-300">
+            Your deal with {renewal.federation_name} ends {renewal.deadline}. You earn {money(renewal.current_salary)} now.
+          </p>
+          <p className="mt-1 text-xs text-gray-400">{RENEWAL_STATUS_LABELS[renewal.status]}</p>
+          {renewal.status === 'offered' && renewal.offer_salary != null && (
+            <p className="mt-2 text-sm text-white">
+              They offer {money(renewal.offer_salary)} for {renewal.length_weeks} weeks.
+            </p>
+          )}
+          {renewal.status === 'countered' && (
+            <p className="mt-2 text-sm text-gray-300">You asked for {money(renewal.counter_salary)}. Waiting on your promoter.</p>
+          )}
+          {renewal.outcome && <p className="mt-1 text-xs text-amber-300">{renewal.outcome}</p>}
+          {renewal.status === 'offered' && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => { void act(() => api.answerRenewal(renewal.id, 'accept')); }}
+                className="rounded bg-green-700 px-3 py-1.5 text-xs text-white hover:bg-green-600 disabled:opacity-50"
+              >
+                Accept
+              </button>
+              <label className="text-xs text-gray-400" htmlFor="renewal-counter">Ask for per week</label>
+              <input
+                id="renewal-counter"
+                type="number"
+                min={500}
+                step={50}
+                value={counter}
+                onChange={e => setCounter(e.target.value)}
+                className="w-28 rounded border border-gray-700 bg-black px-2 py-1 text-white"
+              />
+              <button
+                type="button"
+                disabled={busy || !(amount >= 500)}
+                onClick={() => { void act(() => api.counterRenewal(renewal.id, amount)); }}
+                className="rounded border border-amber-800 px-3 py-1.5 text-xs text-amber-300 hover:bg-amber-950 disabled:opacity-50"
+              >
+                Counter
+              </button>
+            </div>
+          )}
+          {['open', 'offered', 'countered'].includes(renewal.status) && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => { void act(() => api.answerRenewal(renewal.id, 'walk')); }}
+              className="mt-3 rounded border border-gray-700 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-900 disabled:opacity-50"
+            >
+              Walk when it ends
+            </button>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

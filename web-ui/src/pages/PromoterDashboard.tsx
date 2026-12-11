@@ -20,6 +20,7 @@ import BookShowForm from './promoter-tabs/BookShowForm';
 import ReignHistory from './promoter-tabs/ReignHistory';
 import AudiencePanel from './promoter-tabs/AudiencePanel';
 import TalentOffersTab from './promoter-tabs/TalentOffersTab';
+import RenewalsPanel from '../components/RenewalsPanel';
 import LockerRoomTab from './promoter-tabs/LockerRoomTab';
 import CreativeTab from './promoter-tabs/CreativeTab';
 import { useLockerRoom } from '../hooks/useLockerRoom';
@@ -385,6 +386,9 @@ export default function PromoterDashboard() {
           </div>
         )}
 
+        {tab === 'talent' && federationId && (
+          <RenewalsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+        )}
         {tab === 'talent' && (
           <TalentOffersTab
             market={talentMarket?.data}

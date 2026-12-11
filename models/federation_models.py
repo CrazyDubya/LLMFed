@@ -233,3 +233,39 @@ class WrestlerPushDB(Base):
     __table_args__ = (
         UniqueConstraint("federation_id", "wrestler_id", name="uq_push_fed_wrestler"),
     )
+
+
+# ---------------------------------------------------------------------------
+# Contract renewals
+# ---------------------------------------------------------------------------
+
+class ContractRenewalDB(Base):
+    """Talks to extend a contract that is about to run out.
+
+    One row per contract. It opens when the contract is within the renewal
+    window and ends ``signed`` (the contract is extended), ``walked`` (the
+    wrestler will leave when it runs out), ``released`` (the federation lets
+    them go) or ``lapsed`` (the end date came with no deal).
+    """
+    __tablename__ = "contract_renewals"
+    __table_args__ = (UniqueConstraint("contract_id", name="uq_contract_renewals_contract"),)
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    contract_id = Column(String, ForeignKey("contracts.id"), nullable=False)
+    wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
+    # open, offered, countered, signed, walked, released, lapsed
+    status = Column(String(20), nullable=False, default="open")
+    current_salary = Column(Float, nullable=False)
+    ask_salary = Column(Float, nullable=False)  # what the wrestler wants per week
+    offer_salary = Column(Float, nullable=True)  # the federation's latest offer
+    counter_salary = Column(Float, nullable=True)  # the other side's latest counter
+    length_weeks = Column(Integer, nullable=False, default=52)
+    offers_made = Column(Integer, nullable=False, default=0)
+    deadline = Column(String(10), nullable=False)  # the contract's end date
+    opened_date = Column(String(10), nullable=False)
+    closed_date = Column(String(10), nullable=True)
+    outcome = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
+    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
