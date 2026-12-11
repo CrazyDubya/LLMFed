@@ -105,6 +105,46 @@ export interface ContractRenewal {
   rival_bid?: boolean;
 }
 
+export type TalkApproach = 'praise' | 'listen' | 'promise_match' | 'promise_title_shot' | 'discuss_contract';
+
+export interface BackstageTalk {
+  id: string;
+  wrestler_id: string;
+  wrestler_name: string | null;
+  talk_date: string;
+  approach: TalkApproach;
+  words: string | null;
+  reply: string;
+  voiced_by_ai: boolean;
+  outcome: string;
+  outcome_label: string;
+  grievance: string | null;
+  morale_change: number;
+  promise_kind: 'match' | 'title_shot' | null;
+  championship_id: string | null;
+  championship_name: string | null;
+  promise_deadline: string | null;
+  promise_status: 'open' | 'kept' | 'broken' | 'void' | null;
+  promise_closed_date: string | null;
+}
+
+export interface FederationTalks {
+  federation_id: string;
+  game_date: string;
+  cooldown_days: number;
+  roster: {
+    wrestler_id: string;
+    name: string;
+    morale: number | null;
+    contract_end: string | null;
+    contract_talks: boolean;
+    next_talk_date: string | null;
+    open_promise: BackstageTalk | null;
+  }[];
+  titles: { id: string; name: string; holder_id: string | null }[];
+  talks: BackstageTalk[];
+}
+
 export interface FederationRenewals {
   federation_id: string;
   open_count: number;
@@ -1146,6 +1186,15 @@ export const api = {
       method: 'POST', body: JSON.stringify({ decision, ...(note ? { note } : {}) }),
     }),
   // Contract renewals
+  getFederationTalks: (fedId: string, signal?: AbortSignal) =>
+    request<FederationTalks>(`/federations/${encodeURIComponent(fedId)}/talks`, { signal }),
+
+  holdTalk: (fedId: string, body: { wrestler_id: string; approach: TalkApproach; words?: string; championship_id?: string }) =>
+    request<BackstageTalk>(`/federations/${encodeURIComponent(fedId)}/talks`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
   getFederationRenewals: (fedId: string, signal?: AbortSignal) =>
     request<FederationRenewals>(`/federations/${encodeURIComponent(fedId)}/renewals`, { signal }),
 

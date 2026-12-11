@@ -171,6 +171,32 @@ def _settle_npc(db: Session, renewal: ContractRenewalDB, wrestler: GameWrestlerD
               [renewal.wrestler_id, renewal.federation_id], importance=5)
 
 
+def _new_renewal(db: Session, contract: ContractDB, wrestler: GameWrestlerDB, game_date: str) -> ContractRenewalDB:
+    renewal = ContractRenewalDB(
+        world_id=contract.world_id, contract_id=contract.id, wrestler_id=wrestler.id,
+        federation_id=contract.federation_id, status="open", current_salary=contract.salary_weekly or MIN_SALARY,
+        ask_salary=wrestler_ask(db, contract, wrestler), length_weeks=DEFAULT_LENGTH_WEEKS,
+        deadline=contract.end_date, opened_date=game_date,
+    )
+    db.add(renewal)
+    db.flush()
+    return renewal
+
+
+def talks_for(db: Session, contract: ContractDB) -> Optional[ContractRenewalDB]:
+    """The talks about this contract's current end date, if any."""
+    return db.query(ContractRenewalDB).filter_by(contract_id=contract.id, deadline=contract.end_date).first()
+
+
+def open_early(db: Session, contract: ContractDB, wrestler: GameWrestlerDB, game_date: str) -> ContractRenewalDB:
+    """Open talks before the window, when a promoter raises the contract backstage."""
+    if contract.status != "active" or not contract.end_date or contract.end_date <= game_date:
+        raise ValueError(f"{wrestler.name} has no deal with an end date to talk about.")
+    if talks_for(db, contract) is not None:
+        raise ValueError(f"Contract talks with {wrestler.name} are already under way.")
+    return _new_renewal(db, contract, wrestler, game_date)
+
+
 def process_renewals(db: Session, world: WorldDB, game_date: str,
                      log_event: Callable, private_event: Callable) -> None:
     """Close talks whose contract ran out, then open talks for contracts entering the window."""
@@ -202,14 +228,7 @@ def process_renewals(db: Session, world: WorldDB, game_date: str,
     for contract, wrestler, fed in due:
         if (contract.id, contract.end_date) in opened:
             continue
-        renewal = ContractRenewalDB(
-            world_id=world.id, contract_id=contract.id, wrestler_id=wrestler.id, federation_id=fed.id,
-            status="open", current_salary=contract.salary_weekly or MIN_SALARY,
-            ask_salary=wrestler_ask(db, contract, wrestler), length_weeks=DEFAULT_LENGTH_WEEKS,
-            deadline=contract.end_date, opened_date=game_date,
-        )
-        db.add(renewal)
-        db.flush()
+        renewal = _new_renewal(db, contract, wrestler, game_date)
         promoter, talent = promoter_player(db, renewal), wrestler_player(db, renewal)
         if promoter is None and talent is None:
             continue  # settled below, in the last week

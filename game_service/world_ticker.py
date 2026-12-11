@@ -18,7 +18,7 @@ from game_service.tag_team_data import generate_tag_team_name
 from game_service.ticker_query_helpers import (
     get_active_wrestlers, get_npc_federations, get_active_federations,
 )
-from game_service import contract_renewal_service, inter_federation_service, llm_policy, multiplayer_service, rng, tick_feed
+from game_service import backstage_talk_service, contract_renewal_service, inter_federation_service, llm_policy, multiplayer_service, rng, tick_feed
 from models.core_models import PlayerDB
 from models import ids
 from game_service.lifecycle_constants import (
@@ -196,6 +196,10 @@ class WorldTicker:
             self.db, self.world, new_date, self._log_event, self._private_event,
         ))
         self._check_contracts(new_date)
+        # 7b. Promises made in backstage talks: kept, broken, or void
+        self._safe_tick("Backstage promises", lambda: backstage_talk_service.check_promises(
+            self.db, self.world.id, new_date, self._private_event,
+        ))
 
         # 8. Wrestler condition recovery
         self._recover_conditions()
