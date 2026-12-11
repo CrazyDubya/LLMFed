@@ -94,10 +94,12 @@ NOT_FOR_A_PROMOTER: Dict[Tuple[str, str], str] = {
 
 # Routes that take no world, federation or game entity, so "outsider" means
 # nothing for them. Legacy agent-simulator routes outside /game are here too.
+# /game/invites/{code} is reached by an invite code, which is the secret itself:
+# anyone holding a host's link may see which world it opens (test_world_invites.py).
 NOT_WORLD_SCOPED = re.compile(
     r"^(/$|/health|/metrics|/match-profiles|/api/tags|/agents|/engine|/federations|/prompter"
     r"|/scheduler/(start|stop|status|interval)$"
-    r"|/game/auth/|/game/analytics/llm-usage$|/game/new-game$|/game/worlds$|/game/watching$)"
+    r"|/game/auth/|/game/analytics/llm-usage$|/game/new-game$|/game/worlds$|/game/watching$|/game/invites/)"
 )
 
 

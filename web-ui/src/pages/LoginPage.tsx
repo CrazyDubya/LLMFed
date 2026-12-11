@@ -1,11 +1,20 @@
 import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { getErrorMessage } from '../utils/errors';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+
+/** Only same-site paths, so a crafted link can't send someone elsewhere after sign-in. */
+function returnPath(state: unknown): string {
+  const from = (state as { from?: unknown } | null)?.from;
+  return typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') && !from.startsWith('/login')
+    ? from
+    : '/setup';
+}
 
 export default function LoginPage() {
   const { login, register } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [isRegister, setIsRegister] = useState(false);
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -21,7 +30,7 @@ export default function LoginPage() {
       } else {
         await login(username, password);
       }
-      navigate('/setup');
+      navigate(returnPath(location.state), { replace: true });
     } catch (err) {
       setError(getErrorMessage(err));
     }

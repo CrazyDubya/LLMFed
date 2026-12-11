@@ -148,3 +148,17 @@ it('shows the server message when a ready mark is refused', async () => {
   fireEvent.click(await screen.findByRole('button', { name: "I'm ready" }));
   expect((await screen.findByRole('alert')).textContent).toBe('This world advances on the host.');
 });
+
+it('copies an open invite as a join link', async () => {
+  stubApi({
+    'GET /game/worlds/world-1/turn': () => Response.json(turn()),
+    'GET /game/worlds/world-1/invites': () => Response.json([invite()]),
+  });
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  render(<MultiplayerPanel worldId="world-1" />);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Copy link for invite ABCD1234' }));
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/join/ABCD1234`));
+  expect(await screen.findByText('Copied')).toBeDefined();
+});

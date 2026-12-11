@@ -80,6 +80,25 @@ def invite_state(invite: WorldInviteDB) -> str:
     return "open"
 
 
+def find_by_code(db: Session, code: str) -> WorldInviteDB | None:
+    """The invite with this code, in any world. Codes are unique across worlds."""
+    code = (code or "").strip()
+    if not code:
+        return None
+    return db.query(WorldInviteDB).filter_by(code=code).first()
+
+
+def standing(db: Session, world: WorldDB, user_id: str) -> str | None:
+    """Where this user already stands in a world: host, player, watching, or not in it."""
+    if is_host(world, user_id):
+        return "host"
+    if db.query(PlayerDB.id).filter_by(world_id=world.id, user_id=user_id).first():
+        return "player"
+    if is_watching(db, world.id, user_id):
+        return "watching"
+    return None
+
+
 def _redeem(db: Session, world: WorldDB, code: str | None, role: str = PLAY) -> None:
     if not code:
         raise InviteError("This world is invite-only. Ask its host for an invite code.")

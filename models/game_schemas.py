@@ -114,6 +114,18 @@ class WorldInviteCreate(BaseModel):
     role: str = Field(default="player", pattern=r"^(player|watch)$")  # play in the world, or only watch it
 
 
+class InvitePreview(BaseModel):
+    """What an invite link opens, shown before anyone uses it. Using it still needs the join call."""
+    code: str
+    world_id: str
+    world_name: str
+    current_game_date: Optional[str] = None
+    role: str  # player or watch
+    state: str  # open, used, expired or revoked
+    expires_at: datetime
+    you: Optional[str] = None  # host, player or watching when you're already in this world
+
+
 class WorldInviteResponse(BaseModel):
     id: str
     world_id: str
