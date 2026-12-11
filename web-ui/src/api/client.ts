@@ -47,7 +47,7 @@ export interface TalentMarket {
     wrestler_name: string;
     federation_name: string;
     contract_end_date: string | null;
-    salary_weekly: number;
+    salary_weekly: number | null;
     can_make_expiring_offer: boolean;
     buyout_fee: number | null;
   }[];
@@ -102,6 +102,7 @@ export interface ContractRenewal {
   opened_date: string;
   closed_date: string | null;
   outcome: string | null;
+  rival_bid?: boolean;
 }
 
 export interface FederationRenewals {

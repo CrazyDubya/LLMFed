@@ -29,7 +29,7 @@ from typing import Callable, Optional
 from sqlalchemy.orm import Session
 
 from game_service.audit_service import record_change
-from game_service.inter_federation_service import advance_game_date
+from game_service.inter_federation_service import OFFER_EXPIRY_DAYS, advance_game_date
 from game_service.salary_calculator import MAX_BUDGET_FRACTION, MIN_SALARY, calculate_salary
 from models.game_models import (
     ContractDB, ContractRenewalDB, GameFederationDB, GameWrestlerDB, PlayerDB, TalentOfferDB, WorldDB,
@@ -237,6 +237,7 @@ def process_renewals(db: Session, world: WorldDB, game_date: str,
                           f"Talks are open with your promoter.", wrestler_ids=[wrestler.id])
 
     _settle_ai_talks(db, world, game_date, log_event)
+    _ai_rival_bids(db, world, game_date, private_event)
 
 
 def _rival_bid_pending(db: Session, contract_id: str) -> bool:
@@ -245,6 +246,55 @@ def _rival_bid_pending(db: Session, contract_id: str) -> bool:
         TalentOfferDB.status == "pending",
         TalentOfferDB.buyout_fee.is_(None),
     ).first() is not None
+
+
+def _ai_rival_bids(db: Session, world: WorldDB, game_date: str, private_event: Callable) -> None:
+    """AI federations bid for a player promoter's AI wrestlers whose deals are about to end.
+
+    A wrestler who draws gets one bid, from the most prestigious AI federation
+    that can afford their ask, once the deal is inside the window for offers.
+    The bid takes them when the deal ends unless their promoter signs them
+    first. The promoter hears that a bid came in, not how much it was.
+    """
+    window_end = advance_game_date(game_date, OFFER_EXPIRY_DAYS)
+    for renewal in db.query(ContractRenewalDB).filter(
+        ContractRenewalDB.world_id == world.id,
+        ContractRenewalDB.status.in_(OPEN),
+        ContractRenewalDB.deadline > game_date,
+        ContractRenewalDB.deadline < window_end,
+    ).order_by(ContractRenewalDB.deadline, ContractRenewalDB.id).all():
+        if promoter_player(db, renewal) is None or wrestler_player(db, renewal) is not None:
+            continue
+        wrestler = db.get(GameWrestlerDB, renewal.wrestler_id)
+        if wrestler is None or not wrestler.is_npc or (wrestler.popularity or 0) < KEEP_POPULARITY:
+            continue
+        if db.query(TalentOfferDB.id).filter(
+            TalentOfferDB.source_contract_id == renewal.contract_id,
+            TalentOfferDB.buyout_fee.is_(None),
+            TalentOfferDB.offered_date >= renewal.opened_date,
+            TalentOfferDB.federation_id.in_(db.query(GameFederationDB.id).filter(GameFederationDB.is_npc)),
+        ).first():
+            continue  # one AI bid per renewal
+        salary = _round(max(renewal.ask_salary, renewal.current_salary))
+        bidder = next((fed for fed in db.query(GameFederationDB).filter(
+            GameFederationDB.world_id == world.id, GameFederationDB.is_npc, GameFederationDB.is_active,
+            GameFederationDB.id != renewal.federation_id,
+        ).order_by(GameFederationDB.prestige.desc(), GameFederationDB.id) if federation_cap(fed) >= salary), None)
+        if bidder is None:
+            continue
+        db.add(TalentOfferDB(
+            world_id=world.id, federation_id=bidder.id, wrestler_id=wrestler.id,
+            source_contract_id=renewal.contract_id, buyout_fee=None, salary_offered=salary,
+            contract_length_weeks=DEFAULT_LENGTH_WEEKS, offered_date=game_date,
+            expires_date=advance_game_date(game_date, OFFER_EXPIRY_DAYS),
+        ))
+        db.flush()
+        _, fed_name = _names(db, renewal)
+        private_event(
+            f"[CONTRACT] {bidder.short_name or bidder.name} has made {wrestler.name} an offer for when their deal "
+            f"with {fed_name} ends on {renewal.deadline}. Sign them before then to keep them.",
+            federation_ids=[renewal.federation_id],
+        )
 
 
 def _settle_ai_talks(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> None:
@@ -387,4 +437,6 @@ def serialize(db: Session, renewal: ContractRenewalDB) -> dict:
         "offers_made": renewal.offers_made, "offers_left": max(0, MAX_OFFERS - (renewal.offers_made or 0)),
         "deadline": renewal.deadline, "opened_date": renewal.opened_date,
         "closed_date": renewal.closed_date, "outcome": renewal.outcome,
+        # Another federation has bid for the wrestler for when this deal ends.
+        "rival_bid": renewal.status in OPEN and _rival_bid_pending(db, renewal.contract_id),
     }

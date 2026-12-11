@@ -424,3 +424,119 @@ def test_low_salaries_are_rejected_by_the_route(api):
     star = _ids(sessions)["star"]
     resp = client.post(f"/game/renewals/{star}/offer", headers=tokens["p"], json={"salary_weekly": 10})
     assert resp.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# Rival bids for a player promoter's wrestlers whose deals are ending
+# ---------------------------------------------------------------------------
+
+BID_DAY = "2026-04-20"  # inside the 15 days before a deal ending 2026-05-01
+
+
+def _rival_world(db, *, rival_budget=500_000):
+    _promoter_world(db)
+    db.add(GameFederationDB(id="ai", world_id="w", name="Big AI", short_name="BIG", is_npc=True,
+                            budget=rival_budget, prestige=80))
+    db.flush()
+
+
+def _market(db, buyer):
+    from game_service import inter_federation_service as ifs
+    world = db.get(WorldDB, "w")
+    world.current_game_date = BID_DAY
+    return ifs, world, ifs.get_talent_market(db, world, buyer)
+
+
+def test_an_ai_federation_bids_for_a_player_promoters_expiring_star(db):
+    _rival_world(db)
+    _wrestler(db, "star", popularity=70)
+    _run(db)
+    assert db.query(TalentOfferDB).count() == 0  # not yet inside the window for offers
+    feed = _run(db, BID_DAY)
+    bid = db.query(TalentOfferDB).one()
+    assert (bid.federation_id, bid.source_contract_id, bid.buyout_fee) == ("ai", "c-star", None)
+    assert bid.salary_offered == _row(db, "star").ask_salary
+    (text, who), = [p for p in feed.private if "offer" in p[0]]
+    assert "BIG" in text and "$" not in text and who == {"federation_ids": ["home"]}
+    assert renewals.serialize(db, _row(db, "star"))["rival_bid"] is True
+    _run(db, "2026-04-21")
+    assert db.query(TalentOfferDB).count() == 1  # one bid per renewal
+
+
+def test_no_bid_for_a_low_draw_or_when_no_ai_federation_can_afford_them(db):
+    _rival_world(db, rival_budget=1_000)
+    _wrestler(db, "star", popularity=70)
+    _wrestler(db, "jobber", popularity=20)
+    _run(db)
+    _run(db, BID_DAY)
+    assert db.query(TalentOfferDB).count() == 0
+
+
+def _expire(db, ifs, world, date):
+    contract = db.get(ContractDB, "c-star")
+    contract.status = "expired"
+    world.current_game_date = date
+    ifs.process_promoter_offers(db, world, [], lambda *a, **k: None, date, lambda *a: None)
+    db.flush()
+
+
+def test_the_bid_takes_the_wrestler_when_the_deal_ends_unsigned(db):
+    _rival_world(db)
+    _wrestler(db, "star", popularity=70)
+    _run(db)
+    _run(db, BID_DAY)
+    ifs, world, _ = _market(db, "home")
+    _expire(db, ifs, world, "2026-05-01")
+    new = db.query(ContractDB).filter_by(wrestler_id="star", status="active").one()
+    assert new.federation_id == "ai"
+
+
+def test_signing_before_the_deal_ends_keeps_the_wrestler(db):
+    _rival_world(db)
+    _wrestler(db, "star", popularity=70)
+    _run(db)
+    _run(db, BID_DAY)
+    row = _row(db, "star")
+    renewals.promoter_offer(db, row, row.ask_salary, None, BID_DAY, Feed().log)
+    assert row.status == "signed"
+    assert renewals.serialize(db, row)["rival_bid"] is False
+    ifs, world, _ = _market(db, "home")
+    world.current_game_date = "2026-05-06"
+    ifs.process_promoter_offers(db, world, [], lambda *a, **k: None, "2026-05-06", lambda *a: None)
+    assert db.query(TalentOfferDB).one().status == "expired"
+    assert db.query(ContractDB).filter_by(wrestler_id="star", status="active").one().federation_id == "home"
+
+
+def test_another_promoter_can_bid_for_an_expiring_deal_but_not_buy_one_out(db):
+    from models.game_schemas import TalentOfferCreate
+
+    _rival_world(db)
+    db.add(GameFederationDB(id="away", world_id="w", name="Away", short_name="AWAY", is_npc=False, budget=500_000))
+    db.add(UserDB(id="u-q", username="q", email="q@example.test", password_hash="x"))
+    db.flush()
+    db.add(PlayerDB(user_id="u-q", world_id="w", player_type="promoter", federation_id="away"))
+    _wrestler(db, "star", popularity=70)
+    _wrestler(db, "later", popularity=70, ends="2026-09-01")
+    ifs, world, market = _market(db, "away")
+    targets = {t.wrestler_id: t for t in market.targets}
+    assert "later" not in targets  # a running deal at a player federation can't be bought out
+    star = targets["star"]
+    assert star.can_make_expiring_offer and star.buyout_fee is None
+    assert star.salary_weekly is None  # another promoter's payroll stays private
+    with pytest.raises(ValueError, match="buy out"):
+        ifs.create_promoter_offer(db, world, "away", TalentOfferCreate(
+            wrestler_id="star", kind="buyout", salary_offered=5000))
+    ifs.create_promoter_offer(db, world, "away", TalentOfferCreate(
+        wrestler_id="star", kind="expiring", salary_offered=5000))
+    _expire(db, ifs, world, "2026-05-01")
+    assert db.query(ContractDB).filter_by(wrestler_id="star", status="active").one().federation_id == "away"
+
+
+def test_a_player_promoters_wrestler_left_unsigned_is_a_free_agent(db):
+    from game_service.world_service import get_free_agents
+
+    _rival_world(db)
+    _wrestler(db, "jobber", popularity=20, ends="2026-05-01")
+    db.get(ContractDB, "c-jobber").status = "expired"
+    db.flush()
+    assert [w.id for w in get_free_agents(db, "w")] == ["jobber"]

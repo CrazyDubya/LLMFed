@@ -25,6 +25,14 @@ it('lists the deals ending soon with the ask and the offers left', async () => {
   expect(screen.getByText('Deal ends 2026-05-01')).toBeDefined();
 });
 
+it('warns when another federation has bid for the wrestler', async () => {
+  vi.spyOn(api, 'getFederationRenewals').mockResolvedValue({
+    federation_id: 'f', open_count: 1, renewals: [{ ...talk, rival_bid: true }],
+  });
+  render(<RenewalsPanel federationId="f" dayKey="2026-03-06" />);
+  expect(await screen.findByText(/Another federation has made them an offer/)).toBeDefined();
+});
+
 it('sends an offer at the amount typed and shows the answer', async () => {
   vi.spyOn(api, 'getFederationRenewals').mockResolvedValue({ federation_id: 'f', open_count: 1, renewals: [talk] });
   const offer = vi.spyOn(api, 'offerRenewal').mockResolvedValue({

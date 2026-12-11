@@ -231,15 +231,19 @@ def _market_contracts(db: Session, world: WorldDB, federation_id: str):
         GameWrestlerDB.is_active,
         GameFederationDB.world_id == world.id,
         GameFederationDB.id != federation_id,
-        GameFederationDB.is_npc,
         GameFederationDB.is_active,
     )
 
 
-def _target_terms(contract: ContractDB, game_date: str) -> tuple[bool, float | None]:
+def _target_terms(contract: ContractDB, game_date: str, seller: GameFederationDB) -> tuple[bool, float | None]:
+    """Whether a deal is ending soon enough for an expiring offer, and the buyout fee, if one is allowed.
+
+    Any federation's wrestlers can get an offer for when their deal ends. Only
+    AI federations' wrestlers can be bought out of a running deal.
+    """
     end = contract.end_date
     expiring = bool(end and game_date < end < advance_game_date(game_date, OFFER_EXPIRY_DAYS))
-    buyout = end is None or end > advance_game_date(game_date)
+    buyout = seller.is_npc and (end is None or end > advance_game_date(game_date))
     return expiring, round(contract.salary_weekly * BUYOUT_WEEKS, 2) if buyout else None
 
 
@@ -257,11 +261,13 @@ def get_talent_market(db: Session, world: WorldDB, federation_id: str) -> Talent
     ):
         if wrestler.id in pending:
             continue
-        expiring, buyout_fee = _target_terms(contract, world.current_game_date)
+        expiring, buyout_fee = _target_terms(contract, world.current_game_date, seller)
         if expiring or buyout_fee is not None:
             targets.append(TalentOfferTarget(
                 wrestler_id=wrestler.id, wrestler_name=wrestler.name, federation_name=seller.name,
-                contract_end_date=contract.end_date, salary_weekly=contract.salary_weekly,
+                contract_end_date=contract.end_date,
+                # Another promoter's payroll is private.
+                salary_weekly=contract.salary_weekly if seller.is_npc else None,
                 can_make_expiring_offer=expiring, buyout_fee=buyout_fee,
             ))
     return TalentMarketResponse(targets=targets, offers=[_offer_response(offer, name) for offer, name in offers])
@@ -275,11 +281,13 @@ def create_promoter_offer(
         raise ValueError("Only an active player federation can make talent offers.")
     target = _market_contracts(db, world, federation_id).filter(GameWrestlerDB.id == terms.wrestler_id).first()
     if not target:
-        raise ValueError("Choose an active NPC wrestler signed to a rival NPC federation.")
-    contract, wrestler, _ = target
-    expiring, buyout_fee = _target_terms(contract, world.current_game_date)
+        raise ValueError("Choose an active NPC wrestler signed to a rival federation.")
+    contract, wrestler, seller = target
+    expiring, buyout_fee = _target_terms(contract, world.current_game_date, seller)
     if terms.kind == "expiring" and not expiring:
         raise ValueError("The target contract must expire within the next 14 game days.")
+    if terms.kind == "buyout" and not seller.is_npc:
+        raise ValueError("You can't buy out another promoter's wrestler. Make an offer when their deal is ending.")
     if terms.kind == "buyout" and buyout_fee is None:
         raise ValueError("This contract ends before a buyout can take effect.")
     fee = buyout_fee if terms.kind == "buyout" else None
@@ -333,15 +341,17 @@ def process_promoter_offers(
             world_id=world.id, id=offer.source_contract_id, wrestler_id=offer.wrestler_id,
         ).first()
         buyer = db.query(GameFederationDB).filter_by(
-            world_id=world.id, id=offer.federation_id, is_active=True, is_npc=False,
+            world_id=world.id, id=offer.federation_id, is_active=True,
         ).first()
         if not wrestler or not source or not buyer:
             _finish_promoter_offer(db, offer, "rejected", ineligible)
             continue
         seller = db.query(GameFederationDB).filter_by(
-            world_id=world.id, id=source.federation_id, is_active=True, is_npc=True,
+            world_id=world.id, id=source.federation_id, is_active=True,
         ).first()
-        if not seller:
+        # Buyouts are a player promoter buying from an AI federation. Offers for
+        # when a deal ends can come from anyone, for anyone's wrestler.
+        if not seller or (offer.buyout_fee is not None and (buyer.is_npc or not seller.is_npc)):
             _finish_promoter_offer(db, offer, "rejected", ineligible)
             continue
         current = get_active_contract(db, wrestler.id, world.id)
