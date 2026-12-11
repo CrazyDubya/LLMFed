@@ -7,7 +7,7 @@ export type ButtonSize = 'sm' | 'md' | 'lg';
 // Each variant matches a style the app already uses, so swapping a raw
 // <button> for <Button> does not change how it looks.
 const VARIANTS: Record<ButtonVariant, string> = {
-  primary: 'bg-accent hover:bg-accent-hover disabled:bg-gray-700 disabled:text-gray-400 text-white font-semibold',
+  primary: 'bg-accent hover:bg-accent-hover disabled:bg-gray-700 disabled:text-gray-400 disabled:shadow-none text-white font-semibold uppercase tracking-wide shadow-poster-sm',
   secondary: 'bg-gray-800 hover:bg-gray-700 disabled:opacity-50 text-gray-200',
   outline: 'border border-gray-700 hover:border-amber-600 disabled:opacity-50 text-gray-200',
   danger: 'border border-red-900 hover:border-red-700 disabled:opacity-50 text-red-300',

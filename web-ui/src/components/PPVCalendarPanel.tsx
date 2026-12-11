@@ -85,7 +85,7 @@ export default function PPVCalendarPanel({ worldId, federationId, gameDate, even
         )}
       </div>
       {open && federationId && gameDate && (
-        <form className="mt-4 rounded border border-gray-800 bg-[#13131c] p-4" onSubmit={announce}>
+        <form className="mt-4 rounded border border-gray-800 bg-inset p-4" onSubmit={announce}>
           <fieldset disabled={saving} className="grid gap-3 sm:grid-cols-3">
             <label className="space-y-1 text-sm text-gray-300">
               <span>PPV name</span>
@@ -121,7 +121,7 @@ export default function PPVCalendarPanel({ worldId, federationId, gameDate, even
         : events.length > 0 ? (
           <ol className="mt-4 grid max-h-96 gap-3 overflow-y-auto sm:grid-cols-2">
             {events.map(ppv => (
-              <li key={ppv.id} className="min-w-0 break-words rounded border border-gray-800 bg-[#13131c] p-3">
+              <li key={ppv.id} className="min-w-0 break-words rounded border border-gray-800 bg-inset p-3">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                   <time dateTime={ppv.scheduled_date} className="font-semibold text-amber-300">{ppv.scheduled_date}</time>
                   <span className="text-gray-400">{ppv.federation_name}</span>
