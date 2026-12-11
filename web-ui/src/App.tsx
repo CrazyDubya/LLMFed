@@ -30,12 +30,12 @@ function GameRoute() {
 function AppRoutes() {
   const { sessionStatus, retrySessionCheck, logout } = useAuth();
   if (sessionStatus === 'checking') {
-    return <div role="status" className="min-h-screen bg-[#0f0f14] flex items-center justify-center text-gray-400">Checking your session…</div>;
+    return <div role="status" className="min-h-screen bg-surface flex items-center justify-center text-gray-400">Checking your session…</div>;
   }
   if (sessionStatus === 'unavailable') {
     return (
-      <main className="min-h-screen bg-[#0f0f14] flex items-center justify-center p-4">
-        <div className="w-full max-w-md rounded-lg border border-gray-800 bg-[#1a1a24] p-6 text-center">
+      <main className="min-h-screen bg-surface flex items-center justify-center p-4">
+        <div className="w-full max-w-md rounded-lg border border-gray-800 bg-panel p-6 text-center">
           <h1 className="text-xl font-semibold text-white">Could not check your session</h1>
           <p role="alert" className="mt-2 text-gray-400">Your sign-in is saved. Try again to continue.</p>
           <div className="mt-5 flex flex-wrap justify-center gap-3">

@@ -17,7 +17,7 @@ const LEVEL_BAR: Record<ChantLevel, string> = {
 export default function ChantMeter(props: ChantInput) {
   const { level, meter, chants } = chantsFor(props);
   return (
-    <section aria-label="Chant meter" className="mt-3 rounded border border-gray-800 bg-[#0f0f14]/60 px-3 py-2">
+    <section aria-label="Chant meter" className="mt-3 rounded border border-gray-800 bg-surface/60 px-3 py-2">
       <div className="flex items-center gap-3 text-xs text-gray-400">
         <span className="w-28 shrink-0 font-medium text-gray-300">{LEVEL_LABEL[level]}</span>
         <div

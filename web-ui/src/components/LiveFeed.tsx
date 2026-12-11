@@ -58,9 +58,9 @@ export default function LiveFeed({ events, connected, maxItems = 50 }: LiveFeedP
   const visible = events.slice(0, maxItems);
 
   return (
-    <div className="bg-[#12121a] border border-gray-800 rounded-lg overflow-hidden">
+    <div className="bg-inset border border-gray-800 rounded-lg overflow-hidden">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-2 bg-[#1a1a24] border-b border-gray-800">
+      <div className="flex items-center justify-between px-4 py-2 bg-panel border-b border-gray-800">
         <div className="flex items-center gap-2">
           <span className="text-sm font-semibold text-gray-300">Live Feed</span>
           <span className={`w-2 h-2 rounded-full ${connected ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`} />
@@ -77,7 +77,7 @@ export default function LiveFeed({ events, connected, maxItems = 50 }: LiveFeedP
         ) : (
           <div className="divide-y divide-gray-800/50">
             {visible.map((ev, i) => (
-              <div key={i} className="px-4 py-2 flex items-start gap-2 hover:bg-[#1a1a24]/50">
+              <div key={i} className="px-4 py-2 flex items-start gap-2 hover:bg-panel/50">
                 <span className="text-sm mt-0.5">{eventIcon(ev.type)}</span>
                 <div className="flex-1 min-w-0">
                   <span className={`text-sm ${eventColor(ev.type)}`}>

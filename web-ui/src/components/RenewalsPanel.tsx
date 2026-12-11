@@ -58,7 +58,7 @@ export default function RenewalsPanel({ federationId, dayKey }: { federationId: 
   const closed = (rows ?? []).filter(r => !['open', 'offered', 'countered'].includes(r.status)).slice(0, 5);
 
   return (
-    <section aria-label="Contract renewals" className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 mb-4">
+    <section aria-label="Contract renewals" className="bg-panel rounded-lg border border-gray-800 p-4 mb-4">
       <h2 className="font-semibold text-white">Contract renewals</h2>
       <p className="mt-1 text-xs text-gray-500">
         Talks open eight weeks before a deal ends. Anyone without a new deal when it ends becomes a free agent.

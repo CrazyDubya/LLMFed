@@ -1,6 +1,6 @@
 import { api } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
-import { AlignmentBadge, RoleBadge } from '../PromoterDashboard';
+import { AlignmentBadge, RoleBadge } from '../../components/ui';
 import type { Wrestler } from '../PromoterDashboard';
 
 interface RelationshipsTabProps {
@@ -44,13 +44,13 @@ export default function RelationshipsTab({
 
       {/* Create Manager Form */}
       {showManagerForm && (
-        <div className="bg-[#1a1a24] rounded-lg border border-cyan-800/50 p-5">
+        <div className="bg-panel rounded-lg border border-cyan-800/50 p-5">
           <h3 className="text-cyan-300 font-semibold mb-4">Create New Manager</h3>
           <div className="grid grid-cols-3 gap-4 mb-4">
             <div>
               <label className="text-xs text-gray-400 block mb-1">Name</label>
               <input
-                className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm"
+                className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 placeholder="Paul Bearer"
                 value={formData.mgr_name || ''}
                 onChange={e => setFormData({ ...formData, mgr_name: e.target.value })}
@@ -59,7 +59,7 @@ export default function RelationshipsTab({
             <div>
               <label className="text-xs text-gray-400 block mb-1">Archetype</label>
               <select
-                className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm"
+                className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 value={formData.mgr_archetype || 'scheming_manager'}
                 onChange={e => setFormData({ ...formData, mgr_archetype: e.target.value })}
               >
@@ -73,7 +73,7 @@ export default function RelationshipsTab({
             <div>
               <label className="text-xs text-gray-400 block mb-1">Alignment</label>
               <select
-                className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm"
+                className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 value={formData.mgr_alignment || 'heel'}
                 onChange={e => setFormData({ ...formData, mgr_alignment: e.target.value })}
               >
@@ -86,7 +86,7 @@ export default function RelationshipsTab({
           <div className="mb-4">
             <label className="text-xs text-gray-400 block mb-1">Catchphrase (optional)</label>
             <input
-              className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm"
+              className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
               placeholder="Oh yesss!"
               value={formData.mgr_catchphrase || ''}
               onChange={e => setFormData({ ...formData, mgr_catchphrase: e.target.value })}
@@ -114,13 +114,13 @@ export default function RelationshipsTab({
 
       {/* Assign Manager Form */}
       {showAssignForm && (
-        <div className="bg-[#1a1a24] rounded-lg border border-green-800/50 p-5">
+        <div className="bg-panel rounded-lg border border-green-800/50 p-5">
           <h3 className="text-green-300 font-semibold mb-4">Assign Manager to Client</h3>
           <div className="grid grid-cols-3 gap-4 mb-4">
             <div>
               <label className="text-xs text-gray-400 block mb-1">Manager</label>
               <select
-                className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm"
+                className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 value={formData.assign_mgr || ''}
                 onChange={e => setFormData({ ...formData, assign_mgr: e.target.value })}
               >
@@ -133,7 +133,7 @@ export default function RelationshipsTab({
             <div>
               <label className="text-xs text-gray-400 block mb-1">Client Wrestler</label>
               <select
-                className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm"
+                className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 value={formData.assign_client || ''}
                 onChange={e => setFormData({ ...formData, assign_client: e.target.value })}
               >
@@ -146,7 +146,7 @@ export default function RelationshipsTab({
             <div>
               <label className="text-xs text-gray-400 block mb-1">Role</label>
               <select
-                className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm"
+                className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 value={formData.assign_role || 'manager'}
                 onChange={e => setFormData({ ...formData, assign_role: e.target.value })}
               >
@@ -184,7 +184,7 @@ export default function RelationshipsTab({
         {managerBonds.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {managerBonds.map((b: any) => (
-              <div key={b.id} className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4">
+              <div key={b.id} className="bg-panel rounded-lg border border-gray-800 p-4">
                 <div className="flex items-center justify-between mb-2">
                   <div>
                     <span className="text-cyan-300 font-medium">{b.manager_name}</span>
@@ -224,7 +224,7 @@ export default function RelationshipsTab({
           <h3 className="text-lg font-semibold text-amber-400 mb-3">Available Managers</h3>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {managers.map((m: any) => (
-              <div key={m.id} className="bg-[#1a1a24] rounded-lg border border-gray-800 p-3">
+              <div key={m.id} className="bg-panel rounded-lg border border-gray-800 p-3">
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-white font-medium">{m.name}</span>
                   <AlignmentBadge alignment={m.alignment} />

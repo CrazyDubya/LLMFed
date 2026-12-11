@@ -1,0 +1,31 @@
+import { useId, type HTMLAttributes, type ReactNode } from 'react';
+import { cx } from './cx';
+
+const PADDING = { none: '', sm: 'p-4', md: 'p-5', lg: 'p-6' } as const;
+
+export interface CardProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
+  padding?: keyof typeof PADDING;
+  /** Render as a <section> with this heading, labelled for screen readers. */
+  title?: ReactNode;
+  /** Extra controls shown at the right of the heading row. */
+  actions?: ReactNode;
+}
+
+/** The standard panel: raised background, hairline border, rounded corners. */
+export function Card({ padding = 'sm', title, actions, className, children, ...rest }: CardProps) {
+  const autoId = useId();
+  const classes = cx('bg-panel rounded-lg border border-line', PADDING[padding], className);
+  if (title === undefined) {
+    return <div className={classes} {...rest}>{children}</div>;
+  }
+  const headingId = rest.id ? `${rest.id}-title` : `${autoId}-title`;
+  return (
+    <section aria-labelledby={headingId} className={classes} {...rest}>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h2 id={headingId} className="text-lg font-semibold text-gray-100">{title}</h2>
+        {actions}
+      </div>
+      {children}
+    </section>
+  );
+}

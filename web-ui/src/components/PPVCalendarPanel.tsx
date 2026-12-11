@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api, type PPVCalendarEntry } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 
-const inputClass = 'w-full rounded border border-gray-700 bg-[#0f0f14] px-3 py-2 text-sm text-white';
+const inputClass = 'w-full rounded border border-gray-700 bg-surface px-3 py-2 text-sm text-white';
 const buttonClass = 'rounded border border-amber-800 bg-amber-900/50 px-3 py-1.5 text-sm font-medium text-amber-200 hover:bg-amber-900 disabled:opacity-50';
 const displayLabel = (value: string) => value.replaceAll('_', ' ').replace(/^./, first => first.toUpperCase());
 
@@ -71,7 +71,7 @@ export default function PPVCalendarPanel({ worldId, federationId, gameDate, even
   }
 
   return (
-    <section aria-labelledby="ppv-calendar-title" className="mb-6 rounded-lg border border-gray-800 bg-[#1a1a24] p-4 sm:p-5">
+    <section aria-labelledby="ppv-calendar-title" className="mb-6 rounded-lg border border-gray-800 bg-panel p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id="ppv-calendar-title" className="text-xl font-bold text-amber-400">PPV Calendar</h2>

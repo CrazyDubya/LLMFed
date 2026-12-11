@@ -148,7 +148,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
   };
 
   return (
-    <div className="bg-[#12121a] border border-gray-800 rounded-lg p-4">
+    <div className="bg-inset border border-gray-800 rounded-lg p-4">
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-sm font-semibold text-gray-300">Checkpoints</h3>
         <div className="flex items-center gap-2">
@@ -184,7 +184,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
           onChange={e => setName(e.target.value)}
           aria-describedby="checkpoint-name-help"
           placeholder="e.g. Before SummerSlam"
-          className="w-full bg-[#0f0f14] border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+          className="w-full bg-surface border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 placeholder-gray-500 focus:border-amber-500 focus:outline-none"
         />
         <p id="checkpoint-name-help" className="text-xs text-gray-500">
           Name a checkpoint (1-100 chars) to reopen later as a what-if branch.
@@ -243,7 +243,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
                 placeholder="Random"
                 aria-invalid={!parsedSeed.valid}
                 aria-describedby={`branch-seed-help-${worldId}`}
-                className="w-full bg-[#0f0f14] border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+                className="w-full bg-surface border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 placeholder-gray-500 focus:border-amber-500 focus:outline-none"
               />
               <p id={`branch-seed-help-${worldId}`} className="text-xs text-gray-500 mt-1">
                 {parsedSeed.valid
@@ -272,7 +272,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
           {checkpoints.map(snap => (
             <li
               key={snap.snapshot_id}
-              className="bg-[#0f0f14] border border-gray-800 rounded p-2.5 flex items-center justify-between gap-2"
+              className="bg-surface border border-gray-800 rounded p-2.5 flex items-center justify-between gap-2"
             >
               <div className="min-w-0">
                 <div className="text-sm text-gray-200 font-medium truncate">

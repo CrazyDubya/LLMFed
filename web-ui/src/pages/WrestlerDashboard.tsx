@@ -145,9 +145,9 @@ export default function WrestlerDashboard() {
   const goals = careerGoals?.wrestlerId === wrestlerId ? careerGoals.goals : undefined;
 
   return (
-    <div className="min-h-screen bg-[#0f0f14]">
+    <div className="min-h-screen bg-surface">
       {/* Header */}
-      <header className="bg-[#1a1a24] border-b border-gray-800 px-4 sm:px-6 py-4">
+      <header className="bg-panel border-b border-gray-800 px-4 sm:px-6 py-4">
         <div className="max-w-7xl mx-auto flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-2xl font-bold text-amber-400">{wrestler?.name || 'Loading...'}</h1>
@@ -204,7 +204,7 @@ export default function WrestlerDashboard() {
             <button
               key={t}
               onClick={() => setTab(t)}
-              className={`px-4 py-2 rounded-t text-sm ${tab === t ? 'bg-[#1a1a24] text-amber-400 border-t border-x border-gray-800' : 'text-gray-500 hover:text-gray-300'}`}
+              className={`px-4 py-2 rounded-t text-sm ${tab === t ? 'bg-panel text-amber-400 border-t border-x border-gray-800' : 'text-gray-500 hover:text-gray-300'}`}
             >
               {t.charAt(0).toUpperCase() + t.slice(1)}
             </button>
@@ -214,7 +214,7 @@ export default function WrestlerDashboard() {
         {/* Stats Tab */}
         {tab === 'stats' && stats && (
           <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2">
-            <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 sm:p-6">
+            <div className="bg-panel rounded-lg border border-gray-800 p-4 sm:p-6">
               <h3 className="text-white font-medium mb-4">In-Ring Abilities</h3>
               {statBar('Power', stats.power)}
               {statBar('Speed', stats.speed)}
@@ -225,7 +225,7 @@ export default function WrestlerDashboard() {
               {statBar('Stamina', stats.stamina)}
               {statBar('Toughness', stats.toughness)}
             </div>
-            <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 sm:p-6">
+            <div className="bg-panel rounded-lg border border-gray-800 p-4 sm:p-6">
               <h3 className="text-white font-medium mb-4">Character & Presence</h3>
               {statBar('Charisma', stats.charisma)}
               {statBar('Mic Skill', stats.mic_skill)}
@@ -282,7 +282,7 @@ export default function WrestlerDashboard() {
 
         {/* Training Tab */}
         {tab === 'train' && (
-          <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-6 max-w-lg">
+          <div className="bg-panel rounded-lg border border-gray-800 p-6 max-w-lg">
             <h3 className="text-white font-medium mb-4">Training Session</h3>
             <p className="text-gray-400 text-sm mb-4">
               Choose a stat to train. Training improves the stat but costs condition.
@@ -291,7 +291,7 @@ export default function WrestlerDashboard() {
             <select
               value={trainingStat}
               onChange={e => setTrainingStat(e.target.value)}
-              className="w-full p-3 bg-[#0f0f14] border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none mb-4"
+              className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none mb-4"
             >
               <optgroup label="In-Ring">
                 <option value="power">Power</option>
@@ -327,18 +327,18 @@ export default function WrestlerDashboard() {
 
         {/* Career Tab */}
         {tab === 'career' && (
-          <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-6">
+          <div className="bg-panel rounded-lg border border-gray-800 p-6">
             <h3 className="text-white font-medium mb-4">Career Overview</h3>
             <div className="grid grid-cols-3 gap-4 mb-6">
-              <div className="bg-[#0f0f14] rounded p-4 text-center">
+              <div className="bg-surface rounded p-4 text-center">
                 <div className="text-2xl text-amber-400 font-bold">{wrestler?.popularity || 0}</div>
                 <div className="text-xs text-gray-400">Popularity</div>
               </div>
-              <div className="bg-[#0f0f14] rounded p-4 text-center">
+              <div className="bg-surface rounded p-4 text-center">
                 <div className="text-2xl text-blue-400 font-bold">{wrestler?.morale || 0}</div>
                 <div className="text-xs text-gray-400">Morale</div>
               </div>
-              <div className="bg-[#0f0f14] rounded p-4 text-center">
+              <div className="bg-surface rounded p-4 text-center">
                 <div className="text-2xl text-green-400 font-bold">{wrestler?.experience_years || 0}</div>
                 <div className="text-xs text-gray-400">Years Active</div>
               </div>
@@ -364,7 +364,7 @@ export default function WrestlerDashboard() {
               ) : (
                 <ul className="grid gap-2">
                   {goals.map(goal => (
-                    <li key={goal.id} className="flex justify-between gap-3 rounded bg-[#0f0f14] px-4 py-3 text-sm">
+                    <li key={goal.id} className="flex justify-between gap-3 rounded bg-surface px-4 py-3 text-sm">
                       <span className="text-gray-300">{goalLabel(goal.goal_type)}</span>
                       <span className="font-semibold tabular-nums text-amber-400">{goal.progress}%</span>
                     </li>
@@ -379,11 +379,11 @@ export default function WrestlerDashboard() {
         {/* World Tab */}
         {tab === 'world' && (
           <div className="space-y-4">
-            <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-6">
+            <div className="bg-panel rounded-lg border border-gray-800 p-6">
               <h3 className="text-white font-medium mb-3">Federations</h3>
               <div className="grid grid-cols-2 gap-3">
                 {federations.map(f => (
-                  <div key={f.id} className="bg-[#0f0f14] rounded p-3">
+                  <div key={f.id} className="bg-surface rounded p-3">
                     <div className="text-amber-400 font-medium">{f.name}</div>
                     <div className="text-xs text-gray-400">
                       Prestige: {f.prestige} | {f.style} | {f.home_region}
@@ -393,7 +393,7 @@ export default function WrestlerDashboard() {
               </div>
             </div>
 
-            <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-6">
+            <div className="bg-panel rounded-lg border border-gray-800 p-6">
               <h3 className="text-white font-medium mb-3">Recent Events</h3>
               {narrative.map(n => (
                 <div key={n.id} className="py-2 border-b border-gray-800 last:border-0">
@@ -427,7 +427,7 @@ export default function WrestlerDashboard() {
             <LLMPanel worldId={worldId} />
             <button
               onClick={() => navigate('/shows')}
-              className="w-full px-4 py-2.5 bg-[#1a1a24] border border-gray-800 hover:border-amber-800 text-amber-400 rounded-lg text-sm transition"
+              className="w-full px-4 py-2.5 bg-panel border border-gray-800 hover:border-amber-800 text-amber-400 rounded-lg text-sm transition"
             >
               Shows Hub - View All Results
             </button>

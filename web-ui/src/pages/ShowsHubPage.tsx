@@ -18,7 +18,7 @@ import PPVCalendarPanel from '../components/PPVCalendarPanel';
 import { getErrorMessage } from '../utils/errors';
 
 const pageSize = 25;
-const pageButtonClass = 'rounded border border-gray-800 bg-[#1a1a24] px-3 py-1 text-gray-300 hover:border-gray-600 disabled:opacity-50';
+const pageButtonClass = 'rounded border border-gray-800 bg-panel px-3 py-1 text-gray-300 hover:border-gray-600 disabled:opacity-50';
 
 type TickBurst = { covered: boolean; running: boolean; retry: boolean };
 
@@ -126,9 +126,9 @@ function ShowsHub({ worldId }: { worldId: string }) {
   });
 
   return (
-    <div className="min-h-screen bg-[#0f0f14]">
+    <div className="min-h-screen bg-surface">
       {/* Header */}
-      <header className="bg-[#1a1a24] border-b border-gray-800 px-6 py-4">
+      <header className="bg-panel border-b border-gray-800 px-6 py-4">
         <div className="max-w-6xl mx-auto flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold text-amber-400">Shows Hub</h1>
@@ -177,7 +177,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
                   className={`px-4 py-1.5 text-sm rounded transition ${
                     filter === f
                       ? 'bg-amber-800 text-amber-200'
-                      : 'bg-[#1a1a24] text-gray-400 hover:text-gray-200 border border-gray-800'
+                      : 'bg-panel text-gray-400 hover:text-gray-200 border border-gray-800'
                   }`}
                 >
                   {f.charAt(0).toUpperCase() + f.slice(1)}{' '}
@@ -194,7 +194,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
                     setPromotionFilter(event.target.value);
                     setPage(0);
                   }}
-                  className="rounded border border-gray-700 bg-[#1a1a24] px-3 py-1.5 text-gray-200"
+                  className="rounded border border-gray-700 bg-panel px-3 py-1.5 text-gray-200"
                 >
                   <option value="">All promotions</option>
                   {promotions.data?.map(promotion => (
@@ -243,13 +243,13 @@ function ShowsHub({ worldId }: { worldId: string }) {
             {isPending || isPlaceholderData ? (
               <div role="status" className="py-12 text-center text-gray-400">Loading shows...</div>
             ) : !data ? null : !data.shows.length ? (
-              <div className="text-center text-gray-500 py-12 bg-[#1a1a24] rounded-lg border border-gray-800">
+              <div className="text-center text-gray-500 py-12 bg-panel rounded-lg border border-gray-800">
                 {page > 0 ? 'This page is no longer available.' : 'No shows found.'}
               </div>
             ) : (
               <div className="space-y-3">
                 {data.shows.map(show => (
-                  <div key={show.id} className="flex flex-wrap items-center rounded-lg border border-gray-800 bg-[#1a1a24] transition hover:border-gray-700">
+                  <div key={show.id} className="flex flex-wrap items-center rounded-lg border border-gray-800 bg-panel transition hover:border-gray-700">
                     <Link
                       to={`/show/${show.id}`}
                       className="block min-w-0 flex-1 rounded-lg overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"

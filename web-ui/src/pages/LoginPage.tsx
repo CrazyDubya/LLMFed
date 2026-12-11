@@ -28,14 +28,14 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#0f0f14]">
+    <div className="min-h-screen flex items-center justify-center bg-surface">
       <div className="w-full max-w-md p-8">
         <div className="text-center mb-8">
           <h1 className="text-4xl font-bold text-amber-400 mb-2">LLMFed</h1>
           <p className="text-gray-400">Wrestling World Simulator</p>
         </div>
 
-        <div className="bg-[#1a1a24] rounded-lg p-6 border border-gray-800">
+        <div className="bg-panel rounded-lg p-6 border border-gray-800">
           <div className="flex mb-6">
             <button
               onClick={() => setIsRegister(false)}
@@ -58,7 +58,7 @@ export default function LoginPage() {
                 placeholder="Email"
                 value={email}
                 onChange={e => setEmail(e.target.value)}
-                className="w-full p-3 bg-[#0f0f14] border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+                className="w-full p-3 bg-surface border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
                 required
               />
             )}
@@ -67,7 +67,7 @@ export default function LoginPage() {
               placeholder="Username"
               value={username}
               onChange={e => setUsername(e.target.value)}
-              className="w-full p-3 bg-[#0f0f14] border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+              className="w-full p-3 bg-surface border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
               required
             />
             <input
@@ -75,7 +75,7 @@ export default function LoginPage() {
               placeholder="Password"
               value={password}
               onChange={e => setPassword(e.target.value)}
-              className="w-full p-3 bg-[#0f0f14] border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+              className="w-full p-3 bg-surface border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
               required
             />
             {error && <p className="text-red-400 text-sm">{error}</p>}

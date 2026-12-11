@@ -1,10 +1,29 @@
 @import "tailwindcss";
 
+/*
+ * Design tokens. These keep today's dark arena look; components should use
+ * the token utilities (bg-surface, bg-panel, bg-inset, border-line, ...)
+ * rather than raw hex values, so a later visual refresh is one edit here.
+ */
+@theme {
+  /* Page background behind everything. */
+  --color-surface: #0f0f14;
+  /* Cards, panels, headers. */
+  --color-panel: #1a1a24;
+  /* Inset areas inside a panel (lists, code, wells). */
+  --color-inset: #12121a;
+  /* Hairlines and panel borders (Tailwind gray-800). */
+  --color-line: var(--color-gray-800);
+  /* Main action colour. */
+  --color-accent: var(--color-amber-600);
+  --color-accent-hover: var(--color-amber-500);
+}
+
 body {
   margin: 0;
   font-family: system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
-  background: #0f0f14;
+  background: var(--color-surface);
   color: #e5e5e5;
 }
 

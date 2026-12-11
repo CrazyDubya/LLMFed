@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { api, type ShowSummary } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
 
-const fieldClass = 'w-full rounded border border-gray-700 bg-[#0f0f14] p-2 text-sm text-white';
+const fieldClass = 'w-full rounded border border-gray-700 bg-surface p-2 text-sm text-white';
 
 export default function BookShowForm({ federationId, currentDate, defaultName, defaultVenue, refreshShows, visible }: {
   federationId: string;
@@ -66,7 +66,7 @@ export default function BookShowForm({ federationId, currentDate, defaultName, d
   }
 
   return (
-    <form hidden={!visible} className="mb-3 space-y-3 rounded-lg border border-gray-800 bg-[#1a1a24] p-4"
+    <form hidden={!visible} className="mb-3 space-y-3 rounded-lg border border-gray-800 bg-panel p-4"
       onSubmit={event => {
         event.preventDefault();
         if (!valid) return;

@@ -172,7 +172,7 @@ export default function ShowViewerPage() {
 
   if (isPending) {
     return (
-      <div className="min-h-screen bg-[#0f0f14] flex items-center justify-center text-gray-400">
+      <div className="min-h-screen bg-surface flex items-center justify-center text-gray-400">
         Loading show...
       </div>
     );
@@ -180,7 +180,7 @@ export default function ShowViewerPage() {
 
   if (error && (!showData || (error instanceof ApiError && error.status === 404))) {
     return (
-      <div className="min-h-screen bg-[#0f0f14]">
+      <div className="min-h-screen bg-surface">
         <div className="max-w-4xl mx-auto px-6 pt-6">
           <p role="alert" className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
             {getErrorMessage(error)}
@@ -194,8 +194,8 @@ export default function ShowViewerPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0f0f14]">
-      <header className="bg-[#1a1a24] border-b border-gray-800 px-6 py-4">
+    <div className="min-h-screen bg-surface">
+      <header className="bg-panel border-b border-gray-800 px-6 py-4">
         <div className="max-w-4xl mx-auto flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold text-amber-400">{showData?.name || 'Show'}</h1>
@@ -227,7 +227,7 @@ export default function ShowViewerPage() {
 
       <div className="max-w-4xl mx-auto px-6 mt-6 space-y-4">
         {showData?.is_canceled ? (
-          <div className="rounded-lg border border-gray-800 bg-[#1a1a24] p-6 text-center">
+          <div className="rounded-lg border border-gray-800 bg-panel p-6 text-center">
             <h2 className="mb-2 text-lg font-bold text-white">Show Canceled</h2>
             <p className="text-sm text-gray-400">Nothing was booked for this show. It did not run or earn revenue.</p>
           </div>
@@ -245,10 +245,10 @@ export default function ShowViewerPage() {
           return (
             <div
               key={seg.id}
-              className="bg-[#1a1a24] rounded-lg border border-gray-800 overflow-hidden"
+              className="bg-panel rounded-lg border border-gray-800 overflow-hidden"
             >
               {/* Segment header */}
-              <div className="flex items-center justify-between px-4 py-3 bg-[#0f0f14]/50 border-b border-gray-800">
+              <div className="flex items-center justify-between px-4 py-3 bg-surface/50 border-b border-gray-800">
                 <div className="flex items-center gap-3">
                   <span className="text-gray-600 text-xs font-mono">#{idx + 1}</span>
                   <span className={`px-2 py-0.5 rounded text-xs font-medium ${
@@ -355,7 +355,7 @@ export default function ShowViewerPage() {
                             <p role="alert">Could not load play-by-play.</p>
                             <button
                               type="button"
-                              className="mt-3 rounded border border-gray-800 bg-[#1a1a24] px-3 py-1 text-gray-300 hover:border-gray-600"
+                              className="mt-3 rounded border border-gray-800 bg-panel px-3 py-1 text-gray-300 hover:border-gray-600"
                               onClick={() => void loadPlayByPlay(match.id)}
                             >
                               Retry
@@ -459,7 +459,7 @@ export default function ShowViewerPage() {
                         <p role="alert">Could not load match details.</p>
                         <button
                           type="button"
-                          className="mt-3 rounded border border-gray-800 bg-[#1a1a24] px-3 py-1 text-gray-300 hover:border-gray-600 disabled:opacity-50"
+                          className="mt-3 rounded border border-gray-800 bg-panel px-3 py-1 text-gray-300 hover:border-gray-600 disabled:opacity-50"
                           disabled={matchQuery.isFetching}
                           onClick={() => void matchQuery.refetch()}
                         >
@@ -484,7 +484,7 @@ export default function ShowViewerPage() {
 
         {/* Show summary */}
         {showData?.is_completed && segments.length > 0 && (
-          <div className="bg-[#1a1a24] rounded-lg border border-amber-800/50 p-6 text-center">
+          <div className="bg-panel rounded-lg border border-amber-800/50 p-6 text-center">
             <h3 className="text-amber-400 text-lg font-bold mb-2">Show Complete</h3>
             <div className="flex justify-center gap-8 text-sm">
               <div>

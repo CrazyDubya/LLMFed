@@ -10,7 +10,7 @@ export const APPROACH_LABELS: Record<TalkApproach, string> = {
   discuss_contract: 'Talk about a new contract',
 };
 
-const field = 'mt-1 w-full rounded bg-[#0f0f17] border border-gray-700 p-1 text-white';
+const field = 'mt-1 w-full rounded bg-surface border border-gray-700 p-1 text-white';
 
 const PROMISE_LABELS: Record<string, string> = {
   open: 'open',
@@ -82,7 +82,7 @@ export default function BackstagePanel({ federationId, dayKey }: { federationId:
   }
 
   return (
-    <section aria-label="Backstage talks" className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 mb-4">
+    <section aria-label="Backstage talks" className="bg-panel rounded-lg border border-gray-800 p-4 mb-4">
       <h2 className="font-semibold text-white">Backstage talks</h2>
       <p className="mt-1 text-xs text-gray-500">
         One talk per wrestler a week. Keep your promises: a broken one costs morale and they remember it.

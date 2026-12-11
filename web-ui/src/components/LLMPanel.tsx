@@ -78,7 +78,7 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
   };
 
   return (
-    <div className="bg-[#12121a] border border-gray-800 rounded-lg p-4">
+    <div className="bg-inset border border-gray-800 rounded-lg p-4">
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-sm font-semibold text-gray-300">AI Storytelling</h3>
         {report && (
@@ -145,7 +145,7 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
               placeholder="No daily cap"
               aria-invalid={!budgetValid}
               aria-describedby={`llm-budget-help-${worldId}`}
-              className="w-full bg-[#0f0f14] border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+              className="w-full bg-surface border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 placeholder-gray-500 focus:border-amber-500 focus:outline-none"
             />
             <p id={`llm-budget-help-${worldId}`} className="text-xs text-gray-500 mt-1">
               {budgetValid

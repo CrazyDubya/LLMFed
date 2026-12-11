@@ -3,7 +3,7 @@ import type { TalentMarket, TalentOfferKind, TalentOfferTerms } from '../../api/
 
 const kindLabels = { expiring: 'Expiring contract', buyout: 'Buyout' } as const;
 const statusLabels = { pending: 'Pending', accepted: 'Accepted', rejected: 'Rejected', expired: 'Expired' } as const;
-const fieldClass = 'w-full rounded border border-gray-700 bg-[#0f0f14] px-3 py-2 text-white disabled:opacity-60';
+const fieldClass = 'w-full rounded border border-gray-700 bg-surface px-3 py-2 text-white disabled:opacity-60';
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2, minimumFractionDigits: 0 });
 
 type Props = {
@@ -55,7 +55,7 @@ export default function TalentOffersTab({ market, error, budget, busy, onSubmit,
       {!market && !error && <p role="status" className="text-sm text-gray-400">Loading talent offers…</p>}
       {market && (
         <>
-          <section className="rounded-lg border border-gray-800 bg-[#1a1a24] p-4">
+          <section className="rounded-lg border border-gray-800 bg-panel p-4">
             <h2 className="font-semibold text-white">Make a talent offer</h2>
             <p className="mt-1 text-sm text-gray-400">
               Recruit from rival NPC federations. Contracts ending in the next 14 days can be signed on their
@@ -115,13 +115,13 @@ export default function TalentOffersTab({ market, error, budget, busy, onSubmit,
               </form>
             )}
           </section>
-          <section className="overflow-x-auto rounded-lg border border-gray-800 bg-[#1a1a24]">
+          <section className="overflow-x-auto rounded-lg border border-gray-800 bg-panel">
             <h2 className="p-4 font-semibold text-white">Your offers</h2>
             {offers.length === 0 ? (
               <p className="px-4 pb-4 text-sm text-gray-400">No offers sent yet.</p>
             ) : (
               <table className="w-full text-left text-sm">
-                <thead className="bg-[#0f0f14] text-gray-400">
+                <thead className="bg-surface text-gray-400">
                   <tr>
                     {['Wrestler', 'Offer type', 'Weekly salary', 'Buyout fee', 'Expires', 'Status', 'Outcome'].map(label =>
                       <th key={label} scope="col" className="p-3">{label}</th>,

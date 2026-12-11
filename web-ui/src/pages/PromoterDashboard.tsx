@@ -24,6 +24,7 @@ import BackstagePanel from '../components/BackstagePanel';
 import RenewalsPanel from '../components/RenewalsPanel';
 import LockerRoomTab from './promoter-tabs/LockerRoomTab';
 import CreativeTab from './promoter-tabs/CreativeTab';
+import { AlignmentBadge, HeatBar, RoleBadge } from '../components/ui';
 import { useLockerRoom } from '../hooks/useLockerRoom';
 import { useCreativePlan } from '../hooks/useCreativePlan';
 
@@ -48,41 +49,6 @@ const TAB_LABELS: Record<TabKey, string> = {
   relationships: 'Relationships',
   news: 'News',
 };
-
-export function AlignmentBadge({ alignment }: { alignment: string }) {
-  const cls = alignment === 'face' ? 'bg-blue-900/50 text-blue-300'
-    : alignment === 'heel' ? 'bg-red-900/50 text-red-300'
-    : 'bg-gray-800 text-gray-300';
-  return <span className={`px-2 py-0.5 rounded text-xs ${cls}`}>{alignment}</span>;
-}
-
-export function HeatBar({ value, label }: { value: number; label?: string }) {
-  const color = value >= 70 ? 'bg-red-500' : value >= 40 ? 'bg-amber-500' : 'bg-gray-500';
-  return (
-    <div className="flex items-center gap-2">
-      <div className="w-20 bg-gray-800 rounded-full h-2">
-        <div className={`${color} h-2 rounded-full`} style={{ width: `${value}%` }} />
-      </div>
-      <span className="text-xs text-gray-400">{label || value}</span>
-    </div>
-  );
-}
-
-export function RoleBadge({ role }: { role: string }) {
-  const colors: Record<string, string> = {
-    leader: 'bg-amber-900/50 text-amber-300',
-    enforcer: 'bg-red-900/50 text-red-300',
-    mouthpiece: 'bg-purple-900/50 text-purple-300',
-    lieutenant: 'bg-cyan-900/50 text-cyan-300',
-    member: 'bg-gray-800 text-gray-300',
-    recruit: 'bg-gray-700 text-gray-400',
-    protagonist: 'bg-blue-900/50 text-blue-300',
-    antagonist: 'bg-red-900/50 text-red-300',
-    ally: 'bg-green-900/50 text-green-300',
-    manager: 'bg-purple-900/50 text-purple-300',
-  };
-  return <span className={`px-2 py-0.5 rounded text-xs ${colors[role] || 'bg-gray-800 text-gray-300'}`}>{role}</span>;
-}
 
 export default function PromoterDashboard() {
   const { worldId, federationId, clearGame } = useGame();
@@ -146,9 +112,9 @@ export default function PromoterDashboard() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0f0f14]">
+    <div className="min-h-screen bg-surface">
       {/* Header */}
-      <header className="bg-[#1a1a24] border-b border-gray-800 px-6 py-4">
+      <header className="bg-panel border-b border-gray-800 px-6 py-4">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-y-3">
           <div>
             <h1 className="text-2xl font-bold text-amber-400">{federation?.name || 'Loading...'}</h1>
@@ -206,7 +172,7 @@ export default function PromoterDashboard() {
             <button
               key={t}
               onClick={() => setTab(t)}
-              className={`px-4 py-2 rounded-t text-sm ${tab === t ? 'bg-[#1a1a24] text-amber-400 border-t border-x border-gray-800' : 'text-gray-500 hover:text-gray-300'}`}
+              className={`px-4 py-2 rounded-t text-sm ${tab === t ? 'bg-panel text-amber-400 border-t border-x border-gray-800' : 'text-gray-500 hover:text-gray-300'}`}
             >
               {TAB_LABELS[t]}
               {t === 'lockerroom' && pendingRequests > 0 && (
@@ -246,9 +212,9 @@ export default function PromoterDashboard() {
 
         {/* ========== ROSTER TAB ========== */}
         {tab === 'roster' && (
-          <div role="region" aria-label="Roster" className="bg-[#1a1a24] rounded-lg border border-gray-800 overflow-x-auto">
+          <div role="region" aria-label="Roster" className="bg-panel rounded-lg border border-gray-800 overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-[#0f0f14]">
+              <thead className="bg-surface">
                 <tr className="text-gray-400">
                   <th className="text-left p-3">Name</th>
                   <th className="text-left p-3">Alignment</th>
@@ -264,7 +230,7 @@ export default function PromoterDashboard() {
                   const faction = stableMemberMap[w.id];
                   const mgr = managerMap[w.id];
                   return (
-                    <tr key={w.id} className="border-t border-gray-800 hover:bg-[#0f0f14]/50">
+                    <tr key={w.id} className="border-t border-gray-800 hover:bg-surface/50">
                       <td className="p-3 text-white">{w.name}</td>
                       <td className="p-3"><AlignmentBadge alignment={w.alignment} /></td>
                       <td className="p-3">
@@ -305,7 +271,7 @@ export default function PromoterDashboard() {
         {/* ========== FREE AGENTS TAB ========== */}
         {tab === 'freeagents' && (
           <div className="space-y-4">
-            <section aria-labelledby="scouting-shortlist-heading" className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4">
+            <section aria-labelledby="scouting-shortlist-heading" className="bg-panel rounded-lg border border-gray-800 p-4">
               <h2 id="scouting-shortlist-heading" className="font-semibold text-white">Scouting shortlist</h2>
               <p className="mt-1 text-sm text-gray-400">Star free agents to watch. This list is shared by your federation.</p>
               {scoutingBoard?.loadError && (
@@ -342,9 +308,9 @@ export default function PromoterDashboard() {
                 </ul>
               )}
             </section>
-            <div className="bg-[#1a1a24] rounded-lg border border-gray-800 overflow-x-auto">
+            <div className="bg-panel rounded-lg border border-gray-800 overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="bg-[#0f0f14]">
+                <thead className="bg-surface">
                   <tr className="text-gray-400">
                     <th className="text-left p-3">Name</th>
                     <th className="text-left p-3">Alignment</th>
@@ -357,7 +323,7 @@ export default function PromoterDashboard() {
                   {freeAgents.map(w => {
                     const starred = starredIds.has(w.id);
                     return (
-                      <tr key={w.id} className="border-t border-gray-800 hover:bg-[#0f0f14]/50">
+                      <tr key={w.id} className="border-t border-gray-800 hover:bg-surface/50">
                         <td className="p-3 text-white">{w.name}</td>
                         <td className="p-3"><AlignmentBadge alignment={w.alignment} /></td>
                         <td className="p-3 text-center text-gray-300">{w.popularity}</td>
@@ -415,7 +381,7 @@ export default function PromoterDashboard() {
         {tab === 'shows' && (
           <div className="space-y-3">
             {shows.map(s => (
-              <div key={s.id} className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 flex items-center justify-between">
+              <div key={s.id} className="bg-panel rounded-lg border border-gray-800 p-4 flex items-center justify-between">
                 <div>
                   <h3 className="text-white font-medium">{s.name}</h3>
                   <p className="text-sm text-gray-400">{s.game_date} | {s.venue} | {s.show_type}</p>
@@ -444,7 +410,7 @@ export default function PromoterDashboard() {
         {tab === 'titles' && (
           <div className="space-y-3">
             {championships.map(c => (
-              <div key={c.id} className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4">
+              <div key={c.id} className="bg-panel rounded-lg border border-gray-800 p-4">
                 <h3 className="text-amber-400 font-medium">{c.name}</h3>
                 <p className="mt-1 text-sm text-gray-400">
                   {c.current_holder_id ? (
@@ -475,13 +441,13 @@ export default function PromoterDashboard() {
               >{showStorylineForm ? 'Cancel' : 'Start Storyline'}</button>
             </div>
             {showStorylineForm && (
-              <div className="bg-[#1a1a24] rounded-lg border border-amber-800/50 p-5">
+              <div className="bg-panel rounded-lg border border-amber-800/50 p-5">
                 <h3 className="text-amber-300 font-semibold mb-4">Start New Storyline</h3>
                 <div className="grid grid-cols-2 gap-4 mb-4">
                   <div>
                     <label className="text-xs text-gray-400 block mb-1">Name (optional)</label>
                     <input
-                      className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm"
+                      className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       placeholder="Auto-generated if blank"
                       value={formData.sl_name || ''}
                       onChange={e => setFormData({ ...formData, sl_name: e.target.value })}
@@ -490,7 +456,7 @@ export default function PromoterDashboard() {
                   <div>
                     <label className="text-xs text-gray-400 block mb-1">Type</label>
                     <select
-                      className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm"
+                      className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       value={formData.sl_type || 'feud'}
                       onChange={e => setFormData({ ...formData, sl_type: e.target.value })}
                     >
@@ -508,7 +474,7 @@ export default function PromoterDashboard() {
                   <label className="text-xs text-gray-400 block mb-1">Wrestlers (select 2+, hold Ctrl/Cmd)</label>
                   <select
                     multiple
-                    className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm h-28"
+                    className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm h-28"
                     value={formData.sl_wrestlers || []}
                     onChange={e => setFormData({ ...formData, sl_wrestlers: Array.from(e.target.selectedOptions, o => o.value) })}
                   >
@@ -520,7 +486,7 @@ export default function PromoterDashboard() {
                 <div className="mb-4">
                   <label className="text-xs text-gray-400 block mb-1">Description (optional)</label>
                   <input
-                    className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm"
+                    className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                     placeholder="Auto-generated if blank"
                     value={formData.sl_desc || ''}
                     onChange={e => setFormData({ ...formData, sl_desc: e.target.value })}
@@ -549,7 +515,7 @@ export default function PromoterDashboard() {
             )}
 
             {storylines.map(sl => (
-              <div key={sl.id} className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4">
+              <div key={sl.id} className="bg-panel rounded-lg border border-gray-800 p-4">
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="text-white font-medium">{sl.name}</h3>
                   <div className="flex items-center gap-2">
@@ -663,7 +629,7 @@ export default function PromoterDashboard() {
             <LLMPanel worldId={worldId} />
             <button
               onClick={() => navigate('/shows')}
-              className="w-full px-4 py-2.5 bg-[#1a1a24] border border-gray-800 hover:border-amber-800 text-amber-400 rounded-lg text-sm transition"
+              className="w-full px-4 py-2.5 bg-panel border border-gray-800 hover:border-amber-800 text-amber-400 rounded-lg text-sm transition"
             >
               Shows Hub - View All Results
             </button>

@@ -45,7 +45,7 @@ export default function ContractTalksPanel({ wrestlerId, dayKey }: { wrestlerId:
   const amount = Number(counter);
 
   return (
-    <section aria-label="Contract talks" className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4">
+    <section aria-label="Contract talks" className="bg-panel rounded-lg border border-gray-800 p-4">
       <h3 className="text-white font-medium">Contract talks</h3>
       {error && <p role="alert" className="mt-2 text-sm text-red-400">{error}</p>}
       {renewal && (

@@ -35,7 +35,7 @@ export default function PromotionWarPanel({ worldId, dayKey }: PromotionWarPanel
   const headToHead = Array.isArray(war?.head_to_head) ? war.head_to_head : [];
 
   return (
-    <div className="bg-[#12121a] border border-gray-800 rounded-lg p-4" data-testid="promotion-war-panel">
+    <div className="bg-inset border border-gray-800 rounded-lg p-4" data-testid="promotion-war-panel">
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-sm font-semibold text-gray-300">Promotion War</h3>
         {war?.weeks != null && <span className="text-xs text-gray-500">Last {war.weeks} weeks</span>}

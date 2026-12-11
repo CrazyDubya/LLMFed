@@ -1,6 +1,6 @@
 import { api } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
-import { AlignmentBadge, HeatBar, RoleBadge } from '../PromoterDashboard';
+import { AlignmentBadge, HeatBar, RoleBadge } from '../../components/ui';
 import type { Wrestler } from '../PromoterDashboard';
 
 interface FactionsTabProps {
@@ -43,13 +43,13 @@ export default function FactionsTab({
         >{showStableForm ? 'Cancel' : 'Form Faction'}</button>
       </div>
       {showStableForm && (
-        <div className="bg-[#1a1a24] rounded-lg border border-purple-800/50 p-5">
+        <div className="bg-panel rounded-lg border border-purple-800/50 p-5">
           <h3 className="text-purple-300 font-semibold mb-4">Form New Faction</h3>
           <div className="grid grid-cols-2 gap-4 mb-4">
             <div>
               <label className="text-xs text-gray-400 block mb-1">Name</label>
               <input
-                className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm"
+                className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 placeholder="The Wolfpack"
                 value={formData.name || ''}
                 onChange={e => setFormData({ ...formData, name: e.target.value })}
@@ -58,7 +58,7 @@ export default function FactionsTab({
             <div>
               <label className="text-xs text-gray-400 block mb-1">Alignment</label>
               <select
-                className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm"
+                className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 value={formData.alignment || 'heel'}
                 onChange={e => setFormData({ ...formData, alignment: e.target.value })}
               >
@@ -71,7 +71,7 @@ export default function FactionsTab({
               <label htmlFor="faction-leader" className="text-xs text-gray-400 block mb-1">Leader</label>
               <select
                 id="faction-leader"
-                className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm"
+                className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 value={formData.leader_id || ''}
                 onChange={e => {
                   const leaderId = e.target.value;
@@ -91,7 +91,7 @@ export default function FactionsTab({
             <div>
               <label className="text-xs text-gray-400 block mb-1">Catchphrase</label>
               <input
-                className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm"
+                className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 placeholder="Optional..."
                 value={formData.catchphrase || ''}
                 onChange={e => setFormData({ ...formData, catchphrase: e.target.value })}
@@ -104,7 +104,7 @@ export default function FactionsTab({
               id="faction-members"
               multiple
               aria-describedby="faction-member-minimum"
-              className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm h-28"
+              className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm h-28"
               value={additionalMemberIds}
               onChange={e => setFormData({ ...formData, member_ids: Array.from(e.target.selectedOptions, o => o.value) })}
             >
@@ -141,7 +141,7 @@ export default function FactionsTab({
       )}
 
       {stables.map(s => (
-        <div key={s.id} className="bg-[#1a1a24] rounded-lg border border-gray-800 overflow-hidden">
+        <div key={s.id} className="bg-panel rounded-lg border border-gray-800 overflow-hidden">
           <div
             className="p-4 cursor-pointer hover:bg-[#1e1e2a] transition-colors"
             onClick={() => setExpandedStable(expandedStable === s.id ? null : s.id)}
@@ -206,7 +206,7 @@ export default function FactionsTab({
               {/* Management controls */}
               <div className="mt-4 pt-3 border-t border-gray-800 flex items-center gap-3">
                 <select
-                  className="p-1.5 bg-[#0f0f14] border border-gray-700 rounded text-white text-xs flex-1"
+                  className="p-1.5 bg-surface border border-gray-700 rounded text-white text-xs flex-1"
                   value={formData[`add_to_${s.id}`] || ''}
                   onChange={e => setFormData({ ...formData, [`add_to_${s.id}`]: e.target.value })}
                 >

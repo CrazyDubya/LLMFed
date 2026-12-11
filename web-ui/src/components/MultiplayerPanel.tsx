@@ -17,7 +17,7 @@ const MODE_LABELS: Record<TickMode, { label: string; hint: string }> = {
 
 const ROLE_LABELS: Record<InviteRole, string> = { player: 'Play', watch: 'Watch' };
 
-const panelClass = 'bg-[#12121a] border border-gray-800 rounded-lg p-4';
+const panelClass = 'bg-inset border border-gray-800 rounded-lg p-4';
 const smallButton = 'px-2.5 py-1 text-xs font-semibold rounded transition-colors disabled:opacity-50';
 
 /** Who advances the day in a shared world, who is ready, and (for the host) the world's invites. */
@@ -165,7 +165,7 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
                   aria-label="Days to advance"
                   value={days}
                   onChange={e => setDays(Number(e.target.value))}
-                  className="bg-[#0f0f14] border border-gray-700 rounded text-gray-200 text-xs px-1 py-0.5"
+                  className="bg-surface border border-gray-700 rounded text-gray-200 text-xs px-1 py-0.5"
                 >
                   {[1, 2, 3, 7].map(d => <option key={d} value={d}>{d}</option>)}
                 </select>
@@ -212,7 +212,7 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
                 aria-label="Invite type"
                 value={inviteRole}
                 onChange={e => setInviteRole(e.target.value as InviteRole)}
-                className="bg-[#0f0f14] border border-gray-700 rounded text-gray-200 text-xs px-1 py-1"
+                className="bg-surface border border-gray-700 rounded text-gray-200 text-xs px-1 py-1"
               >
                 <option value="player">To play</option>
                 <option value="watch">To watch</option>
