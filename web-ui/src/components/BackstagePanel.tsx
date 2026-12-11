@@ -57,6 +57,7 @@ export default function BackstagePanel({ federationId, dayKey }: { federationId:
   }, [federationId, dayKey, version]);
 
   const roster = data?.roster ?? [];
+  const recent = data?.talks ?? [];
   const chosen = roster.find(w => w.wrestler_id === wrestlerId);
   const titles = (data?.titles ?? []).filter(t => t.holder_id !== wrestlerId);
   const waiting = chosen?.next_talk_date && data && chosen.next_talk_date > data.game_date;
@@ -153,9 +154,9 @@ export default function BackstagePanel({ federationId, dayKey }: { federationId:
           </div>
         </div>
       )}
-      {data && data.talks.length > 0 && (
+      {recent.length > 0 && (
         <ul className="mt-4 space-y-3">
-          {data.talks.slice(0, 8).map(t => (
+          {recent.slice(0, 8).map(t => (
             <li key={t.id} className="rounded border border-gray-800 p-3 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-white font-medium">{t.wrestler_name}</span>
