@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
-import { api, type ShowSummary, type SlotFormat } from '../api/client';
+import { api, type JointShowInfo, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import DraftCardPanel from '../components/DraftCardPanel';
 import { getErrorMessage } from '../utils/errors';
@@ -36,6 +36,7 @@ interface Segment extends PromoDetails {
   planned_duration_minutes: number;
   is_completed: boolean;
   participants: MatchParticipant[];
+  booked_by_federation_id?: string | null;
 }
 
 type CardShow = Pick<ShowSummary, 'name' | 'game_date' | 'venue' | 'is_completed' | 'is_canceled' | 'federation_id'>
@@ -101,6 +102,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [show, setShow] = useState<CardShow | null>(null);
   const [brandName, setBrandName] = useState<string | null>(null);
   const [segments, setSegments] = useState<Segment[]>([]);
+  const [joint, setJoint] = useState<JointShowInfo | null>(null);
   const [roster, setRoster] = useState<Wrestler[]>([]);
   const [championships, setChampionships] = useState<any[]>([]);
 
@@ -174,6 +176,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       setShow(card.show);
       setBrandName(typeof card.brand_name === 'string' ? card.brand_name : null);
       setSegments(card.segments);
+      setJoint(card.joint ?? null);
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -187,7 +190,13 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   }, [showId, federationId]);
 
   const pendingShow = show?.is_completed === false && !show.is_canceled ? show : null;
-  const canRemove = Boolean(pendingShow && federationId && pendingShow.federation_id === federationId);
+  const canDraft = Boolean(pendingShow && federationId && pendingShow.federation_id === federationId);
+  // On a joint supershow each promoter books and removes only their own half;
+  // segments with no marker are the host's.
+  const bookedBy = (seg: Segment) => seg.booked_by_federation_id ?? show?.federation_id ?? null;
+  const canRemoveSegment = (seg: Segment) => joint
+    ? Boolean(pendingShow && federationId && bookedBy(seg) === federationId)
+    : canDraft;
   const refreshCard = async () => {
     liveRefresh.current?.abort();
     const controller = new AbortController();
@@ -197,6 +206,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       if (controller.signal.aborted) return;
       setShow(card.show);
       setSegments(card.segments);
+      setJoint(card.joint ?? null);
     } catch {
       // Keep the current card visible and retry on the next eligible frame.
     }
@@ -254,7 +264,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   };
 
   const removeSegment = async (segmentId: string) => {
-    if (!canRemove || booking || removing.current) return;
+    const seg = segments.find(s => s.id === segmentId);
+    if (!seg || !canRemoveSegment(seg) || booking || removing.current) return;
     removing.current = true;
     setRemovingId(segmentId);
     setError('');
@@ -316,6 +327,12 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const isClosed = show.is_completed || show.is_canceled;
   const ownsShow = federationId !== null && federationId === show.federation_id;
   const slotsCount = segments.filter(segment => segment.slot).length;
+  const partner = joint && federationId
+    ? (joint.host.federation_id === federationId ? joint.guest : joint.host)
+    : null;
+  const myBooked = joint && federationId
+    ? segments.filter(seg => !seg.slot && bookedBy(seg) === federationId).length
+    : 0;
 
   const saveAsPreset = async () => {
     if (!ownsShow || saveInFlight.current) return;
@@ -377,6 +394,15 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
           Preset saved. Use it under Book New Show in the promoter dashboard.
         </p>
       )}
+      {joint && partner && (
+        <section aria-label="Joint supershow" className="max-w-6xl mx-auto px-6 mt-4">
+          <p className="rounded border border-amber-800 bg-amber-900/20 p-3 text-sm text-amber-200">
+            Joint supershow with {partner.name}. Each promoter books {joint.segments_each} segments
+            {!isClosed && `, and you've booked ${myBooked} of yours`}. {joint.guest.name} takes {joint.guest_share}% of the gate.
+            {!isClosed && myBooked >= joint.segments_each && ' Your half is full.'}
+          </p>
+        </section>
+      )}
       {isClosed && (
         <p className="max-w-6xl mx-auto px-6 mt-4 text-sm text-gray-400">
           This show is {show.is_canceled ? 'canceled' : 'complete'}. Its card can no longer be edited.
@@ -401,12 +427,13 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 <div className="bg-panel rounded border border-gray-800 p-6 text-center text-gray-500">
                   No matches booked yet.{!isClosed && ' Use the form to add matches.'}
                 </div>
-                {canRemove && (
+                {canDraft && (
                   <DraftCardPanel
                     showId={showId}
                     onBooked={card => {
                       setShow(card.show);
                       setSegments(card.segments);
+                      setJoint(card.joint ?? null);
                     }}
                   />
                 )}
@@ -432,6 +459,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       <span className="text-gray-300 text-sm">
                         {segmentName}
                       </span>
+                      {partner && bookedBy(seg) === partner.federation_id && (
+                        <span className="text-xs text-gray-500">{partner.name}'s half</span>
+                      )}
                     </div>
                     {!isClosed && ownsShow && seg.slot && ['match', 'promo'].includes(seg.segment_type) && (
                       <button type="button" disabled={booking || removingId !== null} className="shrink-0 text-sm text-amber-300 disabled:opacity-50"
@@ -445,7 +475,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                         Fill Slot
                       </button>
                     )}
-                    {canRemove ? (
+                    {canRemoveSegment(seg) ? (
                       <button
                         type="button"
                         aria-label={`Remove ${segmentName}`}

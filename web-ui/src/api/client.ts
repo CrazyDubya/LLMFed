@@ -717,6 +717,15 @@ export interface DealableShow {
   segments_booked: number;
 }
 
+// A show two promoters book together: each books their own half of the card.
+export interface JointShowInfo {
+  deal_id: string;
+  host: { federation_id: string; name: string };
+  guest: { federation_id: string; name: string };
+  guest_share: number;
+  segments_each: number;
+}
+
 export interface DealableWrestler {
   wrestler_id: string;
   name: string;
