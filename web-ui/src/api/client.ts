@@ -47,7 +47,7 @@ export interface TalentMarket {
     wrestler_name: string;
     federation_name: string;
     contract_end_date: string | null;
-    salary_weekly: number;
+    salary_weekly: number | null;
     can_make_expiring_offer: boolean;
     buyout_fee: number | null;
   }[];
@@ -79,6 +79,36 @@ export interface FederationIntents {
   federation_id: string;
   pending_count: number;
   intents: WrestlerIntent[];
+}
+
+// Contract renewals
+export type RenewalStatus = 'open' | 'offered' | 'countered' | 'signed' | 'walked' | 'released' | 'lapsed';
+
+export interface ContractRenewal {
+  id: string;
+  wrestler_id: string;
+  wrestler_name: string;
+  federation_id: string;
+  federation_name: string;
+  status: RenewalStatus;
+  current_salary: number;
+  ask_salary: number;
+  offer_salary: number | null;
+  counter_salary: number | null;
+  length_weeks: number;
+  offers_made: number;
+  offers_left: number;
+  deadline: string;
+  opened_date: string;
+  closed_date: string | null;
+  outcome: string | null;
+  rival_bid?: boolean;
+}
+
+export interface FederationRenewals {
+  federation_id: string;
+  open_count: number;
+  renewals: ContractRenewal[];
 }
 
 // Career so far: a wrestler's compacted memories
@@ -1115,6 +1145,29 @@ export const api = {
     request<WrestlerIntent>(`/intents/${encodeURIComponent(intentId)}/resolve`, {
       method: 'POST', body: JSON.stringify({ decision, ...(note ? { note } : {}) }),
     }),
+  // Contract renewals
+  getFederationRenewals: (fedId: string, signal?: AbortSignal) =>
+    request<FederationRenewals>(`/federations/${encodeURIComponent(fedId)}/renewals`, { signal }),
+
+  getWrestlerRenewal: (wrestlerId: string, signal?: AbortSignal) =>
+    request<{ wrestler_id: string; renewal: ContractRenewal | null }>(
+      `/wrestlers/${encodeURIComponent(wrestlerId)}/renewal`, { signal },
+    ),
+
+  offerRenewal: (renewalId: string, salaryWeekly: number, lengthWeeks?: number) =>
+    request<ContractRenewal>(`/renewals/${encodeURIComponent(renewalId)}/offer`, {
+      method: 'POST',
+      body: JSON.stringify({ salary_weekly: salaryWeekly, ...(lengthWeeks ? { length_weeks: lengthWeeks } : {}) }),
+    }),
+
+  counterRenewal: (renewalId: string, salaryWeekly: number) =>
+    request<ContractRenewal>(`/renewals/${encodeURIComponent(renewalId)}/counter`, {
+      method: 'POST', body: JSON.stringify({ salary_weekly: salaryWeekly }),
+    }),
+
+  answerRenewal: (renewalId: string, move: 'accept' | 'accept-counter' | 'release' | 'walk') =>
+    request<ContractRenewal>(`/renewals/${encodeURIComponent(renewalId)}/${move}`, { method: 'POST' }),
+
   // Creative plan
   getFederationVision: (fedId: string, signal?: AbortSignal) =>
     request<FederationVision>(`/federations/${encodeURIComponent(fedId)}/vision`, { signal }),

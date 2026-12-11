@@ -26,6 +26,7 @@ from agent_service.database import get_db_sync
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
 from game_service.intent_service import create_intent
+from models.federation_models import ContractRenewalDB
 from models.core_models import UserDB, WorldSpectatorDB
 from models.db_models import Base
 from models.game_models import (
@@ -208,8 +209,15 @@ def _seed(w: World) -> None:
         ids["match_id"] = match.id
         intent = create_intent(db, wid, wrestlers[0], "title_shot", today,
                                federation_id=fid, source="player", enforce_caps=False)
+        contract = db.query(ContractDB).filter_by(world_id=wid, wrestler_id=wrestlers[0]).first()
+        renewal = ContractRenewalDB(
+            world_id=wid, contract_id=contract.id, wrestler_id=wrestlers[0], federation_id=fid,
+            status="open", current_salary=contract.salary_weekly or 1000.0,
+            ask_salary=contract.salary_weekly or 1000.0, deadline=today, opened_date=today)
+        db.add(renewal)
         db.commit()
         ids["intent_id"] = intent.id
+        ids["renewal_id"] = renewal.id
     ids["today"] = today
     year, month, day = (int(x) for x in today.split("-"))
     ids["later"] = f"{year + 1}-{month:02d}-{min(day, 28):02d}"

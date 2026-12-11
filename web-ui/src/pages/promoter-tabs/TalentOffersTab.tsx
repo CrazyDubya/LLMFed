@@ -34,7 +34,7 @@ export default function TalentOffersTab({ market, error, budget, busy, onSubmit,
   function chooseWrestler(id: string) {
     const next = targets.find(entry => entry.wrestler_id === id);
     setWrestlerId(id);
-    setSalary(next ? String(Math.max(0.01, next.salary_weekly)) : '');
+    setSalary(next?.salary_weekly != null ? String(Math.max(0.01, next.salary_weekly)) : '');
     setPreferredKind('expiring');
   }
 
@@ -97,7 +97,7 @@ export default function TalentOffersTab({ market, error, budget, busy, onSubmit,
                 <div id={termsId} className="mt-3 space-y-1 text-sm text-gray-400">
                   {target && (
                     <p>
-                      Current salary: {money.format(target.salary_weekly)}/week · Contract ends: {target.contract_end_date ?? 'No fixed date'}
+                      Current salary: {target.salary_weekly == null ? 'private' : `${money.format(target.salary_weekly)}/week`} · Contract ends: {target.contract_end_date ?? 'No fixed date'}
                     </p>
                   )}
                   <p>On acceptance: a 52-week contract paid through regular weekly payroll.</p>

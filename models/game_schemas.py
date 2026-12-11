@@ -31,7 +31,7 @@ class TalentOfferTarget(BaseModel):
     wrestler_name: str
     federation_name: str
     contract_end_date: str | None
-    salary_weekly: float
+    salary_weekly: float | None  # None for another promoter's wrestler: their payroll is private
     can_make_expiring_offer: bool
     buyout_fee: float | None
 

@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { api, type ContractRenewal } from '../api/client';
+import ContractTalksPanel from './ContractTalksPanel';
+import RenewalsPanel from './RenewalsPanel';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const talk: ContractRenewal = {
+  id: 'r1', wrestler_id: 'atlas', wrestler_name: 'Atlas Stone', federation_id: 'f', federation_name: 'Iron League',
+  status: 'open', current_salary: 2000, ask_salary: 2400, offer_salary: null, counter_salary: null,
+  length_weeks: 52, offers_made: 0, offers_left: 3, deadline: '2026-05-01', opened_date: '2026-03-06',
+  closed_date: null, outcome: null,
+};
+
+it('lists the deals ending soon with the ask and the offers left', async () => {
+  vi.spyOn(api, 'getFederationRenewals').mockResolvedValue({ federation_id: 'f', open_count: 1, renewals: [talk] });
+  render(<RenewalsPanel federationId="f" dayKey="2026-03-06" />);
+  expect(await screen.findByText('Atlas Stone')).toBeDefined();
+  expect(screen.getByText(/Asks \$2,400\/week \(now \$2,000\/week\)\. 3 offer\(s\) before they walk\./)).toBeDefined();
+  expect(screen.getByText('Deal ends 2026-05-01')).toBeDefined();
+});
+
+it('warns when another federation has bid for the wrestler', async () => {
+  vi.spyOn(api, 'getFederationRenewals').mockResolvedValue({
+    federation_id: 'f', open_count: 1, renewals: [{ ...talk, rival_bid: true }],
+  });
+  render(<RenewalsPanel federationId="f" dayKey="2026-03-06" />);
+  expect(await screen.findByText(/Another federation has made them an offer/)).toBeDefined();
+});
+
+it('sends an offer at the amount typed and shows the answer', async () => {
+  vi.spyOn(api, 'getFederationRenewals').mockResolvedValue({ federation_id: 'f', open_count: 1, renewals: [talk] });
+  const offer = vi.spyOn(api, 'offerRenewal').mockResolvedValue({
+    ...talk, status: 'signed', offer_salary: 2400, closed_date: '2026-03-06', outcome: 'Atlas Stone signed for a year.',
+  });
+  render(<RenewalsPanel federationId="f" />);
+  const input = await screen.findByLabelText('Offer per week');
+  fireEvent.change(input, { target: { value: '2400' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Offer a year' }));
+  await waitFor(() => expect(offer).toHaveBeenCalledWith('r1', 2400));
+  expect(await screen.findByText(/Atlas Stone: Re-signed on 2026-03-06/)).toBeDefined();
+});
+
+it('lets the promoter sign at the counter', async () => {
+  vi.spyOn(api, 'getFederationRenewals').mockResolvedValue({
+    federation_id: 'f', open_count: 1, renewals: [{ ...talk, status: 'countered', counter_salary: 2600 }],
+  });
+  const answer = vi.spyOn(api, 'answerRenewal').mockResolvedValue({ ...talk, status: 'signed' });
+  render(<RenewalsPanel federationId="f" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign at $2,600/week' }));
+  await waitFor(() => expect(answer).toHaveBeenCalledWith('r1', 'accept-counter'));
+});
+
+it('says so when no deal is up', async () => {
+  vi.spyOn(api, 'getFederationRenewals').mockResolvedValue({ federation_id: 'f', open_count: 0, renewals: [] });
+  render(<RenewalsPanel federationId="f" />);
+  expect(await screen.findByText('No deals are up for renewal.')).toBeDefined();
+});
+
+it('shows a wrestler the offer and lets them counter', async () => {
+  vi.spyOn(api, 'getWrestlerRenewal').mockResolvedValue({
+    wrestler_id: 'atlas', renewal: { ...talk, status: 'offered', offer_salary: 2100 },
+  });
+  const counter = vi.spyOn(api, 'counterRenewal').mockResolvedValue({ ...talk, status: 'countered', counter_salary: 2500 });
+  render(<ContractTalksPanel wrestlerId="atlas" />);
+  expect(await screen.findByText('They offer $2,100/week for 52 weeks.')).toBeDefined();
+  fireEvent.change(screen.getByLabelText('Ask for per week'), { target: { value: '2500' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Counter' }));
+  await waitFor(() => expect(counter).toHaveBeenCalledWith('r1', 2500));
+  expect(await screen.findByText('You asked for $2,500/week. Waiting on your promoter.')).toBeDefined();
+});
+
+it('shows nothing to a wrestler with no talks open', async () => {
+  const get = vi.spyOn(api, 'getWrestlerRenewal').mockResolvedValue({ wrestler_id: 'atlas', renewal: null });
+  const { container } = render(<ContractTalksPanel wrestlerId="atlas" />);
+  await waitFor(() => expect(get).toHaveBeenCalled());
+  expect(container.textContent).toBe('');
+});
