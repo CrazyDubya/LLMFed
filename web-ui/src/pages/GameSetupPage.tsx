@@ -146,7 +146,7 @@ export default function GameSetupPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0f0f14] p-8">
+    <div className="min-h-screen bg-surface p-8">
       <div className="max-w-2xl mx-auto">
         <div className="flex justify-between items-center mb-8">
           <h1 className="text-3xl font-bold text-amber-400">New Game</h1>
@@ -157,7 +157,7 @@ export default function GameSetupPage() {
         </div>
 
         {step === 'mode' && savedWorldId && canContinue && (
-          <div className="bg-[#1a1a24] rounded-lg p-6 border border-gray-800 mb-6 flex items-center justify-between">
+          <div className="bg-panel rounded-lg p-6 border border-gray-800 mb-6 flex items-center justify-between">
             <h2 className="text-xl text-white">Saved Game</h2>
             <button
               onClick={() => openGame(savedWorldId, savedPlayer)}
@@ -172,7 +172,7 @@ export default function GameSetupPage() {
         )}
 
         {step === 'mode' && otherWorldIds.length > 0 && (
-          <div className="bg-[#1a1a24] rounded-lg p-6 border border-gray-800 mb-6">
+          <div className="bg-panel rounded-lg p-6 border border-gray-800 mb-6">
             <h2 className="text-xl text-white mb-1">Other Timelines</h2>
             <p className="text-xs text-gray-400 mb-4">
               Return to your original world or switch between previously opened branches.
@@ -184,7 +184,7 @@ export default function GameSetupPage() {
               {otherWorldIds.map(id => (
                 <li
                   key={id}
-                  className="bg-[#0f0f14] border border-gray-800 rounded p-3 flex items-center justify-between gap-3"
+                  className="bg-surface border border-gray-800 rounded p-3 flex items-center justify-between gap-3"
                 >
                   <span className="text-white font-medium truncate">{worldLabel(id)}</span>
                   <button
@@ -202,7 +202,7 @@ export default function GameSetupPage() {
         )}
 
         {step === 'mode' && checkpoints.length > 0 && (
-          <div className="bg-[#1a1a24] rounded-lg p-6 border border-gray-800 mb-6">
+          <div className="bg-panel rounded-lg p-6 border border-gray-800 mb-6">
             <h2 className="text-xl text-white mb-1">Saved Checkpoints</h2>
             <p className="text-xs text-gray-400 mb-4">
               Reopen a checkpoint in a separate what-if branch without changing your original world.
@@ -214,7 +214,7 @@ export default function GameSetupPage() {
               {checkpoints.map(snap => (
                 <li
                   key={snap.snapshot_id}
-                  className="bg-[#0f0f14] border border-gray-800 rounded p-3 flex items-center justify-between gap-3"
+                  className="bg-surface border border-gray-800 rounded p-3 flex items-center justify-between gap-3"
                 >
                   <div className="min-w-0">
                     <div className="text-white font-medium truncate">
@@ -239,13 +239,13 @@ export default function GameSetupPage() {
         )}
 
         {step === 'mode' && watching.length > 0 && (
-          <div className="bg-[#1a1a24] rounded-lg p-6 border border-gray-800 mb-6">
+          <div className="bg-panel rounded-lg p-6 border border-gray-800 mb-6">
             <h2 className="text-xl text-white mb-4">Worlds You Watch</h2>
             <ul className="space-y-2">
               {watching.map(w => (
                 <li
                   key={w.world_id}
-                  className="bg-[#0f0f14] border border-gray-800 rounded p-3 flex items-center justify-between gap-3"
+                  className="bg-surface border border-gray-800 rounded p-3 flex items-center justify-between gap-3"
                 >
                   <div className="min-w-0">
                     <div className="text-white font-medium truncate">{w.name}</div>
@@ -268,7 +268,7 @@ export default function GameSetupPage() {
           <form
             onSubmit={joinWorld}
             aria-label="Join a shared world"
-            className="bg-[#1a1a24] rounded-lg p-6 border border-gray-800 mb-6 space-y-3"
+            className="bg-panel rounded-lg p-6 border border-gray-800 mb-6 space-y-3"
           >
             <div>
               <h2 className="text-xl text-white">Join a Shared World</h2>
@@ -280,7 +280,7 @@ export default function GameSetupPage() {
                 aria-label="World ID"
                 value={joinWorldId}
                 onChange={e => setJoinWorldId(e.target.value)}
-                className="p-2.5 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm focus:border-amber-500 focus:outline-none"
+                className="p-2.5 bg-surface border border-gray-700 rounded text-white text-sm focus:border-amber-500 focus:outline-none"
                 placeholder="World ID"
               />
               <input
@@ -288,7 +288,7 @@ export default function GameSetupPage() {
                 aria-label="Invite code"
                 value={joinCode}
                 onChange={e => setJoinCode(e.target.value)}
-                className="p-2.5 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm focus:border-amber-500 focus:outline-none"
+                className="p-2.5 bg-surface border border-gray-700 rounded text-white text-sm focus:border-amber-500 focus:outline-none"
                 placeholder="Invite code"
               />
             </div>
@@ -297,7 +297,7 @@ export default function GameSetupPage() {
                 aria-label="Join as"
                 value={joinAs}
                 onChange={e => setJoinAs(e.target.value as 'promoter' | 'wrestler' | 'watch')}
-                className="p-2.5 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm focus:border-amber-500 focus:outline-none"
+                className="p-2.5 bg-surface border border-gray-700 rounded text-white text-sm focus:border-amber-500 focus:outline-none"
               >
                 <option value="promoter">Play as a promoter</option>
                 <option value="wrestler">Play as a wrestler</option>
@@ -309,7 +309,7 @@ export default function GameSetupPage() {
                   aria-label={joinAs === 'promoter' ? 'Federation name' : 'Ring name'}
                   value={joinName}
                   onChange={e => setJoinName(e.target.value)}
-                  className="p-2.5 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm focus:border-amber-500 focus:outline-none"
+                  className="p-2.5 bg-surface border border-gray-700 rounded text-white text-sm focus:border-amber-500 focus:outline-none"
                   placeholder={joinAs === 'promoter' ? 'Federation name' : 'Ring name'}
                 />
               )}
@@ -326,13 +326,13 @@ export default function GameSetupPage() {
         )}
 
         {/* World Name */}
-        <div className="bg-[#1a1a24] rounded-lg p-6 border border-gray-800 mb-6">
+        <div className="bg-panel rounded-lg p-6 border border-gray-800 mb-6">
           <h2 className="text-xl text-white mb-4">World Name</h2>
           <input
             type="text"
             value={worldName}
             onChange={e => setWorldName(e.target.value)}
-            className="w-full p-3 bg-[#0f0f14] border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+            className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
             placeholder="Name your wrestling world..."
           />
           <label className="mt-3 flex items-start gap-2 text-sm text-gray-300 cursor-pointer">
@@ -355,7 +355,7 @@ export default function GameSetupPage() {
           <div className="grid grid-cols-2 gap-6">
             <button
               onClick={() => setStep('promoter')}
-              className="bg-[#1a1a24] rounded-lg p-8 border border-gray-800 hover:border-amber-500 transition-colors text-left group"
+              className="bg-panel rounded-lg p-8 border border-gray-800 hover:border-amber-500 transition-colors text-left group"
             >
               <div className="text-4xl mb-4">&#127919;</div>
               <h2 className="text-xl text-white mb-2 group-hover:text-amber-400">Promoter Mode</h2>
@@ -368,7 +368,7 @@ export default function GameSetupPage() {
 
             <button
               onClick={() => setStep('wrestler')}
-              className="bg-[#1a1a24] rounded-lg p-8 border border-gray-800 hover:border-amber-500 transition-colors text-left group"
+              className="bg-panel rounded-lg p-8 border border-gray-800 hover:border-amber-500 transition-colors text-left group"
             >
               <div className="text-4xl mb-4">&#128170;</div>
               <h2 className="text-xl text-white mb-2 group-hover:text-amber-400">Wrestler Mode</h2>
@@ -382,7 +382,7 @@ export default function GameSetupPage() {
         )}
 
         {step === 'promoter' && (
-          <div className="bg-[#1a1a24] rounded-lg p-6 border border-gray-800">
+          <div className="bg-panel rounded-lg p-6 border border-gray-800">
             <div className="flex items-center justify-between mb-6">
               <h2 className="text-xl text-white">Create Your Federation</h2>
               <button onClick={() => setStep('mode')} className="text-gray-500 hover:text-gray-300 text-sm">Back</button>
@@ -394,7 +394,7 @@ export default function GameSetupPage() {
                   type="text"
                   value={fedName}
                   onChange={e => setFedName(e.target.value)}
-                  className="w-full p-3 bg-[#0f0f14] border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+                  className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
                   placeholder="e.g. Apex Pro Wrestling"
                 />
               </div>
@@ -403,7 +403,7 @@ export default function GameSetupPage() {
                 <textarea
                   value={fedDesc}
                   onChange={e => setFedDesc(e.target.value)}
-                  className="w-full p-3 bg-[#0f0f14] border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none h-24 resize-none"
+                  className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none h-24 resize-none"
                   placeholder="A new indie promotion focused on..."
                 />
               </div>
@@ -420,7 +420,7 @@ export default function GameSetupPage() {
         )}
 
         {step === 'wrestler' && (
-          <div className="bg-[#1a1a24] rounded-lg p-6 border border-gray-800">
+          <div className="bg-panel rounded-lg p-6 border border-gray-800">
             <div className="flex items-center justify-between mb-6">
               <h2 className="text-xl text-white">Create Your Wrestler</h2>
               <button onClick={() => setStep('mode')} className="text-gray-500 hover:text-gray-300 text-sm">Back</button>
@@ -432,7 +432,7 @@ export default function GameSetupPage() {
                   type="text"
                   value={wrestlerName}
                   onChange={e => setWrestlerName(e.target.value)}
-                  className="w-full p-3 bg-[#0f0f14] border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+                  className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
                   placeholder="e.g. Thunder Rose"
                 />
               </div>
@@ -441,7 +441,7 @@ export default function GameSetupPage() {
                 <textarea
                   value={wrestlerGimmick}
                   onChange={e => setWrestlerGimmick(e.target.value)}
-                  className="w-full p-3 bg-[#0f0f14] border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none h-20 resize-none"
+                  className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none h-20 resize-none"
                   placeholder="A fierce competitor who..."
                 />
               </div>
@@ -451,7 +451,7 @@ export default function GameSetupPage() {
                   <select
                     value={wrestlerStyle}
                     onChange={e => setWrestlerStyle(e.target.value)}
-                    className="w-full p-3 bg-[#0f0f14] border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+                    className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
                   >
                     <option value="allrounder">All-Rounder</option>
                     <option value="technical">Technical</option>
@@ -466,7 +466,7 @@ export default function GameSetupPage() {
                   <select
                     value={alignment}
                     onChange={e => setAlignment(e.target.value)}
-                    className="w-full p-3 bg-[#0f0f14] border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+                    className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
                   >
                     <option value="face">Face (Fan Favorite)</option>
                     <option value="heel">Heel (Villain)</option>

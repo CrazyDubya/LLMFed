@@ -1,6 +1,6 @@
 import { api } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
-import { AlignmentBadge, HeatBar } from '../PromoterDashboard';
+import { AlignmentBadge, HeatBar } from '../../components/ui';
 import type { Wrestler, TabKey } from '../PromoterDashboard';
 
 interface WarRoomTabProps {
@@ -31,23 +31,23 @@ export default function WarRoomTab({
     <div className="space-y-6">
       {/* Quick Stats Row */}
       <div className="grid grid-cols-5 gap-4">
-        <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 text-center">
+        <div className="bg-panel rounded-lg border border-gray-800 p-4 text-center">
           <div className="text-2xl text-amber-400 font-bold">{roster.length}</div>
           <div className="text-xs text-gray-400">Roster Size</div>
         </div>
-        <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 text-center">
+        <div className="bg-panel rounded-lg border border-gray-800 p-4 text-center">
           <div className="text-2xl text-purple-400 font-bold">{stables.length}</div>
           <div className="text-xs text-gray-400">Active Factions</div>
         </div>
-        <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 text-center">
+        <div className="bg-panel rounded-lg border border-gray-800 p-4 text-center">
           <div className="text-2xl text-cyan-400 font-bold">{managerBonds.length}</div>
           <div className="text-xs text-gray-400">Manager Bonds</div>
         </div>
-        <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 text-center">
+        <div className="bg-panel rounded-lg border border-gray-800 p-4 text-center">
           <div className="text-2xl text-red-400 font-bold">{storylines.filter(s => s.status !== 'resolved').length}</div>
           <div className="text-xs text-gray-400">Active Storylines</div>
         </div>
-        <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 text-center">
+        <div className="bg-panel rounded-lg border border-gray-800 p-4 text-center">
           <div className="text-2xl text-green-400 font-bold">{roster.filter(w => w.is_injured).length}</div>
           <div className="text-xs text-gray-400">Injured</div>
         </div>
@@ -55,7 +55,7 @@ export default function WarRoomTab({
 
       {/* Faction Health Monitor */}
       {stables.length > 0 && (
-        <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-5">
+        <div className="bg-panel rounded-lg border border-gray-800 p-5">
           <h3 className="text-white font-semibold mb-4">Faction Health Monitor</h3>
           <div className="space-y-3">
             {stables.map((s: any) => {
@@ -101,11 +101,11 @@ export default function WarRoomTab({
 
       {/* Storyline Heat Tracker */}
       {storylines.filter(s => s.status !== 'resolved').length > 0 && (
-        <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-5">
+        <div className="bg-panel rounded-lg border border-gray-800 p-5">
           <h3 className="text-white font-semibold mb-4">Storyline Heat Tracker</h3>
           <div className="space-y-2">
             {storylines.filter(s => s.status !== 'resolved').sort((a: any, b: any) => b.heat - a.heat).map((sl: any) => (
-              <div key={sl.id} className="flex items-center gap-3 p-2 rounded hover:bg-[#0f0f14]/50">
+              <div key={sl.id} className="flex items-center gap-3 p-2 rounded hover:bg-surface/50">
                 <span className={`px-2 py-0.5 rounded text-xs ${
                   sl.status === 'climax' ? 'bg-red-900/50 text-red-300' :
                   sl.status === 'active' ? 'bg-green-900/50 text-green-300' :
@@ -168,12 +168,12 @@ export default function WarRoomTab({
 
       {/* Unaffiliated Talent + Quick Actions */}
       <div className="grid grid-cols-2 gap-6">
-        <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-5">
+        <div className="bg-panel rounded-lg border border-gray-800 p-5">
           <h3 className="text-white font-semibold mb-3">Unaffiliated Talent</h3>
           <p className="text-xs text-gray-500 mb-3">Wrestlers not in a faction or without a manager — potential recruits or storyline targets.</p>
           <div className="space-y-1 max-h-48 overflow-y-auto">
             {roster.filter(w => !stableMemberMap[w.id] && !managerMap[w.id]).map(w => (
-              <div key={w.id} className="flex items-center justify-between py-1 px-2 rounded hover:bg-[#0f0f14]/50">
+              <div key={w.id} className="flex items-center justify-between py-1 px-2 rounded hover:bg-surface/50">
                 <span className="text-sm text-gray-300">{w.name}</span>
                 <div className="flex items-center gap-2">
                   <AlignmentBadge alignment={w.alignment} />
@@ -187,7 +187,7 @@ export default function WarRoomTab({
           </div>
         </div>
 
-        <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-5">
+        <div className="bg-panel rounded-lg border border-gray-800 p-5">
           <h3 className="text-white font-semibold mb-3">Quick Actions</h3>
           <div className="space-y-2">
             <button

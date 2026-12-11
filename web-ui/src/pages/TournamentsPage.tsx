@@ -9,9 +9,9 @@ import { getErrorMessage } from '../utils/errors';
 type Scope = { worldId: string; federationId: string };
 const PAGE_SIZE = 20;
 const frame = 'mx-auto min-h-screen max-w-6xl space-y-6 px-5 py-8 text-gray-200';
-const panel = 'rounded-xl border border-gray-800 bg-[#1a1a24] p-5';
+const panel = 'rounded-xl border border-gray-800 bg-panel p-5';
 const link = 'text-amber-300 underline-offset-4 hover:underline';
-const input = 'rounded border border-gray-700 bg-[#0f0f14] px-3 py-2 text-gray-100';
+const input = 'rounded border border-gray-700 bg-surface px-3 py-2 text-gray-100';
 const button = 'rounded bg-amber-500 px-3 py-2 text-sm font-semibold text-gray-950 hover:bg-amber-400 disabled:opacity-45';
 const formats = { single_elimination: 'Single elimination', double_elimination: 'Double elimination' };
 const statusLabels = { waiting: 'Awaiting entrants', ready: 'Ready to book', booked: 'Booked', completed: 'Completed',

@@ -31,7 +31,7 @@ function PendingRow({ intent, busy, onResolve }: {
   const deferred = deferCount(intent);
   const decide = (decision: IntentDecision) => { void onResolve(intent.id, decision, note.trim() || undefined); };
   return (
-    <li className="rounded border border-gray-800 bg-[#0f0f14] p-3" aria-label={describeIntent(intent)}>
+    <li className="rounded border border-gray-800 bg-surface p-3" aria-label={describeIntent(intent)}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <p className="text-sm text-white">{describeIntent(intent)}</p>
@@ -65,7 +65,7 @@ function PendingRow({ intent, busy, onResolve }: {
         maxLength={200}
         placeholder="Note to the wrestler (optional)"
         aria-label={`Note for ${intent.wrestler_name ?? 'wrestler'}`}
-        className="mt-2 w-full rounded border border-gray-800 bg-[#1a1a24] px-2 py-1 text-xs text-gray-200"
+        className="mt-2 w-full rounded border border-gray-800 bg-panel px-2 py-1 text-xs text-gray-200"
       />
     </li>
   );
@@ -90,7 +90,7 @@ export default function LockerRoomTab({ data, error, busyId, onResolve, onRetry 
       {!data && !error && <p role="status" className="text-sm text-gray-400">Loading the Locker Room…</p>}
       {data && (
         <>
-          <section className="rounded-lg border border-gray-800 bg-[#1a1a24] p-4">
+          <section className="rounded-lg border border-gray-800 bg-panel p-4">
             <h2 className="font-semibold text-white">Waiting on you ({pending.length})</h2>
             <p className="mt-1 text-sm text-gray-400">
               Wrestlers ask for matches, title shots and feuds. Granting books them on an upcoming card or starts
@@ -107,7 +107,7 @@ export default function LockerRoomTab({ data, error, busyId, onResolve, onRetry 
             )}
           </section>
 
-          <section className="rounded-lg border border-gray-800 bg-[#1a1a24] p-4">
+          <section className="rounded-lg border border-gray-800 bg-panel p-4">
             <h2 className="font-semibold text-white">Recently answered</h2>
             {recent.length === 0 ? (
               <p className="mt-2 text-sm text-gray-500">No answered requests yet.</p>

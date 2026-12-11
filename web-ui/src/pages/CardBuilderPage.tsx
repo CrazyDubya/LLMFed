@@ -50,7 +50,7 @@ function MatchupHistory({ worldId, first, second }: { worldId: string; first: Wr
   });
 
   return (
-    <section aria-labelledby="matchup-history-heading" className="rounded border border-gray-700 bg-[#0f0f14] p-3 text-sm">
+    <section aria-labelledby="matchup-history-heading" className="rounded border border-gray-700 bg-surface p-3 text-sm">
       <h3 id="matchup-history-heading" className="font-semibold text-white">Matches featuring both</h3>
       {isError ? (
         <div role="alert" className="mt-2 text-red-400">
@@ -278,7 +278,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#0f0f14] flex items-center justify-center text-gray-400">
+      <div className="min-h-screen bg-surface flex items-center justify-center text-gray-400">
         Loading...
       </div>
     );
@@ -286,7 +286,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
 
   if (!show) {
     return (
-      <div className="min-h-screen bg-[#0f0f14] p-6">
+      <div className="min-h-screen bg-surface p-6">
         <div className="max-w-6xl mx-auto">
           <p role="alert" className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
             {error}
@@ -327,8 +327,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   };
 
   return (
-    <div className="min-h-screen bg-[#0f0f14]">
-      <header className="bg-[#1a1a24] border-b border-gray-800 px-6 py-4">
+    <div className="min-h-screen bg-surface">
+      <header className="bg-panel border-b border-gray-800 px-6 py-4">
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold text-amber-400">
@@ -346,7 +346,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             </button>}
             <Link
               to={`/show/${showId}`}
-              className="px-4 py-2 bg-[#1a1a24] border border-gray-700 hover:border-gray-500 text-gray-300 rounded text-sm"
+              className="px-4 py-2 bg-panel border border-gray-700 hover:border-gray-500 text-gray-300 rounded text-sm"
             >
               View Show
             </Link>
@@ -385,7 +385,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
           <h2 className="text-lg font-semibold text-white mb-3">Current Card</h2>
           <div className="space-y-2">
             {segments.length === 0 ? (
-              <div className="bg-[#1a1a24] rounded border border-gray-800 p-6 text-center text-gray-500">
+              <div className="bg-panel rounded border border-gray-800 p-6 text-center text-gray-500">
                 No matches booked yet.{!isClosed && ' Use the form to add matches.'}
               </div>
             ) : (
@@ -396,7 +396,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 return (
                   <div
                     key={seg.id}
-                    className="bg-[#1a1a24] rounded border border-gray-800 px-4 py-3 flex items-center justify-between"
+                    className="bg-panel rounded border border-gray-800 px-4 py-3 flex items-center justify-between"
                   >
                     <div className="flex items-center gap-3">
                       <span className="text-gray-600 text-xs font-mono w-6">#{idx + 1}</span>
@@ -447,7 +447,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
           <h2 className="text-lg font-semibold text-white mb-3">
             {matchSlotId ? `Fill Match Slot${matchSlot ? ` #${matchSlot.position}` : ''}` : 'Book a Match'}
           </h2>
-          <div className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4 space-y-4">
+          <div className="bg-panel rounded-lg border border-gray-800 p-4 space-y-4">
             {matchSlotId && <button type="button" onClick={() => chooseMatchSlot(null)}
               className="text-sm text-gray-400 hover:text-white">Cancel filling match slot</button>}
             {/* Match Type */}
@@ -461,7 +461,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                   setSelectedWrestlers([]);
                   setPlannedWinner('');
                 }}
-                className="w-full bg-[#0f0f14] border border-gray-700 rounded p-2 text-white text-sm"
+                className="w-full bg-surface border border-gray-700 rounded p-2 text-white text-sm"
               >
                 {!standardFormat && <option value={activeMatchType}>{label}</option>}
                 {Object.entries(MATCH_FORMATS).map(([value, format]) => (
@@ -479,7 +479,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
               <p id="participants-hint" className="text-sm text-gray-400 mb-2">
                 Select {variableCount ? 'at least' : 'exactly'} {count} wrestlers for a {label.toLowerCase()} match.
               </p>
-              <div className="max-h-48 overflow-y-auto bg-[#0f0f14] border border-gray-700 rounded">
+              <div className="max-h-48 overflow-y-auto bg-surface border border-gray-700 rounded">
                 {availableRoster.map(w => {
                   const isSelected = selectedWrestlers.includes(w.id);
                   return (
@@ -491,7 +491,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       className={`w-full text-left px-3 py-2 text-sm border-b border-gray-800 transition-colors ${
                         isSelected
                           ? 'bg-amber-900/30 text-amber-300'
-                          : 'text-gray-300 enabled:hover:bg-[#1a1a24] disabled:opacity-50'
+                          : 'text-gray-300 enabled:hover:bg-panel disabled:opacity-50'
                       }`}
                     >
                       <span className="font-medium">{w.name}</span>
@@ -518,7 +518,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 <select
                   value={plannedWinner}
                   onChange={e => setPlannedWinner(e.target.value)}
-                  className="w-full bg-[#0f0f14] border border-gray-700 rounded p-2 text-white text-sm"
+                  className="w-full bg-surface border border-gray-700 rounded p-2 text-white text-sm"
                 >
                   <option value="">Let it play out</option>
                   {selectedWrestlers.map(id => {
@@ -535,7 +535,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
               <select
                 value={plannedFinish}
                 onChange={e => setPlannedFinish(e.target.value)}
-                className="w-full bg-[#0f0f14] border border-gray-700 rounded p-2 text-white text-sm"
+                className="w-full bg-surface border border-gray-700 rounded p-2 text-white text-sm"
               >
                 <option value="pinfall">Pinfall</option>
                 <option value="submission">Submission</option>
@@ -552,7 +552,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 value={stipulation}
                 onChange={e => setStipulation(e.target.value)}
                 placeholder="No DQ, Steel Cage, etc."
-                className="w-full bg-[#0f0f14] border border-gray-700 rounded p-2 text-white text-sm"
+                className="w-full bg-surface border border-gray-700 rounded p-2 text-white text-sm"
               />
             </div>
 
@@ -563,7 +563,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                   type="checkbox"
                   checked={isTitleMatch}
                   onChange={e => setIsTitleMatch(e.target.checked)}
-                  className="rounded bg-[#0f0f14] border-gray-700"
+                  className="rounded bg-surface border-gray-700"
                 />
                 Title Match
               </label>
@@ -574,7 +574,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                   aria-describedby={missingChampionship ? 'championship-error' : undefined}
                   value={selectedChampionship}
                   onChange={e => setSelectedChampionship(e.target.value)}
-                  className="bg-[#0f0f14] border border-gray-700 rounded p-1 text-white text-sm flex-1"
+                  className="bg-surface border border-gray-700 rounded p-1 text-white text-sm flex-1"
                 >
                   <option value="">Select championship</option>
                   {championships.map(c => (
@@ -622,7 +622,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                   <div>
                     <label className="text-xs text-gray-400 block mb-1">Speaker</label>
                     <select
-                      className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm"
+                      className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       value={promoWrestler}
                       onChange={e => {
                         const speaker = e.target.value;
@@ -639,7 +639,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                   <div>
                     <label className="text-xs text-gray-400 block mb-1">Target (optional)</label>
                     <select
-                      className="w-full p-2 bg-[#0f0f14] border border-gray-700 rounded text-white text-sm"
+                      className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       value={promoTarget}
                       onChange={e => setPromoTarget(e.target.value)}
                     >

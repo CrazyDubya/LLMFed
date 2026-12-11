@@ -99,7 +99,7 @@ export function ComparisonView({ result }: { result: TimelineComparison }) {
         ) : (
           <ul className="space-y-1.5">
             {changedTitles.map(c => (
-              <li key={c.title} className="bg-[#0f0f14] border border-gray-800 rounded p-2">
+              <li key={c.title} className="bg-surface border border-gray-800 rounded p-2">
                 <div className="text-sm text-gray-200">{c.title}</div>
                 <SideBySide
                   labels={labels}
@@ -171,7 +171,7 @@ export function ComparisonView({ result }: { result: TimelineComparison }) {
       <Section title="Federations">
         <ul className="space-y-1.5">
           {result.federations.map(f => (
-            <li key={f.name} className="bg-[#0f0f14] border border-gray-800 rounded p-2">
+            <li key={f.name} className="bg-surface border border-gray-800 rounded p-2">
               <div className="text-sm text-gray-200">{f.name}</div>
               <SideBySide
                 labels={labels}
@@ -208,7 +208,7 @@ export function ComparisonView({ result }: { result: TimelineComparison }) {
           </p>
         )}
         {copied === 'failed' && (
-          <pre className="whitespace-pre-wrap text-xs text-gray-300 bg-[#0f0f14] border border-gray-800 rounded p-2">
+          <pre className="whitespace-pre-wrap text-xs text-gray-300 bg-surface border border-gray-800 rounded p-2">
             {result.recap}
           </pre>
         )}
@@ -286,7 +286,7 @@ export default function TimelineCompareDrawer({ worldId, onClose }: TimelineComp
         role="dialog"
         aria-modal="true"
         aria-labelledby="timeline-compare-title"
-        className="relative w-full max-w-lg h-full overflow-y-auto bg-[#12121a] border-l border-gray-800 p-4 space-y-4"
+        className="relative w-full max-w-lg h-full overflow-y-auto bg-inset border-l border-gray-800 p-4 space-y-4"
       >
         <div className="flex items-center justify-between">
           <h3
@@ -320,7 +320,7 @@ export default function TimelineCompareDrawer({ worldId, onClose }: TimelineComp
                 id="timeline-compare-select"
                 value={otherId}
                 onChange={e => { setOtherId(e.target.value); setResult(null); }}
-                className="w-full bg-[#0f0f14] border border-gray-700 rounded px-2 py-1.5 text-sm text-gray-200"
+                className="w-full bg-surface border border-gray-700 rounded px-2 py-1.5 text-sm text-gray-200"
               >
                 {related.length > 0 && (
                   <optgroup label="Same timeline">

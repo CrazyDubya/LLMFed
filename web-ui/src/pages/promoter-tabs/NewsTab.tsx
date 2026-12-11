@@ -63,7 +63,7 @@ function chipClass(active: boolean) {
 
 function StatusLine({ text }: { text: string }) {
   return (
-    <p role="status" className="rounded-lg border border-gray-800 bg-[#1a1a24] px-4 py-8 text-center text-sm text-gray-400">
+    <p role="status" className="rounded-lg border border-gray-800 bg-panel px-4 py-8 text-center text-sm text-gray-400">
       {text}
     </p>
   );
@@ -71,7 +71,7 @@ function StatusLine({ text }: { text: string }) {
 
 export function ArticleCard({ article }: { article: WorldNewsArticle }) {
   return (
-    <article className="rounded-lg border border-gray-800 bg-[#1a1a24] p-4 sm:px-6">
+    <article className="rounded-lg border border-gray-800 bg-panel p-4 sm:px-6">
       <header className="mb-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <span className={`rounded px-2 py-0.5 text-xs font-medium capitalize ${article.is_kayfabe
@@ -108,7 +108,7 @@ function SocialPostCard({ post }: { post: SocialPost }) {
   const impact = post.engagement?.popularity_impact ?? 0;
   return (
     <article aria-label={`Post by ${post.wrestler_name ?? 'Unknown'}`}
-      className="rounded-lg border border-gray-800 bg-[#1a1a24] p-4">
+      className="rounded-lg border border-gray-800 bg-panel p-4">
       <header className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold text-white">{post.wrestler_name ?? 'Unknown'}</span>

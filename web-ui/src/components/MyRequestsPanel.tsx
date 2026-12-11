@@ -61,7 +61,7 @@ export default function MyRequestsPanel({ worldId, wrestlerId, dayKey }: {
   }, [wrestlerId, dayKey]);
 
   return (
-    <section aria-label="My requests" className="bg-[#1a1a24] rounded-lg border border-gray-800 p-4">
+    <section aria-label="My requests" className="bg-panel rounded-lg border border-gray-800 p-4">
       <h3 className="text-white font-medium">My requests</h3>
       <p className="mt-1 text-xs text-gray-500">What you've asked the booker for, and what they said.</p>
       <div className="mt-3 flex flex-wrap gap-2">

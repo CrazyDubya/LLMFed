@@ -47,7 +47,7 @@ export default function CareerSoFar({ wrestlerId, dayKey }: { wrestlerId: string
                   <h4 className="mb-2 text-xs uppercase tracking-wide text-gray-500">By year</h4>
                   <ul className="space-y-2">
                     {career.years.map(year => (
-                      <li key={year.id} className="rounded bg-[#0f0f14] px-4 py-3 text-sm">
+                      <li key={year.id} className="rounded bg-surface px-4 py-3 text-sm">
                         <span className="font-semibold text-gray-200">{year.label}</span>
                         <p className="mt-1 text-gray-300">{year.summary}</p>
                       </li>

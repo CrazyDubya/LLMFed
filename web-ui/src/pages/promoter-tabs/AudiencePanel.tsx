@@ -16,7 +16,7 @@ export default function AudiencePanel({
 }) {
   const current = data?.current;
   return (
-    <section aria-labelledby="promoter-audience" className="mb-6 rounded-lg border border-gray-800 bg-[#1a1a24] p-4 sm:p-6">
+    <section aria-labelledby="promoter-audience" className="mb-6 rounded-lg border border-gray-800 bg-panel p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h2 id="promoter-audience" className="text-lg font-semibold text-white">Audience</h2>
@@ -44,7 +44,7 @@ export default function AudiencePanel({
       )}
       {!data && !error && <p role="status" className="mt-4 text-sm text-gray-400">Loading audience…</p>}
       {data && !current && (
-        <p className="mt-4 rounded border border-gray-800 bg-[#0f0f14] p-4 text-sm text-gray-300">
+        <p className="mt-4 rounded border border-gray-800 bg-surface p-4 text-sm text-gray-300">
           No audience data has been recorded for this promotion.
         </p>
       )}
@@ -56,7 +56,7 @@ export default function AudiencePanel({
             if (!segment) return null;
             const share = current.total_population ? 100 * segment.population / current.total_population : 0;
             return (
-              <li key={label} className="min-w-0 rounded border border-gray-800 bg-[#0f0f14] p-3">
+              <li key={label} className="min-w-0 rounded border border-gray-800 bg-surface p-3">
                 <h3 className="text-sm font-medium text-white">{label}</h3>
                 <p className="mt-2 flex flex-wrap items-baseline justify-between gap-x-2 text-sm tabular-nums">
                   <span className="font-semibold text-amber-300">{number.format(segment.population)} fans</span>
@@ -78,7 +78,7 @@ export default function AudiencePanel({
           {data.shows.length === 0 && <p className="mt-2 text-sm text-gray-400">No completed shows yet.</p>}
           <ul className="mt-3 space-y-2">
             {data.shows.map(({ id, name, game_date, audience_impact: impact }, index) => (
-              <li key={id} className="rounded border border-gray-800 bg-[#0f0f14] text-sm">
+              <li key={id} className="rounded border border-gray-800 bg-surface text-sm">
                 {impact ? (
                   <details open={index === 0}>
                     <summary className="cursor-pointer px-3 py-2 text-gray-400">

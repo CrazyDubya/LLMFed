@@ -55,7 +55,7 @@ export default function SchedulerControls() {
   const statusLabel = status ? (status.running ? 'Running' : 'Stopped') : (pending ? 'Checking...' : 'Unknown');
 
   return (
-    <div className="bg-[#12121a] border border-gray-800 rounded-lg p-4">
+    <div className="bg-inset border border-gray-800 rounded-lg p-4">
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-sm font-semibold text-gray-300">Auto-Ticker</h3>
         <span className={`flex items-center gap-1.5 text-xs ${
@@ -77,7 +77,7 @@ export default function SchedulerControls() {
             max={3600}
             value={interval}
             onChange={e => setInterval_(Number(e.target.value))}
-            className="w-20 bg-[#0f0f14] border border-gray-700 rounded px-2 py-1 text-sm text-gray-300"
+            className="w-20 bg-surface border border-gray-700 rounded px-2 py-1 text-sm text-gray-300"
           />
         </div>
       )}

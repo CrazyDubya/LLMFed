@@ -42,7 +42,7 @@ export default function WatchPage() {
   const articles = Array.isArray(news.data) ? news.data : [];
 
   return (
-    <div className="min-h-screen bg-[#0f0f14] p-8">
+    <div className="min-h-screen bg-surface p-8">
       <div className="max-w-4xl mx-auto">
         <header className="flex flex-wrap items-center justify-between gap-3 mb-6">
           <div>
@@ -77,7 +77,7 @@ export default function WatchPage() {
         {leaveError && <p role="alert" className="text-red-400 text-sm mb-4">{leaveError}</p>}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <section className="lg:col-span-2 bg-[#12121a] border border-gray-800 rounded-lg p-4">
+          <section className="lg:col-span-2 bg-inset border border-gray-800 rounded-lg p-4">
             <h2 className="text-sm font-semibold text-gray-300 mb-3">News</h2>
             {news.isError && <p role="alert" className="text-xs text-red-400">Could not load the news.</p>}
             {!news.isError && articles.length === 0 && (

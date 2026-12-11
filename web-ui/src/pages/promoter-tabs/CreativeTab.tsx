@@ -83,12 +83,12 @@ function IdentityEditor({ plan, saving, onSave }: Pick<Props, 'saving' | 'onSave
       <label className="block text-xs text-gray-400">
         Identity
         <textarea value={identity} onChange={e => setIdentity(e.target.value)} maxLength={200} rows={2}
-          className="mt-1 w-full rounded border border-gray-700 bg-[#0f0f14] p-2 text-sm text-white" />
+          className="mt-1 w-full rounded border border-gray-700 bg-surface p-2 text-sm text-white" />
       </label>
       <label className="block text-xs text-gray-400">
         Long-term goal
         <textarea value={goal} onChange={e => setGoal(e.target.value)} maxLength={200} rows={2}
-          className="mt-1 w-full rounded border border-gray-700 bg-[#0f0f14] p-2 text-sm text-white" />
+          className="mt-1 w-full rounded border border-gray-700 bg-surface p-2 text-sm text-white" />
       </label>
       <div className="flex gap-2">
         <button type="submit" disabled={saving}
@@ -111,7 +111,7 @@ function TierBoard({ plan, saving, onSave }: Pick<Props, 'saving' | 'onSave'> & 
   const tierSelect = (wrestlerId: string, name: string, current: string) => (
     <select aria-label={`Tier for ${name}`} value={current} disabled={saving}
       onChange={e => move(wrestlerId, e.target.value)}
-      className="rounded border border-gray-700 bg-[#0f0f14] px-1 py-0.5 text-xs text-gray-300">
+      className="rounded border border-gray-700 bg-surface px-1 py-0.5 text-xs text-gray-300">
       {current === '' && <option value="">Choose a tier</option>}
       {plan.tiers.map(t => <option key={t.tier} value={t.tier}>{t.label}</option>)}
     </select>
@@ -128,7 +128,7 @@ function TierBoard({ plan, saving, onSave }: Pick<Props, 'saving' | 'onSave'> & 
           ) : (
             <ul className="mt-1 space-y-1">
               {t.wrestlers.map(w => (
-                <li key={w.id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-[#0f0f14] px-2 py-1">
+                <li key={w.id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-surface px-2 py-1">
                   <span className="text-sm text-white">
                     {w.name}
                     <span className="ml-2 text-xs text-gray-500">
@@ -156,7 +156,7 @@ function TierBoard({ plan, saving, onSave }: Pick<Props, 'saving' | 'onSave'> & 
           <p className="text-xs font-semibold text-gray-300">Not placed yet</p>
           <ul className="mt-1 space-y-1">
             {plan.unplaced.map(p => (
-              <li key={p.id} className="flex items-center justify-between gap-2 rounded bg-[#0f0f14] px-2 py-1">
+              <li key={p.id} className="flex items-center justify-between gap-2 rounded bg-surface px-2 py-1">
                 <span className="text-sm text-white">{p.name}</span>
                 {tierSelect(p.id, p.name ?? 'this wrestler', '')}
               </li>
@@ -180,7 +180,7 @@ function PipelineRow({ pipeline, people, saving, onSave }: {
   const candidates = people.filter(p => p.id !== pipeline.holder_id && !ids.includes(p.id));
   const full = ids.length >= MAX_CHALLENGERS;
   return (
-    <li className="rounded bg-[#0f0f14] p-2" aria-label={pipeline.name}>
+    <li className="rounded bg-surface p-2" aria-label={pipeline.name}>
       <p className="text-sm text-white">
         {pipeline.name}
         <span className="ml-2 text-xs text-gray-500">
@@ -214,7 +214,7 @@ function PipelineRow({ pipeline, people, saving, onSave }: {
       ) : (
         <div className="mt-2 flex gap-2">
           <select aria-label={`Add challenger for ${pipeline.name}`} value={adding} onChange={e => setAdding(e.target.value)}
-            className="flex-1 rounded border border-gray-700 bg-[#0f0f14] px-1 py-0.5 text-xs text-gray-300">
+            className="flex-1 rounded border border-gray-700 bg-surface px-1 py-0.5 text-xs text-gray-300">
             <option value="">Add a challenger</option>
             {candidates.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
@@ -269,7 +269,7 @@ function StorylinePlanner({ plan, people, saving, onSave }: Pick<Props, 'saving'
           <p className="text-xs font-semibold text-gray-300">{g.title}</p>
           <ul className="mt-1 space-y-1">
             {g.items.map(({ s, at }) => (
-              <li key={s.index} className="flex flex-wrap items-center justify-between gap-2 rounded bg-[#0f0f14] px-2 py-1"
+              <li key={s.index} className="flex flex-wrap items-center justify-between gap-2 rounded bg-surface px-2 py-1"
                 aria-label={namesOf(s)}>
                 <span className="text-sm text-white">
                   {namesOf(s)}
@@ -296,23 +296,23 @@ function StorylinePlanner({ plan, people, saving, onSave }: Pick<Props, 'saving'
       ))}
       <div className="flex flex-wrap gap-2 border-t border-gray-800 pt-3">
         <select aria-label="First wrestler" value={first} onChange={e => setFirst(e.target.value)}
-          className="rounded border border-gray-700 bg-[#0f0f14] px-1 py-0.5 text-xs text-gray-300">
+          className="rounded border border-gray-700 bg-surface px-1 py-0.5 text-xs text-gray-300">
           <option value="">First wrestler</option>
           {people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
         <select aria-label="Second wrestler" value={second} onChange={e => setSecond(e.target.value)}
-          className="rounded border border-gray-700 bg-[#0f0f14] px-1 py-0.5 text-xs text-gray-300">
+          className="rounded border border-gray-700 bg-surface px-1 py-0.5 text-xs text-gray-300">
           <option value="">Second wrestler</option>
           {people.filter(p => p.id !== first).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
         <select aria-label="Storyline type" value={type} onChange={e => setType(e.target.value as PlannedStorylineType)}
-          className="rounded border border-gray-700 bg-[#0f0f14] px-1 py-0.5 text-xs text-gray-300">
+          className="rounded border border-gray-700 bg-surface px-1 py-0.5 text-xs text-gray-300">
           {(Object.keys(STORYLINE_TYPE_LABELS) as PlannedStorylineType[]).map(t => (
             <option key={t} value={t}>{STORYLINE_TYPE_LABELS[t]}</option>
           ))}
         </select>
         <select aria-label="Aim at PPV" value={ppv} onChange={e => setPpv(e.target.value)}
-          className="rounded border border-gray-700 bg-[#0f0f14] px-1 py-0.5 text-xs text-gray-300">
+          className="rounded border border-gray-700 bg-surface px-1 py-0.5 text-xs text-gray-300">
           <option value="">No PPV yet</option>
           {plan.upcoming_ppvs.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
