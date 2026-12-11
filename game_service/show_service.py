@@ -109,6 +109,21 @@ def _require_editable_card(db: Session, show_id: str, *, action: str = "book") -
     return _require_open_show(db, show_id, action=action)
 
 
+def booked_segment_counts(db: Session, show_ids) -> dict[str, int]:
+    """How many booked segments each show has. Empty preset slots don't count.
+
+    A show with none is cancelled when its day comes, so the UI flags it.
+    """
+    ids = list(set(show_ids))
+    if not ids:
+        return {}
+    rows = db.query(ShowSegmentDB.show_id, func.count()).filter(
+        ShowSegmentDB.show_id.in_(ids),
+        ShowSegmentDB.slot.is_(None),
+    ).group_by(ShowSegmentDB.show_id).all()
+    return {show_id: count for show_id, count in rows}
+
+
 def lock_pending_show(db: Session, show_id: str) -> bool:
     """Serialize removal and simulation, including on SQLite."""
     return db.query(ShowDB).filter(

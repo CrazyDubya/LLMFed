@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, Navigate, useParams, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
 import { api, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
@@ -95,7 +95,6 @@ export default function CardBuilderPage() {
 }
 
 function CardBuilder({ showId, federationId }: { showId: string; federationId: string | null }) {
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const [show, setShow] = useState<CardShow | null>(null);
@@ -291,9 +290,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
           <p role="alert" className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
             {error}
           </p>
-          <button onClick={() => navigate(-1)} className="mt-4 text-gray-500 hover:text-gray-300 text-sm">
-            Back
-          </button>
+          <Link to="/promoter/shows" className="mt-4 inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
+            Back to your shows
+          </Link>
         </div>
       </div>
     );
@@ -350,12 +349,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             >
               View Show
             </Link>
-            <button
-              onClick={() => navigate(-1)}
-              className="text-gray-500 hover:text-gray-300 text-sm"
-            >
-              Back
-            </button>
+            <Link to="/promoter/shows" className="inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
+              Back to your shows
+            </Link>
           </div>
         </div>
       </header>

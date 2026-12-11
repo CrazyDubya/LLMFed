@@ -410,6 +410,8 @@ export interface ShowSummary {
   ppv_buys: number | null;
   federation_id: string;
   federation_name: string;
+  /** Booked segments, not counting empty preset slots. 0 means the card is empty. */
+  booked_segments?: number;
 }
 
 type FederationShow = Omit<ShowSummary, 'ppv_buys' | 'federation_name'>;

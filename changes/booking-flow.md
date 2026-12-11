@@ -1,0 +1,4 @@
+- **Your shows first:** the Shows screen lists your upcoming shows, soonest first, ahead of the booking form. Past shows follow in their own list.
+- **Empty cards flagged:** a show with nothing booked is marked Empty card, with a Build card button, because it is cancelled if its day comes with an empty card. The show listings now say how many segments each show has booked, not counting empty preset slots.
+- **Shows Hub opens on your shows:** a promoter's Shows Hub starts filtered to their own promotion. Pick All promotions to see everyone else's.
+- **Back goes somewhere fixed:** Back on the Shows Hub, Card Builder and Show Viewer goes to your Shows screen (or your dashboard, or your worlds), so it still works after a refresh or from a shared link.

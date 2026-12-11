@@ -467,6 +467,8 @@ class ShowResponse(BaseModel):
     tv_rating: Optional[float]
     gate_revenue: Optional[float]
     created_at: datetime
+    # Booked segments, not counting empty preset slots. Zero means the card is empty.
+    booked_segments: int = 0
 
     model_config = ConfigDict(from_attributes=True)
 

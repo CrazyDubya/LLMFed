@@ -1347,3 +1347,25 @@ def test_play_by_play_still_answers_when_the_booth_fails(booking_client, monkeyp
     response = b.client.get(f"/game/matches/{match_id}/play-by-play")
     assert response.status_code == 200, response.text
     assert response.json()["commentary"] is None and response.json()["spots"]
+
+
+def test_show_listings_count_booked_segments_but_not_empty_slots(booking_client):
+    """An empty card is cancelled on its day, so the listings say how much is booked."""
+    b = booking_client
+    with b.sessions.begin() as db:
+        empty = ShowDB(world_id=b.world_id, federation_id=b.federation_id, name="Only Slots", game_date="2026-01-06")
+        db.add(empty)
+        db.flush()
+        db.add(ShowSegmentDB(show_id=empty.id, position=1, segment_type="match", slot={"match_type": "singles"}))
+        empty_id = empty.id
+    booked = b.client.post(f"/game/shows/{b.show_id}/matches", json={"participant_ids": b.wrestler_ids})
+    assert booked.status_code == 201, booked.text
+
+    federation = b.client.get(f"/game/federations/{b.federation_id}/shows", params={"order": "booking"})
+    assert federation.status_code == 200, federation.text
+    counts = {show["id"]: show["booked_segments"] for show in federation.json()}
+    assert counts == {b.show_id: 1, empty_id: 0}
+
+    world = b.client.get(f"/worlds/{b.world_id}/shows")
+    assert world.status_code == 200, world.text
+    assert {show["id"]: show["booked_segments"] for show in world.json()} == counts

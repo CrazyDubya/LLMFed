@@ -139,7 +139,9 @@ it('tabs to completed and upcoming show cards and opens the focused show with En
   render(<App />);
   await screen.findByRole('heading', { name: completed.name });
 
-  for (const name of ['Back', /All/, /Completed/, /Upcoming/]) {
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Back to your worlds' }));
+  for (const name of [/All/, /Completed/, /Upcoming/]) {
     await user.tab();
     expect(document.activeElement).toBe(screen.getByRole('button', { name }));
   }
@@ -395,4 +397,42 @@ it('sends a signed-in user without an active world to the saved-game Continue', 
   expect(await screen.findByRole('button', { name: 'Continue' })).toBeDefined();
   expect(window.location.pathname).toBe('/setup');
   expect(fetchMock.mock.calls.some(([path]) => String(path).includes('/shows'))).toBe(false);
+});
+
+it('opens on a promoter\'s own shows, flags an empty card and goes back to their Shows screen', async () => {
+  const mine = { id: 'my-show', name: 'Summit Live', show_type: 'weekly', is_completed: false, is_canceled: false,
+    game_date: '2026-01-18', federation_id: 'my-fed', federation_name: 'Summit', booked_segments: 0 };
+  const theirs = { id: 'their-show', name: 'Rival Rumble', show_type: 'ppv', is_completed: false, is_canceled: false,
+    game_date: '2026-01-17', federation_id: 'rival-fed', federation_name: 'Rival', booked_segments: 0 };
+  const fetchMock = vi.fn(async (path: string) => {
+    const query = new URL(path, 'http://x').searchParams;
+    if (path.startsWith('/worlds/world-1/shows?')) {
+      const shows = query.get('federation_id') === 'my-fed' ? [mine] : [theirs, mine];
+      return Response.json({ shows, counts: { all: shows.length, completed: 0, upcoming: shows.length } });
+    }
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'booker', username: 'booker' },
+      [calendarPath]: { current_game_date: '2026-01-15', events: [] },
+      '/worlds/world-1/federations': [{ id: 'my-fed', name: 'Summit' }, { id: 'rival-fed', name: 'Rival' }],
+      '/scheduler/status': { running: false },
+    };
+    return Response.json(responses[path] ?? []);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'world-1', federationId: 'my-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/shows');
+  const user = userEvent.setup();
+  render(<App />);
+
+  expect(await screen.findByRole('link', { name: /Summit Live.*EMPTY CARD/ })).toBeDefined();
+  expect(screen.queryByText('Rival Rumble')).toBeNull();
+  expect(screen.getByRole('link', { name: 'Build card: Summit Live' }).getAttribute('href')).toBe('/show/my-show/book');
+  expect(screen.getByRole('link', { name: 'Back to your shows' }).getAttribute('href')).toBe('/promoter/shows');
+
+  const [promotion] = screen.getAllByRole('combobox', { name: 'Promotion' });
+  await user.selectOptions(promotion, '');
+  expect(await screen.findByRole('link', { name: /Rival Rumble.*NO MATCHES YET/ })).toBeDefined();
+  expect(screen.queryByRole('link', { name: 'Build card: Rival Rumble' })).toBeNull();
 });

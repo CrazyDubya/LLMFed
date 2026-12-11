@@ -8,7 +8,7 @@
 
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { api, type ShowStatus } from '../api/client';
 import { useGame } from '../context/GameContext';
 import { useWorldSocket } from '../hooks/useWorldSocket';
@@ -16,6 +16,7 @@ import LiveFeed from '../components/LiveFeed';
 import SchedulerControls from '../components/SchedulerControls';
 import PPVCalendarPanel from '../components/PPVCalendarPanel';
 import { getErrorMessage } from '../utils/errors';
+import { backTarget } from '../utils/backTarget';
 
 const pageSize = 25;
 const pageButtonClass = 'rounded border border-gray-800 bg-panel px-3 py-1 text-gray-300 hover:border-gray-600 disabled:opacity-50';
@@ -41,13 +42,15 @@ export default function ShowsHubPage() {
 }
 
 function ShowsHub({ worldId }: { worldId: string }) {
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { federationId, playerType } = useGame();
+  const ownFederation = playerType === 'promoter' ? federationId : null;
+  const back = backTarget(playerType);
   const tickBurst = useRef<TickBurst | null>(null);
   const [filter, setFilter] = useState<ShowStatus>('all');
   const [page, setPage] = useState(0);
-  const [promotionFilter, setPromotionFilter] = useState('');
+  // A promoter starts on their own shows; everyone else's are a pick away.
+  const [promotionFilter, setPromotionFilter] = useState(ownFederation ?? '');
   const promotions = useQuery({
     queryKey: ['world-federations', worldId],
     queryFn: () => api.listFederations(worldId),
@@ -140,12 +143,9 @@ function ShowsHub({ worldId }: { worldId: string }) {
               </span>
             </p>
           </div>
-          <button
-            onClick={() => navigate(-1)}
-            className="text-gray-500 hover:text-gray-300 text-sm"
-          >
-            Back
-          </button>
+          <Link to={back.to} className="inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
+            {back.label}
+          </Link>
         </div>
       </header>
 
@@ -198,7 +198,9 @@ function ShowsHub({ worldId }: { worldId: string }) {
                 >
                   <option value="">All promotions</option>
                   {promotions.data?.map(promotion => (
-                    <option key={promotion.id} value={promotion.id}>{promotion.name}</option>
+                    <option key={promotion.id} value={promotion.id}>
+                      {promotion.id === ownFederation ? `${promotion.name} (yours)` : promotion.name}
+                    </option>
                   ))}
                 </select>
               </label>
@@ -244,7 +246,10 @@ function ShowsHub({ worldId }: { worldId: string }) {
               <div role="status" className="py-12 text-center text-gray-400">Loading shows...</div>
             ) : !data ? null : !data.shows.length ? (
               <div className="text-center text-gray-500 py-12 bg-panel rounded-lg border border-gray-800">
-                {page > 0 ? 'This page is no longer available.' : 'No shows found.'}
+                {page > 0 ? 'This page is no longer available.'
+                  : promotionFilter && promotionFilter === ownFederation
+                    ? 'You have no shows here yet. Pick All promotions to see everyone else\'s.'
+                    : 'No shows found.'}
               </div>
             ) : (
               <div className="space-y-3">
@@ -268,9 +273,13 @@ function ShowsHub({ worldId }: { worldId: string }) {
                               <span className="px-2 py-0.5 rounded text-xs bg-gray-800 text-gray-300">
                                 CANCELED
                               </span>
-                            ) : show.is_completed && (
+                            ) : show.is_completed ? (
                               <span className="px-2 py-0.5 rounded text-xs bg-green-900/50 text-green-300">
                                 COMPLETED
+                              </span>
+                            ) : show.booked_segments === 0 && (
+                              <span className="px-2 py-0.5 rounded text-xs bg-red-900/50 text-red-300">
+                                {show.federation_id === ownFederation ? 'EMPTY CARD' : 'NO MATCHES YET'}
                               </span>
                             )}
                           </div>
@@ -320,16 +329,21 @@ function ShowsHub({ worldId }: { worldId: string }) {
                         )}
                       </div>
                     </Link>
-                    {playerType === 'promoter' && federationId && show.federation_id === federationId
-                      && !show.is_completed && !show.is_canceled && (
-                        <Link
-                          to={`/show/${show.id}/book`}
-                          aria-label={`Edit card: ${show.name}`}
-                          className={`mx-4 my-2 ${pageButtonClass}`}
-                        >
-                          Edit card
-                        </Link>
-                      )}
+                    {ownFederation && show.federation_id === ownFederation
+                      && !show.is_completed && !show.is_canceled && (() => {
+                        const action = show.booked_segments === 0 ? 'Build card' : 'Edit card';
+                        return (
+                          <Link
+                            to={`/show/${show.id}/book`}
+                            aria-label={`${action}: ${show.name}`}
+                            className={`mx-4 my-2 inline-flex min-h-11 items-center ${show.booked_segments === 0
+                              ? 'rounded bg-accent px-3 text-sm font-semibold text-white hover:bg-accent-hover'
+                              : pageButtonClass}`}
+                          >
+                            {action}
+                          </Link>
+                        );
+                      })()}
                   </div>
                 ))}
               </div>

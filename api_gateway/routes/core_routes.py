@@ -30,7 +30,7 @@ from core_engine.prompt_builder import PromptBuilder
 from api_gateway.logging_config import performance_monitor
 from api_gateway.security import get_current_user, require_role, TokenData
 from game_service.ppv_calendar_service import list_announced_ppvs, schedule_ppv
-from game_service.show_service import create_ppv_show
+from game_service.show_service import booked_segment_counts, create_ppv_show
 from game_service.world_service import get_player_for_user, lock_world_for_tick
 from models.game_models import GameFederationDB, PPVEventDB, ShowDB, WorldDB
 
@@ -596,6 +596,7 @@ async def list_world_shows(
             GameFederationDB.id.in_({s.federation_id for s in shows}),
         ).all()
     }
+    booked = booked_segment_counts(db, [show.id for show in shows])
     results = []
     for show in shows:
         results.append({
@@ -614,6 +615,7 @@ async def list_world_shows(
             "ppv_buys": show.ppv_buys,
             "federation_id": show.federation_id,
             "federation_name": fed_names.get(show.federation_id, "Unknown"),
+            "booked_segments": booked.get(show.id, 0),
         })
     if not include_counts:
         return results
