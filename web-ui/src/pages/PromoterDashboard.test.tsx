@@ -33,7 +33,7 @@ it('lets promoter header controls wrap and keeps the budget with the buttons on 
   expect(budget.classList.contains('basis-full')).toBe(true);
   expect(budget.classList.contains('sm:basis-auto')).toBe(true);
   expect(within(controls).getAllByRole('button').map(button => button.textContent)).toEqual([
-    'Next Day', 'Next Week', 'Exit',
+    'Next Day', 'Next Week', 'To next PPV', 'Exit',
   ]);
 });
 
