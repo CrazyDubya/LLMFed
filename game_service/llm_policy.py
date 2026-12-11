@@ -164,6 +164,22 @@ _current: contextvars.ContextVar[Optional[_Scope]] = contextvars.ContextVar(
 )
 
 
+_offline: contextvars.ContextVar[bool] = contextvars.ContextVar("llmfed_llm_offline", default=False)
+
+
+@contextmanager
+def offline() -> Iterator[None]:
+    """Refuse every LLM call made inside the block, whatever the world allows.
+
+    For dry runs such as a card draft, which must cost nothing and leave no trace.
+    """
+    token = _offline.set(True)
+    try:
+        yield
+    finally:
+        _offline.reset(token)
+
+
 def current_world_id() -> Optional[str]:
     scope = _current.get()
     return scope.world_id if scope else None
@@ -175,7 +191,7 @@ def allowed(feature: str) -> bool:
     Call this right before each LLM call. When it returns True inside a
     world scope, the next recorded call is attributed to ``feature``.
     """
-    if not env_enabled():
+    if not env_enabled() or _offline.get():
         return False
     scope = _current.get()
     if scope is None:
