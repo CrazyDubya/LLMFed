@@ -291,6 +291,7 @@ it('shows a newly booked show with its Build Card action after the dashboard rel
   const created = {
     id: 'new-show', name: 'Summit Live Event', game_date: date,
     federation_id: 'shows-fed', show_type: 'weekly', venue: 'Local Arena', is_completed: false,
+    booked_segments: 0,
   };
   const soonestFirst = [...laterShows].reverse();
   let booked = false;
@@ -328,9 +329,13 @@ it('shows a newly booked show with its Build Card action after the dashboard rel
   render(<App />);
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
   fireEvent.click(screen.getByRole('link', { name: 'Shows' }));
-  const newShow = screen.getByRole('heading', { name: created.name }).parentElement!.parentElement!;
   expect(screen.getByRole('heading', { name: 'Future Event 1' })).toBeTruthy();
-  fireEvent.click(within(newShow).getByRole('button', { name: 'Build Card' }));
+  const newShow = screen.getByRole('article', { name: created.name });
+  expect(within(newShow).getByText('Empty card')).toBeTruthy();
+  // Your next show comes first, ahead of the booking form.
+  const [firstShow] = within(screen.getByRole('region', { name: 'Coming up' })).getAllByRole('article');
+  expect(firstShow).toBe(newShow);
+  fireEvent.click(within(newShow).getByRole('link', { name: `Build card: ${created.name}` }));
   expect(window.location.pathname).toBe('/show/new-show/book');
   await screen.findByRole('heading', { name: `Card Builder: ${created.name}` });
 });

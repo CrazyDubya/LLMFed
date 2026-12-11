@@ -17,6 +17,7 @@ import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
 import NewsTab from './promoter-tabs/NewsTab';
 import BookShowForm from './promoter-tabs/BookShowForm';
+import ShowsList from './promoter-tabs/ShowsList';
 import ReignHistory from './promoter-tabs/ReignHistory';
 import AudiencePanel from './promoter-tabs/AudiencePanel';
 import TalentOffersTab from './promoter-tabs/TalentOffersTab';
@@ -368,39 +369,15 @@ export default function PromoterDashboard() {
         )}
 
         {/* ========== SHOWS TAB ========== */}
+        {tab === 'shows' && (
+          <ShowsList shows={shows} today={worldData?.current_game_date || '2026-01-01'} bookFormId="book-show" />
+        )}
         {worldId && federationId && (
-          <BookShowForm key={federationId} federationId={federationId} visible={tab === 'shows'}
+          <BookShowForm key={federationId} id="book-show" federationId={federationId} visible={tab === 'shows'}
             currentDate={worldData?.current_game_date || '2026-01-01'}
             defaultName={`${federation?.short_name || 'My'} Live Event`}
             defaultVenue={`${federation?.home_region || 'Local'} Arena`}
             refreshShows={loadData} />
-        )}
-        {tab === 'shows' && (
-          <div className="space-y-3">
-            {shows.map(s => (
-              <div key={s.id} className="bg-panel rounded-lg border border-gray-800 p-4 flex items-center justify-between">
-                <div>
-                  <h3 className="text-white font-medium">{s.name}</h3>
-                  <p className="text-sm text-gray-400">{s.game_date} | {s.venue} | {s.show_type}</p>
-                </div>
-                <div className="flex items-center gap-3">
-                  {s.is_canceled ? (
-                    <span className="text-sm text-gray-400">Canceled</span>
-                  ) : s.is_completed ? (
-                    <div className="text-right">
-                      <div className="text-amber-400">Rating: {s.overall_rating}</div>
-                      <div className="text-sm text-gray-400">Attendance: {s.attendance?.toLocaleString()}</div>
-                      {s.gate_revenue && <div className="text-sm text-green-400">${s.gate_revenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}</div>}
-                    </div>
-                  ) : (
-                    <button onClick={() => navigate(`/show/${s.id}/book`)} className="px-3 py-1 bg-purple-700 hover:bg-purple-600 text-white rounded text-xs">Build Card</button>
-                  )}
-                  <button onClick={() => navigate(`/show/${s.id}`)} className="px-3 py-1 bg-gray-700 hover:bg-gray-600 text-white rounded text-xs">View</button>
-                </div>
-              </div>
-            ))}
-            {shows.length === 0 && <div className="text-center text-gray-500 py-8">No shows yet. Book your first show!</div>}
-          </div>
         )}
 
         {/* ========== CHAMPIONSHIPS TAB ========== */}

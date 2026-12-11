@@ -28,6 +28,7 @@ from models.game_models import (
     ScoutingShortlistEntryDB, WorldDB,
 )
 from game_service.fan_service import fan_base_from_json
+from game_service.show_service import booked_segment_counts
 from game_service.inter_federation_service import create_promoter_offer, get_talent_market
 from game_service.world_service import (
     get_federation, get_roster, get_free_agents, get_world, get_world_federations,
@@ -298,7 +299,11 @@ def api_list_shows(
     else:
         query = query.order_by(ShowDB.game_date.desc())
     shows = query.limit(limit).all()
-    return [ShowResponse.model_validate(s) for s in shows]
+    counts = booked_segment_counts(db, [s.id for s in shows])
+    return [
+        ShowResponse.model_validate(s).model_copy(update={"booked_segments": counts.get(s.id, 0)})
+        for s in shows
+    ]
 
 
 # ---------------------------------------------------------------------------

@@ -6,13 +6,14 @@ import { getErrorMessage } from '../../utils/errors';
 
 const fieldClass = 'w-full rounded border border-gray-700 bg-surface p-2 text-sm text-white';
 
-export default function BookShowForm({ federationId, currentDate, defaultName, defaultVenue, refreshShows, visible }: {
+export default function BookShowForm({ id, federationId, currentDate, defaultName, defaultVenue, refreshShows, visible }: {
   federationId: string;
   currentDate: string;
   defaultName: string;
   defaultVenue: string;
   refreshShows: () => Promise<unknown>;
   visible: boolean;
+  id?: string;
 }) {
   const queryClient = useQueryClient();
   const queryKey = ['show-presets', federationId];
@@ -66,7 +67,7 @@ export default function BookShowForm({ federationId, currentDate, defaultName, d
   }
 
   return (
-    <form hidden={!visible} className="mb-3 space-y-3 rounded-lg border border-gray-800 bg-panel p-4"
+    <form id={id} hidden={!visible} className="mt-6 space-y-3 scroll-mt-4 rounded-lg border border-gray-800 bg-panel p-4"
       onSubmit={event => {
         event.preventDefault();
         if (!valid) return;
@@ -79,7 +80,7 @@ export default function BookShowForm({ federationId, currentDate, defaultName, d
           await refreshShows();
         });
       }}>
-      <h2 className="text-lg font-semibold text-white">Book New Show</h2>
+      <h2 className="text-lg font-semibold text-white">Book a new show</h2>
       <fieldset disabled={pending !== null} className="space-y-3">
         <div className="flex flex-wrap items-end gap-2">
           <label className="min-w-56 flex-1 space-y-1 text-sm text-gray-300">

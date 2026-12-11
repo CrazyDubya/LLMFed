@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams, useNavigate } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
+import { useGame } from '../context/GameContext';
+import { backTarget } from '../utils/backTarget';
 import { api, ApiError, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import ChantMeter from '../components/ChantMeter';
@@ -64,7 +66,7 @@ type Show = Pick<ShowSummary,
 
 export default function ShowViewerPage() {
   const { showId } = useParams<{ showId: string }>();
-  const navigate = useNavigate();
+  const back = backTarget(useGame().playerType);
   const queryClient = useQueryClient();
   const [playByPlay, setPlayByPlay] = useState<Record<string, PlayByPlayState>>({});
   const [expandedMatches, setExpandedMatches] = useState<Record<string, 'highlights' | 'full' | null>>({});
@@ -208,12 +210,9 @@ export default function ShowViewerPage() {
               )}
             </p>
           </div>
-          <button
-            onClick={() => navigate(-1)}
-            className="text-gray-500 hover:text-gray-300 text-sm"
-          >
-            Back
-          </button>
+          <Link to={back.to} className="inline-flex min-h-11 shrink-0 items-center text-sm text-gray-400 hover:text-gray-200">
+            {back.label}
+          </Link>
         </div>
       </header>
 

@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
 import { AuthProvider } from '../context/AuthContext';
+import { GameProvider } from '../context/GameContext';
 import ShowViewerPage from './ShowViewerPage';
 
 afterEach(() => {
@@ -23,7 +24,7 @@ it('shows only the missing-show error and links directly to the Shows Hub', asyn
   expect(await screen.findByText('Show not found')).toBeDefined();
   expect(screen.queryByRole('heading', { name: 'Show' })).toBeNull();
   expect(screen.queryByText('No segments on this show yet.')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Back to your worlds' })).toBeNull();
   const link = screen.getByRole('link', { name: 'Back to Shows Hub' });
   expect(link.getAttribute('href')).toBe('/shows');
   fireEvent.click(link);
@@ -39,7 +40,7 @@ it('keeps the show header and empty-card message for a valid empty show', async 
 
   expect(await screen.findByRole('heading', { name: 'Empty Show' })).toBeDefined();
   expect(screen.getByText('No segments on this show yet.')).toBeDefined();
-  expect(screen.getByRole('button', { name: 'Back' })).toBeDefined();
+  expect(screen.getByRole('link', { name: 'Back to your worlds' }).getAttribute('href')).toBe('/setup');
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
@@ -92,12 +93,14 @@ function renderViewer(showId = 'show-1') {
   render(
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <MemoryRouter initialEntries={[`/show/${showId}`]}>
-          <Routes>
-            <Route path="/show/:showId" element={<ShowViewerPage />} />
-            <Route path="/shows" element={<h1>Shows Hub</h1>} />
-          </Routes>
-        </MemoryRouter>
+        <GameProvider>
+          <MemoryRouter initialEntries={[`/show/${showId}`]}>
+            <Routes>
+              <Route path="/show/:showId" element={<ShowViewerPage />} />
+              <Route path="/shows" element={<h1>Shows Hub</h1>} />
+            </Routes>
+          </MemoryRouter>
+        </GameProvider>
       </AuthProvider>
     </QueryClientProvider>,
   );
