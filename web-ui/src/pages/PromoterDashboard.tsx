@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useGame } from '../context/GameContext';
-import { Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket } from '../hooks/useWorldSocket';
@@ -28,6 +28,7 @@ import { AlignmentBadge, HeatBar, RoleBadge } from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
 import { TAB_LABELS, tabFromSlug, tabPath, type TabKey } from './promoterScreens';
 import { useLockerRoom } from '../hooks/useLockerRoom';
+import { useTurnStatus } from '../hooks/useTurnStatus';
 import { useCreativePlan } from '../hooks/useCreativePlan';
 
 export interface Wrestler {
@@ -61,7 +62,8 @@ export default function PromoterDashboard() {
   const tab: TabKey = tabFromSlug(screen) ?? 'warroom';
   const setTab = (next: TabKey) => navigate(tabPath(next));
   // In a shared world only the host (or a ready check) moves the day on.
-  const [canAdvance, setCanAdvance] = useState(true);
+  const { turn, setTurn } = useTurnStatus(worldId, worldData?.current_game_date);
+  const canAdvance = !turn?.shared || turn.can_advance;
   const lockerRoom = useLockerRoom(federationId, worldData?.current_game_date);
   const pendingRequests = lockerRoom.data?.pending_count ?? 0;
   const creativePlan = useCreativePlan(federationId, worldData?.current_game_date, tab === 'creative');
@@ -121,6 +123,11 @@ export default function PromoterDashboard() {
             <span className={`basis-full text-sm sm:basis-auto ${isNegativeBudget ? 'text-red-400' : 'text-green-400'}`}>
               Budget: {isNegativeBudget ? '-' : ''}${roundedBudgetMagnitude.toLocaleString()}
             </span>
+            {!canAdvance && (
+              <Link to={tabPath('world')} className="text-sm text-amber-300 underline-offset-2 hover:underline">
+                {turn?.tick_mode === 'ready' ? 'Ready check: mark yourself ready' : 'Waiting on the host to move the day'}
+              </Link>
+            )}
             {canAdvance && (
               <>
                 <button
@@ -606,25 +613,27 @@ export default function PromoterDashboard() {
           />
         )}
 
-        {/* Live Feed & Scheduler Controls - always visible at bottom */}
-        <div className="mt-8 grid grid-cols-1 lg:grid-cols-3 gap-4 pb-8">
-          <div className="lg:col-span-2">
-            <LiveFeed events={eventLog} connected={wsConnected} />
+        {/* ========== WORLD: the shared world, once, instead of under every screen ========== */}
+        {tab === 'world' && (
+          <div className="grid grid-cols-1 gap-4 pb-8 lg:grid-cols-3">
+            <div className="space-y-4 lg:col-span-2">
+              <MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={setTurn} />
+              <PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} />
+              <LiveFeed events={eventLog} connected={wsConnected} />
+            </div>
+            <div className="space-y-4">
+              <SchedulerControls />
+              <CheckpointsPanel worldId={worldId} />
+              <LLMPanel worldId={worldId} />
+              <Link
+                to="/shows"
+                className="block w-full px-4 py-2.5 bg-panel border border-gray-800 hover:border-amber-800 text-amber-400 rounded-lg text-sm text-center transition"
+              >
+                Shows Hub - View All Results
+              </Link>
+            </div>
           </div>
-          <div className="space-y-4">
-            <MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={t => setCanAdvance(!t.shared || t.can_advance)} />
-            <PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} />
-            <SchedulerControls />
-            <CheckpointsPanel worldId={worldId} />
-            <LLMPanel worldId={worldId} />
-            <button
-              onClick={() => navigate('/shows')}
-              className="w-full px-4 py-2.5 bg-panel border border-gray-800 hover:border-amber-800 text-amber-400 rounded-lg text-sm transition"
-            >
-              Shows Hub - View All Results
-            </button>
-          </div>
-        </div>
+        )}
       </div>
     </PromoterShell>
   );
