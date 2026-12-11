@@ -66,39 +66,15 @@ def _classify_llm_error(exc: Exception) -> LLMError:
 
 
 # ---------------------------------------------------------------------------
-# Cost tables (USD per 1K tokens as of 2025)
+# Prices live in llm_abstraction/pricing.py (dated table, safe rate for
+# unknown models). Re-exported here for older imports.
 # ---------------------------------------------------------------------------
-_COST_PER_1K: Dict[str, Dict[str, float]] = {
-    # OpenAI
-    "gpt-4": {"prompt": 0.03, "completion": 0.06},
-    "gpt-4-turbo": {"prompt": 0.01, "completion": 0.03},
-    "gpt-4o": {"prompt": 0.005, "completion": 0.015},
-    "gpt-4o-mini": {"prompt": 0.00015, "completion": 0.0006},
-    "gpt-3.5-turbo": {"prompt": 0.0005, "completion": 0.0015},
-    # Anthropic
-    "claude-opus-4-20250514": {"prompt": 0.015, "completion": 0.075},
-    "claude-sonnet-4-20250514": {"prompt": 0.003, "completion": 0.015},
-    "claude-haiku-4-5-20251001": {"prompt": 0.001, "completion": 0.005},
-    # Gemini
-    "gemini-2.0-flash": {"prompt": 0.0001, "completion": 0.0004},
-    "gemini-2.5-pro": {"prompt": 0.00125, "completion": 0.01},
-}
-
-
-def estimate_cost(model: str, prompt_tokens: int, completion_tokens: int) -> float:
-    """Estimate the USD cost of a request based on model and token counts."""
-    costs = _COST_PER_1K.get(model)
-    if not costs:
-        # Try prefix matching for versioned model names
-        for key, val in _COST_PER_1K.items():
-            if model.startswith(key):
-                costs = val
-                break
-    if not costs:
-        return 0.0
-    return (prompt_tokens / 1000 * costs["prompt"]) + (
-        completion_tokens / 1000 * costs["completion"]
-    )
+from llm_abstraction.pricing import (  # noqa: E402
+    default_model,
+    estimate_cost,
+    is_local_endpoint,
+    is_priced,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -126,6 +102,9 @@ class LLMResponse:
     cost_usd: float = 0.0
     latency_ms: float = 0.0
     cached: bool = False
+    # False when the provider charges for this model but the price table
+    # doesn't know it; cost_usd then uses the table's highest rate.
+    price_known: bool = True
 
 
 @dataclass
@@ -314,6 +293,13 @@ class OpenAIProvider(LLMProviderBase):
         self.api_base = kwargs.get("api_base") or os.getenv(
             "OPENAI_API_BASE", "https://api.openai.com/v1"
         )
+        # A local OpenAI-compatible server (Ollama's /v1 and the like) is free.
+        self.free = is_local_endpoint(self.api_base)
+
+    def _cost(self, prompt_tokens: int, completion_tokens: int) -> float:
+        if self.free:
+            return 0.0
+        return estimate_cost(self.model, prompt_tokens, completion_tokens)
 
     def validate_config(self) -> bool:
         return self.api_key is not None
@@ -372,7 +358,8 @@ class OpenAIProvider(LLMProviderBase):
             usage=usage_dict,
             finish_reason=choice.finish_reason,
             raw_response=response,
-            cost_usd=estimate_cost(self.model, prompt_tokens, completion_tokens),
+            cost_usd=self._cost(prompt_tokens, completion_tokens),
+            price_known=self.free or is_priced(self.model),
             latency_ms=(time.monotonic() - t0) * 1000,
         )
 
@@ -491,15 +478,47 @@ class OllamaProvider(LLMProviderBase):
 # ---------------------------------------------------------------------------
 
 
+def _claude_takes_effort(model: str) -> bool:
+    """Claude Opus 4.5, and every Claude model from 4.6 on, take ``effort``."""
+    import re
+
+    m = re.search(r"claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d+))?(?![0-9])", model or "")
+    if not m:
+        return False
+    family, major, minor = m.group(1), int(m.group(2)), int(m.group(3) or 0)
+    if minor > 31:  # a date suffix, e.g. claude-sonnet-4-20250514
+        minor = 0
+    if family == "opus" and (major, minor) == (4, 5):
+        return True
+    return (major, minor) >= (4, 6)
+
+
 class AnthropicProvider(LLMProviderBase):
     """Anthropic Claude API provider."""
 
     def __init__(self, model: str, api_key: Optional[str] = None, **kwargs):
         super().__init__(model, **kwargs)
         self.api_key = api_key or os.getenv("ANTHROPIC_API_KEY")
+        # Game text (promos, commentary, a booker's pick) is short and
+        # doesn't need long reasoning, so ask for low effort where the model
+        # takes it. ANTHROPIC_EFFORT overrides; "none" sends no setting.
+        self.effort = (kwargs.get("effort") or os.getenv("ANTHROPIC_EFFORT") or "low").strip().lower()
 
     def validate_config(self) -> bool:
         return self.api_key is not None
+
+    def _request_kwargs(self, conv_messages: List[Dict[str, Any]], max_tokens: Optional[int]) -> Dict[str, Any]:
+        # No temperature: the anthropic SDK from 2.0 sends API version
+        # 2026-10-21, which rejects temperature, top_p and top_k on every
+        # model (and the SDK no longer takes them).
+        kwargs: Dict[str, Any] = {
+            "model": self.model,
+            "messages": conv_messages,
+            "max_tokens": max_tokens or 1024,
+        }
+        if self.effort and self.effort != "none" and _claude_takes_effort(self.model):
+            kwargs["output_config"] = {"effort": self.effort}
+        return kwargs
 
     def generate(
         self,
@@ -533,12 +552,7 @@ class AnthropicProvider(LLMProviderBase):
             if not conv_messages:
                 conv_messages = [{"role": "user", "content": ""}]
 
-            create_kwargs: Dict[str, Any] = {
-                "model": self.model,
-                "messages": conv_messages,
-                "temperature": temperature,
-                "max_tokens": max_tokens or 1024,
-            }
+            create_kwargs = self._request_kwargs(conv_messages, max_tokens)
             if system_msg:
                 create_kwargs["system"] = system_msg
 
@@ -573,6 +587,7 @@ class AnthropicProvider(LLMProviderBase):
             finish_reason=response.stop_reason,
             raw_response=response,
             cost_usd=estimate_cost(self.model, prompt_tokens, completion_tokens),
+            price_known=is_priced(self.model),
             latency_ms=(time.monotonic() - t0) * 1000,
         )
 
@@ -602,12 +617,7 @@ class AnthropicProvider(LLMProviderBase):
         if not conv_messages:
             conv_messages = [{"role": "user", "content": ""}]
 
-        create_kwargs: Dict[str, Any] = {
-            "model": self.model,
-            "messages": conv_messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens or 1024,
-        }
+        create_kwargs = self._request_kwargs(conv_messages, max_tokens)
         if system_msg:
             create_kwargs["system"] = system_msg
 
@@ -713,6 +723,7 @@ class GeminiProvider(LLMProviderBase):
             finish_reason="stop",
             raw_response=response,
             cost_usd=estimate_cost(self.model, prompt_tokens, completion_tokens),
+            price_known=is_priced(self.model),
             latency_ms=(time.monotonic() - t0) * 1000,
         )
 
@@ -746,6 +757,8 @@ class FakeProvider(LLMProviderBase):
             kwargs.get("fake_cost_usd", os.getenv("LLMFED_FAKE_COST_USD", "0"))
         )
         self.fail_with: Optional[Exception] = None
+        # Tests flip this to act like a paid model the price table can't price.
+        self.price_known: bool = True
 
     def validate_config(self) -> bool:
         return True
@@ -784,6 +797,7 @@ class FakeProvider(LLMProviderBase):
             },
             finish_reason="stop",
             cost_usd=self.cost_per_call,
+            price_known=self.price_known,
         )
 
 
@@ -955,7 +969,13 @@ class LLMAbstraction:
         **kwargs,
     ):
         self.provider_name = provider
-        self.model = model or os.getenv("OPENAI_MODEL", "gpt-3.5-turbo")
+        # An explicit model wins for every provider; otherwise each provider
+        # reads its own setting (OPENAI_MODEL, ANTHROPIC_MODEL, GEMINI_MODEL,
+        # OLLAMA_MODEL), see llm_abstraction.pricing.MODEL_SETTINGS.
+        self._model_override = model
+        self.model = model or default_model(
+            provider if provider != "auto" else (fallback_providers or ["ollama", "openai"])[0]
+        )
         self.fallback_providers = fallback_providers or ["ollama", "openai"]
         self.config = kwargs
         self.budget = TokenBudget()
@@ -1006,7 +1026,10 @@ class LLMAbstraction:
                 f"Unknown provider: {provider_name}. "
                 f"Available: {list(_PROVIDER_REGISTRY.keys())}"
             )
-        return cls(self.model, **self.config)
+        model = getattr(self, "_model_override", None) or default_model(provider_name)
+        instance = cls(model, **self.config)
+        self.model = instance.model
+        return instance
 
     def _effective_max_tokens(self, max_tokens: Optional[int]) -> Optional[int]:
         """Reduce max_tokens when over the soft budget limit."""

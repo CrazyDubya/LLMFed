@@ -103,6 +103,12 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
       ) : report && (
         <form onSubmit={handleSave} className="space-y-3">
           <p role="status" className="text-xs text-gray-400">{llmStatusLine(report)}</p>
+          {(report.today.unpriced_calls ?? 0) > 0 && (
+            <p data-testid="llm-price-unknown" className="text-xs text-amber-400">
+              Price unknown for {(report.today.unpriced_models ?? []).join(', ') || 'this model'}.
+              {' '}Those calls are counted at the highest known rate, so the spend shown may be too high.
+            </p>
+          )}
 
           <fieldset className="space-y-1.5">
             <legend className="sr-only">LLM mode</legend>

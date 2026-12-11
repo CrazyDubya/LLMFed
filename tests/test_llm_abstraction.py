@@ -328,12 +328,15 @@ class TestEstimateCost:
 
     def test_known_model(self):
         cost = estimate_cost("gpt-4", prompt_tokens=1000, completion_tokens=500)
-        # gpt-4: 0.03/1K prompt + 0.06/1K completion
+        # gpt-4: $30/1M prompt + $60/1M completion
         assert cost == pytest.approx(0.03 + 0.03)
 
-    def test_unknown_model(self):
+    def test_unknown_model_is_charged_at_the_top_rate(self):
+        from llm_abstraction.pricing import UNKNOWN_MODEL_PRICE
+
         cost = estimate_cost("unknown-model", prompt_tokens=1000, completion_tokens=500)
-        assert cost == 0.0
+        assert cost == pytest.approx(UNKNOWN_MODEL_PRICE.cost(1000, 500))
+        assert cost > 0.0
 
     def test_prefix_matching(self):
         cost = estimate_cost(

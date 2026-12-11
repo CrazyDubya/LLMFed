@@ -201,6 +201,13 @@ def _record_usage(response) -> None:
     entry = pending["by_feature"].setdefault(feature, {"calls": 0, "cost_usd": 0.0})
     entry["calls"] += 1
     entry["cost_usd"] += cost
+    if not getattr(response, "price_known", True):
+        # Charged at the price table's top rate; the panel says so.
+        pending["unpriced_calls"] = pending.get("unpriced_calls", 0) + 1
+        models = pending.setdefault("unpriced_models", [])
+        model = str(getattr(response, "model", "") or "unknown")
+        if model not in models:
+            models.append(model)
 
 
 def _register_listener() -> None:
@@ -233,17 +240,28 @@ def _flush(db, scope: _Scope) -> None:
     ).first()
     usage = dict(row.value) if row and isinstance(row.value, dict) else {}
     day = usage.get(scope.date) or _empty_day()
+    prev_day = day
     day = {
         "calls": int(day.get("calls", 0)) + scope.pending["calls"],
         "cost_usd": round(float(day.get("cost_usd", 0.0)) + scope.pending["cost_usd"], 6),
         "by_feature": dict(day.get("by_feature") or {}),
     }
+    for key in ("unpriced_calls", "unpriced_models"):
+        if key in prev_day:
+            day[key] = prev_day[key]
     for feature, entry in scope.pending["by_feature"].items():
         prev = day["by_feature"].get(feature) or {"calls": 0, "cost_usd": 0.0}
         day["by_feature"][feature] = {
             "calls": int(prev.get("calls", 0)) + entry["calls"],
             "cost_usd": round(float(prev.get("cost_usd", 0.0)) + entry["cost_usd"], 6),
         }
+    if scope.pending.get("unpriced_calls"):
+        day["unpriced_calls"] = int(day.get("unpriced_calls", 0)) + scope.pending["unpriced_calls"]
+        models = list(day.get("unpriced_models") or [])
+        for model in scope.pending.get("unpriced_models", []):
+            if model not in models:
+                models.append(model)
+        day["unpriced_models"] = models
     usage[scope.date] = day
     for old in sorted(usage)[:-USAGE_HISTORY_DAYS]:
         usage.pop(old, None)
@@ -288,6 +306,14 @@ def world_scope(db, world) -> Iterator[None]:
 # ---------------------------------------------------------------------------
 
 
+def _prices_checked() -> Optional[str]:
+    try:
+        from llm_abstraction.pricing import PRICES_CHECKED
+    except ImportError:  # pragma: no cover
+        return None
+    return PRICES_CHECKED
+
+
 def provider_status() -> Dict[str, Any]:
     """Whether an LLM provider can be reached right now, without spending."""
     if not env_enabled():
@@ -326,7 +352,12 @@ def usage_report(db, world, days: int = 7) -> Dict[str, Any]:
             "remaining_usd": None if budget is None else round(max(0.0, budget - spent), 6),
             "budget_reached": budget is not None and spent >= budget,
             "by_feature": today_entry.get("by_feature", {}),
+            # Calls to a model the price table doesn't know, charged at the
+            # table's highest rate so the budget still binds.
+            "unpriced_calls": int(today_entry.get("unpriced_calls", 0)),
+            "unpriced_models": list(today_entry.get("unpriced_models") or []),
         },
+        "prices_checked": _prices_checked(),
         "history": [
             {"date": d, **usage[d]} for d in sorted(usage, reverse=True)[:max(1, days)]
         ],

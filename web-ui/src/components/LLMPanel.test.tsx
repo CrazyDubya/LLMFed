@@ -121,3 +121,20 @@ it('says why a world that wants the LLM is using templates', () => {
     .toBe("Today's budget is spent, so this world uses templates until midnight UTC.");
   expect(llmStatusLine(report(on))).toBe('Live: full.');
 });
+
+it('warns when calls went to a model the price table does not know', async () => {
+  stubApi([report(
+    { settings: { mode: 'key_moments', daily_budget_usd: 1, overrides: {} }, using_templates: false },
+    { calls: 2, cost_usd: 0.4, budget_usd: 1, remaining_usd: 0.6, unpriced_calls: 2, unpriced_models: ['mystery-model-9'] },
+  )]);
+  render(<LLMPanel worldId="world-1" />);
+  const warning = await screen.findByTestId('llm-price-unknown');
+  expect(warning.textContent).toContain('Price unknown for mystery-model-9');
+});
+
+it('shows no price warning when every call was priced', async () => {
+  stubApi([report({}, { calls: 1, cost_usd: 0.01 })]);
+  render(<LLMPanel worldId="world-1" />);
+  await screen.findByText('Off: this world uses templates.');
+  expect(screen.queryByTestId('llm-price-unknown')).toBeNull();
+});
