@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { inviteLink } from '../utils/inviteLink';
 import { api, type InviteRole, type TickMode, type TurnStatus, type WorldInvite } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 
@@ -29,6 +30,7 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
   const [busy, setBusy] = useState<string | null>(null);
   const [days, setDays] = useState(1);
   const [inviteRole, setInviteRole] = useState<InviteRole>('player');
+  const [copied, setCopied] = useState<string | null>(null);
   const inFlight = useRef(false);
   const onTurnChangeRef = useRef(onTurnChange);
 
@@ -104,6 +106,16 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
     setInvites(current => [invite, ...current]);
     setNote(`New ${ROLE_LABELS[invite.role].toLowerCase()} invite: ${invite.code}`);
   });
+  const copyLink = async (invite: WorldInvite) => {
+    const link = inviteLink(invite.code);
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(invite.id);
+    } catch {
+      // No clipboard (an old browser, or not allowed): show the link to copy by hand.
+      setNote(`Invite link: ${link}`);
+    }
+  };
   const revokeInvite = (invite: WorldInvite) => run(`revoke-${invite.id}`, async () => {
     const updated = await api.revokeInvite(worldId, invite.id);
     setInvites(current => current.map(i => (i.id === updated.id ? updated : i)));
@@ -226,8 +238,8 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
                 New invite
               </button>
             </div>
-            <p className="text-xs text-gray-500 mb-2">
-              Share the code and this world's ID: <span className="font-mono text-gray-400 break-all">{worldId}</span>
+            <p className="text-xs text-gray-400 mb-2">
+              Send a friend an invite's link. It opens this world for them, ready to join or watch.
             </p>
             <ul className="space-y-1" aria-label="Invites">
               {invites.map(invite => (
@@ -237,15 +249,25 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
                     <span className="text-gray-500"> · {ROLE_LABELS[invite.role]} · {invite.state}</span>
                   </span>
                   {invite.state === 'open' && (
-                    <button
-                      type="button"
-                      onClick={() => revokeInvite(invite)}
-                      disabled={busy !== null}
-                      aria-label={`Cancel invite ${invite.code}`}
-                      className="text-gray-500 hover:text-red-400 disabled:opacity-50"
-                    >
-                      Cancel
-                    </button>
+                    <span className="flex shrink-0 items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => copyLink(invite)}
+                        aria-label={`Copy link for invite ${invite.code}`}
+                        className="text-amber-400 hover:text-amber-300"
+                      >
+                        {copied === invite.id ? 'Copied' : 'Copy link'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => revokeInvite(invite)}
+                        disabled={busy !== null}
+                        aria-label={`Cancel invite ${invite.code}`}
+                        className="text-gray-500 hover:text-red-400 disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                    </span>
                   )}
                 </li>
               ))}

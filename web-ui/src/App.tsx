@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { GameProvider, useGame } from './context/GameContext';
@@ -11,12 +11,15 @@ import CardBuilderPage from './pages/CardBuilderPage';
 import ShowsHubPage from './pages/ShowsHubPage';
 import TournamentsPage from './pages/TournamentsPage';
 import WatchPage from './pages/WatchPage';
+import JoinPage from './pages/JoinPage';
 
 const queryClient = new QueryClient();
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
-  if (!user) return <Navigate to="/login" />;
+  const location = useLocation();
+  // Come back here after signing in, so an invite link still works for someone signed out.
+  if (!user) return <Navigate to="/login" state={{ from: location.pathname + location.search }} />;
   return <>{children}</>;
 }
 
@@ -71,6 +74,7 @@ function AppRoutes() {
       <Route path="/shows" element={<ProtectedRoute><ShowsHubPage /></ProtectedRoute>} />
       <Route path="/tournaments/:tournamentId?" element={<ProtectedRoute><TournamentsPage /></ProtectedRoute>} />
       <Route path="/watch/:worldId" element={<ProtectedRoute><WatchPage /></ProtectedRoute>} />
+      <Route path="/join/:code" element={<ProtectedRoute><JoinPage /></ProtectedRoute>} />
       <Route path="*" element={<Navigate to="/setup" />} />
     </Routes>
   );

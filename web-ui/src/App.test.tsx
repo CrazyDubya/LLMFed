@@ -29,12 +29,12 @@ it.each([
   const retry = await screen.findByRole('button', { name: 'Try again' });
   expect(window.location.pathname).toBe('/setup');
   expect(localStorage.getItem('token')).toBe('test-token');
-  expect(screen.queryByRole('heading', { name: 'New Game' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Your Worlds' })).toBeNull();
   expect(fetchSession).toHaveBeenCalledTimes(1);
 
   fireEvent.click(retry);
 
-  expect(await screen.findByRole('heading', { name: 'New Game' })).toBeDefined();
+  expect(await screen.findByRole('heading', { name: 'Your Worlds' })).toBeDefined();
   expect(window.location.pathname).toBe('/setup');
   expect(localStorage.getItem('token')).toBe('test-token');
   expect(
@@ -129,7 +129,7 @@ it('continues the same saved world after Exit and a reload', async () => {
   const { unmount } = render(<App />);
   await screen.findByRole('heading', { name: 'Saved Promotion' });
   fireEvent.click(screen.getByRole('button', { name: 'Exit' }));
-  expect(screen.getByRole('heading', { name: 'New Game' })).toBeDefined();
+  expect(screen.getByRole('heading', { name: 'Your Worlds' })).toBeDefined();
   expect(localStorage.getItem('worldId')).toBeNull();
   expect(localStorage.getItem('playerId')).toBeNull();
   unmount();

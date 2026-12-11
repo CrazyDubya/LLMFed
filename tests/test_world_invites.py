@@ -222,3 +222,40 @@ def test_trusted_services_can_still_add_players_directly(api):
         player = create_player(db, GUEST, world_id, "promoter", federation_name="Seeded Rival")
         assert player.federation_id
         assert invite_service.is_host(db.get(WorldDB, world_id), HOST)
+
+
+def test_an_invite_link_shows_its_world_without_using_the_invite(api):
+    as_user, sessions = api
+    world_id = _hosted_world(as_user)
+    code = _invite(as_user, world_id)["code"]
+
+    preview = as_user(GUEST).get(f"/game/invites/{code}")
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["world_id"] == world_id
+    assert body["world_name"] == "Rivals"
+    assert body["role"] == "player"
+    assert body["state"] == "open"
+    assert body["you"] is None
+    # Looking twice leaves the single use for the real join.
+    assert as_user(GUEST).get(f"/game/invites/{code}").json()["state"] == "open"
+    assert _join(as_user, GUEST, world_id, code).status_code == 201
+
+    after = as_user(GUEST).get(f"/game/invites/{code}").json()
+    assert after["state"] == "used"
+    assert after["you"] == "player"
+    assert as_user(HOST).get(f"/game/invites/{code}").json()["you"] == "host"
+
+
+def test_an_invite_link_reports_watch_invites_and_bad_codes(api):
+    as_user, sessions = api
+    world_id = _hosted_world(as_user)
+    code = _invite(as_user, world_id, role="watch")["code"]
+
+    assert as_user(THIRD).get(f"/game/invites/{code}").json()["role"] == "watch"
+    assert as_user(THIRD).post(f"/game/worlds/{world_id}/spectators", json={"invite_code": code}).status_code == 201
+    assert as_user(THIRD).get(f"/game/invites/{code}").json()["you"] == "watching"
+
+    missing = as_user(THIRD).get("/game/invites/not-a-real-code")
+    assert missing.status_code == 404
+    assert "invite link" in missing.json()["message"]

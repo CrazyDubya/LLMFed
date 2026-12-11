@@ -18,7 +18,7 @@ from models.game_schemas import (
     PromoRequest, PromoResponse,
     WorldInviteCreate, WorldInviteResponse,
     TurnStatus, TurnSettings, ReadyRequest, ReadyResult, PromotionWarResponse,
-    WatchRequest, SpectatorResponse, WatchedWorld,
+    WatchRequest, SpectatorResponse, WatchedWorld, InvitePreview,
 )
 from models.core_models import UserDB, WorldDB, WorldSpectatorDB
 from models.game_models import (
@@ -264,6 +264,28 @@ def api_stop_watching(
     if not invite_service.stop_watching(db, world_id, spectator_user_id):
         raise HTTPException(status_code=404, detail="Not watching this world")
     db.commit()
+
+
+@router.get("/invites/{code}", response_model=InvitePreview)
+def api_preview_invite(
+    code: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """What an invite link opens: the world, whether it's to play or watch, and whether it still works.
+
+    Looking does not use the invite up. Joining or watching still goes through the usual calls.
+    """
+    invite = invite_service.find_by_code(db, code)
+    world = db.get(WorldDB, invite.world_id) if invite else None
+    if invite is None or world is None:
+        raise HTTPException(status_code=404, detail="That invite link doesn't match any world.")
+    return InvitePreview(
+        code=invite.code, world_id=world.id, world_name=world.name,
+        current_game_date=world.current_game_date,
+        role=invite.role or invite_service.PLAY, state=invite_service.invite_state(invite),
+        expires_at=invite.expires_at, you=invite_service.standing(db, world, current_user.user_id),
+    )
 
 
 @router.get("/watching", response_model=List[WatchedWorld])

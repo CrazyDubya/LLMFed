@@ -679,6 +679,19 @@ export interface WorldInvite {
   role: InviteRole;
 }
 
+/** What an invite link opens, before anyone uses it. */
+export interface InvitePreview {
+  code: string;
+  world_id: string;
+  world_name: string;
+  current_game_date: string | null;
+  role: InviteRole;
+  state: WorldInvite['state'];
+  expires_at: string;
+  /** Set when you're already in this world. */
+  you: 'host' | 'player' | 'watching' | null;
+}
+
 export interface TurnPlayer {
   name: string;
   player_type: string;
@@ -1234,6 +1247,9 @@ export const api = {
   // Shared worlds: invites, turns, watchers and the promotion war
   createInvite: (worldId: string, data: { role?: InviteRole; max_uses?: number; expires_in_days?: number } = {}) =>
     request<WorldInvite>(`/worlds/${worldId}/invites`, { method: 'POST', body: JSON.stringify(data) }),
+
+  previewInvite: (code: string, signal?: AbortSignal) =>
+    request<InvitePreview>(`/invites/${encodeURIComponent(code)}`, { signal }),
 
   listInvites: (worldId: string, signal?: AbortSignal) =>
     request<WorldInvite[]>(`/worlds/${worldId}/invites`, { signal }),

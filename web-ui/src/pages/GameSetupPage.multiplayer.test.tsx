@@ -48,17 +48,29 @@ it('starts a shared world when asked', async () => {
   }));
 });
 
-it('joins a friend\'s world as a promoter with the invite code', async () => {
+const preview = (overrides: Record<string, unknown> = {}) => () => Response.json({
+  code: 'ABCD1234', world_id: 'shared-1', world_name: 'Rival Nights', current_game_date: '2026-02-01',
+  role: 'player', state: 'open', expires_at: '2026-02-08T00:00:00', you: null, ...overrides,
+});
+
+async function lookUp(tab: 'Join' | 'Watch', pasted: string) {
+  fireEvent.click(await screen.findByRole('tab', { name: tab }));
+  const form = within(screen.getByRole('form', { name: tab === 'Join' ? 'Join a shared world' : 'Watch a shared world' }));
+  fireEvent.change(form.getByLabelText('Invite link or code'), { target: { value: pasted } });
+  fireEvent.click(form.getByRole('button', { name: 'Look it up' }));
+}
+
+it('joins a friend\'s world as a promoter from a pasted invite link', async () => {
   const calls = stubApi({
+    'GET /game/invites/ABCD1234': preview(),
     'POST /game/players': () => Response.json(
       { id: 'p-2', world_id: 'shared-1', player_type: 'promoter', federation_id: 'fed-2' }, { status: 201 },
     ),
   });
   render(<App />);
 
-  const form = within(await screen.findByRole('form', { name: 'Join a shared world' }));
-  fireEvent.change(form.getByLabelText('World ID'), { target: { value: ' shared-1 ' } });
-  fireEvent.change(form.getByLabelText('Invite code'), { target: { value: 'ABCD1234' } });
+  await lookUp('Join', ' https://llmfed.example/join/ABCD1234 ');
+  const form = within(await screen.findByRole('form', { name: 'Join Rival Nights' }));
   fireEvent.change(form.getByLabelText('Federation name'), { target: { value: 'Harbor Pro' } });
   fireEvent.click(form.getByRole('button', { name: 'Join world' }));
 
@@ -71,23 +83,38 @@ it('joins a friend\'s world as a promoter with the invite code', async () => {
 
 it('shows why a join was refused', async () => {
   stubApi({
+    'GET /game/invites/ABCD1234': preview(),
     'POST /game/players': () => Response.json(
-      { message: 'That invite is for watching this world, not playing in it.' }, { status: 403 },
+      { message: 'That invite has already been used.' }, { status: 403 },
     ),
   });
   render(<App />);
 
-  const form = within(await screen.findByRole('form', { name: 'Join a shared world' }));
-  fireEvent.change(form.getByLabelText('World ID'), { target: { value: 'shared-1' } });
-  fireEvent.change(form.getByLabelText('Invite code'), { target: { value: 'WATCH999' } });
+  await lookUp('Join', 'ABCD1234');
+  const form = within(await screen.findByRole('form', { name: 'Join Rival Nights' }));
   fireEvent.click(form.getByRole('button', { name: 'Join world' }));
 
-  expect((await form.findByRole('alert')).textContent)
-    .toBe('That invite is for watching this world, not playing in it.');
+  expect((await form.findByRole('alert')).textContent).toBe('That invite has already been used.');
+});
+
+it('says when an invite is used up or matches no world', async () => {
+  stubApi({
+    'GET /game/invites/USED1': preview({ code: 'USED1', state: 'used' }),
+    'GET /game/invites/NOPE': () => Response.json({ message: 'Not found' }, { status: 404 }),
+  });
+  render(<App />);
+
+  await lookUp('Join', 'USED1');
+  expect((await screen.findByRole('alert')).textContent).toContain('already been used');
+  expect(screen.queryByRole('button', { name: 'Join world' })).toBeNull();
+
+  await lookUp('Join', 'NOPE');
+  expect((await screen.findByRole('alert')).textContent).toContain("doesn't match any world");
 });
 
 it('starts watching with a watch invite, then lists the world to watch again', async () => {
   const calls = stubApi({
+    'GET /game/invites/WATCH999': preview({ code: 'WATCH999', role: 'watch' }),
     'POST /game/worlds/shared-1/spectators': () => Response.json(
       { user_id: 'user-1', username: 'host', since: null, is_you: true }, { status: 201 },
     ),
@@ -106,17 +133,42 @@ it('starts watching with a watch invite, then lists the world to watch again', a
   });
   render(<App />);
 
-  const form = within(await screen.findByRole('form', { name: 'Join a shared world' }));
-  fireEvent.change(form.getByLabelText('World ID'), { target: { value: 'shared-1' } });
-  fireEvent.change(form.getByLabelText('Invite code'), { target: { value: 'WATCH999' } });
-  fireEvent.change(form.getByLabelText('Join as'), { target: { value: 'watch' } });
-  expect(form.queryByLabelText('Federation name')).toBeNull();
-  fireEvent.click(form.getByRole('button', { name: 'Start watching' }));
+  await lookUp('Watch', 'WATCH999');
+  expect(await screen.findByText('An invite to watch this world.', { exact: false })).toBeDefined();
+  expect(screen.queryByLabelText('Federation name')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Start watching' }));
 
   expect(await screen.findByRole('heading', { name: 'Rival Nights' })).toBeDefined();
   expect(window.location.pathname).toBe('/watch/shared-1');
   expect(await screen.findByText('Harbor Pro signs a star')).toBeDefined();
   expect(calls.find(c => c.method === 'POST')!.body).toEqual({ invite_code: 'WATCH999' });
+});
+
+it('an invite link opens the join page, through sign-in when signed out', async () => {
+  const calls = stubApi({
+    'GET /game/invites/ABCD1234': preview(),
+    'POST /game/auth/login': () => Response.json({ access_token: 'new-token', user: { id: 'user-2', username: 'guest' } }),
+  });
+  localStorage.removeItem('token');
+  window.history.replaceState(null, '', '/join/ABCD1234');
+  render(<App />);
+
+  fireEvent.change(await screen.findByPlaceholderText(/username/i), { target: { value: 'guest' } });
+  fireEvent.change(screen.getByPlaceholderText(/password/i), { target: { value: 'secret-pass' } });
+  fireEvent.submit(screen.getByPlaceholderText(/password/i).closest('form')!);
+
+  expect(await screen.findByRole('form', { name: 'Join Rival Nights' })).toBeDefined();
+  expect(window.location.pathname).toBe('/join/ABCD1234');
+  expect(calls.some(c => c.path === '/game/invites/ABCD1234')).toBe(true);
+});
+
+it('an invite link for a world you are already in offers to open it', async () => {
+  stubApi({ 'GET /game/invites/ABCD1234': preview({ you: 'player' }) });
+  window.history.replaceState(null, '', '/join/ABCD1234');
+  render(<App />);
+
+  expect(await screen.findByText("You're already in this world.")).toBeDefined();
+  expect(screen.getByRole('button', { name: 'Open it' })).toBeDefined();
 });
 
 it('lets a watcher stop watching', async () => {
