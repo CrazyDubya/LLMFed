@@ -185,8 +185,9 @@ def process_renewals(db: Session, world: WorldDB, game_date: str,
                       federation_ids=[renewal.federation_id], wrestler_ids=[renewal.wrestler_id])
 
     window_end = advance_game_date(game_date, RENEWAL_WINDOW_DAYS)
-    opened = {cid for (cid,) in db.query(ContractRenewalDB.contract_id).filter(
-        ContractRenewalDB.world_id == world.id)}
+    # One talk per contract end date: a contract renewed last year comes up again.
+    opened = set(db.query(ContractRenewalDB.contract_id, ContractRenewalDB.deadline).filter(
+        ContractRenewalDB.world_id == world.id))
     due = db.query(ContractDB, GameWrestlerDB, GameFederationDB).join(
         GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id,
     ).join(GameFederationDB, GameFederationDB.id == ContractDB.federation_id).filter(
@@ -199,7 +200,7 @@ def process_renewals(db: Session, world: WorldDB, game_date: str,
         GameFederationDB.is_active.is_(True),
     ).order_by(ContractDB.end_date, ContractDB.id).all()
     for contract, wrestler, fed in due:
-        if contract.id in opened:
+        if (contract.id, contract.end_date) in opened:
             continue
         renewal = ContractRenewalDB(
             world_id=world.id, contract_id=contract.id, wrestler_id=wrestler.id, federation_id=fed.id,

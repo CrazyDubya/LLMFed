@@ -242,13 +242,14 @@ class WrestlerPushDB(Base):
 class ContractRenewalDB(Base):
     """Talks to extend a contract that is about to run out.
 
-    One row per contract. It opens when the contract is within the renewal
+    One row per contract end date (a renewed contract can come up again later).
+    It opens when the contract is within the renewal
     window and ends ``signed`` (the contract is extended), ``walked`` (the
     wrestler will leave when it runs out), ``released`` (the federation lets
     them go) or ``lapsed`` (the end date came with no deal).
     """
     __tablename__ = "contract_renewals"
-    __table_args__ = (UniqueConstraint("contract_id", name="uq_contract_renewals_contract"),)
+    __table_args__ = (UniqueConstraint("contract_id", "deadline", name="uq_contract_renewals_contract_deadline"),)
 
     id = Column(String, primary_key=True, default=_uuid)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)

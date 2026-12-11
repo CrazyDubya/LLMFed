@@ -31,7 +31,7 @@ def upgrade() -> None:
         sa.Column("outcome", sa.Text(), nullable=True),
         sa.Column("created_at", sa.DateTime(), nullable=True),
         sa.Column("updated_at", sa.DateTime(), nullable=True),
-        sa.UniqueConstraint("contract_id", name="uq_contract_renewals_contract"),
+        sa.UniqueConstraint("contract_id", "deadline", name="uq_contract_renewals_contract_deadline"),
     )
     op.create_index("ix_contract_renewals_world_id", "contract_renewals", ["world_id"])
     op.create_index("ix_contract_renewals_wrestler_id", "contract_renewals", ["wrestler_id"])

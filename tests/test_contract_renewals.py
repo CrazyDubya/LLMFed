@@ -163,6 +163,17 @@ def test_a_rival_bid_for_an_expiring_deal_stops_the_ai_renewing(db):
     assert _row(db, "star").status == "signed"
 
 
+def test_a_renewed_deal_comes_up_for_renewal_again(db):
+    _world(db)
+    _wrestler(db, "star", popularity=70, morale=60)
+    _run(db)
+    _run(db, LAST_WEEK)
+    assert db.get(ContractDB, "c-star").end_date == "2027-04-30"
+    _run(db, "2027-03-20")  # inside the window before the new end date
+    rows = db.query(ContractRenewalDB).filter_by(contract_id="c-star").order_by(ContractRenewalDB.deadline).all()
+    assert [(r.status, r.deadline) for r in rows] == [("signed", "2026-05-01"), ("open", "2027-04-30")]
+
+
 def test_talks_open_only_inside_the_window_and_once(db):
     _world(db)
     _wrestler(db, "later", ends="2026-07-01")  # 91 days away
