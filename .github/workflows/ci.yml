@@ -132,3 +132,11 @@ jobs:
         working-directory: web-ui
         run: npm run test:e2e
 
+      - name: Show what the page looked like
+        if: failure()
+        working-directory: web-ui
+        run: |
+          for f in test-results/*/error-context.md; do
+            [ -f "$f" ] && { echo "::group::$f"; cat "$f"; echo "::endgroup::"; }
+          done
+          true

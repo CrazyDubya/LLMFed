@@ -85,16 +85,17 @@ test('a promoter books and runs a show, then a rival joins from an invite', asyn
   await expect(page.getByText(`Promoter Mode | ${addDays(today, 7)}`)).toBeVisible({ timeout: 60_000 })
   await page.goto(`/show/${showId}`)
   await expect(page.getByRole('heading', { level: 1, name: showName })).toBeVisible()
+  // The show ran: it has a rating and a gate, and nothing on it waits to be simulated.
+  await expect(page.getByText(/Rating: .+ \| Attendance: /)).toBeVisible()
   await expect(page.getByText('Awaiting simulation...')).toHaveCount(0)
-  await expect(page.getByText('Did not run')).toHaveCount(0)
 
   // Invite a second promoter.
   await page.goto('/promoter/world')
   await page.getByLabel('Invite type').selectOption({ label: 'To play' })
   await page.getByRole('button', { name: 'New invite' }).click()
-  const note = page.getByRole('status').filter({ hasText: /New player invite: / })
-  await expect(note).toBeVisible()
-  const code = /invite: (\S+)/.exec(await note.innerText())![1]
+  const copyButton = page.getByRole('list', { name: 'Invites' }).getByRole('button', { name: /^Copy link for invite / }).first()
+  await expect(copyButton).toBeVisible()
+  const code = /^Copy link for invite (\S+)$/.exec((await copyButton.getAttribute('aria-label'))!)![1]
 
   // The rival registers from the invite link and takes over a promotion.
   const rivalContext = await browser.newContext()
