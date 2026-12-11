@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useGame } from '../context/GameContext';
-import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket } from '../hooks/useWorldSocket';
@@ -25,6 +25,8 @@ import RenewalsPanel from '../components/RenewalsPanel';
 import LockerRoomTab from './promoter-tabs/LockerRoomTab';
 import CreativeTab from './promoter-tabs/CreativeTab';
 import { AlignmentBadge, HeatBar, RoleBadge } from '../components/ui';
+import PromoterShell from '../components/PromoterShell';
+import { TAB_LABELS, tabFromSlug, tabPath, type TabKey } from './promoterScreens';
 import { useLockerRoom } from '../hooks/useLockerRoom';
 import { useCreativePlan } from '../hooks/useCreativePlan';
 
@@ -33,49 +35,7 @@ export interface Wrestler {
   condition: number; is_injured: boolean; is_npc: boolean;
 }
 
-export type TabKey = 'warroom' | 'lockerroom' | 'creative' | 'roster' | 'freeagents' | 'talent' | 'shows' | 'titles' | 'storylines' | 'factions' | 'relationships' | 'news';
-
-const TAB_LABELS: Record<TabKey, string> = {
-  warroom: 'War Room',
-  lockerroom: 'Locker Room',
-  creative: 'Creative',
-  roster: 'Roster',
-  freeagents: 'Free Agents',
-  talent: 'Talent Offers',
-  shows: 'Shows',
-  titles: 'Titles',
-  storylines: 'Storylines',
-  factions: 'Factions',
-  relationships: 'Relationships',
-  news: 'News',
-};
-
-// Each screen has its own address, so Back, refresh and shared links land
-// on the same screen. The War Room is the bare /promoter address.
-const TAB_SLUGS: Record<TabKey, string> = {
-  warroom: '',
-  lockerroom: 'locker-room',
-  creative: 'creative',
-  roster: 'roster',
-  freeagents: 'free-agents',
-  talent: 'talent-offers',
-  shows: 'shows',
-  titles: 'titles',
-  storylines: 'storylines',
-  factions: 'factions',
-  relationships: 'relationships',
-  news: 'news',
-};
-
-function tabPath(tab: TabKey): string {
-  return tab === 'warroom' ? '/promoter' : `/promoter/${TAB_SLUGS[tab]}`;
-}
-
-function tabFromSlug(slug: string | undefined): TabKey | null {
-  if (!slug) return 'warroom';
-  const match = (Object.keys(TAB_SLUGS) as TabKey[]).find(key => key !== 'warroom' && TAB_SLUGS[key] === slug);
-  return match ?? null;
-}
+export type { TabKey } from './promoterScreens';
 
 export default function PromoterDashboard() {
   const { worldId, federationId, clearGame } = useGame();
@@ -144,9 +104,7 @@ export default function PromoterDashboard() {
     return <div className="p-8 text-center text-gray-400">No active game. <button onClick={() => navigate('/setup')} className="text-amber-400">Start a new game</button></div>;
   }
 
-  return (
-    <div className="min-h-screen bg-surface">
-      {/* Header */}
+  const header = (
       <header className="bg-panel border-b border-gray-800 px-6 py-4">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-y-3">
           <div>
@@ -163,9 +121,6 @@ export default function PromoterDashboard() {
             <span className={`basis-full text-sm sm:basis-auto ${isNegativeBudget ? 'text-red-400' : 'text-green-400'}`}>
               Budget: {isNegativeBudget ? '-' : ''}${roundedBudgetMagnitude.toLocaleString()}
             </span>
-            <Link to="/tournaments" className="rounded border border-amber-800 px-4 py-2 text-sm text-amber-300 hover:bg-amber-950">
-              Tournaments
-            </Link>
             {canAdvance && (
               <>
                 <button
@@ -188,6 +143,27 @@ export default function PromoterDashboard() {
           </div>
         </div>
       </header>
+  );
+
+  return (
+    <PromoterShell
+      tab={tab}
+      header={header}
+      groupBadge={{ roster: pendingRequests }}
+      renderLabel={t => (
+        <>
+          {TAB_LABELS[t]}
+          {t === 'lockerroom' && pendingRequests > 0 && (
+            <span className="ml-1.5 rounded-full bg-amber-600 px-1.5 text-xs text-white" aria-label={`${pendingRequests} waiting`}>
+              {pendingRequests}
+            </span>
+          )}
+          {t === 'roster' && ` (${roster.length})`}
+          {t === 'freeagents' && ` (${freeAgents.length})`}
+          {t === 'factions' && stables.length > 0 && ` (${stables.length})`}
+        </>
+      )}
+    >
 
       {error && (
         <div className="max-w-7xl mx-auto px-6 mt-4">
@@ -198,28 +174,8 @@ export default function PromoterDashboard() {
       )}
       <DayActionReceipt receipt={receipt} onDismiss={dismissReceipt} />
 
-      {/* Tabs */}
+      {/* Screen content */}
       <div className="max-w-7xl mx-auto px-6 mt-6">
-        <nav aria-label="Promoter screens" className="flex gap-1 mb-6 flex-wrap">
-          {(Object.keys(TAB_LABELS) as TabKey[]).map(t => (
-            <Link
-              key={t}
-              to={tabPath(t)}
-              aria-current={tab === t ? 'page' : undefined}
-              className={`px-4 py-2 rounded-t text-sm ${tab === t ? 'bg-panel text-amber-400 border-t border-x border-gray-800' : 'text-gray-500 hover:text-gray-300'}`}
-            >
-              {TAB_LABELS[t]}
-              {t === 'lockerroom' && pendingRequests > 0 && (
-                <span className="ml-1.5 rounded-full bg-amber-600 px-1.5 text-xs text-white" aria-label={`${pendingRequests} waiting`}>
-                  {pendingRequests}
-                </span>
-              )}
-              {t === 'roster' && ` (${roster.length})`}
-              {t === 'freeagents' && ` (${freeAgents.length})`}
-              {t === 'factions' && stables.length > 0 && ` (${stables.length})`}
-            </Link>
-          ))}
-        </nav>
 
         {/* ========== WAR ROOM TAB ========== */}
         {tab === 'warroom' && (
@@ -670,6 +626,6 @@ export default function PromoterDashboard() {
           </div>
         </div>
       </div>
-    </div>
+    </PromoterShell>
   );
 }
