@@ -126,9 +126,9 @@ def test_prices_per_million():
 def test_each_provider_reads_its_own_model_setting(monkeypatch):
     _clear_model_env(monkeypatch)
     monkeypatch.setenv("OPENAI_MODEL", "gpt-4o-mini")
-    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-haiku-5-5")
+    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-opus-5-5")
     assert default_model("openai") == "gpt-4o-mini"
-    assert default_model("anthropic") == "claude-haiku-5-5"
+    assert default_model("anthropic") == "claude-opus-5-5"
     assert default_model("gemini") == MODEL_SETTINGS["gemini"][1]
 
 

@@ -174,7 +174,7 @@ def estimate_cost(model: str, prompt_tokens: int, completion_tokens: int) -> flo
 # falls back to it.
 MODEL_SETTINGS: Dict[str, Tuple[Tuple[str, ...], str]] = {
     "openai": (("OPENAI_MODEL",), "gpt-3.5-turbo"),
-    "anthropic": (("ANTHROPIC_MODEL",), "claude-opus-5-5"),
+    "anthropic": (("ANTHROPIC_MODEL",), "claude-haiku-5-5"),
     "gemini": (("GEMINI_MODEL",), "gemini-2.5-flash"),
     "ollama": (("OLLAMA_MODEL", "OPENAI_MODEL"), "llama3"),
     "fake": (("LLMFED_FAKE_MODEL",), "fake"),
