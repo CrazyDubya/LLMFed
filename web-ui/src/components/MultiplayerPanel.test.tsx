@@ -111,7 +111,7 @@ it('lets a guest mark ready for several days and take it back', async () => {
 
   expect(await screen.findByText('Guest')).toBeDefined();
   expect(screen.queryByRole('button', { name: 'New invite' })).toBeNull();
-  expect(onTurnChange).toHaveBeenCalledWith(expect.objectContaining({ can_advance: false }));
+  await waitFor(() => expect(onTurnChange).toHaveBeenCalledWith(expect.objectContaining({ can_advance: false })));
 
   fireEvent.change(screen.getByLabelText('Days to advance'), { target: { value: '3' } });
   fireEvent.click(screen.getByRole('button', { name: "I'm ready" }));
