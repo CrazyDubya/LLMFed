@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { AlignmentBadge, Button, Card, EmptyState, Field, HeatBar, RoleBadge, Skeleton, Tabs, tabPanelProps } from '.';
+import { AlignmentBadge, Button, Card, CheckboxList, EmptyState, Field, HeatBar, RoleBadge, Skeleton, Tabs, tabPanelProps } from '.';
 
 afterEach(cleanup);
 
@@ -113,4 +113,33 @@ it('EmptyState and Skeleton render their text', () => {
   expect(screen.getByText('No shows yet')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Book one' })).toBeTruthy();
   expect(screen.getByRole('status').textContent).toContain('Loading roster');
+});
+
+it('CheckboxList picks several items by tapping, with no keyboard modifier', () => {
+  function Harness() {
+    const [picked, setPicked] = useState<string[]>([]);
+    return (
+      <CheckboxList
+        legend="Wrestlers"
+        options={[{ value: 'a', label: 'Ace' }, { value: 'b', label: 'Blaze' }, { value: 'c', label: 'Cole' }]}
+        value={picked}
+        onChange={setPicked}
+        hint="Pick two or more."
+      />
+    );
+  }
+  render(<Harness />);
+  const group = screen.getByRole('group', { name: 'Wrestlers' });
+  expect(group.getAttribute('aria-describedby')).toBeTruthy();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Ace' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Cole' }));
+  expect(screen.getByText('2 picked')).toBeTruthy();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Ace' }));
+  expect((screen.getByRole('checkbox', { name: 'Ace' }) as HTMLInputElement).checked).toBe(false);
+  expect((screen.getByRole('checkbox', { name: 'Cole' }) as HTMLInputElement).checked).toBe(true);
+});
+
+it('CheckboxList says so when there is nothing to pick', () => {
+  render(<CheckboxList legend="Members" options={[]} value={[]} onChange={() => {}} emptyText="No other wrestlers yet." />);
+  expect(screen.getByText('No other wrestlers yet.')).toBeTruthy();
 });

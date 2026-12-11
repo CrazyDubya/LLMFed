@@ -1,6 +1,6 @@
 import { api } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
-import { AlignmentBadge, HeatBar, RoleBadge } from '../../components/ui';
+import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge } from '../../components/ui';
 import type { Wrestler } from '../PromoterDashboard';
 
 interface FactionsTabProps {
@@ -99,22 +99,14 @@ export default function FactionsTab({
             </div>
           </div>
           <div className="mb-4">
-            <label htmlFor="faction-members" className="text-xs text-gray-400 block mb-1">Additional Members (hold Ctrl/Cmd to select multiple)</label>
-            <select
-              id="faction-members"
-              multiple
-              aria-describedby="faction-member-minimum"
-              className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm h-28"
+            <CheckboxList
+              legend="Additional members"
+              options={additionalWrestlers.map(w => ({ value: w.id, label: w.name }))}
               value={additionalMemberIds}
-              onChange={e => setFormData({ ...formData, member_ids: Array.from(e.target.selectedOptions, o => o.value) })}
-            >
-              {additionalWrestlers.map(w => (
-                <option key={w.id} value={w.id}>{w.name}</option>
-              ))}
-            </select>
-            <p id="faction-member-minimum" className="mt-1 text-xs text-gray-400">
-              A faction needs at least 2 founding members: the leader and at least one additional member.
-            </p>
+              onChange={ids => setFormData({ ...formData, member_ids: ids })}
+              hint="A faction needs at least 2 founding members: the leader and at least one additional member."
+              emptyText="No other wrestlers to add yet."
+            />
           </div>
           <button
             disabled={!hasEnoughFoundingMembers}

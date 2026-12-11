@@ -24,7 +24,7 @@ import BackstagePanel from '../components/BackstagePanel';
 import RenewalsPanel from '../components/RenewalsPanel';
 import LockerRoomTab from './promoter-tabs/LockerRoomTab';
 import CreativeTab from './promoter-tabs/CreativeTab';
-import { AlignmentBadge, HeatBar, RoleBadge } from '../components/ui';
+import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge } from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
 import { TAB_LABELS, tabFromSlug, tabPath, type TabKey } from './promoterScreens';
 import { useLockerRoom } from '../hooks/useLockerRoom';
@@ -468,17 +468,13 @@ export default function PromoterDashboard() {
                   </div>
                 </div>
                 <div className="mb-4">
-                  <label className="text-xs text-gray-400 block mb-1">Wrestlers (select 2+, hold Ctrl/Cmd)</label>
-                  <select
-                    multiple
-                    className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm h-28"
+                  <CheckboxList
+                    legend="Wrestlers (pick 2 or more)"
+                    options={roster.map(w => ({ value: w.id, label: `${w.name} (${w.alignment})` }))}
                     value={formData.sl_wrestlers || []}
-                    onChange={e => setFormData({ ...formData, sl_wrestlers: Array.from(e.target.selectedOptions, o => o.value) })}
-                  >
-                    {roster.map(w => (
-                      <option key={w.id} value={w.id}>{w.name} ({w.alignment})</option>
-                    ))}
-                  </select>
+                    onChange={ids => setFormData({ ...formData, sl_wrestlers: ids })}
+                    emptyText="Sign some wrestlers first."
+                  />
                 </div>
                 <div className="mb-4">
                   <label className="text-xs text-gray-400 block mb-1">Description (optional)</label>

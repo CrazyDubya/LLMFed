@@ -44,7 +44,7 @@ it('requires the leader and a distinct additional founding member', async () => 
   fireEvent.change(screen.getByPlaceholderText('The Wolfpack'), { target: { value: 'The Wolfpack' } });
   const leader = screen.getByRole('option', { name: 'Select leader...' }).closest('select');
   if (!leader) throw new Error('Leader picker not found');
-  const members = screen.getByRole('listbox');
+  screen.getByRole('group', { name: 'Additional members' });
   const submit = screen.getByRole('button', { name: 'Create Faction' }) as HTMLButtonElement;
 
   fireEvent.change(leader, { target: { value: 'atlas' } });
@@ -53,12 +53,13 @@ it('requires the leader and a distinct additional founding member', async () => 
   fireEvent.click(submit);
   expect(createStable).not.toHaveBeenCalled();
 
-  fireEvent.change(members, { target: { value: 'blake' } });
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Blake Mercer' }));
   expect(submit.disabled).toBe(false);
   fireEvent.change(leader, { target: { value: 'blake' } });
   expect(submit.disabled).toBe(true);
 
-  fireEvent.change(members, { target: { value: 'atlas' } });
+  expect(screen.queryByRole('checkbox', { name: 'Blake Mercer' })).toBeNull();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Atlas Stone' }));
   expect(submit.disabled).toBe(false);
   fireEvent.click(submit);
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Create Faction' })).toBeNull());
