@@ -25,6 +25,7 @@ from sqlalchemy.pool import StaticPool
 from agent_service.database import get_db_sync
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
+from game_service import advance_jobs
 from game_service.intent_service import create_intent
 from models.federation_models import ContractRenewalDB
 from models.core_models import UserDB, WorldSpectatorDB
@@ -382,6 +383,10 @@ def test_the_worlds_own_promoter_gets_past_the_door(world, method, path):
     if (method, path) in NOT_FOR_A_PROMOTER:
         pytest.skip(NOT_FOR_A_PROMOTER[(method, path)])
     response = _call(world, OWNER, method, path)
+    # A day advance runs in the background; let it finish before the next call uses the world.
+    job = advance_jobs.current(world.ids["world_id"])
+    if job is not None:
+        assert job.finished.wait(60)
     assert response.status_code < 500, f"{method} {path}: {response.status_code} {response.text[:300]}"
     assert response.status_code not in (401, 404, 422), (
         f"{method} {path} gave the promoter {response.status_code}: {response.text[:300]}")

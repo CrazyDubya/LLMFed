@@ -119,10 +119,13 @@ class AutoScheduler:
         results: Dict[str, dict] = {}
         try:
             worlds = db.query(WorldDB).filter(WorldDB.is_active).all()
-            from game_service import turn_service
+            from game_service import advance_jobs, turn_service
 
             for world in worlds:
                 if world.id in self._paused_worlds:
+                    continue
+                # A player's background advance has the world.
+                if advance_jobs.is_busy(world.id):
                     continue
                 # A ready-check world waits for its players, not the clock.
                 if turn_service.is_shared(world) and turn_service.tick_mode(world) == turn_service.READY:

@@ -240,6 +240,15 @@ async def publish_tick(world_id: str, result: dict, *, auto: bool):
                 })
 
 
+async def publish_advance(job: dict):
+    """Send a background advance's progress: how many days are done, and whether it has finished."""
+    await manager.broadcast_to_world(job["world_id"], {
+        "type": "advance",
+        "world_id": job["world_id"],
+        "job": job,
+    })
+
+
 async def notify_world(world_id: str, event_type: str, data: dict):
     """Push a typed event to all subscribers of a world.
 

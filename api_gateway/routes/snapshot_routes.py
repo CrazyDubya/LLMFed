@@ -23,6 +23,7 @@ from game_service.snapshot_service import (
     restore_snapshot,
     save_snapshot,
 )
+from game_service import advance_jobs
 from game_service.rng import MAX_SEED
 from game_service.world_service import get_player_for_user
 from models.core_models import SnapshotDB
@@ -184,6 +185,8 @@ def api_restore_snapshot(
     if snap is None:
         raise HTTPException(status_code=404, detail="Snapshot not found")
     source_player = _require_world_access(db, current_user.user_id, snap.world_id)
+    if not body.create_new_world and advance_jobs.is_busy(snap.world_id):
+        raise HTTPException(status_code=409, detail="The world is advancing. Stop it before you rewind.")
     # A rewind moves everyone back, and a branch copies every promotion's private plans.
     require_host_if_shared(db, current_user, snap.world_id, "restore or branch checkpoints")
 
