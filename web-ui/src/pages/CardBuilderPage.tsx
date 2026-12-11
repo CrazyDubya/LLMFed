@@ -4,6 +4,7 @@ import { Link, Navigate, useParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
 import { api, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
+import DraftCardPanel from '../components/DraftCardPanel';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, type PromoDetails } from '../utils/promo';
@@ -381,9 +382,20 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
           <h2 className="text-lg font-semibold text-white mb-3">Current Card</h2>
           <div className="space-y-2">
             {segments.length === 0 ? (
-              <div className="bg-panel rounded border border-gray-800 p-6 text-center text-gray-500">
-                No matches booked yet.{!isClosed && ' Use the form to add matches.'}
-              </div>
+              <>
+                <div className="bg-panel rounded border border-gray-800 p-6 text-center text-gray-500">
+                  No matches booked yet.{!isClosed && ' Use the form to add matches.'}
+                </div>
+                {canRemove && (
+                  <DraftCardPanel
+                    showId={showId}
+                    onBooked={card => {
+                      setShow(card.show);
+                      setSegments(card.segments);
+                    }}
+                  />
+                )}
+              </>
             ) : (
               segments.map((seg, idx) => {
                 const segmentName = seg.slot ? formatSlot(seg.segment_type, seg.slot, seg.planned_duration_minutes) : seg.segment_type === 'promo'

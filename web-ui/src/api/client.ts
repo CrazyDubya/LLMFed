@@ -1037,6 +1037,12 @@ export const api = {
   getShowCard: (showId: string, signal?: AbortSignal) =>
     request<any>(`/shows/${showId}/card`, { signal }),
 
+  draftCard: (showId: string) =>
+    request<CardDraft>(`/shows/${showId}/card-draft`, { method: 'POST' }),
+
+  bookCardDraft: (showId: string, segments: CardDraftBooking[]) =>
+    request<any>(`/shows/${showId}/card-draft/book`, { method: 'POST', body: JSON.stringify({ segments }) }),
+
   getMatchupHistory: (worldId: string, a: string, b: string, signal?: AbortSignal) =>
     request<MatchupHistory>(`/analytics/world/${worldId}/head-to-head?${new URLSearchParams({ a, b })}`, { signal }),
 
@@ -1286,3 +1292,39 @@ export const api = {
     request<WatchedWorld[]>('/watching', { signal }),
 };
 
+export interface CardDraftSegment {
+  kind: 'match' | 'promo';
+  reason: string;
+  participants?: { id: string; name: string }[];
+  match_type?: string;
+  stipulation?: string | null;
+  is_title_match?: boolean;
+  championship_id?: string | null;
+  championship_name?: string | null;
+  planned_winner_id?: string | null;
+  planned_winner_name?: string | null;
+  planned_finish?: string | null;
+  request_id?: string | null;
+  wrestler_id?: string;
+  wrestler_name?: string;
+}
+
+export interface CardDraft {
+  show_id: string;
+  segments: CardDraftSegment[];
+  left_out: { id: string; name: string; why: string }[];
+  builds_to: string | null;
+}
+
+export interface CardDraftBooking {
+  kind: 'match' | 'promo';
+  participant_ids?: string[];
+  match_type?: string;
+  stipulation?: string | null;
+  is_title_match?: boolean;
+  championship_id?: string | null;
+  planned_winner_id?: string | null;
+  planned_finish?: string | null;
+  request_id?: string | null;
+  wrestler_id?: string;
+}
