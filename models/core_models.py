@@ -57,6 +57,10 @@ class PlayerDB(Base):
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=True)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
     is_active = Column(Boolean, default=True)
+    # The world tick this player last caught up to (game_service.away_digest_service).
+    last_seen_tick = Column(Integer, nullable=True)
+    # Cached opener for the away digest: {since_tick, until_tick, opener, written_by_ai}.
+    away_digest = Column(JSON(none_as_null=True), nullable=True)
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
 

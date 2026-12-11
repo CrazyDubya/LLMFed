@@ -12,9 +12,10 @@ from starlette.concurrency import run_in_threadpool
 from agent_service.database import get_db_sync
 from api_gateway import websocket_hub
 from api_gateway.security import TokenData, get_current_user
-from game_service import advance_jobs, turn_service
+from game_service import advance_jobs, away_digest_service, turn_service
 from game_service.world_service import get_player_for_user, get_world
 from game_service.world_ticker import WorldTicker
+from models.core_models import WorldDB
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +106,10 @@ async def run_job(job: advance_jobs.AdvanceJob, sessions: sessionmaker) -> None:
             result = await run_in_threadpool(_advance_one_day, sessions, job.world_id)
             job.day_done(result["new_game_date"])
             try:
+                await run_in_threadpool(_mark_seen, sessions, job)
+            except Exception:
+                logger.warning("Could not mark %s caught up in world %s", job.started_by, job.world_id, exc_info=True)
+            try:
                 await websocket_hub.publish_tick(job.world_id, result, auto=False)
             except Exception:
                 logger.warning("Could not publish tick for world %s", job.world_id, exc_info=True)
@@ -122,6 +127,15 @@ async def run_job(job: advance_jobs.AdvanceJob, sessions: sessionmaker) -> None:
             f"The advance stopped on day {job.days_done + 1}. The days before it were kept.",
         )
     await _publish(job)
+
+
+def _mark_seen(sessions: sessionmaker, job: advance_jobs.AdvanceJob) -> None:
+    """Whoever started the advance watched those days go by."""
+    with sessions() as db:
+        world = db.get(WorldDB, job.world_id)
+        if world is not None:
+            away_digest_service.mark_seen_for(db, world, job.started_by)
+            db.commit()
 
 
 @router.post("/worlds/{world_id}/advance", response_model=AdvanceJobResponse, status_code=202)

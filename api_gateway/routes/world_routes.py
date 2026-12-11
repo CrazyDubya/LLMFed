@@ -24,7 +24,9 @@ from models.core_models import UserDB, WorldDB, WorldSpectatorDB
 from models.game_models import (
     PlayerActionDB, GameNarrativeLogDB, WorldNewsDB,
 )
-from game_service import advance_jobs, invite_service, llm_policy, promotion_war_service, tick_feed, turn_service
+from game_service import (
+    advance_jobs, away_digest_service, invite_service, llm_policy, promotion_war_service, tick_feed, turn_service,
+)
 from game_service.player_action_handler import get_signing_salary
 from game_service.world_service import (
     create_new_game, create_world, join_world, get_world, get_player_for_user,
@@ -411,6 +413,9 @@ def _run_tick(db: Session, world_id: str, days: int, user: TokenData) -> tuple[d
             result = WorldTicker(db, world_id).tick(days)
 
         world = get_world(db, world_id)
+        # They moved the day themselves, so these days aren't news to them.
+        away_digest_service.mark_seen_for(db, world, user.user_id)
+        db.commit()
         pending = db.query(PlayerActionDB).filter(
             PlayerActionDB.world_id == world_id,
             PlayerActionDB.status == "pending",

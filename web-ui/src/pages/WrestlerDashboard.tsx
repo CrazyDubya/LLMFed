@@ -6,6 +6,7 @@ import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import { useWrestlerRefresh } from '../hooks/useWrestlerRefresh';
 import { useDayActionReceipt } from '../hooks/useDayActionReceipt';
+import AwayDigestPanel from '../components/AwayDigestPanel';
 import DayActionReceipt from '../components/DayActionReceipt';
 import LiveFeed from '../components/LiveFeed';
 import CareerSoFar from '../components/CareerSoFar';
@@ -196,6 +197,7 @@ export default function WrestlerDashboard() {
         </div>
       )}
       <DayActionReceipt receipt={receipt} onDismiss={dismissReceipt} />
+      {worldId && <AwayDigestPanel worldId={worldId} kind="wrestler" />}
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6">
         {/* Tabs */}
