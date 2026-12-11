@@ -212,3 +212,25 @@ def test_report_with_a_working_provider(db, world, monkeypatch, fake_llm):
     report = llm_policy.usage_report(db, world)
     assert report["provider"] == {"available": True, "provider": "FakeProvider"}
     assert report["using_templates"] is False
+
+
+def test_unpriced_model_calls_are_counted_and_reported(db, world, monkeypatch, fake_llm):
+    monkeypatch.setenv("LLMFED_USE_LLM", "1")
+    fake_llm.cost_per_call = 0.01
+    fake_llm.price_known = False
+    fake_llm.model = "mystery-model-9"
+    llm_policy.set_settings(world, {"mode": "full"})
+    db.commit()
+    WorldTicker(db, world.id).tick(3)
+    assert fake_llm.calls
+    today = llm_policy.usage_report(db, world)["today"]
+    assert today["unpriced_calls"] == len(fake_llm.calls)
+    assert today["unpriced_models"] == ["mystery-model-9"]
+
+
+def test_report_names_the_price_table_date(db, world):
+    from llm_abstraction.pricing import PRICES_CHECKED
+
+    report = llm_policy.usage_report(db, world)
+    assert report["prices_checked"] == PRICES_CHECKED
+    assert report["today"]["unpriced_calls"] == 0

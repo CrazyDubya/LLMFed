@@ -563,6 +563,9 @@ export interface LLMUsageDay {
   calls: number;
   cost_usd: number;
   by_feature: Record<string, { calls: number; cost_usd: number }>;
+  /** Calls to a model the price table doesn't know, charged at its top rate. */
+  unpriced_calls?: number;
+  unpriced_models?: string[];
 }
 
 export interface LLMUsageReport {
@@ -577,6 +580,8 @@ export interface LLMUsageReport {
     budget_reached: boolean;
   };
   history: LLMUsageDay[];
+  /** Date the server's LLM price table was last checked (YYYY-MM-DD). */
+  prices_checked?: string | null;
 }
 
 export interface PlayerAction {
