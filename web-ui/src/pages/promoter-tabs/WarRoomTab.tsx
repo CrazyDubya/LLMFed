@@ -30,7 +30,7 @@ export default function WarRoomTab({
   return (
     <div className="space-y-6">
       {/* Quick Stats Row */}
-      <div className="grid grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
         <div className="bg-panel rounded-lg border border-gray-800 p-4 text-center">
           <div className="text-2xl text-amber-400 font-bold">{roster.length}</div>
           <div className="text-xs text-gray-400">Roster Size</div>
@@ -167,7 +167,7 @@ export default function WarRoomTab({
       )}
 
       {/* Unaffiliated Talent + Quick Actions */}
-      <div className="grid grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="bg-panel rounded-lg border border-gray-800 p-5">
           <h3 className="text-white font-semibold mb-3">Unaffiliated Talent</h3>
           <p className="text-xs text-gray-500 mb-3">Wrestlers not in a faction or without a manager — potential recruits or storyline targets.</p>

@@ -107,10 +107,10 @@ export default function PromoterDashboard() {
   }
 
   const header = (
-      <header className="bg-panel border-b border-gray-800 px-6 py-4">
+      <header className="bg-panel border-b border-gray-800 px-4 py-3 sm:px-6 sm:py-4">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-y-3">
           <div>
-            <h1 className="text-2xl font-bold text-amber-400">{federation?.name || 'Loading...'}</h1>
+            <h1 className="text-xl font-bold text-amber-400 sm:text-2xl">{federation?.name || 'Loading...'}</h1>
             <p className="text-sm text-gray-400">
               Promoter Mode | {worldData?.current_game_date || '...'} | Prestige: {federation?.prestige || 0}
               <span className={`ml-2 inline-flex items-center gap-1 ${wsConnected ? 'text-green-500' : 'text-red-500'}`}>
@@ -309,11 +309,11 @@ export default function PromoterDashboard() {
               <table className="w-full text-sm">
                 <thead className="bg-surface">
                   <tr className="text-gray-400">
-                    <th className="text-left p-3">Name</th>
-                    <th className="text-left p-3">Alignment</th>
-                    <th className="text-center p-3">Popularity</th>
-                    <th className="text-center p-3">Condition</th>
-                    <th className="text-center p-3">Action</th>
+                    <th className="text-left p-2 sm:p-3">Name</th>
+                    <th className="text-left p-2 sm:p-3">Alignment</th>
+                    <th className="text-center p-2 sm:p-3">Popularity</th>
+                    <th className="hidden text-center p-3 sm:table-cell">Condition</th>
+                    <th className="text-center p-2 sm:p-3">Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -321,11 +321,11 @@ export default function PromoterDashboard() {
                     const starred = starredIds.has(w.id);
                     return (
                       <tr key={w.id} className="border-t border-gray-800 hover:bg-surface/50">
-                        <td className="p-3 text-white">{w.name}</td>
-                        <td className="p-3"><AlignmentBadge alignment={w.alignment} /></td>
-                        <td className="p-3 text-center text-gray-300">{w.popularity}</td>
-                        <td className="p-3 text-center text-gray-300">{w.condition}%</td>
-                        <td className="p-3 text-center whitespace-nowrap">
+                        <td className="p-2 text-white sm:p-3">{w.name}</td>
+                        <td className="p-2 sm:p-3"><AlignmentBadge alignment={w.alignment} /></td>
+                        <td className="p-2 text-center text-gray-300 sm:p-3">{w.popularity}</td>
+                        <td className="hidden p-3 text-center text-gray-300 sm:table-cell">{w.condition}%</td>
+                        <td className="p-2 text-center whitespace-nowrap sm:p-3">
                           <button
                             type="button"
                             onClick={() => setProspectStar(w.id, !starred)}
@@ -440,7 +440,7 @@ export default function PromoterDashboard() {
             {showStorylineForm && (
               <div className="bg-panel rounded-lg border border-amber-800/50 p-5">
                 <h3 className="text-amber-300 font-semibold mb-4">Start New Storyline</h3>
-                <div className="grid grid-cols-2 gap-4 mb-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
                   <div>
                     <label className="text-xs text-gray-400 block mb-1">Name (optional)</label>
                     <input

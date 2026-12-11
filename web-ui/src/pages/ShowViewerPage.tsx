@@ -195,10 +195,10 @@ export default function ShowViewerPage() {
 
   return (
     <div className="min-h-screen bg-surface">
-      <header className="bg-panel border-b border-gray-800 px-6 py-4">
-        <div className="max-w-4xl mx-auto flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-amber-400">{showData?.name || 'Show'}</h1>
+      <header className="bg-panel border-b border-gray-800 px-4 py-3 sm:px-6 sm:py-4">
+        <div className="max-w-4xl mx-auto flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold text-amber-400 sm:text-2xl">{showData?.name || 'Show'}</h1>
             <p className="text-sm text-gray-400">
               {showData?.game_date} | {showData?.venue} | {showData?.show_type}
               {showData?.is_completed && (
@@ -248,7 +248,7 @@ export default function ShowViewerPage() {
               className="bg-panel rounded-lg border border-gray-800 overflow-hidden"
             >
               {/* Segment header */}
-              <div className="flex items-center justify-between px-4 py-3 bg-surface/50 border-b border-gray-800">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3 bg-surface/50 border-b border-gray-800">
                 <div className="flex items-center gap-3">
                   <span className="text-gray-600 text-xs font-mono">#{idx + 1}</span>
                   <span className={`px-2 py-0.5 rounded text-xs font-medium ${
@@ -264,7 +264,7 @@ export default function ShowViewerPage() {
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-3 text-sm">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                   {seg.rating && (
                     <span className="text-amber-400 font-mono">{ratingStars(seg.rating)}</span>
                   )}
@@ -300,7 +300,7 @@ export default function ShowViewerPage() {
                         <p className="text-white text-lg leading-relaxed">
                           {match.finish_description}
                         </p>
-                        <div className="flex items-center gap-4 mt-3 text-sm text-gray-400">
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-3 text-sm text-gray-400">
                           <span>Finish: {match.finish_type}</span>
                           <span>Duration: {match.duration_minutes}min</span>
                           <span>Crowd Heat: {match.crowd_heat}</span>

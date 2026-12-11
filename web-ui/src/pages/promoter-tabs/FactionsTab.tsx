@@ -45,7 +45,7 @@ export default function FactionsTab({
       {showStableForm && (
         <div className="bg-panel rounded-lg border border-purple-800/50 p-5">
           <h3 className="text-purple-300 font-semibold mb-4">Form New Faction</h3>
-          <div className="grid grid-cols-2 gap-4 mb-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
             <div>
               <label className="text-xs text-gray-400 block mb-1">Name</label>
               <input

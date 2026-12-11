@@ -381,7 +381,7 @@ export default function WrestlerDashboard() {
           <div className="space-y-4">
             <div className="bg-panel rounded-lg border border-gray-800 p-6">
               <h3 className="text-white font-medium mb-3">Federations</h3>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {federations.map(f => (
                   <div key={f.id} className="bg-surface rounded p-3">
                     <div className="text-amber-400 font-medium">{f.name}</div>
