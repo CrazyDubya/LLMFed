@@ -14,7 +14,7 @@ export interface CardProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
 /** The standard panel: raised background, hairline border, rounded corners. */
 export function Card({ padding = 'sm', title, actions, className, children, ...rest }: CardProps) {
   const autoId = useId();
-  const classes = cx('bg-panel rounded-lg border border-line', PADDING[padding], className);
+  const classes = cx('bg-panel rounded-lg border border-line shadow-poster', PADDING[padding], className);
   if (title === undefined) {
     return <div className={classes} {...rest}>{children}</div>;
   }

@@ -45,7 +45,7 @@ function namesOf(s: VisionPlannedStoryline): string {
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="rounded border border-gray-800 bg-[#16161e] p-4" aria-label={title}>
+    <section className="rounded border border-gray-800 bg-inset p-4" aria-label={title}>
       <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-400">{title}</h3>
       {children}
     </section>
@@ -368,7 +368,7 @@ export default function CreativeTab({ plan, error, saving, onSave, onRegenerate,
       </Section>
 
       {short && (
-        <p className="rounded border border-gray-800 bg-[#16161e] p-3 text-sm text-gray-300">
+        <p className="rounded border border-gray-800 bg-inset p-3 text-sm text-gray-300">
           You have {plan.roster_size} of the {plan.min_roster} wrestlers the plan needs. Sign more and it fills itself in.
         </p>
       )}

@@ -200,7 +200,7 @@ function Bracket({ scope, id }: { scope: Scope; id: string }) {
   return (
     <main className={frame}>
       <Link to="/tournaments" className={link}>← Tournaments</Link>
-      <header className="rounded-xl border border-amber-900 bg-[#1d181c] p-6">
+      <header className="rounded-xl border border-amber-900 bg-panel p-6">
         <p className="text-sm font-semibold uppercase tracking-wider text-amber-300">{formats[cup.format]} · {cup.participant_count} entrants</p>
         <h1 className="mt-2 text-3xl font-bold text-white">{cup.name}</h1>
         {cup.is_complete
@@ -221,7 +221,7 @@ function Bracket({ scope, id }: { scope: Scope; id: string }) {
                 const status = !bout.active && bout.status === 'waiting' ? 'If needed'
                   : bout.status === 'completed' && !bout.show_id ? 'Bye' : statusLabels[bout.status];
                 return (
-                  <li key={bout.match_id} className="space-y-2 rounded-lg border border-gray-800 bg-[#121219] p-3">
+                  <li key={bout.match_id} className="space-y-2 rounded-lg border border-gray-800 bg-inset p-3">
                     <div className="flex justify-between text-xs text-gray-400"><span>Bout {bout.match_number}</span><span>{status}</span></div>
                     {[bout.participant_a_id, bout.participant_b_id].map((entrant, slot) => {
                       const wrestler = entrant ? entrants.get(entrant) : undefined;
