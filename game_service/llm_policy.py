@@ -20,8 +20,13 @@ Two switches decide whether an LLM call happens:
 Inside :func:`world_scope` the world's setting applies, spend is counted per
 feature, and a world that reached its daily budget falls back to templates
 for the rest of that (UTC) day. Spend is stored in ``WorldStateDB`` under the
-``llm_usage`` key, one entry per UTC date. Outside any world scope (scripts,
-the legacy agent engine) only the env switch applies, as before.
+``llm_usage`` key, one entry per UTC date. Outside any world scope (scripts)
+only the env switch applies, as before.
+
+The legacy agent engine (``/engine/advance``) has no world, so it runs inside
+:func:`legacy_scope`: the env switch still applies, and its spend counts
+against its own daily cap, ``LLMFED_LEGACY_DAILY_BUDGET_USD`` (default 1.0;
+``none`` removes the cap). That ledger is kept in memory for the process.
 """
 
 from __future__ import annotations
@@ -299,6 +304,60 @@ def world_scope(db, world) -> Iterator[None]:
             _flush(db, scope)
         except Exception as exc:  # never let bookkeeping break a tick
             logger.warning("Could not record LLM spend for world %s: %s", world.id, exc)
+
+
+# ---------------------------------------------------------------------------
+# Legacy agent engine
+# ---------------------------------------------------------------------------
+
+LEGACY_SCOPE_ID = "legacy-engine"
+LEGACY_FEATURE = "legacy_agent"
+LEGACY_BUDGET_ENV = "LLMFED_LEGACY_DAILY_BUDGET_USD"
+
+# Spend per UTC date for the legacy engine, for this process only.
+_legacy_usage: Dict[str, Dict[str, Any]] = {}
+
+
+def legacy_daily_budget() -> Optional[float]:
+    """The legacy engine's daily cap in USD, or None for no cap."""
+    raw = os.getenv(LEGACY_BUDGET_ENV, "").strip().lower()
+    if raw in ("none", "off", "unlimited"):
+        return None
+    if not raw:
+        return DEFAULT_DAILY_BUDGET_USD
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning("Ignoring %s=%r; using $%.2f", LEGACY_BUDGET_ENV, raw, DEFAULT_DAILY_BUDGET_USD)
+        return DEFAULT_DAILY_BUDGET_USD
+    return value if value >= 0 else DEFAULT_DAILY_BUDGET_USD
+
+
+def legacy_usage_today() -> Dict[str, Any]:
+    return dict(_legacy_usage.get(_today()) or _empty_day())
+
+
+@contextmanager
+def legacy_scope() -> Iterator[None]:
+    """Run the legacy agent engine's LLM calls against its own daily budget."""
+    date = _today()
+    spent = float((_legacy_usage.get(date) or {}).get("cost_usd", 0.0))
+    settings = {
+        "mode": "full",
+        "daily_budget_usd": legacy_daily_budget(),
+        "overrides": {LEGACY_FEATURE: True},
+    }
+    scope = _Scope(world_id=LEGACY_SCOPE_ID, settings=settings, date=date, spent_before=spent)
+    token = _current.set(scope)
+    try:
+        yield
+    finally:
+        _current.reset(token)
+        day = _legacy_usage.setdefault(date, _empty_day())
+        day["calls"] += scope.pending["calls"]
+        day["cost_usd"] = round(day["cost_usd"] + scope.pending["cost_usd"], 6)
+        for old in sorted(_legacy_usage)[:-USAGE_HISTORY_DAYS]:
+            _legacy_usage.pop(old, None)
 
 
 # ---------------------------------------------------------------------------

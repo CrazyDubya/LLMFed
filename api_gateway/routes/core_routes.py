@@ -38,6 +38,26 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+# Most ticks one /engine/advance call may run. The legacy engine is shared by
+# every user on the server, so only an admin may advance it at all.
+MAX_ADVANCE_TICKS = 100
+
+
+def _is_admin(user: TokenData) -> bool:
+    return user.role == "admin"
+
+
+def _require_self_or_admin(user: TokenData, owner_id: str, what: str) -> None:
+    """A player may create only their own agents and federations."""
+    if not _is_admin(user) and owner_id != user.user_id:
+        raise HTTPException(status_code=403, detail=f"You can only create {what} for yourself.")
+
+
+def _require_owner(user: TokenData, owner_id: str | None, what: str) -> None:
+    """Changing an agent or federation is for its owner or an admin."""
+    if not _is_admin(user) and owner_id != user.user_id:
+        raise HTTPException(status_code=403, detail=f"Only the owner of this {what} can change it.")
+
 
 # ---------------------------------------------------------------------------
 # Agent Management
@@ -50,6 +70,7 @@ async def create_agent_endpoint(
     db: AsyncSession = Depends(get_db),
 ):
     """Creates a new LLM agent in the database."""
+    _require_self_or_admin(current_user, agent_data.user_id, "agents")
     logger.info(f"Received request to create agent for user: {agent_data.user_id}")
     try:
         from models.entities import AgentConfig
@@ -85,6 +106,10 @@ async def update_agent_endpoint(
     db: AsyncSession = Depends(get_db),
 ):
     """Updates specific fields of an existing agent."""
+    existing_agent = await crud.get_agent_by_id(db=db, agent_id=agent_id)
+    if existing_agent is None:
+        raise HTTPException(status_code=404, detail=f"Agent with ID '{agent_id}' not found.")
+    _require_owner(current_user, existing_agent.user_id, "agent")
     if update_data.llm_config is not None:
         try:
             from models.entities import AgentConfig
@@ -111,6 +136,7 @@ async def delete_agent_endpoint(
     existing_agent = await crud.get_agent_by_id(db=db, agent_id=agent_id)
     if not existing_agent:
         raise HTTPException(status_code=404, detail=f"Agent with ID '{agent_id}' not found.")
+    _require_owner(current_user, existing_agent.user_id, "agent")
     await crud.delete_agent(db=db, agent_id=agent_id)
     return None
 
@@ -140,6 +166,7 @@ async def create_federation_endpoint(
     db: AsyncSession = Depends(get_db),
 ):
     """Creates a new Wrestling Federation."""
+    _require_self_or_admin(current_user, fed_data.owner_user_id, "federations")
     try:
         db_federation = await crud.create_federation(db=db, fed_data=fed_data)
     except ValueError as e:
@@ -189,6 +216,10 @@ async def update_federation_endpoint(
         current_user: TokenData = Depends(get_current_user),
         db: AsyncSession = Depends(get_db)):
     """Updates specific fields of an existing federation."""
+    existing = await crud.get_federation_by_id(db=db, federation_id=federation_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail=f"Federation with ID '{federation_id}' not found.")
+    _require_owner(current_user, existing.owner_user_id, "federation")
     try:
         updated_federation = await crud.update_federation(db=db, federation_id=federation_id, update_data=update_data)
     except ValueError as e:
@@ -208,6 +239,7 @@ async def delete_federation_endpoint(
     existing = await crud.get_federation_by_id(db=db, federation_id=federation_id)
     if not existing:
         raise HTTPException(status_code=404, detail=f"Federation with ID '{federation_id}' not found.")
+    _require_owner(current_user, existing.owner_user_id, "federation")
 
     deleted = await crud.delete_federation(db=db, federation_id=federation_id)
     if not deleted:
@@ -237,6 +269,7 @@ async def submit_agent_action(
     db_agent = await crud.get_agent_by_id(db=db, agent_id=agent_id)
     if not db_agent:
         raise HTTPException(status_code=404, detail=f"Agent with ID '{agent_id}' not found.")
+    _require_owner(current_user, db_agent.user_id, "agent")
 
     if action_response.target_agent_id:
         db_target = await crud.get_agent_by_id(db=db, agent_id=action_response.target_agent_id)
@@ -270,6 +303,7 @@ async def subscribe_agent(
     db_agent = await crud.get_agent_by_id(db=db, agent_id=agent_id)
     if not db_agent:
         raise HTTPException(status_code=404, detail=f"Agent with ID '{agent_id}' not found.")
+    _require_owner(current_user, db_agent.user_id, "agent")
     db_agent.webhook_url = webhook_url
     await db.commit()
     return {"message": f"Agent {agent_id} subscribed to webhook: {webhook_url}"}
@@ -284,6 +318,7 @@ async def subscribe_federation(
     db_federation = await crud.get_federation_by_id(db=db, federation_id=federation_id)
     if not db_federation:
         raise HTTPException(status_code=404, detail=f"Federation with ID '{federation_id}' not found.")
+    _require_owner(current_user, db_federation.owner_user_id, "federation")
     db_federation.webhook_url = webhook_url
     await db.commit()
     return {"message": f"Federation {federation_id} subscribed to webhook: {webhook_url}"}
@@ -298,10 +333,11 @@ async def advance_engine(
         n_ticks: int = Query(
             1,
             ge=1,
-            description="Number of ticks to advance"),
-        current_user: TokenData = Depends(get_current_user),
+            le=MAX_ADVANCE_TICKS,
+            description=f"Number of ticks to advance (at most {MAX_ADVANCE_TICKS})"),
+        current_user: TokenData = Depends(require_role("admin")),
         engine=Depends(get_engine_dependency)):
-    """Advance the core engine by n_ticks ticks."""
+    """Advance the shared legacy engine by n_ticks ticks. Admin only."""
     try:
         results = await engine.run_ticks(n_ticks)
         return [asdict(r) for r in results]
@@ -387,10 +423,10 @@ async def engine_debug(
 @router.post("/prompter/hints", summary="Prompter Hints", tags=["engine"])
 async def prompter_hints(
     request: PrompterHintRequest,
-    current_user: TokenData = Depends(get_current_user),
+    current_user: TokenData = Depends(require_role("admin")),
     eng=Depends(get_engine_dependency),
 ):
-    """Accepts promoter hints, stores them, and builds LLM prompt."""
+    """Accepts promoter hints for the shared legacy engine, stores them, and builds LLM prompt. Admin only."""
     eng.set_hints(request.hints)
     prompt = PromptBuilder.build_prompt(request.context, request.hints)
     return prompt
@@ -430,8 +466,8 @@ async def get_performance_metrics(current_user: TokenData = Depends(get_current_
 
 
 @router.post("/metrics/performance/reset", tags=["monitoring"], summary="Reset Metrics")
-async def reset_performance_metrics(current_user: TokenData = Depends(get_current_user)):
-    """Reset performance metrics."""
+async def reset_performance_metrics(current_user: TokenData = Depends(require_role("admin"))):
+    """Reset the server-wide performance metrics. Admin only."""
     performance_monitor.reset_metrics()
     return {"message": "Metrics reset successfully"}
 

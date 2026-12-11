@@ -12,6 +12,7 @@ from dataclasses import asdict
 # Configure model and API base for local Ollama BEFORE importing engine
 os.environ["OPENAI_MODEL"] = "long-gemma:latest"
 os.environ["OPENAI_API_BASE"] = "http://127.0.0.1:11434/v1"
+os.environ.setdefault("LLMFED_USE_LLM", "1")  # the engine uses the LLM only when this is on
 
 
 engine = create_engine()

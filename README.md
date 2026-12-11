@@ -204,7 +204,7 @@ curl -X POST http://localhost:8091/agents \
     "federation_id": "<federation-id-from-above>"
   }'
 
-# Advance the simulation
+# Advance the simulation (admin only, at most 100 ticks per call)
 curl -X POST "http://localhost:8091/engine/advance?n_ticks=5"
 
 # View narrative logs

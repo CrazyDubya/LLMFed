@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from agent_service.database import SessionLocal
 from api_gateway.main import app  # noqa: E402
+from api_gateway.security import TokenData, get_current_user
 from models.game_models import GameFederationDB, ShowDB, WorldDB
 
 # Table creation for the agent-service tables happens once per session via
@@ -22,6 +23,9 @@ client = TestClient(
     base_url="http://localhost",
     raise_server_exceptions=False,
 )
+
+# The registered user the module client signs in as (filled by the fixture).
+ME = {"id": ""}
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -41,8 +45,27 @@ def _authenticated_client(_create_agent_service_tables):
             "password": "irrelevant",
         })
     token = resp.json()["access_token"]
+    ME["id"] = resp.json()["user"]["id"]
     client.headers["Authorization"] = f"Bearer {token}"
     yield
+
+
+@pytest.fixture
+def as_admin(monkeypatch):
+    """Sign the module client in as an admin for one test."""
+    monkeypatch.setitem(
+        app.dependency_overrides, get_current_user,
+        lambda: TokenData(user_id=ME["id"], username="core-admin", role="admin"),
+    )
+
+
+@pytest.fixture
+def as_someone_else(monkeypatch):
+    """Sign the module client in as a different player for one test."""
+    monkeypatch.setitem(
+        app.dependency_overrides, get_current_user,
+        lambda: TokenData(user_id="someone-else", username="someone", role="player"),
+    )
 
 
 def _unique(prefix: str = "") -> str:
@@ -184,7 +207,10 @@ class TestHealthRoutes:
         assert "endpoints" in body
         assert "timestamp" in body
 
-    def test_metrics_reset(self):
+    def test_metrics_reset_is_for_admins(self):
+        assert client.post("/metrics/performance/reset").status_code == 403
+
+    def test_metrics_reset(self, as_admin):
         resp = client.post("/metrics/performance/reset")
         assert resp.status_code == 200
         assert resp.json()["message"] == "Metrics reset successfully"
@@ -196,7 +222,7 @@ class TestHealthRoutes:
 
 def _agent_payload(**overrides):
     base = {
-        "user_id": "test-user-1",
+        "user_id": ME["id"],
         "name": _unique("Agent-"),
         "role": "participant",
         "gimmick_description": "A test wrestler",
@@ -270,7 +296,7 @@ def _fed_payload(**overrides):
         "name": _unique("Fed-"),
         "description": "A test federation",
         "tier": "independent",
-        "owner_user_id": "test-owner-1",
+        "owner_user_id": ME["id"],
     }
     base.update(overrides)
     return base
@@ -348,13 +374,31 @@ class TestFederationRoutes:
 # ---------------------------------------------------------------------------
 
 class TestEngineRoutes:
-    def test_engine_advance(self):
+    def test_engine_advance(self, as_admin):
         from unittest.mock import patch
         from core_engine.engine import Engine
         with patch.object(Engine, 'run_ticks', return_value=[]):
             resp = client.post("/engine/advance?n_ticks=1")
             assert resp.status_code == 200
             assert isinstance(resp.json(), list)
+
+    def test_engine_advance_is_for_admins(self):
+        from unittest.mock import patch
+        from core_engine.engine import Engine
+        with patch.object(Engine, 'run_ticks', return_value=[]) as run:
+            assert client.post("/engine/advance?n_ticks=1").status_code == 403
+            assert client.post("/prompter/hints", json={"context": {}, "hints": {}}).status_code == 403
+        run.assert_not_called()
+
+    def test_engine_advance_is_bounded(self, as_admin):
+        from unittest.mock import patch
+        from api_gateway.routes.core_routes import MAX_ADVANCE_TICKS
+        from core_engine.engine import Engine
+        with patch.object(Engine, 'run_ticks', return_value=[]) as run:
+            assert client.post(f"/engine/advance?n_ticks={MAX_ADVANCE_TICKS + 1}").status_code == 422
+            assert client.post("/engine/advance?n_ticks=0").status_code == 422
+            assert client.post(f"/engine/advance?n_ticks={MAX_ADVANCE_TICKS}").status_code == 200
+        run.assert_called_once_with(MAX_ADVANCE_TICKS)
 
     def test_engine_requests(self):
         resp = client.get("/engine/requests")
@@ -380,3 +424,62 @@ class TestEngineRoutes:
         assert {"agents", "engine_requests"}.issubset(body["tables"])
         assert body["engine_state"]["current_tick"] == app.state.engine.state.current_tick
         assert isinstance(body["engine_state"]["pending_requests"], int)
+
+
+# ---------------------------------------------------------------------------
+# Ownership of legacy agents and federations
+# ---------------------------------------------------------------------------
+
+class TestLegacyOwnership:
+    def test_cannot_create_for_someone_else(self):
+        resp = client.post("/agents", json=_agent_payload(user_id="someone-else"))
+        assert resp.status_code == 403
+        assert "yourself" in resp.json()["message"]
+        assert client.post("/federations", json=_fed_payload(owner_user_id="someone-else")).status_code == 403
+
+    def test_admin_may_create_for_someone_else(self, as_admin):
+        assert client.post("/agents", json=_agent_payload(user_id="someone-else")).status_code == 201
+        assert client.post("/federations", json=_fed_payload(owner_user_id="someone-else")).status_code == 201
+
+    def test_another_player_cannot_change_my_agent(self, monkeypatch):
+        agent_id = client.post("/agents", json=_agent_payload()).json()["agent_id"]
+        monkeypatch.setitem(
+            app.dependency_overrides, get_current_user,
+            lambda: TokenData(user_id="someone-else", username="someone", role="player"),
+        )
+        assert client.patch(f"/agents/{agent_id}", json={"name": "Stolen"}).status_code == 403
+        assert client.delete(f"/agents/{agent_id}").status_code == 403
+        assert client.post(f"/agents/{agent_id}/subscribe",
+                           params={"webhook_url": "http://example.invalid/hook"}).status_code == 403
+        assert client.post(f"/agents/{agent_id}/actions", json={
+            "event_id": "evt-1", "chosen_action_id": "punch",
+        }).status_code == 403
+        app.dependency_overrides.pop(get_current_user)
+        resp = client.get(f"/agents/{agent_id}")
+        assert resp.status_code == 200
+        assert resp.json()["name"] != "Stolen"
+
+    def test_another_player_cannot_change_or_delete_my_federation(self, monkeypatch):
+        fed_id = client.post("/federations", json=_fed_payload()).json()["federation_id"]
+        monkeypatch.setitem(
+            app.dependency_overrides, get_current_user,
+            lambda: TokenData(user_id="someone-else", username="someone", role="player"),
+        )
+        assert client.patch(f"/federations/{fed_id}", json={"name": _unique("Stolen-")}).status_code == 403
+        assert client.delete(f"/federations/{fed_id}").status_code == 403
+        assert client.post(f"/federations/{fed_id}/subscribe",
+                           params={"webhook_url": "http://example.invalid/hook"}).status_code == 403
+        app.dependency_overrides.pop(get_current_user)
+        assert client.get(f"/federations/{fed_id}").status_code == 200
+
+    def test_admin_may_delete_any_federation(self, monkeypatch):
+        fed_id = client.post("/federations", json=_fed_payload()).json()["federation_id"]
+        monkeypatch.setitem(
+            app.dependency_overrides, get_current_user,
+            lambda: TokenData(user_id="an-admin", username="admin", role="admin"),
+        )
+        assert client.delete(f"/federations/{fed_id}").status_code == 204
+
+    def test_missing_items_still_404_for_outsiders(self, as_someone_else):
+        assert client.patch("/agents/nonexistent-id", json={"name": "X"}).status_code == 404
+        assert client.delete("/federations/nonexistent-id").status_code == 404

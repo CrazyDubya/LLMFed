@@ -32,6 +32,7 @@ from agent_service.database import AsyncSessionLocal
 from agent_service.crud import get_agents
 from sqlalchemy import select
 from llm_abstraction import get_llm
+from game_service import llm_policy
 
 logger = logging.getLogger(__name__)
 
@@ -202,19 +203,23 @@ class Engine:
             return await self._run_ticks_locked(n)
 
     async def _run_ticks_locked(self, n: int) -> List[TickResult]:
-        results: List[TickResult] = []
         async with AsyncSessionLocal() as db:
             try:
-                for _ in range(n):
-                    tick_results = await self._process_one_tick(db)
-                    if tick_results is None:
-                        # Finisher ended the match
-                        break
-                    results.extend(tick_results)
-                return results
+                with llm_policy.legacy_scope():
+                    return await self._run_ticks_in_scope(db, n)
             except Exception:
                 await db.rollback()
                 raise
+
+    async def _run_ticks_in_scope(self, db, n: int) -> List[TickResult]:
+        results: List[TickResult] = []
+        for _ in range(n):
+            tick_results = await self._process_one_tick(db)
+            if tick_results is None:
+                # Finisher ended the match
+                break
+            results.extend(tick_results)
+        return results
 
     async def get_pending_requests(self) -> list:
         """Get pending requests from database."""
@@ -279,8 +284,14 @@ class Engine:
 
         # Call LLM — permanent errors (auth/config) propagate;
         # transient errors are handled inside generate_action_async via fallback.
-        prompt_payload = PromptBuilder.build_prompt_dict(context, self.promoter_hints)
-        action_data = await self.llm_client.generate_action_async(prompt_payload)
+        # The LLM is used only when the server allows it and today's legacy
+        # budget isn't spent; otherwise the dispatcher picks a stub action.
+        if llm_policy.allowed(llm_policy.LEGACY_FEATURE):
+            prompt_payload = PromptBuilder.build_prompt_dict(context, self.promoter_hints)
+            action_data = await self.llm_client.generate_action_async(prompt_payload)
+        else:
+            stub = self.dispatcher.choose_action()
+            action_data = {"action_id": stub.action_id, "description": stub.description, "meta": stub.meta}
 
         # Persist engine request
         self._persist_engine_request(db, request_id, agent_id, tick_index, context)

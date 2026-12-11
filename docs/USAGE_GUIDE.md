@@ -117,6 +117,13 @@ curl -X PATCH http://localhost:8091/agents/{agent_id} \
 ### Engine Control
 
 #### Advance Simulation
+The legacy engine is shared by everyone on the server, so advancing it and
+setting promoter hints need an admin account, and one call runs at most 100
+ticks. Its agents use the LLM only when `LLMFED_USE_LLM` is on, up to
+`LLMFED_LEGACY_DAILY_BUDGET_USD` a day (default $1). Agents and federations
+can be created only for yourself, and changed or deleted only by their owner
+or an admin.
+
 ```bash
 curl -X POST "http://localhost:8091/engine/advance?n_ticks=5"
 ```

@@ -215,6 +215,8 @@ print(f"Pending requests: {status['pending_requests_count']}")
 
 ### Advance Simulation
 
+Admin only; one call runs at most 100 ticks.
+
 ```bash
 # Advance by 1 tick
 curl -X POST http://localhost:8091/engine/advance?n_ticks=1
