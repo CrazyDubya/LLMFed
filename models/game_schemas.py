@@ -685,6 +685,7 @@ class ShowSegmentResponse(BaseModel):
     )
     promo_speaker: Optional[PromoWrestlerSummary] = None
     promo_target: Optional[PromoWrestlerSummary] = None
+    booked_by_federation_id: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -706,12 +707,27 @@ class MatchResultResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class JointShowSide(BaseModel):
+    federation_id: str
+    name: str
+
+
+class JointShowInfo(BaseModel):
+    """A joint supershow: each promoter books their own half of the card."""
+    deal_id: str
+    host: JointShowSide
+    guest: JointShowSide
+    guest_share: int
+    segments_each: int
+
+
 class ShowCardResponse(BaseModel):
     show: ShowResponse
     segments: List[ShowSegmentResponse] = []
     # On a brand's show: the brand's name and who may be booked (its wrestlers plus anyone with no brand)
     brand_name: Optional[str] = None
     brand_wrestler_ids: Optional[List[str]] = None
+    joint: Optional[JointShowInfo] = None
 
 
 class CardReorderRequest(BaseModel):

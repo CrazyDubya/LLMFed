@@ -1,10 +1,11 @@
 import { useEffect, useId, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, type DealProposal, type DealStatus, type FederationDeals, type PromoterDeal } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 
 export const DEAL_STATUS_LABELS: Record<DealStatus, string> = {
   proposed: 'Waiting for an answer',
-  active: 'On loan',
+  active: 'Under way',
   completed: 'Done',
   declined: 'Declined',
   withdrawn: 'Withdrawn',
@@ -36,13 +37,28 @@ export function describeDeal(deal: PromoterDeal, viewerId: string): string {
     const cashText = cash > 0 ? ` You pay ${dollars(cash)}.` : cash < 0 ? ` You receive ${dollars(-cash)}.` : '';
     return `You give ${pay(give)}. You get ${pay(get)}.${cashText}`;
   }
+  if (deal.kind === 'supershow' && deal.supershow) {
+    const s = deal.supershow;
+    const host = s.you_host ? 'you host' : `${fedName(s.host_federation_id)} hosts`;
+    const share = s.you_host ? `${s.guest_share}% of the gate goes to ${fedName(s.guest_federation_id)}`
+      : `you get ${s.guest_share}% of the gate`;
+    const settled = s.gate != null ? ` The gate was ${dollars(s.gate)}, so ${dollars(s.guest_cut)} went to the guest.` : '';
+    return `Joint supershow: ${s.show_name} on ${s.show_date}, ${host}. Each side books ${s.segments_each} `
+      + `segments, and ${share}.${settled}`;
+  }
   return 'A deal';
 }
 
-type Mode = 'lend' | 'borrow' | 'trade';
+type Mode = 'lend' | 'borrow' | 'trade' | 'supershow';
+
+export const DEAL_KIND_LABELS: Record<PromoterDeal['kind'], string> = {
+  loan: 'Loan',
+  trade: 'Trade',
+  supershow: 'Joint supershow',
+};
 
 /**
- * Loans and trades with other human promoters in the world. Shows nothing in a
+ * Loans, trades and joint supershows with other human promoters in the world. Shows nothing in a
  * world with no other player promotion. Reloads when `dayKey` changes.
  */
 export default function DealsPanel({ federationId, dayKey }: { federationId: string; dayKey?: string | null }) {
@@ -59,6 +75,9 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
   const [get, setGet] = useState<string[]>([]);
   const [cash, setCash] = useState('0');
   const [cashFrom, setCashFrom] = useState<'you' | 'them'>('you');
+  const [showId, setShowId] = useState('');
+  const [guestShare, setGuestShare] = useState(50);
+  const [segmentsEach, setSegmentsEach] = useState(4);
 
   function load(signal?: AbortSignal) {
     return api.getFederationDeals(federationId, signal)
@@ -88,6 +107,11 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
   const picked = pickFrom.find(w => w.wrestler_id === wrestlerId);
   const maxWeeks = Math.min(data?.limits.max_loan_weeks ?? 8, picked?.max_loan_weeks ?? 8);
   const maxEach = data?.limits.max_trade_each ?? 3;
+  const shows = data?.shows ?? [];
+  const minShare = data?.limits.min_guest_share ?? 10;
+  const maxShare = data?.limits.max_guest_share ?? 90;
+  const minSegments = data?.limits.min_segments_each ?? 2;
+  const maxSegments = data?.limits.max_segments_each ?? 6;
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
@@ -103,7 +127,12 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
 
   function propose() {
     let proposal: DealProposal;
-    if (mode === 'trade') {
+    if (mode === 'supershow') {
+      proposal = {
+        kind: 'supershow', partner_federation_id: partnerId,
+        supershow: { show_id: showId, guest_share: guestShare, segments_each: segmentsEach },
+      };
+    } else if (mode === 'trade') {
       const amount = Number(cash) || 0;
       proposal = {
         kind: 'trade', partner_federation_id: partnerId,
@@ -118,6 +147,7 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
     void run(async () => {
       await api.proposeDeal(federationId, proposal);
       setWrestlerId('');
+      setShowId('');
       setGive([]);
       setGet([]);
     });
@@ -129,14 +159,20 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
 
   const open = (data?.deals ?? []).filter(d => d.status === 'proposed' || d.status === 'active');
   const closed = (data?.deals ?? []).filter(d => d.status !== 'proposed' && d.status !== 'active').slice(0, 5);
-  const canPropose = !!partnerId && (mode === 'trade' ? give.length + get.length > 0 : !!wrestlerId && weeks <= maxWeeks);
+  const shareOk = guestShare >= minShare && guestShare <= maxShare;
+  const segmentsOk = segmentsEach >= minSegments && segmentsEach <= maxSegments;
+  const canPropose = !!partnerId && (
+    mode === 'supershow' ? !!showId && shareOk && segmentsOk
+      : mode === 'trade' ? give.length + get.length > 0
+        : !!wrestlerId && weeks <= maxWeeks);
 
   return (
     <section aria-label="Deals with other promoters" className="bg-panel rounded-lg border border-gray-800 p-4 mb-4">
       <h2 className="font-semibold text-white">Deals with other promoters</h2>
       <p className="mt-1 text-xs text-gray-500">
-        Loan a wrestler for up to {data?.limits.max_loan_weeks ?? 8} weeks or trade wrestlers. Nothing happens until the
-        other promoter accepts, and offers lapse after {data?.limits.respond_days ?? 7} days. Champions can&apos;t be dealt.
+        Loan a wrestler for up to {data?.limits.max_loan_weeks ?? 8} weeks, trade wrestlers, or co-promote one of your shows.
+        Nothing happens until the other promoter accepts, and offers lapse after {data?.limits.respond_days ?? 7} days.
+        Champions can&apos;t be dealt.
       </p>
       {error && <p role="alert" className="mt-3 text-sm text-red-400">{error}</p>}
       {!data && !error && <p className="mt-3 text-sm text-gray-500">Loading…</p>}
@@ -147,13 +183,21 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
             <li key={deal.id} className="rounded border border-gray-800 p-3 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-white font-medium">
-                  {deal.kind === 'loan' ? 'Loan' : 'Trade'} {deal.you_proposed ? `offered to ${deal.partner.name}` : `from ${deal.proposer.name}`}
+                  {DEAL_KIND_LABELS[deal.kind]} {deal.you_proposed ? `offered to ${deal.partner.name}` : `from ${deal.proposer.name}`}
                 </span>
                 <span className="text-xs text-gray-400">
                   {deal.status === 'active' ? `Until ${deal.ends_on}` : `Answer by ${deal.respond_by}`}
                 </span>
               </div>
               <p className="mt-1 text-gray-300">{describeDeal(deal, federationId)}</p>
+              {deal.kind === 'supershow' && deal.status === 'active' && deal.supershow && (
+                <Link
+                  to={`/show/${deal.supershow.show_id}/book`}
+                  className="mt-2 inline-block text-xs text-amber-300 underline hover:text-amber-200"
+                >
+                  Book your half of {deal.supershow.show_name}
+                </Link>
+              )}
               {(deal.can_answer || deal.can_withdraw) && (
                 <div className="mt-2 flex flex-wrap gap-2">
                   {deal.can_answer && (
@@ -210,7 +254,10 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
               {data.partners.map(p => <option key={p.federation_id} value={p.federation_id}>{p.name}</option>)}
             </select>
             <div role="radiogroup" aria-label="Kind of deal" className="flex gap-3 text-xs text-gray-300">
-              {([['lend', 'Lend one of yours'], ['borrow', 'Borrow one of theirs'], ['trade', 'Trade']] as const).map(([value, label]) => (
+              {([
+                ['lend', 'Lend one of yours'], ['borrow', 'Borrow one of theirs'], ['trade', 'Trade'],
+                ['supershow', 'Joint supershow'],
+              ] as const).map(([value, label]) => (
                 <label key={value} className="flex items-center gap-1">
                   <input
                     type="radio"
@@ -224,7 +271,45 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
             </div>
           </div>
 
-          {mode !== 'trade' ? (
+          {mode === 'supershow' ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="text-xs text-gray-400" htmlFor={`${formId}-show`}>Your show</label>
+              <select
+                id={`${formId}-show`}
+                value={showId}
+                onChange={e => setShowId(e.target.value)}
+                className="rounded border border-gray-700 bg-black px-2 py-1 text-white"
+              >
+                <option value="">Pick one</option>
+                {shows.map(s => <option key={s.show_id} value={s.show_id}>{s.name} ({s.game_date})</option>)}
+              </select>
+              <label className="text-xs text-gray-400" htmlFor={`${formId}-segments`}>Segments each</label>
+              <input
+                id={`${formId}-segments`}
+                type="number"
+                min={minSegments}
+                max={maxSegments}
+                value={segmentsEach}
+                onChange={e => setSegmentsEach(Number(e.target.value))}
+                className="w-16 rounded border border-gray-700 bg-black px-2 py-1 text-white"
+              />
+              <label className="text-xs text-gray-400" htmlFor={`${formId}-share`}>Their share of the gate (%)</label>
+              <input
+                id={`${formId}-share`}
+                type="number"
+                min={minShare}
+                max={maxShare}
+                value={guestShare}
+                onChange={e => setGuestShare(Number(e.target.value))}
+                className="w-16 rounded border border-gray-700 bg-black px-2 py-1 text-white"
+              />
+              <p className="w-full text-xs text-gray-500">
+                {shows.length === 0
+                  ? 'You need an upcoming show at least a day away to host one.'
+                  : 'You host and they book half the card with their own wrestlers. The gate splits after the show runs.'}
+              </p>
+            </div>
+          ) : mode !== 'trade' ? (
             <div className="flex flex-wrap items-center gap-3">
               <label className="text-xs text-gray-400" htmlFor={`${formId}-wrestler`}>Wrestler</label>
               <select
@@ -322,7 +407,7 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
         <ul className="mt-4 space-y-1 text-xs text-gray-400">
           {closed.map(deal => (
             <li key={deal.id}>
-              {deal.kind === 'loan' ? 'Loan' : 'Trade'} with {deal.you_proposed ? deal.partner.name : deal.proposer.name}:{' '}
+              {DEAL_KIND_LABELS[deal.kind]} with {deal.you_proposed ? deal.partner.name : deal.proposer.name}:{' '}
               {DEAL_STATUS_LABELS[deal.status]}{deal.decided_on && ` on ${deal.decided_on}`}
             </li>
           ))}
