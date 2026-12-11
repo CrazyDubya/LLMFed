@@ -1,0 +1,5 @@
+- **Fight poster look:** the web UI moves from the cool blue-black arena look to warm black pages with poster lettering. Page and panel headings are set in Anton capitals, and body text in Inter. Both fonts ship with the app, so nothing loads from outside.
+- **Rust red highlights:** every amber highlight, link, focus ring and "yours" marker is now rust red. Light shades pass 4.5:1 as text on the dark pages, and white text passes on the button red.
+- **Square corners and hard shadows:** corners are square apart from pills and dots, and panels and main buttons carry a hard offset shadow like a pasted-up print. Main buttons read in capitals.
+- **Warm greys:** the grey ramp takes Tailwind's warm stone values at the same lightness, so text contrast is unchanged. The last few hard-coded blue-black panels now use the colour tokens.
+- **Navigation:** the sidebar marks the current screen with a rust bar, and the phone bottom bar sits under a cream rule.
