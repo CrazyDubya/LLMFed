@@ -352,7 +352,7 @@ export default function GameSetupPage() {
         </div>
 
         {step === 'mode' && (
-          <div className="grid grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
             <button
               onClick={() => setStep('promoter')}
               className="bg-panel rounded-lg p-8 border border-gray-800 hover:border-amber-500 transition-colors text-left group"
@@ -445,7 +445,7 @@ export default function GameSetupPage() {
                   placeholder="A fierce competitor who..."
                 />
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="text-sm text-gray-400 block mb-1">Wrestling Style</label>
                   <select

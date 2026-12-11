@@ -30,3 +30,17 @@ body {
 #root {
   min-height: 100vh;
 }
+
+/*
+ * On touch screens, give buttons and form controls a finger-sized minimum
+ * height. Text-style buttons (underlined, inside a sentence) keep their size.
+ */
+@layer base {
+  @media (pointer: coarse) {
+    button:not(.underline),
+    select,
+    input:not([type='checkbox']):not([type='radio']):not([type='range']) {
+      min-height: 2.5rem;
+    }
+  }
+}

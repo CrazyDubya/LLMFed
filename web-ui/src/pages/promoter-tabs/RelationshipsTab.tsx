@@ -46,7 +46,7 @@ export default function RelationshipsTab({
       {showManagerForm && (
         <div className="bg-panel rounded-lg border border-cyan-800/50 p-5">
           <h3 className="text-cyan-300 font-semibold mb-4">Create New Manager</h3>
-          <div className="grid grid-cols-3 gap-4 mb-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
             <div>
               <label className="text-xs text-gray-400 block mb-1">Name</label>
               <input
@@ -116,7 +116,7 @@ export default function RelationshipsTab({
       {showAssignForm && (
         <div className="bg-panel rounded-lg border border-green-800/50 p-5">
           <h3 className="text-green-300 font-semibold mb-4">Assign Manager to Client</h3>
-          <div className="grid grid-cols-3 gap-4 mb-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
             <div>
               <label className="text-xs text-gray-400 block mb-1">Manager</label>
               <select

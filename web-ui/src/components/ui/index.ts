@@ -5,4 +5,5 @@ export { Field, inputClass, type FieldProps } from './Field';
 export { Badge, AlignmentBadge, RoleBadge, HeatBar, type BadgeTone } from './Badge';
 export { EmptyState } from './EmptyState';
 export { Skeleton } from './Skeleton';
+export { CheckboxList, type CheckboxOption, type CheckboxListProps } from './CheckboxList';
 export { cx } from './cx';
