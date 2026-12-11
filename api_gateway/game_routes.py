@@ -23,6 +23,7 @@ from api_gateway.routes.vision_routes import router as vision_router
 from api_gateway.routes.social_routes import router as social_router
 from api_gateway.routes.timeline_routes import router as timeline_router
 from api_gateway.routes.renewal_routes import router as renewal_router
+from api_gateway.routes.deal_routes import router as deal_router
 from api_gateway.routes.talk_routes import router as talk_router
 from api_gateway.routes.card_draft_routes import router as card_draft_router
 from api_gateway.routes.advance_routes import router as advance_router
@@ -58,6 +59,7 @@ router.include_router(vision_router)
 router.include_router(social_router)
 router.include_router(timeline_router)
 router.include_router(renewal_router)
+router.include_router(deal_router)
 router.include_router(talk_router)
 router.include_router(card_draft_router)
 router.include_router(advance_router)

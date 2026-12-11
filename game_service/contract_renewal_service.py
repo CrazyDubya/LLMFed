@@ -192,6 +192,8 @@ def open_early(db: Session, contract: ContractDB, wrestler: GameWrestlerDB, game
     """Open talks before the window, when a promoter raises the contract backstage."""
     if contract.status != "active" or not contract.end_date or contract.end_date <= game_date:
         raise ValueError(f"{wrestler.name} has no deal with an end date to talk about.")
+    if contract.loan_deal_id:
+        raise ValueError(f"{wrestler.name} is here on loan, so their contract isn't yours to talk about.")
     if talks_for(db, contract) is not None:
         raise ValueError(f"Contract talks with {wrestler.name} are already under way.")
     return _new_renewal(db, contract, wrestler, game_date)
@@ -219,6 +221,7 @@ def process_renewals(db: Session, world: WorldDB, game_date: str,
     ).join(GameFederationDB, GameFederationDB.id == ContractDB.federation_id).filter(
         ContractDB.world_id == world.id,
         ContractDB.status == "active",
+        ContractDB.loan_deal_id.is_(None),  # a loan ends on its own date
         ContractDB.end_date.isnot(None),
         ContractDB.end_date > game_date,
         ContractDB.end_date <= window_end,

@@ -20,7 +20,7 @@ from game_service.ticker_query_helpers import (
 )
 from game_service import (
     backstage_talk_service, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
-    multiplayer_service, rng, tick_feed,
+    multiplayer_service, promoter_deal_service, rng, tick_feed,
 )
 from models.core_models import PlayerDB
 from models import ids
@@ -206,7 +206,12 @@ class WorldTicker:
         # 6. Random world events
         self._world_events(new_date)
 
-        # 7. Contract management: renewal talks first, so a deal signed today
+        # 7. Contract management. Deals first, so a loaned wrestler is home
+        # before their contract is looked at.
+        self._safe_tick("Promoter deals", lambda: promoter_deal_service.process_deals(
+            self.db, self.world, new_date, self._log_event, self._private_event,
+        ))
+        # Then renewal talks, so a deal signed today
         # extends the contract before expiry looks at it.
         self._safe_tick("Contract renewals", lambda: contract_renewal_service.process_renewals(
             self.db, self.world, new_date, self._log_event, self._private_event,
@@ -750,6 +755,7 @@ class WorldTicker:
         expiring = self.db.query(ContractDB).filter(
             ContractDB.world_id == self.world.id,
             ContractDB.status == "active",
+            ContractDB.loan_deal_id.is_(None),  # loans end in promoter_deal_service
             ContractDB.end_date != None,
             ContractDB.end_date <= game_date,
         ).all()

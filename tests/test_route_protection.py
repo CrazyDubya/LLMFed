@@ -31,7 +31,8 @@ from models.federation_models import ContractRenewalDB
 from models.core_models import UserDB, WorldSpectatorDB
 from models.db_models import Base
 from models.game_models import (
-    ChampionshipDB, ContractDB, GameWrestlerDB, MatchDB, PlayerActionDB, WorldDB,
+    ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, PlayerActionDB, PromoterDealDB,
+    WorldDB,
 )
 
 OWNER, OUTSIDER = "owner-user", "outsider-user"
@@ -239,8 +240,17 @@ def _seed(w: World) -> None:
             ask_salary=contract.salary_weekly or 1000.0, deadline=today, opened_date=today)
         db.add(renewal)
         db.commit()
+        other = db.query(GameFederationDB).filter(
+            GameFederationDB.world_id == wid, GameFederationDB.id != fid).first()
+        deal = PromoterDealDB(
+            world_id=wid, kind="trade", proposer_federation_id=fid, partner_federation_id=other.id,
+            terms={"give_wrestler_ids": [], "get_wrestler_ids": [], "cash": 0, "salaries": {}},
+            proposed_on=today, respond_by=today)
+        db.add(deal)
+        db.commit()
         ids["intent_id"] = intent.id
         ids["renewal_id"] = renewal.id
+        ids["deal_id"] = deal.id
     ids["today"] = today
     year, month, day = (int(x) for x in today.split("-"))
     ids["later"] = f"{year + 1}-{month:02d}-{min(day, 28):02d}"

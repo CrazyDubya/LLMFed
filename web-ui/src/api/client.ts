@@ -663,6 +663,66 @@ export interface FederationRenewals {
   renewals: ContractRenewal[];
 }
 
+// Deals between player promoters: loans and trades
+export type DealStatus = 'proposed' | 'active' | 'completed' | 'declined' | 'withdrawn' | 'expired' | 'void';
+
+export interface DealWrestler {
+  wrestler_id: string;
+  name: string;
+  salary_weekly?: number | null;
+}
+
+export interface PromoterDeal {
+  id: string;
+  kind: 'loan' | 'trade';
+  status: DealStatus;
+  proposer: { federation_id: string; name: string };
+  partner: { federation_id: string; name: string };
+  you_proposed: boolean;
+  can_answer: boolean;
+  can_withdraw: boolean;
+  proposed_on: string;
+  respond_by: string;
+  decided_on: string | null;
+  starts_on: string | null;
+  ends_on: string | null;
+  outcome: string | null;
+  loan?: {
+    wrestler: DealWrestler;
+    lender_federation_id: string;
+    borrower_federation_id: string;
+    weeks: number;
+    fee: number;
+    salary_weekly: number;
+  };
+  trade?: { give: DealWrestler[]; get: DealWrestler[]; cash: number };
+}
+
+export interface DealableWrestler {
+  wrestler_id: string;
+  name: string;
+  contract_end_date: string | null;
+  max_loan_weeks: number;
+}
+
+export interface FederationDeals {
+  federation_id: string;
+  game_date: string;
+  limits: { min_loan_weeks: number; max_loan_weeks: number; max_trade_each: number; respond_days: number };
+  roster: DealableWrestler[];
+  partners: { federation_id: string; name: string; roster: DealableWrestler[] }[];
+  deals: PromoterDeal[];
+  waiting_on_you: number;
+}
+
+export type DealProposal =
+  | { kind: 'loan'; partner_federation_id: string; loan: { wrestler_id: string; weeks: number; fee: number } }
+  | {
+    kind: 'trade';
+    partner_federation_id: string;
+    trade: { give_wrestler_ids: string[]; get_wrestler_ids: string[]; cash: number };
+  };
+
 // Career so far: a wrestler's compacted memories
 export interface CareerMemory {
   id: string;
@@ -1977,6 +2037,18 @@ export const api = {
 
   answerRenewal: (renewalId: string, move: 'accept' | 'accept-counter' | 'release' | 'walk') =>
     request<ContractRenewal>(`/renewals/${encodeURIComponent(renewalId)}/${move}`, { method: 'POST' }),
+
+  // Deals between player promoters
+  getFederationDeals: (fedId: string, signal?: AbortSignal) =>
+    request<FederationDeals>(`/federations/${encodeURIComponent(fedId)}/deals`, { signal }),
+
+  proposeDeal: (fedId: string, proposal: DealProposal) =>
+    request<PromoterDeal>(`/federations/${encodeURIComponent(fedId)}/deals`, {
+      method: 'POST', body: JSON.stringify(proposal),
+    }),
+
+  answerDeal: (dealId: string, move: 'accept' | 'decline' | 'withdraw') =>
+    request<PromoterDeal>(`/deals/${encodeURIComponent(dealId)}/${move}`, { method: 'POST' }),
 
   // Creative plan
   getFederationVision: (fedId: string, signal?: AbortSignal) =>

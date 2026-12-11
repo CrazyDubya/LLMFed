@@ -35,6 +35,7 @@ import AudiencePanel from './promoter-tabs/AudiencePanel';
 import TalentOffersTab from './promoter-tabs/TalentOffersTab';
 import BackstagePanel from '../components/BackstagePanel';
 import RenewalsPanel from '../components/RenewalsPanel';
+import DealsPanel from '../components/DealsPanel';
 import LockerRoomTab from './promoter-tabs/LockerRoomTab';
 import CreativeTab from './promoter-tabs/CreativeTab';
 import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge } from '../components/ui';
@@ -379,6 +380,7 @@ export default function PromoterDashboard() {
         {tab === 'talent' && federationId && (
           <>
             <RenewalsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <DealsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <BackstagePanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <PitchInboxPanel worldId={worldId} dayKey={worldData?.current_game_date} />
             <SchoolPanel worldId={worldId} dayKey={worldData?.current_game_date} />

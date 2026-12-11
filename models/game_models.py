@@ -23,6 +23,7 @@ from models.audit_models import *      # noqa: F401,F403
 from models.intent_models import *     # noqa: F401,F403
 from models.memory_models import *     # noqa: F401,F403
 from models.talk_models import *       # noqa: F401,F403
+from models.deal_models import *       # noqa: F401,F403
 from models.tape_models import *       # noqa: F401,F403
 from models.season_models import *     # noqa: F401,F403
 from models.career_models import *  # noqa: F401,F403
