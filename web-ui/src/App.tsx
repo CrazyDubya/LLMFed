@@ -63,7 +63,7 @@ function AppRoutes() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/setup" element={<ProtectedRoute><GameSetupPage /></ProtectedRoute>} />
-      <Route path="/promoter" element={<ProtectedRoute><PromoterDashboard /></ProtectedRoute>} />
+      <Route path="/promoter/:screen?" element={<ProtectedRoute><PromoterDashboard /></ProtectedRoute>} />
       <Route path="/wrestler" element={<ProtectedRoute><WrestlerDashboard /></ProtectedRoute>} />
       <Route path="/play" element={<ProtectedRoute><GameRoute /></ProtectedRoute>} />
       <Route path="/show/:showId" element={<ProtectedRoute><ShowViewerPage /></ProtectedRoute>} />

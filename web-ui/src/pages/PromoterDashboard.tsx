@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useGame } from '../context/GameContext';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket } from '../hooks/useWorldSocket';
@@ -50,6 +50,33 @@ const TAB_LABELS: Record<TabKey, string> = {
   news: 'News',
 };
 
+// Each screen has its own address, so Back, refresh and shared links land
+// on the same screen. The War Room is the bare /promoter address.
+const TAB_SLUGS: Record<TabKey, string> = {
+  warroom: '',
+  lockerroom: 'locker-room',
+  creative: 'creative',
+  roster: 'roster',
+  freeagents: 'free-agents',
+  talent: 'talent-offers',
+  shows: 'shows',
+  titles: 'titles',
+  storylines: 'storylines',
+  factions: 'factions',
+  relationships: 'relationships',
+  news: 'news',
+};
+
+function tabPath(tab: TabKey): string {
+  return tab === 'warroom' ? '/promoter' : `/promoter/${TAB_SLUGS[tab]}`;
+}
+
+function tabFromSlug(slug: string | undefined): TabKey | null {
+  if (!slug) return 'warroom';
+  const match = (Object.keys(TAB_SLUGS) as TabKey[]).find(key => key !== 'warroom' && TAB_SLUGS[key] === slug);
+  return match ?? null;
+}
+
 export default function PromoterDashboard() {
   const { worldId, federationId, clearGame } = useGame();
   const navigate = useNavigate();
@@ -70,7 +97,9 @@ export default function PromoterDashboard() {
   const roundedBudgetMagnitude = Math.round(Math.abs(budget));
   const isNegativeBudget = budget < 0 && roundedBudgetMagnitude > 0;
 
-  const [tab, setTab] = useState<TabKey>('warroom');
+  const { screen } = useParams<{ screen?: string }>();
+  const tab: TabKey = tabFromSlug(screen) ?? 'warroom';
+  const setTab = (next: TabKey) => navigate(tabPath(next));
   // In a shared world only the host (or a ready check) moves the day on.
   const [canAdvance, setCanAdvance] = useState(true);
   const lockerRoom = useLockerRoom(federationId, worldData?.current_game_date);
@@ -105,6 +134,10 @@ export default function PromoterDashboard() {
   const managerMap: Record<string, string> = {};
   for (const b of managerBonds) {
     managerMap[b.client_wrestler_id] = b.manager_name;
+  }
+
+  if (screen && !tabFromSlug(screen)) {
+    return <Navigate to="/promoter" replace />;
   }
 
   if (!worldId || !federationId) {
@@ -167,11 +200,12 @@ export default function PromoterDashboard() {
 
       {/* Tabs */}
       <div className="max-w-7xl mx-auto px-6 mt-6">
-        <div className="flex gap-1 mb-6 flex-wrap">
+        <nav aria-label="Promoter screens" className="flex gap-1 mb-6 flex-wrap">
           {(Object.keys(TAB_LABELS) as TabKey[]).map(t => (
-            <button
+            <Link
               key={t}
-              onClick={() => setTab(t)}
+              to={tabPath(t)}
+              aria-current={tab === t ? 'page' : undefined}
               className={`px-4 py-2 rounded-t text-sm ${tab === t ? 'bg-panel text-amber-400 border-t border-x border-gray-800' : 'text-gray-500 hover:text-gray-300'}`}
             >
               {TAB_LABELS[t]}
@@ -183,9 +217,9 @@ export default function PromoterDashboard() {
               {t === 'roster' && ` (${roster.length})`}
               {t === 'freeagents' && ` (${freeAgents.length})`}
               {t === 'factions' && stables.length > 0 && ` (${stables.length})`}
-            </button>
+            </Link>
           ))}
-        </div>
+        </nav>
 
         {/* ========== WAR ROOM TAB ========== */}
         {tab === 'warroom' && (

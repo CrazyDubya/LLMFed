@@ -138,7 +138,7 @@ it('keeps all roster columns in a horizontally scrollable region', async () => {
     .forEach(([key, value]) => localStorage.setItem(key, value));
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Roster (1)' }));
+  fireEvent.click(await screen.findByRole('link', { name: 'Roster (1)' }));
 
   const region = screen.getByRole('region', { name: 'Roster' });
   expect(region.classList.contains('overflow-x-auto')).toBe(true);
@@ -196,7 +196,7 @@ it('shows the reigning champion and distinguishes vacant titles', async () => {
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
-  fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Titles' }));
 
   const title = (name: string) => within(screen.getByRole('heading', { name }).parentElement!);
   expect(title('World Championship').getByText('Ivy Steel')).toBeDefined();
@@ -245,7 +245,7 @@ it('loads reign history only when a title disclosure opens', async () => {
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
-  fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Titles' }));
   const historyRequests = () => fetchMock.mock.calls.map(([path]) => path).filter(path => path.endsWith('/history'));
   expect(historyRequests()).toEqual([]);
 
@@ -316,7 +316,7 @@ it('shows a newly booked show with its Build Card action after the dashboard rel
   window.history.replaceState(null, '', '/promoter');
   const dashboard = render(<App />);
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
-  fireEvent.click(screen.getByRole('button', { name: 'Shows' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Shows' }));
   expect(screen.getByRole('heading', { name: 'Future Event 1' })).toBeTruthy();
   expect(screen.queryByRole('heading', { name: created.name })).toBeNull();
 
@@ -327,7 +327,7 @@ it('shows a newly booked show with its Build Card action after the dashboard rel
   dashboard.unmount();
   render(<App />);
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
-  fireEvent.click(screen.getByRole('button', { name: 'Shows' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Shows' }));
   const newShow = screen.getByRole('heading', { name: created.name }).parentElement!.parentElement!;
   expect(screen.getByRole('heading', { name: 'Future Event 1' })).toBeTruthy();
   fireEvent.click(within(newShow).getByRole('button', { name: 'Build Card' }));
@@ -359,7 +359,7 @@ it('links to a new card even when all 20 listed shows are scheduled sooner', asy
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
-  fireEvent.click(screen.getByRole('button', { name: 'Shows' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Shows' }));
   fireEvent.change(screen.getByLabelText('Show date'), { target: { value: '2026-01-12' } });
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Book New Show' })));
   expect(screen.queryByRole('heading', { name: 'Summit Live Event' })).toBeNull();
@@ -391,7 +391,7 @@ it('prefills setup from a show preset while leaving the booking date under promo
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
-  fireEvent.click(screen.getByRole('button', { name: 'Shows' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Shows' }));
   const date = screen.getByLabelText<HTMLInputElement>('Show date');
   fireEvent.change(date, { target: { value: '2026-01-12' } });
   await screen.findByRole('option', { name: 'Saturday Spotlight' });
@@ -436,7 +436,7 @@ it('ignores repeat show bookings until the create request and dashboard refresh 
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
-  fireEvent.click(screen.getByRole('button', { name: 'Shows' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Shows' }));
 
   const bookButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Book New Show' });
   act(() => {
@@ -509,7 +509,7 @@ it('shows written world news separately from the Live Feed', async () => {
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
-  fireEvent.click(screen.getByRole('button', { name: 'News' }));
+  fireEvent.click(screen.getByRole('link', { name: 'News' }));
 
   const [dirtSheet, showResults] = await screen.findAllByRole('article');
   const article = within(dirtSheet);
@@ -572,7 +572,7 @@ it('stars a free agent, shows a rival signing after reload, and removes the unav
     .forEach(([key, value]) => localStorage.setItem(key, value));
   window.history.replaceState(null, '', '/promoter');
   const dashboard = render(<App />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Free Agents (1)' }));
+  fireEvent.click(await screen.findByRole('link', { name: 'Free Agents (1)' }));
 
   const boardRegion = () => within(screen.getByRole('region', { name: 'Scouting shortlist' }));
   const star = screen.getByRole('button', { name: 'Star Nova Reyes' }) as HTMLButtonElement;
@@ -587,7 +587,7 @@ it('stars a free agent, shows a rival signing after reload, and removes the unav
   dashboard.unmount();
   render(<App />);
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
-  fireEvent.click(screen.getByRole('button', { name: 'Free Agents (0)' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Free Agents (0)' }));
   expect(await boardRegion().findByText('Unavailable · Signed by Iron Circuit')).toBeDefined();
   fireEvent.click(boardRegion().getByRole('button', { name: 'Unstar Nova Reyes' }));
   expect(await boardRegion().findByText('No wrestlers shortlisted yet.')).toBeDefined();
@@ -731,7 +731,7 @@ it.each([
     .forEach(([key, value]) => localStorage.setItem(key, value));
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Talent Offers' }));
+  fireEvent.click(await screen.findByRole('link', { name: 'Talent Offers' }));
   fireEvent.change(await screen.findByLabelText('Wrestler'), { target: { value: 'ivy' } });
   fireEvent.change(screen.getByLabelText('Offer type'), { target: { value: kind } });
   expect(screen.getByRole('option', { name: label })).toBeTruthy();
@@ -754,7 +754,7 @@ it.each([
 
 it('signs once and advances one day when Sign is clicked twice while pending', async () => {
   const { signing, submitAction, advance, advanceWorld } = await renderRefreshDashboard();
-  fireEvent.click(screen.getByRole('button', { name: 'Free Agents (1)' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Free Agents (1)' }));
   const getSign = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Sign' });
   const sign = getSign();
   act(() => {
@@ -766,10 +766,10 @@ it('signs once and advances one day when Sign is clicked twice while pending', a
   expect(sign.disabled).toBe(true);
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next Day' }).disabled).toBe(true);
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next Week' }).disabled).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: 'Factions (1)' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Factions (1)' }));
   fireEvent.click(screen.getByRole('heading', { name: 'The Wolfpack' }));
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Dissolve' }).disabled).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: 'Free Agents (1)' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Free Agents (1)' }));
 
   await act(async () => signing.resolve(Response.json({ status: 'pending' }, { status: 202 })));
   expect(advanceWorld).toHaveBeenCalledTimes(1);
@@ -780,7 +780,7 @@ it('signs once and advances one day when Sign is clicked twice while pending', a
 
 it('reenables Sign without advancing the day when signing fails', async () => {
   const { signing, advanceWorld } = await renderRefreshDashboard();
-  fireEvent.click(screen.getByRole('button', { name: 'Free Agents (1)' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Free Agents (1)' }));
   const sign = screen.getByRole<HTMLButtonElement>('button', { name: 'Sign' });
   fireEvent.click(sign);
   await act(async () => signing.resolve(Response.json({ message: 'Could not sign' }, { status: 500 })));
@@ -796,7 +796,7 @@ it('shows the completed signing receipt for the submitted ID, not the newest act
     { id: 'newer', action_type: 'sign_wrestler', status: 'failed' },
     { id: 'new-signing', action_type: 'sign_wrestler', status: 'completed' },
   ]));
-  fireEvent.click(screen.getByRole('button', { name: 'Free Agents (1)' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Free Agents (1)' }));
   fireEvent.click(screen.getByRole('button', { name: 'Sign' }));
   await act(async () => signing.resolve(Response.json({ id: 'new-signing', status: 'pending' }, { status: 202 })));
   expect(listActions).not.toHaveBeenCalled();
@@ -814,7 +814,7 @@ it('reports a failed dissolution separately from a successful day advance', asyn
     { id: 'other', status: 'completed' },
     { id: 'dissolution', status: 'failed', result: { error: 'Internal stable error' } },
   ]));
-  fireEvent.click(screen.getByRole('button', { name: 'Factions (1)' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Factions (1)' }));
   fireEvent.click(screen.getByRole('heading', { name: 'The Wolfpack' }));
   fireEvent.click(screen.getByRole('button', { name: 'Dissolve' }));
   await act(async () => signing.resolve(Response.json({ id: 'dissolution', status: 'pending' }, { status: 202 })));
@@ -983,7 +983,7 @@ it('loads the creative plan only when the Creative tab opens and saves a tier mo
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
 
-  const tab = await screen.findByRole('button', { name: 'Creative' });
+  const tab = await screen.findByRole('link', { name: 'Creative' });
   expect(fetchMock.mock.calls.some(([path]) => path === '/game/federations/plan-fed/vision')).toBe(false);
   fireEvent.click(tab);
   expect(await screen.findByText('Workrate first')).toBeDefined();
@@ -994,4 +994,40 @@ it('loads the creative plan only when the Creative tab opens and saves a tier mo
     method: 'PUT', body: JSON.stringify({ tiers: { dax: 'main_event' } }),
   }));
   expect(await screen.findByText('Dax Hale moved from midcard to main event')).toBeDefined();
+});
+
+it('gives each promoter screen its own address', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'url-user', username: 'promoter' },
+      '/game/federations/url-fed': { name: 'Summit Wrestling', budget: 50000 },
+    };
+    return Response.json(responses[path] ?? (path.endsWith('/audience') ? { current: null, shows: [] } : []));
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'url-world', federationId: 'url-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+
+  // A direct link opens that screen.
+  window.history.replaceState(null, '', '/promoter/news');
+  const first = render(<App />);
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  const nav = within(screen.getByRole('navigation', { name: 'Promoter screens' }));
+  expect(nav.getByRole('link', { name: 'News' }).getAttribute('aria-current')).toBe('page');
+  expect(nav.getByRole('link', { name: 'War Room' }).getAttribute('aria-current')).toBeNull();
+
+  // Choosing a screen changes the address.
+  fireEvent.click(nav.getByRole('link', { name: 'Titles' }));
+  expect(window.location.pathname).toBe('/promoter/titles');
+  expect(nav.getByRole('link', { name: 'Titles' }).getAttribute('aria-current')).toBe('page');
+  fireEvent.click(nav.getByRole('link', { name: 'War Room' }));
+  expect(window.location.pathname).toBe('/promoter');
+  first.unmount();
+
+  // An unknown screen falls back to the War Room.
+  window.history.replaceState(null, '', '/promoter/not-a-screen');
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  expect(window.location.pathname).toBe('/promoter');
+  expect(screen.getByRole('link', { name: 'War Room' }).getAttribute('aria-current')).toBe('page');
 });
