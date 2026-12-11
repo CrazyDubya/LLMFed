@@ -11,7 +11,8 @@ requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.100",
     "uvicorn[standard]",
-    "sqlalchemy",
+    "sqlalchemy[asyncio]>=2.0.58",
+    "asyncpg",
     "alembic>=1.13.3",
     "psycopg2-binary",
     "pydantic>=2.0,<3",
@@ -46,4 +47,4 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["api_gateway", "agent_service", "core_engine", "llm_abstraction", "models"]
+include = ["api_gateway", "agent_service", "cli", "core_engine", "game_service", "llm_abstraction", "models"]

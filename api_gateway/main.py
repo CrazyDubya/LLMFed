@@ -36,10 +36,11 @@ if _project_root not in sys.path:
 
 from api_gateway.security import TokenData, WS_AUTH_SUBPROTOCOL, get_websocket_user, validate_production_config
 
-# Setup OpenTelemetry
+# Setup OpenTelemetry. Spans are printed to the console only when
+# LLMFED_TRACE_CONSOLE is on, so tests and normal runs stay quiet.
 provider = TracerProvider()
-processor = BatchSpanProcessor(ConsoleSpanExporter())
-provider.add_span_processor(processor)
+if os.getenv("LLMFED_TRACE_CONSOLE", "").lower() in ("1", "true", "yes"):
+    provider.add_span_processor(BatchSpanProcessor(ConsoleSpanExporter()))
 trace.set_tracer_provider(provider)
 tracer = trace.get_tracer(__name__)
 

@@ -1,6 +1,6 @@
 # Dev log
 
-Notable changes between commits. Supplement git history with a short note here when you make significant changes.
+Notable changes between commits. Each PR adds its note under `changes/` (see `changes/README.md`); `python scripts/collect_changes.py` moves the notes here, newest first.
 
 ---
 
