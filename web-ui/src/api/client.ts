@@ -929,9 +929,10 @@ export const api = {
   getWorldShows: (worldId: string, limit: number) =>
     requestJson<ShowSummary[]>(`/worlds/${worldId}/shows?limit=${limit}`),
 
-  getWorldShowsPage: (worldId: string, status: ShowStatus, limit: number, offset: number, federationId?: string, signal?: AbortSignal) => {
+  getWorldShowsPage: (worldId: string, status: ShowStatus, limit: number, offset: number, federationId?: string, signal?: AbortSignal, bookedOnly = false) => {
     const params = new URLSearchParams({ status, limit: String(limit), offset: String(offset), include_counts: 'true' });
     if (federationId !== undefined) params.set('federation_id', federationId);
+    if (bookedOnly) params.set('booked_only', 'true');
     return requestJson<WorldShowsPage>(`/worlds/${worldId}/shows?${params}`, { signal });
   },
 

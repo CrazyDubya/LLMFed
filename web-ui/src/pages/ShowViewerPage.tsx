@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
 import { backTarget } from '../utils/backTarget';
 import { api, ApiError, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';
@@ -66,7 +66,13 @@ type Show = Pick<ShowSummary,
 
 export default function ShowViewerPage() {
   const { showId } = useParams<{ showId: string }>();
-  const back = backTarget(useGame().playerType);
+  const [searchParams] = useSearchParams();
+  const { playerType } = useGame();
+  const watchWorldId = searchParams.get('watch');
+  const watchBack = watchWorldId
+    ? { to: `/watch/${encodeURIComponent(watchWorldId)}`, label: 'Back to Watch' }
+    : null;
+  const back = watchBack ?? backTarget(playerType);
   const queryClient = useQueryClient();
   const [playByPlay, setPlayByPlay] = useState<Record<string, PlayByPlayState>>({});
   const [expandedMatches, setExpandedMatches] = useState<Record<string, 'highlights' | 'full' | null>>({});
@@ -187,8 +193,8 @@ export default function ShowViewerPage() {
           <p role="alert" className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
             {getErrorMessage(error)}
           </p>
-          <Link to="/shows" className="inline-block mt-4 text-sm text-amber-400 hover:text-amber-300">
-            Back to Shows Hub
+          <Link to={watchBack?.to ?? '/shows'} className="inline-block mt-4 text-sm text-amber-400 hover:text-amber-300">
+            {watchBack?.label ?? 'Back to Shows Hub'}
           </Link>
         </div>
       </div>

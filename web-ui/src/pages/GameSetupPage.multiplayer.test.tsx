@@ -20,6 +20,9 @@ function stubApi(routes: Record<string, Handler>) {
     const handler = routes[`${method} ${path.split('?')[0]}`];
     if (handler) return handler(body);
     if (path === '/game/auth/me') return Response.json({ id: 'user-1', username: 'host' });
+    if (path.startsWith('/worlds/shared-1/shows?')) {
+      return Response.json({ shows: [], counts: { all: 0, completed: 0, upcoming: 0 } });
+    }
     if (path.endsWith('/audience')) return Response.json({ current: null, shows: [] });
     return Response.json([]);
   }));

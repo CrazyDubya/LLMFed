@@ -1,12 +1,81 @@
 import { useState } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import { getErrorMessage } from '../utils/errors';
 
-/** A world you watch: its standings and its news, with nothing to play. */
+const archivePageSize = 10;
+const archiveButtonClass = 'rounded border border-gray-800 px-3 py-1 text-xs text-gray-300 hover:border-gray-600 disabled:opacity-50';
+
+function ShowArchiveList({ worldId, status }: { worldId: string; status: 'completed' | 'upcoming' }) {
+  const [page, setPage] = useState(0);
+  const completed = status === 'completed';
+  const title = completed ? 'Completed results' : 'Upcoming booked cards';
+  const titleId = `watch-shows-${status}`;
+  const { data, isPending, isError, isFetching, refetch } = useQuery({
+    queryKey: ['watchShows', worldId, status, page],
+    queryFn: ({ signal }) => api.getWorldShowsPage(
+      worldId, status, archivePageSize, page * archivePageSize, undefined, signal, !completed,
+    ),
+    retry: false,
+  });
+  const hasNext = (page + 1) * archivePageSize < (data?.counts[status] ?? 0);
+
+  return (
+    <section aria-labelledby={titleId} className="rounded-lg border border-gray-800 bg-inset p-4">
+      <h3 id={titleId} className="mb-2 text-sm font-semibold text-gray-300">{title}</h3>
+      {isPending && <p className="text-sm text-gray-400">Loading shows...</p>}
+      {isError && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-red-400">Could not load {title.toLowerCase()}.</p>
+          <button type="button" onClick={() => void refetch()} disabled={isFetching} className={archiveButtonClass}>
+            Retry
+          </button>
+        </div>
+      )}
+      {!isError && data?.shows.length === 0 && (
+        <p className="text-sm text-gray-400">{page > 0 ? 'No shows on this page.' : `No ${title.toLowerCase()} yet.`}</p>
+      )}
+      <ul className="divide-y divide-gray-800">
+        {data?.shows.map(show => (
+          <li key={show.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
+            <div>
+              <Link
+                to={`/show/${show.id}?watch=${encodeURIComponent(worldId)}`}
+                className="text-sm font-medium text-amber-300 hover:text-amber-200 hover:underline"
+              >
+                {show.name}
+              </Link>
+              <p className="text-xs text-gray-400">{show.federation_name} · {show.game_date}</p>
+            </div>
+            {completed ? show.overall_rating != null && (
+              <span className="text-xs text-gray-300">Rating: {show.overall_rating.toFixed(1)}</span>
+            ) : (
+              <span className="text-xs text-gray-300">
+                {show.booked_segments} booked {show.booked_segments === 1 ? 'segment' : 'segments'}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {(page > 0 || hasNext) && (
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)} className={archiveButtonClass}>
+            Previous
+          </button>
+          <span className="text-xs text-gray-400">Page {page + 1}</span>
+          <button type="button" disabled={!hasNext} onClick={() => setPage(page + 1)} className={archiveButtonClass}>
+            Next
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** A world you watch: its shows, standings and news, with nothing to play. */
 export default function WatchPage() {
   const { worldId } = useParams<{ worldId: string }>();
   const { user } = useAuth();
@@ -75,6 +144,14 @@ export default function WatchPage() {
           </p>
         )}
         {leaveError && <p role="alert" className="text-red-400 text-sm mb-4">{leaveError}</p>}
+
+        <section aria-labelledby="watch-show-archive" className="mb-6">
+          <h2 id="watch-show-archive" className="mb-3 text-lg font-semibold text-gray-200">Show archive</h2>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <ShowArchiveList key={`completed-${worldId}`} worldId={worldId} status="completed" />
+            <ShowArchiveList key={`upcoming-${worldId}`} worldId={worldId} status="upcoming" />
+          </div>
+        </section>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <section className="lg:col-span-2 bg-inset border border-gray-800 rounded-lg p-4">

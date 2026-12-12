@@ -32,7 +32,7 @@ from api_gateway.security import get_current_user, require_role, TokenData
 from game_service.ppv_calendar_service import list_announced_ppvs, schedule_ppv
 from game_service.show_service import booked_segment_counts, create_ppv_show
 from game_service.world_service import get_player_for_user, lock_world_for_tick
-from models.game_models import GameFederationDB, PPVEventDB, ShowDB, WorldDB
+from models.game_models import GameFederationDB, PPVEventDB, ShowDB, ShowSegmentDB, WorldDB
 
 logger = logging.getLogger(__name__)
 
@@ -573,6 +573,7 @@ async def list_world_shows(
     status: Literal["all", "completed", "upcoming"] | None = None,
     include_counts: bool = False,
     federation_id: str | None = None,
+    booked_only: bool = False,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
@@ -583,6 +584,8 @@ async def list_world_shows(
         if federation is None:
             raise HTTPException(status_code=400, detail="Federation not found in this world")
         scope_filters.append(ShowDB.federation_id == federation_id)
+    if booked_only:
+        scope_filters.append(ShowDB.segments.any(ShowSegmentDB.slot.is_(None)))
 
     query = db.query(ShowDB).filter(*scope_filters)
     if status == "completed" or (status is None and completed_only):
