@@ -277,6 +277,8 @@ def api_book_promo(
     target_wrestler_id: Optional[str] = None,
     promo_type: str = "in_ring",
     slot_id: Optional[str] = None,
+    turn_wrestler_id: Optional[str] = None,
+    turn_alignment: Optional[str] = None,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
@@ -289,6 +291,7 @@ def api_book_promo(
             wrestler_id=wrestler_id,
             target_wrestler_id=target_wrestler_id,
             promo_type=promo_type, slot_id=slot_id,
+            turn_wrestler_id=turn_wrestler_id, turn_alignment=turn_alignment,
         )
         db.commit()
         db.refresh(seg)

@@ -148,6 +148,7 @@ def simulate_show(
 
     match_ratings: List[float] = []
     title_changes: list[GameNarrativeLogDB] = []
+    alignment_turns: list[GameNarrativeLogDB] = []
     events: List[str] = []
     # Show momentum flows between segments — hot crowd carries forward
     show_momentum = 50  # Neutral start
@@ -157,12 +158,16 @@ def simulate_show(
             show_momentum, seg_events, title_change = _simulate_match_segment(
                 db, seg, show, world, match_segments, total_segments,
                 match_ratings, show_momentum, me, sl_svc, aftermath, log_event,
-                tournament_bookings.get(seg.match_id),
+                tournament_bookings.get(seg.match_id), alignment_turns=alignment_turns,
             )
             events.extend(seg_events)
             if title_change is not None:
                 title_changes.append(title_change)
-        elif seg.segment_type == "promo":
+        elif seg.segment_type == "promo" and not seg.is_completed:
+            turn = _simulate_promo_turn(db, seg, show)
+            if turn is not None:
+                alignment_turns.append(turn)
+                seg.promo_turn_result = turn.description
             seg.is_completed = True
             promo_rating = _evaluate_promo_segment(db, seg, show)
             seg.rating = promo_rating
@@ -257,7 +262,9 @@ def simulate_show(
     # Generate news from show results
     try:
         news_svc = _get_news_service()
-        news_svc.generate_show_news(db, show, match_ratings, fed, title_changes=title_changes)
+        news_svc.generate_show_news(
+            db, show, match_ratings, fed, title_changes=title_changes, alignment_turns=alignment_turns,
+        )
     except Exception as e:
         logger.error("News generation failed for show %s: %s", show.id, e, exc_info=True)
 
@@ -308,7 +315,7 @@ def _call_key_matches(db, show, fed, match_segments, world) -> None:
 
 def _simulate_match_segment(
     db, seg, show, world, match_segments, total_segments,
-    match_ratings, show_momentum, me, sl_svc, aftermath, log_event, tournament_booking=None,
+    match_ratings, show_momentum, me, sl_svc, aftermath, log_event, tournament_booking=None, *, alignment_turns,
 ):
     """Simulate a match segment; return updated momentum, events, and any title change."""
     events: List[str] = []
@@ -402,7 +409,7 @@ def _simulate_match_segment(
             show_momentum = max(30, show_momentum - 5)
 
         # Process post-match consequences
-        title_change = aftermath.process_match_aftermath(db, match, show.game_date)
+        title_change = aftermath.process_match_aftermath(db, match, show.game_date, alignment_turns=alignment_turns)
 
         # Character reactions — LLM-driven wrestlers react to match results
         if llm_policy.allowed("character_agency"):
@@ -471,6 +478,17 @@ def _simulate_match_segment(
         settle_bout(db, show, tournament_booking, match)
 
     return show_momentum, events, title_change
+
+
+def _simulate_promo_turn(db: Session, seg: ShowSegmentDB, show: ShowDB) -> GameNarrativeLogDB | None:
+    if seg.promo_turn_alignment not in ("face", "heel") or not seg.promo_turn_wrestler_id:
+        return None
+    wrestler = db.query(GameWrestlerDB).filter_by(
+        id=seg.promo_turn_wrestler_id, world_id=show.world_id,
+    ).first()
+    if wrestler is None or _get_show_service().promo_turn_eligibility_error(db, show, wrestler, seg.promo_turn_alignment):
+        return None
+    return _get_match_aftermath().execute_alignment_turn(db, wrestler, seg.promo_turn_alignment, show.game_date)
 
 
 def _evaluate_promo_segment(db: Session, seg: ShowSegmentDB, show: ShowDB) -> float:

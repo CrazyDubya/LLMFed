@@ -33,7 +33,8 @@ OUTLETS = {
 
 def generate_show_news(db: Session, show: ShowDB, match_ratings: list,
                        fed: GameFederationDB = None, *,
-                       title_changes: Iterable[GameNarrativeLogDB] = ()):
+                       title_changes: Iterable[GameNarrativeLogDB] = (),
+                       alignment_turns: Iterable[GameNarrativeLogDB] | None = None):
     """Generate news headlines from a completed show."""
     fed_name = (fed.short_name or fed.name) if fed else "Unknown Promotion"
     rating = show.overall_rating or 0
@@ -74,18 +75,19 @@ def generate_show_news(db: Session, show: ShowDB, match_ratings: list,
             source="Breaking News",
         ))
 
-    # Narrative logs carry no show id, so keep turns by wrestlers on this show's card.
-    show_wrestler_ids = {
-        wrestler_id for (wrestler_id,) in db.query(MatchParticipantDB.wrestler_id).join(
-            ShowSegmentDB, ShowSegmentDB.match_id == MatchParticipantDB.match_id,
-        ).filter(ShowSegmentDB.show_id == show.id)
-    }
-    turn_events = [
-        event for event in _events_on_show_date(db, show, ["heel_turn", "face_turn"])
-        if show_wrestler_ids.intersection(event.involved_entities or [])
-    ]
+    if alignment_turns is None:
+        # Legacy callers can only attribute existing logs to wrestlers on the card.
+        show_wrestler_ids = {
+            wrestler_id for (wrestler_id,) in db.query(MatchParticipantDB.wrestler_id).join(
+                ShowSegmentDB, ShowSegmentDB.match_id == MatchParticipantDB.match_id,
+            ).filter(ShowSegmentDB.show_id == show.id)
+        }
+        alignment_turns = [
+            event for event in _events_on_show_date(db, show, ["heel_turn", "face_turn"])
+            if show_wrestler_ids.intersection(event.involved_entities or [])
+        ]
 
-    for event in turn_events:
+    for event in alignment_turns:
         db.add(WorldNewsDB(
             world_id=show.world_id,
             headline=event.description,
