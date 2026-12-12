@@ -265,11 +265,20 @@ def _records(a: _Side, b: _Side, bouts_a: List[_Bout], bouts_b: List[_Bout]) -> 
 def _first_divergence(bouts_a: List[_Bout], bouts_b: List[_Bout]) -> Optional[Dict[str, Any]]:
     """The first show whose results differ: a match with another winner, or another card.
 
-    Shows are lined up by date and federation, matches by who was in them.
+    Shows are lined up by date and federation, matches by who was in them
+    and when each occurrence of that matchup appeared on the card.
     ``kind`` is ``"winner"`` when the same match went the other way and
     ``"card"`` when one timeline had a match (or a show) the other did not;
     ``a`` and ``b`` say what happened in each, or are None where nothing did.
     """
+    def by_occurrence(card: List[_Bout]) -> Dict[Tuple[frozenset, int], _Bout]:
+        counts: Counter[frozenset] = Counter()
+        occurrences = {}
+        for bout in card:
+            counts[bout.signature] += 1
+            occurrences[bout.signature, counts[bout.signature]] = bout
+        return occurrences
+
     shows_a: Dict[Tuple, List[_Bout]] = defaultdict(list)
     shows_b: Dict[Tuple, List[_Bout]] = defaultdict(list)
     for bouts, shows in ((bouts_a, shows_a), (bouts_b, shows_b)):
@@ -278,19 +287,20 @@ def _first_divergence(bouts_a: List[_Bout], bouts_b: List[_Bout]) -> Optional[Di
     for key in sorted(set(shows_a) | set(shows_b), key=lambda k: (k[0], str(k[1]))):
         card_a, card_b = shows_a.get(key, []), shows_b.get(key, [])
         show = (card_a or card_b)[0].show
-        by_sig_b = {bout.signature: bout for bout in card_b}
-        for bout in card_a:
-            other = by_sig_b.get(bout.signature)
+        occurrences_a, occurrences_b = by_occurrence(card_a), by_occurrence(card_b)
+        for occurrence, bout in occurrences_a.items():
+            other = occurrences_b.get(occurrence)
             if other is not None and other.winners != bout.winners:
                 return {"date": key[0], "show": show, "kind": "winner",
                         "a": bout.result, "b": other.result}
-        sigs_a = {bout.signature for bout in card_a}
-        only_a = [bout for bout in card_a if bout.signature not in by_sig_b]
-        only_b = [bout for bout in card_b if bout.signature not in sigs_a]
+        only_a = next((bout for occurrence, bout in occurrences_a.items()
+                       if occurrence not in occurrences_b), None)
+        only_b = next((bout for occurrence, bout in occurrences_b.items()
+                       if occurrence not in occurrences_a), None)
         if only_a or only_b:
             return {"date": key[0], "show": show, "kind": "card",
-                    "a": only_a[0].result if only_a else None,
-                    "b": only_b[0].result if only_b else None}
+                    "a": only_a.result if only_a else None,
+                    "b": only_b.result if only_b else None}
     return None
 
 
