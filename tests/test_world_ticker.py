@@ -89,6 +89,45 @@ class TestWorldTicker:
         retry = ticker.tick(1)
         assert not any("Empty Card" in event for event in retry["day_results"][0]["events"])
 
+    @pytest.mark.parametrize("card", ["all_scratched", "all_scratched_with_promo", "mixed"])
+    def test_ppv_pays_out_only_if_a_booked_match_can_run(self, db_session, card):
+        db_session.autoflush = False
+        world = WorldDB(name="PPV Scratch World", current_game_date="2026-01-01")
+        fed = GameFederationDB(world=world, name="Test Fed", is_npc=False, budget=50000)
+        wrestlers = [GameWrestlerDB(world=world, name=f"Wrestler {i}") for i in range(4)]
+        db_session.add_all([world, fed, *wrestlers])
+        db_session.flush()
+        show = create_show(db_session, world.id, fed.id, "Scratch Test PPV",
+                           game_date="2026-01-02", show_type="ppv")
+        if card == "all_scratched_with_promo":
+            book_promo_segment(db_session, show.id, description="Pre-match hype")
+        injured_match = book_match(db_session, show.id, world.id, [w.id for w in wrestlers[:2]])
+        second_match = book_match(db_session, show.id, world.id, [w.id for w in wrestlers[2:]])
+        wrestlers[0].is_injured = True
+        wrestlers[0].injury_return_date = "2026-01-06"
+        if card != "mixed":
+            wrestlers[2].is_active = False
+        db_session.commit()
+
+        day = WorldTicker(db_session, world.id).tick(1)["day_results"][0]
+
+        assert not injured_match.is_completed
+        assert "Match cancelled at Scratch Test PPV: Wrestler 0 is injured." in day["events"]
+        if card == "mixed":
+            assert second_match.is_completed
+            assert show.is_completed and not show.is_canceled
+            assert show.attendance > 0 and show.gate_revenue > 0 and show.ppv_buys > 0
+            assert fed.weekly_revenue == pytest.approx(show.gate_revenue + show.ppv_buys * 49.99)
+        else:
+            assert not second_match.is_completed
+            assert show.is_canceled and not show.is_completed
+            assert show.attendance == show.gate_revenue == show.ppv_buys == 0
+            assert show.overall_rating is None
+            assert fed.weekly_revenue == 0
+            assert fed.budget == 50000
+            assert "Match cancelled at Scratch Test PPV: Wrestler 2 is inactive." in day["events"]
+            assert "Show canceled: Scratch Test PPV (all matches scratched)" in day["events"]
+
     def test_expiring_contract_does_not_count_as_underpaid(self, db_session):
         db_session.autoflush = False
         world = WorldDB(name="Expiry Test World", current_game_date="2026-01-05")
