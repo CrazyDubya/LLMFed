@@ -305,6 +305,9 @@ def _seed(w: World) -> None:
 
     bot = w.ok(c.post(f"/game/worlds/{wid}/bots", json={"name": "Route Bot"}), 201)
     ids["bot_id"] = bot["bot"]["id"]
+    w.ok(c.post(f"/game/worlds/{wid}/school"))
+    scouted = w.ok(c.post(f"/game/worlds/{wid}/school/scouting", json={"region": "japan", "depth": "quick"}))
+    ids["trainee_id"] = scouted["scouted"][0]["id"]
     ids["bot_token"] = bot["token"]
 
     invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)
