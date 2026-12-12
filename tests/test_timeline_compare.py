@@ -100,6 +100,15 @@ def test_a_removed_rematch_bout_diverges_in_either_direction(db, rematch_card):
     }
 
 
+def test_a_removed_opening_rematch_bout_is_a_card_difference(db, rematch_card):
+    a = rematch_card("Original", (0, 1))
+    b = rematch_card("Alternate", (1,))
+
+    assert compare_worlds(db, a, b)["first_divergence"] == {
+        "date": "2026-01-01", "show": "Rematch Night", "kind": "card", "a": "Ace beat Blaze", "b": None,
+    }
+
+
 def test_a_replayed_branch_matches_its_original(db, timelines):
     result = compare_worlds(db, timelines["original"], timelines["replay"])
 

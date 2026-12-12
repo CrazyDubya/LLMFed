@@ -271,13 +271,22 @@ def _first_divergence(bouts_a: List[_Bout], bouts_b: List[_Bout]) -> Optional[Di
     ``"card"`` when one timeline had a match (or a show) the other did not;
     ``a`` and ``b`` say what happened in each, or are None where nothing did.
     """
-    def by_occurrence(card: List[_Bout]) -> Dict[Tuple[frozenset, int], _Bout]:
-        counts: Counter[frozenset] = Counter()
-        occurrences = {}
+    def by_signature(card: List[_Bout]) -> Dict[frozenset, List[_Bout]]:
+        by_sig = defaultdict(list)
         for bout in card:
-            counts[bout.signature] += 1
-            occurrences[bout.signature, counts[bout.signature]] = bout
-        return occurrences
+            by_sig[bout.signature].append(bout)
+        return by_sig
+
+    def unpaired(longer: List[_Bout], shorter: List[_Bout]) -> _Bout:
+        first_extra = None
+        matched = 0
+        for bout in longer:
+            if matched < len(shorter) and bout.winners == shorter[matched].winners:
+                matched += 1
+            elif first_extra is None:
+                first_extra = bout
+        # If the results cannot be aligned by removing bouts alone, show the positional excess.
+        return first_extra if matched == len(shorter) and first_extra else longer[len(shorter)]
 
     shows_a: Dict[Tuple, List[_Bout]] = defaultdict(list)
     shows_b: Dict[Tuple, List[_Bout]] = defaultdict(list)
@@ -287,16 +296,26 @@ def _first_divergence(bouts_a: List[_Bout], bouts_b: List[_Bout]) -> Optional[Di
     for key in sorted(set(shows_a) | set(shows_b), key=lambda k: (k[0], str(k[1]))):
         card_a, card_b = shows_a.get(key, []), shows_b.get(key, [])
         show = (card_a or card_b)[0].show
-        occurrences_a, occurrences_b = by_occurrence(card_a), by_occurrence(card_b)
-        for occurrence, bout in occurrences_a.items():
-            other = occurrences_b.get(occurrence)
-            if other is not None and other.winners != bout.winners:
-                return {"date": key[0], "show": show, "kind": "winner",
-                        "a": bout.result, "b": other.result}
-        only_a = next((bout for occurrence, bout in occurrences_a.items()
-                       if occurrence not in occurrences_b), None)
-        only_b = next((bout for occurrence, bout in occurrences_b.items()
-                       if occurrence not in occurrences_a), None)
+        by_sig_a, by_sig_b = by_signature(card_a), by_signature(card_b)
+        winner_change = None
+        extra_a, extra_b = [], []
+        for signature in by_sig_a.keys() | by_sig_b.keys():
+            matches_a, matches_b = by_sig_a.get(signature, []), by_sig_b.get(signature, [])
+            if len(matches_a) > len(matches_b):
+                extra_a.append(unpaired(matches_a, matches_b))
+            elif len(matches_b) > len(matches_a):
+                extra_b.append(unpaired(matches_b, matches_a))
+            else:
+                for bout, other in zip(matches_a, matches_b):
+                    if bout.winners != other.winners:
+                        if winner_change is None or bout.order < winner_change[0].order:
+                            winner_change = bout, other
+                        break
+        if winner_change:
+            return {"date": key[0], "show": show, "kind": "winner",
+                    "a": winner_change[0].result, "b": winner_change[1].result}
+        only_a = min(extra_a, key=lambda bout: bout.order, default=None)
+        only_b = min(extra_b, key=lambda bout: bout.order, default=None)
         if only_a or only_b:
             return {"date": key[0], "show": show, "kind": "card",
                     "a": only_a.result if only_a else None,
