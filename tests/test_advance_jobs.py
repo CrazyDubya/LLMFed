@@ -334,3 +334,171 @@ def test_the_auto_scheduler_leaves_an_advancing_world_alone(api, monkeypatch):
     assert _world(sessions, world_id)[0] == tick
     advance_jobs.current(world_id).finish(advance_jobs.DONE)
     assert world_id in scheduler._tick_worlds_sync()
+
+
+def _add_ppv(sessions, world_id, name="Summer Siege", scheduled_date="2026-01-06"):
+    with sessions.begin() as db:
+        player = db.query(PlayerDB).filter_by(world_id=world_id, user_id=HOST).one()
+        ppv = PPVEventDB(world_id=world_id, federation_id=player.federation_id,
+                         name=name, scheduled_date=scheduled_date)
+        db.add(ppv)
+        db.flush()
+        return ppv.id
+
+
+def _ppv_completed(sessions, ppv_id):
+    with sessions() as db:
+        return db.get(PPVEventDB, ppv_id).is_completed
+
+
+def test_to_next_ppv_waits_for_inflight_tick_instead_of_overshooting_ppv(api, monkeypatch):
+    """If an inline tick holds the world lock while To next PPV starts, the advance must
+    re-read the post-tick date under the lock so it never runs past the day before the PPV."""
+    from game_service.world_ticker import WorldTicker
+
+    as_user, sessions = api
+    world_id = _solo_world(as_user)
+    ppv_id = _add_ppv(sessions, world_id, scheduled_date="2026-01-06")
+    assert _world(sessions, world_id)[1] == "2026-01-01"
+
+    tick_in_lock = threading.Event()
+    start_entered = threading.Event()
+    allow_tick_finish = threading.Event()
+    real_tick = WorldTicker.tick
+    real_world_and_player = advance_routes._world_and_player
+    first_call = {"done": False}
+
+    def slow_first_tick(self, days=1):
+        if not first_call["done"]:
+            first_call["done"] = True
+            tick_in_lock.set()
+            assert allow_tick_finish.wait(10)
+        return real_tick(self, days)
+
+    def track_start_entry(db, wid, user):
+        result = real_world_and_player(db, wid, user)
+        start_entered.set()
+        return result
+
+    monkeypatch.setattr(WorldTicker, "tick", slow_first_tick)
+    monkeypatch.setattr(advance_routes, "_world_and_player", track_start_entry)
+
+    tick_res = {}
+
+    def run_inline_tick():
+        tick_res["response"] = as_user(HOST).post(f"/game/worlds/{world_id}/tick")
+
+    t_tick = threading.Thread(target=run_inline_tick)
+    t_tick.start()
+    assert tick_in_lock.wait(10)
+
+    advance_res = {}
+
+    def run_advance():
+        advance_res["response"] = as_user(HOST).post(f"/game/worlds/{world_id}/advance", json={"until": "next_ppv"})
+
+    t_adv = threading.Thread(target=run_advance)
+    t_adv.start()
+    assert start_entered.wait(10)
+    # Give _start a moment to block on the world lock (or, before the fix, claim early).
+    t_adv.join(timeout=0.2)
+    allow_tick_finish.set()
+    t_tick.join(timeout=30)
+    t_adv.join(timeout=30)
+
+    assert tick_res["response"].status_code == 200, tick_res["response"].text
+    assert advance_res["response"].status_code == 202, advance_res["response"].text
+    job = _wait(world_id)
+    assert job.status == "done"
+    assert job.start_date == "2026-01-02"
+    assert job.days_total == 3
+    assert job.target_date == "2026-01-05"
+    assert _world(sessions, world_id)[1] == "2026-01-05"
+    assert _ppv_completed(sessions, ppv_id) is False
+
+
+def test_inline_tick_rechecks_busy_under_world_lock(api, held_days, monkeypatch):
+    """If an inline tick passed its pre-lock busy check before an advance claimed the world,
+    it must recheck under the world lock and return 409 instead of shifting the PPV target."""
+    from api_gateway.routes import world_routes
+
+    as_user, sessions = api
+    release, started = held_days
+    world_id = _solo_world(as_user)
+    ppv_id = _add_ppv(sessions, world_id, scheduled_date="2026-01-06")
+
+    real_may_advance = world_routes.turn_service.may_advance
+    injected = {"done": False}
+
+    def start_advance_before_lock(world, user_id, is_admin=False):
+        allowed = real_may_advance(world, user_id, is_admin)
+        if not injected["done"]:
+            injected["done"] = True
+            resp = as_user(HOST).post(f"/game/worlds/{world_id}/advance", json={"until": "next_ppv"})
+            assert resp.status_code == 202, resp.text
+            assert started.wait(10)
+        return allowed
+
+    monkeypatch.setattr(world_routes.turn_service, "may_advance", start_advance_before_lock)
+
+    tick_resp = as_user(HOST).post(f"/game/worlds/{world_id}/tick")
+    for _ in range(4):
+        release.release()
+    job = _wait(world_id)
+
+    assert tick_resp.status_code == 409, tick_resp.text
+    assert job.status == "done"
+    assert _world(sessions, world_id)[1] == "2026-01-05"
+    assert _ppv_completed(sessions, ppv_id) is False
+
+
+def test_auto_scheduler_rechecks_busy_under_world_lock(api, monkeypatch):
+    """If an advance claims the world after AutoScheduler's pre-lock check, the scheduler
+    must recheck under the world lock and skip ticking."""
+    from game_service import auto_scheduler as auto_scheduler_module
+    from game_service import turn_service
+
+    as_user, sessions = api
+    world_id = _solo_world(as_user)
+    tick, _ = _world(sessions, world_id)
+    monkeypatch.setattr(auto_scheduler_module, "SessionLocal", sessions)
+    scheduler = auto_scheduler_module.AutoScheduler()
+
+    real_is_shared = turn_service.is_shared
+
+    def claim_before_lock(world):
+        if world.id == world_id and not advance_jobs.is_busy(world_id):
+            advance_jobs.start(world_id, HOST, 4, "2026-01-01", until="next_ppv")
+        return real_is_shared(world)
+
+    monkeypatch.setattr(turn_service, "is_shared", claim_before_lock)
+
+    results = scheduler._tick_worlds_sync()
+    assert world_id not in results
+    assert _world(sessions, world_id)[0] == tick
+
+
+def test_ready_vote_rechecks_busy_under_world_lock(api, monkeypatch):
+    """If an advance claims the world after _mark_ready's pre-lock check, _mark_ready
+    must recheck under the world lock and return 409 without recording a vote or ticking."""
+    as_user, sessions = api
+    world_id = _shared_world(as_user)
+    assert as_user(HOST).put(f"/game/worlds/{world_id}/turn", json={"tick_mode": "ready"}).status_code == 200
+    assert as_user(HOST).post(f"/game/worlds/{world_id}/ready", json={"days": 1}).status_code == 200
+    tick, _ = _world(sessions, world_id)
+
+    real_is_busy = advance_jobs.is_busy
+    calls = {"n": 0}
+
+    def claim_after_first_check(wid):
+        calls["n"] += 1
+        busy = real_is_busy(wid)
+        if wid == world_id and calls["n"] == 1:
+            advance_jobs.start(world_id, HOST, 2, "2026-01-01")
+        return busy
+
+    monkeypatch.setattr(advance_jobs, "is_busy", claim_after_first_check)
+
+    resp = as_user(GUEST).post(f"/game/worlds/{world_id}/ready", json={"days": 1})
+    assert resp.status_code == 409, resp.text
+    assert _world(sessions, world_id)[0] == tick
