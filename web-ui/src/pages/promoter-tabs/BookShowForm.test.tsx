@@ -11,6 +11,11 @@ const markets = [{
     { tier: 'club', min_capacity: 1, suggested_capacity: 1200, venue_cost: 1500, venues: ['Davis Arena'] },
     { tier: 'arena', min_capacity: 1501, suggested_capacity: 7500, venue_cost: 10000, venues: [] },
   ],
+}, {
+  region: 'Northeast', regional_strength: 80, is_home_region: true,
+  tiers: [
+    { tier: 'club', min_capacity: 1, suggested_capacity: 1200, venue_cost: 1500, venues: ['Webster Hall'] },
+  ],
 }];
 
 afterEach(() => {
@@ -55,6 +60,27 @@ it('uses a selected market and suggested room, and updates the estimate when cap
   fireEvent.click(screen.getByRole('button', { name: 'Book New Show' }));
   expect(submit).toHaveBeenCalledWith(expect.objectContaining({
     region: 'Midwest', venue: 'Custom Hall', capacity: 1501,
+  }));
+  await screen.findByRole('status');
+});
+
+it.each([
+  ['Davis Arena', 'Local Hall'],
+  ['Custom Hall', 'Custom Hall'],
+])('switches markets without carrying over a catalog venue (%s)', async (enteredVenue, expectedVenue) => {
+  const { submit } = renderForm();
+  const market = await screen.findByLabelText('Market');
+  fireEvent.change(market, { target: { value: 'Midwest' } });
+  fireEvent.change(screen.getByLabelText('Suggested venue'), { target: { value: 'Davis Arena' } });
+  const venue = screen.getByLabelText<HTMLInputElement>('Venue', { exact: true });
+  fireEvent.change(venue, { target: { value: enteredVenue } });
+  fireEvent.change(screen.getByLabelText('Capacity'), { target: { value: '1300' } });
+  fireEvent.change(market, { target: { value: 'Northeast' } });
+  expect(venue.value).toBe(expectedVenue);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Book New Show' }));
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+    region: 'Northeast', venue: expectedVenue, capacity: 1300,
   }));
   await screen.findByRole('status');
 });
