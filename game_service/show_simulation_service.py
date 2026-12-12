@@ -276,6 +276,7 @@ def simulate_show(
         importance=6,
     )
     events.append(f"Show completed: {show.name} ({attendance} attendance, TV: {show.tv_rating})")
+    _settle_picks(db, show)
 
     return {
         "attendance": attendance,
@@ -287,6 +288,13 @@ def simulate_show(
 # ------------------------------------------------------------------
 # Internal helpers
 # ------------------------------------------------------------------
+
+def _settle_picks(db, show) -> None:
+    """Score pick'em calls on the show. The leaderboard also settles any show it finds unscored."""
+    from game_service import pickem_service
+
+    pickem_service.settle_show(db, show)
+
 
 def _call_key_matches(db, show, fed, match_segments, world) -> None:
     """Write commentary for this show's PPV and title matches. Never fails the show."""

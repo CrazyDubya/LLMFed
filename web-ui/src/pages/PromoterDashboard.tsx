@@ -15,6 +15,7 @@ import LLMPanel from '../components/LLMPanel';
 import MultiplayerPanel from '../components/MultiplayerPanel';
 import BotSeatsPanel from '../components/BotSeatsPanel';
 import ScenarioPanel from '../components/ScenarioPanel';
+import PickemPanel from '../components/PickemPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
@@ -609,6 +610,7 @@ export default function PromoterDashboard() {
           <div className="grid grid-cols-1 gap-4 pb-8 lg:grid-cols-3">
             <div className="space-y-4 lg:col-span-2">
               <ScenarioPanel worldId={worldId} dayKey={worldData?.current_game_date} />
+              <PickemPanel worldId={worldId} dayKey={worldData?.current_game_date} />
               <MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={setTurn} />
               <BotSeatsPanel worldId={worldId} />
               <PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} />

@@ -5,7 +5,7 @@ match events, promos, and narrative/news logs.
 
 from sqlalchemy import (
     Column, String, Integer, Float, DateTime, JSON, ForeignKey, Text, Boolean,
-    Index, false,
+    Index, UniqueConstraint, false,
 )
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
@@ -242,6 +242,29 @@ class PromoBattleDB(Base):
     response_promo = relationship("PromoDB", foreign_keys=[response_promo_id])
 
     __table_args__ = (Index("ix_promo_battles_world_status", "world_id", "status"),)
+
+
+class PickemPickDB(Base):
+    """Someone's call on who wins a match on an upcoming show.
+
+    Scored once the show runs: right, wrong, or void when the match ends with
+    no winner or the show is called off. Calling an underdog scores double.
+    """
+    __tablename__ = "pickem_picks"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
+    show_id = Column(String, ForeignKey("shows.id"), nullable=False, index=True)
+    match_id = Column(String, ForeignKey("matches.id"), nullable=False, index=True)
+    user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
+    wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False)
+    underdog = Column(Boolean, nullable=False, default=False)
+    result = Column(String(10), nullable=True)  # right, wrong, void; None until the show runs
+    points = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=_utc_now)
+    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+
+    __table_args__ = (UniqueConstraint("match_id", "user_id", name="uq_pickem_picks_match_user"),)
 
 
 # ---------------------------------------------------------------------------

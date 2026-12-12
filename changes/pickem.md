@@ -1,0 +1,1 @@
+- Pick'em: players and watchers call who wins each match on upcoming shows (not the shows they book), picks are scored when the show runs (1 point, 2 for calling an underdog, void if there's no winner or the show is called off), and a world leaderboard ranks everyone on the World tab and the watch page.
