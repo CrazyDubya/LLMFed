@@ -173,6 +173,61 @@ export interface ScenarioInfo {
   start_prestige: number;
 }
 
+export interface PickemShow {
+  show_id: string;
+  name: string;
+  game_date: string;
+  matches: number;
+  picked: number;
+  you_book_it: boolean;
+}
+
+export interface PickemLeader {
+  rank: number;
+  name: string;
+  is_you: boolean;
+  points: number;
+  right: number;
+  wrong: number;
+  upsets: number;
+  accuracy: number | null;
+}
+
+export interface PickemHome {
+  upcoming: PickemShow[];
+  leaders: PickemLeader[];
+  you: PickemLeader | null;
+  players: number;
+}
+
+export interface PickemEntrant {
+  wrestler_id: string;
+  name: string;
+  won: boolean | null;
+  picks: number | null;
+}
+
+export interface PickemMatch {
+  match_id: string;
+  match_type: string;
+  is_title_match: boolean;
+  stipulation: string | null;
+  open: boolean;
+  sides: PickemEntrant[][];
+  your_pick: { wrestler_id: string; underdog: boolean; result: 'right' | 'wrong' | 'void' | null; points: number } | null;
+}
+
+export interface PickemCard {
+  show_id: string;
+  name: string;
+  game_date: string;
+  status: 'open' | 'completed' | 'canceled';
+  you_book_it: boolean;
+  points_right: number;
+  points_underdog: number;
+  matches: PickemMatch[];
+}
+
 export interface ScenarioProgress {
   id: string;
   title: string;
@@ -1337,6 +1392,20 @@ export const api = {
 
   setBotsUseWorldAI: (worldId: string, usesWorldAI: boolean) =>
     request<{ uses_world_ai: boolean }>(`/worlds/${encodeURIComponent(worldId)}/bot-settings`, { method: 'PUT', body: JSON.stringify({ uses_world_ai: usesWorldAI }) }),
+
+  getPickem: (worldId: string, signal?: AbortSignal) =>
+    request<PickemHome>(`/worlds/${encodeURIComponent(worldId)}/pickem`, { signal }),
+
+  getPickemCard: (worldId: string, showId: string, signal?: AbortSignal) =>
+    request<PickemCard>(`/worlds/${encodeURIComponent(worldId)}/pickem/shows/${encodeURIComponent(showId)}`, { signal }),
+
+  makePick: (worldId: string, showId: string, matchId: string, wrestlerId: string) =>
+    request<PickemCard>(`/worlds/${encodeURIComponent(worldId)}/pickem/shows/${encodeURIComponent(showId)}/matches/${encodeURIComponent(matchId)}`,
+      { method: 'PUT', body: JSON.stringify({ wrestler_id: wrestlerId }) }),
+
+  clearPick: (worldId: string, showId: string, matchId: string) =>
+    request<void>(`/worlds/${encodeURIComponent(worldId)}/pickem/shows/${encodeURIComponent(showId)}/matches/${encodeURIComponent(matchId)}`,
+      { method: 'DELETE' }),
 
   listPromoBattles: (worldId: string, wrestlerId?: string, signal?: AbortSignal) =>
     request<PromoBattleList>(`/worlds/${encodeURIComponent(worldId)}/promo-battles${wrestlerId ? `?wrestler_id=${encodeURIComponent(wrestlerId)}` : ''}`, { signal }),
