@@ -498,10 +498,13 @@ export interface PPVCalendar {
   events: PPVCalendarEntry[];
 }
 
-interface PPVCalendarCreate {
+interface PPVCalendarEdit {
   name: string;
-  theme: string;
   scheduled_date: string;
+}
+
+interface PPVCalendarCreate extends PPVCalendarEdit {
+  theme: string;
 }
 
 interface MatchupHistory {
@@ -942,6 +945,14 @@ export const api = {
     requestJson<{ id: string }>(`/worlds/${worldId}/federations/${federationId}/ppv-calendar`, {
       method: 'POST', body: JSON.stringify(data),
     }),
+
+  editPPV: (worldId: string, federationId: string, ppvId: string, data: PPVCalendarEdit) =>
+    requestJson<{ id: string }>(`/worlds/${worldId}/federations/${federationId}/ppv-calendar/${ppvId}`, {
+      method: 'PATCH', body: JSON.stringify(data),
+    }),
+
+  withdrawPPV: (worldId: string, federationId: string, ppvId: string) =>
+    requestJson<void>(`/worlds/${worldId}/federations/${federationId}/ppv-calendar/${ppvId}`, { method: 'DELETE' }),
 
   openPPVShow: (worldId: string, federationId: string, ppvId: string) =>
     requestJson<{ id: string }>(`/worlds/${worldId}/federations/${federationId}/ppv-calendar/${ppvId}/show`, {
