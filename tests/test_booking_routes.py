@@ -1069,6 +1069,51 @@ def test_booked_promo_turn_runs_once_and_makes_news(booking_client, alignment, r
     assert b.client.get(f"{path}/card").json()["segments"][0]["promo_turn_result"] == headline
 
 
+@pytest.mark.parametrize("match_scratched", [False, True])
+def test_ppv_promo_turn_runs_before_match_only_if_the_ppv_goes_ahead(booking_client, monkeypatch, match_scratched):
+    from game_service.show_simulation_service import simulate_show
+
+    b = booking_client
+    wrestler_id, opponent_id = b.wrestler_ids
+    with b.sessions.begin() as db:
+        db.get(ShowDB, b.show_id).show_type = "ppv"
+        db.get(GameWrestlerDB, wrestler_id).alignment = "face"
+        db.add(ContractDB(world_id=b.world_id, federation_id=b.federation_id, wrestler_id=wrestler_id,
+                          start_date="2026-01-01"))
+
+    path = f"/game/shows/{b.show_id}"
+    booked = b.client.post(f"{path}/promos", params={
+        "wrestler_id": wrestler_id, "turn_wrestler_id": wrestler_id, "turn_alignment": "heel",
+    })
+    assert booked.status_code == 201, booked.text
+    match = b.client.post(f"{path}/matches", json={"participant_ids": b.wrestler_ids})
+    assert match.status_code == 201, match.text
+
+    alignments_at_bell = []
+    simulate_match = match_engine.simulate_match_from_db
+
+    def record_alignment(db, *args, **kwargs):
+        alignments_at_bell.append(db.get(GameWrestlerDB, wrestler_id).alignment)
+        return simulate_match(db, *args, **kwargs)
+
+    monkeypatch.setattr(match_engine, "simulate_match_from_db", record_alignment)
+    with b.sessions.begin() as db:
+        db.autoflush = False
+        show = db.get(ShowDB, b.show_id)
+        opponent = db.get(GameWrestlerDB, opponent_id)
+        opponent.is_injured = match_scratched
+        simulate_show(db, show, db.get(WorldDB, b.world_id), lambda *args, **kwargs: None)
+        promo = db.get(ShowSegmentDB, booked.json()["id"])
+        assert show.is_canceled == match_scratched
+        assert promo.is_completed != match_scratched
+        assert (promo.promo_turn_result is None) == match_scratched
+        assert alignments_at_bell == ([] if match_scratched else ["heel"])
+        if match_scratched:
+            assert db.get(GameWrestlerDB, wrestler_id).alignment == "face"
+            db.flush()
+            assert not db.query(WrestlerHistoryDB).filter_by(wrestler_id=wrestler_id, event_type="heel_turn").count()
+
+
 @pytest.mark.parametrize("case, message", [
     ("player", "Booked promo turns are for NPC wrestlers only"),
     ("same", "Wrestler already has that alignment"),
