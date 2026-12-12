@@ -99,6 +99,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const queryClient = useQueryClient();
 
   const [show, setShow] = useState<CardShow | null>(null);
+  const [brandName, setBrandName] = useState<string | null>(null);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [roster, setRoster] = useState<Wrestler[]>([]);
   const [championships, setChampionships] = useState<any[]>([]);
@@ -165,10 +166,13 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
           api.getRoster(federationId),
           api.getChampionships(federationId),
         ]);
-        setRoster(rost.filter((w: Wrestler) => !w.is_injured));
+        // A brand's show can only use that brand's wrestlers (and new signings with no brand yet).
+        const onBrand: string[] | null = Array.isArray(card.brand_wrestler_ids) ? card.brand_wrestler_ids : null;
+        setRoster(rost.filter((w: Wrestler) => !w.is_injured && (!onBrand || onBrand.includes(w.id))));
         setChampionships(champs);
       }
       setShow(card.show);
+      setBrandName(typeof card.brand_name === 'string' ? card.brand_name : null);
       setSegments(card.segments);
     } catch (err) {
       setError(getErrorMessage(err));
@@ -347,6 +351,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             <p className="text-sm text-gray-400">
               {show.game_date} | {show.venue} | {segments.length - slotsCount} segments booked
               {slotsCount > 0 && ` | ${slotsCount} empty ${slotsCount === 1 ? 'slot' : 'slots'}`}
+              {brandName && ` | ${brandName} brand: its wrestlers and new signings only`}
             </p>
           </div>
           <div className="flex gap-3">

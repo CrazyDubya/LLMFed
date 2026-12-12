@@ -35,6 +35,7 @@ from api_gateway.routes.show_page_routes import router as show_page_router
 from api_gateway.routes.career_routes import router as career_router
 from api_gateway.routes.history_routes import router as history_router
 from api_gateway.routes.school_routes import router as school_router
+from api_gateway.routes.brand_routes import router as brand_router
 from api_gateway.routes.bot_routes import router as bot_router
 
 router = APIRouter()
@@ -67,4 +68,5 @@ router.include_router(show_page_router)
 router.include_router(career_router)
 router.include_router(history_router)
 router.include_router(school_router)
+router.include_router(brand_router)
 router.include_router(bot_router)

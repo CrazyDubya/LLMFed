@@ -186,6 +186,9 @@ class WorldTicker:
         # 1. Process player actions
         self._process_player_actions(earliest_show_date=old_date)
 
+        # 1b. Brands: tidy rosters, draft week, the yearly draft
+        self._safe_tick("Brands", lambda: self._brand_tick(new_date))
+
         # 2. NPC AI decisions
         self._npc_decisions()
         self._create_due_promoter_ppvs(new_date)
@@ -344,9 +347,15 @@ class WorldTicker:
                 # the name, so a fed's show day survives a restart. A seeded
                 # world's ids drop their world namespace here, so same-seed
                 # worlds share show days.
-                show_day = zlib.crc32(ids.stable_key(fed.id).encode()) % 7
-                if day_of_week == show_day:
-                    self._npc_book_weekly_show(fed)
+                from game_service import brand_service
+                if brand_service.brands(self.db, fed.id):
+                    # A split promotion airs each brand's show on that brand's day.
+                    for brand in brand_service.brand_for_today(self.db, fed.id, game_date):
+                        self._npc_book_weekly_show(fed, brand)
+                else:
+                    show_day = zlib.crc32(ids.stable_key(fed.id).encode()) % 7
+                    if day_of_week == show_day:
+                        self._npc_book_weekly_show(fed)
 
             # Weekly vision check: plan upcoming PPV cards, adapt to hot/cold acts
             if day_of_week == MONDAY:  # Planning day
@@ -383,7 +392,11 @@ class WorldTicker:
                 f"PPV: {ppv.name} ({len(segments)} matches, capacity {ppv.capacity})"
             )
 
-    def _npc_book_weekly_show(self, fed: GameFederationDB):
+    def _brand_tick(self, game_date: str):
+        from game_service import brand_service
+        self.events.extend(brand_service.tick(self.db, self.world, game_date, self._log_event))
+
+    def _npc_book_weekly_show(self, fed: GameFederationDB, brand=None):
         """NPC federation auto-books a weekly show, building toward next PPV."""
         show_svc = _get_show_service()
 
@@ -403,6 +416,10 @@ class WorldTicker:
             else:
                 show_name = f"{fed.short_name or fed.name} Weekly (Building to {next_ppv.name})"
 
+        if brand is not None:
+            show_name = brand.show_name if show_name == f"{fed.short_name or fed.name} Weekly" \
+                else f"{brand.show_name}: {show_name.removeprefix(f'{fed.short_name or fed.name} ')}"
+            show_name = show_name[:100]
         weekly_cap = random.randint(2000, 10000)
         from game_service.world_service import pick_venue
         weekly_venue = pick_venue(fed.home_region or "Northeast", weekly_cap)
@@ -413,6 +430,7 @@ class WorldTicker:
             venue=weekly_venue,
             capacity=weekly_cap,
             game_date=self.world.current_game_date,
+            brand_id=brand.id if brand is not None else None,
         )
         segments = show_svc.npc_book_card(self.db, show, next_ppv=next_ppv)
         if segments:

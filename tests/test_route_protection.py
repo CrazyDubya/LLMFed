@@ -308,6 +308,10 @@ def _seed(w: World) -> None:
     w.ok(c.post(f"/game/worlds/{wid}/school"))
     scouted = w.ok(c.post(f"/game/worlds/{wid}/school/scouting", json={"region": "japan", "depth": "quick"}))
     ids["trainee_id"] = scouted["scouted"][0]["id"]
+    split = w.ok(c.post(f"/game/worlds/{wid}/brands", json={"brands": [
+        {"name": "Red", "show_name": "Route Monday", "show_day": 0},
+        {"name": "Blue", "show_name": "Route Friday", "show_day": 4}]}))
+    ids["brand_id"] = split["brands"][0]["id"]
     ids["bot_token"] = bot["token"]
 
     invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)
@@ -382,6 +386,9 @@ def _sample(schema: Dict[str, Any], comps: Dict[str, Any], ids: Dict[str, Any], 
 # Bodies the schema alone can't get right.
 BODY_OVERRIDES: Dict[Tuple[str, str], Any] = {
     ("POST", "/game/worlds/{world_id}/season/challenges"): lambda ids: {"key": "sellout"},
+    ("POST", "/game/worlds/{world_id}/brands"): lambda ids: {"brands": [
+        {"name": "Gold", "show_name": "Route Sunday", "show_day": 6},
+        {"name": "Green", "show_name": "Route Tuesday", "show_day": 1}]},
 }
 
 

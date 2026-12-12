@@ -363,6 +363,40 @@ export interface SchoolView {
   coaches: { id: string; name: string; retired: boolean; psychology: number }[];
 }
 
+export interface BrandWrestler {
+  id: string;
+  name: string;
+  popularity: number;
+  gender: string;
+  is_champion: boolean;
+  protected: boolean;
+  how: string | null;
+}
+
+export interface BrandPlan {
+  name: string;
+  show_name: string;
+  show_day: number;
+}
+
+export interface BrandsView {
+  split: boolean;
+  roster_size: number;
+  min_per_brand: number;
+  max_brands: number;
+  can_split: boolean;
+  protect_per_brand: number;
+  next_draft_week: string;
+  draft_day: string;
+  brands: (BrandPlan & { id: string; day_name: string; wrestlers: BrandWrestler[] })[];
+  unassigned: BrandWrestler[];
+  draft_week: { year: number; opened: string; draft_day: string; trades: number } | null;
+  last_draft: {
+    year: number; total: number;
+    picks: { round: number; pick: number; brand: string; wrestler: string }[];
+  } | null;
+}
+
 export interface HistoryReign {
   wrestler_id: string;
   name: string;
@@ -1464,6 +1498,7 @@ export const api = {
   // Shows - booking
   createShow: (fedId: string, data: {
     name: string; show_type?: string; venue?: string; capacity?: number; game_date: string; preset_id?: string;
+    brand_id?: string;
   }) =>
     request<FederationShow>(`/federations/${fedId}/shows`, { method: 'POST', body: JSON.stringify(data) }),
 
@@ -1737,6 +1772,33 @@ export const api = {
   releaseTrainee: (worldId: string, traineeId: string) =>
     request<SchoolView>(`/worlds/${encodeURIComponent(worldId)}/school/trainees/${encodeURIComponent(traineeId)}`,
       { method: 'DELETE' }),
+
+  getBrands: (worldId: string, signal?: AbortSignal) =>
+    request<BrandsView>(`/worlds/${encodeURIComponent(worldId)}/brands`, { signal }),
+
+  splitBrands: (worldId: string, brands: BrandPlan[]) =>
+    request<BrandsView>(`/worlds/${encodeURIComponent(worldId)}/brands`,
+      { method: 'POST', body: JSON.stringify({ brands }) }),
+
+  unifyBrands: (worldId: string) =>
+    request<BrandsView>(`/worlds/${encodeURIComponent(worldId)}/brands`, { method: 'DELETE' }),
+
+  updateBrand: (worldId: string, brandId: string, data: Partial<BrandPlan>) =>
+    request<BrandsView>(`/worlds/${encodeURIComponent(worldId)}/brands/${encodeURIComponent(brandId)}`,
+      { method: 'PUT', body: JSON.stringify(data) }),
+
+  assignBrand: (worldId: string, wrestlerId: string, brandId: string) =>
+    request<BrandsView>(`/worlds/${encodeURIComponent(worldId)}/brand-roster/${encodeURIComponent(wrestlerId)}`,
+      { method: 'PUT', body: JSON.stringify({ brand_id: brandId }) }),
+
+  protectBrandWrestler: (worldId: string, wrestlerId: string, isProtected: boolean) =>
+    request<BrandsView>(
+      `/worlds/${encodeURIComponent(worldId)}/brand-roster/${encodeURIComponent(wrestlerId)}/protect`,
+      { method: 'PUT', body: JSON.stringify({ protected: isProtected }) }),
+
+  tradeBrandWrestlers: (worldId: string, wrestlerId: string, otherWrestlerId: string) =>
+    request<BrandsView>(`/worlds/${encodeURIComponent(worldId)}/brand-trades`,
+      { method: 'POST', body: JSON.stringify({ wrestler_id: wrestlerId, other_wrestler_id: otherWrestlerId }) }),
 
   getWorldHistory: (worldId: string, signal?: AbortSignal) =>
     request<WorldHistory>(`/worlds/${encodeURIComponent(worldId)}/history`, { signal }),
