@@ -36,6 +36,7 @@ import CreativeTab from './promoter-tabs/CreativeTab';
 import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge } from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
 import PromoBattlePanel from '../components/PromoBattlePanel';
+import HistoryPanel from '../components/HistoryPanel';
 import { TAB_LABELS, tabFromSlug, tabPath, type TabKey } from './promoterScreens';
 import { useLockerRoom } from '../hooks/useLockerRoom';
 import { useTurnStatus } from '../hooks/useTurnStatus';
@@ -617,6 +618,7 @@ export default function PromoterDashboard() {
               <LiveShowPanel worldId={worldId} dayKey={worldData?.current_game_date} />
               <PickemPanel worldId={worldId} dayKey={worldData?.current_game_date} />
               <SeasonPanel worldId={worldId} dayKey={worldData?.current_game_date} />
+              <HistoryPanel worldId={worldId} />
               <MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={setTurn} />
               <BotSeatsPanel worldId={worldId} />
               <PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} />

@@ -78,7 +78,7 @@ def api_create_world(
         world = create_world(
             db, data.name, data.description, data.is_multiplayer,
             data.max_players, data.world_config, host_user_id=current_user.user_id,
-            premise=data.premise, scenario=data.scenario,
+            premise=data.premise, scenario=data.scenario, history_years=data.history_years,
         )
     except ValueError as e:
         db.rollback()

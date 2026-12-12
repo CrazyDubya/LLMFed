@@ -328,6 +328,32 @@ export interface CareerMove {
   move_date: string;
 }
 
+export interface HistoryReign {
+  wrestler_id: string;
+  name: string;
+  start: string;
+  end: string | null;
+  days: number | null;
+  how_won: string | null;
+}
+
+export interface HistoryLineage {
+  championship_id: string;
+  name: string;
+  reigns: number;
+  recent: HistoryReign[];
+}
+
+export interface WorldHistory {
+  summary: { years: number; from: number; legends: number; reigns: number; feuds: number; hall_of_fame: number } | null;
+  lineages: HistoryLineage[];
+  legends: { id: string; name: string; retired: string; years: number; reigns: number; legacy_score: number;
+    hall_of_famer: boolean }[];
+  hall_of_fame: { name: string; date: string; legacy_score: number }[];
+  feuds: { date: string; text: string }[];
+  veterans: { id: string; name: string; reigns: number }[];
+}
+
 export interface CareerView {
   wrestler: {
     id: string; name: string; alignment: string; popularity: number; morale: number; condition: number;
@@ -1199,7 +1225,10 @@ export const api = {
 
   // Worlds
   createNewGame: (data: {
-    world: { name: string; is_multiplayer?: boolean; max_players?: number; premise?: string; scenario?: string };
+    world: {
+      name: string; is_multiplayer?: boolean; max_players?: number; premise?: string; scenario?: string;
+      history_years?: number;
+    };
     player: PlayerOptions;
   }) =>
     request<Player & { world_id: string }>('/new-game', { method: 'POST', body: JSON.stringify(data) }),
@@ -1644,6 +1673,9 @@ export const api = {
   decidePitch: (worldId: string, moveId: string, approve: boolean, note?: string) =>
     request<{ pitches: PitchInboxItem[] }>(`/worlds/${encodeURIComponent(worldId)}/career/pitches/${encodeURIComponent(moveId)}`,
       { method: 'PUT', body: JSON.stringify({ approve, note: note || undefined }) }),
+
+  getWorldHistory: (worldId: string, signal?: AbortSignal) =>
+    request<WorldHistory>(`/worlds/${encodeURIComponent(worldId)}/history`, { signal }),
 
   getSeason: (worldId: string, signal?: AbortSignal) =>
     request<SeasonView>(`/worlds/${encodeURIComponent(worldId)}/season`, { signal }),
