@@ -140,6 +140,7 @@ def simulate_show(
     tournament_bookings = bookings_for_show(db, show) if match_segments else {}
 
     match_ratings: List[float] = []
+    promo_ratings: list[tuple[ShowSegmentDB, float]] = []
     title_changes: list[GameNarrativeLogDB] = []
     events: List[str] = []
     scratched_matches = 0
@@ -159,9 +160,8 @@ def simulate_show(
             if title_change is not None:
                 title_changes.append(title_change)
         elif seg.segment_type == "promo":
-            seg.is_completed = True
             promo_rating = _evaluate_promo_segment(db, seg, show)
-            seg.rating = promo_rating
+            promo_ratings.append((seg, promo_rating))
             # Good promos build show momentum
             if promo_rating >= 3.5:
                 show_momentum = min(80, show_momentum + 4)
@@ -170,6 +170,10 @@ def simulate_show(
 
     if show.show_type == "ppv" and total_segments and scratched_matches == total_segments:
         return _cancel_show(show, log_event, "all matches scratched", events)
+
+    for seg, promo_rating in promo_ratings:
+        seg.is_completed = True
+        seg.rating = promo_rating
 
     # The booth calls PPV and title matches as they happen; the rest are
     # called the first time someone watches them.
