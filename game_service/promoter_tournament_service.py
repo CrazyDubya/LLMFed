@@ -246,8 +246,10 @@ def _settle_league_bout(
 ) -> None:
     decider = bout.stage == "decider"
     if unavailable_ids:
-        available = set(bout.entrant_ids()) - unavailable_ids
+        available = [entrant for entrant in bout.entrant_ids() if entrant not in unavailable_ids]
         if len(available) > 1:
+            bout.decider_entrant_ids = available
+            bout.participant_a_id, bout.participant_b_id = available[:2]
             bout.status = MatchStatus.PENDING
             booking.outcome = "did_not_run"
         else:

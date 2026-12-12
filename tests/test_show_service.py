@@ -64,6 +64,58 @@ def test_promoter_tournament_rebooks_a_draw_then_settles_cancellation(db_session
     assert not db_session.get(MatchDB, final["bouts"][0]["match_result_id"]).is_completed
 
 
+def test_round_robin_decider_rebooks_without_retired_leader(db_session, world_with_fed, monkeypatch):
+    from core_engine.match_engine import MatchResult, MatchSimulator
+    from game_service.promoter_tournament_service import book_bout, create_promoter_tournament, tournament_view
+    from game_service.show_simulation_service import simulate_show
+    from game_service.tournament_service import TournamentFormat
+
+    world, fed = world_with_fed
+    entrants = [GameWrestlerDB(world_id=world.id, name=name) for name in ("A", "B", "C")]
+    db_session.add_all(entrants)
+    db_session.flush()
+    for entrant in entrants:
+        db_session.add(WrestlerStatsDB(wrestler_id=entrant.id))
+        db_session.add(ContractDB(
+            wrestler_id=entrant.id, world_id=world.id, federation_id=fed.id, start_date="2026-01-01",
+        ))
+    db_session.flush()
+    a, b, c = [w.id for w in entrants]
+    league = create_promoter_tournament(db_session, world.id, fed.id, "League", TournamentFormat.ROUND_ROBIN, [a, b, c])
+    league_show = create_show(db_session, world.id, fed.id, "League night", game_date="2026-01-02")
+    first = create_show(db_session, world.id, fed.id, "First decider", game_date="2026-01-03")
+    later = create_show(db_session, world.id, fed.id, "Decider rematch", game_date="2026-01-04")
+    for bout in tournament_view(db_session, league)["bouts"]:
+        book_bout(db_session, world.id, fed.id, league.id, bout["match_id"], league_show.id)
+
+    wins = {frozenset((a, b)): a, frozenset((a, c)): c, frozenset((b, c)): b}
+
+    def simulate(_, participants):
+        return MatchResult(
+            winner_id=wins[frozenset(p.wrestler_id for p in participants)], finish_type="pinfall",
+            match_rating=3.0, crowd_heat=50, duration_ticks=15,
+        )
+
+    monkeypatch.setattr(MatchSimulator, "simulate", simulate)
+    simulate_show(db_session, league_show, world, lambda *args, **kwargs: None)
+    decider = tournament_view(db_session, league)["bouts"][-1]
+    assert decider["entrant_ids"] == [a, b, c]
+    book_bout(db_session, world.id, fed.id, league.id, decider["match_id"], first.id)
+    entrants[0].is_active = False
+    db_session.flush()
+    simulate_show(db_session, first, world, lambda *args, **kwargs: None)
+
+    reopened = tournament_view(db_session, league)["bouts"][-1]
+    assert reopened["status"] == "ready"
+    assert reopened["entrant_ids"] == [b, c]
+    assert [reopened["participant_a_id"], reopened["participant_b_id"]] == [b, c]
+    book_bout(db_session, world.id, fed.id, league.id, reopened["match_id"], later.id)
+    simulate_show(db_session, later, world, lambda *args, **kwargs: None)
+    result = tournament_view(db_session, league)
+    assert result["is_complete"] and result["winner_id"] == b
+    assert [row["points"] for row in result["standings"]] == [3, 3, 3]
+
+
 @pytest.mark.parametrize("format_name", ["single_elimination", "double_elimination"])
 def test_promoter_tournament_advances_once_across_reloaded_shows(db_session, world_with_fed, format_name, monkeypatch):
     from core_engine.match_engine import MatchResult, MatchSimulator
