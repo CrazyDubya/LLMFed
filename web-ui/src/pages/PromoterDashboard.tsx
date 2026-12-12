@@ -22,6 +22,7 @@ import PitchInboxPanel from '../components/PitchInboxPanel';
 import SchoolPanel from '../components/SchoolPanel';
 import BrandsPanel from '../components/BrandsPanel';
 import PressPanel from '../components/PressPanel';
+import FirstMonthPanel from '../components/FirstMonthPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
@@ -201,6 +202,9 @@ export default function PromoterDashboard() {
       <div className="max-w-7xl mx-auto px-6 mt-6">
 
         {/* ========== WAR ROOM TAB ========== */}
+        {tab === 'warroom' && federationId && (
+          <FirstMonthPanel worldId={worldId} dayKey={worldData?.current_game_date} onOpen={setTab} />
+        )}
         {tab === 'warroom' && (
           <AudiencePanel
             data={audience?.data ?? null}
