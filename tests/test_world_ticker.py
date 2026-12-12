@@ -201,6 +201,57 @@ class TestWorldTicker:
             assert [news.involved_entities for news in vacancy_news] == [[champion.id, title.id]]
             assert day["events"].count(event) == 1
 
+    @pytest.mark.parametrize("stale_defense", [True, False], ids=["stale-defense", "vacant-title"])
+    def test_booked_title_match_after_champion_contract_expires(self, db_session, stale_defense):
+        db_session.autoflush = False
+        world = WorldDB(
+            id="expiry-world", name="Expiry World", current_game_date="2026-01-05", world_config={"seed": 42},
+        )
+        fed = GameFederationDB(world=world, name="Test Fed", is_npc=False)
+        champion, challenger, contender = (
+            GameWrestlerDB(
+                id=name.lower(), world=world, name=name, is_npc=False,
+                stats=WrestlerStatsDB(injury_prone=0),
+            )
+            for name in ("Champion", "Challenger", "Contender")
+        )
+        title = ChampionshipDB(world=world, federation=fed, name="World Title", current_holder_id=champion.id)
+        db_session.add_all([world, fed, champion, challenger, contender, title])
+        db_session.flush()
+        expiring = ContractDB(
+            world_id=world.id, federation=fed, wrestler=champion,
+            start_date="2026-01-01", end_date="2026-01-06",
+        )
+        db_session.add(expiring)
+        db_session.add_all(
+            ContractDB(world_id=world.id, federation=fed, wrestler=wrestler, start_date="2026-01-01")
+            for wrestler in (challenger, contender)
+        )
+        show = create_show(db_session, world.id, fed.id, "Title Night", game_date="2026-01-07")
+        winner = champion if stale_defense else contender
+        segment = book_match(
+            db_session, show.id, world.id, [winner.id, challenger.id],
+            is_title_match=True, championship_id=title.id, planned_winner_id=winner.id,
+        )
+        match = db_session.get(MatchDB, segment.match_id)
+        db_session.commit()
+
+        ticker = WorldTicker(db_session, world.id)
+        ticker.tick()
+        assert expiring.status == "expired"
+        assert title.current_holder_id is None
+        assert not match.is_completed
+
+        ticker.tick()
+
+        assert match.is_completed and match.winner_id == winner.id
+        assert title.current_holder_id == (None if stale_defense else contender.id)
+        assert match.is_title_match is not stale_defense
+        assert match.championship_id == (None if stale_defense else title.id)
+        assert db_session.query(ChampionshipHistoryDB).filter_by(
+            championship_id=title.id, reign_end=None,
+        ).count() == (0 if stale_defense else 1)
+
     @pytest.mark.parametrize("calendar", ["new_world", "annual_rollover"])
     @pytest.mark.parametrize(("jitter", "days_until_opening"), [(-7, 1), (0, 1), (7, 7)])
     def test_opening_ppvs_run_after_calendar_start(
