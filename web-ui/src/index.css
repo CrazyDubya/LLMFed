@@ -1,30 +1,104 @@
 @import "tailwindcss";
 
 /*
- * Design tokens. These keep today's dark arena look; components should use
- * the token utilities (bg-surface, bg-panel, bg-inset, border-line, ...)
- * rather than raw hex values, so a later visual refresh is one edit here.
+ * Design tokens for the Fight poster look: warm black pages, cream paper,
+ * poster lettering and a rust red accent. Components should use the token
+ * utilities (bg-surface, bg-panel, bg-paper, text-ink, font-display, ...)
+ * rather than raw hex values, so a later visual change is one edit here.
  */
 @theme {
   /* Page background behind everything. */
-  --color-surface: #0f0f14;
-  /* Cards, panels, headers. */
-  --color-panel: #1a1a24;
-  /* Inset areas inside a panel (lists, code, wells). */
-  --color-inset: #12121a;
-  /* Hairlines and panel borders (Tailwind gray-800). */
-  --color-line: var(--color-gray-800);
+  --color-surface: #151311;
+  /* Cards, panels, headers on the dark pages. */
+  --color-panel: #1f1b17;
+  /* Inset areas inside a panel (lists, code, wells), and the nav bars. */
+  --color-inset: #0e0d0c;
+  /* Hairlines and panel borders. */
+  --color-line: #3a332c;
   /* Main action colour. */
   --color-accent: var(--color-amber-600);
   --color-accent-hover: var(--color-amber-500);
+
+  /* Poster paper, for show cards: cream stock, dark ink, a faded rule. */
+  --color-paper: #efe6d2;
+  --color-ink: #1a1716;
+  --color-ink-muted: #5b5147;
+  --color-paper-rule: #cdbfa3;
+
+  /*
+   * The app's highlight colour has always been Tailwind's amber. The poster
+   * look swaps that whole ramp for rust red, so every amber highlight, link,
+   * focus ring and "yours" marker changes together. 400 and lighter pass
+   * 4.5:1 as text on the dark pages; white text passes on 600 and darker.
+   */
+  --color-amber-50: #fdf3ef;
+  --color-amber-100: #fbe3d9;
+  --color-amber-200: #f6c4b0;
+  --color-amber-300: #f0a385;
+  --color-amber-400: #e87a55;
+  --color-amber-500: #d4512a;
+  --color-amber-600: #b8371a;
+  --color-amber-700: #982c15;
+  --color-amber-800: #7a2414;
+  --color-amber-900: #5e1d12;
+  --color-amber-950: #341009;
+
+  /*
+   * Tailwind's gray is a cool blue-grey that looks cold on warm black, so the
+   * whole gray ramp borrows the warm stone values. Lightness is the same, so
+   * text contrast is unchanged.
+   */
+  --color-gray-50: var(--color-stone-50);
+  --color-gray-100: var(--color-stone-100);
+  --color-gray-200: var(--color-stone-200);
+  --color-gray-300: var(--color-stone-300);
+  --color-gray-400: var(--color-stone-400);
+  --color-gray-500: var(--color-stone-500);
+  --color-gray-600: var(--color-stone-600);
+  --color-gray-700: var(--color-stone-700);
+  --color-gray-800: var(--color-stone-800);
+  --color-gray-900: var(--color-stone-900);
+  --color-gray-950: var(--color-stone-950);
+
+  /* Square corners everywhere except pills and dots (rounded-full). */
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-2xl: 0;
+  --radius-3xl: 0;
+  --radius-4xl: 0;
+  --radius: 0;
+
+  /* A hard offset shadow, like a pasted-up print. */
+  --shadow-poster: 4px 4px 0 #000;
+  --shadow-poster-sm: 2px 2px 0 #000;
+
+  /* Anton for headings and names; Inter for everything else. */
+  --font-display: 'Anton', Impact, 'Arial Narrow', sans-serif;
+  --font-sans: 'Inter Variable', system-ui, -apple-system, sans-serif;
 }
 
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, sans-serif;
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   background: var(--color-surface);
-  color: #e5e5e5;
+  color: #ebe4d6;
+}
+
+/* Page and panel headings are set in poster capitals. Anton has one weight,
+   so never let the browser fake a bold one. */
+@layer base {
+  h1,
+  h2 {
+    font-family: var(--font-display);
+    font-weight: 400;
+    font-synthesis: none;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+  }
 }
 
 #root {
