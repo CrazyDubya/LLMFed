@@ -13,6 +13,7 @@ import SchedulerControls from '../components/SchedulerControls';
 import CheckpointsPanel from '../components/CheckpointsPanel';
 import LLMPanel from '../components/LLMPanel';
 import MultiplayerPanel from '../components/MultiplayerPanel';
+import BotSeatsPanel from '../components/BotSeatsPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
@@ -607,6 +608,7 @@ export default function PromoterDashboard() {
           <div className="grid grid-cols-1 gap-4 pb-8 lg:grid-cols-3">
             <div className="space-y-4 lg:col-span-2">
               <MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={setTurn} />
+              <BotSeatsPanel worldId={worldId} />
               <PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} />
               <LiveFeed events={eventLog} connected={wsConnected} />
             </div>

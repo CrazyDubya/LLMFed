@@ -140,6 +140,29 @@ export interface PromoBattleList {
   battles: PromoBattle[];
 }
 
+export interface BotSeat {
+  id: string;
+  name: string;
+  federation_id: string | null;
+  federation_name: string | null;
+  token_hint: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string | null;
+}
+
+export interface BotSeatList {
+  max_bots: number;
+  uses_world_ai: boolean;
+  bots: BotSeat[];
+}
+
+export interface BotSeatToken {
+  bot: BotSeat;
+  token: string;
+  connect: { header: string; state_path: string; mcp_command: string; world_id: string };
+}
+
 export type TalkApproach = 'praise' | 'listen' | 'promise_match' | 'promise_title_shot' | 'discuss_contract';
 
 export interface BackstageTalk {
@@ -1265,6 +1288,22 @@ export const api = {
       method: 'POST', body: JSON.stringify({ decision, ...(note ? { note } : {}) }),
     }),
   // Promo battles
+  // Bot seats: outside AI promoters the host lets into a world
+  listBots: (worldId: string, signal?: AbortSignal) =>
+    request<BotSeatList>(`/worlds/${encodeURIComponent(worldId)}/bots`, { signal }),
+
+  addBot: (worldId: string, name: string) =>
+    request<BotSeatToken>(`/worlds/${encodeURIComponent(worldId)}/bots`, { method: 'POST', body: JSON.stringify({ name }) }),
+
+  rotateBotToken: (worldId: string, botId: string) =>
+    request<BotSeatToken>(`/worlds/${encodeURIComponent(worldId)}/bots/${encodeURIComponent(botId)}/token`, { method: 'POST' }),
+
+  removeBot: (worldId: string, botId: string) =>
+    request<BotSeat>(`/worlds/${encodeURIComponent(worldId)}/bots/${encodeURIComponent(botId)}`, { method: 'DELETE' }),
+
+  setBotsUseWorldAI: (worldId: string, usesWorldAI: boolean) =>
+    request<{ uses_world_ai: boolean }>(`/worlds/${encodeURIComponent(worldId)}/bot-settings`, { method: 'PUT', body: JSON.stringify({ uses_world_ai: usesWorldAI }) }),
+
   listPromoBattles: (worldId: string, wrestlerId?: string, signal?: AbortSignal) =>
     request<PromoBattleList>(`/worlds/${encodeURIComponent(worldId)}/promo-battles${wrestlerId ? `?wrestler_id=${encodeURIComponent(wrestlerId)}` : ''}`, { signal }),
 

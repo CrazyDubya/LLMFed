@@ -157,6 +157,8 @@ class _Scope:
     pending: Dict[str, Any] = field(default_factory=_empty_day)
     feature: Optional[str] = None
     budget_hit: bool = False
+    # Whether moves an outside AI promoter (a bot seat) makes may use this world's AI.
+    bots_allowed: bool = False
 
     @property
     def spent_today(self) -> float:
@@ -184,6 +186,33 @@ def offline() -> Iterator[None]:
         _offline.reset(token)
 
 
+_bot_request: contextvars.ContextVar[bool] = contextvars.ContextVar("llmfed_llm_bot_request", default=False)
+
+
+def mark_bot_request() -> None:
+    """The request being served comes from a bot seat (an outside AI promoter).
+
+    Its moves use the rules and templates, not the world's AI budget, unless
+    the world's host has allowed bots to use it (see game_service.bot_seat_service).
+    Set once per request, by authentication; each request has its own context.
+    """
+    _bot_request.set(True)
+
+
+@contextmanager
+def as_world() -> Iterator[None]:
+    """Run the world's own work (a day advancing) at full AI, even inside a bot's request.
+
+    A bot's ready mark can be the last one, so the whole world advances during its
+    request; that advance is everyone's, not the bot's move.
+    """
+    token = _bot_request.set(False)
+    try:
+        yield
+    finally:
+        _bot_request.reset(token)
+
+
 def current_world_id() -> Optional[str]:
     scope = _current.get()
     return scope.world_id if scope else None
@@ -198,6 +227,8 @@ def allowed(feature: str) -> bool:
     if not env_enabled() or _offline.get():
         return False
     scope = _current.get()
+    if _bot_request.get() and (scope is None or not scope.bots_allowed):
+        return False
     if scope is None:
         return True
     if not feature_enabled(scope.settings, feature):
@@ -327,7 +358,8 @@ def world_scope(db, world) -> Iterator[None]:
     date = _today()
     usage = _load_usage(db, world.id)
     spent = float((usage.get(date) or {}).get("cost_usd", 0.0))
-    scope = _Scope(world_id=world.id, settings=get_settings(world), date=date, spent_before=spent)
+    scope = _Scope(world_id=world.id, settings=get_settings(world), date=date, spent_before=spent,
+                   bots_allowed=bool((getattr(world, "world_config", None) or {}).get("bots_use_world_ai")))
     token = _current.set(scope)
     try:
         yield

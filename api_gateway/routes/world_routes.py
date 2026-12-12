@@ -552,7 +552,9 @@ def _mark_ready(db: Session, world_id: str, days: int, user: TokenData) -> tuple
         db.commit()
         result, tick = (None, None)
         if days_to_go:
-            result, tick = _run_tick(db, world_id, days_to_go, user)
+            from game_service import llm_policy
+            with llm_policy.as_world():  # the day is everyone's, even when a bot's mark was last
+                result, tick = _run_tick(db, world_id, days_to_go, user)
             db.refresh(world)
     return result, ReadyResult(
         advanced=tick is not None, tick=tick,
