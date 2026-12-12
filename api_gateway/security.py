@@ -13,7 +13,7 @@ from typing import Optional
 
 import bcrypt
 import jwt
-from fastapi import Depends, HTTPException, Header, WebSocket, WebSocketException, status
+from fastapi import Depends, HTTPException, Header, Request, WebSocket, WebSocketException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -55,6 +55,8 @@ class TokenData(BaseModel):
     user_id: str
     username: Optional[str] = None
     role: str = "player"
+    # Set when the caller is a bot seat (an outside AI promoter) in this world.
+    bot_world_id: Optional[str] = None
 
 
 class Token(BaseModel):
@@ -190,14 +192,19 @@ def decode_token(token: str, expected_type: str = "access") -> TokenData:
 # ---------------------------------------------------------------------------
 
 async def get_current_user(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     x_api_key: Optional[str] = Header(None),
+    x_bot_token: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db),
 ) -> TokenData:
-    """Authenticate via JWT bearer token OR X-API-Key header.
+    """Authenticate via JWT bearer token, X-API-Key header, or a bot seat's X-Bot-Token.
 
-    Raises 401 if neither is provided or both are invalid.
+    Raises 401 if none is provided or the one given is invalid.
     """
+    if x_bot_token is not None:
+        return await _authenticate_bot_token(x_bot_token, request, db)
+
     # Try JWT first
     if credentials is not None:
         token_data = decode_token(credentials.credentials)
@@ -215,11 +222,16 @@ async def get_current_user(
 
 
 async def get_optional_user(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     x_api_key: Optional[str] = Header(None),
+    x_bot_token: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db),
 ) -> Optional[TokenData]:
     """Optionally authenticate — returns None if no credentials provided."""
+    if x_bot_token is not None:
+        # A bot's token is either good for this request or refused outright, never ignored.
+        return await _authenticate_bot_token(x_bot_token, request, db)
     if credentials is not None:
         try:
             token_data = decode_token(credentials.credentials)
@@ -336,6 +348,37 @@ async def _authenticate_token_user(token_data: TokenData, db: AsyncSession) -> T
             headers={"WWW-Authenticate": "Bearer"},
         )
     return TokenData(user_id=user.id, username=user.username, role=getattr(user, "role", "player"))
+
+
+async def _authenticate_bot_token(token: str, request: Request, db: AsyncSession) -> TokenData:
+    """A bot seat's token: good only for its own seat's reads and moves (bot_seat_service.allowed)."""
+    from game_service import bot_seat_service, llm_policy
+    from models.game_models import BotSeatDB, PlayerDB, UserDB
+
+    invalid = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid bot token")
+    if not token.startswith(bot_seat_service.TOKEN_PREFIX):
+        raise invalid
+    seat = (await db.execute(select(BotSeatDB).where(
+        BotSeatDB.token_hash == bot_seat_service.hash_token(token), BotSeatDB.revoked_at.is_(None),
+    ))).scalar_one_or_none()
+    if seat is None:
+        raise invalid
+    user = (await db.execute(select(UserDB).where(
+        UserDB.id == seat.user_id, UserDB.is_active.is_(True)))).scalar_one_or_none()
+    player = (await db.execute(select(PlayerDB).where(PlayerDB.id == seat.player_id))).scalar_one_or_none()
+    if user is None or player is None or not player.is_active:
+        raise invalid
+    if not bot_seat_service.allowed(request.method, request.url.path, seat.world_id, player.federation_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="A bot seat can't do that; it may read its world and run its own promotion")
+    identity = TokenData(user_id=user.id, username=user.username, role="player", bot_world_id=seat.world_id)
+    seat.last_used_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    try:
+        await db.commit()
+    except Exception:  # noqa: BLE001 - a missed timestamp must never refuse the request
+        await db.rollback()
+    llm_policy.mark_bot_request()
+    return identity
 
 
 async def _authenticate_api_key(api_key: str, db: AsyncSession) -> TokenData:

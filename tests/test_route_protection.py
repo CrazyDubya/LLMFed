@@ -91,6 +91,7 @@ SHOWS_FEDERATIONS = {
 # Routes that belong to a wrestler player, so the promoter seeded here is rightly refused too.
 NOT_FOR_A_PROMOTER: Dict[Tuple[str, str], str] = {
     ("GET", "/game/wrestlers/{wrestler_id}/goals"): "A wrestler player's own career goals.",
+    ("GET", "/game/bot/me"): "A bot seat's own view; tests/test_bot_seats.py covers it.",
 }
 
 # Routes that take no world, federation or game entity, so "outsider" means
@@ -273,6 +274,10 @@ def _seed(w: World) -> None:
         "content": "Route test promo for the record."}), 201)
     ids["battle_id"] = battle["id"]
 
+    bot = w.ok(c.post(f"/game/worlds/{wid}/bots", json={"name": "Route Bot"}), 201)
+    ids["bot_id"] = bot["bot"]["id"]
+    ids["bot_token"] = bot["token"]
+
     invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)
     ids["invite_id"] = invite["id"]
     with w.sessions.begin() as db:
@@ -423,4 +428,8 @@ def test_an_outsider_never_sees_a_federations_money(world, method, path):
     for fed in outsider if isinstance(outsider, list) else [outsider]:
         assert all(fed[field] is None for field in FEDERATION_MONEY), fed
     for fed in owner if isinstance(owner, list) else [owner]:
+        # A federation another player (or a bot seat) runs is a rival's, hidden from the owner too.
+        if not fed.get("is_npc") and fed["id"] != world.ids["federation_id"]:
+            assert all(fed[field] is None for field in FEDERATION_MONEY), fed
+            continue
         assert all(fed[field] is not None for field in FEDERATION_MONEY), fed
