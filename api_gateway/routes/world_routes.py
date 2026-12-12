@@ -1,7 +1,7 @@
 """World routes: world creation, world state, player creation, world tick, narrative, news."""
 
 import logging
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
@@ -74,11 +74,42 @@ def api_create_world(
     db: Session = Depends(get_db_sync),
 ):
     """Create a new game world."""
-    world = create_world(
-        db, data.name, data.description, data.is_multiplayer,
-        data.max_players, data.world_config, host_user_id=current_user.user_id,
-    )
+    try:
+        world = create_world(
+            db, data.name, data.description, data.is_multiplayer,
+            data.max_players, data.world_config, host_user_id=current_user.user_id,
+            premise=data.premise, scenario=data.scenario,
+        )
+    except ValueError as e:
+        db.rollback()
+        _handle_value_error(e)
     return WorldResponse.model_validate(world)
+
+
+@router.get("/scenarios")
+def api_list_scenarios(current_user: TokenData = Depends(get_current_user)) -> List[Dict[str, Any]]:
+    """The hand-made scenarios a new world can start from."""
+    from game_service import scenario_service
+
+    return scenario_service.catalog()
+
+
+@router.get("/worlds/{world_id}/scenario")
+def api_world_scenario(
+    world_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """The world's scenario: its goal, the deadline and how close the host's promotion is."""
+    from api_gateway.dependencies import require_world_read_access
+    from game_service import scenario_service
+
+    world = db.get(WorldDB, world_id)
+    if world is None:
+        raise HTTPException(status_code=404, detail="World not found")
+    require_world_read_access(db, current_user, world_id)
+    found = scenario_service.progress(db, world)
+    return {"scenario": found}
 
 
 @router.get("/worlds/{world_id}", response_model=WorldResponse)

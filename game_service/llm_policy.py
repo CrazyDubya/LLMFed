@@ -47,6 +47,7 @@ MODES = ("off", "key_moments", "full")
 
 KEY_MOMENT_FEATURES = frozenset({
     "promo",
+    "world_builder",
     "storyline_booker",
     "match_finish",
     "match_narrative",

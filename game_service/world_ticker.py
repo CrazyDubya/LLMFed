@@ -247,6 +247,9 @@ class WorldTicker:
         # 17. Character agency — LLM-driven wrestler decisions
         self._character_agency_tick(new_date)
 
+        # 17b. Scenario goal: won, lost, or still going
+        self._safe_tick("Scenario", lambda: self._scenario_tick(new_date))
+
         # 18. Reset daily LLM budget window and log spend
         self._reset_llm_budget()
 
@@ -256,6 +259,13 @@ class WorldTicker:
             "events": list(self.events),
             "feed": self.feed,
         }
+
+    def _scenario_tick(self, new_date: str) -> None:
+        from game_service import scenario_service
+
+        line = scenario_service.check(self.db, self.world, new_date)
+        if line:
+            self.events.append(line)
 
     # ------------------------------------------------------------------
     # Phase 1: Process player action queue

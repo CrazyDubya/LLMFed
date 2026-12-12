@@ -4,6 +4,7 @@ World management service - creating worlds, players, and managing game state.
 
 import logging
 import random
+from typing import Optional
 from datetime import datetime, timedelta
 from sqlalchemy import update
 from sqlalchemy.orm import Session
@@ -198,9 +199,9 @@ def _pick_archetype(alignment: str, stats_dict: dict) -> str:
     return random.choice(options)
 
 
-def _generate_npc_wrestler(world_id: str) -> tuple:
-    """Generate a random NPC wrestler with stats."""
-    name = f"{random.choice(WRESTLER_FIRST_NAMES)} {random.choice(WRESTLER_LAST_NAMES)}"
+def _generate_npc_wrestler(world_id: str, year: int = 2026, plan=None) -> tuple:
+    """Generate a random NPC wrestler with stats (named and shaped by a blueprint plan if given)."""
+    name = plan.name if plan is not None else f"{random.choice(WRESTLER_FIRST_NAMES)} {random.choice(WRESTLER_LAST_NAMES)}"
     age = random.randint(20, 42)
     exp = max(0, age - 18 - random.randint(0, 5))
 
@@ -232,6 +233,8 @@ def _generate_npc_wrestler(world_id: str) -> tuple:
     }
 
     alignment = random.choice(["face", "heel", "tweener"])
+    if plan is not None and plan.alignment:
+        alignment = plan.alignment
     charisma_style = random.choice(["cocky", "humble", "intense", "funny", "mysterious"])
 
     # Pick archetype and generate archetype-specific finisher + signatures
@@ -248,7 +251,7 @@ def _generate_npc_wrestler(world_id: str) -> tuple:
         world_id=world_id,
         name=name,
         is_npc=True,
-        gimmick=random.choice(GIMMICKS),
+        gimmick=(plan.gimmick if plan is not None and plan.gimmick else random.choice(GIMMICKS)),
         alignment=alignment,
         popularity=random.randint(20, 80),
         condition=random.randint(80, 100),
@@ -267,7 +270,7 @@ def _generate_npc_wrestler(world_id: str) -> tuple:
         },
         career_goals=_generate_career_goals(age),
         # Group 1: Aging
-        birth_date=f"{2026 - age}-{random.randint(1, 12):02d}-{random.randint(1, 28):02d}",
+        birth_date=f"{year - age}-{random.randint(1, 12):02d}-{random.randint(1, 28):02d}",
         peak_age=peak_age,
         # Group 6: Physical Identity
         height_cm=phys["height_cm"],
@@ -287,9 +290,15 @@ def _generate_npc_wrestler(world_id: str) -> tuple:
 
 def create_world(db: Session, name: str, description: str = None,
                  is_multiplayer: bool = False, max_players: int = 1,
-                 world_config: dict = None, host_user_id: str = None) -> WorldDB:
-    """Create a new game world with NPC federations and wrestlers."""
-    world = _stage_world(db, name, description, is_multiplayer, max_players, world_config, host_user_id)
+                 world_config: dict = None, host_user_id: str = None,
+                 premise: str = None, scenario: str = None) -> WorldDB:
+    """Create a new game world with NPC federations and wrestlers.
+
+    ``premise`` builds the world around a description (game_service.world_blueprint);
+    ``scenario`` starts one of the hand-made scenarios (game_service.scenario_service).
+    """
+    world = _stage_world(db, name, description, is_multiplayer, max_players, world_config, host_user_id,
+                         premise=premise, scenario=scenario)
     db.commit()
     db.refresh(world)
     logger.info("Created world '%s'", name)
@@ -298,8 +307,18 @@ def create_world(db: Session, name: str, description: str = None,
 
 def _stage_world(db: Session, name: str, description: str = None,
                  is_multiplayer: bool = False, max_players: int = 1,
-                 world_config: dict = None, host_user_id: str = None) -> WorldDB:
+                 world_config: dict = None, host_user_id: str = None,
+                 premise: str = None, scenario: str = None) -> WorldDB:
+    from game_service import scenario_service
+
     config = dict(world_config or {})
+    config.pop("blueprint", None)
+    config.pop(scenario_service.CONFIG_KEY, None)  # set only by the server
+    picked = scenario_service.get(scenario) if scenario else None
+    if scenario and picked is None:
+        raise ValueError(f"Unknown scenario: {scenario}")
+    if picked is not None:
+        premise = picked.premise
     seed = rng.normalize_seed(config.get(rng.SEED_KEY))
     if seed is None:
         seed = rng.new_seed()
@@ -316,37 +335,70 @@ def _stage_world(db: Session, name: str, description: str = None,
     db.flush()  # Get world.id
 
     with rng.seeded(seed, "create", world_id=world.id):
-        _populate_world(db, world)
+        blueprint = _blueprint_for(db, world, premise)
+        _populate_world(db, world, blueprint)
+    if picked is not None:
+        scenario_service.start(world, picked)
     return world
 
 
-def _populate_world(db: Session, world: WorldDB) -> None:
+def _blueprint_for(db: Session, world: WorldDB, premise: Optional[str]):
+    """The world's plan from its premise, or None for a classic random world."""
+    from game_service import llm_policy, world_blueprint
+
+    if not premise or not premise.strip():
+        return None
+    with llm_policy.world_scope(db, world):
+        blueprint = world_blueprint.build(premise, world.current_game_date or "2026-01-01")
+    world.current_game_date = blueprint.start_date
+    if not world.description:
+        world.description = blueprint.backstory[:1000]
+    config = dict(world.world_config or {})
+    config["blueprint"] = blueprint.summary()
+    world.world_config = config
+    return blueprint
+
+
+def _populate_world(db: Session, world: WorldDB, blueprint=None) -> None:
 
     # Initialize world state
     for key, value in [
-        ("economy_health", 75),
-        ("industry_popularity", 60),
+        ("economy_health", blueprint.economy_health if blueprint else 75),
+        ("industry_popularity", blueprint.industry_popularity if blueprint else 60),
         ("total_fans", 1000000),
         ("tv_market_value", 50000),
     ]:
         db.add(WorldStateDB(world_id=world.id, key=key, value=value))
 
     # Create NPC federations
-    num_feds = random.randint(3, 5)
-    fed_choices = random.sample(FEDERATION_NAMES, min(num_feds, len(FEDERATION_NAMES)))
+    if blueprint is not None:
+        fed_plans = [(p.name, p.short_name, p) for p in blueprint.federations]
+    else:
+        num_feds = random.randint(3, 5)
+        fed_plans = [(fed_name, short_name, None) for fed_name, short_name
+                     in random.sample(FEDERATION_NAMES, min(num_feds, len(FEDERATION_NAMES)))]
     federations = []
 
-    for fed_name, short_name in fed_choices:
+    for fed_name, short_name, plan in fed_plans:
+        if plan is None:  # classic world: the same draws, in the same order, as always
+            fed_description = f"A {random.choice(STYLES).lower()} promotion based in the {random.choice(REGIONS)}."
+            fed_prestige = random.randint(30, 80)
+            fed_budget = random.uniform(50000, 500000)
+            fed_region, fed_style = random.choice(REGIONS), random.choice(STYLES)
+        else:
+            fed_description, fed_prestige = plan.description, plan.prestige
+            fed_budget = random.uniform(50000, 500000) * (0.4 + plan.prestige / 100)
+            fed_region, fed_style = plan.region, plan.style
         fed = GameFederationDB(
             world_id=world.id,
             name=fed_name,
             short_name=short_name,
-            description=f"A {random.choice(STYLES).lower()} promotion based in the {random.choice(REGIONS)}.",
+            description=fed_description,
             is_npc=True,
-            prestige=random.randint(30, 80),
-            budget=random.uniform(50000, 500000),
-            home_region=random.choice(REGIONS),
-            style=random.choice(STYLES),
+            prestige=fed_prestige,
+            budget=fed_budget,
+            home_region=fed_region,
+            style=fed_style,
             ai_personality={
                 "booking_style": random.choice(["workrate", "entertainment", "hardcore", "storyline"]),
                 "risk_tolerance": random.randint(20, 80),
@@ -371,18 +423,35 @@ def _populate_world(db: Session, world: WorldDB) -> None:
         ))
 
     # Generate NPC wrestlers and assign to federations
-    num_wrestlers = random.randint(30, 50)
+    if blueprint is not None:
+        plans = list(blueprint.wrestlers)
+        num_wrestlers = max(blueprint.roster_size, len(plans))
+        year = int(world.current_game_date[:4])
+        # Both sides of a planned rivalry work for the same promotion, so it can be a storyline.
+        rival_of = {}
+        for r in blueprint.rivalries:
+            rival_of.setdefault(r.b, r.a)
+    else:
+        plans, num_wrestlers, year, rival_of = [], random.randint(30, 50), 2026, {}
     free_agents = []
-    for _ in range(num_wrestlers):
-        wrestler, stats = _generate_npc_wrestler(world.id)
+    fed_by_name = {}
+    named = {}
+    for i in range(num_wrestlers):
+        plan = plans[i] if i < len(plans) else None
+        wrestler, stats = _generate_npc_wrestler(world.id, year, plan)
         db.add(wrestler)
         db.flush()
         stats.wrestler_id = wrestler.id
         db.add(stats)
+        if plan is not None:
+            named[plan.name] = wrestler
 
-        # 80% chance of being signed to a federation
-        if random.random() < 0.8 and federations:
-            fed = random.choice(federations)
+        # 80% chance of being signed to a federation; named wrestlers always are
+        partner_fed = fed_by_name.get(rival_of.get(plan.name)) if plan is not None else None
+        if federations and (plan is not None or random.random() < 0.8):
+            fed = partner_fed or random.choice(federations)
+            if plan is not None:
+                fed_by_name[plan.name] = fed
             # Contract length: 26-78 weeks (6-18 months)
             contract_weeks = random.randint(26, 78)
             start = datetime.strptime(world.current_game_date, "%Y-%m-%d")
@@ -399,6 +468,9 @@ def _populate_world(db: Session, world: WorldDB) -> None:
             ))
         else:
             free_agents.append(wrestler)
+
+    if blueprint is not None:
+        _stage_rivalries(db, world, blueprint, named, fed_by_name)
 
     # Create structured goal records for each wrestler (Group 2)
     all_wrestlers = db.query(GameWrestlerDB).filter(
@@ -433,11 +505,28 @@ def _populate_world(db: Session, world: WorldDB) -> None:
             generate_ppv_calendar(db, fed, world.current_game_date)
 
 
+def _stage_rivalries(db: Session, world: WorldDB, blueprint, named: dict, fed_by_name: dict) -> None:
+    """Planned rivalries become feuds in the promotion both wrestlers work for."""
+    from game_service.storyline_service import create_storyline
+
+    for rivalry in blueprint.rivalries:
+        a, b = named.get(rivalry.a), named.get(rivalry.b)
+        fed = fed_by_name.get(rivalry.a)
+        if a is None or b is None or fed is None or fed_by_name.get(rivalry.b) is not fed:
+            continue
+        description = f"{a.name} and {b.name}: {rivalry.reason}" if rivalry.reason else None
+        create_storyline(db, world.id, fed.id, [a.id, b.id], "feud",
+                         description=description, game_date=world.current_game_date)
+
+
 def create_new_game(db: Session, user_id: str, world_options: dict, player_options: dict) -> PlayerDB:
     """Create the world and its first player in one transaction."""
     with db.begin():
         world = _stage_world(db, **world_options, host_user_id=user_id)
         player = stage_player(db, user_id, world.id, **player_options)
+        db.flush()
+        from game_service import scenario_service
+        scenario_service.attach_player(db, world, player)
     return player
 
 
@@ -456,6 +545,10 @@ def join_world(db: Session, user_id: str, world_id: str, player_type: str,
     try:
         invite_service.check_join(db, world, user_id, invite_code)
         player = stage_player(db, user_id, world_id, player_type, **kwargs)
+        if world.host_user_id == user_id:
+            from game_service import scenario_service
+            db.flush()
+            scenario_service.attach_player(db, world, player)
     except Exception:
         db.rollback()
         raise
