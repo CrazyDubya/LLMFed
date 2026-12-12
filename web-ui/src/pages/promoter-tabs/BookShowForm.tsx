@@ -96,6 +96,15 @@ export default function BookShowForm({ id, federationId, currentDate, defaultNam
     setCapacity(String(preset?.capacity ?? 5000));
   }
 
+  function selectMarket(nextRegion: string) {
+    const catalogVenue = markets.data?.some(item => item.tiers.some(tier => tier.venues.includes(showVenue)));
+    const nextMarket = markets.data?.find(item => item.region === nextRegion);
+    if (catalogVenue && !nextMarket?.tiers.some(tier => tier.venues.includes(showVenue))) {
+      setVenue(undefined);
+    }
+    setRegion(nextRegion);
+  }
+
   async function perform(action: 'book' | 'delete', operation: () => Promise<void>) {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -196,7 +205,7 @@ export default function BookShowForm({ id, federationId, currentDate, defaultNam
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="space-y-1 text-sm text-gray-300">
                   <span>Market</span>
-                  <select className={fieldClass} value={region} onChange={event => setRegion(event.target.value)}>
+                  <select className={fieldClass} value={region} onChange={event => selectMarket(event.target.value)}>
                     <option value="">No market (free-text venue)</option>
                     {markets.data.map(item => <option key={item.region} value={item.region}>
                       {item.region}{item.is_home_region ? ' (home)' : ''} · {item.regional_strength}/100 demand
