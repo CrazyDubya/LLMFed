@@ -21,6 +21,7 @@ import SeasonPanel from '../components/SeasonPanel';
 import PitchInboxPanel from '../components/PitchInboxPanel';
 import SchoolPanel from '../components/SchoolPanel';
 import BrandsPanel from '../components/BrandsPanel';
+import PressPanel from '../components/PressPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
@@ -592,7 +593,12 @@ export default function PromoterDashboard() {
           />
         )}
 
-        {tab === 'news' && <NewsTab news={news} worldId={worldId} />}
+        {tab === 'news' && (
+          <div className="space-y-4">
+            {federationId && <PressPanel worldId={worldId} dayKey={worldData?.current_game_date} />}
+            <NewsTab news={news} worldId={worldId} />
+          </div>
+        )}
 
         {tab === 'creative' && (
           <CreativeTab

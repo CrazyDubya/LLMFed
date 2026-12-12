@@ -397,6 +397,56 @@ export interface BrandsView {
   } | null;
 }
 
+export interface PressReporter {
+  id: string;
+  name: string;
+  outlet: string;
+  style: 'insider' | 'straight' | 'mark' | 'hater' | string;
+  credibility: number;
+  attitude: number;
+  mood: 'friendly' | 'neutral' | 'cool' | 'hostile' | string;
+  source: number;
+  takes_leaks: boolean;
+}
+
+export interface PressQuestion {
+  id: string;
+  text: string;
+  reporter: string | null;
+  outlet: string | null;
+  choices: { key: string; label: string }[];
+}
+
+export interface PressConference {
+  id: string;
+  show_id: string;
+  show_name: string | null;
+  game_date: string;
+  expires_date: string;
+  status: 'open' | 'answered' | 'expired' | string;
+  questions: PressQuestion[];
+  answers: Record<string, string>;
+  effects: string[];
+}
+
+export interface PressScoop {
+  id: string;
+  reporter: string | null;
+  outlet: string | null;
+  claim: string;
+  game_date: string;
+  resolves_by: string;
+  status: 'pending' | 'true' | 'false' | string;
+  stance: 'denied' | 'confirmed' | 'leaked' | null;
+}
+
+export interface PressView {
+  reporters: PressReporter[];
+  conferences: PressConference[];
+  scoops: PressScoop[];
+  leak: { available: boolean; next_date: string | null };
+}
+
 export interface HistoryReign {
   wrestler_id: string;
   name: string;
@@ -1799,6 +1849,18 @@ export const api = {
   tradeBrandWrestlers: (worldId: string, wrestlerId: string, otherWrestlerId: string) =>
     request<BrandsView>(`/worlds/${encodeURIComponent(worldId)}/brand-trades`,
       { method: 'POST', body: JSON.stringify({ wrestler_id: wrestlerId, other_wrestler_id: otherWrestlerId }) }),
+
+  getPress: (worldId: string, signal?: AbortSignal) =>
+    request<PressView>(`/worlds/${encodeURIComponent(worldId)}/press`, { signal }),
+
+  answerPress: (worldId: string, conferenceId: string, answers: Record<string, string>) =>
+    request<PressView>(
+      `/worlds/${encodeURIComponent(worldId)}/press/conferences/${encodeURIComponent(conferenceId)}/answers`,
+      { method: 'POST', body: JSON.stringify({ answers }) }),
+
+  leakToPress: (worldId: string, reporterId: string) =>
+    request<PressView>(`/worlds/${encodeURIComponent(worldId)}/press/leaks`,
+      { method: 'POST', body: JSON.stringify({ reporter_id: reporterId }) }),
 
   getWorldHistory: (worldId: string, signal?: AbortSignal) =>
     request<WorldHistory>(`/worlds/${encodeURIComponent(worldId)}/history`, { signal }),

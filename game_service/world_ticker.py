@@ -231,6 +231,8 @@ class WorldTicker:
 
         # 12. Weekly news generation (Sundays)
         self._generate_weekly_news(new_date)
+        # 12b. The press: scoops settle, press conferences open and close, Sunday scoops
+        self._safe_tick("Press", lambda: self._press_tick(new_date))
 
         # 13. Wrestler lifecycle (Groups 1-6)
         self._wrestler_lifecycle(new_date)
@@ -391,6 +393,10 @@ class WorldTicker:
             self.events.append(
                 f"PPV: {ppv.name} ({len(segments)} matches, capacity {ppv.capacity})"
             )
+
+    def _press_tick(self, game_date: str):
+        from game_service import press_service
+        self.events.extend(press_service.tick(self.db, self.world, game_date, self._log_event))
 
     def _brand_tick(self, game_date: str):
         from game_service import brand_service
