@@ -300,10 +300,9 @@ def calculate_attendance(
     # minimum the way it could for a fed with a shallow following.
     loyalty_floor = 0.15 + ((fed.fanbase_loyalty or 50) / 100.0) * 0.15
 
-    # Strength in the fed's home market — most shows run there — nudges
-    # the fill rate the way a strong (or weak) local following would.
-    home_strength = (fed.regional_strength or {}).get(fed.home_region, 50)
-    regional_bonus = (home_strength - 50) / 500.0
+    region = show.region if show.show_type != "ppv" and show.region else fed.home_region
+    market_strength = (fed.regional_strength or {}).get(region, 50)
+    regional_bonus = (market_strength - 50) / 500.0
 
     fill_rate = base_fill + card_bonus + momentum_bonus + event_bonus + regional_bonus + noise
     fill_rate = min(1.0, max(loyalty_floor, fill_rate))

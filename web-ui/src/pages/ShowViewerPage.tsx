@@ -61,7 +61,7 @@ type PlayByPlayState =
 
 type Show = Pick<ShowSummary,
   'name' | 'game_date' | 'venue' | 'show_type' | 'is_completed' | 'is_canceled' |
-  'overall_rating' | 'attendance' | 'gate_revenue' | 'tv_rating'
+  'overall_rating' | 'attendance' | 'gate_revenue' | 'tv_rating' | 'region' | 'venue_cost'
 > & { world_id: string; federation_id?: string };
 
 export default function ShowViewerPage() {
@@ -485,7 +485,8 @@ export default function ShowViewerPage() {
         {showData?.is_completed && segments.length > 0 && (
           <div className="bg-panel rounded-lg border border-amber-800/50 p-6 text-center">
             <h3 className="text-amber-400 text-lg font-bold mb-2">Show Complete</h3>
-            <div className="flex justify-center gap-8 text-sm">
+            {showData.region && <p className="mb-3 text-sm text-gray-400">Market: {showData.region}</p>}
+            <div className="flex flex-wrap justify-center gap-8 text-sm">
               <div>
                 <span className="text-gray-400">Overall Rating</span>
                 <div className="text-2xl text-amber-400 font-bold">{showData.overall_rating}</div>
@@ -500,6 +501,12 @@ export default function ShowViewerPage() {
                   <div className="text-2xl text-green-400 font-bold">
                     ${showData.gate_revenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}
                   </div>
+                </div>
+              )}
+              {showData.venue_cost != null && (
+                <div>
+                  <span className="text-gray-400">Room Cost</span>
+                  <div className="text-2xl text-white font-bold">${showData.venue_cost.toLocaleString()}</div>
                 </div>
               )}
               {showData.tv_rating && (

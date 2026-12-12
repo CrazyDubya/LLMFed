@@ -137,6 +137,20 @@ it('shows a cancellation instead of an empty completed card', async () => {
   expect(screen.queryByText(/Attendance:/)).toBeNull();
 });
 
+it('shows the market and room cost separately from gross gate revenue', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    show: { name: 'Tour', is_completed: true, region: 'Midwest', gate_revenue: 5200, venue_cost: 1500 },
+    segments: [{ id: 'promo', segment_type: 'promo', participants: [] }],
+  })));
+  renderViewer('tour');
+
+  expect(await screen.findByText('Market: Midwest')).toBeTruthy();
+  expect(screen.getByText('Gate Revenue')).toBeTruthy();
+  expect(screen.getByText('$5,200')).toBeTruthy();
+  expect(screen.getByText('Room Cost')).toBeTruthy();
+  expect(screen.getByText('$1,500')).toBeTruthy();
+});
+
 it('shows the booked speaker and optional target on a completed card', async () => {
   const promo = { segment_type: 'promo', description: 'Promo segment', participants: [], rating: 3.5 };
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({
