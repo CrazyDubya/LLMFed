@@ -99,8 +99,9 @@ class TestWorldTicker:
         db_session.flush()
         show = create_show(db_session, world.id, fed.id, "Scratch Test PPV",
                            game_date="2026-01-02", show_type="ppv")
+        promo = None
         if card == "all_scratched_with_promo":
-            book_promo_segment(db_session, show.id, description="Pre-match hype")
+            promo = book_promo_segment(db_session, show.id, description="Pre-match hype")
         injured_match = book_match(db_session, show.id, world.id, [w.id for w in wrestlers[:2]])
         second_match = book_match(db_session, show.id, world.id, [w.id for w in wrestlers[2:]])
         wrestlers[0].is_injured = True
@@ -125,6 +126,9 @@ class TestWorldTicker:
             assert show.overall_rating is None
             assert fed.weekly_revenue == 0
             assert fed.budget == 50000
+            if promo is not None:
+                assert not promo.is_completed
+                assert promo.rating is None
             assert "Match cancelled at Scratch Test PPV: Wrestler 2 is inactive." in day["events"]
             assert "Show canceled: Scratch Test PPV (all matches scratched)" in day["events"]
 
