@@ -1082,6 +1082,18 @@ class WorldTicker:
             for fed in get_active_federations(self.db, self.world.id):
                 fed.momentum = min(100, (fed.momentum or 50) + 2)
 
+        if game_date.endswith("-12-01"):
+            from game_service import season_service
+            if season_service.nominate(self.db, self.world, game_date):
+                self._log_event("award_nominees",
+                                f"The {game_date[:4]} award nominees are in. Voting is open until Dec 31.",
+                                [], importance=7)
+                self.events.append(f"Award nominees named for {game_date[:4]}")
+
+        from game_service import season_service as _season
+        for ch in _season.check_challenges(self.db, self.world, game_date, self._log_event):
+            self.events.append(f"TROPHY: challenge met ({_season.CHALLENGES[ch.key]['title']})")
+
         if game_date.endswith("-12-31"):
             self._generate_year_end_summary(game_date)
 
@@ -1503,8 +1515,20 @@ class WorldTicker:
         ).order_by(GameFederationDB.momentum.desc()).all()
         fed_of_year = feds[0] if feds else None
 
-        # Build summary
-        awards = []
+        # Build summary. The voted awards come first; a category nobody could be
+        # nominated for falls back to the year's numbers.
+        from game_service import season_service
+        voted = season_service.announce(self.db, self.world, game_date)
+        voted_categories = {a.category for a in voted}
+        awards = season_service.award_lines(voted)
+        if "wrestler" in voted_categories:
+            wrestler_of_year = None
+        if "show" in voted_categories:
+            best_show = None
+        if "match" in voted_categories:
+            best_match = None
+        if "promotion" in voted_categories:
+            fed_of_year = None
         if wrestler_of_year:
             awards.append(f"Wrestler of the Year: {wrestler_of_year.name} (Popularity: {wrestler_of_year.popularity})")
         if best_show:

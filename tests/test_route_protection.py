@@ -275,6 +275,15 @@ def _seed(w: World) -> None:
         "content": "Route test promo for the record."}), 201)
     ids["battle_id"] = battle["id"]
 
+    with w.sessions() as db:
+        from game_service import season_service
+        world_row = db.get(WorldDB, wid)
+        award = season_service.nominate(db, world_row, world_row.current_game_date)[0]
+        ids["award_id"], ids["nominee_id"] = award.id, award.nominees[0]["id"]
+        db.commit()
+    season = w.ok(c.post(f"/game/worlds/{wid}/season/challenges", json={"key": "ten_shows"}))
+    ids["challenge_id"] = season["challenges"]["mine"][0]["challenge_id"]
+
     bot = w.ok(c.post(f"/game/worlds/{wid}/bots", json={"name": "Route Bot"}), 201)
     ids["bot_id"] = bot["bot"]["id"]
     ids["bot_token"] = bot["token"]
@@ -349,7 +358,9 @@ def _sample(schema: Dict[str, Any], comps: Dict[str, Any], ids: Dict[str, Any], 
 
 
 # Bodies the schema alone can't get right.
-BODY_OVERRIDES: Dict[Tuple[str, str], Any] = {}
+BODY_OVERRIDES: Dict[Tuple[str, str], Any] = {
+    ("POST", "/game/worlds/{world_id}/season/challenges"): lambda ids: {"key": "sellout"},
+}
 
 
 def _request(method: str, path: str, ids: Dict[str, Any]) -> Tuple[str, Dict, Any]:

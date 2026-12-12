@@ -224,6 +224,53 @@ export interface LiveAudible {
   for_wrestler_id?: string;
 }
 
+export interface SeasonNominee { id: string; label: string; detail: string | null }
+
+export interface SeasonAward {
+  award_id: string;
+  category: string;
+  name: string;
+  status: 'nominated' | 'awarded';
+  voting_open: boolean;
+  nominees: SeasonNominee[];
+  winner_id: string | null;
+  winner_label: string | null;
+  tally: Record<string, { writers: number; fans: number; people: number; votes: number; total: number }> | null;
+  your_vote: string | null;
+}
+
+export interface SeasonChallenge {
+  challenge_id: string;
+  key: string;
+  title: string;
+  detail: string;
+  status: 'active' | 'completed' | 'missed';
+  progress: number;
+  target: number;
+  picked_date: string;
+  completed_date: string | null;
+}
+
+export interface SeasonView {
+  year: number;
+  current_year: number;
+  today: string;
+  calendar: { date: string; label: string; kind: 'season' | 'ppv'; past: boolean; yours?: boolean }[];
+  awards: SeasonAward[];
+  challenges: {
+    year: number;
+    picks_left: number;
+    mine: SeasonChallenge[];
+    catalogue: { key: string; title: string; detail: string; taken: boolean }[];
+  } | null;
+  trophies: { year: number; title: string; date: string | null }[];
+  hall_of_fame: { name: string; date: string; legacy_score: number | null }[];
+  past_years: {
+    year: number; shows: number; average_rating: number | null; fans: number;
+    title_changes: number; hall_of_fame: string[]; winners: string[];
+  }[];
+}
+
 export interface PickemShow {
   show_id: string;
   name: string;
@@ -1443,6 +1490,21 @@ export const api = {
 
   setBotsUseWorldAI: (worldId: string, usesWorldAI: boolean) =>
     request<{ uses_world_ai: boolean }>(`/worlds/${encodeURIComponent(worldId)}/bot-settings`, { method: 'PUT', body: JSON.stringify({ uses_world_ai: usesWorldAI }) }),
+
+  getSeason: (worldId: string, signal?: AbortSignal) =>
+    request<SeasonView>(`/worlds/${encodeURIComponent(worldId)}/season`, { signal }),
+
+  voteForAward: (worldId: string, awardId: string, nomineeId: string) =>
+    request<SeasonView>(`/worlds/${encodeURIComponent(worldId)}/season/awards/${encodeURIComponent(awardId)}/vote`,
+      { method: 'PUT', body: JSON.stringify({ nominee_id: nomineeId }) }),
+
+  pickChallenge: (worldId: string, key: string) =>
+    request<SeasonView>(`/worlds/${encodeURIComponent(worldId)}/season/challenges`,
+      { method: 'POST', body: JSON.stringify({ key }) }),
+
+  dropChallenge: (worldId: string, challengeId: string) =>
+    request<void>(`/worlds/${encodeURIComponent(worldId)}/season/challenges/${encodeURIComponent(challengeId)}`,
+      { method: 'DELETE' }),
 
   getLiveTonight: (worldId: string, signal?: AbortSignal) =>
     request<{ shows: LiveTonight[] }>(`/worlds/${encodeURIComponent(worldId)}/live`, { signal }),
