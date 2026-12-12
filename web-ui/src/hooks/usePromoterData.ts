@@ -21,10 +21,23 @@ type Scope = { worldId: string | null; federationId: string | null };
 
 type AudienceState = {
   scope: Scope;
+  timeline: number;
   data: FederationAudience | null;
   pending?: 'recent' | 'older';
   error?: 'recent' | 'older';
 };
+
+function refreshAudiencePage(data: FederationAudience, previous: FederationAudience | null): FederationAudience {
+  if (!previous || !data.next_cursor) return data;
+  const boundary = previous.shows.findIndex(show => show.id === data.next_cursor);
+  if (boundary < 0) return data;
+  return {
+    ...data,
+    shows: [...data.shows, ...previous.shows.slice(boundary + 1)],
+    next_cursor: previous.next_cursor,
+  };
+}
+
 type ScoutingBoard = {
   scope: Scope;
   entries: ScoutingProspect[] | null;
@@ -92,23 +105,31 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     const request = ++refresh.audienceRequest;
     refresh.audiencePending = true;
     const isCurrent = () => refresh.active && refresh.timeline === timeline && refresh.audienceRequest === request;
+    const previousData = (previous: AudienceState | null) =>
+      previous?.scope === refresh.scope && previous.timeline === timeline ? previous.data : null;
     setAudience(previous => ({
       scope: refresh.scope,
-      data: previous?.scope === refresh.scope ? previous.data : null,
+      timeline,
+      data: previousData(previous),
       pending: page,
     }));
     try {
       const data = await api.getFederationAudience(worldId, federationId, cursor);
-      if (isCurrent()) setAudience(previous => ({
-        scope: refresh.scope,
-        data: cursor && previous?.data
-          ? { ...previous.data, shows: [...previous.data.shows, ...data.shows], next_cursor: data.next_cursor }
-          : data,
-      }));
+      if (isCurrent()) setAudience(previous => {
+        const prior = previousData(previous);
+        return {
+          scope: refresh.scope,
+          timeline,
+          data: cursor && prior
+            ? { ...prior, shows: [...prior.shows, ...data.shows], next_cursor: data.next_cursor }
+            : refreshAudiencePage(data, prior),
+        };
+      });
     } catch {
       if (isCurrent()) setAudience(previous => ({
         scope: refresh.scope,
-        data: previous?.scope === refresh.scope ? previous.data : null,
+        timeline,
+        data: previousData(previous),
         error: page,
       }));
     } finally {
@@ -225,7 +246,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
 
   const loadOlderAudience = useCallback(() => {
     const refresh = getRefresh();
-    const cursor = audience?.scope === scope && audience.data?.next_cursor;
+    const cursor = audience?.scope === scope && audience.timeline === refresh?.timeline && audience.data?.next_cursor;
     if (cursor && refresh?.active && !refresh.audiencePending) {
       void fetchAudience(refresh, refresh.timeline, cursor);
     }

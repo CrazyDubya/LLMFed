@@ -72,6 +72,7 @@ function renderAudience(loadAudience: (cursor: string | null) => Response | Prom
     }
     if (path === '/game/auth/me') return Response.json({ id: 'audience-user', username: 'promoter' });
     if (path === '/game/federations/audience-fed') return Response.json({ name: 'Summit Wrestling' });
+    if (path === '/game/worlds/audience-world/tick?days=1') return Response.json({ current_tick: 1 });
     return Response.json([]);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -161,6 +162,30 @@ it('loads older audience shows on demand and retries a failed page without repla
   expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
     `${audiencePath}?cursor=old%2Bpage`, `${audiencePath}?cursor=old%2Bpage`,
   ]);
+});
+
+it('keeps already loaded older audience shows on Next Day', async () => {
+  const olderShow = { ...audiencePayload.shows[1], id: 'earliest', name: 'Earliest Show' };
+  const load = vi.fn((cursor: string | null) => Response.json(cursor
+    ? { ...audiencePayload, shows: [olderShow], next_cursor: null }
+    : { ...audiencePayload, next_cursor: 'old' }));
+  renderAudience(load);
+  const panel = within(await screen.findByRole('region', { name: 'Audience' }));
+  fireEvent.click(await panel.findByRole('button', { name: 'Load older shows' }));
+  expect(await panel.findByText('Earliest Show')).toBeTruthy();
+
+  load.mockClear();
+  load.mockReturnValueOnce(Response.json({
+    ...audiencePayload,
+    next_cursor: 'new',
+    shows: [{ ...audiencePayload.shows[0], id: 'latest', name: 'Latest Show' }, audiencePayload.shows[0]],
+  }));
+  fireEvent.click(screen.getByRole('button', { name: 'Next Day' }));
+  expect(await panel.findByText('Latest Show')).toBeTruthy();
+  expect(panel.getAllByText(/^(Latest|New|Old|Earliest) Show$/).map(row => row.textContent))
+    .toEqual(['Latest Show', 'New Show', 'Old Show', 'Earliest Show']);
+  expect(panel.queryByRole('button', { name: 'Load older shows' })).toBeNull();
+  expect(load.mock.calls).toEqual([[null]]);
 });
 
 it('keeps all roster columns in a horizontally scrollable region', async () => {
