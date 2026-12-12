@@ -501,6 +501,21 @@ def test_promoter_can_edit_and_withdraw_unlinked_ppv(db_session, calendar_client
     assert db_session.get(PPVEventDB, event_id) is None
 
 
+def test_rescheduling_crown_jewel_cannot_block_next_years_calendar(db_session, calendar_client, promoter_calendar):
+    from game_service.ppv_calendar_service import rollover_ppv_calendar
+
+    _, fed, event, path = promoter_calendar
+    event.is_crown_jewel = True
+    db_session.commit()
+    response = calendar_client.patch(path, json={"name": event.name, "scheduled_date": "2027-02-14"})
+
+    new_calendar = rollover_ppv_calendar(db_session, fed, "2027-01-01")
+    assert new_calendar and len(new_calendar) > 1
+    assert sum(event.is_crown_jewel for event in new_calendar) == 1
+    assert response.status_code == 400
+    assert event.scheduled_date == "2026-02-14"
+
+
 def test_edit_ppv_uses_announcement_validation(db_session, calendar_client, promoter_calendar):
     from game_service.show_service import create_show
 

@@ -723,6 +723,8 @@ def edit_world_ppv(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if event.is_crown_jewel and data.scheduled_date[:4] != event.scheduled_date[:4]:
+        raise HTTPException(status_code=400, detail="A crown jewel PPV must stay in its calendar year")
     event.name = name
     event.scheduled_date = data.scheduled_date
     db.commit()
