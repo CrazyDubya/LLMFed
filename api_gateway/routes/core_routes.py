@@ -606,6 +606,8 @@ async def list_world_shows(
             "name": show.name,
             "show_type": show.show_type,
             "venue": show.venue,
+            "region": show.region,
+            "venue_cost": show.venue_cost,
             "capacity": show.capacity,
             "attendance": show.attendance,
             "game_date": show.game_date,

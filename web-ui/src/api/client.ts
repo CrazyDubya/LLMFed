@@ -400,6 +400,8 @@ export interface ShowSummary {
   name: string;
   show_type: string;
   venue: string | null;
+  region?: string | null;
+  venue_cost?: number | null;
   capacity: number;
   attendance: number | null;
   game_date: string;
@@ -421,8 +423,21 @@ export interface SlotFormat {
   match_type: string | null;
 }
 
-export interface ShowPreset extends Pick<ShowSummary, 'id' | 'name' | 'show_type' | 'venue' | 'capacity'> {
+export interface ShowPreset extends Pick<ShowSummary, 'id' | 'name' | 'show_type' | 'venue' | 'region' | 'capacity'> {
   slots: (SlotFormat & { segment_type: string; position: number; planned_duration_minutes: number })[];
+}
+
+export interface VenueMarket {
+  region: string;
+  regional_strength: number;
+  is_home_region: boolean;
+  tiers: {
+    tier: string;
+    min_capacity: number;
+    suggested_capacity: number;
+    venue_cost: number;
+    venues: string[];
+  }[];
 }
 
 export type TournamentFormat = 'single_elimination' | 'double_elimination';
@@ -1052,9 +1067,13 @@ export const api = {
 
   // Shows - booking
   createShow: (fedId: string, data: {
-    name: string; show_type?: string; venue?: string; capacity?: number; game_date: string; preset_id?: string;
+    name: string; show_type?: string; venue?: string; region?: string | null;
+    capacity?: number; game_date: string; preset_id?: string;
   }) =>
     request<FederationShow>(`/federations/${fedId}/shows`, { method: 'POST', body: JSON.stringify(data) }),
+
+  listVenueMarkets: (fedId: string, signal?: AbortSignal) =>
+    request<VenueMarket[]>(`/federations/${fedId}/venues`, { signal }),
 
   listShowPresets: (fedId: string, signal?: AbortSignal) =>
     request<ShowPreset[]>(`/federations/${fedId}/show-presets`, { signal }),

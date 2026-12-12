@@ -17,7 +17,7 @@ from sqlalchemy import and_, func, update
 from sqlalchemy.orm import Query, Session, aliased, selectinload
 
 from game_service.lifecycle_constants import INTENT_MAX_MATCHES_PER_SHOW
-from game_service.world_service import lock_world_for_tick
+from game_service.world_service import calculate_venue_cost, lock_world_for_tick
 from models.game_models import (
     ShowDB, ShowPresetDB, ShowSegmentDB, MatchDB, MatchParticipantDB, MatchType,
     GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
@@ -240,11 +240,16 @@ def validate_show_date(game_date: str, current_game_date: str | None = None) -> 
     return game_date
 
 
+def show_market_fields(show_type: str, region: str | None, capacity: int) -> dict:
+    cost = calculate_venue_cost(region, capacity) if region is not None else None
+    return {} if show_type == "ppv" or region is None else {"region": region, "venue_cost": cost}
+
+
 def create_show(db: Session, world_id: str, federation_id: str,
                 name: str, show_type: str = "weekly",
                 venue: str | None = "Arena", capacity: int = 5000,
                 game_date: str = None, *, ppv_event: PPVEventDB | None = None,
-                preset: ShowPresetDB | None = None) -> ShowDB:
+                preset: ShowPresetDB | None = None, region: str | None = None) -> ShowDB:
     """Create a new show for a federation."""
     world = db.get(WorldDB, world_id)
     current_game_date = world.current_game_date if world else None
@@ -258,6 +263,7 @@ def create_show(db: Session, world_id: str, federation_id: str,
         venue=venue,
         capacity=capacity,
         game_date=resolved_date,
+        **show_market_fields(show_type, region, capacity),
     )
     db.add(show)
     db.flush()
@@ -308,7 +314,7 @@ def save_show_preset(db: Session, show: ShowDB) -> ShowPresetDB:
     ).filter(ShowSegmentDB.show_id == show.id).order_by(ShowSegmentDB.position, ShowSegmentDB.id).all()
     preset = ShowPresetDB(
         world_id=show.world_id, federation_id=show.federation_id,
-        name=show.name, show_type=show.show_type, venue=show.venue, capacity=show.capacity,
+        name=show.name, show_type=show.show_type, venue=show.venue, region=show.region, capacity=show.capacity,
         slots=[
             {
                 "segment_type": segment.segment_type,

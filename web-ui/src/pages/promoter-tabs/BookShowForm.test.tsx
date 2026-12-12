@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, expect, it, vi } from 'vitest';
+import BookShowForm from './BookShowForm';
+
+const markets = [{
+  region: 'Midwest', regional_strength: 75, is_home_region: false,
+  tiers: [
+    { tier: 'club', min_capacity: 1, suggested_capacity: 1200, venue_cost: 1500, venues: ['Davis Arena'] },
+    { tier: 'arena', min_capacity: 1501, suggested_capacity: 7500, venue_cost: 10000, venues: [] },
+  ],
+}];
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function renderForm(loadMarkets = () => Response.json(markets)) {
+  const submit = vi.fn();
+  const fetch = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path.endsWith('/venues')) return loadMarkets();
+    if (options?.method === 'POST') {
+      submit(JSON.parse(String(options.body)));
+      return Response.json({ id: 'show', name: 'Friday Live' }, { status: 201 });
+    }
+    return Response.json([{ id: 'preset', name: 'Tour', show_type: 'weekly', capacity: 1200,
+      venue: 'Davis Arena', region: 'Midwest', slots: [] }]);
+  });
+  vi.stubGlobal('fetch', fetch);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={queryClient}><MemoryRouter>
+    <BookShowForm federationId="fed" currentDate="2026-01-15" defaultName="Friday Live" defaultVenue="Local Hall"
+      refreshShows={async () => {}} visible />
+  </MemoryRouter></QueryClientProvider>);
+  return { fetch, submit };
+}
+
+it('uses a selected market and suggested room, and updates the estimate when capacity is edited', async () => {
+  const { submit } = renderForm();
+  const market = await screen.findByLabelText('Market');
+  expect(within(market).getByRole('option', { name: /Midwest.*75/ })).toBeTruthy();
+  fireEvent.change(market, { target: { value: 'Midwest' } });
+  fireEvent.change(screen.getByLabelText('Suggested venue'), { target: { value: 'Davis Arena' } });
+  expect(screen.getByLabelText<HTMLInputElement>('Venue', { exact: true }).value).toBe('Davis Arena');
+  expect(screen.getByDisplayValue('1200')).toBeTruthy();
+  expect(await screen.findByText(/Demand: 75\/100/)).toBeTruthy();
+  expect(screen.getByText(/Estimated room cost: \$1,500/)).toBeTruthy();
+
+  fireEvent.change(screen.getByLabelText('Venue', { exact: true }), { target: { value: 'Custom Hall' } });
+  fireEvent.change(screen.getByLabelText('Capacity'), { target: { value: '1501' } });
+  expect(screen.getByText(/Estimated room cost: \$10,000/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Book New Show' }));
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+    region: 'Midwest', venue: 'Custom Hall', capacity: 1501,
+  }));
+  await screen.findByRole('status');
+});
+
+it('restores the market from a preset, but hides it and leaves it unset for PPVs', async () => {
+  const { submit } = renderForm();
+  await screen.findByRole('option', { name: 'Tour' });
+  fireEvent.change(screen.getByLabelText('Show preset'), { target: { value: 'preset' } });
+  expect(await screen.findByText(/Demand: 75\/100/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Show type'), { target: { value: 'ppv' } });
+  expect(screen.queryByLabelText('Market')).toBeNull();
+  expect(screen.queryByText(/Estimated room cost/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Book New Show' }));
+  expect(submit.mock.lastCall?.[0]).not.toHaveProperty('region');
+  await screen.findByRole('status');
+});
+
+it.each([
+  [() => Response.json([], { status: 503 }), 'Markets could not be loaded.'],
+  [() => Response.json([]), 'No markets available.'],
+])('allows free-text bookings without a market catalog', async (load, message) => {
+  const { submit } = renderForm(load);
+  await screen.findByText(message);
+  fireEvent.click(screen.getByRole('button', { name: 'Book New Show' }));
+  expect(submit.mock.lastCall?.[0]).not.toHaveProperty('region');
+  expect(submit.mock.lastCall?.[0].venue).toBe('Local Hall');
+  await screen.findByRole('status');
+});

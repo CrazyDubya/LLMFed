@@ -59,6 +59,7 @@ export default function BookShowForm({ id, federationId, currentDate, defaultNam
   const [name, setName] = useState<string>();
   const [type, setType] = useState('weekly');
   const [venue, setVenue] = useState<string>();
+  const [region, setRegion] = useState('');
   const [capacity, setCapacity] = useState('5000');
   const [date, setDate] = useState<string>();
   const [pending, setPending] = useState<'book' | 'delete' | null>(null);
@@ -72,6 +73,14 @@ export default function BookShowForm({ id, federationId, currentDate, defaultNam
   const showVenue = venue ?? defaultVenue;
   const showDate = date ?? currentDate;
   const showCapacity = Number(capacity);
+  const markets = useQuery({
+    queryKey: ['venue-markets', federationId, currentDate],
+    queryFn: ({ signal }) => api.listVenueMarkets(federationId, signal),
+    enabled: visible && type !== 'ppv',
+  });
+  const market = markets.data?.find(item => item.region === region);
+  const room = market?.tiers.find(tier => tier.suggested_capacity === showCapacity && tier.venues.includes(showVenue));
+  const costTier = market?.tiers.findLast(tier => showCapacity >= tier.min_capacity);
   const valid = showName.trim().length > 0 && showName.length <= 100 &&
     showVenue.length <= 100 && Number.isInteger(showCapacity) &&
     showCapacity >= 100 && showCapacity <= 100000 &&
@@ -83,6 +92,7 @@ export default function BookShowForm({ id, federationId, currentDate, defaultNam
     setName(preset?.name);
     setType(preset?.show_type ?? 'weekly');
     setVenue(preset ? preset.venue ?? '' : undefined);
+    setRegion(preset?.region ?? '');
     setCapacity(String(preset?.capacity ?? 5000));
   }
 
@@ -110,6 +120,7 @@ export default function BookShowForm({ id, federationId, currentDate, defaultNam
           const created = await api.createShow(federationId, {
             name: showName, show_type: type, venue: showVenue, capacity: showCapacity,
             game_date: showDate, preset_id: selected?.id,
+            region: type === 'ppv' ? undefined : region || (selected?.region ? null : undefined),
           });
           setBookedShow(created);
           await refreshShows();
@@ -179,6 +190,51 @@ export default function BookShowForm({ id, federationId, currentDate, defaultNam
               value={showDate} aria-describedby="show-date-hint" onChange={event => setDate(event.target.value)} />
           </label>
         </div>
+        {type !== 'ppv' && (
+          <div className="space-y-2">
+            {markets.data?.length ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="space-y-1 text-sm text-gray-300">
+                  <span>Market</span>
+                  <select className={fieldClass} value={region} onChange={event => setRegion(event.target.value)}>
+                    <option value="">No market (free-text venue)</option>
+                    {markets.data.map(item => <option key={item.region} value={item.region}>
+                      {item.region}{item.is_home_region ? ' (home)' : ''} · {item.regional_strength}/100 demand
+                    </option>)}
+                  </select>
+                </label>
+                {market && <label className="space-y-1 text-sm text-gray-300">
+                  <span>Suggested venue</span>
+                  <select className={fieldClass} value={room ? showVenue : ''} onChange={event => {
+                    const name = event.target.value;
+                    const tier = market.tiers.find(item => item.venues.includes(name));
+                    setVenue(name);
+                    if (tier) setCapacity(String(tier.suggested_capacity));
+                  }}>
+                    <option value="">Enter venue manually</option>
+                    {market.tiers.map(tier => <optgroup key={tier.tier} label={tier.tier}>
+                      {tier.venues.map(name => <option key={name} value={name}>{name}</option>)}
+                    </optgroup>)}
+                  </select>
+                </label>}
+              </div>
+            ) : markets.isError ? (
+              <p role="alert" className="text-sm text-red-400">
+                Markets could not be loaded.{' '}
+                <button type="button" className="underline" onClick={() => void markets.refetch()}>Retry</button>
+              </p>
+            ) : (
+              <p className="text-xs text-gray-400">
+                {markets.isPending ? 'Loading markets…' : 'No markets available.'}
+              </p>
+            )}
+            {market && <p className="text-sm text-gray-300">
+              Demand: {market.regional_strength}/100
+              {costTier && Number.isInteger(showCapacity) && showCapacity >= 100 && showCapacity <= 100000 &&
+                ` · Estimated room cost: $${costTier.venue_cost.toLocaleString()}`}
+            </p>}
+          </div>
+        )}
         <p id="show-date-hint" className="text-xs text-gray-400">Choose {currentDate} or later.</p>
       </fieldset>
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}

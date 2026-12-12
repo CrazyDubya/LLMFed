@@ -36,6 +36,8 @@ class ShowDB(Base):
     name = Column(String(100), nullable=False)
     show_type = Column(String(20), default="weekly")
     venue = Column(String(100), nullable=True)
+    region = Column(String(50), nullable=True)
+    venue_cost = Column(Float, nullable=True)
     capacity = Column(Integer, default=5000)
     attendance = Column(Integer, nullable=True)
     game_date = Column(String(10), nullable=False)  # In-game date
@@ -69,6 +71,7 @@ class ShowPresetDB(Base):
     name = Column(String(100), nullable=False)
     show_type = Column(String(20), nullable=False)
     venue = Column(String(100), nullable=True)
+    region = Column(String(50), nullable=True)
     capacity = Column(Integer, nullable=False)
     slots = Column(JSON, nullable=False)
 

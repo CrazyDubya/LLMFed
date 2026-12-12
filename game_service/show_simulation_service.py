@@ -18,6 +18,7 @@ from models.game_models import (
     PromoDB, WorldDB, GameNarrativeLogDB,
 )
 from game_service import llm_policy
+from game_service.inter_federation_service import grow_show_market
 from game_service.manager_service import RingsideManagers, attempt_manager_interference
 from game_service.promoter_tournament_service import bookings_for_show, settle_bout
 from game_service.wrestler_lifecycle_service import recover_injury
@@ -206,13 +207,18 @@ def simulate_show(
     if show.show_type == "weekly" and fed:
         show.tv_rating = vs.calculate_tv_rating(db, show, fed, draw_context)
 
-    # PPV buys
+    # The weekly economy settles show proceeds against the budget.
     if fed:
         fed.weekly_revenue += gate
         if show.show_type == "ppv":
             ppv_buys = vs.calculate_ppv_buys(db, show, fed, card_draw)
             show.ppv_buys = ppv_buys
             fed.weekly_revenue += ppv_buys * 49.99
+        else:
+            if show.venue_cost and show.venue_cost > 0:
+                fed.weekly_revenue -= show.venue_cost
+            if show.region:
+                grow_show_market(fed, show.region, show.overall_rating, attendance / (show.capacity or 5000))
 
     # Dynamic prestige adjustment based on show performance
     if fed:

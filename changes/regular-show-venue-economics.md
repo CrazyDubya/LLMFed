@@ -1,0 +1,1 @@
+- **Regular show venue economics:** Pick a market and venue, compare local demand and room costs, and build a following in the markets where your promotion runs shows.
