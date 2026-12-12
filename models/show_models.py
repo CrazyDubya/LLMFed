@@ -85,6 +85,9 @@ class ShowSegmentDB(Base):
     segment_type = Column(String(20), nullable=False)  # match, promo, backstage, etc.
     match_id = Column(String, ForeignKey("matches.id"), nullable=True)
     promo_id = Column(String, ForeignKey("promos.id"), nullable=True)
+    promo_turn_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
+    promo_turn_alignment = Column(String(20), nullable=True)
+    promo_turn_result = Column(Text, nullable=True)
     slot = Column(JSON(none_as_null=True), nullable=True)
     description = Column(Text, nullable=True)  # For non-match/promo segments
     planned_duration_minutes = Column(Integer, default=15)
