@@ -447,6 +447,21 @@ export interface PressView {
   leak: { available: boolean; next_date: string | null };
 }
 
+export interface FirstMonthGoal { key: string; label: string; screen: string; done: boolean }
+export interface FirstMonthNudge { key: string; text: string; screen: string; urgent: boolean }
+
+export interface FirstMonthView {
+  status: 'not_started' | 'active' | 'done' | 'dismissed' | 'skipped' | string;
+  started?: string;
+  ends?: string;
+  day?: number;
+  days?: number;
+  goals?: FirstMonthGoal[];
+  nudges?: FirstMonthNudge[];
+  coach?: { text: string; screen: string } | null;
+  scenario?: { title: string; goal: string; deadline: string } | null;
+}
+
 export interface HistoryReign {
   wrestler_id: string;
   name: string;
@@ -1861,6 +1876,12 @@ export const api = {
   leakToPress: (worldId: string, reporterId: string) =>
     request<PressView>(`/worlds/${encodeURIComponent(worldId)}/press/leaks`,
       { method: 'POST', body: JSON.stringify({ reporter_id: reporterId }) }),
+
+  getFirstMonth: (worldId: string, signal?: AbortSignal) =>
+    request<FirstMonthView>(`/worlds/${encodeURIComponent(worldId)}/first-month`, { signal }),
+
+  dismissFirstMonth: (worldId: string) =>
+    request<FirstMonthView>(`/worlds/${encodeURIComponent(worldId)}/first-month/dismiss`, { method: 'POST' }),
 
   getWorldHistory: (worldId: string, signal?: AbortSignal) =>
     request<WorldHistory>(`/worlds/${encodeURIComponent(worldId)}/history`, { signal }),
