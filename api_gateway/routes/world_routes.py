@@ -429,6 +429,8 @@ def _run_tick(db: Session, world_id: str, days: int, user: TokenData) -> tuple[d
         from game_service.snapshot_service import get_world_lock
 
         with get_world_lock(world_id):
+            if advance_jobs.is_busy(world_id):
+                raise HTTPException(status_code=409, detail=BUSY)
             result = WorldTicker(db, world_id).tick(days)
 
         world = get_world(db, world_id)
@@ -543,6 +545,8 @@ def _mark_ready(db: Session, world_id: str, days: int, user: TokenData) -> tuple
         raise HTTPException(status_code=409, detail=BUSY)
     # One lock around the vote and the tick, so the last two votes can't both advance the day.
     with get_world_lock(world_id):
+        if advance_jobs.is_busy(world_id):
+            raise HTTPException(status_code=409, detail=BUSY)
         db.refresh(world)
         try:
             days_to_go = turn_service.mark_ready(db, world, player, days)

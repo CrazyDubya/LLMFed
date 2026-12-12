@@ -400,6 +400,8 @@ export interface ShowSummary {
   name: string;
   show_type: string;
   venue: string | null;
+  region?: string | null;
+  venue_cost?: number | null;
   capacity: number;
   attendance: number | null;
   game_date: string;
@@ -421,11 +423,24 @@ export interface SlotFormat {
   match_type: string | null;
 }
 
-export interface ShowPreset extends Pick<ShowSummary, 'id' | 'name' | 'show_type' | 'venue' | 'capacity'> {
+export interface ShowPreset extends Pick<ShowSummary, 'id' | 'name' | 'show_type' | 'venue' | 'region' | 'capacity'> {
   slots: (SlotFormat & { segment_type: string; position: number; planned_duration_minutes: number })[];
 }
 
-export type TournamentFormat = 'single_elimination' | 'double_elimination';
+export interface VenueMarket {
+  region: string;
+  regional_strength: number;
+  is_home_region: boolean;
+  tiers: {
+    tier: string;
+    min_capacity: number;
+    suggested_capacity: number;
+    venue_cost: number;
+    venues: string[];
+  }[];
+}
+
+export type TournamentFormat = 'single_elimination' | 'double_elimination' | 'round_robin';
 
 export interface TournamentSummary {
   tournament_id: string;
@@ -444,6 +459,7 @@ export interface TournamentBout {
   status: 'waiting' | 'ready' | 'booked' | 'completed' | 'bye' | 'skipped';
   participant_a_id: string | null;
   participant_b_id: string | null;
+  entrant_ids?: string[];
   winner_id: string | null;
   show_id?: string;
   show_name?: string;
@@ -455,6 +471,7 @@ export interface Tournament extends TournamentSummary {
   winner_id: string | null;
   participants: { wrestler_id: string; name: string; seed: number }[];
   bouts: TournamentBout[];
+  standings?: { wrestler_id: string; name: string; wins: number; draws: number; losses: number; points: number }[];
 }
 
 export interface Championship {
@@ -498,10 +515,13 @@ export interface PPVCalendar {
   events: PPVCalendarEntry[];
 }
 
-interface PPVCalendarCreate {
+interface PPVCalendarEdit {
   name: string;
-  theme: string;
   scheduled_date: string;
+}
+
+interface PPVCalendarCreate extends PPVCalendarEdit {
+  theme: string;
 }
 
 interface MatchupHistory {
@@ -929,9 +949,10 @@ export const api = {
   getWorldShows: (worldId: string, limit: number) =>
     requestJson<ShowSummary[]>(`/worlds/${worldId}/shows?limit=${limit}`),
 
-  getWorldShowsPage: (worldId: string, status: ShowStatus, limit: number, offset: number, federationId?: string, signal?: AbortSignal) => {
+  getWorldShowsPage: (worldId: string, status: ShowStatus, limit: number, offset: number, federationId?: string, signal?: AbortSignal, bookedOnly = false) => {
     const params = new URLSearchParams({ status, limit: String(limit), offset: String(offset), include_counts: 'true' });
     if (federationId !== undefined) params.set('federation_id', federationId);
+    if (bookedOnly) params.set('booked_only', 'true');
     return requestJson<WorldShowsPage>(`/worlds/${worldId}/shows?${params}`, { signal });
   },
 
@@ -942,6 +963,14 @@ export const api = {
     requestJson<{ id: string }>(`/worlds/${worldId}/federations/${federationId}/ppv-calendar`, {
       method: 'POST', body: JSON.stringify(data),
     }),
+
+  editPPV: (worldId: string, federationId: string, ppvId: string, data: PPVCalendarEdit) =>
+    requestJson<{ id: string }>(`/worlds/${worldId}/federations/${federationId}/ppv-calendar/${ppvId}`, {
+      method: 'PATCH', body: JSON.stringify(data),
+    }),
+
+  withdrawPPV: (worldId: string, federationId: string, ppvId: string) =>
+    requestJson<void>(`/worlds/${worldId}/federations/${federationId}/ppv-calendar/${ppvId}`, { method: 'DELETE' }),
 
   openPPVShow: (worldId: string, federationId: string, ppvId: string) =>
     requestJson<{ id: string }>(`/worlds/${worldId}/federations/${federationId}/ppv-calendar/${ppvId}/show`, {
@@ -1041,9 +1070,13 @@ export const api = {
 
   // Shows - booking
   createShow: (fedId: string, data: {
-    name: string; show_type?: string; venue?: string; capacity?: number; game_date: string; preset_id?: string;
+    name: string; show_type?: string; venue?: string; region?: string | null;
+    capacity?: number; game_date: string; preset_id?: string;
   }) =>
     request<FederationShow>(`/federations/${fedId}/shows`, { method: 'POST', body: JSON.stringify(data) }),
+
+  listVenueMarkets: (fedId: string, signal?: AbortSignal) =>
+    request<VenueMarket[]>(`/federations/${fedId}/venues`, { signal }),
 
   listShowPresets: (fedId: string, signal?: AbortSignal) =>
     request<ShowPreset[]>(`/federations/${fedId}/show-presets`, { signal }),
@@ -1077,11 +1110,16 @@ export const api = {
   }) =>
     request<any>(`/shows/${showId}/matches`, { method: 'POST', body: JSON.stringify(data) }),
 
-  bookPromo: (showId: string, wrestlerId: string, targetId?: string, promoType?: string, slotId?: string) => {
+  bookPromo: (showId: string, wrestlerId: string, targetId?: string, promoType?: string, slotId?: string,
+    turn?: { wrestlerId: string; alignment: 'face' | 'heel' }) => {
     const params = new URLSearchParams({ wrestler_id: wrestlerId });
     if (targetId) params.set('target_wrestler_id', targetId);
     if (promoType) params.set('promo_type', promoType);
     if (slotId) params.set('slot_id', slotId);
+    if (turn) {
+      params.set('turn_wrestler_id', turn.wrestlerId);
+      params.set('turn_alignment', turn.alignment);
+    }
     return request<any>(`/shows/${showId}/promos?${params}`, { method: 'POST' });
   },
 

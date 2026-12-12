@@ -1,0 +1,1 @@
+- **Expired champion title defenses** — When a champion's last contract with their federation expires, their pending defenses of its vacated belts become non-title matches without changing the rest of the card.

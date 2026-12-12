@@ -44,6 +44,17 @@ it('keeps the show header and empty-card message for a valid empty show', async 
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
+it('returns to Watch from a directly opened spectator show URL', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    show: { name: 'Watched Show', world_id: 'watched-world' }, segments: [],
+  })));
+
+  renderViewer('watched-show', '?watch=watched-world');
+
+  expect(await screen.findByRole('heading', { name: 'Watched Show' })).toBeDefined();
+  expect(screen.getByRole('link', { name: 'Back to Watch' }).getAttribute('href')).toBe('/watch/watched-world');
+});
+
 it('keeps the loaded card on a transient refresh error but not when the show goes missing', async () => {
   vi.stubGlobal('fetch', vi.fn()
     .mockResolvedValueOnce(Response.json({ show: { name: 'Empty Show' }, segments: [] }))
@@ -88,13 +99,13 @@ function renderCard(isCompleted: boolean) {
   renderViewer('booked-show');
 }
 
-function renderViewer(showId = 'show-1') {
+function renderViewer(showId = 'show-1', search = '') {
   const queryClient = new QueryClient();
   render(
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <GameProvider>
-          <MemoryRouter initialEntries={[`/show/${showId}`]}>
+          <MemoryRouter initialEntries={[`/show/${showId}${search}`]}>
             <Routes>
               <Route path="/show/:showId" element={<ShowViewerPage />} />
               <Route path="/shows" element={<h1>Shows Hub</h1>} />
@@ -137,6 +148,20 @@ it('shows a cancellation instead of an empty completed card', async () => {
   expect(screen.queryByText(/Attendance:/)).toBeNull();
 });
 
+it('shows the market and room cost separately from gross gate revenue', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    show: { name: 'Tour', is_completed: true, region: 'Midwest', gate_revenue: 5200, venue_cost: 1500 },
+    segments: [{ id: 'promo', segment_type: 'promo', participants: [] }],
+  })));
+  renderViewer('tour');
+
+  expect(await screen.findByText('Market: Midwest')).toBeTruthy();
+  expect(screen.getByText('Gate Revenue')).toBeTruthy();
+  expect(screen.getByText('$5,200')).toBeTruthy();
+  expect(screen.getByText('Room Cost')).toBeTruthy();
+  expect(screen.getByText('$1,500')).toBeTruthy();
+});
+
 it('shows the booked speaker and optional target on a completed card', async () => {
   const promo = { segment_type: 'promo', description: 'Promo segment', participants: [], rating: 3.5 };
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({
@@ -161,6 +186,22 @@ it('shows the booked speaker and optional target on a completed card', async () 
   expect(await screen.findByText('Rex Mason · Target: Kai Storm')).toBeDefined();
   expect(screen.getByText('Nova Reyes')).toBeDefined();
   expect(screen.getByText('Promo segment')).toBeDefined();
+});
+
+it('shows the executed turn as a promo result', async () => {
+  const result = 'SHOCKING HEEL TURN! Rex Mason has turned their back on the fans!';
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    show: { name: 'Booked Show', is_completed: true },
+    segments: [{
+      id: 'turn', segment_type: 'promo', description: 'Promo segment', participants: [],
+      promo_speaker: { wrestler_id: 'rex', name: 'Rex Mason' },
+      promo_turn_alignment: 'heel', promo_turn_result: result, is_completed: true,
+    }],
+  })));
+
+  renderViewer('booked-show');
+
+  expect(await screen.findByText(result)).toBeDefined();
 });
 
 const segment = (n: number) => ({

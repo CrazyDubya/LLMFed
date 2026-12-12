@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
 import { backTarget } from '../utils/backTarget';
 import { api, ApiError, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';
@@ -9,7 +9,7 @@ import ChantMeter from '../components/ChantMeter';
 import { linesBySpot } from '../utils/commentary';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
-import { formatPromo, type PromoDetails } from '../utils/promo';
+import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
 import { formatSlot } from '../utils/showSlots';
 
 interface Segment extends PromoDetails {
@@ -61,12 +61,18 @@ type PlayByPlayState =
 
 type Show = Pick<ShowSummary,
   'name' | 'game_date' | 'venue' | 'show_type' | 'is_completed' | 'is_canceled' |
-  'overall_rating' | 'attendance' | 'gate_revenue' | 'tv_rating'
+  'overall_rating' | 'attendance' | 'gate_revenue' | 'tv_rating' | 'region' | 'venue_cost'
 > & { world_id: string; federation_id?: string };
 
 export default function ShowViewerPage() {
   const { showId } = useParams<{ showId: string }>();
-  const back = backTarget(useGame().playerType);
+  const [searchParams] = useSearchParams();
+  const { playerType } = useGame();
+  const watchWorldId = searchParams.get('watch');
+  const watchBack = watchWorldId
+    ? { to: `/watch/${encodeURIComponent(watchWorldId)}`, label: 'Back to Watch' }
+    : null;
+  const back = watchBack ?? backTarget(playerType);
   const queryClient = useQueryClient();
   const [playByPlay, setPlayByPlay] = useState<Record<string, PlayByPlayState>>({});
   const [expandedMatches, setExpandedMatches] = useState<Record<string, 'highlights' | 'full' | null>>({});
@@ -187,8 +193,8 @@ export default function ShowViewerPage() {
           <p role="alert" className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
             {getErrorMessage(error)}
           </p>
-          <Link to="/shows" className="inline-block mt-4 text-sm text-amber-400 hover:text-amber-300">
-            Back to Shows Hub
+          <Link to={watchBack?.to ?? '/shows'} className="inline-block mt-4 text-sm text-amber-400 hover:text-amber-300">
+            {watchBack?.label ?? 'Back to Shows Hub'}
           </Link>
         </div>
       </div>
@@ -472,7 +478,10 @@ export default function ShowViewerPage() {
                 ) : seg.slot ? (
                   <p className="text-gray-300">{formatSlot(seg.segment_type, seg.slot, seg.planned_duration_minutes)}</p>
                 ) : seg.segment_type === 'promo' ? (
-                  <p className="text-gray-300">{formatPromo(seg)}</p>
+                  <div className="space-y-1">
+                    <p className="text-gray-300">{formatPromo(seg)}</p>
+                    {formatPromoTurn(seg) && <p className="text-sm font-medium text-purple-300">{formatPromoTurn(seg)}</p>}
+                  </div>
                 ) : (
                   <p className="text-gray-300">{seg.description || seg.segment_type}</p>
                 )}
@@ -485,7 +494,8 @@ export default function ShowViewerPage() {
         {showData?.is_completed && segments.length > 0 && (
           <div className="bg-panel rounded-lg border border-amber-800/50 p-6 text-center">
             <h3 className="text-amber-400 text-lg font-bold mb-2">Show Complete</h3>
-            <div className="flex justify-center gap-8 text-sm">
+            {showData.region && <p className="mb-3 text-sm text-gray-400">Market: {showData.region}</p>}
+            <div className="flex flex-wrap justify-center gap-8 text-sm">
               <div>
                 <span className="text-gray-400">Overall Rating</span>
                 <div className="text-2xl text-amber-400 font-bold">{showData.overall_rating}</div>
@@ -500,6 +510,12 @@ export default function ShowViewerPage() {
                   <div className="text-2xl text-green-400 font-bold">
                     ${showData.gate_revenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}
                   </div>
+                </div>
+              )}
+              {showData.venue_cost != null && (
+                <div>
+                  <span className="text-gray-400">Room Cost</span>
+                  <div className="text-2xl text-white font-bold">${showData.venue_cost.toLocaleString()}</div>
                 </div>
               )}
               {showData.tv_rating && (

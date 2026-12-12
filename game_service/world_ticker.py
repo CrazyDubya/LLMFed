@@ -762,9 +762,12 @@ class WorldTicker:
             wrestler, fed = contract.wrestler, contract.federation
             fed_name = fed.name if fed else "Unknown"
             self._adapt_vision_for_departure(wrestler.id, contract.federation_id, contract.end_date)
-            for title in vacate_wrestler_titles(
+            titles = vacate_wrestler_titles(
                 self.db, wrestler, contract.end_date, reason="vacated", federation_id=contract.federation_id,
-            ):
+            )
+            if titles:
+                self._downgrade_pending_title_defenses(wrestler.id, contract.federation_id, [t.id for t in titles])
+            for title in titles:
                 self._log_event(
                     "title_vacated", f"The {title.name} is vacated after {wrestler.name} leaves {fed_name}",
                     [wrestler.id, title.id], importance=7,
@@ -773,6 +776,25 @@ class WorldTicker:
 
         # Same-day transfer settlement must see the vacancies even with autoflush disabled.
         self.db.flush()
+
+    def _downgrade_pending_title_defenses(self, wrestler_id: str, federation_id: str, title_ids: list[str]):
+        defenses = self.db.query(MatchDB).join(MatchDB.segment).join(ShowSegmentDB.show).filter(
+            MatchDB.world_id == self.world.id,
+            MatchDB.championship_id.in_(title_ids),
+            MatchDB.is_title_match.is_(True),
+            MatchDB.is_completed.is_(False),
+            ShowSegmentDB.is_completed.is_(False),
+            ShowDB.world_id == self.world.id,
+            ShowDB.federation_id == federation_id,
+            ShowDB.is_completed.is_(False),
+            ShowDB.is_canceled.is_(False),
+            MatchDB.participants.any(
+                (MatchParticipantDB.wrestler_id == wrestler_id) & (MatchParticipantDB.role == "competitor"),
+            ),
+        ).all()
+        for match in defenses:
+            match.is_title_match = False
+            match.championship_id = None
 
     def _adapt_vision_for_departure(self, wrestler_id: str, federation_id: str, game_date: str):
         """Drop a departing wrestler from the federation's booking vision."""

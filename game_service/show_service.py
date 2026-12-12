@@ -17,7 +17,7 @@ from sqlalchemy import and_, func, update
 from sqlalchemy.orm import Query, Session, aliased, selectinload
 
 from game_service.lifecycle_constants import INTENT_MAX_MATCHES_PER_SHOW
-from game_service.world_service import lock_world_for_tick
+from game_service.world_service import calculate_venue_cost, lock_world_for_tick
 from models.game_models import (
     ShowDB, ShowPresetDB, ShowSegmentDB, MatchDB, MatchParticipantDB, MatchType,
     GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
@@ -240,11 +240,16 @@ def validate_show_date(game_date: str, current_game_date: str | None = None) -> 
     return game_date
 
 
+def show_market_fields(show_type: str, region: str | None, capacity: int) -> dict:
+    cost = calculate_venue_cost(region, capacity) if region is not None else None
+    return {} if show_type == "ppv" or region is None else {"region": region, "venue_cost": cost}
+
+
 def create_show(db: Session, world_id: str, federation_id: str,
                 name: str, show_type: str = "weekly",
                 venue: str | None = "Arena", capacity: int = 5000,
                 game_date: str = None, *, ppv_event: PPVEventDB | None = None,
-                preset: ShowPresetDB | None = None) -> ShowDB:
+                preset: ShowPresetDB | None = None, region: str | None = None) -> ShowDB:
     """Create a new show for a federation."""
     world = db.get(WorldDB, world_id)
     current_game_date = world.current_game_date if world else None
@@ -258,6 +263,7 @@ def create_show(db: Session, world_id: str, federation_id: str,
         venue=venue,
         capacity=capacity,
         game_date=resolved_date,
+        **show_market_fields(show_type, region, capacity),
     )
     db.add(show)
     db.flush()
@@ -308,7 +314,7 @@ def save_show_preset(db: Session, show: ShowDB) -> ShowPresetDB:
     ).filter(ShowSegmentDB.show_id == show.id).order_by(ShowSegmentDB.position, ShowSegmentDB.id).all()
     preset = ShowPresetDB(
         world_id=show.world_id, federation_id=show.federation_id,
-        name=show.name, show_type=show.show_type, venue=show.venue, capacity=show.capacity,
+        name=show.name, show_type=show.show_type, venue=show.venue, region=show.region, capacity=show.capacity,
         slots=[
             {
                 "segment_type": segment.segment_type,
@@ -498,20 +504,31 @@ def book_promo_segment(db: Session, show_id: str,
                        world_id: str = None,
                        game_date: str = None,
                        promo_type: str = "in_ring",
-                       *, slot_id: str | None = None) -> ShowSegmentDB:
+                       *, slot_id: str | None = None, turn_wrestler_id: str | None = None,
+                       turn_alignment: str | None = None) -> ShowSegmentDB:
     """Book a promo segment, creating a PromoDB record when a wrestler is identified."""
     show = _require_editable_card(db, show_id)
-    segment = None
-    if slot_id is not None:
-        if not wrestler_id:
-            raise ValueError("A promo slot requires a speaker")
-        segment, _ = _claim_card_slot(db, show, slot_id, "promo")
-    else:
+    if slot_id is None:
         _require_free_segment_position(db, show_id, position)
     return _book_promo_segment(
         db, show, description, position, wrestler_id, target_wrestler_id,
-        world_id, game_date, promo_type, segment=segment,
+        world_id, game_date, promo_type, slot_id=slot_id,
+        turn_wrestler_id=turn_wrestler_id, turn_alignment=turn_alignment,
     )
+
+
+def promo_turn_eligibility_error(
+    db: Session, show: ShowDB, wrestler: GameWrestlerDB, alignment: str,
+) -> str | None:
+    if not wrestler.is_npc:
+        return "Booked promo turns are for NPC wrestlers only"
+    if wrestler.alignment == alignment:
+        return "Wrestler already has that alignment"
+    if db.query(ContractDB.id).filter_by(
+        world_id=show.world_id, federation_id=show.federation_id, wrestler_id=wrestler.id, status="active",
+    ).first() is None:
+        return "Turn wrestler must be on this federation's roster"
+    return None
 
 
 def _book_promo_segment(db: Session, show: ShowDB,
@@ -522,7 +539,8 @@ def _book_promo_segment(db: Session, show: ShowDB,
                         world_id: str = None,
                         game_date: str = None,
                         promo_type: str = "in_ring",
-                        *, segment: ShowSegmentDB | None = None) -> ShowSegmentDB:
+                        *, slot_id: str | None = None, turn_wrestler_id: str | None = None,
+                        turn_alignment: str | None = None) -> ShowSegmentDB:
     if target_wrestler_id is not None:
         if not wrestler_id:
             raise ValueError("A promo target requires a speaker")
@@ -531,12 +549,29 @@ def _book_promo_segment(db: Session, show: ShowDB,
 
     wrestler_ids = {wid for wid in (wrestler_id, target_wrestler_id) if wid is not None}
     if wrestler_ids:
-        wrestlers = db.query(GameWrestlerDB.id).filter(
+        wrestlers = {w.id: w for w in db.query(GameWrestlerDB).filter(
             GameWrestlerDB.world_id == show.world_id,
             GameWrestlerDB.id.in_(wrestler_ids),
-        ).all()
+        )}
         if len(wrestlers) != len(wrestler_ids):
             raise ValueError("Wrestler not found in this world")
+
+    if turn_wrestler_id is not None or turn_alignment is not None:
+        if not turn_wrestler_id or turn_alignment is None:
+            raise ValueError("A booked promo turn requires a wrestler and an alignment")
+        if turn_alignment not in ("face", "heel"):
+            raise ValueError("Turn alignment must be face or heel")
+        if not wrestler_id or turn_wrestler_id not in wrestler_ids:
+            raise ValueError("Turn wrestler must be the promo speaker or target")
+        error = promo_turn_eligibility_error(db, show, wrestlers[turn_wrestler_id], turn_alignment)
+        if error:
+            raise ValueError(error)
+
+    segment = None
+    if slot_id is not None:
+        if not wrestler_id:
+            raise ValueError("A promo slot requires a speaker")
+        segment, _ = _claim_card_slot(db, show, slot_id, "promo")
 
     promo_id = None
     if wrestler_id:
@@ -563,6 +598,8 @@ def _book_promo_segment(db: Session, show: ShowDB,
         )
         db.add(segment)
     segment.promo_id = promo_id
+    segment.promo_turn_wrestler_id = turn_wrestler_id
+    segment.promo_turn_alignment = turn_alignment
     segment.description = description
     db.flush()
     return segment
