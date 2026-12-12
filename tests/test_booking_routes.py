@@ -94,7 +94,7 @@ def test_reuse_show_preset_with_empty_slots(booking_client):
     preset = saved.json()
     assert preset == {
         "id": preset["id"], "name": "Booking Show", "show_type": "weekly",
-        "venue": None, "capacity": 5000,
+        "venue": None, "region": None, "capacity": 5000,
         "slots": [
             {"segment_type": "promo", "position": 1, "planned_duration_minutes": 10, "match_type": None},
             {"segment_type": "match", "position": 2, "planned_duration_minutes": 25, "match_type": "cage"},
@@ -142,6 +142,99 @@ def test_reuse_show_preset_with_empty_slots(booking_client):
         )
 
 
+def test_book_regular_show_in_a_market_and_save_it_in_a_preset(booking_client):
+    b = booking_client
+    fed_url = f"/game/federations/{b.federation_id}"
+    with b.sessions.begin() as db:
+        fed = db.get(GameFederationDB, b.federation_id)
+        fed.home_region = "Northeast"
+        fed.regional_strength = {"Midwest": 75}
+
+    venues = b.client.get(f"{fed_url}/venues")
+    assert venues.status_code == 200, venues.text
+    markets = {market["region"]: market for market in venues.json()}
+    assert markets["Northeast"]["is_home_region"]
+    assert markets["Northeast"]["regional_strength"] == 50
+    assert not markets["Midwest"]["is_home_region"]
+    assert markets["Midwest"]["regional_strength"] == 75
+    club, arena, stadium = markets["Midwest"]["tiers"]
+    assert "Davis Arena" in club["venues"]
+    assert [room["min_capacity"] for room in (club, arena, stadium)] == [1, 1501, 15001]
+    assert 0 < club["venue_cost"] < arena["venue_cost"] < stadium["venue_cost"]
+
+    def book(**kwargs):
+        return b.client.post(f"{fed_url}/shows", json={"name": "Tour", "game_date": "2026-01-12", **kwargs})
+
+    created = book(region="Midwest", venue="Davis Arena", capacity=1500)
+    assert created.status_code == 201, created.text
+    show = created.json()
+    assert show["region"] == "Midwest"
+    assert show["venue_cost"] == club["venue_cost"]
+    listing = b.client.get(f"/worlds/{b.world_id}/shows")
+    assert listing.status_code == 200, listing.text
+    listed = next(item for item in listing.json() if item["id"] == show["id"])
+    assert (listed["region"], listed["venue_cost"]) == ("Midwest", club["venue_cost"])
+    preset = b.client.post(f"/game/shows/{show['id']}/preset").json()
+    assert preset["region"] == "Midwest"
+    assert book(preset_id=preset["id"], capacity=1501).json()["venue_cost"] == arena["venue_cost"]
+    assert book(preset_id=preset["id"], region=None).json()["region"] is None
+
+    for legacy in (book(venue="Custom Hall"), book(region="Midwest", show_type="ppv")):
+        assert legacy.status_code == 201, legacy.text
+        assert legacy.json()["region"] is legacy.json()["venue_cost"] is None
+    assert book(venue="Custom Hall").json()["venue"] == "Custom Hall"
+    rejected = book(region="<invalid market>")
+    assert rejected.status_code == 400
+    assert rejected.json()["message"] == "Invalid show region"
+
+
+@pytest.mark.parametrize("show_type, region, booked", [
+    ("weekly", "Midwest", True),
+    ("special", "Midwest", False),
+    ("ppv", "Midwest", True),
+    ("weekly", None, True),
+])
+def test_only_completed_regular_market_shows_charge_and_grow(booking_client, monkeypatch, show_type, region, booked):
+    from game_service import show_simulation_service, viewership_service
+    from game_service.world_ticker import WorldTicker
+
+    b = booking_client
+    monkeypatch.setattr(viewership_service.random, "uniform", lambda *_: 0)
+    with b.sessions.begin() as db:
+        fed = db.get(GameFederationDB, b.federation_id)
+        fed.regional_strength = {"Midwest": 99.9, "Northeast": 30}
+    created = b.client.post(f"/game/federations/{b.federation_id}/shows", json={
+        "name": "Tour", "game_date": "2026-01-12", "show_type": show_type, "region": region,
+    }).json()
+    if booked:
+        promo = b.client.post(
+            f"/game/shows/{created['id']}/promos", params={"wrestler_id": b.wrestler_ids[0]},
+        )
+        assert promo.status_code == 201, promo.text
+
+    for _ in range(2):  # A completed or canceled show cannot settle twice.
+        with b.sessions.begin() as db:
+            show = db.get(ShowDB, created["id"])
+            world = db.get(WorldDB, b.world_id)
+            show_simulation_service.simulate_show(db, show, world, lambda *args, **kwargs: None)
+    with b.sessions() as db:
+        show = db.get(ShowDB, created["id"])
+        fed = db.get(GameFederationDB, b.federation_id)
+        ppv_revenue = (show.ppv_buys or 0) * 49.99
+        has_market_economics = booked and show_type != "ppv" and region is not None
+        cost = created["venue_cost"] if has_market_economics else 0
+        assert show.is_completed is booked
+        assert show.is_canceled is not booked
+        assert fed.weekly_revenue == pytest.approx(show.gate_revenue + ppv_revenue - cost)
+        assert fed.regional_strength == {"Midwest": 100 if has_market_economics else 99.9, "Northeast": 30}
+        expected_budget = fed.budget + fed.tv_deal_value + fed.weekly_revenue
+        ticker = WorldTicker(db, b.world_id)
+        ticker.world.current_game_date = "2026-01-18"  # Sunday settlement.
+        ticker._economy_tick()
+        assert fed.budget == pytest.approx(expected_budget)
+        assert fed.weekly_revenue == 0
+
+
 def test_show_presets_are_scoped_to_the_promoters_federation(booking_client):
     b = booking_client
     with b.sessions.begin() as db:
@@ -168,6 +261,7 @@ def test_show_presets_are_scoped_to_the_promoters_federation(booking_client):
     preset_id = saved.json()["id"]
     assert b.client.post(f"/game/shows/{rival_show_id}/preset").status_code == 403
     assert b.client.get(f"/game/federations/{rival_fed_id}/show-presets").status_code == 403
+    assert b.client.get(f"/game/federations/{rival_fed_id}/venues").status_code == 403
     assert b.client.delete(f"/game/federations/{rival_fed_id}/show-presets/{preset_id}").status_code == 403
     another = f"/game/federations/{another_fed_id}"
     assert b.client.get(f"{another}/show-presets").json() == []
@@ -658,6 +752,22 @@ def test_queued_show_accepts_default_name_and_valid_capacity(booking_client):
     with b.sessions() as db:
         show = db.get(ShowDB, action["result"]["show_id"])
         assert (show.name, show.capacity, show.venue) == ("Live Event", 100, None)
+
+
+def test_queued_show_saves_market_and_venue_cost(booking_client):
+    b = booking_client
+    world_url = f"/game/worlds/{b.world_id}"
+    queued = b.client.post(f"{world_url}/actions", json={
+        "action_type": "book_show",
+        "action_data": {"federation_id": b.federation_id, "region": "Midwest", "capacity": 1200},
+    })
+    assert queued.status_code == 202, queued.text
+    assert b.client.post(f"{world_url}/tick").status_code == 200
+    action, = b.client.get(f"{world_url}/actions").json()
+    assert action["status"] == "completed", action
+    with b.sessions() as db:
+        show = db.get(ShowDB, action["result"]["show_id"])
+        assert (show.region, show.venue_cost) == ("Midwest", 1500)
 
 
 @pytest.mark.parametrize(

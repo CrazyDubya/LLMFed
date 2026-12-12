@@ -115,16 +115,46 @@ VENUES = {
 }
 
 
+VENUE_TIERS = {
+    "club": (1, 1200, 1500.0),
+    "arena": (1501, 7500, 10000.0),
+    "stadium": (15001, 30000, 40000.0),
+}
+
+
+def venue_tier_for_capacity(capacity: int) -> str:
+    return next(tier for tier, (minimum, _, _) in reversed(VENUE_TIERS.items()) if capacity >= minimum or tier == "club")
+
+
+def calculate_venue_cost(region: str, capacity: int) -> float:
+    if region not in REGIONS:
+        raise ValueError("Invalid show region")
+    return VENUE_TIERS[venue_tier_for_capacity(capacity)][2]
+
+
+def get_venue_markets(fed: GameFederationDB) -> list[dict]:
+    strengths = fed.regional_strength or {}
+    return [
+        {
+            "region": region,
+            "regional_strength": strengths.get(region, 50),
+            "is_home_region": region == fed.home_region,
+            "tiers": [
+                {
+                    "tier": tier, "min_capacity": minimum, "suggested_capacity": capacity,
+                    "venue_cost": cost, "venues": VENUES[region][tier],
+                }
+                for tier, (minimum, capacity, cost) in VENUE_TIERS.items()
+            ],
+        }
+        for region in REGIONS
+    ]
+
+
 def pick_venue(region: str, capacity: int) -> str:
     """Pick a named venue appropriate for the capacity and region."""
     region_venues = VENUES.get(region, VENUES["Northeast"])
-    if capacity <= 1500:
-        tier = "club"
-    elif capacity <= 15000:
-        tier = "arena"
-    else:
-        tier = "stadium"
-    pool = region_venues.get(tier, region_venues["arena"])
+    pool = region_venues.get(venue_tier_for_capacity(capacity), region_venues["arena"])
     return random.choice(pool)
 
 

@@ -4,7 +4,7 @@ import { Badge, EmptyState } from '../../components/ui';
 import { whenLabel } from '../../utils/showDates';
 
 type ListedShow = Pick<ShowSummary, 'id' | 'name' | 'game_date' | 'venue' | 'show_type' | 'is_completed'
-  | 'is_canceled' | 'overall_rating' | 'attendance' | 'gate_revenue'> & { booked_segments?: number };
+  | 'is_canceled' | 'overall_rating' | 'attendance' | 'gate_revenue' | 'region' | 'venue_cost'> & { booked_segments?: number };
 
 const actionClass = 'inline-flex min-h-11 items-center rounded px-3 text-sm focus-visible:outline-2 '
   + 'focus-visible:outline-offset-2 focus-visible:outline-amber-400';
@@ -71,7 +71,8 @@ function UpcomingShow({ show, today }: { show: ListedShow; today: string }) {
             {isEmpty && <Badge tone="red">Empty card</Badge>}
           </div>
           <p className="text-sm text-gray-400">
-            {when ? `${when} · ` : ''}{show.game_date}{show.venue ? ` · ${show.venue}` : ''} · {show.show_type}
+            {when ? `${when} · ` : ''}{show.game_date}{show.venue ? ` · ${show.venue}` : ''}
+            {show.region ? ` · ${show.region}` : ''} · {show.show_type}
           </p>
           <p className={`mt-1 text-sm ${isEmpty ? 'text-red-300' : 'text-gray-400'}`}>
             {isEmpty
@@ -98,7 +99,7 @@ function PastShow({ show }: { show: ListedShow }) {
       <div className="min-w-0">
         <h3 id={`show-${show.id}`} className="font-medium text-white">{show.name}</h3>
         <p className="text-sm text-gray-400">
-          {show.game_date}{show.venue ? ` · ${show.venue}` : ''} · {show.show_type}
+          {show.game_date}{show.venue ? ` · ${show.venue}` : ''}{show.region ? ` · ${show.region}` : ''} · {show.show_type}
         </p>
       </div>
       <div className="flex items-center gap-3">
@@ -113,6 +114,7 @@ function PastShow({ show }: { show: ListedShow }) {
             {show.gate_revenue != null && (
               <div className="text-green-400">${show.gate_revenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}</div>
             )}
+            {show.venue_cost != null && <div className="text-gray-400">Room cost: ${show.venue_cost.toLocaleString()}</div>}
           </div>
         ) : (
           <span className="text-sm text-gray-400">Waiting to run</span>

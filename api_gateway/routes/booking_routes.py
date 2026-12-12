@@ -11,13 +11,13 @@ from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     ShowBookingRequest, ShowResponse, ShowSegmentResponse, ShowCardResponse,
     MatchResultResponse, PromoWrestlerSummary,
-    MatchBooking, CardReorderRequest, ShowPresetResponse,
+    MatchBooking, CardReorderRequest, ShowPresetResponse, VenueMarketResponse,
 )
 from models.game_models import (
     GameFederationDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB,
 )
 from game_service import commentary_service
-from game_service.world_service import require_federation_owner
+from game_service.world_service import get_venue_markets, require_federation_owner
 from game_service.show_service import (
     create_show as svc_create_show, book_match as svc_book_match,
     book_promo_segment as svc_book_promo_segment, get_show_card, get_card_promo_people,
@@ -77,6 +77,15 @@ def _federation_presets(db: Session, federation: GameFederationDB):
     )
 
 
+@router.get("/federations/{federation_id}/venues", response_model=list[VenueMarketResponse])
+def api_list_venue_markets(
+    federation_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    return get_venue_markets(_require_booking_federation(db, current_user, federation_id))
+
+
 def _get_preset_or_404(db: Session, federation: GameFederationDB, preset_id: str) -> ShowPresetDB:
     preset = _federation_presets(db, federation).filter(ShowPresetDB.id == preset_id).first()
     if preset is None:
@@ -130,12 +139,13 @@ def api_create_show(
     fed = _require_booking_federation(db, current_user, federation_id)
     preset = _get_preset_or_404(db, fed, data.preset_id) if data.preset_id is not None else None
     venue = data.venue or (None if preset is not None and preset.venue is None else "Arena")
+    region = preset.region if preset is not None and "region" not in data.model_fields_set else data.region
 
     try:
         show = svc_create_show(
             db, fed.world_id, federation_id,
             data.name, data.show_type, venue,
-            data.capacity, data.game_date, preset=preset,
+            data.capacity, data.game_date, preset=preset, region=region,
         )
     except ValueError as e:
         _handle_value_error(e)
