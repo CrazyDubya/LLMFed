@@ -312,6 +312,23 @@ def _seed(w: World) -> None:
         {"name": "Red", "show_name": "Route Monday", "show_day": 0},
         {"name": "Blue", "show_name": "Route Friday", "show_day": 4}]}))
     ids["brand_id"] = split["brands"][0]["id"]
+    with w.sessions.begin() as db:
+        from game_service import press_service
+        from models.game_models import PressConferenceDB, ShowDB
+        world_row = db.get(WorldDB, wid)
+        press_service.ensure_reporters(db, world_row)
+        ids["reporter_id"] = press_service.reporters(db, wid)[0].id
+        show = ShowDB(world_id=wid, federation_id=fid, name="Route PPV", show_type="ppv", game_date=today,
+                      is_completed=True)
+        db.add(show)
+        db.flush()
+        conf = PressConferenceDB(world_id=wid, federation_id=fid, show_id=show.id, game_date=today,
+                                 expires_date=today, status="open", answers={}, effects=[], questions=[
+                                     {"id": "heckle", "reporter_id": ids["reporter_id"], "text": "Route?",
+                                      "subject": {}, "choices": [press_service.NO_COMMENT]}])
+        db.add(conf)
+        db.flush()
+        ids["conference_id"] = conf.id
     ids["bot_token"] = bot["token"]
 
     invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)

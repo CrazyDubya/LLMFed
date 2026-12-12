@@ -35,6 +35,8 @@ const NEWS_FILTERS: { label: string; category: string | null }[] = [
   { label: 'Results', category: 'show_results' },
   { label: 'Fan reviews', category: 'fan_review' },
   { label: 'Dirt sheet', category: 'dirt_sheet' },
+  { label: 'Rumors', category: 'rumors' },
+  { label: 'Press', category: 'press' },
   { label: 'Title changes', category: 'title_change' },
   { label: 'Signings', category: 'signing' },
 ];
