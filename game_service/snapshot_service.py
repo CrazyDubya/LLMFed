@@ -694,6 +694,8 @@ def _setup_branch_player_and_npcs(
                 wrestler = _claim_branch_entity(
                     db, branch_world_id, GameWrestlerDB, PlayerDB.wrestler_id, wrestler_ids.get(branch_role.entity_id),
                 )
+                if not wrestler.is_active:
+                    raise BranchRoleError("Selected role is not available in the snapshot")
                 traits = wrestler.personality_traits if isinstance(wrestler.personality_traits, dict) else {}
                 wrestler.personality_traits = {**traits, "player_controlled": True}
                 claimed_wrestler_id = wrestler.id

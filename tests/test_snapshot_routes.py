@@ -69,6 +69,8 @@ def branch_choices(snapshot_sessions, snapshot_client):
             GameFederationDB(id="owner-fed", world_id="owner-world", name="Owner Fed", is_npc=False),
             GameFederationDB(id="rival-fed", world_id="owner-world", name="Rival Fed"),
             GameWrestlerDB(id="rival-wrestler", world_id="owner-world", name="Rival Wrestler"),
+            GameWrestlerDB(id="retired-wrestler", world_id="owner-world", name="Retired Wrestler",
+                           is_active=False, retirement_date="2026-01-01"),
             GameFederationDB(id="foreign-fed", world_id="other-world", name="Foreign Fed"),
         ])
         db.flush()
@@ -114,6 +116,8 @@ def test_branch_honors_selected_role(branch_choices, snapshot_sessions, role, na
     ({"mode": "new", "player_type": "viewer"}, 422),
     ({"mode": "existing", "player_type": "promoter", "entity_id": "foreign-fed"}, 400),
     ({"mode": "existing", "player_type": "promoter", "entity_id": "rival-wrestler"}, 400),
+    pytest.param({"mode": "existing", "player_type": "wrestler", "entity_id": "retired-wrestler"}, 400,
+                 id="retired-wrestler"),
 ])
 def test_invalid_branch_choice_leaves_no_branch(branch_choices, snapshot_sessions, role, status):
     client, headers, snapshot_id = branch_choices
