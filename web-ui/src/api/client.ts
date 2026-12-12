@@ -448,6 +448,69 @@ export interface PressView {
 }
 
 export interface FirstMonthGoal { key: string; label: string; screen: string; done: boolean }
+export interface RivalPromoter {
+  name: string;
+  style: 'shark' | 'old_school' | 'showman' | 'upstart';
+  style_label: string;
+  catchphrase: string;
+  respects: string;
+  despises: string;
+}
+
+export interface RivalGrudge { date: string; reason: string; weight: number }
+
+export interface Rival {
+  federation_id: string;
+  federation_name: string;
+  short_name: string;
+  promoter: RivalPromoter;
+  regard: number;
+  mood: string;
+  grudges: RivalGrudge[];
+  truce_until: string | null;
+  next_talk_date: string | null;
+  shows: { id: string; name: string; game_date: string }[];
+}
+
+export interface RivalTalk {
+  id: string;
+  rival_federation_id: string;
+  game_date: string;
+  approach: string;
+  words: string | null;
+  outcome: string;
+  outcome_label: string;
+  regard_change: number;
+  reply: string;
+  voiced_by_ai: boolean;
+}
+
+export interface Invasion {
+  id: string;
+  direction: 'in' | 'out';
+  invader: { id: string; name: string };
+  target: { id: string; name: string };
+  show: { id: string; name: string; game_date: string };
+  wrestlers: { id: string; name: string }[];
+  reason: 'planned' | 'grudge' | 'challenge';
+  response: string | null;
+  status: 'planned' | 'done' | 'called_off';
+  succeeded: boolean | null;
+  effects: Record<string, unknown> | null;
+  planned_date: string;
+}
+
+export interface RivalsView {
+  game_date: string;
+  approaches: string[];
+  responses: string[];
+  max_invaders: number;
+  rivals: Rival[];
+  talks: RivalTalk[];
+  invasions: Invasion[];
+  roster: { id: string; name: string; popularity: number }[];
+}
+
 export interface FirstMonthNudge { key: string; text: string; screen: string; urgent: boolean }
 
 export interface FirstMonthView {
@@ -1979,6 +2042,27 @@ export const api = {
   leakToPress: (worldId: string, reporterId: string) =>
     request<PressView>(`/worlds/${encodeURIComponent(worldId)}/press/leaks`,
       { method: 'POST', body: JSON.stringify({ reporter_id: reporterId }) }),
+
+  getRivals: (worldId: string, signal?: AbortSignal) =>
+    request<RivalsView>(`/worlds/${encodeURIComponent(worldId)}/rivals`, { signal }),
+
+  talkToRival: (worldId: string, rivalId: string, approach: string, words?: string) =>
+    request<RivalsView>(`/worlds/${encodeURIComponent(worldId)}/rivals/${encodeURIComponent(rivalId)}/talks`,
+      { method: 'POST', body: JSON.stringify({ approach, words: words || null }) }),
+
+  planInvasion: (worldId: string, showId: string, wrestlerIds: string[]) =>
+    request<RivalsView>(`/worlds/${encodeURIComponent(worldId)}/rivals/invasions`,
+      { method: 'POST', body: JSON.stringify({ show_id: showId, wrestler_ids: wrestlerIds }) }),
+
+  callOffInvasion: (worldId: string, invasionId: string) =>
+    request<RivalsView>(
+      `/worlds/${encodeURIComponent(worldId)}/rivals/invasions/${encodeURIComponent(invasionId)}/call-off`,
+      { method: 'POST' }),
+
+  answerInvasion: (worldId: string, invasionId: string, response: string) =>
+    request<RivalsView>(
+      `/worlds/${encodeURIComponent(worldId)}/rivals/invasions/${encodeURIComponent(invasionId)}/response`,
+      { method: 'POST', body: JSON.stringify({ response }) }),
 
   getFirstMonth: (worldId: string, signal?: AbortSignal) =>
     request<FirstMonthView>(`/worlds/${encodeURIComponent(worldId)}/first-month`, { signal }),

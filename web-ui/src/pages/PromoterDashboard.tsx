@@ -24,6 +24,7 @@ import BrandsPanel from '../components/BrandsPanel';
 import PressPanel from '../components/PressPanel';
 import FirstMonthPanel from '../components/FirstMonthPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
+import RivalsPanel from '../components/RivalsPanel';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
@@ -638,6 +639,7 @@ export default function PromoterDashboard() {
               <HistoryPanel worldId={worldId} />
               <MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={setTurn} />
               <BotSeatsPanel worldId={worldId} />
+              <RivalsPanel worldId={worldId} dayKey={worldData?.current_game_date} />
               <PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} />
               <LiveFeed events={eventLog} connected={wsConnected} />
             </div>
