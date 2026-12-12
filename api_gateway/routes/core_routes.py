@@ -29,8 +29,10 @@ from api_gateway.dependencies import get_engine_dependency, require_host_if_shar
 from core_engine.prompt_builder import PromptBuilder
 from api_gateway.logging_config import performance_monitor
 from api_gateway.security import get_current_user, require_role, TokenData
+from game_service import advance_jobs
 from game_service.ppv_calendar_service import list_announced_ppvs, schedule_ppv, validate_ppv_announcement
 from game_service.show_service import booked_segment_counts, create_ppv_show
+from game_service.snapshot_service import get_world_lock
 from game_service.world_service import get_player_for_user, lock_world_for_tick
 from models.game_models import GameFederationDB, PPVEventDB, ShowDB, WorldDB
 
@@ -677,9 +679,8 @@ def add_world_ppv(
 
 
 def _lock_ppv_entry(
-    db: Session, current_user: TokenData, world_id: str, federation_id: str, ppv_id: str,
+    db: Session, world_id: str, federation_id: str, ppv_id: str,
 ) -> tuple[WorldDB, PPVEventDB, GameFederationDB]:
-    require_world_write_access(db, current_user, world_id, federation_id)
     world = lock_world_for_tick(db, world_id)
     if world is None:
         raise HTTPException(status_code=404, detail="World not found")
@@ -696,13 +697,17 @@ def _lock_ppv_entry(
 
 
 def _lock_unlinked_ppv(
-    db: Session, current_user: TokenData, world_id: str, federation_id: str, ppv_id: str,
+    db: Session, world_id: str, federation_id: str, ppv_id: str,
 ) -> tuple[WorldDB, PPVEventDB]:
-    world, event, _ = _lock_ppv_entry(db, current_user, world_id, federation_id, ppv_id)
+    world, event, _ = _lock_ppv_entry(db, world_id, federation_id, ppv_id)
     if event.show_id is not None:
         raise HTTPException(status_code=409, detail="This PPV already has a linked show card")
     if event.is_completed or event.scheduled_date <= world.current_game_date:
         raise HTTPException(status_code=400, detail="This PPV is no longer upcoming")
+    if advance_jobs.is_busy(world_id):
+        raise HTTPException(
+            status_code=409, detail="The world is already advancing. Wait for it to finish, or stop it.",
+        )
     return world, event
 
 
@@ -716,18 +721,20 @@ def edit_world_ppv(
     db: Session = Depends(get_db_sync),
 ):
     """Rename or reschedule an unlinked PPV announcement."""
-    world, event = _lock_unlinked_ppv(db, current_user, world_id, federation_id, ppv_id)
-    try:
-        name = validate_ppv_announcement(
-            db, world, federation_id, data.name, data.scheduled_date, exclude_event_id=event.id,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if event.is_crown_jewel and data.scheduled_date[:4] != event.scheduled_date[:4]:
-        raise HTTPException(status_code=400, detail="A crown jewel PPV must stay in its calendar year")
-    event.name = name
-    event.scheduled_date = data.scheduled_date
-    db.commit()
+    require_world_write_access(db, current_user, world_id, federation_id)
+    with get_world_lock(world_id):
+        world, event = _lock_unlinked_ppv(db, world_id, federation_id, ppv_id)
+        try:
+            name = validate_ppv_announcement(
+                db, world, federation_id, data.name, data.scheduled_date, exclude_event_id=event.id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if event.is_crown_jewel and data.scheduled_date[:4] != event.scheduled_date[:4]:
+            raise HTTPException(status_code=400, detail="A crown jewel PPV must stay in its calendar year")
+        event.name = name
+        event.scheduled_date = data.scheduled_date
+        db.commit()
     return {"id": ppv_id}
 
 
@@ -740,9 +747,11 @@ def withdraw_world_ppv(
     db: Session = Depends(get_db_sync),
 ):
     """Remove an unlinked PPV announcement."""
-    _, event = _lock_unlinked_ppv(db, current_user, world_id, federation_id, ppv_id)
-    db.delete(event)
-    db.commit()
+    require_world_write_access(db, current_user, world_id, federation_id)
+    with get_world_lock(world_id):
+        _, event = _lock_unlinked_ppv(db, world_id, federation_id, ppv_id)
+        db.delete(event)
+        db.commit()
 
 
 @router.post("/worlds/{world_id}/federations/{federation_id}/ppv-calendar/{ppv_id}/show", tags=["engine"])
@@ -754,7 +763,8 @@ def open_ppv_show(
     db: Session = Depends(get_db_sync),
 ):
     """Get or create the show behind a specific PPV calendar entry."""
-    world, event, federation = _lock_ppv_entry(db, current_user, world_id, federation_id, ppv_id)
+    require_world_write_access(db, current_user, world_id, federation_id)
+    world, event, federation = _lock_ppv_entry(db, world_id, federation_id, ppv_id)
     if event.show_id:
         show = db.query(ShowDB).filter_by(id=event.show_id, world_id=world_id, federation_id=federation_id).one_or_none()
         if show is None:
