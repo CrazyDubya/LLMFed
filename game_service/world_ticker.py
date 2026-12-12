@@ -1153,6 +1153,9 @@ class WorldTicker:
         for w in wrestlers:
             update_conditioning(self.db, w, game_date, conditioning_data=conditioning_data)
 
+        from game_service import school_service
+        self.events.extend(school_service.tick(self.db, self.world, game_date, self._log_event))
+
     def _lifecycle_daily_ring_rust(self, game_date: str):
         """Daily ring rust tracking — days since last booked."""
         for w in get_active_wrestlers(self.db, self.world.id):

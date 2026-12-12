@@ -26,6 +26,7 @@ from models.talk_models import *       # noqa: F401,F403
 from models.tape_models import *       # noqa: F401,F403
 from models.season_models import *     # noqa: F401,F403
 from models.career_models import *  # noqa: F401,F403
+from models.school_models import *  # noqa: F401,F403
 
 
 # ---------------------------------------------------------------------------

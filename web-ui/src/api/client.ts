@@ -328,6 +328,41 @@ export interface CareerMove {
   move_date: string;
 }
 
+export interface SchoolProspect {
+  id: string;
+  wrestler_id: string;
+  name: string;
+  age: number;
+  status: 'scouted' | 'enrolled' | 'called_up';
+  region: string;
+  report: [number, number];
+  ring: number;
+  psychology: number;
+  leans: string[];
+  weeks: number;
+  hurt_weeks: number;
+  ready: boolean;
+  last_report: string | null;
+  scouted_date: string;
+  expires: string | null;
+}
+
+export interface SchoolView {
+  budget: number;
+  levels: { level: number; cost: number; weekly: number; gain: number; slots: number; label: string }[];
+  regions: { key: string; label: string; leans: string[] }[];
+  scouting: { key: string; cost: number; prospects: number; spread: number; label: string }[];
+  ready_rule: { weeks: number; ring: number; psychology: number };
+  school: {
+    level: number; label: string; slots: number; weekly: number; opened: string; graduates: number;
+    coach: { id: string; name: string; retired: boolean } | null; next_trip: string;
+  } | null;
+  scouted: SchoolProspect[];
+  enrolled: SchoolProspect[];
+  alumni: SchoolProspect[];
+  coaches: { id: string; name: string; retired: boolean; psychology: number }[];
+}
+
 export interface HistoryReign {
   wrestler_id: string;
   name: string;
@@ -1673,6 +1708,35 @@ export const api = {
   decidePitch: (worldId: string, moveId: string, approve: boolean, note?: string) =>
     request<{ pitches: PitchInboxItem[] }>(`/worlds/${encodeURIComponent(worldId)}/career/pitches/${encodeURIComponent(moveId)}`,
       { method: 'PUT', body: JSON.stringify({ approve, note: note || undefined }) }),
+
+  getSchool: (worldId: string, signal?: AbortSignal) =>
+    request<SchoolView>(`/worlds/${encodeURIComponent(worldId)}/school`, { signal }),
+
+  openSchool: (worldId: string) =>
+    request<SchoolView>(`/worlds/${encodeURIComponent(worldId)}/school`, { method: 'POST' }),
+
+  upgradeSchool: (worldId: string) =>
+    request<SchoolView>(`/worlds/${encodeURIComponent(worldId)}/school/level`, { method: 'PUT' }),
+
+  setSchoolCoach: (worldId: string, wrestlerId: string | null) =>
+    request<SchoolView>(`/worlds/${encodeURIComponent(worldId)}/school/coach`,
+      { method: 'PUT', body: JSON.stringify({ wrestler_id: wrestlerId }) }),
+
+  scoutProspects: (worldId: string, region: string, depth: string) =>
+    request<SchoolView>(`/worlds/${encodeURIComponent(worldId)}/school/scouting`,
+      { method: 'POST', body: JSON.stringify({ region, depth }) }),
+
+  enrollTrainee: (worldId: string, traineeId: string) =>
+    request<SchoolView>(`/worlds/${encodeURIComponent(worldId)}/school/trainees/${encodeURIComponent(traineeId)}/enroll`,
+      { method: 'POST' }),
+
+  callUpTrainee: (worldId: string, traineeId: string) =>
+    request<SchoolView>(`/worlds/${encodeURIComponent(worldId)}/school/trainees/${encodeURIComponent(traineeId)}/call-up`,
+      { method: 'POST' }),
+
+  releaseTrainee: (worldId: string, traineeId: string) =>
+    request<SchoolView>(`/worlds/${encodeURIComponent(worldId)}/school/trainees/${encodeURIComponent(traineeId)}`,
+      { method: 'DELETE' }),
 
   getWorldHistory: (worldId: string, signal?: AbortSignal) =>
     request<WorldHistory>(`/worlds/${encodeURIComponent(worldId)}/history`, { signal }),

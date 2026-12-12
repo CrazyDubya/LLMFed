@@ -14,7 +14,7 @@ from game_service import intent_service, pickem_service as pickem, show_service
 from game_service.show_simulation_service import simulate_show
 from game_service.world_service import create_world
 from models.game_models import (
-    Base, GameFederationDB, MatchDB, PickemPickDB, PlayerDB, ShowDB, UserDB,
+    Base, GameFederationDB, MatchDB, MatchParticipantDB, PickemPickDB, PlayerDB, ShowDB, UserDB,
     WorldSpectatorDB,
 )
 
@@ -274,7 +274,11 @@ def test_routes_round_trip(api):
         show = db.get(ShowDB, ids["show"])
         simulate_show(db, show, show.world, _quiet)
         db.commit()
+        decided = db.query(MatchParticipantDB).filter_by(match_id=ids["match"], is_winner=True).count() > 0
     board = client.get(base, headers=tokens["rival"]).json()
+    if not decided:  # a draw or no contest voids every pick on the match
+        assert board["players"] == 0
+        return
     assert board["players"] == 1 and board["leaders"][0]["name"] == "Rival"
     assert board["leaders"][0]["right"] + board["leaders"][0]["wrong"] == 1
 
