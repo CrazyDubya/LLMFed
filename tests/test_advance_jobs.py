@@ -237,6 +237,43 @@ def test_advance_to_the_next_ppv_stops_the_day_before_it(api):
     assert again.status_code == 400 and "Summer Siege is tomorrow" in again.text
 
 
+@pytest.mark.parametrize("method", ["PATCH", "DELETE"])
+def test_next_ppv_advance_blocks_announcement_changes(api, held_days, method):
+    as_user, sessions = api
+    release, started = held_days
+    world_id = _solo_world(as_user)
+    with sessions.begin() as db:
+        player = db.query(PlayerDB).filter_by(world_id=world_id, user_id=HOST).one()
+        event = PPVEventDB(world_id=world_id, federation_id=player.federation_id,
+                           name="Summer Siege", scheduled_date="2026-01-06")
+        db.add(event)
+        db.flush()
+        event_id = event.id
+        path = f"/worlds/{world_id}/federations/{player.federation_id}/ppv-calendar/{event_id}"
+
+    client = as_user(HOST)
+    advance = client.post(f"/game/worlds/{world_id}/advance", json={"until": "next_ppv"})
+    assert advance.status_code == 202, advance.text
+    assert advance.json()["target_date"] == "2026-01-05"
+    data = {"json": {"name": "Summer Siege", "scheduled_date": "2026-01-03"}} if method == "PATCH" else {}
+    try:
+        assert started.wait(5)
+        response = client.request(method, path, **data)
+    finally:
+        release.release(advance.json()["days_total"])
+    assert _wait(world_id).status == "done"
+    with sessions() as db:
+        event = db.get(PPVEventDB, event_id)
+        assert event is not None and event.scheduled_date == "2026-01-06" and event.show_id is None
+    assert (response.status_code, response.json()["message"]) == (
+        409, "The world is already advancing. Wait for it to finish, or stop it.",
+    )
+    after = client.request(method, path, **(
+        {"json": {"name": "Summer Siege", "scheduled_date": "2026-01-07"}} if method == "PATCH" else {}
+    ))
+    assert after.status_code == (200 if method == "PATCH" else 204), after.text
+
+
 def test_advance_to_the_next_ppv_needs_one_coming_up(api):
     as_user, sessions = api
     world_id = _solo_world(as_user)
