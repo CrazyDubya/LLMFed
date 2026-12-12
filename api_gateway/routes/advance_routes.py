@@ -64,22 +64,26 @@ def _world_and_player(db: Session, world_id: str, user: TokenData):
 
 
 def _start(db: Session, world_id: str, data: AdvanceRequest, user: TokenData) -> advance_jobs.AdvanceJob:
+    from game_service.snapshot_service import get_world_lock
+
     world, player = _world_and_player(db, world_id, user)
     if player is None:
         raise HTTPException(status_code=404, detail="No player in this world")
     if not turn_service.may_advance(world, user.user_id, user.role == "admin"):
         hint = " Mark yourself ready instead." if turn_service.tick_mode(world) == turn_service.READY else ""
         raise HTTPException(status_code=403, detail="Only the host can advance this world." + hint)
-    days, ppv_name = data.days, None
-    try:
-        if data.until == advance_jobs.UNTIL_NEXT_PPV:
-            days, ppv_name = advance_jobs.days_to_next_ppv(db, player.federation_id, world.current_game_date)
-        return advance_jobs.start(world_id, user.user_id, days, world.current_game_date,
-                                  until=data.until, ppv_name=ppv_name)
-    except advance_jobs.AdvanceBusy as e:
-        raise HTTPException(status_code=409, detail=str(e))
-    except advance_jobs.AdvanceRefused as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    with get_world_lock(world_id):
+        db.refresh(world)
+        days, ppv_name = data.days, None
+        try:
+            if data.until == advance_jobs.UNTIL_NEXT_PPV:
+                days, ppv_name = advance_jobs.days_to_next_ppv(db, player.federation_id, world.current_game_date)
+            return advance_jobs.start(world_id, user.user_id, days, world.current_game_date,
+                                      until=data.until, ppv_name=ppv_name)
+        except advance_jobs.AdvanceBusy as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        except advance_jobs.AdvanceRefused as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
 
 def _advance_one_day(sessions: sessionmaker, world_id: str) -> dict:
