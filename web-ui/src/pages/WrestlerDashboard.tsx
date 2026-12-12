@@ -10,6 +10,7 @@ import AwayDigestPanel from '../components/AwayDigestPanel';
 import DayActionReceipt from '../components/DayActionReceipt';
 import LiveFeed from '../components/LiveFeed';
 import CareerSoFar from '../components/CareerSoFar';
+import CareerModePanel from '../components/CareerModePanel';
 import FanMailPanel from '../components/FanMailPanel';
 import MyRequestsPanel from '../components/MyRequestsPanel';
 import ContractTalksPanel from '../components/ContractTalksPanel';
@@ -384,6 +385,7 @@ export default function WrestlerDashboard() {
               )}
             </section>
             <CareerSoFar wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
+            <CareerModePanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
           </div>
         )}
 

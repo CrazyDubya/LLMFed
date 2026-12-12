@@ -32,6 +32,7 @@ from api_gateway.routes.pickem_routes import router as pickem_router
 from api_gateway.routes.live_show_routes import router as live_show_router
 from api_gateway.routes.season_routes import router as season_router
 from api_gateway.routes.show_page_routes import router as show_page_router
+from api_gateway.routes.career_routes import router as career_router
 from api_gateway.routes.bot_routes import router as bot_router
 
 router = APIRouter()
@@ -61,4 +62,5 @@ router.include_router(pickem_router)
 router.include_router(live_show_router)
 router.include_router(season_router)
 router.include_router(show_page_router)
+router.include_router(career_router)
 router.include_router(bot_router)

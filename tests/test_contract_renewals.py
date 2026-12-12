@@ -314,6 +314,18 @@ def test_counter_within_room_signs(db):
     assert db.get(ContractDB, "c-me").salary_weekly == pytest.approx(row.offer_salary * 1.1)
 
 
+def test_a_steady_agent_gets_more_room_and_takes_a_cut(db):
+    from models.game_models import CareerProfileDB
+    _wrestler_player_world(db, popularity=70)
+    db.add(CareerProfileDB(world_id="w", wrestler_id="me", agent="steady"))
+    db.flush()
+    _run(db)
+    row = _row(db, "me")
+    renewals.wrestler_counter(db, row, row.offer_salary * 1.18, TODAY, Feed().log)
+    assert row.status == "signed"
+    assert "Your agent takes" in row.outcome
+
+
 # ---------------------------------------------------------------------------
 # The world ticker
 # ---------------------------------------------------------------------------

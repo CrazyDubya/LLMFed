@@ -447,9 +447,17 @@ def wrestler_counter(db: Session, renewal: ContractRenewalDB, salary: float, gam
     if promoter_player(db, renewal) is not None:
         renewal.status, renewal.outcome = "countered", None
         return renewal
+    from game_service import career_service
     fed = db.get(GameFederationDB, renewal.federation_id)
-    if salary <= renewal.offer_salary * NPC_COUNTER_ROOM and fed is not None and salary <= federation_cap(fed):
+    room, put_off, fee = career_service.counter_terms(
+        db, renewal.wrestler_id, db.get(WorldDB, renewal.world_id), NPC_COUNTER_ROOM)
+    if (not put_off and salary <= renewal.offer_salary * room and fed is not None
+            and salary <= federation_cap(fed)):
         _sign(db, renewal, salary, game_date, log_event)
+        renewal.outcome = (renewal.outcome or "") + career_service.agent_fee_line(fee, salary)
+    elif put_off:
+        renewal.outcome = (f"Your agent pushed too hard. They hold firm at {_money(renewal.offer_salary)}. "
+                           "That's their final offer.")
     else:
         renewal.outcome = f"They hold firm at {_money(renewal.offer_salary)}. That's their final offer."
     return renewal
