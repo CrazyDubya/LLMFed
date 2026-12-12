@@ -338,6 +338,7 @@ def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approac
 def _roster(db: Session, fed_id: str) -> List[GameWrestlerDB]:
     return db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
         ContractDB.federation_id == fed_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True),
+        ContractDB.loan_deal_id.is_(None),  # borrowed wrestlers stay out of invasions
     ).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id).all()
 
 

@@ -181,6 +181,17 @@ def test_planning_an_invasion_checks_the_show_and_the_wrestlers(db):
     assert rivals.call_off(db, world, fed.id, inv.id).status == "called_off"
 
 
+def test_borrowed_wrestlers_cannot_be_sent_on_an_invasion(db):
+    world, fed, rival = _seed(db)
+    show = _show(db, world, rival, 5)
+    contract = db.query(ContractDB).filter_by(federation_id=fed.id, status="active").first()
+    contract.loan_deal_id = "deal-1"
+    db.flush()
+    with pytest.raises(ValueError, match="signed to you"):
+        rivals.plan_invasion(db, world, fed.id, show.id, [contract.wrestler_id])
+    assert contract.wrestler_id not in {w["id"] for w in rivals.view(db, world, fed.id)["roster"]}
+
+
 def test_an_invasion_resolves_after_the_show_and_the_rival_remembers(db):
     world, fed, rival = _seed(db)
     show = _show(db, world, rival, 2, "Saturday Slam")
