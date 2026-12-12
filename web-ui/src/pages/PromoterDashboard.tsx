@@ -17,6 +17,7 @@ import BotSeatsPanel from '../components/BotSeatsPanel';
 import ScenarioPanel from '../components/ScenarioPanel';
 import PickemPanel from '../components/PickemPanel';
 import LiveShowPanel from '../components/LiveShowPanel';
+import SeasonPanel from '../components/SeasonPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
@@ -613,6 +614,7 @@ export default function PromoterDashboard() {
               <ScenarioPanel worldId={worldId} dayKey={worldData?.current_game_date} />
               <LiveShowPanel worldId={worldId} dayKey={worldData?.current_game_date} />
               <PickemPanel worldId={worldId} dayKey={worldData?.current_game_date} />
+              <SeasonPanel worldId={worldId} dayKey={worldData?.current_game_date} />
               <MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={setTurn} />
               <BotSeatsPanel worldId={worldId} />
               <PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} />

@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import PickemPanel from '../components/PickemPanel';
 import LiveShowPanel from '../components/LiveShowPanel';
+import SeasonPanel from '../components/SeasonPanel';
 import { getErrorMessage } from '../utils/errors';
 
 /** A world you watch: its standings and its news, with nothing to play. */
@@ -98,6 +99,7 @@ export default function WatchPage() {
           <div className="space-y-4">
             <LiveShowPanel worldId={worldId} dayKey={world.data?.current_game_date} />
             <PickemPanel worldId={worldId} dayKey={world.data?.current_game_date} />
+            <SeasonPanel worldId={worldId} dayKey={world.data?.current_game_date} />
             <PromotionWarPanel worldId={worldId} dayKey={world.data?.current_game_date} />
           </div>
         </div>

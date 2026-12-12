@@ -30,6 +30,7 @@ from api_gateway.routes.digest_routes import router as digest_router
 from api_gateway.routes.promo_battle_routes import router as promo_battle_router
 from api_gateway.routes.pickem_routes import router as pickem_router
 from api_gateway.routes.live_show_routes import router as live_show_router
+from api_gateway.routes.season_routes import router as season_router
 from api_gateway.routes.bot_routes import router as bot_router
 
 router = APIRouter()
@@ -57,4 +58,5 @@ router.include_router(digest_router)
 router.include_router(promo_battle_router)
 router.include_router(pickem_router)
 router.include_router(live_show_router)
+router.include_router(season_router)
 router.include_router(bot_router)
