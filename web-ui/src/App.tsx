@@ -12,6 +12,8 @@ import ShowsHubPage from './pages/ShowsHubPage';
 import TournamentsPage from './pages/TournamentsPage';
 import WatchPage from './pages/WatchPage';
 import JoinPage from './pages/JoinPage';
+import ShowPage from './pages/ShowPage';
+import TitlePage from './pages/TitlePage';
 
 const queryClient = new QueryClient();
 
@@ -71,6 +73,8 @@ function AppRoutes() {
       <Route path="/play" element={<ProtectedRoute><GameRoute /></ProtectedRoute>} />
       <Route path="/show/:showId" element={<ProtectedRoute><ShowViewerPage /></ProtectedRoute>} />
       <Route path="/show/:showId/book" element={<ProtectedRoute><CardBuilderPage /></ProtectedRoute>} />
+      <Route path="/show/:showId/page" element={<ProtectedRoute><ShowPage /></ProtectedRoute>} />
+      <Route path="/titles/:championshipId" element={<ProtectedRoute><TitlePage /></ProtectedRoute>} />
       <Route path="/shows" element={<ProtectedRoute><ShowsHubPage /></ProtectedRoute>} />
       <Route path="/tournaments/:tournamentId?" element={<ProtectedRoute><TournamentsPage /></ProtectedRoute>} />
       <Route path="/watch/:worldId" element={<ProtectedRoute><WatchPage /></ProtectedRoute>} />
