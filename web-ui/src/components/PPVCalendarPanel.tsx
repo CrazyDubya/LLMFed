@@ -21,25 +21,43 @@ interface Props {
 export default function PPVCalendarPanel({ worldId, federationId, gameDate, events, error, loading, refreshing, onRefresh }: Props) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const [editingId, setEditingId] = useState('');
   const [name, setName] = useState('');
   const [theme, setTheme] = useState('');
   const [date, setDate] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const submitInFlight = useRef(false);
-  const bookingInFlight = useRef(false);
   const [bookingId, setBookingId] = useState('');
-  const [bookingError, setBookingError] = useState<{ id: string; message: string } | null>(null);
+  const [withdrawingId, setWithdrawingId] = useState('');
+  const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
+  const busy = saving || !!bookingId || !!withdrawingId;
   const canSubmit = !!federationId && !!gameDate && date > gameDate && !!name.trim();
+  const canManage = (ppv: PPVCalendarEntry) =>
+    !!federationId && !!gameDate && ppv.federation_id === federationId && ppv.scheduled_date > gameDate;
 
-  async function announce(event: FormEvent<HTMLFormElement>) {
+  function openEditor(ppv?: PPVCalendarEntry) {
+    setOpen(true);
+    setEditingId(ppv?.id ?? '');
+    setName(ppv?.name ?? '');
+    setDate(ppv?.scheduled_date ?? '');
+    setSaveError('');
+    setRowError(null);
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!federationId || !canSubmit || submitInFlight.current) return;
     submitInFlight.current = true;
     setSaving(true);
     setSaveError('');
     try {
-      await api.schedulePPV(worldId, federationId, { name: name.trim(), theme: theme.trim(), scheduled_date: date });
+      const data = { name: name.trim(), scheduled_date: date };
+      if (editingId) {
+        await api.editPPV(worldId, federationId, editingId, data);
+      } else {
+        await api.schedulePPV(worldId, federationId, { name: data.name, theme: theme.trim(), scheduled_date: date });
+      }
       await onRefresh();
       setOpen(false);
       setName('');
@@ -54,20 +72,70 @@ export default function PPVCalendarPanel({ worldId, federationId, gameDate, even
   }
 
   async function buildCard(ppv: PPVCalendarEntry) {
-    if (!federationId || ppv.federation_id !== federationId || bookingInFlight.current) return;
-    bookingInFlight.current = true;
+    if (!federationId || ppv.federation_id !== federationId || submitInFlight.current) return;
+    submitInFlight.current = true;
     setBookingId(ppv.id);
-    setBookingError(null);
+    setRowError(null);
     try {
       const show = await api.openPPVShow(worldId, federationId, ppv.id);
       await onRefresh();
       navigate(`/show/${show.id}/book`);
     } catch (err) {
-      setBookingError({ id: ppv.id, message: getErrorMessage(err) });
+      setRowError({ id: ppv.id, message: getErrorMessage(err) });
     } finally {
-      bookingInFlight.current = false;
+      submitInFlight.current = false;
       setBookingId('');
     }
+  }
+
+  async function withdraw(ppv: PPVCalendarEntry) {
+    if (!federationId || !canManage(ppv) || submitInFlight.current || !window.confirm(`Withdraw "${ppv.name}"?`)) return;
+    submitInFlight.current = true;
+    setWithdrawingId(ppv.id);
+    setRowError(null);
+    try {
+      await api.withdrawPPV(worldId, federationId, ppv.id);
+      if (editingId === ppv.id) setOpen(false);
+      await onRefresh();
+    } catch (err) {
+      setRowError({ id: ppv.id, message: getErrorMessage(err) });
+    } finally {
+      submitInFlight.current = false;
+      setWithdrawingId('');
+    }
+  }
+
+  function renderEditor(editing: boolean) {
+    return (
+      <form className="mt-4 rounded border border-gray-800 bg-[#13131c] p-4" onSubmit={save}>
+        <fieldset disabled={busy} className={`grid gap-3 ${editing ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
+          <label className="space-y-1 text-sm text-gray-300">
+            <span>PPV name</span>
+            <input className={inputClass} required maxLength={100} value={name} onChange={event => setName(event.target.value)} />
+          </label>
+          {!editing && (
+            <label className="space-y-1 text-sm text-gray-300">
+              <span>Theme</span>
+              <input className={inputClass} maxLength={50} value={theme} onChange={event => setTheme(event.target.value)} />
+            </label>
+          )}
+          <label className="space-y-1 text-sm text-gray-300">
+            <span>PPV date</span>
+            <input className={inputClass} type="date" required aria-describedby="ppv-date-help"
+              value={date} onChange={event => setDate(event.target.value)} />
+          </label>
+        </fieldset>
+        <p id="ppv-date-help" className="mt-3 text-sm text-gray-400">Pick a date after the current game date ({gameDate}).</p>
+        {!editing && <p className="mt-1 text-sm text-gray-400">You can build the card after announcing. PPVs with an empty card are canceled on show day.</p>}
+        {saveError && <p role="alert" className="mt-2 text-sm text-red-400">{saveError}</p>}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button type="submit" className={buttonClass} disabled={!canSubmit || busy}>
+            {editing ? (saving ? 'Saving…' : 'Save changes') : (saving ? 'Announcing…' : 'Announce PPV')}
+          </button>
+          {editing && <button type="button" className={buttonClass} disabled={busy} onClick={() => setOpen(false)}>Cancel</button>}
+        </div>
+      </form>
+    );
   }
 
   return (
@@ -78,37 +146,13 @@ export default function PPVCalendarPanel({ worldId, federationId, gameDate, even
           <p className="mt-1 text-sm text-gray-400">Upcoming pay-per-views across the universe</p>
         </div>
         {federationId && gameDate && (
-          <button type="button" className={buttonClass} aria-expanded={open} disabled={saving}
-            onClick={() => { setSaveError(''); setOpen(!open); }}>
-            {open ? 'Close PPV planner' : 'Plan a PPV'}
+          <button type="button" className={buttonClass} aria-expanded={open && !editingId} disabled={busy}
+            onClick={() => { if (open && !editingId) setOpen(false); else openEditor(); }}>
+            {open && !editingId ? 'Close PPV planner' : 'Plan a PPV'}
           </button>
         )}
       </div>
-      {open && federationId && gameDate && (
-        <form className="mt-4 rounded border border-gray-800 bg-[#13131c] p-4" onSubmit={announce}>
-          <fieldset disabled={saving} className="grid gap-3 sm:grid-cols-3">
-            <label className="space-y-1 text-sm text-gray-300">
-              <span>PPV name</span>
-              <input className={inputClass} required maxLength={100} value={name} onChange={event => setName(event.target.value)} />
-            </label>
-            <label className="space-y-1 text-sm text-gray-300">
-              <span>Theme</span>
-              <input className={inputClass} maxLength={50} value={theme} onChange={event => setTheme(event.target.value)} />
-            </label>
-            <label className="space-y-1 text-sm text-gray-300">
-              <span>PPV date</span>
-              <input className={inputClass} type="date" required aria-describedby="ppv-date-help"
-                value={date} onChange={event => setDate(event.target.value)} />
-            </label>
-          </fieldset>
-          <p id="ppv-date-help" className="mt-3 text-sm text-gray-400">Pick a date after the current game date ({gameDate}).</p>
-          <p className="mt-1 text-sm text-gray-400">You can build the card after announcing. PPVs with an empty card are canceled on show day.</p>
-          {saveError && <p role="alert" className="mt-2 text-sm text-red-400">{saveError}</p>}
-          <button type="submit" className={`mt-3 ${buttonClass}`} disabled={!canSubmit || saving}>
-            {saving ? 'Announcing…' : 'Announce PPV'}
-          </button>
-        </form>
-      )}
+      {open && !editingId && federationId && gameDate && renderEditor(false)}
       {error && (
         <div className="mt-3 space-y-2">
           <p role="alert" className="text-sm text-red-400">Could not load the PPV calendar: {getErrorMessage(error)}</p>
@@ -141,12 +185,23 @@ export default function PPVCalendarPanel({ worldId, federationId, gameDate, even
                   </ul>
                 ) : <p className="mt-2 text-sm text-gray-500">No matches announced yet.</p>}
                 {federationId && ppv.federation_id === federationId && (
-                  <button type="button" className={`mt-3 ${buttonClass}`} disabled={!!bookingId}
-                    onClick={() => void buildCard(ppv)}>
-                    {bookingId === ppv.id ? 'Opening Card Builder…' : 'Build Card'}
-                  </button>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button type="button" className={buttonClass} disabled={busy} onClick={() => void buildCard(ppv)}>
+                      {bookingId === ppv.id ? 'Opening Card Builder…' : 'Build Card'}
+                    </button>
+                    {canManage(ppv) && (
+                      <>
+                        <button type="button" className={buttonClass} disabled={busy}
+                          aria-expanded={open && editingId === ppv.id} onClick={() => openEditor(ppv)}>Edit</button>
+                        <button type="button" className={buttonClass} disabled={busy} onClick={() => void withdraw(ppv)}>
+                          {withdrawingId === ppv.id ? 'Withdrawing…' : 'Withdraw'}
+                        </button>
+                      </>
+                    )}
+                  </div>
                 )}
-                {bookingError?.id === ppv.id && <p role="alert" className="mt-2 text-sm text-red-400">{bookingError.message}</p>}
+                {canManage(ppv) && open && editingId === ppv.id && renderEditor(true)}
+                {rowError?.id === ppv.id && <p role="alert" className="mt-2 text-sm text-red-400">{rowError.message}</p>}
               </li>
             ))}
           </ol>

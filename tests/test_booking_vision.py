@@ -470,6 +470,89 @@ def test_promoter_can_schedule_ppv_and_book_it_as_a_show(db_session, calendar_cl
     assert db_session.get(PPVEventDB, created.json()["id"]).show_id == show_id
 
 
+@pytest.fixture
+def promoter_calendar(db_session):
+    from models.game_models import PlayerDB, UserDB
+
+    world = _create_world(db_session)
+    fed = _create_fed(db_session, is_npc=False)
+    db_session.add(UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused"))
+    db_session.add(PlayerDB(user_id="owner", world_id=world.id, player_type="promoter", federation_id=fed.id))
+    event = PPVEventDB(world_id=world.id, federation_id=fed.id, name="Winter Classic",
+                       theme="showcase", scheduled_date="2026-02-14")
+    db_session.add(event)
+    db_session.commit()
+    return world, fed, event, f"/worlds/{world.id}/federations/{fed.id}/ppv-calendar/{event.id}"
+
+
+def test_promoter_can_edit_and_withdraw_unlinked_ppv(db_session, calendar_client, promoter_calendar):
+    world, _, event, path = promoter_calendar
+    calendar_path = f"/worlds/{world.id}/ppv-calendar"
+    event_id = event.id
+    payload = {"name": " Spring Classic ", "scheduled_date": "2026-03-14"}
+    assert calendar_client.patch(path, json=payload).status_code == 200
+    assert calendar_client.patch(path, json=payload).status_code == 200
+    updated, = calendar_client.get(calendar_path).json()["events"]
+    assert (updated["id"], updated["name"], updated["scheduled_date"], updated["theme"]) == (
+        event_id, "Spring Classic", "2026-03-14", "showcase",
+    )
+    assert calendar_client.delete(path).status_code == 204
+    assert calendar_client.get(calendar_path).json()["events"] == []
+    assert db_session.get(PPVEventDB, event_id) is None
+
+
+def test_edit_ppv_uses_announcement_validation(db_session, calendar_client, promoter_calendar):
+    from game_service.show_service import create_show
+
+    world, fed, event, path = promoter_calendar
+    db_session.add(PPVEventDB(world_id=world.id, federation_id=fed.id, name="Other Announcement",
+                             scheduled_date="2026-03-14"))
+    create_show(db_session, world.id, fed.id, "Other Show", "ppv", game_date="2026-03-14")
+    db_session.commit()
+    for name, date in ((" ", "2026-02-14"), ("Winter Classic", world.current_game_date),
+                       ("Winter Classic", "2026-02-30"), ("Other Announcement", "2026-03-14"),
+                       ("Other Show", "2026-03-14")):
+        result = calendar_client.patch(path, json={"name": name, "scheduled_date": date})
+        assert result.status_code == 400, result.text
+        assert "2026-02-30" not in result.text
+    db_session.refresh(event)
+    assert (event.name, event.scheduled_date) == ("Winter Classic", "2026-02-14")
+
+
+@pytest.mark.parametrize("method", ["PATCH", "DELETE"])
+def test_ppv_mutations_reject_ineligible_events(db_session, calendar_client, promoter_calendar, method):
+    world, fed, event, path = promoter_calendar
+    rival = _create_fed(db_session, name="Rival")
+    rival_event = PPVEventDB(world_id=world.id, federation_id=rival.id, name="Rival Classic",
+                            scheduled_date=event.scheduled_date)
+    db_session.add(rival_event)
+    db_session.commit()
+    kwargs = {"json": {"name": "New Name", "scheduled_date": "2026-03-14"}} if method == "PATCH" else {}
+
+    rival_path = f"/worlds/{world.id}/federations/{rival.id}/ppv-calendar/{rival_event.id}"
+    assert calendar_client.request(method, rival_path, **kwargs).status_code == 403
+    assert calendar_client.request(method, path.replace(world.id, "other-world"), **kwargs).status_code == 403
+    assert calendar_client.request(method, path.replace(event.id, rival_event.id), **kwargs).status_code == 404
+
+    scheduled = event.scheduled_date
+    event.scheduled_date = world.current_game_date
+    db_session.commit()
+    result = calendar_client.request(method, path, **kwargs)
+    assert (result.status_code, result.json()["message"]) == (400, "This PPV is no longer upcoming")
+
+    event.scheduled_date = scheduled
+    event.is_completed = True
+    db_session.commit()
+    assert calendar_client.request(method, path, **kwargs).status_code == 400
+    event.is_completed = False
+    db_session.commit()
+    assert calendar_client.post(f"{path}/show").status_code == 200
+    result = calendar_client.request(method, path, **kwargs)
+    assert (result.status_code, result.json()["message"]) == (409, "This PPV already has a linked show card")
+    db_session.refresh(event)
+    assert event.show_id and (event.name, event.scheduled_date) == ("Winter Classic", scheduled)
+
+
 def test_tick_cancels_unbooked_promoter_ppv_without_autobooking(db_session):
     from game_service.world_ticker import WorldTicker
     from models.game_models import ShowDB
