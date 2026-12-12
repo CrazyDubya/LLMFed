@@ -9,13 +9,14 @@ import { getErrorMessage } from '../utils/errors';
 
 type Scope = { worldId: string; federationId: string };
 const PAGE_SIZE = 20;
+const LEAGUE_ENTRANT_LIMIT = 6;
 const frame = 'mx-auto min-h-screen max-w-6xl space-y-6 px-5 py-8 text-gray-200';
 const panel = 'rounded-xl border border-gray-800 bg-panel p-5';
 const link = 'text-amber-300 underline-offset-4 hover:underline';
 const input = 'rounded border border-gray-700 bg-surface px-3 py-2 text-gray-100';
 const moveButton = 'rounded border border-gray-700 px-2 py-1 text-xs text-gray-200 hover:border-amber-400 hover:text-amber-200 disabled:opacity-35 disabled:hover:border-gray-700 disabled:hover:text-gray-200';
 const button = 'rounded bg-amber-500 px-3 py-2 text-sm font-semibold text-gray-950 hover:bg-amber-400 disabled:opacity-45';
-const formats = { single_elimination: 'Single elimination', double_elimination: 'Double elimination' };
+const formats = { single_elimination: 'Single elimination', double_elimination: 'Double elimination', round_robin: 'Round robin' };
 const statusLabels = { waiting: 'Awaiting entrants', ready: 'Ready to book', booked: 'Booked', completed: 'Completed',
   bye: 'Bye', skipped: 'Not needed' };
 const outcomeLabels = { decisive: '', draw: 'Draw · book on a later show', forfeit: 'Forfeit',
@@ -43,6 +44,9 @@ function TournamentHub({ scope }: { scope: Scope }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const locked = useRef(false);
+  const league = format === 'round_robin';
+  const atLeagueLimit = league && entrants.length >= LEAGUE_ENTRANT_LIMIT;
+  const canCreate = !!name.trim() && entrants.length >= 2 && (!league || entrants.length <= LEAGUE_ENTRANT_LIMIT);
   const moveButtons = useRef(new Map<string, HTMLButtonElement | null>());
   const tournaments = useQuery({
     queryKey: [...listKey(scope), offset], queryFn: () => api.listTournaments(worldId, federationId, offset),
@@ -65,7 +69,7 @@ function TournamentHub({ scope }: { scope: Scope }) {
 
   async function create(event: FormEvent) {
     event.preventDefault();
-    if (locked.current || !name.trim() || entrants.length < 2) return;
+    if (locked.current || !canCreate) return;
     locked.current = true;
     setPending(true);
     setError('');
@@ -120,7 +124,14 @@ function TournamentHub({ scope }: { scope: Scope }) {
           </label>
           <fieldset disabled={pending} aria-describedby="tournament-seed-help">
             <legend>Roster entrants</legend>
-            <p id="tournament-seed-help" className="mb-2 text-sm text-gray-400">Select at least two wrestlers, then move them up or down to set their seeds.</p>
+            <p id="tournament-seed-help" className="mb-2 text-sm text-gray-400">
+              {league
+                ? `One league, up to ${LEAGUE_ENTRANT_LIMIT} entrants. Each pair meets once: 3 points for a win, 1 for a draw, 0 for a loss.`
+                : 'Select at least two wrestlers, then move them up or down to set their seeds.'}
+            </p>
+            {league && entrants.length > LEAGUE_ENTRANT_LIMIT && (
+              <p role="alert" className="mb-2 text-sm text-amber-300">Remove entrants to reach the six-wrestler limit.</p>
+            )}
             {roster.isPending && <p role="status">Loading roster…</p>}
             {roster.isError && <p role="alert">Could not load the roster. <button type="button" className={link} onClick={() => roster.refetch()}>Retry</button></p>}
             {roster.data?.length === 0 && <p>No active wrestlers on this roster.</p>}
@@ -129,7 +140,7 @@ function TournamentHub({ scope }: { scope: Scope }) {
                 const seed = entrants.indexOf(w.id) + 1;
                 return (
                   <label key={w.id} className="flex items-center gap-2 p-1">
-                    <input type="checkbox" checked={seed > 0} onChange={() => setEntrants(ids =>
+                    <input type="checkbox" checked={seed > 0} disabled={!seed && atLeagueLimit} onChange={() => setEntrants(ids =>
                       ids.includes(w.id) ? ids.filter(id => id !== w.id) : [...ids, w.id])} />
                     {w.name} {seed > 0 && <span className="text-sm text-amber-300">Seed {seed}</span>}
                   </label>
@@ -161,7 +172,7 @@ function TournamentHub({ scope }: { scope: Scope }) {
             </>}
           </fieldset>
           {error && <p role="alert" className="text-red-300">{error}</p>}
-          <button className={button} disabled={pending || !name.trim() || entrants.length < 2}>
+          <button className={button} disabled={pending || !canCreate}>
             {pending ? 'Creating…' : 'Create tournament'}
           </button>
         </form>
@@ -175,11 +186,43 @@ function groupBouts(bouts: TournamentBout[]) {
   for (const bout of bouts) {
     const label = bout.stage === 'grand_final' ? 'Grand final'
       : bout.stage === 'reset_final' ? 'Reset final'
+        : bout.stage === 'decider' ? 'First-place decider'
         : `${bout.stage === 'winners' ? 'Winners · ' : bout.stage === 'losers' ? 'Losers · ' : ''}Round ${bout.round_number}`;
     if (!groups.has(label)) groups.set(label, []);
     groups.get(label)?.push(bout);
   }
   return [...groups];
+}
+
+function LeagueStandings({ rows }: { rows: NonNullable<Tournament['standings']> }) {
+  return (
+    <section className={panel}>
+      <h2 id="league-standings" className="mb-2 text-lg font-semibold text-white">League standings</h2>
+      <p className="mb-3 text-sm text-gray-400">Win 3 · Draw 1 · Loss 0. Head-to-head breaks two-way ties; unresolved first place goes to a decider.</p>
+      <table aria-labelledby="league-standings" className="w-full text-sm">
+        <thead className="text-gray-400">
+          <tr>
+            <th scope="col" className="py-2 text-left">Wrestler</th>
+            <th scope="col" className="px-2 text-right"><abbr title="Wins">W</abbr></th>
+            <th scope="col" className="px-2 text-right"><abbr title="Draws">D</abbr></th>
+            <th scope="col" className="px-2 text-right"><abbr title="Losses">L</abbr></th>
+            <th scope="col" className="px-2 text-right">Pts</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(row => (
+            <tr key={row.wrestler_id} className="border-t border-gray-800">
+              <th scope="row" className="py-2 text-left font-medium">{row.name}</th>
+              <td className="px-2 text-right">{row.wins}</td>
+              <td className="px-2 text-right">{row.draws}</td>
+              <td className="px-2 text-right">{row.losses}</td>
+              <td className="px-2 text-right font-semibold text-amber-300">{row.points}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
 }
 
 function Bracket({ scope, id }: { scope: Scope; id: string }) {
@@ -233,6 +276,7 @@ function Bracket({ scope, id }: { scope: Scope; id: string }) {
   </main>;
 
   const entrants = new Map(cup.participants.map(p => [p.wrestler_id, p]));
+  const league = cup.format === 'round_robin';
   return (
     <main className={frame}>
       <Link to="/tournaments" className={link}>← Tournaments</Link>
@@ -241,11 +285,12 @@ function Bracket({ scope, id }: { scope: Scope; id: string }) {
         <h1 className="mt-2 text-3xl font-bold text-white">{cup.name}</h1>
         {cup.is_complete
           ? <p className="mt-3 text-lg font-semibold text-amber-300">{cup.winner_id ? `Champion: ${entrants.get(cup.winner_id)?.name}` : 'Complete · no champion'}</p>
-          : <p className="mt-3 text-gray-300">Book ready bouts on an upcoming show. The bracket advances when each bout runs.</p>}
+          : <p className="mt-3 text-gray-300">Book ready bouts on an upcoming show. {league ? 'Results update the league standings.' : 'The bracket advances when each bout runs.'}</p>}
       </header>
       {error && <p role="alert" className="text-red-300">{error}</p>}
       {detail.isError && <p role="alert">Could not refresh the bracket. <button className={link} onClick={refresh}>Retry</button></p>}
       {hasReady && shows.isError && <p role="alert">Could not load upcoming shows. <button className={link} onClick={() => shows.refetch()}>Retry</button></p>}
+      {cup.standings && <LeagueStandings rows={cup.standings} />}
       <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
         {groupBouts(cup.bouts).map(([label, bouts]) => (
           <section className={panel} key={label} aria-label={label}>
@@ -256,18 +301,20 @@ function Bracket({ scope, id }: { scope: Scope; id: string }) {
                 const showId = upcoming?.find(show => show.id === selected[bout.match_id])?.id ?? '';
                 const status = !bout.active && bout.status === 'waiting' ? 'If needed'
                   : bout.status === 'completed' && !bout.show_id ? 'Bye' : statusLabels[bout.status];
+                const outcome = league && bout.status === 'completed' && bout.last_outcome === 'draw'
+                  ? 'Draw · 1 point each' : bout.last_outcome && outcomeLabels[bout.last_outcome];
                 return (
                   <li key={bout.match_id} className="space-y-2 rounded-lg border border-gray-800 bg-[#121219] p-3">
                     <div className="flex justify-between text-xs text-gray-400"><span>Bout {bout.match_number}</span><span>{status}</span></div>
-                    {[bout.participant_a_id, bout.participant_b_id].map((entrant, slot) => {
+                    {(bout.entrant_ids ?? [bout.participant_a_id, bout.participant_b_id]).map((entrant, slot) => {
                       const wrestler = entrant ? entrants.get(entrant) : undefined;
                       return <p key={slot} className={entrant && bout.winner_id === entrant ? 'font-semibold text-amber-300' : 'text-gray-200'}>
                         {wrestler ? `#${wrestler.seed} · ${wrestler.name}` : '—'}
-                        {entrant && bout.winner_id === entrant && <span className="ml-2 text-xs uppercase">Advances</span>}
+                        {entrant && bout.winner_id === entrant && <span className="ml-2 text-xs uppercase">{league ? 'Winner' : 'Advances'}</span>}
                       </p>;
                     })}
                     {bout.show_id && <Link className={`${link} block text-sm`} to={`/show/${bout.show_id}${bout.status === 'booked' ? '/book' : ''}`}>{bout.show_name}</Link>}
-                    {bout.last_outcome && outcomeLabels[bout.last_outcome] && <p className="text-sm text-amber-300">{outcomeLabels[bout.last_outcome]}</p>}
+                    {outcome && <p className="text-sm text-amber-300">{outcome}</p>}
                     {bout.status === 'ready' && !cup.is_complete && (
                       upcoming?.length ? <div className="flex flex-wrap items-end gap-2">
                         <label className="grid grow gap-1 text-xs text-gray-300">Show for bout {bout.match_number}

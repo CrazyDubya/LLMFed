@@ -1,4 +1,4 @@
-"""Book persisted elimination brackets onto federation show cards."""
+"""Book persisted promoter tournaments onto federation show cards."""
 
 from dataclasses import asdict
 
@@ -7,11 +7,16 @@ from sqlalchemy.orm import Session
 from game_service.show_service import _book_match, lock_show_query
 from game_service.tournament_service import (
     MatchStatus, TournamentBracket, TournamentFormat, TournamentMatch,
-    TournamentParticipant, create_tournament, record_double_forfeit, record_match_result,
+    TournamentParticipant, create_tournament, get_standings, record_double_forfeit, record_match_result,
+    record_round_robin_result,
 )
 from game_service.world_service import lock_world_for_tick
 from models.game_models import ContractDB, GameWrestlerDB, MatchDB, ShowDB
 from models.tournament_models import PromoterTournamentDB, TournamentBoutBookingDB
+
+
+LEAGUE_ENTRANT_LIMIT = 6
+DECIDER_MATCH_TYPES = {2: "singles", 3: "triple_threat", 4: "fatal_four_way"}
 
 
 def _load_bracket(tournament: PromoterTournamentDB) -> TournamentBracket:
@@ -35,8 +40,12 @@ def create_promoter_tournament(
 ) -> PromoterTournamentDB:
     if not name.strip() or len(name.strip()) > 100:
         raise ValueError("Tournament name must be 1 to 100 characters")
-    if format not in (TournamentFormat.SINGLE_ELIMINATION, TournamentFormat.DOUBLE_ELIMINATION):
-        raise ValueError("Tournament format must be single or double elimination")
+    if format not in (
+        TournamentFormat.SINGLE_ELIMINATION, TournamentFormat.DOUBLE_ELIMINATION, TournamentFormat.ROUND_ROBIN,
+    ):
+        raise ValueError("Tournament format must be single elimination, double elimination or round robin")
+    if format == TournamentFormat.ROUND_ROBIN and len(wrestler_ids) > LEAGUE_ENTRANT_LIMIT:
+        raise ValueError(f"Round-robin tournaments are limited to {LEAGUE_ENTRANT_LIMIT} entrants")
     roster = dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).join(
         ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
     ).filter(
@@ -90,6 +99,9 @@ def tournament_view(db: Session, tournament: PromoterTournamentDB) -> dict:
     bouts = []
     for bout in bracket.matches:
         entry = asdict(bout)
+        entry.pop("decider_entrant_ids")
+        if bout.stage == "decider":
+            entry["entrant_ids"] = bout.entrant_ids()
         if bout.is_ready():
             entry["status"] = "ready"
         elif bout.status == MatchStatus.IN_PROGRESS:
@@ -103,9 +115,15 @@ def tournament_view(db: Session, tournament: PromoterTournamentDB) -> dict:
                 show_date=show.game_date, last_outcome=booking.outcome,
             )
         bouts.append(entry)
+    participants = [asdict(p) for p in bracket.participants]
+    league = bracket.format == TournamentFormat.ROUND_ROBIN
+    if not league:
+        for participant in participants:
+            participant.pop("draws")
     return {
         **bracket.to_dict(), "federation_id": tournament.federation_id,
-        "participants": [asdict(p) for p in bracket.participants], "bouts": bouts,
+        "participants": participants, "bouts": bouts,
+        **({"standings": get_standings(bracket)} if league else {}),
     }
 
 
@@ -144,9 +162,9 @@ def book_bout(
     if has_same_or_later_attempt:
         raise ValueError("Rebook this bout on a later show")
 
-    segment = _book_match(
-        db, show, world_id, [bout.participant_a_id, bout.participant_b_id], allow_inactive=True,
-    )
+    entrants = bout.entrant_ids()
+    match_type = DECIDER_MATCH_TYPES.get(len(entrants), "battle_royal")
+    segment = _book_match(db, show, world_id, entrants, match_type=match_type, allow_inactive=True)
     db.add(TournamentBoutBookingDB(id=segment.match_id, tournament_id=tournament.id, show_id=show.id, bout_id=bout_id))
     bout.status = MatchStatus.IN_PROGRESS
     tournament.bracket = asdict(bracket)
@@ -202,7 +220,9 @@ def settle_bout(
     bout = next(m for m in bracket.matches if m.match_id == booking.bout_id)
     if booking.outcome is not None or bout.status != MatchStatus.IN_PROGRESS:
         return
-    if unavailable_ids:
+    if bracket.format == TournamentFormat.ROUND_ROBIN:
+        _settle_league_bout(bracket, bout, booking, match, unavailable_ids)
+    elif unavailable_ids:
         available = {bout.participant_a_id, bout.participant_b_id} - unavailable_ids
         if available:
             record_match_result(bracket, bout.match_id, available.pop())
@@ -218,3 +238,24 @@ def settle_bout(
         booking.outcome = "draw" if match.is_completed else "did_not_run"
     tournament.bracket = asdict(bracket)
     db.flush()
+
+
+def _settle_league_bout(
+    bracket: TournamentBracket, bout: TournamentMatch, booking: TournamentBoutBookingDB,
+    match: MatchDB, unavailable_ids: frozenset[str],
+) -> None:
+    decider = bout.stage == "decider"
+    if unavailable_ids:
+        available = set(bout.entrant_ids()) - unavailable_ids
+        if len(available) > 1:
+            bout.status = MatchStatus.PENDING
+            booking.outcome = "did_not_run"
+        else:
+            record_round_robin_result(bracket, bout, next(iter(available), None), double_forfeit=not available)
+            booking.outcome = "forfeit" if available else "double_forfeit"
+    elif match.is_completed and (match.winner_id or not decider):
+        record_round_robin_result(bracket, bout, match.winner_id)
+        booking.outcome = "decisive" if match.winner_id else "draw"
+    else:
+        bout.status = MatchStatus.PENDING
+        booking.outcome = "draw" if match.is_completed else "did_not_run"

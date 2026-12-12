@@ -97,3 +97,49 @@ it('lets the promoter reorder seeds and posts that order', async () => {
     name: 'Spring Cup', format: 'single_elimination', wrestler_ids: ['c', 'b', 'a'],
   });
 });
+
+it('creates a six-entrant round-robin league and shows its standings and decider', async () => {
+  const roster = ['Alice', 'Bob', 'Cara', 'Dee', 'Eli', 'Finn', 'Gia'].map((name, index) =>
+    ({ id: String(index), name, is_active: true, world_id: 'w' }));
+  const league = {
+    ...cup, name: 'Summer League', format: 'round_robin', participant_count: 6,
+    participants: roster.slice(0, 6).map((w, index) => ({ wrestler_id: w.id, name: w.name, seed: index + 1 })),
+    standings: [{ wrestler_id: '0', name: 'Alice', wins: 3, draws: 1, losses: 1, points: 10 }],
+    bouts: [{
+      ...cup.bouts[0], stage: 'decider', entrant_ids: ['0', '1', '2'],
+      participant_a_id: '0', participant_b_id: '1',
+    }],
+  };
+  const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === '/game/auth/me') return Response.json({ id: 'promoter' });
+    if (path === `${base}?offset=0`) return Response.json([]);
+    if (path === '/game/federations/f/roster') return Response.json(roster);
+    if (path === base && init?.method === 'POST' || path === `${base}/cup`) return Response.json(league);
+    if (path.startsWith('/game/federations/f/shows')) return Response.json([]);
+    if (path === '/game/worlds/w') return Response.json({ current_game_date: '2026-01-01' });
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  localStorage.setItem('token', 'test-token');
+  localStorage.setItem('worldId', 'w');
+  localStorage.setItem('federationId', 'f');
+  localStorage.setItem('playerType', 'promoter');
+  window.history.replaceState(null, '', '/tournaments');
+  render(<App />);
+
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Tournament name' }), { target: { value: 'Summer League' } });
+  expect(screen.getByRole('option', { name: 'Round robin' })).toBeTruthy();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Bracket format' }), { target: { value: 'round_robin' } });
+  for (const { name } of roster.slice(0, 6)) fireEvent.click(await screen.findByRole('checkbox', { name }));
+  expect((screen.getByRole('checkbox', { name: 'Gia' }) as HTMLInputElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Create tournament' }));
+  await screen.findByRole('heading', { name: 'Summer League' });
+  const post = fetcher.mock.calls.find(([path, init]) => path === base && init?.method === 'POST');
+  expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+    name: 'Summer League', format: 'round_robin', wrestler_ids: ['0', '1', '2', '3', '4', '5'],
+  });
+  const standings = screen.getByRole('table', { name: 'League standings' });
+  expect(within(standings).getByRole('row', { name: 'Alice 3 1 1 10' })).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: 'First-place decider' })).getByText(/Cara/)).toBeTruthy();
+});
