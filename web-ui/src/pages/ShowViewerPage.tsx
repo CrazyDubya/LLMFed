@@ -9,7 +9,7 @@ import ChantMeter from '../components/ChantMeter';
 import { linesBySpot } from '../utils/commentary';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
-import { formatPromo, type PromoDetails } from '../utils/promo';
+import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
 import { formatSlot } from '../utils/showSlots';
 
 interface Segment extends PromoDetails {
@@ -478,7 +478,10 @@ export default function ShowViewerPage() {
                 ) : seg.slot ? (
                   <p className="text-gray-300">{formatSlot(seg.segment_type, seg.slot, seg.planned_duration_minutes)}</p>
                 ) : seg.segment_type === 'promo' ? (
-                  <p className="text-gray-300">{formatPromo(seg)}</p>
+                  <div className="space-y-1">
+                    <p className="text-gray-300">{formatPromo(seg)}</p>
+                    {formatPromoTurn(seg) && <p className="text-sm font-medium text-purple-300">{formatPromoTurn(seg)}</p>}
+                  </div>
                 ) : (
                   <p className="text-gray-300">{seg.description || seg.segment_type}</p>
                 )}

@@ -20,8 +20,9 @@ from core_engine import match_engine, tag_match_simulator
 from game_service.wrestler_lifecycle_service import retire_wrestler
 from models.db_models import Base
 from models.game_models import (
-    ChampionshipDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, MatchType,
-    PlayerDB, PromoDB, ShowDB, ShowSegmentDB, UserDB, WorldDB, WorldSpectatorDB, WrestlerHistoryDB, WrestlerStatsDB,
+    ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, MatchType,
+    PlayerDB, PromoDB, ShowDB, ShowSegmentDB, UserDB, WorldDB, WorldNewsDB, WorldSpectatorDB,
+    WrestlerHistoryDB, WrestlerStatsDB,
 )
 
 
@@ -1021,6 +1022,110 @@ def test_book_promo_rejects_invalid_wrestlers(booking_client, speaker, target, m
     with b.sessions() as db:
         assert db.query(PromoDB).count() == 0
         assert db.query(ShowSegmentDB).count() == 0
+
+
+@pytest.mark.parametrize("alignment, role", [("heel", 0), ("face", 1)])
+def test_booked_promo_turn_runs_once_and_makes_news(booking_client, alignment, role):
+    from game_service.show_simulation_service import simulate_show
+
+    b = booking_client
+    wrestler_id = b.wrestler_ids[role]
+    before = "face" if alignment == "heel" else "heel"
+    with b.sessions.begin() as db:
+        wrestler = db.get(GameWrestlerDB, wrestler_id)
+        wrestler.alignment = before
+        wrestler.alignment_momentum = 8
+        wrestler.popularity = 50
+        db.add(ContractDB(world_id=b.world_id, federation_id=b.federation_id, wrestler_id=wrestler_id,
+                          start_date="2026-01-01"))
+
+    path = f"/game/shows/{b.show_id}"
+    booked = b.client.post(f"{path}/promos", params={
+        "wrestler_id": b.wrestler_ids[0], "target_wrestler_id": b.wrestler_ids[1],
+        "turn_wrestler_id": wrestler_id, "turn_alignment": alignment,
+    })
+    assert booked.status_code == 201, booked.text
+    segment = booked.json()
+    assert segment["promo_turn_alignment"] == alignment
+    assert segment["promo_turn_wrestler_id"] == wrestler_id
+    assert segment["promo_turn_result"] is None
+
+    with b.sessions.begin() as db:
+        db.autoflush = False
+        show = db.get(ShowDB, b.show_id)
+        world = db.get(WorldDB, b.world_id)
+        assert db.get(GameWrestlerDB, wrestler_id).alignment == before
+        simulate_show(db, show, world, lambda *args, **kwargs: None)
+        db.flush()
+        simulate_show(db, show, world, lambda *args, **kwargs: None)
+        wrestler = db.get(GameWrestlerDB, wrestler_id)
+        assert (wrestler.alignment, wrestler.alignment_momentum, wrestler.popularity) == (alignment, 0, 55)
+        assert db.query(WrestlerHistoryDB).filter_by(
+            wrestler_id=wrestler_id, event_type=f"{alignment}_turn",
+        ).count() == 1
+        news = db.query(WorldNewsDB).filter_by(world_id=b.world_id, category="alignment_turn").one()
+        headline = news.headline
+
+    assert b.client.get(f"{path}/card").json()["segments"][0]["promo_turn_result"] == headline
+
+
+@pytest.mark.parametrize("case, message", [
+    ("player", "Booked promo turns are for NPC wrestlers only"),
+    ("same", "Wrestler already has that alignment"),
+    ("outside-promo", "Turn wrestler must be the promo speaker or target"),
+    ("foreign", "Wrestler not found in this world"),
+    ("invalid", "Turn alignment must be face or heel"),
+    ("incomplete", "A booked promo turn requires a wrestler and an alignment"),
+    ("uncontracted", "Turn wrestler must be on this federation's roster"),
+])
+def test_booked_promo_turn_rejects_invalid_booking(booking_client, case, message):
+    b = booking_client
+    speaker = b.outsider_id if case == "foreign" else b.wrestler_ids[0]
+    with b.sessions.begin() as db:
+        wrestler = db.get(GameWrestlerDB, b.wrestler_ids[0])
+        wrestler.alignment = "face"
+        wrestler.is_npc = case != "player"
+        if case != "uncontracted":
+            db.add(ContractDB(world_id=b.world_id, federation_id=b.federation_id, wrestler_id=wrestler.id,
+                              start_date="2026-01-01"))
+    params = {
+        "wrestler_id": speaker,
+        "turn_wrestler_id": b.bench_id if case == "outside-promo" else speaker,
+        "turn_alignment": {"same": "face", "invalid": "invalid-value"}.get(case, "heel"),
+    }
+    if case == "incomplete":
+        del params["turn_wrestler_id"]
+    response = b.client.post(f"/game/shows/{b.show_id}/promos", params=params)
+    assert response.status_code == 400, response.text
+    assert response.json()["message"] == message
+    with b.sessions() as db:
+        assert db.query(PromoDB).count() == db.query(ShowSegmentDB).count() == 0
+
+
+def test_booked_promo_turn_does_not_run_if_wrestler_becomes_player_controlled(booking_client):
+    from game_service.show_simulation_service import simulate_show
+
+    b = booking_client
+    wrestler_id = b.wrestler_ids[0]
+    with b.sessions.begin() as db:
+        db.add(ContractDB(world_id=b.world_id, federation_id=b.federation_id, wrestler_id=wrestler_id,
+                          start_date="2026-01-01"))
+    path = f"/game/shows/{b.show_id}"
+    booked = b.client.post(f"{path}/promos", params={
+        "wrestler_id": wrestler_id, "turn_wrestler_id": wrestler_id, "turn_alignment": "heel",
+    })
+    assert booked.status_code == 201, booked.text
+
+    with b.sessions.begin() as db:
+        wrestler = db.get(GameWrestlerDB, wrestler_id)
+        wrestler.is_npc = False
+        db.flush()
+        simulate_show(db, db.get(ShowDB, b.show_id), db.get(WorldDB, b.world_id), lambda *args, **kwargs: None)
+        assert wrestler.alignment == "face"
+        assert db.query(WorldNewsDB).filter_by(category="alignment_turn").count() == 0
+
+    segment = b.client.get(f"{path}/card").json()["segments"][0]
+    assert segment["is_completed"] and segment["promo_turn_result"] is None
 
 
 @pytest.mark.parametrize(

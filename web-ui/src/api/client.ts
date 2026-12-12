@@ -1110,11 +1110,16 @@ export const api = {
   }) =>
     request<any>(`/shows/${showId}/matches`, { method: 'POST', body: JSON.stringify(data) }),
 
-  bookPromo: (showId: string, wrestlerId: string, targetId?: string, promoType?: string, slotId?: string) => {
+  bookPromo: (showId: string, wrestlerId: string, targetId?: string, promoType?: string, slotId?: string,
+    turn?: { wrestlerId: string; alignment: 'face' | 'heel' }) => {
     const params = new URLSearchParams({ wrestler_id: wrestlerId });
     if (targetId) params.set('target_wrestler_id', targetId);
     if (promoType) params.set('promo_type', promoType);
     if (slotId) params.set('slot_id', slotId);
+    if (turn) {
+      params.set('turn_wrestler_id', turn.wrestlerId);
+      params.set('turn_alignment', turn.alignment);
+    }
     return request<any>(`/shows/${showId}/promos?${params}`, { method: 'POST' });
   },
 

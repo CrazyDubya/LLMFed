@@ -188,6 +188,22 @@ it('shows the booked speaker and optional target on a completed card', async () 
   expect(screen.getByText('Promo segment')).toBeDefined();
 });
 
+it('shows the executed turn as a promo result', async () => {
+  const result = 'SHOCKING HEEL TURN! Rex Mason has turned their back on the fans!';
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    show: { name: 'Booked Show', is_completed: true },
+    segments: [{
+      id: 'turn', segment_type: 'promo', description: 'Promo segment', participants: [],
+      promo_speaker: { wrestler_id: 'rex', name: 'Rex Mason' },
+      promo_turn_alignment: 'heel', promo_turn_result: result, is_completed: true,
+    }],
+  })));
+
+  renderViewer('booked-show');
+
+  expect(await screen.findByText(result)).toBeDefined();
+});
+
 const segment = (n: number) => ({
   id: `segment-${n}`,
   position: n,

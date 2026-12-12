@@ -697,6 +697,9 @@ class ShowSegmentResponse(BaseModel):
     )
     promo_speaker: Optional[PromoWrestlerSummary] = None
     promo_target: Optional[PromoWrestlerSummary] = None
+    promo_turn_wrestler_id: Optional[str] = None
+    promo_turn_alignment: Optional[str] = None
+    promo_turn_result: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 

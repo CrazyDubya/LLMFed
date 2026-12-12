@@ -143,8 +143,25 @@ def simulate_show(
     match_ratings: List[float] = []
     promo_ratings: list[tuple[ShowSegmentDB, float]] = []
     title_changes: list[GameNarrativeLogDB] = []
+    alignment_turns: list[GameNarrativeLogDB] = []
     events: List[str] = []
     scratched_matches = 0
+    waiting_for_match = show.show_type == "ppv" and bool(match_segments)
+    pending_promo_turns: list[ShowSegmentDB] = []
+
+    def play_promo_turn(seg: ShowSegmentDB) -> None:
+        turn = _simulate_promo_turn(db, seg, show)
+        if turn is not None:
+            alignment_turns.append(turn)
+            seg.promo_turn_result = turn.description
+
+    def play_pending_promo_turns() -> None:
+        nonlocal waiting_for_match
+        waiting_for_match = False
+        for promo in pending_promo_turns:
+            play_promo_turn(promo)
+        pending_promo_turns.clear()
+
     # Show momentum flows between segments — hot crowd carries forward
     show_momentum = 50  # Neutral start
 
@@ -153,14 +170,19 @@ def simulate_show(
             show_momentum, seg_events, title_change, scratched = _simulate_match_segment(
                 db, seg, show, world, match_segments, total_segments,
                 match_ratings, show_momentum, me, sl_svc, aftermath, log_event,
-                tournament_bookings.get(seg.match_id),
+                tournament_bookings.get(seg.match_id), alignment_turns=alignment_turns,
+                before_match=play_pending_promo_turns if waiting_for_match else None,
             )
             if scratched:
                 scratched_matches += 1
             events.extend(seg_events)
             if title_change is not None:
                 title_changes.append(title_change)
-        elif seg.segment_type == "promo":
+        elif seg.segment_type == "promo" and not seg.is_completed:
+            if waiting_for_match:
+                pending_promo_turns.append(seg)
+            else:
+                play_promo_turn(seg)
             promo_rating = _evaluate_promo_segment(db, seg, show)
             promo_ratings.append((seg, promo_rating))
             # Good promos build show momentum
@@ -266,7 +288,9 @@ def simulate_show(
     # Generate news from show results
     try:
         news_svc = _get_news_service()
-        news_svc.generate_show_news(db, show, match_ratings, fed, title_changes=title_changes)
+        news_svc.generate_show_news(
+            db, show, match_ratings, fed, title_changes=title_changes, alignment_turns=alignment_turns,
+        )
     except Exception as e:
         logger.error("News generation failed for show %s: %s", show.id, e, exc_info=True)
 
@@ -329,6 +353,7 @@ def _call_key_matches(db, show, fed, match_segments, world) -> None:
 def _simulate_match_segment(
     db, seg, show, world, match_segments, total_segments,
     match_ratings, show_momentum, me, sl_svc, aftermath, log_event, tournament_booking=None,
+    *, alignment_turns, before_match=None,
 ) -> tuple[int, list[str], GameNarrativeLogDB | None, bool]:
     """Return updated momentum, events, any title change, and whether the match was scratched."""
     events: List[str] = []
@@ -336,6 +361,8 @@ def _simulate_match_segment(
         MatchDB.id == seg.match_id, MatchDB.world_id == world.id,
     ).first()
     if not match or match.is_completed:
+        if before_match is not None:
+            before_match()
         if match and tournament_booking:
             settle_bout(db, show, tournament_booking, match)
         return show_momentum, events, None, False
@@ -366,6 +393,9 @@ def _simulate_match_segment(
                 w.id for w in competitors if not w.is_active or w.is_injured
             ))
         return show_momentum, events, None, True
+
+    if before_match is not None:
+        before_match()
 
     # Determine card position from segment index
     match_idx = match_segments.index(seg)
@@ -422,7 +452,7 @@ def _simulate_match_segment(
             show_momentum = max(30, show_momentum - 5)
 
         # Process post-match consequences
-        title_change = aftermath.process_match_aftermath(db, match, show.game_date)
+        title_change = aftermath.process_match_aftermath(db, match, show.game_date, alignment_turns=alignment_turns)
 
         # Character reactions — LLM-driven wrestlers react to match results
         if llm_policy.allowed("character_agency"):
@@ -491,6 +521,17 @@ def _simulate_match_segment(
         settle_bout(db, show, tournament_booking, match)
 
     return show_momentum, events, title_change, False
+
+
+def _simulate_promo_turn(db: Session, seg: ShowSegmentDB, show: ShowDB) -> GameNarrativeLogDB | None:
+    if seg.promo_turn_alignment not in ("face", "heel") or not seg.promo_turn_wrestler_id:
+        return None
+    wrestler = db.query(GameWrestlerDB).filter_by(
+        id=seg.promo_turn_wrestler_id, world_id=show.world_id,
+    ).first()
+    if wrestler is None or _get_show_service().promo_turn_eligibility_error(db, show, wrestler, seg.promo_turn_alignment):
+        return None
+    return _get_match_aftermath().execute_alignment_turn(db, wrestler, seg.promo_turn_alignment, show.game_date)
 
 
 def _evaluate_promo_segment(db: Session, seg: ShowSegmentDB, show: ShowDB) -> float:
