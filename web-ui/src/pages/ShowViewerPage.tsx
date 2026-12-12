@@ -210,9 +210,16 @@ export default function ShowViewerPage() {
               )}
             </p>
           </div>
-          <Link to={back.to} className="inline-flex min-h-11 shrink-0 items-center text-sm text-gray-400 hover:text-gray-200">
-            {back.label}
-          </Link>
+          <div className="flex shrink-0 flex-col items-end">
+            <Link to={back.to} className="inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
+              {back.label}
+            </Link>
+            {showId && (
+              <Link to={`/show/${showId}/page`} className="text-xs text-amber-400 hover:text-amber-300">
+                Poster and share page
+              </Link>
+            )}
+          </div>
         </div>
       </header>
 

@@ -224,6 +224,65 @@ export interface LiveAudible {
   for_wrestler_id?: string;
 }
 
+export interface ShowPageSegment {
+  segment_id: string;
+  position: number;
+  type: string;
+  title: string;
+  championship_id: string | null;
+  championship: string | null;
+  names: string[];
+  rating?: number | null;
+  winners?: string[];
+  finish?: string | null;
+}
+
+export interface PosterData {
+  headline: string;
+  federation: string | null;
+  date: string;
+  venue: string | null;
+  main_event: string[];
+  main_event_title: string | null;
+  undercard: string[];
+  result: string | null;
+}
+
+export interface ShowPage {
+  show_id: string;
+  world_id: string;
+  name: string;
+  federation: string | null;
+  federation_short: string | null;
+  game_date: string;
+  venue: string | null;
+  capacity: number | null;
+  show_type: string;
+  status: 'upcoming' | 'completed' | 'canceled';
+  overall_rating: number | null;
+  attendance: number | null;
+  segments: ShowPageSegment[];
+  title_changes: { championship_id: string; championship: string; new_champion: string }[];
+  star_of_the_night: { names: string[]; match: string; rating: number } | null;
+  poster: PosterData;
+}
+
+export interface TitlePage {
+  championship_id: string;
+  world_id: string;
+  name: string;
+  federation: string | null;
+  prestige: number | null;
+  is_active: boolean;
+  current_holder: string | null;
+  reigns: {
+    wrestler_id: string; wrestler: string; reign_start: string; reign_end: string | null;
+    days: number | null; current: boolean; defenses: number; how_won: string | null;
+  }[];
+  longest_reign: { wrestler: string; days: number } | null;
+  most_reigns: { wrestler: string; count: number } | null;
+}
+
 export interface SeasonNominee { id: string; label: string; detail: string | null }
 
 export interface SeasonAward {
@@ -1490,6 +1549,12 @@ export const api = {
 
   setBotsUseWorldAI: (worldId: string, usesWorldAI: boolean) =>
     request<{ uses_world_ai: boolean }>(`/worlds/${encodeURIComponent(worldId)}/bot-settings`, { method: 'PUT', body: JSON.stringify({ uses_world_ai: usesWorldAI }) }),
+
+  getShowPage: (showId: string, signal?: AbortSignal) =>
+    request<ShowPage>(`/shows/${encodeURIComponent(showId)}/page`, { signal }),
+
+  getTitlePage: (championshipId: string, signal?: AbortSignal) =>
+    request<TitlePage>(`/championships/${encodeURIComponent(championshipId)}/page`, { signal }),
 
   getSeason: (worldId: string, signal?: AbortSignal) =>
     request<SeasonView>(`/worlds/${encodeURIComponent(worldId)}/season`, { signal }),
