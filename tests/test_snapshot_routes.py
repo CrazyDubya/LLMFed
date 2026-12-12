@@ -12,7 +12,7 @@ from api_gateway.main import app
 from api_gateway.security import create_access_token
 from game_service.world_ticker import WorldTicker
 from models.db_models import Base
-from models.game_models import GameFederationDB, GameWrestlerDB, PlayerDB, UserDB, WorldDB
+from models.game_models import ContractDB, ContractRenewalDB, GameFederationDB, GameWrestlerDB, PlayerDB, UserDB, WorldDB
 
 
 SNAPSHOTS = "/game/snapshots"
@@ -124,6 +124,34 @@ def test_invalid_branch_choice_leaves_no_branch(branch_choices, snapshot_session
     with snapshot_sessions() as db:
         assert db.query(WorldDB).count() == 2
         assert db.query(PlayerDB).count() == 2
+
+
+def test_branch_wrestler_gets_an_offer_for_an_open_ai_renewal(branch_choices, snapshot_sessions):
+    client, headers, _ = branch_choices
+    with snapshot_sessions.begin() as db:
+        db.get(GameWrestlerDB, "rival-wrestler").popularity = 70
+        contract = ContractDB(
+            id="rival-contract", world_id="owner-world", wrestler_id="rival-wrestler",
+            federation_id="rival-fed", start_date="2025-01-01", end_date="2026-01-07", salary_weekly=3000,
+        )
+        db.add(contract)
+        db.flush()
+        db.add(ContractRenewalDB(
+            world_id="owner-world", contract_id=contract.id, wrestler_id="rival-wrestler", federation_id="rival-fed",
+            current_salary=3000, ask_salary=3000, deadline=contract.end_date, opened_date="2026-01-01",
+        ))
+    snapshot_id = _create_snapshot(client, headers, "owner-world")
+    restore = client.post(f"{SNAPSHOTS}/restore", headers=headers, json={
+        "snapshot_id": snapshot_id, "role": {"mode": "existing", "player_type": "wrestler",
+                                             "entity_id": "rival-wrestler"},
+    })
+    assert restore.status_code == 200, restore.text
+    branch_id = restore.json()["world_id"]
+    assert client.post(f"/game/worlds/{branch_id}/tick", headers=headers).status_code == 200
+    with snapshot_sessions() as db:
+        renewal = db.query(ContractRenewalDB).filter_by(world_id=branch_id).one()
+        assert renewal.status == "offered"
+        assert renewal.offer_salary
 
 
 def test_create_snapshot_requires_world_access(snapshot_client):
