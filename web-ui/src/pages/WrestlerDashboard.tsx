@@ -18,6 +18,7 @@ import CheckpointsPanel from '../components/CheckpointsPanel';
 import LLMPanel from '../components/LLMPanel';
 import MultiplayerPanel from '../components/MultiplayerPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
+import PromoBattlePanel from '../components/PromoBattlePanel';
 
 const goalLabels = new Map([
   ['main_event_ppv', 'Main event a PPV'],
@@ -427,6 +428,11 @@ export default function WrestlerDashboard() {
             <ContractTalksPanel wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
             <MyRequestsPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
             <FanMailPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
+            <PromoBattlePanel
+              worldId={worldId}
+              speakers={[{ id: wrestlerId, name: wrestler?.name ?? 'You' }]}
+              dayKey={worldData?.current_game_date}
+            />
             <LiveFeed events={eventLog} connected={wsConnected} />
           </div>
           <div className="space-y-4">

@@ -198,6 +198,11 @@ class PromoDB(Base):
     game_date = Column(String(10), nullable=True)
     is_player_written = Column(Boolean, default=False)
     player_direction = Column(Text, nullable=True)  # Player's general direction for AI
+    # What the promo judge made of the words (player-written promos only):
+    # a 0-5 content score, a one-line reason, and "rules" or "llm".
+    judge_score = Column(Float, nullable=True)
+    judge_reason = Column(Text, nullable=True)
+    judge_source = Column(String(10), nullable=True)
     created_at = Column(DateTime, default=_utc_now)
 
     wrestler = relationship("GameWrestlerDB", back_populates="promos",
@@ -205,6 +210,38 @@ class PromoDB(Base):
     target_wrestler = relationship("GameWrestlerDB",
                                    foreign_keys="PromoDB.target_wrestler_id")
     segment = relationship("ShowSegmentDB", back_populates="promo", uselist=False)
+
+
+class PromoBattleDB(Base):
+    """Two wrestlers trade promos and a judge picks the winner on the words.
+
+    open: the challenger has spoken and the opponent's side may answer.
+    judged: both promos are in and a winner (or a draw) is set.
+    expired: nobody answered in time; the challenger takes the win by default.
+    """
+    __tablename__ = "promo_battles"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    challenger_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False)
+    opponent_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False)
+    challenger_promo_id = Column(String, ForeignKey("promos.id"), nullable=False)
+    response_promo_id = Column(String, ForeignKey("promos.id"), nullable=True)
+    status = Column(String(20), nullable=False, default="open")
+    challenger_score = Column(Float, nullable=True)
+    opponent_score = Column(Float, nullable=True)
+    winner_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
+    verdict = Column(Text, nullable=True)
+    effects = Column(JSON, nullable=True)
+    started_tick = Column(Integer, nullable=False, default=0)
+    expires_tick = Column(Integer, nullable=False, default=0)
+    game_date = Column(String(10), nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
+
+    challenger_promo = relationship("PromoDB", foreign_keys=[challenger_promo_id])
+    response_promo = relationship("PromoDB", foreign_keys=[response_promo_id])
+
+    __table_args__ = (Index("ix_promo_battles_world_status", "world_id", "status"),)
 
 
 # ---------------------------------------------------------------------------

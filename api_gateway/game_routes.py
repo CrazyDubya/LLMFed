@@ -27,6 +27,7 @@ from api_gateway.routes.talk_routes import router as talk_router
 from api_gateway.routes.card_draft_routes import router as card_draft_router
 from api_gateway.routes.advance_routes import router as advance_router
 from api_gateway.routes.digest_routes import router as digest_router
+from api_gateway.routes.promo_battle_routes import router as promo_battle_router
 
 router = APIRouter()
 
@@ -50,3 +51,4 @@ router.include_router(talk_router)
 router.include_router(card_draft_router)
 router.include_router(advance_router)
 router.include_router(digest_router)
+router.include_router(promo_battle_router)

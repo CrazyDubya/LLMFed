@@ -264,6 +264,15 @@ def _seed(w: World) -> None:
         "name": "Test PPV", "scheduled_date": ids["later"]}), 200, 201)
     ids["ppv_id"] = ppv["id"]
 
+    with w.sessions() as db:
+        rival = db.query(GameWrestlerDB).filter(
+            GameWrestlerDB.world_id == wid, GameWrestlerDB.id.notin_(wrestlers)).first()
+        ids["rival_wrestler_id"] = rival.id
+    battle = w.ok(c.post(f"/game/worlds/{wid}/promo-battles", json={
+        "challenger_wrestler_id": wrestlers[5], "opponent_wrestler_id": ids["rival_wrestler_id"],
+        "content": "Route test promo for the record."}), 201)
+    ids["battle_id"] = battle["id"]
+
     invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)
     ids["invite_id"] = invite["id"]
     with w.sessions.begin() as db:
@@ -292,6 +301,7 @@ def _value(name: str, ids: Dict[str, Any]) -> Any:
         "participant_ids": w[:2], "wrestler_ids": w[:4], "founding_member_ids": [w[7], w[0]],
         "game_date": ids["later"], "scheduled_date": ids["later"],
         "name": "Route Test", "days": 1, "n_ticks": 1, "decision": "defer",
+        "challenger_wrestler_id": w[0], "opponent_wrestler_id": ids.get("rival_wrestler_id"),
     }
     if name in by_name:
         return by_name[name]

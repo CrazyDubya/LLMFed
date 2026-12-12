@@ -29,6 +29,7 @@ import LockerRoomTab from './promoter-tabs/LockerRoomTab';
 import CreativeTab from './promoter-tabs/CreativeTab';
 import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge } from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
+import PromoBattlePanel from '../components/PromoBattlePanel';
 import { TAB_LABELS, tabFromSlug, tabPath, type TabKey } from './promoterScreens';
 import { useLockerRoom } from '../hooks/useLockerRoom';
 import { useTurnStatus } from '../hooks/useTurnStatus';
@@ -365,6 +366,11 @@ export default function PromoterDashboard() {
           <>
             <RenewalsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <BackstagePanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <PromoBattlePanel
+              worldId={worldId}
+              speakers={roster.map(w => ({ id: w.id, name: w.name }))}
+              dayKey={worldData?.current_game_date}
+            />
           </>
         )}
         {tab === 'talent' && (
