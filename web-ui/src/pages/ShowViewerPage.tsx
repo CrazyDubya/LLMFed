@@ -94,15 +94,15 @@ export default function ShowViewerPage() {
   const matchesById = new Map(matchIds.map((matchId, i) => [matchId, matchQueries[i]]));
   const hasCompletedMatch = matchQueries.some(q => q.data?.is_completed);
   const { data: audience } = useQuery({
-    queryKey: ['federation-audience', showData?.world_id, showData?.federation_id],
-    queryFn: () => api.getFederationAudience(showData!.world_id, showData!.federation_id!),
+    queryKey: ['federation-audience-current', showData?.world_id, showData?.federation_id],
+    queryFn: () => api.getFederationAudienceCurrent(showData!.world_id, showData!.federation_id!),
     enabled: !!showData?.world_id && !!showData?.federation_id && hasCompletedMatch,
     retry: false,
     refetchOnWindowFocus: false,
     staleTime: 5 * 60 * 1000,
   });
-  const fanMix = audience?.current
-    ? Object.fromEntries(Object.entries(audience.current.segments).map(([name, seg]) => [name, seg.population]))
+  const fanMix = audience
+    ? Object.fromEntries(Object.entries(audience.segments).map(([name, seg]) => [name, seg.population]))
     : null;
   const pendingShow = showData?.is_completed === false && !showData.is_canceled ? showData : null;
 

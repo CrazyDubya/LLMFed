@@ -62,13 +62,17 @@ const audiencePayload = {
     },
     { id: 'old', name: 'Old Show', game_date: '2026-01-01', audience_impact: null },
   ],
+  next_cursor: null,
 };
 
-function renderAudience(loadAudience: () => Response | Promise<Response>) {
+function renderAudience(loadAudience: (cursor: string | null) => Response | Promise<Response>) {
   const fetchMock = vi.fn(async (path: string) => {
-    if (path === audiencePath) return loadAudience();
+    if (path === audiencePath || path.startsWith(`${audiencePath}?`)) {
+      return loadAudience(new URL(path, 'http://localhost').searchParams.get('cursor'));
+    }
     if (path === '/game/auth/me') return Response.json({ id: 'audience-user', username: 'promoter' });
     if (path === '/game/federations/audience-fed') return Response.json({ name: 'Summit Wrestling' });
+    if (path === '/game/worlds/audience-world/tick?days=1') return Response.json({ current_tick: 1 });
     return Response.json([]);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -120,6 +124,68 @@ it('keeps the dashboard usable when the audience request fails and retries only 
   expect(await panel.findByText('$123.45')).toBeTruthy();
   expect(panel.queryByRole('alert')).toBeNull();
   expect(fetchMock.mock.calls).toEqual([[audiencePath, expect.any(Object)]]);
+});
+
+it('loads older audience shows on demand and retries a failed page without replacing totals or rows', async () => {
+  const pending = deferredResponse();
+  const older = vi.fn<() => Response | Promise<Response>>(() => Response.json({
+    current: null,
+    shows: [{ ...audiencePayload.shows[1], id: 'earliest', name: 'Earliest Show' }],
+    next_cursor: null,
+  })).mockImplementationOnce(() => pending.promise);
+  const cursor = 'old+page';
+  const fetchMock = renderAudience(value => value === cursor
+    ? older()
+    : Response.json({ ...audiencePayload, next_cursor: cursor }));
+  const panel = within(await screen.findByRole('region', { name: 'Audience' }));
+  const more = await panel.findByRole('button', { name: 'Load older shows' }) as HTMLButtonElement;
+  expect(older).not.toHaveBeenCalled();
+  expect(panel.queryByText('Earliest Show')).toBeNull();
+
+  fetchMock.mockClear();
+  fireEvent.click(more);
+  expect(more.disabled).toBe(true);
+  expect(more.textContent).toBe('Loading older shows…');
+  fireEvent.click(more);
+  await act(async () => pending.resolve(new Response(null, { status: 503 })));
+  expect((await panel.findByRole('alert')).textContent).toBe('Could not load older shows.');
+  expect(panel.getByText('Old Show')).toBeTruthy();
+  expect(panel.getByText('$123.45')).toBeTruthy();
+
+  fireEvent.click(panel.getByRole('button', { name: 'Retry loading older shows' }));
+  expect(await panel.findByText('Earliest Show')).toBeTruthy();
+  expect(panel.getAllByText(/^(New|Old|Earliest) Show$/).map(row => row.textContent))
+    .toEqual(['New Show', 'Old Show', 'Earliest Show']);
+  expect(panel.getByText('$123.45')).toBeTruthy();
+  expect(panel.queryByRole('alert')).toBeNull();
+  expect(panel.queryByRole('button', { name: 'Load older shows' })).toBeNull();
+  expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
+    `${audiencePath}?cursor=old%2Bpage`, `${audiencePath}?cursor=old%2Bpage`,
+  ]);
+});
+
+it('keeps already loaded older audience shows on Next Day', async () => {
+  const olderShow = { ...audiencePayload.shows[1], id: 'earliest', name: 'Earliest Show' };
+  const load = vi.fn((cursor: string | null) => Response.json(cursor
+    ? { ...audiencePayload, shows: [olderShow], next_cursor: null }
+    : { ...audiencePayload, next_cursor: 'old' }));
+  renderAudience(load);
+  const panel = within(await screen.findByRole('region', { name: 'Audience' }));
+  fireEvent.click(await panel.findByRole('button', { name: 'Load older shows' }));
+  expect(await panel.findByText('Earliest Show')).toBeTruthy();
+
+  load.mockClear();
+  load.mockReturnValueOnce(Response.json({
+    ...audiencePayload,
+    next_cursor: 'new',
+    shows: [{ ...audiencePayload.shows[0], id: 'latest', name: 'Latest Show' }, audiencePayload.shows[0]],
+  }));
+  fireEvent.click(screen.getByRole('button', { name: 'Next Day' }));
+  expect(await panel.findByText('Latest Show')).toBeTruthy();
+  expect(panel.getAllByText(/^(Latest|New|Old|Earliest) Show$/).map(row => row.textContent))
+    .toEqual(['Latest Show', 'New Show', 'Old Show', 'Earliest Show']);
+  expect(panel.queryByRole('button', { name: 'Load older shows' })).toBeNull();
+  expect(load.mock.calls).toEqual([[null]]);
 });
 
 it('keeps all roster columns in a horizontally scrollable region', async () => {
@@ -415,6 +481,75 @@ it('prefills setup from a show preset while leaving the booking date under promo
   }));
 });
 
+it('distinguishes same-name show presets and applies or deletes the selected ID', async () => {
+  const endpoint = '/game/federations/duplicate-fed';
+  const presetsEndpoint = `${endpoint}/show-presets`;
+  const slot = { segment_type: 'promo', position: 1, planned_duration_minutes: 10, match_type: null };
+  const weekly = {
+    id: 'weekly-a', name: 'Friday Live', show_type: 'weekly', venue: 'Summit Hall',
+    capacity: 1200, slots: [slot],
+  };
+  const special = {
+    id: 'special', name: 'Friday Live', show_type: 'special', venue: 'Riverside Arena',
+    capacity: 3200, slots: [slot, { ...slot, position: 2 }],
+  };
+  let presets = [special, weekly, { ...weekly, id: 'weekly-b' }];
+  const fetch = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path.startsWith(`${presetsEndpoint}/`) && options?.method === 'DELETE') {
+      presets = presets.filter(preset => preset.id !== path.split('/').at(-1));
+      return new Response(null, { status: 204 });
+    }
+    if (path === `${endpoint}/shows` && options?.method === 'POST') {
+      return Response.json({ id: 'friday-show', name: special.name }, { status: 201 });
+    }
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'duplicate-user', username: 'promoter' },
+      '/game/worlds/duplicate-world': { current_game_date: '2026-01-04' },
+      '/game/worlds/duplicate-world/federations/duplicate-fed/audience': { current: null, shows: [] },
+      [endpoint]: { name: 'Summit Wrestling' },
+      [presetsEndpoint]: presets,
+    };
+    return Response.json(responses[path] ?? []);
+  });
+  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'duplicate-world', federationId: 'duplicate-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  fireEvent.click(screen.getByRole('link', { name: 'Shows' }));
+
+  const picker = screen.getByLabelText('Show preset');
+  await within(picker).findAllByRole('option', { name: /^Friday Live/ });
+  expect(within(picker).getAllByRole('option').map(option => option.textContent)).toEqual([
+    'No preset',
+    'Friday Live — Special · Riverside Arena · 2 slots',
+    'Friday Live — Weekly · Summit Hall · 1 slot (#1)',
+    'Friday Live — Weekly · Summit Hall · 1 slot (#2)',
+  ]);
+
+  const specialOption = within(picker).getByRole<HTMLOptionElement>('option', { name: /Special · Riverside Arena/ });
+  fireEvent.change(picker, { target: { value: specialOption.value } });
+  expect(screen.getByLabelText<HTMLInputElement>('Venue').value).toBe('Riverside Arena');
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Book New Show' })));
+  expect(fetch).toHaveBeenCalledWith(`${endpoint}/shows`, expect.objectContaining({
+    method: 'POST', body: expect.stringContaining('"preset_id":"special"'),
+  }));
+
+  const secondWeekly = within(picker).getByRole<HTMLOptionElement>('option', { name: /\(#2\)$/ });
+  fireEvent.change(picker, { target: { value: secondWeekly.value } });
+  fireEvent.change(screen.getByLabelText('Show name'), { target: { value: 'Different booking name' } });
+  const deleteButton = screen.getByRole('button', {
+    name: 'Delete Preset', description: 'Selected preset: Friday Live — Weekly · Summit Hall · 1 slot (#2)',
+  });
+  await act(async () => fireEvent.click(deleteButton));
+  expect(fetch.mock.calls.filter(([, options]) => options?.method === 'DELETE').map(([path]) => path))
+    .toEqual([`${presetsEndpoint}/weekly-b`]);
+  expect(within(picker).getAllByRole<HTMLOptionElement>('option').map(option => option.value))
+    .toEqual(['', 'special', 'weekly-a']);
+});
+
 it('ignores repeat show bookings until the create request and dashboard refresh settle', async () => {
   const endpoint = '/game/federations/booking-fed/shows';
   const create = deferredResponse();
@@ -630,6 +765,7 @@ async function renderRefreshDashboard() {
   const signing = deferredResponse();
   const submitAction = vi.fn(() => signing.promise);
   const listActions = vi.fn(() => Response.json([]));
+  const getAction = vi.fn<(path: string) => Response>(() => Response.json({}, { status: 404 }));
   const advance = deferredResponse();
   let currentGameDate = '2026-01-01';
   const advanceWorld = vi.fn(async () => {
@@ -641,6 +777,7 @@ async function renderRefreshDashboard() {
   const fetchMock = vi.fn(async (path: string, options?: RequestInit) => {
     if (path === `${worldPath}/actions` && options?.method === 'POST') return submitAction();
     if (path === `${worldPath}/actions`) return listActions();
+    if (path.startsWith(`${worldPath}/actions/`)) return getAction(path);
     if (path === `${worldPath}/tick?days=1` && options?.method === 'POST') return advanceWorld();
     if (path === federationPath && federationResponse) return federationResponse;
     const responses: Record<string, unknown> = {
@@ -660,14 +797,15 @@ async function renderRefreshDashboard() {
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
   await act(async () => Socket.current.onopen?.());
   fetchMock.mockClear();
-  const emit = (type: string, tick?: number | string) =>
-    Socket.current.onmessage?.({ data: JSON.stringify({ type, tick }) });
+  const emit = (type: string, tick?: number | string, world_id?: string) =>
+    Socket.current.onmessage?.({ data: JSON.stringify({ type, tick, world_id }) });
   return {
     advance,
     advanceWorld,
     signing,
     submitAction,
     listActions,
+    getAction,
     emit,
     burst: (tick: number) => {
       emit('tick', tick);
@@ -800,29 +938,63 @@ it('reenables Sign without advancing the day when signing fails', async () => {
 });
 
 it('shows the completed signing receipt for the submitted ID, not the newest action', async () => {
-  const { signing, advance, listActions } = await renderRefreshDashboard();
-  listActions.mockReturnValueOnce(Response.json([
-    { id: 'newer', action_type: 'sign_wrestler', status: 'failed' },
+  const { signing, advance, getAction } = await renderRefreshDashboard();
+  getAction.mockReturnValueOnce(Response.json(
     { id: 'new-signing', action_type: 'sign_wrestler', status: 'completed' },
-  ]));
+  ));
   fireEvent.click(screen.getByRole('link', { name: 'Free Agents (1)' }));
   fireEvent.click(screen.getByRole('button', { name: 'Sign' }));
   await act(async () => signing.resolve(Response.json({ id: 'new-signing', status: 'pending' }, { status: 202 })));
-  expect(listActions).not.toHaveBeenCalled();
+  expect(getAction).not.toHaveBeenCalled();
   await act(async () => advance.resolve(Response.json({ current_tick: 2 })));
 
+  expect(getAction).toHaveBeenCalledExactlyOnceWith('/game/worlds/refresh-world/actions/new-signing');
   expect(screen.getByRole('status').textContent).toBe('Signing Razor Rock: completed.');
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss action receipt' }));
   expect(screen.getByRole('status').textContent).toBe('');
 });
 
+it('looks up the tracked signing beyond page one', async () => {
+  const { signing, advance, listActions, getAction } = await renderRefreshDashboard();
+  listActions.mockReturnValueOnce(Response.json(Array.from({ length: 50 }, (_, i) => ({
+    id: `newer-${i}`, status: 'failed',
+  }))));
+  getAction.mockReturnValueOnce(Response.json({ id: 'older-signing', status: 'completed' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Free Agents (1)' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Sign' }));
+  await act(async () => signing.resolve(Response.json({ id: 'older-signing', status: 'pending' }, { status: 202 })));
+  await act(async () => advance.resolve(Response.json({ current_tick: 2 })));
+
+  expect(screen.getByRole('status').textContent).toBe('Signing Razor Rock: completed.');
+  expect(getAction).toHaveBeenCalledExactlyOnceWith('/game/worlds/refresh-world/actions/older-signing');
+  expect(listActions).not.toHaveBeenCalled();
+});
+
+it('rechecks a pending signing on later same-world socket ticks, then stops once complete', async () => {
+  const { signing, advance, getAction, submitAction, emit } = await renderRefreshDashboard();
+  getAction
+    .mockReturnValueOnce(Response.json({ id: 'new-signing', status: 'pending' }))
+    .mockReturnValueOnce(Response.json({ id: 'new-signing', status: 'completed' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Free Agents (1)' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Sign' }));
+  await act(async () => signing.resolve(Response.json({ id: 'new-signing', status: 'pending' }, { status: 202 })));
+  await act(async () => advance.resolve(Response.json({ current_tick: 2 })));
+
+  await act(async () => emit('tick', 3, 'other-world'));
+  expect(screen.getByRole('status').textContent).toBe('Signing Razor Rock: pending.');
+  await act(async () => emit('tick', 3, 'refresh-world'));
+  expect(screen.getByRole('status').textContent).toBe('Signing Razor Rock: completed.');
+  await act(async () => emit('tick', 4, 'refresh-world'));
+  expect(getAction).toHaveBeenCalledTimes(2);
+  expect(submitAction).toHaveBeenCalledTimes(1);
+});
+
 it('reports a failed dissolution separately from a successful day advance', async () => {
-  const { signing, advance, listActions } = await renderRefreshDashboard();
+  const { signing, advance, getAction } = await renderRefreshDashboard();
   vi.stubGlobal('confirm', () => true);
-  listActions.mockReturnValueOnce(Response.json([
-    { id: 'other', status: 'completed' },
+  getAction.mockReturnValueOnce(Response.json(
     { id: 'dissolution', status: 'failed', result: { error: 'Internal stable error' } },
-  ]));
+  ));
   fireEvent.click(screen.getByRole('link', { name: 'Factions (1)' }));
   fireEvent.click(screen.getByRole('heading', { name: 'The Wolfpack' }));
   fireEvent.click(screen.getByRole('button', { name: 'Dissolve' }));

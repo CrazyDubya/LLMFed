@@ -48,7 +48,7 @@ export default function PromoterDashboard() {
   const {
     federation, roster, freeAgents, shows, championships, news, scoutingBoard,
     worldData, storylines, stables, managerBonds, managers, talentMarket,
-    audience, retryAudience,
+    audience, retryAudience, loadOlderAudience,
     advancing, dayActionPending, scoutingPending, error, setError,
     receipt, dismissReceipt,
     onTick, onShowCompleted, onReconnect,
@@ -191,7 +191,13 @@ export default function PromoterDashboard() {
 
         {/* ========== WAR ROOM TAB ========== */}
         {tab === 'warroom' && (
-          <AudiencePanel data={audience?.data ?? null} error={audience?.error ?? false} retry={retryAudience} />
+          <AudiencePanel
+            data={audience?.data ?? null}
+            error={audience?.error}
+            pending={audience?.pending}
+            retry={retryAudience}
+            loadOlder={loadOlderAudience}
+          />
         )}
         {tab === 'warroom' && (
           <WarRoomTab

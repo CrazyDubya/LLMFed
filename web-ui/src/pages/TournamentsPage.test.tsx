@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
 
@@ -55,4 +55,45 @@ it('books a ready bout only once and displays its actual show card', async () =>
   })));
   expect((await screen.findByRole('link', { name: 'Friday Night' })).getAttribute('href')).toBe('/show/night/book');
   expect(screen.queryByRole('button', { name: 'Book bout' })).toBeNull();
+});
+
+it('lets the promoter reorder seeds and posts that order', async () => {
+  const roster = [['a', 'Alice'], ['b', 'Bob'], ['c', 'Cara']].map(([id, name]) =>
+    ({ id, name, is_active: true, world_id: 'w' }));
+  const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === '/game/auth/me') return Response.json({ id: 'promoter' });
+    if (path === `${base}?offset=0`) return Response.json([]);
+    if (path === '/game/federations/f/roster') return Response.json(roster);
+    if (path === base && init?.method === 'POST') return Response.json(cup);
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  localStorage.setItem('token', 'test-token');
+  localStorage.setItem('worldId', 'w');
+  localStorage.setItem('federationId', 'f');
+  localStorage.setItem('playerType', 'promoter');
+  window.history.replaceState(null, '', '/tournaments');
+  render(<App />);
+
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Tournament name' }), { target: { value: 'Spring Cup' } });
+  for (const name of ['Alice', 'Bob', 'Cara']) fireEvent.click(await screen.findByRole('checkbox', { name }));
+  const seeds = () => within(screen.getByRole('list', { name: 'Seed order' })).getAllByRole('listitem')
+    .map(item => item.textContent?.split('Move up')[0]);
+  expect(seeds()).toEqual(['Seed 1Alice', 'Seed 2Bob', 'Seed 3Cara']);
+  expect((screen.getByRole('button', { name: 'Move up Alice' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: 'Move down Cara' }) as HTMLButtonElement).disabled).toBe(true);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Move up Cara' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Move up Cara' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Move down Alice' }));
+  expect(seeds()).toEqual(['Seed 1Cara', 'Seed 2Bob', 'Seed 3Alice']);
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Move up Alice' }));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Create tournament' }));
+  await screen.findByRole('heading', { name: 'Continental Cup' });
+  const post = fetcher.mock.calls.find(([path, init]) => path === base && init?.method === 'POST');
+  expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+    name: 'Spring Cup', format: 'single_elimination', wrestler_ids: ['c', 'b', 'a'],
+  });
 });

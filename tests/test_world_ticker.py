@@ -11,6 +11,7 @@ from sqlalchemy.orm import sessionmaker
 from core_engine.match_engine import MatchSimulator, simulate_match_from_db
 from models.db_models import Base
 from models.game_models import (
+    BookingVisionDB, ChampionshipDB, ChampionshipHistoryDB, TalentOfferDB,
     GameWrestlerDB, MatchDB, WrestlerStatsDB, PlayerActionDB, UserDB,
     GameNarrativeLogDB, PPVEventDB, ShowDB,
     ContractDB, GameFederationDB, ManagerClientDB, ManagerDB, TagTeamDB, WorldDB,
@@ -120,6 +121,85 @@ class TestWorldTicker:
         assert ongoing.status == "active"
         assert staying.morale == 73
         assert departing.morale == 75
+
+    @pytest.mark.parametrize("scenario", ["natural", "overdue", "overlapping", "transfer"])
+    def test_championships_on_contract_expiry(self, db_session, scenario):
+        db_session.autoflush = False
+        world = WorldDB(id="expiry-world", name="Expiry World", current_game_date="2026-01-05")
+        seller = GameFederationDB(world=world, name="Seller", is_npc=scenario == "transfer")
+        buyer = GameFederationDB(world=world, name="Buyer", is_npc=False)
+        champion = GameWrestlerDB(world=world, name="Champion", is_npc=scenario == "transfer")
+        db_session.add_all([world, seller, buyer, champion])
+        db_session.flush()
+
+        end_date = "2026-01-05" if scenario == "overdue" else "2026-01-06"
+        expiring = ContractDB(
+            world_id=world.id, wrestler=champion, federation=seller,
+            start_date="2026-01-01", end_date=end_date, is_exclusive=False,
+        )
+        title = ChampionshipDB(
+            world=world, federation=seller, name="Seller Championship",
+            current_holder_id=champion.id, current_reign_start="2026-01-01", defenses=3,
+        )
+        other_title = ChampionshipDB(
+            world=world, federation=buyer, name="Buyer Championship",
+            current_holder_id=champion.id, current_reign_start="2026-01-01", defenses=3,
+        )
+        db_session.add_all([expiring, title, other_title])
+        db_session.flush()
+        reign = ChampionshipHistoryDB(championship=title, wrestler=champion, reign_start="2026-01-01")
+        other_reign = ChampionshipHistoryDB(championship=other_title, wrestler=champion, reign_start="2026-01-01")
+        vision = BookingVisionDB(
+            world_id=world.id, federation_id=seller.id,
+            title_pipelines={title.id: {"current_holder": champion.id}},
+        )
+        db_session.add_all([reign, other_reign, vision])
+        if scenario == "transfer":
+            offer = TalentOfferDB(
+                world_id=world.id, wrestler_id=champion.id, federation_id=buyer.id,
+                source_contract_id=expiring.id, offered_date="2026-01-05", expires_date="2026-01-20",
+            )
+            db_session.add(offer)
+        else:
+            second_contract = ContractDB(
+                world_id=world.id, wrestler=champion,
+                federation=seller if scenario != "overdue" else buyer,
+                start_date="2026-01-02", end_date=end_date if scenario == "natural" else None,
+                is_exclusive=False,
+            )
+            db_session.add(second_contract)
+        db_session.commit()
+
+        day = WorldTicker(db_session, world.id).tick(1)["day_results"][0]
+
+        assert expiring.status == "expired"
+        if scenario == "transfer":
+            assert offer.status == "accepted"
+            assert db_session.query(ContractDB).filter_by(
+                world_id=world.id, wrestler_id=champion.id, federation_id=buyer.id, status="active",
+            ).one().start_date == end_date
+        else:
+            assert second_contract.status == ("expired" if scenario == "natural" else "active")
+        assert other_title.current_holder_id == champion.id
+        assert other_reign.reign_end is None
+        vacancy_news = db_session.query(GameNarrativeLogDB).filter_by(
+            world_id=world.id, event_type="title_vacated",
+        ).all()
+        event = "TITLE VACATED: Seller Championship"
+        if scenario == "overlapping":
+            assert (title.current_holder_id, title.current_reign_start, title.defenses) == (
+                champion.id, "2026-01-01", 3,
+            )
+            assert (reign.reign_end, reign.how_lost) == (None, None)
+            assert vision.title_pipelines[title.id]["current_holder"] == champion.id
+            assert vacancy_news == []
+            assert event not in day["events"]
+        else:
+            assert (title.current_holder_id, title.current_reign_start, title.defenses) == (None, None, 0)
+            assert (reign.reign_end, reign.how_lost) == (end_date, "vacated")
+            assert vision.title_pipelines[title.id]["current_holder"] is None
+            assert [news.involved_entities for news in vacancy_news] == [[champion.id, title.id]]
+            assert day["events"].count(event) == 1
 
     @pytest.mark.parametrize("calendar", ["new_world", "annual_rollover"])
     @pytest.mark.parametrize(("jitter", "days_until_opening"), [(-7, 1), (0, 1), (7, 7)])
@@ -284,8 +364,9 @@ class TestWorldTicker:
         assert not injured.is_injured
         assert not match.is_completed
 
-    def test_tick_runs_match_on_competitor_injury_return_date(self, db_session, world_with_player):
+    def test_tick_runs_match_on_competitor_injury_return_date(self, db_session, world_with_player, monkeypatch):
         db_session.autoflush = False
+        monkeypatch.setattr("core_engine.match_aftermath.BOTCH_BASE_INJURY_RISK", 0)
         world, player = world_with_player
         show = create_show(db_session, world.id, player.federation_id, "Return Show", game_date="2026-01-02")
         returning = GameWrestlerDB(world_id=world.id, name="Returning competitor")

@@ -239,24 +239,44 @@ def process_renewals(db: Session, world: WorldDB, game_date: str,
                 f"They ask {_money(renewal.ask_salary)} to stay (now {_money(renewal.current_salary)}).",
                 federation_ids=[fed.id],
             )
-        if talent is not None and promoter is None:
-            offer = _round(min(renewal.ask_salary, federation_cap(fed)))
-            if _wants_to_keep(fed, wrestler, offer):
-                renewal.status, renewal.offer_salary, renewal.offers_made = "offered", offer, 1
-                private_event(
-                    f"[CONTRACT] {fed_name} offers {_money(offer)} for {renewal.length_weeks} more weeks. "
-                    f"Your deal ends {contract.end_date}.", wrestler_ids=[wrestler.id],
-                )
-            else:
-                _close(renewal, "released", game_date, "The federation chose not to renew.")
-                private_event(f"[CONTRACT] {fed_name} won't renew your deal, which ends {contract.end_date}.",
-                              wrestler_ids=[wrestler.id])
-        elif talent is not None:
+        if talent is not None and promoter is not None:
             private_event(f"[CONTRACT] Your deal with {fed_name} ends {contract.end_date}. "
                           f"Talks are open with your promoter.", wrestler_ids=[wrestler.id])
 
+    _offer_player_renewals(db, world, game_date, private_event)
     _settle_ai_talks(db, world, game_date, log_event)
     _ai_rival_bids(db, world, game_date, private_event)
+
+
+def _offer_player_renewals(db: Session, world: WorldDB, game_date: str, private_event: Callable) -> None:
+    talks = db.query(ContractRenewalDB, GameWrestlerDB, GameFederationDB).join(
+        GameWrestlerDB, GameWrestlerDB.id == ContractRenewalDB.wrestler_id,
+    ).join(GameFederationDB, GameFederationDB.id == ContractRenewalDB.federation_id).join(
+        PlayerDB, PlayerDB.wrestler_id == ContractRenewalDB.wrestler_id,
+    ).filter(
+        ContractRenewalDB.world_id == world.id,
+        ContractRenewalDB.status == "open",
+        ContractRenewalDB.deadline > game_date,
+        PlayerDB.world_id == world.id,
+        PlayerDB.is_active.is_(True),
+        GameWrestlerDB.is_active.is_(True),
+        GameFederationDB.is_active.is_(True),
+    ).order_by(ContractRenewalDB.deadline, ContractRenewalDB.id).all()
+    for renewal, wrestler, fed in talks:
+        if promoter_player(db, renewal) is not None:
+            continue
+        fed_name = fed.short_name or fed.name
+        offer = _round(min(renewal.ask_salary, federation_cap(fed)))
+        if _wants_to_keep(fed, wrestler, offer):
+            renewal.status, renewal.offer_salary, renewal.offers_made = "offered", offer, 1
+            private_event(
+                f"[CONTRACT] {fed_name} offers {_money(offer)} for {renewal.length_weeks} more weeks. "
+                f"Your deal ends {renewal.deadline}.", wrestler_ids=[wrestler.id],
+            )
+        else:
+            _close(renewal, "released", game_date, "The federation chose not to renew.")
+            private_event(f"[CONTRACT] {fed_name} won't renew your deal, which ends {renewal.deadline}.",
+                          wrestler_ids=[wrestler.id])
 
 
 def _rival_bid_pending(db: Session, contract_id: str) -> bool:

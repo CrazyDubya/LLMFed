@@ -1,8 +1,10 @@
 """Tests for the fan service — dynamic audience simulation."""
 
+from datetime import datetime
+
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, null
 from sqlalchemy.orm import sessionmaker
 
 from agent_service.database import get_db_sync
@@ -20,7 +22,7 @@ from game_service.show_service import book_promo_segment, create_show
 from game_service.show_simulation_service import simulate_show
 from game_service.world_service import create_player
 from models.db_models import Base
-from models.game_models import GameFederationDB, UserDB, WorldDB
+from models.game_models import GameFederationDB, ShowDB, UserDB, WorldDB
 
 
 @pytest.fixture
@@ -60,6 +62,7 @@ def test_audience_reports_seed_and_persisted_show_changes(audience_game):
     assert set(current["segments"]) == {kind.value for kind in FanArchetype}
     assert all(40 <= seg["satisfaction"] <= 60 for seg in current["segments"].values())
     assert seeded.json()["shows"] == []
+    assert seeded.json()["next_cursor"] is None
 
     old = create_show(db, world.id, fed.id, "Old Show", game_date="2026-01-01")
     old.is_completed = True
@@ -89,6 +92,7 @@ def test_audience_reports_seed_and_persisted_show_changes(audience_game):
     }
     impact = latest["audience_impact"]
     assert impact["merch_revenue"] == audience["current"]["total_merch_revenue"] > 0
+    assert client.get(f"{url}/current").json() == audience["current"]
     assert set(impact["segments"]) == set(current["segments"])
     for name, change in impact["segments"].items():
         after = audience["current"]["segments"][name]
@@ -110,9 +114,61 @@ def test_audience_no_data_and_world_scope(audience_game):
     assert response.json() == {
         "current": None,
         "shows": [{"id": show.id, "name": "Legacy Show", "game_date": "2026-01-01", "audience_impact": None}],
+        "next_cursor": None,
     }
+    assert client.get("/game/worlds/legacy-world/federations/legacy/audience/current").json() is None
     assert client.get(f"/game/worlds/legacy-world/federations/{fed.id}/audience").status_code == 404
     assert client.get(f"/game/worlds/{world.id}/federations/legacy/audience").status_code == 404
+
+
+def test_audience_pages_keep_date_creation_and_id_order(audience_game):
+    db, client, world, fed = audience_game
+    url = f"/game/worlds/{world.id}/federations/{fed.id}/audience"
+    newest_date, older_date = "2026-01-02", "2026-01-01"
+    newest_created, older_created = datetime(2026, 1, 2), datetime(2026, 1, 1)
+
+    def add_show(id, date=newest_date, created=newest_created, completed=True):
+        db.add(ShowDB(
+            id=id, name=id, world_id=world.id, federation_id=fed.id,
+            game_date=date, created_at=created, is_completed=completed,
+        ))
+
+    for i in range(21):
+        add_show(f"tie-{i:02d}")
+    add_show("earlier-created", created=older_created)
+    add_show("legacy-null-b", created=null())
+    add_show("legacy-null-a", created=null())
+    add_show("earlier-date", date=older_date)
+    add_show("pending", completed=False)
+    db.commit()
+
+    first = client.get(url).json()
+    expected_first = [f"tie-{i:02d}" for i in range(20, 0, -1)]
+    assert [show["id"] for show in first["shows"]] == expected_first
+    assert first["next_cursor"] == expected_first[-1]
+    assert first["current"] == client.get(f"{url}/current").json()
+
+    # Completing a newer show between requests must not shift the older page.
+    add_show("new-show", date="2026-01-03")
+    db.commit()
+    ids = []
+    cursor = first["next_cursor"]
+    while cursor:
+        response = client.get(url, params={"limit": 1, "cursor": cursor})
+        assert response.status_code == 200
+        page = response.json()
+        assert page["current"] == first["current"]
+        assert len(page["shows"]) == 1
+        ids.append(page["shows"][0]["id"])
+        cursor = page["next_cursor"]
+    assert ids == ["tie-00", "earlier-created", "legacy-null-b", "legacy-null-a", "earlier-date"]
+
+    for invalid in ("", "missing", "pending"):
+        response = client.get(url, params={"cursor": invalid})
+        assert response.status_code == 400
+        assert response.json()["message"] == "Invalid audience history cursor"
+    assert client.get(url, params={"limit": 0}).status_code == 422
+    assert client.get(url, params={"limit": 101}).status_code == 422
 
 
 class TestFanSegment:

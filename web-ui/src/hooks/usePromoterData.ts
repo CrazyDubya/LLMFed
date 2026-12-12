@@ -19,7 +19,25 @@ function tickNumber(tick: unknown) {
 
 type Scope = { worldId: string | null; federationId: string | null };
 
-type AudienceState = { scope: Scope; data: FederationAudience | null; error: boolean };
+type AudienceState = {
+  scope: Scope;
+  timeline: number;
+  data: FederationAudience | null;
+  pending?: 'recent' | 'older';
+  error?: 'recent' | 'older';
+};
+
+function refreshAudiencePage(data: FederationAudience, previous: FederationAudience | null): FederationAudience {
+  if (!previous || !data.next_cursor) return data;
+  const boundary = previous.shows.findIndex(show => show.id === data.next_cursor);
+  if (boundary < 0) return data;
+  return {
+    ...data,
+    shows: [...data.shows, ...previous.shows.slice(boundary + 1)],
+    next_cursor: previous.next_cursor,
+  };
+}
+
 type ScoutingBoard = {
   scope: Scope;
   entries: ScoutingProspect[] | null;
@@ -42,6 +60,7 @@ function createRefreshState(scope: Scope) {
     scoutingRequest: 0,
     deferredTick: null as number | null,
     audienceRequest: 0,
+    audiencePending: false,
   };
 }
 
@@ -70,7 +89,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
   const [advancingScope, setAdvancingScope] = useState<Scope | null>(null);
   const [dayActionScope, setDayActionScope] = useState<Scope | null>(null);
   const [error, setError] = useState('');
-  const { receipt, dismissReceipt, trackAction } = useDayActionReceipt(worldId, federationId);
+  const { receipt, dismissReceipt, trackAction, refreshReceipt } = useDayActionReceipt(worldId, federationId);
 
   const scope = useMemo(() => ({ worldId, federationId }), [worldId, federationId]);
   const refreshRef = useRef<RefreshState | null>(null);
@@ -79,20 +98,42 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     return refresh?.scope === scope ? refresh : null;
   }, [scope]);
 
-  const fetchAudience = useCallback(async (refresh: RefreshState, timeline: number) => {
+  const fetchAudience = useCallback(async (refresh: RefreshState, timeline: number, cursor?: string) => {
     const { worldId, federationId } = refresh.scope;
     if (!worldId || !federationId) return;
+    const page = cursor ? 'older' : 'recent';
     const request = ++refresh.audienceRequest;
+    refresh.audiencePending = true;
     const isCurrent = () => refresh.active && refresh.timeline === timeline && refresh.audienceRequest === request;
+    const previousData = (previous: AudienceState | null) =>
+      previous?.scope === refresh.scope && previous.timeline === timeline ? previous.data : null;
+    setAudience(previous => ({
+      scope: refresh.scope,
+      timeline,
+      data: previousData(previous),
+      pending: page,
+    }));
     try {
-      const data = await api.getFederationAudience(worldId, federationId);
-      if (isCurrent()) setAudience({ scope: refresh.scope, data, error: false });
+      const data = await api.getFederationAudience(worldId, federationId, cursor);
+      if (isCurrent()) setAudience(previous => {
+        const prior = previousData(previous);
+        return {
+          scope: refresh.scope,
+          timeline,
+          data: cursor && prior
+            ? { ...prior, shows: [...prior.shows, ...data.shows], next_cursor: data.next_cursor }
+            : refreshAudiencePage(data, prior),
+        };
+      });
     } catch {
       if (isCurrent()) setAudience(previous => ({
         scope: refresh.scope,
-        data: previous?.scope === refresh.scope ? previous.data : null,
-        error: true,
+        timeline,
+        data: previousData(previous),
+        error: page,
       }));
+    } finally {
+      if (refresh.audienceRequest === request) refresh.audiencePending = false;
     }
   }, []);
 
@@ -203,6 +244,14 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     if (refresh?.active) void fetchAudience(refresh, refresh.timeline);
   }, [getRefresh, fetchAudience]);
 
+  const loadOlderAudience = useCallback(() => {
+    const refresh = getRefresh();
+    const cursor = audience?.scope === scope && audience.timeline === refresh?.timeline && audience.data?.next_cursor;
+    if (cursor && refresh?.active && !refresh.audiencePending) {
+      void fetchAudience(refresh, refresh.timeline, cursor);
+    }
+  }, [audience, scope, getRefresh, fetchAudience]);
+
   useEffect(() => {
     const refresh = createRefreshState(scope);
     refreshRef.current = refresh;
@@ -224,6 +273,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
   const onTick = useCallback((event: WorldEvent) => {
     const refresh = getRefresh();
     if (!refresh || (event.world_id && event.world_id !== worldId)) return;
+    void refreshReceipt();
     const tick = tickNumber(event.tick);
     if (tick !== unknownTick && tick <= refresh.lastSocketTick) {
       refresh.timeline++;
@@ -233,7 +283,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     }
     refresh.lastSocketTick = tick;
     if (needsRefresh(refresh, tick)) refreshFromSocket(refresh, tick);
-  }, [getRefresh, refreshFromSocket, worldId]);
+  }, [getRefresh, refreshFromSocket, refreshReceipt, worldId]);
 
   const onShowCompleted = useCallback((event: WorldEvent) => {
     const refresh = getRefresh();
@@ -259,11 +309,14 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     if (!worldId || !refresh?.active || refresh.dayActionPending) return;
     refresh.dayActionPending = true;
     setDayActionScope(scope);
-    let checkReceipt: (() => Promise<void>) | undefined;
+    let shouldCheckReceipt = false;
     try {
       if (action) {
         const submitted = await action.submit();
-        if (refresh.active && 'label' in action) checkReceipt = trackAction(submitted as PlayerAction, action.label);
+        if (refresh.active && 'label' in action) {
+          trackAction(submitted as PlayerAction, action.label);
+          shouldCheckReceipt = true;
+        }
       }
       if (!refresh.active) return;
       const { timeline } = refresh;
@@ -272,6 +325,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
       let tick: number;
       try {
         const result = await api.advanceWorld(worldId, days);
+        shouldCheckReceipt = true;
         tick = timeline === refresh.timeline ? tickNumber(result.current_tick) : unknownTick;
       } finally {
         refresh.advancing--;
@@ -292,10 +346,10 @@ export function usePromoterData(worldId: string | null, federationId: string | n
       if (refresh.active) {
         setAdvancingScope(null);
         setDayActionScope(null);
-        void checkReceipt?.();
+        if (shouldCheckReceipt) void refreshReceipt();
       }
     }
-  }, [worldId, scope, getRefresh, requestRefresh, trackAction]);
+  }, [worldId, scope, getRefresh, requestRefresh, trackAction, refreshReceipt]);
 
   const advanceDay = useCallback((days = 1) => runDayAction(days), [runDayAction]);
 
@@ -371,6 +425,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     // Actions
     loadData,
     retryAudience,
+    loadOlderAudience,
     advanceDay,
     signWrestler,
     setProspectStar,

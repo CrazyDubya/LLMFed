@@ -31,7 +31,7 @@ from game_service.lifecycle_constants import (
 )
 from game_service.player_action_handler import PlayerActionHandler
 from game_service.world_service import lock_world_for_tick
-from game_service.wrestler_lifecycle_service import recover_injury
+from game_service.wrestler_lifecycle_service import recover_injury, vacate_wrestler_titles
 import logging
 import random
 import zlib
@@ -710,44 +710,69 @@ class WorldTicker:
     # ------------------------------------------------------------------
 
     def _check_contracts(self, game_date: str):
-        """Check for expiring contracts."""
+        """Expire due contracts and handle departures from a federation."""
+        from game_service.audit_service import record_change
+
         expiring = self.db.query(ContractDB).filter(
             ContractDB.world_id == self.world.id,
             ContractDB.status == "active",
             ContractDB.end_date != None,
             ContractDB.end_date <= game_date,
         ).all()
+        if not expiring:
+            return
 
         for contract in expiring:
             contract.status = "expired"
-            wrestler = self.db.query(GameWrestlerDB).filter(
-                GameWrestlerDB.id == contract.wrestler_id
-            ).first()
-            if wrestler:
-                fed = self.db.query(GameFederationDB).filter(
-                    GameFederationDB.id == contract.federation_id
-                ).first()
-                fed_name = (fed.short_name or fed.name) if fed else "Unknown"
+        self.db.flush()
+
+        active_pairs = set(self.db.query(ContractDB.wrestler_id, ContractDB.federation_id).filter(
+            ContractDB.world_id == self.world.id,
+            ContractDB.status == "active",
+            ContractDB.wrestler_id.in_({contract.wrestler_id for contract in expiring}),
+        ).all())
+        signed_wrestlers = {wrestler_id for wrestler_id, _ in active_pairs}
+        departures = {}
+
+        for contract in expiring:
+            wrestler, fed = contract.wrestler, contract.federation
+            if not wrestler:
+                continue
+
+            fed_name = (fed.short_name or fed.name) if fed else "Unknown"
+            description = f"{wrestler.name}'s contract with {fed_name} has expired"
+            event = f"Contract expired: {wrestler.name}'s deal with {fed_name}"
+            if wrestler.id not in signed_wrestlers:
+                description += " — now a free agent!"
+                event = f"Contract expired: {wrestler.name} is now a free agent"
+            self._log_event("contract_expired", description, [wrestler.id, contract.federation_id], importance=6)
+            self.events.append(event)
+            record_change(
+                self.db, entity_type="contract", entity_id=contract.id,
+                field_name="status", old_value="active", new_value="expired",
+                action="expire", actor_type="system", world_id=self.world.id,
+                reason="end_date_reached",
+            )
+
+            pair = (wrestler.id, contract.federation_id)
+            if pair not in active_pairs and (pair not in departures or contract.end_date > departures[pair].end_date):
+                departures[pair] = contract
+
+        for contract in departures.values():
+            wrestler, fed = contract.wrestler, contract.federation
+            fed_name = fed.name if fed else "Unknown"
+            self._adapt_vision_for_departure(wrestler.id, contract.federation_id, contract.end_date)
+            for title in vacate_wrestler_titles(
+                self.db, wrestler, contract.end_date, reason="vacated", federation_id=contract.federation_id,
+            ):
                 self._log_event(
-                    "contract_expired",
-                    f"{wrestler.name}'s contract with {fed_name} has expired — now a free agent!",
-                    [wrestler.id, contract.federation_id],
-                    importance=6,
+                    "title_vacated", f"The {title.name} is vacated after {wrestler.name} leaves {fed_name}",
+                    [wrestler.id, title.id], importance=7,
                 )
-                self.events.append(f"Contract expired: {wrestler.name} is now a free agent")
+                self.events.append(f"TITLE VACATED: {title.name}")
 
-                from game_service.audit_service import record_change
-                record_change(
-                    self.db, entity_type="contract", entity_id=contract.id,
-                    field_name="status", old_value="active", new_value="expired",
-                    action="expire", actor_type="system", world_id=self.world.id,
-                    reason="end_date_reached",
-                )
-
-                self._adapt_vision_for_departure(wrestler.id, contract.federation_id, game_date)
-
-        if expiring:
-            self.db.flush()
+        # Same-day transfer settlement must see the vacancies even with autoflush disabled.
+        self.db.flush()
 
     def _adapt_vision_for_departure(self, wrestler_id: str, federation_id: str, game_date: str):
         """Drop a departing wrestler from the federation's booking vision."""
