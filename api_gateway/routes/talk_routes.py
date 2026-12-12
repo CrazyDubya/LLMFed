@@ -11,7 +11,7 @@ from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import TokenData, get_current_user
 from game_service import backstage_talk_service as talks
 from game_service import llm_policy
-from game_service.world_service import get_federation
+from game_service.world_service import get_federation, lock_world_for_tick
 from models.game_models import BackstageTalkDB, GameFederationDB, GameWrestlerDB, WorldDB
 
 router = APIRouter(prefix="/game", tags=["game-talks"])
@@ -66,7 +66,9 @@ def api_talk(
 ) -> Dict[str, Any]:
     """Hold a backstage talk. The outcome follows the rules; the reply is the wrestler's voice."""
     federation = _federation(db, current_user, federation_id)
-    world = db.get(WorldDB, federation.world_id)
+    world = lock_world_for_tick(db, federation.world_id)
+    if world is None:
+        raise HTTPException(status_code=404, detail="World not found")
     wrestler = db.get(GameWrestlerDB, data.wrestler_id)
     if wrestler is None or wrestler.world_id != world.id:
         raise HTTPException(status_code=404, detail="Wrestler not found")
