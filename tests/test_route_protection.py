@@ -94,6 +94,14 @@ SHOWS_FEDERATIONS = {
 NOT_FOR_A_PROMOTER: Dict[Tuple[str, str], str] = {
     ("GET", "/game/wrestlers/{wrestler_id}/goals"): "A wrestler player's own career goals.",
     ("GET", "/game/bot/me"): "A bot seat's own view; tests/test_bot_seats.py covers it.",
+    ("GET", "/game/worlds/{world_id}/career/{wrestler_id}"): "Only the player who is this wrestler; tests/test_career.py covers it.",
+    ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/pitch"): "Only the player who is this wrestler; tests/test_career.py covers it.",
+    ("PUT", "/game/worlds/{world_id}/career/{wrestler_id}/agent"): "Only the player who is this wrestler; tests/test_career.py covers it.",
+    ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/work-hurt"): "Only the player who is this wrestler; tests/test_career.py covers it.",
+    ("DELETE", "/game/worlds/{world_id}/career/{wrestler_id}/work-hurt"): "Only the player who is this wrestler; tests/test_career.py covers it.",
+    ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/gigs"): "Only the player who is this wrestler; tests/test_career.py covers it.",
+    ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/posts"): "Only the player who is this wrestler; tests/test_career.py covers it.",
+    ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/farewell"): "Only the player who is this wrestler; tests/test_career.py covers it.",
 }
 
 # Routes that take no world, federation or game entity, so "outsider" means
@@ -285,6 +293,15 @@ def _seed(w: World) -> None:
         db.commit()
     season = w.ok(c.post(f"/game/worlds/{wid}/season/challenges", json={"key": "ten_shows"}))
     ids["challenge_id"] = season["challenges"]["mine"][0]["challenge_id"]
+    with w.sessions.begin() as db:
+        from models.game_models import CareerMoveDB
+        pitch = CareerMoveDB(world_id=wid, wrestler_id=wrestlers[7], federation_id=fid, kind="pitch",
+                             status="pending", move_date=today,
+                             detail={"gimmick_name": "Route Test", "archetype": "legacy",
+                                     "alignment": "face", "pitch": "A route test character."})
+        db.add(pitch)
+        db.flush()
+        ids["move_id"] = pitch.id
 
     bot = w.ok(c.post(f"/game/worlds/{wid}/bots", json={"name": "Route Bot"}), 201)
     ids["bot_id"] = bot["bot"]["id"]

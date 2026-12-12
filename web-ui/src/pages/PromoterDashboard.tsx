@@ -18,6 +18,7 @@ import ScenarioPanel from '../components/ScenarioPanel';
 import PickemPanel from '../components/PickemPanel';
 import LiveShowPanel from '../components/LiveShowPanel';
 import SeasonPanel from '../components/SeasonPanel';
+import PitchInboxPanel from '../components/PitchInboxPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
@@ -371,6 +372,7 @@ export default function PromoterDashboard() {
           <>
             <RenewalsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <BackstagePanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <PitchInboxPanel worldId={worldId} dayKey={worldData?.current_game_date} />
             <PromoBattlePanel
               worldId={worldId}
               speakers={roster.map(w => ({ id: w.id, name: w.name }))}

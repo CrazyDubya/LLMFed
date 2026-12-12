@@ -310,6 +310,60 @@ export interface SeasonChallenge {
   completed_date: string | null;
 }
 
+export interface CareerOption { key: string; title: string; detail?: string }
+
+export interface CareerPitch {
+  id: string;
+  gimmick_name: string;
+  archetype: string;
+  alignment: string;
+  pitch: string;
+}
+
+export interface CareerMove {
+  id: string;
+  kind: string;
+  status: string;
+  outcome: string | null;
+  move_date: string;
+}
+
+export interface CareerView {
+  wrestler: {
+    id: string; name: string; alignment: string; popularity: number; morale: number; condition: number;
+    is_active: boolean; is_injured: boolean; injury_return_date: string | null; gimmick_changes: number;
+  };
+  today: string;
+  booker: 'player' | 'ai' | 'none';
+  character: { name: string; archetype: string; description: string | null; staleness: number; effectiveness: number } | null;
+  character_history: { name: string; archetype: string; start_date: string | null; end_date: string | null }[];
+  pending_pitch: CareerPitch | null;
+  can_pitch_from: string | null;
+  agent: string;
+  side_earnings: number;
+  can_gig_from: string | null;
+  posted_today: boolean;
+  hurt_until: string | null;
+  farewell_shows_left: number | null;
+  legacy: { score: number; title_reigns: number; years: number; hall_of_famer: boolean; hall_of_fame_bar: number };
+  moves: CareerMove[];
+  options: {
+    archetypes: string[];
+    alignments: string[];
+    agents: CareerOption[];
+    gigs: CareerOption[];
+    tones: CareerOption[];
+    callout_targets: { id: string; name: string }[];
+    farewell_max: number;
+  };
+}
+
+export interface PitchInboxItem extends CareerPitch {
+  wrestler_id: string;
+  wrestler_name: string;
+  move_date: string;
+}
+
 export interface SeasonView {
   year: number;
   current_year: number;
@@ -1555,6 +1609,41 @@ export const api = {
 
   getTitlePage: (championshipId: string, signal?: AbortSignal) =>
     request<TitlePage>(`/championships/${encodeURIComponent(championshipId)}/page`, { signal }),
+
+  getCareer: (worldId: string, wrestlerId: string, signal?: AbortSignal) =>
+    request<CareerView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}`, { signal }),
+
+  pitchCharacter: (worldId: string, wrestlerId: string,
+    body: { gimmick_name: string; archetype: string; alignment: string; pitch: string }) =>
+    request<CareerView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/pitch`,
+      { method: 'POST', body: JSON.stringify(body) }),
+
+  setCareerAgent: (worldId: string, wrestlerId: string, agent: string) =>
+    request<CareerView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/agent`,
+      { method: 'PUT', body: JSON.stringify({ agent }) }),
+
+  workHurt: (worldId: string, wrestlerId: string, working: boolean) =>
+    request<CareerView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/work-hurt`,
+      { method: working ? 'POST' : 'DELETE' }),
+
+  takeSideGig: (worldId: string, wrestlerId: string, gig: string) =>
+    request<CareerView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/gigs`,
+      { method: 'POST', body: JSON.stringify({ gig }) }),
+
+  postSocial: (worldId: string, wrestlerId: string, body: { text: string; tone: string; target_wrestler_id?: string }) =>
+    request<CareerView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/posts`,
+      { method: 'POST', body: JSON.stringify(body) }),
+
+  announceFarewell: (worldId: string, wrestlerId: string, shows: number) =>
+    request<CareerView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/farewell`,
+      { method: 'POST', body: JSON.stringify({ shows }) }),
+
+  getPitchInbox: (worldId: string, signal?: AbortSignal) =>
+    request<{ pitches: PitchInboxItem[] }>(`/worlds/${encodeURIComponent(worldId)}/career/pitches`, { signal }),
+
+  decidePitch: (worldId: string, moveId: string, approve: boolean, note?: string) =>
+    request<{ pitches: PitchInboxItem[] }>(`/worlds/${encodeURIComponent(worldId)}/career/pitches/${encodeURIComponent(moveId)}`,
+      { method: 'PUT', body: JSON.stringify({ approve, note: note || undefined }) }),
 
   getSeason: (worldId: string, signal?: AbortSignal) =>
     request<SeasonView>(`/worlds/${encodeURIComponent(worldId)}/season`, { signal }),

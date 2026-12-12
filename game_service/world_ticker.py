@@ -1094,6 +1094,9 @@ class WorldTicker:
         for ch in _season.check_challenges(self.db, self.world, game_date, self._log_event):
             self.events.append(f"TROPHY: challenge met ({_season.CHALLENGES[ch.key]['title']})")
 
+        from game_service import career_service
+        self.events.extend(career_service.tick(self.db, self.world, game_date, self._log_event))
+
         if game_date.endswith("-12-31"):
             self._generate_year_end_summary(game_date)
 
