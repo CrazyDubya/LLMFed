@@ -21,7 +21,7 @@ from game_service.wrestler_lifecycle_service import retire_wrestler
 from models.db_models import Base
 from models.game_models import (
     ChampionshipDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, MatchType,
-    PlayerDB, PromoDB, ShowDB, ShowSegmentDB, UserDB, WorldDB, WrestlerHistoryDB, WrestlerStatsDB,
+    PlayerDB, PromoDB, ShowDB, ShowSegmentDB, UserDB, WorldDB, WorldSpectatorDB, WrestlerHistoryDB, WrestlerStatsDB,
 )
 
 
@@ -1479,3 +1479,42 @@ def test_show_listings_count_booked_segments_but_not_empty_slots(booking_client)
     world = b.client.get(f"/worlds/{b.world_id}/shows")
     assert world.status_code == 200, world.text
     assert {show["id"]: show["booked_segments"] for show in world.json()} == counts
+
+
+def test_spectator_can_page_booked_cards_without_empty_slots_or_other_worlds(booking_client):
+    b = booking_client
+    with b.sessions.begin() as db:
+        spectator = UserDB(username="spectator", email="spectator@example.test", password_hash="unused", role="viewer")
+        other_world = WorldDB(name="Unwatched World")
+        db.add_all([spectator, other_world])
+        db.flush()
+        headers = {"Authorization": f"Bearer {create_access_token({'sub': spectator.id})}"}
+        db.add(WorldSpectatorDB(world_id=b.world_id, user_id=spectator.id))
+        other_fed = GameFederationDB(world_id=other_world.id, name="Unwatched Federation")
+        db.add(other_fed)
+        db.flush()
+        shows = [
+            ShowDB(world_id=b.world_id, federation_id=b.federation_id, name="Preset Only", game_date="2026-02-01"),
+            ShowDB(world_id=b.world_id, federation_id=b.federation_id, name="Canceled", game_date="2026-03-01",
+                   is_canceled=True),
+            ShowDB(world_id=other_world.id, federation_id=other_fed.id, name="Other Card", game_date="2026-04-01"),
+        ]
+        db.add_all(shows)
+        db.flush()
+        db.add(ShowSegmentDB(show_id=shows[0].id, position=1, segment_type="match", slot={"match_type": "singles"}))
+        for show in shows[1:]:
+            db.add(ShowSegmentDB(show_id=show.id, position=1, segment_type="promo"))
+
+    booked = b.client.post(f"/game/shows/{b.show_id}/matches", json={"participant_ids": b.wrestler_ids})
+    assert booked.status_code == 201, booked.text
+    listing = f"/worlds/{b.world_id}/shows"
+    params = {"status": "upcoming", "booked_only": True, "include_counts": True, "limit": 1}
+    page = b.client.get(listing, headers=headers, params=params)
+    assert page.status_code == 200, page.text
+    assert [show["id"] for show in page.json()["shows"]] == [b.show_id]
+    assert page.json()["counts"]["upcoming"] == 1
+    assert b.client.get(listing, headers=headers, params={**params, "offset": 1}).json()["shows"] == []
+
+    card = b.client.get(f"/game/shows/{b.show_id}/card", headers=headers)
+    assert card.status_code == 200, card.text
+    assert card.json()["segments"][0]["segment_type"] == "match"
