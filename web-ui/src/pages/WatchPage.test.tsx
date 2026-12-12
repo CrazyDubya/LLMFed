@@ -58,6 +58,7 @@ it('opens completed results and upcoming booked cards as a spectator and returns
 
   const results = await screen.findByRole('region', { name: 'Completed results' });
   const resultLink = await within(results).findByRole('link', { name: result.name });
+  expect(resultLink.getAttribute('href')).toBe(`/show/past-show?watch=${worldId}`);
   expect(within(results).getByText('Rating: 4.5')).toBeDefined();
   const cards = await screen.findByRole('region', { name: 'Upcoming booked cards' });
   expect(await within(cards).findByText('1 booked segment')).toBeDefined();

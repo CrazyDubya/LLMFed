@@ -44,6 +44,17 @@ it('keeps the show header and empty-card message for a valid empty show', async 
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
+it('returns to Watch from a directly opened spectator show URL', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    show: { name: 'Watched Show', world_id: 'watched-world' }, segments: [],
+  })));
+
+  renderViewer('watched-show', '?watch=watched-world');
+
+  expect(await screen.findByRole('heading', { name: 'Watched Show' })).toBeDefined();
+  expect(screen.getByRole('link', { name: 'Back to Watch' }).getAttribute('href')).toBe('/watch/watched-world');
+});
+
 it('keeps the loaded card on a transient refresh error but not when the show goes missing', async () => {
   vi.stubGlobal('fetch', vi.fn()
     .mockResolvedValueOnce(Response.json({ show: { name: 'Empty Show' }, segments: [] }))
@@ -88,13 +99,13 @@ function renderCard(isCompleted: boolean) {
   renderViewer('booked-show');
 }
 
-function renderViewer(showId = 'show-1') {
+function renderViewer(showId = 'show-1', search = '') {
   const queryClient = new QueryClient();
   render(
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <GameProvider>
-          <MemoryRouter initialEntries={[`/show/${showId}`]}>
+          <MemoryRouter initialEntries={[`/show/${showId}${search}`]}>
             <Routes>
               <Route path="/show/:showId" element={<ShowViewerPage />} />
               <Route path="/shows" element={<h1>Shows Hub</h1>} />

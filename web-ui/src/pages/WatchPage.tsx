@@ -43,8 +43,7 @@ function ShowArchiveList({ worldId, status }: { worldId: string; status: 'comple
           <li key={show.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
             <div>
               <Link
-                to={`/show/${show.id}`}
-                state={{ watchWorldId: worldId }}
+                to={`/show/${show.id}?watch=${encodeURIComponent(worldId)}`}
                 className="text-sm font-medium text-amber-300 hover:text-amber-200 hover:underline"
               >
                 {show.name}
