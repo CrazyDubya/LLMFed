@@ -1,4 +1,4 @@
-"""Deals between player promoters in the same world: loans and trades.
+"""Deals between player promoters in the same world: loans, trades and joint supershows.
 
 Terms Stephen set (Dec 11):
 
@@ -6,6 +6,8 @@ Terms Stephen set (Dec 11):
   are away, plus any fee agreed, and champions can't be loaned.
 - A trade swaps wrestlers with their contracts unchanged, and either side can
   add cash.
+- A joint supershow: each promoter books half the card of one of the host's
+  shows, and the gate splits as agreed (50/50 unless they say otherwise).
 - Both promoters must accept. AI-run promotions stay out for now.
 
 A loan works through a stand-in contract at the borrower, for the same salary,
@@ -29,7 +31,7 @@ from models.game_models import (
     PlayerDB, PromoterDealDB, ShowDB, ShowSegmentDB, WorldDB,
 )
 
-KINDS = ("loan", "trade")
+KINDS = ("loan", "trade", "supershow")
 OPEN = ("proposed", "active")
 STATUSES = OPEN + ("completed", "declined", "withdrawn", "expired", "void")
 
@@ -38,6 +40,11 @@ MAX_LOAN_WEEKS = 8
 MAX_TRADE_EACH = 3
 MAX_MONEY = 1_000_000
 RESPOND_DAYS = 7
+MIN_SEGMENTS_EACH = 2
+MAX_SEGMENTS_EACH = 6
+DEFAULT_SEGMENTS_EACH = 4
+MIN_GUEST_SHARE = 10
+MAX_GUEST_SHARE = 90
 
 RENEWAL_OPEN = ("open", "offered", "countered")
 
@@ -294,6 +301,88 @@ def propose_trade(db: Session, world: WorldDB, proposer_id: str, partner_id: str
     return _new_deal(db, world, "trade", proposer, partner, terms)
 
 
+def open_supershow(db: Session, show_id: str, exclude_deal_id: Optional[str] = None) -> Optional[PromoterDealDB]:
+    """The open supershow deal on this show, if any."""
+    query = db.query(PromoterDealDB).filter(
+        PromoterDealDB.show_id == show_id, PromoterDealDB.kind == "supershow", PromoterDealDB.status.in_(OPEN),
+    )
+    if exclude_deal_id:
+        query = query.filter(PromoterDealDB.id != exclude_deal_id)
+    return query.first()
+
+
+def joint_deal(db: Session, show_id: str) -> Optional[PromoterDealDB]:
+    """The accepted supershow deal that makes this a joint show, if any."""
+    return db.query(PromoterDealDB).filter(
+        PromoterDealDB.show_id == show_id, PromoterDealDB.kind == "supershow", PromoterDealDB.status == "active",
+    ).first()
+
+
+def segments_booked(db: Session, show: ShowDB, federation_id: str) -> int:
+    """Segments on the card booked by this side. Unmarked segments are the host's."""
+    query = db.query(ShowSegmentDB).filter(ShowSegmentDB.show_id == show.id, ShowSegmentDB.slot.is_(None))
+    if federation_id == show.federation_id:
+        query = query.filter((ShowSegmentDB.booked_by_federation_id.is_(None))
+                             | (ShowSegmentDB.booked_by_federation_id == federation_id))
+    else:
+        query = query.filter(ShowSegmentDB.booked_by_federation_id == federation_id)
+    return query.count()
+
+
+def booking_room(db: Session, show: ShowDB, federation_id: str) -> None:
+    """On a joint show, refuse a booking once this side's half of the card is full."""
+    deal = joint_deal(db, show.id)
+    if deal is None:
+        return
+    each = (deal.terms or {}).get("segments_each") or DEFAULT_SEGMENTS_EACH
+    if segments_booked(db, show, federation_id) >= each:
+        raise ValueError(f"Your half of this joint card is full: {each} segments each.")
+
+
+def _host_show(db: Session, world: WorldDB, host: GameFederationDB, show_id: Optional[str],
+               segments_each: int, exclude_deal_id: Optional[str] = None) -> ShowDB:
+    show = db.get(ShowDB, show_id) if show_id else None
+    if show is None or show.world_id != world.id or show.federation_id != host.id:
+        raise ValueError(f"Pick one of {_fed_name(host)}'s upcoming shows.")
+    if show.is_completed or show.is_canceled or show.game_date <= world.current_game_date:
+        raise ValueError(f"{show.name} has already run or is too close: pick a show at least a day away.")
+    if open_supershow(db, show.id, exclude_deal_id):
+        raise ValueError(f"{show.name} is already in a supershow deal.")
+    booked = segments_booked(db, show, host.id)
+    if booked > segments_each:
+        raise ValueError(f"{show.name} already has {booked} segments, more than the {segments_each} "
+                         "each side would book.")
+    return show
+
+
+def _supershow_terms(db: Session, world: WorldDB, proposer: GameFederationDB, partner: GameFederationDB,
+                     show_id: Optional[str], guest_share: int, segments_each: int,
+                     exclude_deal_id: Optional[str] = None) -> dict:
+    for value, low, high, what in (
+        (guest_share, MIN_GUEST_SHARE, MAX_GUEST_SHARE, "guest's share of the gate"),
+        (segments_each, MIN_SEGMENTS_EACH, MAX_SEGMENTS_EACH, "segments each side books"),
+    ):
+        if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+            raise ValueError(f"The {what} must be {low} to {high}.")
+    show = _host_show(db, world, proposer, show_id, segments_each, exclude_deal_id)
+    return {
+        "show_id": show.id, "show_name": show.name, "show_date": show.game_date,
+        "host_federation_id": proposer.id, "guest_federation_id": partner.id,
+        "guest_share": guest_share, "segments_each": segments_each,
+    }
+
+
+def propose_supershow(db: Session, world: WorldDB, proposer_id: str, partner_id: str, show_id: str,
+                      guest_share: int = 50, segments_each: int = DEFAULT_SEGMENTS_EACH) -> PromoterDealDB:
+    """Invite another promoter to book half of one of your upcoming shows and share its gate."""
+    proposer, partner = _require_pair(db, world, proposer_id, partner_id)
+    terms = _supershow_terms(db, world, proposer, partner, show_id, guest_share, segments_each)
+    deal = _new_deal(db, world, "supershow", proposer, partner, terms)
+    deal.show_id = terms["show_id"]
+    deal.respond_by = min(deal.respond_by, terms["show_date"])
+    return deal
+
+
 # -----------------------------------------------------------------
 # Answering
 # -----------------------------------------------------------------
@@ -358,6 +447,8 @@ def accept(db: Session, deal: PromoterDealDB, world: WorldDB, log_event: Callabl
         _accept_loan(db, deal, world, proposer, partner, game_date, log_event)
     elif deal.kind == "trade":
         _accept_trade(db, deal, world, proposer, partner, game_date, log_event)
+    elif deal.kind == "supershow":
+        _accept_supershow(db, deal, world, proposer, partner, game_date, log_event)
     else:
         raise ValueError("Unknown kind of deal.")
     deal.decided_on = game_date
@@ -433,6 +524,49 @@ def _accept_trade(db, deal, world, proposer, partner, game_date, log_event) -> N
     )
 
 
+def _accept_supershow(db, deal, world, proposer, partner, game_date, log_event) -> None:
+    old = dict(deal.terms or {})
+    terms = _supershow_terms(db, world, proposer, partner, deal.show_id, old.get("guest_share"),
+                             old.get("segments_each"), exclude_deal_id=deal.id)
+    deal.terms = terms
+    deal.status, deal.starts_on, deal.ends_on = "active", game_date, terms["show_date"]
+    deal.outcome = f"Joint show on {terms['show_date']}."
+    log_event(
+        "joint_supershow",
+        f"{_fed_name(proposer)} and {_fed_name(partner)} announce a joint supershow: "
+        f"{terms['show_name']} on {terms['show_date']}.",
+        [proposer.id, partner.id], importance=7,
+    )
+
+
+def _settle_supershow(db: Session, deal: PromoterDealDB, game_date: str, private_event: Callable) -> None:
+    """Split the gate once the joint show has run; call the deal off if it never will."""
+    terms = deal.terms or {}
+    show = db.get(ShowDB, deal.show_id) if deal.show_id else None
+    host = db.get(GameFederationDB, terms.get("host_federation_id"))
+    guest = db.get(GameFederationDB, terms.get("guest_federation_id"))
+    feds = [f.id for f in (host, guest) if f is not None]
+    if show is None or show.is_canceled or (not show.is_completed and show.game_date < game_date):
+        _close(deal, "void", game_date, "The show didn't run, so there was no gate to split.")
+        private_event(f"[DEAL] The joint supershow {terms.get('show_name', '')} didn't run. No gate to split.",
+                      federation_ids=feds)
+        return
+    if not show.is_completed:
+        return
+    gate = round(show.gate_revenue or 0, 2)
+    cut = round(gate * (terms.get("guest_share") or 0) / 100, 2)
+    if host is not None and guest is not None and cut > 0:
+        host.weekly_revenue = (host.weekly_revenue or 0) - cut
+        guest.weekly_revenue = (guest.weekly_revenue or 0) + cut
+    deal.terms = {**terms, "gate": gate, "guest_cut": cut}
+    _close(deal, "completed", game_date, f"The gate was {_money(gate)}; {_money(cut)} went to the guest.")
+    if host is not None and guest is not None:
+        private_event(
+            f"[DEAL] {show.name} drew {_money(gate)} at the gate. {_fed_name(guest)}'s share is {_money(cut)}.",
+            federation_ids=feds,
+        )
+
+
 # -----------------------------------------------------------------
 # Each day
 # -----------------------------------------------------------------
@@ -454,6 +588,12 @@ def process_deals(db: Session, world: WorldDB, game_date: str, log_event: Callab
         PromoterDealDB.ends_on <= game_date,
     ).order_by(PromoterDealDB.ends_on, PromoterDealDB.id).all():
         end_loan(db, world, deal, game_date, log_event, private_event)
+
+    for deal in db.query(PromoterDealDB).filter(
+        PromoterDealDB.world_id == world.id, PromoterDealDB.kind == "supershow", PromoterDealDB.status == "active",
+        PromoterDealDB.ends_on <= game_date,
+    ).order_by(PromoterDealDB.ends_on, PromoterDealDB.id).all():
+        _settle_supershow(db, deal, game_date, private_event)
 
 
 def end_loan(db: Session, world: WorldDB, deal: PromoterDealDB, game_date: str, log_event: Callable,
@@ -517,14 +657,23 @@ def serialize(db: Session, deal: PromoterDealDB, viewer_federation_id: str) -> d
         "proposed_on": deal.proposed_on, "respond_by": deal.respond_by, "decided_on": deal.decided_on,
         "starts_on": deal.starts_on, "ends_on": deal.ends_on, "outcome": deal.outcome,
     }
-    if deal.kind == "loan":
+    if deal.kind == "supershow":
+        mine = viewer_federation_id == terms.get("host_federation_id")
+        out["supershow"] = {
+            "show_id": deal.show_id, "show_name": terms.get("show_name"), "show_date": terms.get("show_date"),
+            "host_federation_id": terms.get("host_federation_id"),
+            "guest_federation_id": terms.get("guest_federation_id"),
+            "guest_share": terms.get("guest_share"), "segments_each": terms.get("segments_each"),
+            "gate": terms.get("gate"), "guest_cut": terms.get("guest_cut"), "you_host": mine,
+        }
+    elif deal.kind == "loan":
         out["loan"] = {
             "wrestler": _wrestler(names, terms.get("wrestler_id")),
             "lender_federation_id": terms.get("lender_federation_id"),
             "borrower_federation_id": terms.get("borrower_federation_id"),
             "weeks": terms.get("weeks"), "fee": terms.get("fee"), "salary_weekly": terms.get("salary_weekly"),
         }
-    else:
+    elif deal.kind == "trade":
         salaries = terms.get("salaries") or {}
         out["trade"] = {
             "give": [_wrestler(names, wid, salaries) for wid in terms.get("give_wrestler_ids") or []],
@@ -532,6 +681,18 @@ def serialize(db: Session, deal: PromoterDealDB, viewer_federation_id: str) -> d
             "cash": terms.get("cash") or 0,
         }
     return out
+
+
+def upcoming_shows(db: Session, world: WorldDB, federation_id: str) -> List[dict]:
+    """A promotion's shows that could host a joint supershow."""
+    shows = db.query(ShowDB).filter(
+        ShowDB.world_id == world.id, ShowDB.federation_id == federation_id,
+        ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
+        ShowDB.game_date > world.current_game_date,
+    ).order_by(ShowDB.game_date, ShowDB.id).limit(20).all()
+    return [{"show_id": show.id, "name": show.name, "game_date": show.game_date,
+             "segments_booked": segments_booked(db, show, federation_id)}
+            for show in shows if open_supershow(db, show.id) is None]
 
 
 def overview(db: Session, world: WorldDB, federation_id: str) -> dict:
@@ -547,8 +708,11 @@ def overview(db: Session, world: WorldDB, federation_id: str) -> dict:
         "federation_id": federation_id,
         "game_date": world.current_game_date,
         "limits": {"min_loan_weeks": MIN_LOAN_WEEKS, "max_loan_weeks": MAX_LOAN_WEEKS,
-                   "max_trade_each": MAX_TRADE_EACH, "respond_days": RESPOND_DAYS},
+                   "max_trade_each": MAX_TRADE_EACH, "respond_days": RESPOND_DAYS,
+                   "min_segments_each": MIN_SEGMENTS_EACH, "max_segments_each": MAX_SEGMENTS_EACH,
+                   "min_guest_share": MIN_GUEST_SHARE, "max_guest_share": MAX_GUEST_SHARE},
         "roster": dealable(db, world, federation_id),
+        "shows": upcoming_shows(db, world, federation_id),
         "partners": [{"federation_id": fed.id, "name": _fed_name(fed), "roster": dealable(db, world, fed.id)}
                      for fed in partners(db, world.id, federation_id)],
         "deals": [serialize(db, deal, federation_id) for deal in deals],

@@ -377,8 +377,12 @@ def book_match(db: Session, show_id: str, world_id: str,
                planned_finish: str = "pinfall",
                position: int = None,
                planned_duration_minutes: int | None = None,
-               *, slot_id: str | None = None) -> ShowSegmentDB:
-    """Book a match segment on a show."""
+               *, slot_id: str | None = None,
+               title_federation_id: str | None = None) -> ShowSegmentDB:
+    """Book a match segment on a show.
+
+    title_federation_id lets the guest on a joint supershow defend its own titles.
+    """
     show = _require_editable_card(db, show_id)
     segment = None
     if slot_id is not None:
@@ -395,6 +399,7 @@ def book_match(db: Session, show_id: str, world_id: str,
         db, show, world_id, wrestler_ids, match_type, stipulation,
         is_title_match, championship_id, planned_winner_id, planned_finish,
         position, planned_duration_minutes, segment=segment,
+        title_federation_id=title_federation_id,
     )
 
 
@@ -407,7 +412,8 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
                 position: int = None,
                 planned_duration_minutes: int | None = None,
                 *, segment: ShowSegmentDB | None = None,
-                allow_inactive: bool = False) -> ShowSegmentDB:
+                allow_inactive: bool = False,
+                title_federation_id: str | None = None) -> ShowSegmentDB:
     match_type = _normalize_match_type(match_type)
     show_id = show.id
     if is_title_match and not championship_id:
@@ -416,7 +422,7 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
         championship = db.query(ChampionshipDB).filter(
             ChampionshipDB.id == championship_id,
             ChampionshipDB.world_id == show.world_id,
-            ChampionshipDB.federation_id == show.federation_id,
+            ChampionshipDB.federation_id == (title_federation_id or show.federation_id),
             ChampionshipDB.is_active.is_(True),
         ).first()
         if not championship:

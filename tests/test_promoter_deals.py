@@ -397,3 +397,144 @@ def test_withdraw_is_for_the_proposer(api):
     assert resp.json()["status"] == "declined"
     with sessions() as db:
         assert db.query(PromoterDealDB).one().status == "declined"
+
+
+# ---------------------------------------------------------------------------
+# Joint supershows
+# ---------------------------------------------------------------------------
+
+def _show(db, sid="big", fed="home", date="2026-04-10"):
+    db.add(ShowDB(id=sid, world_id="w", federation_id=fed, name=sid.title(), game_date=date))
+    db.flush()
+    return db.get(ShowDB, sid)
+
+
+def _supershow(db, **terms):
+    _show(db)
+    deal = deals.propose_supershow(db, _w(db), "home", "away", "big", **terms)
+    deals.accept(db, deal, _w(db), Feed().log)
+    db.flush()
+    return deal
+
+
+def test_a_supershow_is_on_one_of_the_hosts_upcoming_shows(db):
+    _show(db, "theirs", fed="away")
+    _show(db, "today", date=TODAY)
+    _show(db)
+    with pytest.raises(ValueError, match="HOME's upcoming shows"):
+        deals.propose_supershow(db, _w(db), "home", "away", "theirs")
+    with pytest.raises(ValueError, match="at least a day away"):
+        deals.propose_supershow(db, _w(db), "home", "away", "today")
+    with pytest.raises(ValueError, match="10 to 90"):
+        deals.propose_supershow(db, _w(db), "home", "away", "big", guest_share=95)
+    with pytest.raises(ValueError, match="2 to 6"):
+        deals.propose_supershow(db, _w(db), "home", "away", "big", segments_each=1)
+    with pytest.raises(ValueError, match="run by a player"):
+        deals.propose_supershow(db, _w(db), "home", "ai", "big")
+    deal = deals.propose_supershow(db, _w(db), "home", "away", "big")
+    assert deal.terms["guest_share"] == 50 and deal.terms["segments_each"] == 4
+    assert deal.respond_by == "2026-04-08"
+    with pytest.raises(ValueError, match="already in a supershow"):
+        deals.propose_supershow(db, _w(db), "home", "away", "big")
+    assert [s["show_id"] for s in deals.overview(db, _w(db), "home")["shows"]] == []
+
+
+def test_an_offer_lapses_before_the_show_date(db):
+    _show(db, date="2026-04-04")
+    deal = deals.propose_supershow(db, _w(db), "home", "away", "big")
+    assert deal.respond_by == "2026-04-04"
+    _day(db, "2026-04-04")
+    assert deal.status == "expired"
+
+
+def test_accepting_announces_the_joint_show(db):
+    _show(db)
+    deal = deals.propose_supershow(db, _w(db), "home", "away", "big", guest_share=40, segments_each=3)
+    feed = Feed()
+    deals.accept(db, deal, _w(db), feed.log)
+    assert deal.status == "active" and deal.ends_on == "2026-04-10"
+    assert deals.joint_deal(db, "big") is deal
+    assert feed.public[0][0] == "joint_supershow"
+
+
+def test_the_gate_splits_once_the_show_has_run(db):
+    deal = _supershow(db, guest_share=40)
+    home, away = db.get(GameFederationDB, "home"), db.get(GameFederationDB, "away")
+    home.weekly_revenue, away.weekly_revenue = 0, 0
+    _day(db, "2026-04-09")
+    assert deal.status == "active"
+    show = db.get(ShowDB, "big")
+    show.is_completed, show.gate_revenue = True, 50_000
+    home.weekly_revenue = 50_000
+    feed = _day(db, "2026-04-10")
+    assert deal.status == "completed"
+    assert (home.weekly_revenue, away.weekly_revenue) == (30_000, 20_000)
+    assert deal.terms["gate"] == 50_000 and deal.terms["guest_cut"] == 20_000
+    assert "share is $20,000" in feed.private[0][0]
+
+
+def test_a_show_that_never_runs_splits_nothing(db):
+    deal = _supershow(db)
+    db.get(ShowDB, "big").is_canceled = True
+    _day(db, "2026-04-10")
+    assert deal.status == "void"
+    assert db.get(GameFederationDB, "away").weekly_revenue in (0, None)
+
+
+def test_each_side_has_its_own_half_of_the_card(db):
+    _supershow(db, segments_each=2)
+    show = db.get(ShowDB, "big")
+    for n, side in enumerate(("home", None, "away")):
+        db.add(ShowSegmentDB(show_id="big", position=n + 1, segment_type="promo", booked_by_federation_id=side))
+    db.flush()
+    assert deals.segments_booked(db, show, "home") == 2
+    assert deals.segments_booked(db, show, "away") == 1
+    with pytest.raises(ValueError, match="half of this joint card is full"):
+        deals.booking_room(db, show, "home")
+    deals.booking_room(db, show, "away")
+
+
+def test_a_joint_supershow_is_booked_by_both_promoters(api):
+    client, tokens, sessions = api
+    with sessions.begin() as db:
+        _show(db)
+        _wrestler(db, "cy", "away")
+        _wrestler(db, "dee", "home")
+        db.add(ChampionshipDB(id="away-belt", world_id="w", federation_id="away", name="Away Belt",
+                              current_holder_id="bo", is_active=True))
+    deal = client.post("/game/federations/home/deals", headers=tokens["home"], json={
+        "kind": "supershow", "partner_federation_id": "away",
+        "supershow": {"show_id": "big", "segments_each": 2}}).json()
+    assert deal["supershow"]["you_host"] and deal["supershow"]["guest_share"] == 50
+
+    match = {"participant_ids": ["bo", "cy"], "match_type": "singles"}
+    assert client.post("/game/shows/big/matches", headers=tokens["away"], json=match).status_code == 403
+    assert client.post(f"/game/deals/{deal['id']}/accept", headers=tokens["away"]).status_code == 200
+
+    resp = client.post("/game/shows/big/matches", headers=tokens["away"], json={
+        **match, "is_title_match": True, "championship_id": "away-belt"})
+    assert resp.status_code == 201, resp.text
+    guest_segment = resp.json()
+    assert guest_segment["booked_by_federation_id"] == "away"
+    resp = client.post("/game/shows/big/promos?wrestler_id=bo", headers=tokens["away"])
+    assert resp.status_code == 201, resp.text
+    resp = client.post("/game/shows/big/promos?wrestler_id=cy", headers=tokens["away"])
+    assert resp.status_code == 409 and "full" in resp.text
+
+    resp = client.post("/game/shows/big/matches", headers=tokens["home"],
+                       json={"participant_ids": ["ace", "dee"], "match_type": "singles"})
+    assert resp.status_code == 201, resp.text
+    host_segment = resp.json()
+    assert client.post("/game/shows/big/matches", headers=tokens["out"], json=match).status_code == 403
+
+    assert client.delete(f"/game/shows/big/segments/{host_segment['id']}",
+                         headers=tokens["away"]).status_code == 403
+    assert client.delete(f"/game/shows/big/segments/{guest_segment['id']}",
+                         headers=tokens["home"]).status_code == 403
+    card = client.get("/game/shows/big/card", headers=tokens["away"]).json()
+    assert card["joint"]["guest"]["federation_id"] == "away" and card["joint"]["segments_each"] == 2
+    order = [s["id"] for s in card["segments"]]
+    assert client.patch("/game/shows/big/card/order", headers=tokens["away"],
+                        json={"segment_order": order[::-1]}).status_code == 403
+    assert client.delete(f"/game/shows/big/segments/{guest_segment['id']}",
+                         headers=tokens["away"]).status_code == 204

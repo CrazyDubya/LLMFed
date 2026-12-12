@@ -1,4 +1,4 @@
-"""Deals between player promoters: loans and trades, each needing both promoters' yes."""
+"""Deals between player promoters: loans, trades and joint supershows, each needing both promoters' yes."""
 
 from typing import Any, Callable, Dict, List, Literal, Optional
 
@@ -28,11 +28,19 @@ class TradeTerms(BaseModel):
     cash: float = Field(default=0, ge=-deals.MAX_MONEY, le=deals.MAX_MONEY)
 
 
+class SupershowTerms(BaseModel):
+    show_id: str
+    guest_share: int = Field(default=50, ge=deals.MIN_GUEST_SHARE, le=deals.MAX_GUEST_SHARE)
+    segments_each: int = Field(default=deals.DEFAULT_SEGMENTS_EACH, ge=deals.MIN_SEGMENTS_EACH,
+                               le=deals.MAX_SEGMENTS_EACH)
+
+
 class DealProposal(BaseModel):
-    kind: Literal["loan", "trade"]
+    kind: Literal["loan", "trade", "supershow"]
     partner_federation_id: str
     loan: Optional[LoanTerms] = None
     trade: Optional[TradeTerms] = None
+    supershow: Optional[SupershowTerms] = None
 
 
 def _logger(db: Session, world: WorldDB) -> Callable:
@@ -89,7 +97,7 @@ def api_deals(federation_id: str, current_user: TokenData = Depends(get_current_
 @router.post("/federations/{federation_id}/deals", status_code=201)
 def api_propose(federation_id: str, data: DealProposal, current_user: TokenData = Depends(get_current_user),
                 db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    """Offer a loan or a trade to another promoter. Nothing happens until they accept."""
+    """Offer a loan, a trade or a joint supershow to another promoter. Nothing happens until they accept."""
     world = _federation_world(db, current_user, federation_id)
     try:
         if data.kind == "loan":
@@ -97,6 +105,12 @@ def api_propose(federation_id: str, data: DealProposal, current_user: TokenData 
                 raise HTTPException(status_code=400, detail="A loan needs a wrestler and a length.")
             deal = deals.propose_loan(db, world, federation_id, data.partner_federation_id,
                                       data.loan.wrestler_id, data.loan.weeks, data.loan.fee)
+        elif data.kind == "supershow":
+            if data.supershow is None:
+                raise HTTPException(status_code=400, detail="A supershow needs one of your upcoming shows.")
+            deal = deals.propose_supershow(db, world, federation_id, data.partner_federation_id,
+                                           data.supershow.show_id, data.supershow.guest_share,
+                                           data.supershow.segments_each)
         else:
             if data.trade is None:
                 raise HTTPException(status_code=400, detail="A trade needs wrestlers.")

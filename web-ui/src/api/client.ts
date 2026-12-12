@@ -674,7 +674,7 @@ export interface DealWrestler {
 
 export interface PromoterDeal {
   id: string;
-  kind: 'loan' | 'trade';
+  kind: 'loan' | 'trade' | 'supershow';
   status: DealStatus;
   proposer: { federation_id: string; name: string };
   partner: { federation_id: string; name: string };
@@ -696,6 +696,34 @@ export interface PromoterDeal {
     salary_weekly: number;
   };
   trade?: { give: DealWrestler[]; get: DealWrestler[]; cash: number };
+  supershow?: {
+    show_id: string;
+    show_name: string;
+    show_date: string;
+    host_federation_id: string;
+    guest_federation_id: string;
+    guest_share: number;
+    segments_each: number;
+    gate: number | null;
+    guest_cut: number | null;
+    you_host: boolean;
+  };
+}
+
+export interface DealableShow {
+  show_id: string;
+  name: string;
+  game_date: string;
+  segments_booked: number;
+}
+
+// A show two promoters book together: each books their own half of the card.
+export interface JointShowInfo {
+  deal_id: string;
+  host: { federation_id: string; name: string };
+  guest: { federation_id: string; name: string };
+  guest_share: number;
+  segments_each: number;
 }
 
 export interface DealableWrestler {
@@ -708,8 +736,18 @@ export interface DealableWrestler {
 export interface FederationDeals {
   federation_id: string;
   game_date: string;
-  limits: { min_loan_weeks: number; max_loan_weeks: number; max_trade_each: number; respond_days: number };
+  limits: {
+    min_loan_weeks: number;
+    max_loan_weeks: number;
+    max_trade_each: number;
+    respond_days: number;
+    min_segments_each?: number;
+    max_segments_each?: number;
+    min_guest_share?: number;
+    max_guest_share?: number;
+  };
   roster: DealableWrestler[];
+  shows?: DealableShow[];
   partners: { federation_id: string; name: string; roster: DealableWrestler[] }[];
   deals: PromoterDeal[];
   waiting_on_you: number;
@@ -721,6 +759,11 @@ export type DealProposal =
     kind: 'trade';
     partner_federation_id: string;
     trade: { give_wrestler_ids: string[]; get_wrestler_ids: string[]; cash: number };
+  }
+  | {
+    kind: 'supershow';
+    partner_federation_id: string;
+    supershow: { show_id: string; guest_share: number; segments_each: number };
   };
 
 // Career so far: a wrestler's compacted memories

@@ -11,12 +11,12 @@ from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     ShowBookingRequest, ShowResponse, ShowSegmentResponse, ShowCardResponse,
     MatchResultResponse, PromoWrestlerSummary,
-    MatchBooking, CardReorderRequest, ShowPresetResponse,
+    MatchBooking, CardReorderRequest, ShowPresetResponse, JointShowInfo, JointShowSide,
 )
 from models.game_models import (
     GameFederationDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB,
 )
-from game_service import brand_service, commentary_service
+from game_service import brand_service, commentary_service, promoter_deal_service
 from game_service.world_service import require_federation_owner
 from game_service.show_service import (
     create_show as svc_create_show, book_match as svc_book_match,
@@ -57,6 +57,52 @@ def _require_show_owner(db: Session, user_id: str, show: ShowDB):
         raise HTTPException(status_code=404, detail=str(e))
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
+
+
+def _booking_side(db: Session, user_id: str, show: ShowDB) -> str:
+    """The promotion this user books for on this show: the host, or the guest of a joint supershow."""
+    try:
+        require_federation_owner(db, user_id, show.federation_id)
+        return show.federation_id
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError as e:
+        deal = promoter_deal_service.joint_deal(db, show.id)
+        guest_id = (deal.terms or {}).get("guest_federation_id") if deal else None
+        if guest_id:
+            try:
+                require_federation_owner(db, user_id, guest_id)
+                return guest_id
+            except (ValueError, PermissionError):
+                pass
+        raise HTTPException(status_code=403, detail=str(e))
+
+
+def _make_room(db: Session, show: ShowDB, side: str) -> bool:
+    """Check this side's half of a joint card has room. True when the show is joint."""
+    if promoter_deal_service.joint_deal(db, show.id) is None:
+        return False
+    try:
+        promoter_deal_service.booking_room(db, show, side)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return True
+
+
+def _joint_info(db: Session, show: ShowDB) -> Optional[JointShowInfo]:
+    deal = promoter_deal_service.joint_deal(db, show.id)
+    if deal is None:
+        return None
+    terms = deal.terms or {}
+    sides = {}
+    for key in ("host_federation_id", "guest_federation_id"):
+        fed = db.get(GameFederationDB, terms.get(key))
+        sides[key] = JointShowSide(federation_id=terms.get(key), name=fed.name if fed else "")
+    return JointShowInfo(
+        deal_id=deal.id, host=sides["host_federation_id"], guest=sides["guest_federation_id"],
+        guest_share=terms.get("guest_share") or 50,
+        segments_each=terms.get("segments_each") or promoter_deal_service.DEFAULT_SEGMENTS_EACH,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -180,6 +226,7 @@ def api_get_show_card(
     return ShowCardResponse(
         show=ShowResponse.model_validate(show),
         segments=_serialize_segments(db, show, segments),
+        joint=_joint_info(db, show),
         **_brand_fields(db, show),
     )
 
@@ -214,6 +261,7 @@ def api_reorder_card(
     return ShowCardResponse(
         show=ShowResponse.model_validate(show),
         segments=_serialize_segments(db, show, segments),
+        joint=_joint_info(db, show),
     )
 
 
@@ -226,7 +274,14 @@ def api_remove_segment(
 ):
     """Remove a booked segment from an upcoming show."""
     show = _get_show_or_404(db, show_id)
-    _require_show_owner(db, current_user.user_id, show)
+    side = _booking_side(db, current_user.user_id, show)
+    segment = db.query(ShowSegmentDB).filter_by(show_id=show_id, id=segment_id).first()
+    if segment is not None and promoter_deal_service.joint_deal(db, show.id) is not None:
+        booked_by = segment.booked_by_federation_id or show.federation_id
+        if booked_by != side:
+            raise HTTPException(status_code=403, detail="That segment is on the other promoter's half of the card.")
+    elif side != show.federation_id:
+        raise HTTPException(status_code=403, detail="You do not control this federation")
 
     try:
         removed = svc_remove_segment(db, show_id, segment_id)
@@ -252,7 +307,8 @@ def api_book_match(
 ):
     """Book a match on a show."""
     show = _get_show_or_404(db, show_id)
-    _require_show_owner(db, current_user.user_id, show)
+    side = _booking_side(db, current_user.user_id, show)
+    joint = _make_room(db, show, side)
 
     try:
         seg = svc_book_match(
@@ -270,7 +326,10 @@ def api_book_match(
                 if "planned_duration_minutes" in data.model_fields_set else None
             ),
             slot_id=data.slot_id,
+            title_federation_id=side,
         )
+        if joint:
+            seg.booked_by_federation_id = side
         db.commit()
         db.refresh(seg)
         return ShowSegmentResponse.model_validate(seg)
@@ -294,7 +353,8 @@ def api_book_promo(
 ):
     """Book a promo segment on a show."""
     show = _get_show_or_404(db, show_id)
-    _require_show_owner(db, current_user.user_id, show)
+    side = _booking_side(db, current_user.user_id, show)
+    joint = _make_room(db, show, side)
     try:
         seg = svc_book_promo_segment(
             db, show_id, world_id=show.world_id,
@@ -302,6 +362,8 @@ def api_book_promo(
             target_wrestler_id=target_wrestler_id,
             promo_type=promo_type, slot_id=slot_id,
         )
+        if joint:
+            seg.booked_by_federation_id = side
         db.commit()
         db.refresh(seg)
         return _serialize_segments(db, show, [seg])[0]

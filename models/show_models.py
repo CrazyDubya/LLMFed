@@ -89,6 +89,8 @@ class ShowSegmentDB(Base):
     segment_type = Column(String(20), nullable=False)  # match, promo, backstage, etc.
     match_id = Column(String, ForeignKey("matches.id"), nullable=True)
     promo_id = Column(String, ForeignKey("promos.id"), nullable=True)
+    # On a joint supershow, the guest promotion's segments; empty means the show's own promotion.
+    booked_by_federation_id = Column(String, nullable=True)
     slot = Column(JSON(none_as_null=True), nullable=True)
     description = Column(Text, nullable=True)  # For non-match/promo segments
     planned_duration_minutes = Column(Integer, default=15)

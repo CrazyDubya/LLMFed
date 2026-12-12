@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import { api, type FederationDeals, type PromoterDeal } from '../api/client';
 import DealsPanel, { describeDeal } from './DealsPanel';
 
@@ -91,5 +92,49 @@ it('offers a trade with cash from the other side', async () => {
   await waitFor(() => expect(propose).toHaveBeenCalledWith('home', {
     kind: 'trade', partner_federation_id: 'away',
     trade: { give_wrestler_ids: ['ace'], get_wrestler_ids: ['bo'], cash: -2000 },
+  }));
+});
+
+const supershow: PromoterDeal = {
+  ...loan, id: 'd9', kind: 'supershow', status: 'active', loan: undefined, you_proposed: false, can_answer: false,
+  proposer: { federation_id: 'away', name: 'AWAY' }, partner: { federation_id: 'home', name: 'HOME' },
+  ends_on: '2026-04-10',
+  supershow: {
+    show_id: 'big', show_name: 'Big Night', show_date: '2026-04-10', host_federation_id: 'away',
+    guest_federation_id: 'home', guest_share: 40, segments_each: 3, gate: null, guest_cut: null, you_host: false,
+  },
+};
+
+it('describes a joint supershow and links the guest to their half of the card', async () => {
+  vi.spyOn(api, 'getFederationDeals').mockResolvedValue({ ...data, deals: [supershow] });
+  render(<MemoryRouter><DealsPanel federationId="home" /></MemoryRouter>);
+  expect(await screen.findByText('Joint supershow from AWAY')).toBeDefined();
+  expect(screen.getByText(
+    'Joint supershow: Big Night on 2026-04-10, AWAY hosts. Each side books 3 segments, and you get 40% of the gate.',
+  )).toBeDefined();
+  const link = screen.getByRole('link', { name: 'Book your half of Big Night' });
+  expect(link.getAttribute('href')).toBe('/show/big/book');
+  const settled = { ...supershow.supershow!, gate: 50000, guest_cut: 20000, you_host: true };
+  expect(describeDeal({ ...supershow, supershow: settled }, 'away')).toBe(
+    'Joint supershow: Big Night on 2026-04-10, you host. Each side books 3 segments, and 40% of the gate goes to '
+    + 'HOME. The gate was $50,000, so $20,000 went to the guest.',
+  );
+});
+
+it('invites another promoter to co-promote one of your shows', async () => {
+  vi.spyOn(api, 'getFederationDeals').mockResolvedValue({
+    ...data, deals: [], shows: [{ show_id: 'big', name: 'Big Night', game_date: '2026-04-10', segments_booked: 0 }],
+  });
+  const propose = vi.spyOn(api, 'proposeDeal').mockResolvedValue(supershow);
+  render(<DealsPanel federationId="home" />);
+  fireEvent.click(await screen.findByLabelText('Joint supershow'));
+  const send = screen.getByRole('button', { name: 'Send offer' }) as HTMLButtonElement;
+  expect(send.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('Your show'), { target: { value: 'big' } });
+  fireEvent.change(screen.getByLabelText('Their share of the gate (%)'), { target: { value: '45' } });
+  fireEvent.click(send);
+  await waitFor(() => expect(propose).toHaveBeenCalledWith('home', {
+    kind: 'supershow', partner_federation_id: 'away',
+    supershow: { show_id: 'big', guest_share: 45, segments_each: 4 },
   }));
 });
