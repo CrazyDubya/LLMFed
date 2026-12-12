@@ -176,6 +176,7 @@ def generate_talent_offers(db: Session, world: WorldDB, events: List[str],
             GameWrestlerDB.is_npc,
             ContractDB.federation_id != fed.id,
             ContractDB.status == "active",
+            ContractDB.loan_deal_id.is_(None),
         ).filter(
             (GameWrestlerDB.popularity > 60) | (GameWrestlerDB.morale < 40)
         ).all()
@@ -226,6 +227,7 @@ def _market_contracts(db: Session, world: WorldDB, federation_id: str):
     ).join(GameFederationDB, ContractDB.federation_id == GameFederationDB.id).filter(
         ContractDB.world_id == world.id,
         ContractDB.status == "active",
+        ContractDB.loan_deal_id.is_(None),  # a wrestler on loan isn't for sale
         GameWrestlerDB.world_id == world.id,
         GameWrestlerDB.is_npc,
         GameWrestlerDB.is_active,
@@ -449,6 +451,8 @@ def process_talent_offers(db: Session, world: WorldDB, events: List[str],
 
         # Current contract
         current = get_active_contract(db, wrestler.id)
+        if current is not None and current.loan_deal_id:
+            continue  # on loan: the offer waits until they're home
 
         accept_chance = 0.1  # Base 10%
         if wrestler.morale < 30:
