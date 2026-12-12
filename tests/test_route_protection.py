@@ -101,7 +101,8 @@ NOT_FOR_A_PROMOTER: Dict[Tuple[str, str], str] = {
 NOT_WORLD_SCOPED = re.compile(
     r"^(/$|/health|/metrics|/match-profiles|/api/tags|/agents|/engine|/federations|/prompter"
     r"|/scheduler/(start|stop|status|interval)$"
-    r"|/game/auth/|/game/analytics/llm-usage$|/game/new-game$|/game/worlds$|/game/watching$|/game/invites/)"
+    r"|/game/auth/|/game/analytics/llm-usage$|/game/new-game$|/game/worlds$|/game/watching$|/game/invites/"
+    r"|/game/scenarios$)"
 )
 
 

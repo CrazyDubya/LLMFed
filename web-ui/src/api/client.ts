@@ -163,6 +163,34 @@ export interface BotSeatToken {
   connect: { header: string; state_path: string; mcp_command: string; world_id: string };
 }
 
+export interface ScenarioInfo {
+  id: string;
+  title: string;
+  pitch: string;
+  goal: string;
+  weeks: number;
+  start_budget: number;
+  start_prestige: number;
+}
+
+export interface ScenarioProgress {
+  id: string;
+  title: string;
+  goal: string;
+  pitch: string | null;
+  kind: string;
+  target: number;
+  start_date: string;
+  deadline: string;
+  status: 'active' | 'won' | 'lost';
+  result: string | null;
+  finished_on: string | null;
+  federation_name: string | null;
+  current: number | null;
+  fraction: number;
+  days_left: number;
+}
+
 export type TalkApproach = 'praise' | 'listen' | 'promise_match' | 'promise_title_shot' | 'discuss_contract';
 
 export interface BackstageTalk {
@@ -905,10 +933,16 @@ export const api = {
 
   // Worlds
   createNewGame: (data: {
-    world: { name: string; is_multiplayer?: boolean; max_players?: number };
+    world: { name: string; is_multiplayer?: boolean; max_players?: number; premise?: string; scenario?: string };
     player: PlayerOptions;
   }) =>
     request<Player & { world_id: string }>('/new-game', { method: 'POST', body: JSON.stringify(data) }),
+
+  listScenarios: (signal?: AbortSignal) =>
+    request<ScenarioInfo[]>('/scenarios', { signal }),
+
+  getWorldScenario: (worldId: string, signal?: AbortSignal) =>
+    request<{ scenario: ScenarioProgress | null }>(`/worlds/${encodeURIComponent(worldId)}/scenario`, { signal }),
 
   createWorld: (data: { name: string; description?: string; is_multiplayer?: boolean }) =>
     request<World>('/worlds', { method: 'POST', body: JSON.stringify(data) }),

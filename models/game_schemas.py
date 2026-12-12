@@ -90,6 +90,9 @@ class WorldCreate(BaseModel):
     is_multiplayer: bool = False
     max_players: int = Field(default=1, ge=1, le=100)
     world_config: Dict[str, Any] = Field(default_factory=dict)
+    # Build the world around a description ("1987 territory days"), or start a scenario.
+    premise: Optional[str] = Field(default=None, max_length=500)
+    scenario: Optional[str] = Field(default=None, max_length=40)
 
 
 class WorldResponse(BaseModel):
