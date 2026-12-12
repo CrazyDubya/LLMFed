@@ -16,7 +16,10 @@ from game_service.timeline_service import (
 )
 from game_service.world_service import create_world
 from game_service.world_ticker import WorldTicker
-from models.game_models import Base, ChampionshipDB, PlayerDB, UserDB, WorldDB
+from models.game_models import (
+    Base, ChampionshipDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB,
+    PlayerDB, ShowDB, ShowSegmentDB, UserDB, WorldDB,
+)
 
 
 @pytest.fixture
@@ -44,6 +47,57 @@ def timelines(db):
     for wid in (world.id, replay, alternate):
         WorldTicker(db, wid).tick(12)
     return {"original": world.id, "replay": replay, "alternate": alternate, "split": split}
+
+
+@pytest.fixture
+def rematch_card(db):
+    def make_card(name, winners):
+        world = WorldDB(name=name)
+        federation = GameFederationDB(world=world, name="Test Wrestling")
+        wrestlers = [GameWrestlerDB(world=world, name=wrestler_name) for wrestler_name in ("Ace", "Blaze")]
+        show = ShowDB(world=world, federation=federation, name="Rematch Night",
+                      game_date="2026-01-01", is_completed=True)
+        db.add(world)
+        db.flush()
+        for position, winner in enumerate(winners):
+            match = MatchDB(world_id=world.id, winner_id=wrestlers[winner].id, is_completed=True)
+            match.participants = [
+                MatchParticipantDB(wrestler_id=wrestler.id, is_winner=index == winner)
+                for index, wrestler in enumerate(wrestlers)
+            ]
+            db.add(ShowSegmentDB(show=show, position=position, segment_type="match", match=match, is_completed=True))
+        db.flush()
+        return world.id
+    return make_card
+
+
+def test_identical_rematch_cards_with_split_wins_do_not_diverge(db, rematch_card):
+    a = rematch_card("Original", (0, 1))
+    b = rematch_card("Replay", (0, 1))
+
+    assert compare_worlds(db, a, b)["first_divergence"] is None
+
+
+def test_rematch_winners_are_compared_in_card_order(db, rematch_card):
+    a = rematch_card("Original", (0, 1))
+    b = rematch_card("Alternate", (1, 0))
+
+    assert compare_worlds(db, a, b)["first_divergence"] == {
+        "date": "2026-01-01", "show": "Rematch Night", "kind": "winner",
+        "a": "Ace beat Blaze", "b": "Blaze beat Ace",
+    }
+
+
+def test_a_removed_rematch_bout_diverges_in_either_direction(db, rematch_card):
+    a = rematch_card("Original", (0, 0))
+    b = rematch_card("Alternate", (0,))
+
+    assert compare_worlds(db, a, b)["first_divergence"] == {
+        "date": "2026-01-01", "show": "Rematch Night", "kind": "card", "a": "Ace beat Blaze", "b": None,
+    }
+    assert compare_worlds(db, b, a)["first_divergence"] == {
+        "date": "2026-01-01", "show": "Rematch Night", "kind": "card", "a": None, "b": "Ace beat Blaze",
+    }
 
 
 def test_a_replayed_branch_matches_its_original(db, timelines):
