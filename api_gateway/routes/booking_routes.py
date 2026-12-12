@@ -17,7 +17,7 @@ from models.game_models import (
     GameFederationDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB,
 )
 from game_service import commentary_service
-from game_service.world_service import require_federation_owner
+from game_service.world_service import lock_world_for_tick, require_federation_owner
 from game_service.show_service import (
     create_show as svc_create_show, book_match as svc_book_match,
     book_promo_segment as svc_book_promo_segment, get_show_card, get_card_promo_people,
@@ -128,6 +128,8 @@ def api_create_show(
 ):
     """Create a new show for a federation (promoter action)."""
     fed = _require_booking_federation(db, current_user, federation_id)
+    if data.show_type == "ppv":
+        lock_world_for_tick(db, fed.world_id)
     preset = _get_preset_or_404(db, fed, data.preset_id) if data.preset_id is not None else None
     venue = data.venue or (None if preset is not None and preset.venue is None else "Arena")
 

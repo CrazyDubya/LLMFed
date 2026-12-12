@@ -29,7 +29,7 @@ from api_gateway.dependencies import get_engine_dependency, require_host_if_shar
 from core_engine.prompt_builder import PromptBuilder
 from api_gateway.logging_config import performance_monitor
 from api_gateway.security import get_current_user, require_role, TokenData
-from game_service.ppv_calendar_service import list_announced_ppvs, schedule_ppv
+from game_service.ppv_calendar_service import list_announced_ppvs, schedule_ppv, validate_ppv_announcement
 from game_service.show_service import booked_segment_counts, create_ppv_show
 from game_service.world_service import get_player_for_user, lock_world_for_tick
 from models.game_models import GameFederationDB, PPVEventDB, ShowDB, WorldDB
@@ -632,10 +632,13 @@ async def list_world_shows(
     }
 
 
-class PPVCalendarCreate(BaseModel):
+class PPVCalendarEdit(BaseModel):
     name: str
-    theme: str | None = None
     scheduled_date: str
+
+
+class PPVCalendarCreate(PPVCalendarEdit):
+    theme: str | None = None
 
 
 @router.get("/worlds/{world_id}/ppv-calendar", tags=["engine"])
@@ -673,15 +676,9 @@ def add_world_ppv(
     return {"id": event_id}
 
 
-@router.post("/worlds/{world_id}/federations/{federation_id}/ppv-calendar/{ppv_id}/show", tags=["engine"])
-def open_ppv_show(
-    world_id: str,
-    federation_id: str,
-    ppv_id: str,
-    current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
-):
-    """Get or create the show behind a specific PPV calendar entry."""
+def _lock_ppv_entry(
+    db: Session, current_user: TokenData, world_id: str, federation_id: str, ppv_id: str,
+) -> tuple[WorldDB, PPVEventDB, GameFederationDB]:
     require_world_write_access(db, current_user, world_id, federation_id)
     world = lock_world_for_tick(db, world_id)
     if world is None:
@@ -695,6 +692,67 @@ def open_ppv_show(
     if row is None:
         raise HTTPException(status_code=404, detail="PPV not found")
     event, federation = row
+    return world, event, federation
+
+
+def _lock_unlinked_ppv(
+    db: Session, current_user: TokenData, world_id: str, federation_id: str, ppv_id: str,
+) -> tuple[WorldDB, PPVEventDB]:
+    world, event, _ = _lock_ppv_entry(db, current_user, world_id, federation_id, ppv_id)
+    if event.show_id is not None:
+        raise HTTPException(status_code=409, detail="This PPV already has a linked show card")
+    if event.is_completed or event.scheduled_date <= world.current_game_date:
+        raise HTTPException(status_code=400, detail="This PPV is no longer upcoming")
+    return world, event
+
+
+@router.patch("/worlds/{world_id}/federations/{federation_id}/ppv-calendar/{ppv_id}", tags=["engine"])
+def edit_world_ppv(
+    world_id: str,
+    federation_id: str,
+    ppv_id: str,
+    data: PPVCalendarEdit,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Rename or reschedule an unlinked PPV announcement."""
+    world, event = _lock_unlinked_ppv(db, current_user, world_id, federation_id, ppv_id)
+    try:
+        name = validate_ppv_announcement(
+            db, world, federation_id, data.name, data.scheduled_date, exclude_event_id=event.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    event.name = name
+    event.scheduled_date = data.scheduled_date
+    db.commit()
+    return {"id": ppv_id}
+
+
+@router.delete("/worlds/{world_id}/federations/{federation_id}/ppv-calendar/{ppv_id}", status_code=204, tags=["engine"])
+def withdraw_world_ppv(
+    world_id: str,
+    federation_id: str,
+    ppv_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Remove an unlinked PPV announcement."""
+    _, event = _lock_unlinked_ppv(db, current_user, world_id, federation_id, ppv_id)
+    db.delete(event)
+    db.commit()
+
+
+@router.post("/worlds/{world_id}/federations/{federation_id}/ppv-calendar/{ppv_id}/show", tags=["engine"])
+def open_ppv_show(
+    world_id: str,
+    federation_id: str,
+    ppv_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Get or create the show behind a specific PPV calendar entry."""
+    world, event, federation = _lock_ppv_entry(db, current_user, world_id, federation_id, ppv_id)
     if event.show_id:
         show = db.query(ShowDB).filter_by(id=event.show_id, world_id=world_id, federation_id=federation_id).one_or_none()
         if show is None:

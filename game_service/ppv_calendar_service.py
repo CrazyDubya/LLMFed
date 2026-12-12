@@ -107,26 +107,37 @@ def list_announced_ppvs(db: Session, world: WorldDB) -> list[dict]:
     ]
 
 
-def schedule_ppv(
-    db: Session, world: WorldDB, federation_id: str, name: str, theme: str | None, scheduled_date: str,
-) -> PPVEventDB:
+def validate_ppv_announcement(
+    db: Session, world: WorldDB, federation_id: str, name: str, scheduled_date: str,
+    *, exclude_event_id: str | None = None,
+) -> str:
     from game_service.show_service import validate_show_date
 
     name = name.strip()
-    theme = theme.strip() if theme else None
     if not name or len(name) > 100:
         raise ValueError("PPV name must be between 1 and 100 characters")
-    if theme and len(theme) > 50:
-        raise ValueError("PPV theme must be at most 50 characters")
     validate_show_date(scheduled_date)
     if scheduled_date <= world.current_game_date:
         raise ValueError("PPV date must be after the current game date")
-    if db.query(PPVEventDB.id).filter_by(
+    announcements = db.query(PPVEventDB.id).filter_by(
         world_id=world.id, federation_id=federation_id, name=name, scheduled_date=scheduled_date,
-    ).first() or db.query(ShowDB.id).filter_by(
+    )
+    if exclude_event_id is not None:
+        announcements = announcements.filter(PPVEventDB.id != exclude_event_id)
+    if announcements.first() or db.query(ShowDB.id).filter_by(
         world_id=world.id, federation_id=federation_id, name=name, game_date=scheduled_date, show_type="ppv",
     ).first():
         raise ValueError("A PPV with that name is already scheduled for that date")
+    return name
+
+
+def schedule_ppv(
+    db: Session, world: WorldDB, federation_id: str, name: str, theme: str | None, scheduled_date: str,
+) -> PPVEventDB:
+    name = validate_ppv_announcement(db, world, federation_id, name, scheduled_date)
+    theme = theme.strip() if theme else None
+    if theme and len(theme) > 50:
+        raise ValueError("PPV theme must be at most 50 characters")
     event = PPVEventDB(
         world_id=world.id, federation_id=federation_id, name=name, theme=theme or None,
         scheduled_date=scheduled_date,
