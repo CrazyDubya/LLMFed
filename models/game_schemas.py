@@ -430,6 +430,7 @@ class ShowCreate(BaseModel):
     venue: Optional[str] = Field(default=None, max_length=100)
     capacity: int = Field(default=5000, ge=100, le=100000)
     game_date: str  # YYYY-MM-DD
+    brand_id: Optional[str] = Field(default=None, max_length=64)  # a brand's show uses only that brand's roster
 
 
 class ShowBookingRequest(ShowCreate):
@@ -473,6 +474,7 @@ class ShowResponse(BaseModel):
     tv_rating: Optional[float]
     gate_revenue: Optional[float]
     created_at: datetime
+    brand_id: Optional[str] = None
     # Booked segments, not counting empty preset slots. Zero means the card is empty.
     booked_segments: int = 0
 
@@ -707,6 +709,9 @@ class MatchResultResponse(BaseModel):
 class ShowCardResponse(BaseModel):
     show: ShowResponse
     segments: List[ShowSegmentResponse] = []
+    # On a brand's show: the brand's name and who may be booked (its wrestlers plus anyone with no brand)
+    brand_name: Optional[str] = None
+    brand_wrestler_ids: Optional[List[str]] = None
 
 
 class CardReorderRequest(BaseModel):

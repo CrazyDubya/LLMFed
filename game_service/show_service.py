@@ -244,7 +244,7 @@ def create_show(db: Session, world_id: str, federation_id: str,
                 name: str, show_type: str = "weekly",
                 venue: str | None = "Arena", capacity: int = 5000,
                 game_date: str = None, *, ppv_event: PPVEventDB | None = None,
-                preset: ShowPresetDB | None = None) -> ShowDB:
+                preset: ShowPresetDB | None = None, brand_id: str | None = None) -> ShowDB:
     """Create a new show for a federation."""
     world = db.get(WorldDB, world_id)
     current_game_date = world.current_game_date if world else None
@@ -258,6 +258,7 @@ def create_show(db: Session, world_id: str, federation_id: str,
         venue=venue,
         capacity=capacity,
         game_date=resolved_date,
+        brand_id=brand_id,
     )
     db.add(show)
     db.flush()
@@ -436,6 +437,8 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
     missing = [wid for wid in wrestler_ids if wid not in wrestlers]
     if missing:
         raise ValueError(f"Wrestlers not found in this world: {', '.join(missing)}")
+    from game_service import brand_service
+    brand_service.check_booking(db, show, wrestler_ids)
     if not allow_inactive and any(not wrestler.is_active for wrestler in wrestlers.values()):
         raise ValueError("Match participants must be active")
     if planned_winner_id and planned_winner_id not in wrestlers:
@@ -537,6 +540,8 @@ def _book_promo_segment(db: Session, show: ShowDB,
         ).all()
         if len(wrestlers) != len(wrestler_ids):
             raise ValueError("Wrestler not found in this world")
+        from game_service import brand_service
+        brand_service.check_booking(db, show, wrestler_ids)
 
     promo_id = None
     if wrestler_id:
@@ -714,6 +719,11 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
         GameWrestlerDB.is_active.is_(True),
     ).all()
     wrestler_ids = [c.wrestler_id for c in contracts]
+    # A brand's show uses that brand's wrestlers (and anyone not on a brand yet).
+    from game_service import brand_service
+    allowed = brand_service.show_roster_ids(db, show)
+    if allowed is not None:
+        wrestler_ids = [wid for wid in wrestler_ids if wid in allowed]
 
     if len(wrestler_ids) < 2:
         return []

@@ -39,8 +39,12 @@ function labelPresets(presets: ShowPreset[]) {
   });
 }
 
-export default function BookShowForm({ id, federationId, currentDate, defaultName, defaultVenue, refreshShows, visible }: {
+export default function BookShowForm({
+  id, federationId, worldId, currentDate, defaultName, defaultVenue, refreshShows, visible,
+}: {
   federationId: string;
+  /** With a world, a split promotion can pick which brand's show this is. */
+  worldId?: string;
   currentDate: string;
   defaultName: string;
   defaultVenue: string;
@@ -55,6 +59,13 @@ export default function BookShowForm({ id, federationId, currentDate, defaultNam
     queryFn: ({ signal }) => api.listShowPresets(federationId, signal),
     enabled: visible,
   });
+  const brands = useQuery({
+    queryKey: ['brands', worldId],
+    queryFn: ({ signal }) => api.getBrands(worldId as string, signal),
+    enabled: visible && !!worldId,
+  });
+  const brandOptions = brands.data && Array.isArray(brands.data.brands) ? brands.data.brands : [];
+  const [brandId, setBrandId] = useState('');
   const [presetId, setPresetId] = useState('');
   const [name, setName] = useState<string>();
   const [type, setType] = useState('weekly');
@@ -110,6 +121,7 @@ export default function BookShowForm({ id, federationId, currentDate, defaultNam
           const created = await api.createShow(federationId, {
             name: showName, show_type: type, venue: showVenue, capacity: showCapacity,
             game_date: showDate, preset_id: selected?.id,
+            ...(brandId && brandOptions.some(b => b.id === brandId) ? { brand_id: brandId } : {}),
           });
           setBookedShow(created);
           await refreshShows();
@@ -180,6 +192,17 @@ export default function BookShowForm({ id, federationId, currentDate, defaultNam
           </label>
         </div>
         <p id="show-date-hint" className="text-xs text-gray-400">Choose {currentDate} or later.</p>
+        {brandOptions.length > 0 && <label className="block space-y-1 text-sm text-gray-300">
+          <span>Brand</span>
+          <select id="show-brand" className={fieldClass} value={brandId} aria-describedby="show-brand-hint"
+            onChange={event => setBrandId(event.target.value)}>
+            <option value="">Whole roster (supershow)</option>
+            {brandOptions.map(b => <option key={b.id} value={b.id}>{b.name}: {b.show_name}, {b.day_name}s</option>)}
+          </select>
+          <span id="show-brand-hint" className="block text-xs text-gray-400">
+            A brand&apos;s show can only book that brand&apos;s wrestlers and new signings.
+          </span>
+        </label>}
       </fieldset>
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
       {bookedShow?.id && <p role="status" className="text-sm text-green-400">

@@ -48,6 +48,8 @@ class ShowDB(Base):
     audience_impact = Column(JSON(none_as_null=True), nullable=True)
     # Set while the show runs live, segment by segment (game_service.live_show_service)
     live_state = Column(JSON(none_as_null=True), nullable=True)
+    # The brand whose weekly show this is (game_service.brand_service). None: the whole roster.
+    brand_id = Column(String, nullable=True, index=True)
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
 

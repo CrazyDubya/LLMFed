@@ -16,7 +16,7 @@ from models.game_schemas import (
 from models.game_models import (
     GameFederationDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB,
 )
-from game_service import commentary_service
+from game_service import brand_service, commentary_service
 from game_service.world_service import require_federation_owner
 from game_service.show_service import (
     create_show as svc_create_show, book_match as svc_book_match,
@@ -129,13 +129,15 @@ def api_create_show(
     """Create a new show for a federation (promoter action)."""
     fed = _require_booking_federation(db, current_user, federation_id)
     preset = _get_preset_or_404(db, fed, data.preset_id) if data.preset_id is not None else None
+    if data.brand_id is not None and not any(b.id == data.brand_id for b in brand_service.brands(db, fed.id)):
+        raise HTTPException(status_code=404, detail="Brand not found")
     venue = data.venue or (None if preset is not None and preset.venue is None else "Arena")
 
     try:
         show = svc_create_show(
             db, fed.world_id, federation_id,
             data.name, data.show_type, venue,
-            data.capacity, data.game_date, preset=preset,
+            data.capacity, data.game_date, preset=preset, brand_id=data.brand_id,
         )
     except ValueError as e:
         _handle_value_error(e)
@@ -178,7 +180,17 @@ def api_get_show_card(
     return ShowCardResponse(
         show=ShowResponse.model_validate(show),
         segments=_serialize_segments(db, show, segments),
+        **_brand_fields(db, show),
     )
+
+
+def _brand_fields(db: Session, show: ShowDB) -> dict:
+    if not show.brand_id:
+        return {}
+    brand = next((b for b in brand_service.brands(db, show.federation_id) if b.id == show.brand_id), None)
+    if brand is None:
+        return {}
+    return {"brand_name": brand.name, "brand_wrestler_ids": sorted(brand_service.show_roster_ids(db, show) or ())}
 
 
 @router.patch("/shows/{show_id}/card/order", response_model=ShowCardResponse)

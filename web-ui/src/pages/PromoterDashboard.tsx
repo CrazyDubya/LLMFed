@@ -20,6 +20,7 @@ import LiveShowPanel from '../components/LiveShowPanel';
 import SeasonPanel from '../components/SeasonPanel';
 import PitchInboxPanel from '../components/PitchInboxPanel';
 import SchoolPanel from '../components/SchoolPanel';
+import BrandsPanel from '../components/BrandsPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
@@ -376,6 +377,7 @@ export default function PromoterDashboard() {
             <BackstagePanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <PitchInboxPanel worldId={worldId} dayKey={worldData?.current_game_date} />
             <SchoolPanel worldId={worldId} dayKey={worldData?.current_game_date} />
+            <BrandsPanel worldId={worldId} dayKey={worldData?.current_game_date} />
             <PromoBattlePanel
               worldId={worldId}
               speakers={roster.map(w => ({ id: w.id, name: w.name }))}
@@ -399,7 +401,8 @@ export default function PromoterDashboard() {
           <ShowsList shows={shows} today={worldData?.current_game_date || '2026-01-01'} bookFormId="book-show" />
         )}
         {worldId && federationId && (
-          <BookShowForm key={federationId} id="book-show" federationId={federationId} visible={tab === 'shows'}
+          <BookShowForm key={federationId} id="book-show" federationId={federationId} worldId={worldId}
+            visible={tab === 'shows'}
             currentDate={worldData?.current_game_date || '2026-01-01'}
             defaultName={`${federation?.short_name || 'My'} Live Event`}
             defaultVenue={`${federation?.home_region || 'Local'} Arena`}
