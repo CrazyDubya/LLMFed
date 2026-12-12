@@ -46,6 +46,8 @@ class ShowDB(Base):
     gate_revenue = Column(Float, nullable=True)
     ppv_buys = Column(Integer, nullable=True)
     audience_impact = Column(JSON(none_as_null=True), nullable=True)
+    # Set while the show runs live, segment by segment (game_service.live_show_service)
+    live_state = Column(JSON(none_as_null=True), nullable=True)
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
 

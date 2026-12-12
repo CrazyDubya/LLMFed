@@ -1,0 +1,1 @@
+- Live show night: a promoter can run tonight's show one segment at a time, call up to three audibles (keep a match short, change the finish, or send a wrestler in for a paid run-in), and players and watchers react to each segment as it lands; a live show closes pick'em and finishes on the ticker if left half-run.

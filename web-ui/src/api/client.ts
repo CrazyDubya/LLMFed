@@ -173,6 +173,57 @@ export interface ScenarioInfo {
   start_prestige: number;
 }
 
+export interface LiveTonight {
+  show_id: string;
+  name: string;
+  game_date: string;
+  status: 'live' | 'not_started';
+  yours: boolean;
+}
+
+export type LiveReaction = 'cheer' | 'boo' | 'fire' | 'sleep';
+
+export interface LiveSegment {
+  segment_id: string;
+  position: number;
+  type: string;
+  title: string;
+  status: 'done' | 'next' | 'waiting';
+  rating: number | null;
+  crowd: string | null;
+  audible: string | null;
+  reactions: Partial<Record<LiveReaction, number>>;
+  your_reaction: LiveReaction | null;
+  entrants?: { wrestler_id: string; name: string }[];
+  winner?: string | null;
+  finish?: string | null;
+  highlights?: string[];
+}
+
+export interface LiveShow {
+  show_id: string;
+  name: string;
+  game_date: string;
+  status: 'not_started' | 'live' | 'finished' | 'canceled';
+  crowd: number | null;
+  segments: LiveSegment[];
+  audibles_left: number;
+  next_is_match: boolean;
+  overall_rating: number | null;
+  attendance: number | null;
+  run_in_fee: number;
+  change_finish_morale: number;
+  reactions: LiveReaction[];
+  you_run_it: boolean;
+  bench?: { wrestler_id: string; name: string }[];
+}
+
+export interface LiveAudible {
+  kind: 'cut_short' | 'run_in' | 'change_finish';
+  wrestler_id?: string;
+  for_wrestler_id?: string;
+}
+
 export interface PickemShow {
   show_id: string;
   name: string;
@@ -221,7 +272,7 @@ export interface PickemCard {
   show_id: string;
   name: string;
   game_date: string;
-  status: 'open' | 'completed' | 'canceled';
+  status: 'open' | 'live' | 'completed' | 'canceled';
   you_book_it: boolean;
   points_right: number;
   points_underdog: number;
@@ -1392,6 +1443,26 @@ export const api = {
 
   setBotsUseWorldAI: (worldId: string, usesWorldAI: boolean) =>
     request<{ uses_world_ai: boolean }>(`/worlds/${encodeURIComponent(worldId)}/bot-settings`, { method: 'PUT', body: JSON.stringify({ uses_world_ai: usesWorldAI }) }),
+
+  getLiveTonight: (worldId: string, signal?: AbortSignal) =>
+    request<{ shows: LiveTonight[] }>(`/worlds/${encodeURIComponent(worldId)}/live`, { signal }),
+
+  getLiveShow: (worldId: string, showId: string, signal?: AbortSignal) =>
+    request<LiveShow>(`/worlds/${encodeURIComponent(worldId)}/live/${encodeURIComponent(showId)}`, { signal }),
+
+  goLive: (worldId: string, showId: string) =>
+    request<LiveShow>(`/worlds/${encodeURIComponent(worldId)}/live/${encodeURIComponent(showId)}/start`, { method: 'POST' }),
+
+  runNextSegment: (worldId: string, showId: string) =>
+    request<LiveShow>(`/worlds/${encodeURIComponent(worldId)}/live/${encodeURIComponent(showId)}/next`, { method: 'POST' }),
+
+  callAudible: (worldId: string, showId: string, audible: LiveAudible) =>
+    request<LiveShow>(`/worlds/${encodeURIComponent(worldId)}/live/${encodeURIComponent(showId)}/audible`,
+      { method: 'POST', body: JSON.stringify(audible) }),
+
+  reactToSegment: (worldId: string, showId: string, segmentId: string, reaction: LiveReaction) =>
+    request<LiveShow>(`/worlds/${encodeURIComponent(worldId)}/live/${encodeURIComponent(showId)}/react`,
+      { method: 'POST', body: JSON.stringify({ segment_id: segmentId, reaction }) }),
 
   getPickem: (worldId: string, signal?: AbortSignal) =>
     request<PickemHome>(`/worlds/${encodeURIComponent(worldId)}/pickem`, { signal }),

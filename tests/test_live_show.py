@@ -1,0 +1,318 @@
+"""Live show night: segment by segment on the same seed, audibles between segments, and following along."""
+
+import pytest
+import pytest_asyncio
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.orm import sessionmaker
+
+from agent_service.database import get_db, get_db_sync
+from api_gateway.main import app
+from api_gateway.security import create_access_token
+from game_service import intent_service, live_show_service as live, pickem_service, rng, show_service
+from game_service.show_simulation_service import simulate_show
+from game_service.world_service import create_world
+from models import ids
+from models.game_models import (
+    Base, GameFederationDB, GameNarrativeLogDB, GameWrestlerDB, MatchDB, PlayerDB, ShowDB, UserDB,
+    WorldSpectatorDB,
+)
+
+SEED = 21
+
+
+def _quiet(*_args, **_kwargs):
+    return None
+
+
+def _engine():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    return engine
+
+
+@pytest.fixture
+def db():
+    engine = _engine()
+    session = sessionmaker(bind=engine)()
+    try:
+        yield session
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def _world(db):
+    world = create_world(db, "Live", world_config={"seed": SEED})
+    db.flush()
+    feds = db.query(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.name).all()
+    fed = next(f for f in feds if len(intent_service.roster(db, world.id, f.id)) >= 7)
+    other = next(f for f in feds if f.id != fed.id)
+    roster = sorted(intent_service.roster(db, world.id, fed.id), key=lambda w: w.name)
+    return world, fed, other, roster
+
+
+def _book(db, world, fed, roster, *, matches=2, promo=True, date=None):
+    """A card booked under the seed, so two copies of the world book the same ids."""
+    with rng.seeded(SEED, f"test:book:{date}:{matches}:{promo}", world_id=world.id):
+        show = show_service.create_show(db, world.id, fed.id, "Fight Night",
+                                        game_date=date or world.current_game_date)
+        for i in range(matches):
+            pair = roster[2 * i:2 * i + 2]
+            show_service.book_match(db, show.id, world.id, [w.id for w in pair], planned_winner_id=pair[0].id)
+        if promo:
+            show_service.book_promo_segment(db, show.id, "I'm the best there is.", wrestler_id=roster[6].id,
+                                            world_id=world.id, game_date=show.game_date)
+        db.flush()
+    return show
+
+
+def _results(db, show):
+    rows = []
+    for seg in live.sim.card_segments(db, show):
+        if seg.match_id:
+            m = db.get(MatchDB, seg.match_id)
+            rows.append((ids.stable_key(m.winner_id) if m.winner_id else None, m.match_rating, m.duration_minutes))
+        else:
+            rows.append((seg.segment_type, seg.rating))
+    return rows, show.overall_rating, show.attendance
+
+
+def test_live_night_without_audibles_matches_the_show_run_whole():
+    engine_a, engine_b = _engine(), _engine()
+    try:
+        a = sessionmaker(bind=engine_a)()
+        b = sessionmaker(bind=engine_b)()
+        wa, fa, _, ra = _world(a)
+        wb, fb, _, rb = _world(b)
+        sa, sb = _book(a, wa, fa, ra), _book(b, wb, fb, rb)
+        simulate_show(a, sa, wa, _quiet)
+        a.flush()
+
+        view = live.start(b, wb, sb)
+        assert view["status"] == "live" and view["segments"][0]["status"] == "next"
+        steps = 0
+        while view["status"] == "live":
+            view = live.step(b, wb, sb, _quiet)
+            steps += 1
+        assert steps == len(live.sim.card_segments(b, sb))
+        assert view["status"] == "finished" and view["overall_rating"] is not None
+        assert _results(a, sa) == _results(b, sb)
+    finally:
+        engine_a.dispose()
+        engine_b.dispose()
+
+
+def test_ticker_finishes_a_live_show_left_halfway(db):
+    w, fed, _, roster = _world(db)
+    show = _book(db, w, fed, roster)
+    live.start(db, w, show)
+    live.step(db, w, show, _quiet)
+    simulate_show(db, show, w, _quiet)
+    db.flush()
+    assert show.is_completed
+    assert all(s.is_completed for s in live.sim.card_segments(db, show) if s.match_id)
+    assert live.view(db, show)["status"] == "finished"
+
+
+def test_going_live_needs_show_day_and_a_card(db):
+    w, fed, _, roster = _world(db)
+    future = _book(db, w, fed, roster, date="2099-01-01")
+    with pytest.raises(live.LiveShowError, match="go live on the night"):
+        live.start(db, w, future)
+    empty = show_service.create_show(db, w.id, fed.id, "Empty", game_date=w.current_game_date)
+    with pytest.raises(live.LiveShowError, match="Book at least one"):
+        live.start(db, w, empty)
+    show = _book(db, w, fed, roster)
+    live.start(db, w, show)
+    with pytest.raises(live.LiveShowError, match="already live"):
+        live.start(db, w, show)
+
+
+def test_cut_short_holds_the_rating_in_a_band(db):
+    w, fed, _, roster = _world(db)
+    show = _book(db, w, fed, roster, matches=1, promo=False)
+    live.start(db, w, show)
+    view = live.call_audible(db, w, show, "cut_short")
+    assert view["segments"][0]["audible"] == "Kept it short" and view["audibles_left"] == 2
+    live.step(db, w, show, _quiet)
+    match = db.get(MatchDB, live.sim.card_segments(db, show)[0].match_id)
+    assert 2.0 <= match.match_rating <= 3.5
+
+
+def test_change_finish_moves_the_planned_winner_and_costs_morale(db):
+    w, fed, _, roster = _world(db)
+    show = _book(db, w, fed, roster, matches=1, promo=False)
+    a, b = roster[0], roster[1]
+    a.morale = 60
+    db.flush()
+    live.start(db, w, show)
+    with pytest.raises(live.LiveShowError, match="already the planned finish"):
+        live.call_audible(db, w, show, "change_finish", wrestler_id=a.id)
+    live.call_audible(db, w, show, "change_finish", wrestler_id=b.id)
+    match = db.get(MatchDB, live.sim.card_segments(db, show)[0].match_id)
+    assert match.winner_id == b.id and a.morale == 60 - live.CHANGE_FINISH_MORALE
+    with pytest.raises(live.LiveShowError, match="already called an audible"):
+        live.call_audible(db, w, show, "cut_short")
+
+
+def test_run_in_comes_from_the_roster_and_costs_a_fee(db):
+    w, fed, other, roster = _world(db)
+    show = _book(db, w, fed, roster, matches=1, promo=False)
+    a, b, helper = roster[0], roster[1], roster[5]
+    fed.budget = 10000
+    outsider = intent_service.roster(db, w.id, other.id)[0]
+    db.flush()
+    live.start(db, w, show)
+    with pytest.raises(live.LiveShowError, match="isn't in this match"):
+        live.call_audible(db, w, show, "run_in", wrestler_id=a.id, for_wrestler_id=b.id)
+    with pytest.raises(live.LiveShowError, match="your own roster"):
+        live.call_audible(db, w, show, "run_in", wrestler_id=outsider.id, for_wrestler_id=b.id)
+    live.call_audible(db, w, show, "run_in", wrestler_id=helper.id, for_wrestler_id=b.id)
+    assert fed.budget == 10000 - live.RUN_IN_FEE
+    match = db.get(MatchDB, live.sim.card_segments(db, show)[0].match_id)
+    assert match.winner_id == b.id
+    log = live.narrative_logger(db, w)
+    live.step(db, w, show, log)
+    db.flush()
+    assert "ran in" in (match.finish_description or "")
+    assert db.query(GameNarrativeLogDB).filter_by(world_id=w.id, event_type="run_in").count() == 1
+
+
+def test_run_in_needs_the_money(db):
+    w, fed, _, roster = _world(db)
+    show = _book(db, w, fed, roster, matches=1, promo=False)
+    fed.budget = 100
+    db.flush()
+    live.start(db, w, show)
+    with pytest.raises(live.LiveShowError, match="budget can't cover"):
+        live.call_audible(db, w, show, "run_in", wrestler_id=roster[5].id, for_wrestler_id=roster[1].id)
+
+
+def test_three_audibles_a_show(db):
+    w, fed, _, roster = _world(db)
+    show = _book(db, w, fed, roster, matches=3, promo=False)
+    live.start(db, w, show)
+    for _ in range(3):
+        live.call_audible(db, w, show, "cut_short")
+        live.step(db, w, show, _quiet)
+    assert show.is_completed  # three matches, three steps
+
+
+def test_audible_needs_a_match_next(db):
+    w, fed, _, roster = _world(db)
+    show = show_service.create_show(db, w.id, fed.id, "Talk Show", game_date=w.current_game_date)
+    show_service.book_promo_segment(db, show.id, "Words.", wrestler_id=roster[0].id,
+                                    world_id=w.id, game_date=show.game_date)
+    db.flush()
+    live.start(db, w, show)
+    with pytest.raises(live.LiveShowError, match="isn't one"):
+        live.call_audible(db, w, show, "cut_short")
+
+
+def test_view_hides_unplayed_finishes_and_takes_reactions(db):
+    w, fed, _, roster = _world(db)
+    show = _book(db, w, fed, roster, matches=2, promo=False)
+    view = live.start(db, w, show)
+    assert "winner" not in view["segments"][0] and view["segments"][0]["title"].count(" vs ") == 1
+    first = view["segments"][0]["segment_id"]
+    with pytest.raises(live.LiveShowError, match="once a segment has run"):
+        live.react(db, show, "u1", first, "cheer")
+    view = live.step(db, w, show, _quiet)
+    assert view["segments"][0]["status"] == "done" and "winner" in view["segments"][0]
+    assert "winner" not in view["segments"][1]
+    live.react(db, show, "u1", first, "cheer")
+    view = live.react(db, show, "u1", first, "fire")
+    assert view["segments"][0]["reactions"] == {"cheer": 0, "fire": 1}
+    assert view["segments"][0]["your_reaction"] == "fire"
+
+
+def test_going_live_closes_pickem(db):
+    w, fed, _, roster = _world(db)
+    show = _book(db, w, fed, roster, matches=1, promo=False)
+    match_id = live.sim.card_segments(db, show)[0].match_id
+    db.add(UserDB(id="u-fan", username="fan", email="fan@example.test", password_hash="x"))
+    db.flush()
+    pickem_service.make_pick(db, w.id, "u-fan", show.id, match_id, roster[0].id)
+    live.start(db, w, show)
+    with pytest.raises(pickem_service.PickemError, match="closed"):
+        pickem_service.make_pick(db, w.id, "u-fan", show.id, match_id, roster[1].id)
+    assert pickem_service.card(db, w.id, show.id, "u-fan")["status"] == "live"
+
+
+# -- routes -----------------------------------------------------------------
+
+@pytest_asyncio.fixture
+async def api(tmp_path, monkeypatch):
+    db_path = tmp_path / "live.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    sessions = sessionmaker(bind=engine)
+    Base.metadata.create_all(engine)
+    with sessions() as db:
+        w, fed, other, roster = _world(db)
+        for uid in ("u-boss", "u-rival", "u-fan", "u-out"):
+            db.add(UserDB(id=uid, username=uid, email=f"{uid}@example.test", password_hash="x"))
+        db.flush()
+        db.add(PlayerDB(user_id="u-boss", world_id=w.id, player_type="promoter", federation_id=fed.id))
+        db.add(PlayerDB(user_id="u-rival", world_id=w.id, player_type="promoter", federation_id=other.id))
+        db.add(WorldSpectatorDB(world_id=w.id, user_id="u-fan"))
+        show = _book(db, w, fed, roster, matches=1, promo=False)
+        ids_ = {"world": w.id, "show": show.id, "b": roster[1].id}
+        db.commit()
+    tokens = {n: {"Authorization": f"Bearer {create_access_token({'sub': f'u-{n}'})}"}
+              for n in ("boss", "rival", "fan", "out")}
+
+    def override_db_sync():
+        with sessions() as db:
+            yield db
+
+    async def override_db():
+        async with async_sessionmaker(bind=auth_engine)() as db:
+            yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_db_sync)
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
+    client = TestClient(app, base_url="http://localhost", raise_server_exceptions=False)
+    try:
+        yield client, tokens, ids_, sessions
+    finally:
+        client.close()
+        await auth_engine.dispose()
+        engine.dispose()
+
+
+def test_routes_round_trip(api):
+    client, tokens, ids_, sessions = api
+    base = f"/game/worlds/{ids_['world']}/live"
+    show = f"{base}/{ids_['show']}"
+
+    tonight = client.get(base, headers=tokens["boss"]).json()["shows"]
+    assert [s["status"] for s in tonight if s["show_id"] == ids_["show"]] == ["not_started"]
+    assert all(s["show_id"] != ids_["show"] for s in client.get(base, headers=tokens["rival"]).json()["shows"])
+    assert client.get(show, headers=tokens["rival"]).status_code == 404
+    assert client.get(base, headers=tokens["out"]).status_code == 404
+
+    assert client.post(f"{show}/start", headers=tokens["rival"]).status_code == 403
+    r = client.post(f"{show}/start", headers=tokens["boss"])
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "live" and r.json()["you_run_it"] is True
+
+    fan_view = client.get(show, headers=tokens["fan"])
+    assert fan_view.status_code == 200 and fan_view.json()["you_run_it"] is False
+    assert client.post(f"{show}/audible", headers=tokens["fan"], json={"kind": "cut_short"}).status_code == 403
+    r = client.post(f"{show}/audible", headers=tokens["boss"],
+                    json={"kind": "change_finish", "wrestler_id": ids_["b"]})
+    assert r.status_code == 200, r.text
+    assert client.post(f"{show}/audible", headers=tokens["boss"], json={"kind": "cut_short"}).status_code == 409
+
+    r = client.post(f"{show}/next", headers=tokens["boss"])
+    assert r.status_code == 200 and r.json()["status"] == "finished"
+    seg = r.json()["segments"][0]["segment_id"]
+    r = client.post(f"{show}/react", headers=tokens["fan"], json={"segment_id": seg, "reaction": "fire"})
+    assert r.status_code == 200 and r.json()["segments"][0]["reactions"] == {"fire": 1}
+    assert client.post(f"{show}/next", headers=tokens["boss"]).status_code == 409
+    with sessions() as db:
+        assert db.get(ShowDB, ids_["show"]).is_completed
+        assert db.query(GameWrestlerDB).count() > 0
