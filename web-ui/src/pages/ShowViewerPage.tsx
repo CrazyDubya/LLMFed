@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
 import { backTarget } from '../utils/backTarget';
 import { api, ApiError, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';
@@ -66,10 +66,11 @@ type Show = Pick<ShowSummary,
 
 export default function ShowViewerPage() {
   const { showId } = useParams<{ showId: string }>();
-  const { state } = useLocation();
+  const [searchParams] = useSearchParams();
   const { playerType } = useGame();
-  const watchBack = typeof state?.watchWorldId === 'string'
-    ? { to: `/watch/${encodeURIComponent(state.watchWorldId)}`, label: 'Back to Watch' }
+  const watchWorldId = searchParams.get('watch');
+  const watchBack = watchWorldId
+    ? { to: `/watch/${encodeURIComponent(watchWorldId)}`, label: 'Back to Watch' }
     : null;
   const back = watchBack ?? backTarget(playerType);
   const queryClient = useQueryClient();
