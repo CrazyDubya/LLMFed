@@ -364,8 +364,9 @@ class TestWorldTicker:
         assert not injured.is_injured
         assert not match.is_completed
 
-    def test_tick_runs_match_on_competitor_injury_return_date(self, db_session, world_with_player):
+    def test_tick_runs_match_on_competitor_injury_return_date(self, db_session, world_with_player, monkeypatch):
         db_session.autoflush = False
+        monkeypatch.setattr("core_engine.match_aftermath.BOTCH_BASE_INJURY_RISK", 0)
         world, player = world_with_player
         show = create_show(db_session, world.id, player.federation_id, "Return Show", game_date="2026-01-02")
         returning = GameWrestlerDB(world_id=world.id, name="Returning competitor")
