@@ -79,7 +79,8 @@ def books_show(db: Session, user_id: str, show: ShowDB) -> bool:
 
 
 def _open(show: ShowDB) -> bool:
-    return not show.is_completed and not show.is_canceled
+    """Picks close when the show runs, is called off, or goes live."""
+    return not show.is_completed and not show.is_canceled and not show.live_state
 
 
 def _show(db: Session, world_id: str, show_id: str) -> ShowDB:
@@ -143,7 +144,7 @@ def clear_pick(db: Session, world_id: str, user_id: str, show_id: str, match_id:
 
 def settle_show(db: Session, show: ShowDB) -> int:
     """Score every open pick on a show that has run or was called off. Safe to call again."""
-    if _open(show):
+    if not show.is_completed and not show.is_canceled:
         return 0
     picks = db.query(PickemPickDB).filter(
         PickemPickDB.show_id == show.id, PickemPickDB.result.is_(None)).all()
@@ -223,7 +224,8 @@ def card(db: Session, world_id: str, show_id: str, user_id: str) -> Dict:
         "show_id": show.id,
         "name": show.name,
         "game_date": show.game_date,
-        "status": "open" if open_show else ("canceled" if show.is_canceled else "completed"),
+        "status": "open" if open_show else ("canceled" if show.is_canceled else
+                                            "completed" if show.is_completed else "live"),
         "you_book_it": books_show(db, user_id, show),
         "points_right": POINTS_RIGHT,
         "points_underdog": POINTS_UNDERDOG,
@@ -235,6 +237,7 @@ def upcoming(db: Session, world_id: str, user_id: str, limit: int = 6) -> List[D
     """Shows still open for picks, soonest first, with how many of their matches this user has called."""
     shows = db.query(ShowDB).filter(
         ShowDB.world_id == world_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
+        ShowDB.live_state.is_(None),
     ).order_by(ShowDB.game_date, ShowDB.created_at).limit(limit * 3).all()
     out = []
     for show in shows:
