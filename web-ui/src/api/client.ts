@@ -425,7 +425,7 @@ export interface ShowPreset extends Pick<ShowSummary, 'id' | 'name' | 'show_type
   slots: (SlotFormat & { segment_type: string; position: number; planned_duration_minutes: number })[];
 }
 
-export type TournamentFormat = 'single_elimination' | 'double_elimination';
+export type TournamentFormat = 'single_elimination' | 'double_elimination' | 'round_robin';
 
 export interface TournamentSummary {
   tournament_id: string;
@@ -444,6 +444,7 @@ export interface TournamentBout {
   status: 'waiting' | 'ready' | 'booked' | 'completed' | 'bye' | 'skipped';
   participant_a_id: string | null;
   participant_b_id: string | null;
+  entrant_ids?: string[];
   winner_id: string | null;
   show_id?: string;
   show_name?: string;
@@ -455,6 +456,7 @@ export interface Tournament extends TournamentSummary {
   winner_id: string | null;
   participants: { wrestler_id: string; name: string; seed: number }[];
   bouts: TournamentBout[];
+  standings?: { wrestler_id: string; name: string; wins: number; draws: number; losses: number; points: number }[];
 }
 
 export interface Championship {
