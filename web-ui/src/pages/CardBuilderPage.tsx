@@ -147,6 +147,11 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         value: `${w.id}:${alignment}`, wrestlerId: w.id, alignment, label: `${w.name} turns ${alignment}`,
       })));
   const selectedTurn = promoTurnOptions.find(option => option.value === promoTurn);
+  const updatePromoCast = (speaker: string, target: string) => {
+    setPromoWrestler(speaker);
+    setPromoTarget(target);
+    if (selectedTurn?.wrestlerId !== speaker && selectedTurn?.wrestlerId !== target) setPromoTurn('');
+  };
 
   const [loading, setLoading] = useState(true);
   const [booking, setBooking] = useState(false);
@@ -684,9 +689,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       value={promoWrestler}
                       onChange={e => {
                         const speaker = e.target.value;
-                        setPromoWrestler(speaker);
-                        setPromoTurn('');
-                        if (speaker === promoTarget) setPromoTarget('');
+                        updatePromoCast(speaker, speaker === promoTarget ? '' : promoTarget);
                       }}
                     >
                       <option value="">Select wrestler...</option>
@@ -700,10 +703,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                     <select
                       className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       value={promoTarget}
-                      onChange={e => {
-                        setPromoTarget(e.target.value);
-                        setPromoTurn('');
-                      }}
+                      onChange={e => updatePromoCast(promoWrestler, e.target.value)}
                     >
                       <option value="">No target</option>
                       {roster.filter(w => w.id !== promoWrestler).map(w => (

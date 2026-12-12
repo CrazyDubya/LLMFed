@@ -9,7 +9,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('books the selected NPC turn and excludes player wrestlers and the current alignment', async () => {
+function renderCardBuilder() {
   const post = vi.fn();
   const responses: Record<string, unknown> = {
     '/game/auth/me': { id: 'user', username: 'promoter' },
@@ -30,7 +30,11 @@ it('books the selected NPC turn and excludes player wrestlers and the current al
     .forEach(([key, value]) => localStorage.setItem(key, value));
   window.history.replaceState(null, '', '/show/show/book');
   render(<App />);
+  return post;
+}
 
+it('books the selected NPC turn and excludes player wrestlers and the current alignment', async () => {
+  const post = renderCardBuilder();
   fireEvent.click(await screen.findByRole('button', { name: '+ Add Promo Segment' }));
   fireEvent.change(screen.getByDisplayValue('Select wrestler...'), { target: { value: 'player' } });
   const turn = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Booked promo turn (NPCs only)' });
@@ -46,4 +50,21 @@ it('books the selected NPC turn and excludes player wrestlers and the current al
     turn_wrestler_id: 'npc', turn_alignment: 'face',
   });
   await screen.findByRole('button', { name: '+ Add Promo Segment' });
+});
+
+it('preserves a booked speaker turn when adding a target', async () => {
+  const post = renderCardBuilder();
+  fireEvent.click(await screen.findByRole('button', { name: '+ Add Promo Segment' }));
+  fireEvent.change(screen.getByDisplayValue('Select wrestler...'), { target: { value: 'npc' } });
+  const turn = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Booked promo turn (NPCs only)' });
+  fireEvent.change(turn, { target: { value: within(turn).getByRole<HTMLOptionElement>('option', {
+    name: 'Rex turns face',
+  }).value } });
+  fireEvent.change(screen.getByDisplayValue('No target'), { target: { value: 'player' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Book Promo' }));
+  await screen.findByRole('button', { name: '+ Add Promo Segment' });
+  expect(post).toHaveBeenCalledWith({
+    wrestler_id: 'npc', target_wrestler_id: 'player',
+    turn_wrestler_id: 'npc', turn_alignment: 'face',
+  });
 });
