@@ -93,6 +93,8 @@ class WorldCreate(BaseModel):
     # Build the world around a description ("1987 territory days"), or start a scenario.
     premise: Optional[str] = Field(default=None, max_length=500)
     scenario: Optional[str] = Field(default=None, max_length=40)
+    # Give the world a past before play starts: 0, 10, 20 or 30 years of history.
+    history_years: int = Field(default=0, ge=0, le=30)
 
 
 class WorldResponse(BaseModel):

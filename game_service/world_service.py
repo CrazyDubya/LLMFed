@@ -291,14 +291,14 @@ def _generate_npc_wrestler(world_id: str, year: int = 2026, plan=None) -> tuple:
 def create_world(db: Session, name: str, description: str = None,
                  is_multiplayer: bool = False, max_players: int = 1,
                  world_config: dict = None, host_user_id: str = None,
-                 premise: str = None, scenario: str = None) -> WorldDB:
+                 premise: str = None, scenario: str = None, history_years: int = 0) -> WorldDB:
     """Create a new game world with NPC federations and wrestlers.
 
     ``premise`` builds the world around a description (game_service.world_blueprint);
     ``scenario`` starts one of the hand-made scenarios (game_service.scenario_service).
     """
     world = _stage_world(db, name, description, is_multiplayer, max_players, world_config, host_user_id,
-                         premise=premise, scenario=scenario)
+                         premise=premise, scenario=scenario, history_years=history_years)
     db.commit()
     db.refresh(world)
     logger.info("Created world '%s'", name)
@@ -308,12 +308,15 @@ def create_world(db: Session, name: str, description: str = None,
 def _stage_world(db: Session, name: str, description: str = None,
                  is_multiplayer: bool = False, max_players: int = 1,
                  world_config: dict = None, host_user_id: str = None,
-                 premise: str = None, scenario: str = None) -> WorldDB:
-    from game_service import scenario_service
+                 premise: str = None, scenario: str = None, history_years: int = 0) -> WorldDB:
+    from game_service import history_service, scenario_service
 
     config = dict(world_config or {})
     config.pop("blueprint", None)
     config.pop(scenario_service.CONFIG_KEY, None)  # set only by the server
+    config.pop(history_service.CONFIG_KEY, None)
+    if history_years not in history_service.HISTORY_CHOICES:
+        raise ValueError("History runs 0, 10, 20 or 30 years.")
     picked = scenario_service.get(scenario) if scenario else None
     if scenario and picked is None:
         raise ValueError(f"Unknown scenario: {scenario}")
@@ -337,6 +340,10 @@ def _stage_world(db: Session, name: str, description: str = None,
     with rng.seeded(seed, "create", world_id=world.id):
         blueprint = _blueprint_for(db, world, premise)
         _populate_world(db, world, blueprint)
+    if history_years:
+        db.flush()
+        with rng.seeded(seed, "history", world_id=world.id):
+            history_service.chronicle(db, world, history_years)
     if picked is not None:
         scenario_service.start(world, picked)
     return world

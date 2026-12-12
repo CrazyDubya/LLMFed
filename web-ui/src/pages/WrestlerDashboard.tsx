@@ -20,6 +20,7 @@ import LLMPanel from '../components/LLMPanel';
 import MultiplayerPanel from '../components/MultiplayerPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import PromoBattlePanel from '../components/PromoBattlePanel';
+import HistoryPanel from '../components/HistoryPanel';
 
 const goalLabels = new Map([
   ['main_event_ppv', 'Main event a PPV'],
@@ -385,6 +386,7 @@ export default function WrestlerDashboard() {
               )}
             </section>
             <CareerSoFar wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
+            <HistoryPanel worldId={worldId} />
             <CareerModePanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
           </div>
         )}
