@@ -99,6 +99,8 @@ it('lets the promoter reorder seeds and posts that order', async () => {
 });
 
 it('creates a six-entrant round-robin league and shows its standings and decider', async () => {
+  const federationId = 'league-fed';
+  const leagueBase = `/game/worlds/w/federations/${federationId}/tournaments`;
   const roster = ['Alice', 'Bob', 'Cara', 'Dee', 'Eli', 'Finn', 'Gia'].map((name, index) =>
     ({ id: String(index), name, is_active: true, world_id: 'w' }));
   const league = {
@@ -112,10 +114,10 @@ it('creates a six-entrant round-robin league and shows its standings and decider
   };
   const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
     if (path === '/game/auth/me') return Response.json({ id: 'promoter' });
-    if (path === `${base}?offset=0`) return Response.json([]);
-    if (path === '/game/federations/f/roster') return Response.json(roster);
-    if (path === base && init?.method === 'POST' || path === `${base}/cup`) return Response.json(league);
-    if (path.startsWith('/game/federations/f/shows')) return Response.json([]);
+    if (path === `${leagueBase}?offset=0`) return Response.json([]);
+    if (path === `/game/federations/${federationId}/roster`) return Response.json(roster);
+    if (path === leagueBase && init?.method === 'POST' || path === `${leagueBase}/cup`) return Response.json(league);
+    if (path.startsWith(`/game/federations/${federationId}/shows`)) return Response.json([]);
     if (path === '/game/worlds/w') return Response.json({ current_game_date: '2026-01-01' });
     return new Response(null, { status: 404 });
   });
@@ -123,7 +125,7 @@ it('creates a six-entrant round-robin league and shows its standings and decider
   vi.stubGlobal('WebSocket', class { close() {} });
   localStorage.setItem('token', 'test-token');
   localStorage.setItem('worldId', 'w');
-  localStorage.setItem('federationId', 'f');
+  localStorage.setItem('federationId', federationId);
   localStorage.setItem('playerType', 'promoter');
   window.history.replaceState(null, '', '/tournaments');
   render(<App />);
@@ -135,7 +137,7 @@ it('creates a six-entrant round-robin league and shows its standings and decider
   expect((screen.getByRole('checkbox', { name: 'Gia' }) as HTMLInputElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Create tournament' }));
   await screen.findByRole('heading', { name: 'Summer League' });
-  const post = fetcher.mock.calls.find(([path, init]) => path === base && init?.method === 'POST');
+  const post = fetcher.mock.calls.find(([path, init]) => path === leagueBase && init?.method === 'POST');
   expect(JSON.parse(String(post?.[1]?.body))).toEqual({
     name: 'Summer League', format: 'round_robin', wrestler_ids: ['0', '1', '2', '3', '4', '5'],
   });
