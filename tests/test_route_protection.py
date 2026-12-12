@@ -339,6 +339,19 @@ def _seed(w: World) -> None:
         db.add(conf)
         db.flush()
         ids["conference_id"] = conf.id
+    with w.sessions.begin() as db:
+        from game_service import rival_service
+        from models.game_models import InvasionDB
+        world_row = db.get(WorldDB, wid)
+        rival_service.ensure_rivals(db, world_row)
+        rival_fed = rival_service._ai_feds(db, wid)[0]
+        ids["rival_id"] = rival_fed.id
+        invasion = InvasionDB(world_id=wid, invader_federation_id=rival_fed.id, target_federation_id=fid,
+                              show_id=ids["show_id"], wrestler_ids=[], planned_date=today,
+                              show_date=ids["later"], reason="grudge", status="planned")
+        db.add(invasion)
+        db.flush()
+        ids["invasion_id"] = invasion.id
     ids["bot_token"] = bot["token"]
 
     invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)
