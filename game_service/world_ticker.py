@@ -1286,6 +1286,12 @@ class WorldTicker:
         except Exception as e:
             logger.error("Intent expiry failed: %s", e, exc_info=True)
         try:
+            from game_service import promo_battle_service
+            for battle in promo_battle_service.expire_battles(self.db, self.world):
+                self.events.append(f"[PROMO] {battle.verdict}")
+        except Exception as e:
+            logger.error("Promo battle expiry failed: %s", e, exc_info=True)
+        try:
             from game_service.character_agent import tick_character_agency
             agent_events = tick_character_agency(
                 self.db, self.world.id, game_date,

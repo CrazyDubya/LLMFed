@@ -105,6 +105,41 @@ export interface ContractRenewal {
   rival_bid?: boolean;
 }
 
+export interface BattlePromo {
+  id: string;
+  content: string;
+  quality: number | null;
+  crowd_reaction: string | null;
+  judge_score: number | null;
+  judge_reason: string | null;
+  judge_source: 'rules' | 'llm' | null;
+  written_by_player: boolean;
+}
+
+export interface PromoBattle {
+  id: string;
+  status: 'open' | 'judged' | 'expired';
+  challenger: { id: string; name: string } | null;
+  opponent: { id: string; name: string } | null;
+  challenger_promo: BattlePromo | null;
+  response_promo: BattlePromo | null;
+  challenger_score: number | null;
+  opponent_score: number | null;
+  winner_wrestler_id: string | null;
+  verdict: string | null;
+  effects: Record<string, unknown> | null;
+  started_tick: number;
+  expires_tick: number;
+  game_date: string | null;
+  you_can_answer: boolean;
+}
+
+export interface PromoBattleList {
+  answer_days: number;
+  sways_matches: boolean;
+  battles: PromoBattle[];
+}
+
 export type TalkApproach = 'praise' | 'listen' | 'promise_match' | 'promise_title_shot' | 'discuss_contract';
 
 export interface BackstageTalk {
@@ -1229,6 +1264,18 @@ export const api = {
     request<WrestlerIntent>(`/intents/${encodeURIComponent(intentId)}/resolve`, {
       method: 'POST', body: JSON.stringify({ decision, ...(note ? { note } : {}) }),
     }),
+  // Promo battles
+  listPromoBattles: (worldId: string, wrestlerId?: string, signal?: AbortSignal) =>
+    request<PromoBattleList>(`/worlds/${encodeURIComponent(worldId)}/promo-battles${wrestlerId ? `?wrestler_id=${encodeURIComponent(wrestlerId)}` : ''}`, { signal }),
+
+  startPromoBattle: (worldId: string, body: { challenger_wrestler_id: string; opponent_wrestler_id: string; content: string; promo_type?: string }) =>
+    request<PromoBattle>(`/worlds/${encodeURIComponent(worldId)}/promo-battles`, { method: 'POST', body: JSON.stringify(body) }),
+
+  answerPromoBattle: (worldId: string, battleId: string, content: string) =>
+    request<PromoBattle>(`/worlds/${encodeURIComponent(worldId)}/promo-battles/${encodeURIComponent(battleId)}/answer`, {
+      method: 'POST', body: JSON.stringify({ content }),
+    }),
+
   // Contract renewals
   getFederationTalks: (fedId: string, signal?: AbortSignal) =>
     request<FederationTalks>(`/federations/${encodeURIComponent(fedId)}/talks`, { signal }),

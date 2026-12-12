@@ -731,6 +731,9 @@ class PromoResponse(BaseModel):
     quality_rating: Optional[float]
     game_date: Optional[str]
     is_player_written: bool
+    judge_score: Optional[float] = None
+    judge_reason: Optional[str] = None
+    judge_source: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
