@@ -493,7 +493,7 @@ it('distinguishes same-name show presets and applies or deletes the selected ID'
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
   await screen.findByRole('heading', { name: 'Summit Wrestling' });
-  fireEvent.click(screen.getByRole('button', { name: 'Shows' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Shows' }));
 
   const picker = screen.getByLabelText('Show preset');
   await within(picker).findAllByRole('option', { name: /^Friday Live/ });

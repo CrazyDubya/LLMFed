@@ -31,7 +31,7 @@ from models.federation_models import ContractRenewalDB
 from models.core_models import UserDB, WorldSpectatorDB
 from models.db_models import Base
 from models.game_models import (
-    ChampionshipDB, ContractDB, GameWrestlerDB, MatchDB, WorldDB,
+    ChampionshipDB, ContractDB, GameWrestlerDB, MatchDB, PlayerActionDB, WorldDB,
 )
 
 OWNER, OUTSIDER = "owner-user", "outsider-user"
@@ -205,6 +205,14 @@ def _seed(w: World) -> None:
     ids["wrestlers"] = wrestlers
     titles = w.ok(c.get(f"/game/federations/{fid}/championships"))
     ids["championship_id"] = titles[0]["id"]
+
+    with w.sessions.begin() as db:
+        action = PlayerActionDB(
+            world_id=wid, player_id=player["id"], action_type="train", action_data={}, status="completed",
+        )
+        db.add(action)
+        db.flush()
+        ids["action_id"] = action.id
 
     with w.sessions() as db:
         today = db.get(WorldDB, wid).current_game_date

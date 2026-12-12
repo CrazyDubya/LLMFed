@@ -68,6 +68,7 @@ def _private_reads(world_id, fed_id):
     return [
         f"/game/federations/{fed_id}/scouting-shortlist",
         f"/game/worlds/{world_id}/federations/{fed_id}/audience",
+        f"/game/worlds/{world_id}/federations/{fed_id}/audience/current",
         f"/game/analytics/world/{world_id}/federation/{fed_id}",
         f"/game/federations/{fed_id}/vision",
         f"/game/federations/{fed_id}/intents",
@@ -81,13 +82,13 @@ def test_a_rival_cant_read_another_promotions_private_plans(world):
     for path in _private_reads(world_id, feds[HOST]):
         assert as_user(GUEST).get(path).status_code in (403, 404), path
         assert as_user(HOST).get(path).status_code == 200, path
-    for path in _private_reads(world_id, feds[HOST])[:3]:
+    for path in _private_reads(world_id, feds[HOST])[:4]:
         assert as_user(ADMIN).get(path).status_code == 200, path
 
 
 def test_an_ai_run_promotion_stays_readable_to_every_player(world):
     as_user, sessions, world_id, feds = world
-    for path in _private_reads(world_id, feds["npc"])[:3]:
+    for path in _private_reads(world_id, feds["npc"])[:4]:
         assert as_user(GUEST).get(path).status_code == 200, path
         assert as_user(HOST).get(path).status_code == 200, path
 
