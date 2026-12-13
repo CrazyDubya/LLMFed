@@ -143,7 +143,7 @@ function TournamentHub({ scope }: { scope: Scope }) {
                   const wrestler = roster.data?.find(w => w.id === id);
                   const name = wrestler?.name ?? id;
                   return (
-                    <li key={id} className="flex items-center gap-3 rounded-lg border border-gray-800 bg-[#121219] px-3 py-2">
+                    <li key={id} className="flex items-center gap-3 rounded-lg border border-gray-800 bg-inset px-3 py-2">
                       <span className="w-14 shrink-0 text-sm font-semibold text-amber-300">Seed {index + 1}</span>
                       <span className="grow truncate">{name}</span>
                       {(['up', 'down'] as const).map(direction => (

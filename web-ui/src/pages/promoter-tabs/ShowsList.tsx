@@ -63,11 +63,11 @@ function UpcomingShow({ show, today }: { show: ListedShow; today: string }) {
   const when = whenLabel(show.game_date, today);
   return (
     <article aria-labelledby={`show-${show.id}`}
-      className={`rounded-lg border bg-panel p-4 ${isEmpty ? 'border-red-800/70' : 'border-gray-800'}`}>
+      className={`paper rounded-lg border p-4 ${isEmpty ? 'border-red-800/70' : 'border-gray-800'}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 id={`show-${show.id}`} className="font-medium text-white">{show.name}</h3>
+            <h3 id={`show-${show.id}`} className="font-display text-lg font-normal uppercase tracking-wide text-gray-50 [font-synthesis:none]">{show.name}</h3>
             {isEmpty && <Badge tone="red">Empty card</Badge>}
           </div>
           <p className="text-sm text-gray-400">
@@ -94,9 +94,9 @@ function UpcomingShow({ show, today }: { show: ListedShow; today: string }) {
 function PastShow({ show }: { show: ListedShow }) {
   return (
     <article aria-labelledby={`show-${show.id}`}
-      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-800 bg-panel p-4">
+      className="paper flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-800 p-4">
       <div className="min-w-0">
-        <h3 id={`show-${show.id}`} className="font-medium text-white">{show.name}</h3>
+        <h3 id={`show-${show.id}`} className="font-display text-lg font-normal uppercase tracking-wide text-gray-50 [font-synthesis:none]">{show.name}</h3>
         <p className="text-sm text-gray-400">
           {show.game_date}{show.venue ? ` · ${show.venue}` : ''} · {show.show_type}
         </p>

@@ -3,3 +3,4 @@
 - **Square corners and hard shadows:** corners are square apart from pills and dots, and panels and main buttons carry a hard offset shadow like a pasted-up print. Main buttons read in capitals.
 - **Warm greys:** the grey ramp takes Tailwind's warm stone values at the same lightness, so text contrast is unchanged. The last few hard-coded blue-black panels now use the colour tokens.
 - **Navigation:** the sidebar marks the current screen with a rust bar, and the phone bottom bar sits under a cream rule.
+- **Cream show cards:** each show in your Shows list and in the all-shows page is a cream poster card with its name in Anton capitals and a hard black shadow. Inside a card the greys and status colours switch to dark ink shades, all at least 4.5:1 on the cream. Every other screen stays on warm black.

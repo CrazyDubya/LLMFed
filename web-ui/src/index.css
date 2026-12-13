@@ -118,3 +118,54 @@ body {
     }
   }
 }
+
+/*
+ * Cream poster paper, used for show cards only. Inside a .paper element the
+ * grey ramp runs the other way (light greys become dark ink) and the light
+ * status colours become dark ones, so existing text-gray-400, text-red-300,
+ * badge and border classes stay readable on cream without per-screen edits.
+ * Every text colour here is at least 4.5:1 on the paper and on its tinted
+ * badge backgrounds.
+ */
+@layer components {
+  .paper {
+    --color-panel: var(--color-paper);
+    --color-surface: #e6dcc6;
+    --color-inset: #e6dcc6;
+    --color-line: var(--color-paper-rule);
+
+    --color-gray-50: var(--color-ink);
+    --color-gray-100: var(--color-ink);
+    --color-gray-200: var(--color-ink);
+    --color-gray-300: #2c2622;
+    --color-gray-400: #4d443b;
+    --color-gray-500: var(--color-ink-muted);
+    --color-gray-600: #8a7d6c;
+    --color-gray-700: var(--color-paper-rule);
+    --color-gray-800: #ddd0b5;
+    --color-gray-900: #e6dcc6;
+    --color-gray-950: #ebe2cd;
+
+    --color-amber-300: #982c15;
+    --color-amber-400: #982c15;
+    --color-amber-900: #e8b49f;
+    --color-red-300: #8f1d14;
+    --color-red-400: #8f1d14;
+    --color-red-800: #b4472f;
+    --color-red-900: #e8a493;
+    --color-green-300: #2b5d23;
+    --color-green-400: #2b5d23;
+    --color-green-900: #b5cf9a;
+    --color-blue-300: #1f4a7a;
+    --color-blue-400: #1f4a7a;
+    --color-blue-900: #a9c0dd;
+    --color-purple-300: #5b2d7a;
+    --color-purple-900: #c8b0dc;
+    --color-cyan-300: #1d5a60;
+    --color-cyan-900: #a3cfd2;
+
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    box-shadow: var(--shadow-poster);
+  }
+}
