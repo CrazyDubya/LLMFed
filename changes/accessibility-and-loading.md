@@ -1,0 +1,7 @@
+- **Labels on fields:** 26 form labels on the setup, card builder, storyline, relationship, faction and scheduler forms are now tied to their fields, and the sign-in fields, training picker and faction member picker have names, so screen readers announce what each field is for.
+- **Wrestler tabs:** the wrestler screen's Stats, Train, Career and World switcher is a real tab set, so arrow keys move between tabs and screen readers say which one is open.
+- **Ask before dissolving:** dissolving a faction asks in place ("Dissolve X? This can't be undone.") instead of a browser pop-up. Focus goes to Cancel, and Escape backs out.
+- **Easier-to-read grey text:** the mid grey used for small notes is lifted so it reads at 4.5:1 or better on panels and surfaces (it was about 3.6:1). The darker grey that some notes used now uses the same lifted grey.
+- **Focus ring everywhere:** every control shows a rust ring when the keyboard lands on it, not only buttons and tabs.
+- **Loading placeholders:** panels and screen titles that said "Loading…" show grey placeholder bars instead, and still tell screen readers they are loading.
+- **Empty lists say what to do:** empty promo battle, request, shortlist, offer, event and audience lists now say how to fill them.

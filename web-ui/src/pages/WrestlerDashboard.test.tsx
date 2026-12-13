@@ -3,6 +3,9 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
 
+// The training receipt, not a loading placeholder (which is also a status).
+const trainingReceipt = () => screen.queryAllByRole('status').find(el => !(el.textContent ?? '').startsWith('Loading'));
+
 afterEach(() => {
   cleanup();
   localStorage.clear();
@@ -82,7 +85,7 @@ it.each([
   window.history.replaceState(null, '', '/wrestler');
   render(<App />);
   await screen.findByRole('heading', { name: 'Alex Summit' });
-  fireEvent.click(screen.getByRole('button', { name: /Career/ }));
+  fireEvent.click(screen.getByRole('tab', { name: /Career/ }));
   expect(screen.getByText('Contract:').textContent).toBe(`Contract: ${contract}`);
   expect(screen.getByText('Championships:').textContent).toBe(`Championships: ${titles.length}`);
   expect(screen.getByText('Years Active').previousElementSibling?.textContent).toBe(String(years));
@@ -135,7 +138,7 @@ async function renderTrainingDashboard() {
   window.history.replaceState(null, '', '/wrestler');
   render(<App />);
   await screen.findByRole('heading', { name: 'Alex Summit' });
-  fireEvent.click(screen.getByRole('button', { name: 'Train' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Train' }));
   const train = screen.getByRole<HTMLButtonElement>('button', { name: 'Train!' });
   return { action, tick, submitAction, advanceWorld, getAction, train };
 }
@@ -166,7 +169,7 @@ it('reenables Train without advancing the day when the training request fails', 
   expect(screen.getByText('Could not train')).toBeDefined();
   expect(advanceWorld).not.toHaveBeenCalled();
   expect(train.disabled).toBe(false);
-  expect(screen.queryByRole('status')?.textContent ?? '').toBe('');
+  expect(trainingReceipt()?.textContent ?? '').toBe('');
 });
 
 it.each([
@@ -181,12 +184,12 @@ it.each([
     : Response.json({ id: 'training', status }));
   fireEvent.click(train);
   await act(async () => action.resolve(Response.json({ id: 'training', status: 'pending' }, { status: 202 })));
-  expect(screen.getByRole('status').textContent).toBe('Training stamina: pending.');
+  expect(trainingReceipt()?.textContent).toBe('Training stamina: pending.');
   expect(getAction).not.toHaveBeenCalled();
   await act(async () => tick.resolve(Response.json({ current_tick: 1 })));
 
   expect(getAction).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole('status').textContent).toBe(`Training stamina: ${text}`);
+  expect(trainingReceipt()?.textContent).toBe(`Training stamina: ${text}`);
   expect(screen.queryByText(/Internal lookup error/)).toBeNull();
 });
 
@@ -202,11 +205,11 @@ it.each([
   fireEvent.click(train);
   await act(async () => action.resolve(Response.json({ id: 'training', status: 'pending' }, { status: 202 })));
   await act(async () => tick.resolve(Response.json({ current_tick: 1 })));
-  expect(screen.getByRole('status').textContent).toBe(`Training stamina: ${text}`);
+  expect(trainingReceipt()?.textContent).toBe(`Training stamina: ${text}`);
 
   advanceWorld.mockResolvedValueOnce(Response.json({ current_tick: 2 }));
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Next Day' })));
-  expect(screen.getByRole('status').textContent).toBe('Training stamina: completed.');
+  expect(trainingReceipt()?.textContent).toBe('Training stamina: completed.');
   expect(submitAction).toHaveBeenCalledTimes(1);
   expect(advanceWorld).toHaveBeenCalledTimes(2);
 });
@@ -296,7 +299,7 @@ async function renderRefreshDashboard() {
 
 it('refreshes career goal progress when the world ticks', async () => {
   const { burst, setGoalResponse } = await renderRefreshDashboard();
-  fireEvent.click(screen.getByRole('button', { name: 'Career' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Career' }));
   expect(screen.getByText('Prove myself')).toBeDefined();
   expect(screen.getByText('30%')).toBeDefined();
 
@@ -308,7 +311,7 @@ it('refreshes career goal progress when the world ticks', async () => {
 
 it('keeps the career overview available and retries only goals if their request fails', async () => {
   const { burst, setGoalResponse } = await renderRefreshDashboard();
-  fireEvent.click(screen.getByRole('button', { name: 'Career' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Career' }));
   setGoalResponse(() => Response.json({}, { status: 500 }));
   await act(async () => burst(7));
   expect(screen.getByText('Career Overview')).toBeDefined();

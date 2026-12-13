@@ -44,7 +44,7 @@ it('cuts a promo against a rival, never against your own wrestler', async () => 
   mockLists([]);
   const start = vi.spyOn(api, 'startPromoBattle').mockResolvedValue(judged);
   render(<PromoBattlePanel worldId="w" speakers={[{ id: 'kid', name: 'Danny Burns' }]} />);
-  expect(await screen.findByText('No promo battles yet.')).toBeDefined();
+  expect(await screen.findByText('No promo battles yet. Cut a promo at a rival to start one.')).toBeDefined();
   const rival = screen.getByLabelText('Rival') as HTMLSelectElement;
   await waitFor(() => expect(rival.options.length).toBe(3));
   expect(Array.from(rival.options).map(o => o.value)).not.toContain('kid');

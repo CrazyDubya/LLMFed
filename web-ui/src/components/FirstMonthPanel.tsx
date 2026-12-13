@@ -75,7 +75,7 @@ export default function FirstMonthPanel({ worldId, dayKey, onOpen }: FirstMonthP
           const tab = screenTab(g.screen);
           return (
             <li key={g.key} className="flex items-center gap-2 text-xs">
-              <span aria-hidden="true" className={g.done ? 'text-green-400' : 'text-gray-600'}>{g.done ? '✓' : '○'}</span>
+              <span aria-hidden="true" className={g.done ? 'text-green-400' : 'text-gray-500'}>{g.done ? '✓' : '○'}</span>
               {tab && !g.done ? (
                 <button type="button" className="text-gray-200 underline decoration-gray-600 hover:text-amber-300"
                   onClick={() => onOpen(tab)}>{g.label}</button>

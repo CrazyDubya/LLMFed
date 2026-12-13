@@ -434,8 +434,8 @@ export default function GameSetupPage() {
             </div>
             <div className="space-y-4">
               <div>
-                <label className="text-sm text-gray-400 block mb-1">Federation Name</label>
-                <input
+                <label htmlFor="setup-federation-name" className="text-sm text-gray-400 block mb-1">Federation Name</label>
+                <input id="setup-federation-name"
                   type="text"
                   value={fedName}
                   onChange={e => setFedName(e.target.value)}
@@ -444,8 +444,8 @@ export default function GameSetupPage() {
                 />
               </div>
               <div>
-                <label className="text-sm text-gray-400 block mb-1">Description</label>
-                <textarea
+                <label htmlFor="setup-description" className="text-sm text-gray-400 block mb-1">Description</label>
+                <textarea id="setup-description"
                   value={fedDesc}
                   onChange={e => setFedDesc(e.target.value)}
                   className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none h-24 resize-none"
@@ -472,8 +472,8 @@ export default function GameSetupPage() {
             </div>
             <div className="space-y-4">
               <div>
-                <label className="text-sm text-gray-400 block mb-1">Ring Name</label>
-                <input
+                <label htmlFor="setup-ring-name" className="text-sm text-gray-400 block mb-1">Ring Name</label>
+                <input id="setup-ring-name"
                   type="text"
                   value={wrestlerName}
                   onChange={e => setWrestlerName(e.target.value)}
@@ -482,8 +482,8 @@ export default function GameSetupPage() {
                 />
               </div>
               <div>
-                <label className="text-sm text-gray-400 block mb-1">Gimmick / Character</label>
-                <textarea
+                <label htmlFor="setup-gimmick-character" className="text-sm text-gray-400 block mb-1">Gimmick / Character</label>
+                <textarea id="setup-gimmick-character"
                   value={wrestlerGimmick}
                   onChange={e => setWrestlerGimmick(e.target.value)}
                   className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none h-20 resize-none"
@@ -492,8 +492,8 @@ export default function GameSetupPage() {
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="text-sm text-gray-400 block mb-1">Wrestling Style</label>
-                  <select
+                  <label htmlFor="setup-wrestling-style" className="text-sm text-gray-400 block mb-1">Wrestling Style</label>
+                  <select id="setup-wrestling-style"
                     value={wrestlerStyle}
                     onChange={e => setWrestlerStyle(e.target.value)}
                     className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
@@ -507,8 +507,8 @@ export default function GameSetupPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="text-sm text-gray-400 block mb-1">Alignment</label>
-                  <select
+                  <label htmlFor="setup-alignment" className="text-sm text-gray-400 block mb-1">Alignment</label>
+                  <select id="setup-alignment"
                     value={alignment}
                     onChange={e => setAlignment(e.target.value)}
                     className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"

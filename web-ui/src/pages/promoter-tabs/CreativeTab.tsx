@@ -124,7 +124,7 @@ function TierBoard({ plan, saving, onSave }: Pick<Props, 'saving' | 'onSave'> & 
             <span className="font-semibold text-gray-300">{t.label}</span> · expects popularity around {t.expected_popularity}
           </p>
           {t.wrestlers.length === 0 ? (
-            <p className="mt-1 text-xs text-gray-600">Nobody here.</p>
+            <p className="mt-1 text-xs text-gray-500">Nobody here.</p>
           ) : (
             <ul className="mt-1 space-y-1">
               {t.wrestlers.map(w => (

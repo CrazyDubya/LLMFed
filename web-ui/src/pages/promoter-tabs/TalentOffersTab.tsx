@@ -118,7 +118,7 @@ export default function TalentOffersTab({ market, error, budget, busy, onSubmit,
           <section className="overflow-x-auto rounded-lg border border-gray-800 bg-panel">
             <h2 className="p-4 font-semibold text-white">Your offers</h2>
             {offers.length === 0 ? (
-              <p className="px-4 pb-4 text-sm text-gray-400">No offers sent yet.</p>
+              <p className="px-4 pb-4 text-sm text-gray-400">No offers sent yet. Use the form above to make one.</p>
             ) : (
               <table className="w-full text-left text-sm">
                 <thead className="bg-surface text-gray-400">

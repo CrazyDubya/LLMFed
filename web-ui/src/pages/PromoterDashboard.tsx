@@ -39,7 +39,7 @@ import RenewalsPanel from '../components/RenewalsPanel';
 import DealsPanel from '../components/DealsPanel';
 import LockerRoomTab from './promoter-tabs/LockerRoomTab';
 import CreativeTab from './promoter-tabs/CreativeTab';
-import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge } from '../components/ui';
+import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge, Skeleton } from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
 import PromoBattlePanel from '../components/PromoBattlePanel';
 import HistoryPanel from '../components/HistoryPanel';
@@ -127,7 +127,7 @@ export default function PromoterDashboard() {
       <header className="bg-panel border-b border-gray-800 px-4 py-3 sm:px-6 sm:py-4">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-y-3">
           <div>
-            <h1 className="text-xl font-bold text-amber-400 sm:text-2xl">{federation?.name || 'Loading...'}</h1>
+            <h1 className="text-xl font-bold text-amber-400 sm:text-2xl">{federation?.name || <span className="inline-block h-6 w-48 animate-pulse rounded bg-gray-800 align-middle"><span className="sr-only">Loading</span></span>}</h1>
             <p className="text-sm text-gray-400">
               Promoter Mode | {worldData?.current_game_date || '...'} | Prestige: {federation?.prestige || 0}
               <span className={`ml-2 inline-flex items-center gap-1 ${wsConnected ? 'text-green-500' : 'text-red-500'}`}>
@@ -263,10 +263,10 @@ export default function PromoterDashboard() {
                           <span className="text-xs text-purple-300">
                             {faction.stableName} <RoleBadge role={faction.role} />
                           </span>
-                        ) : <span className="text-xs text-gray-600">--</span>}
+                        ) : <span className="text-xs text-gray-500">--</span>}
                       </td>
                       <td className="p-3">
-                        {mgr ? <span className="text-xs text-cyan-300">{mgr}</span> : <span className="text-xs text-gray-600">--</span>}
+                        {mgr ? <span className="text-xs text-cyan-300">{mgr}</span> : <span className="text-xs text-gray-500">--</span>}
                       </td>
                       <td className="p-3 text-center">
                         <div className="w-16 mx-auto bg-gray-800 rounded-full h-2">
@@ -305,8 +305,8 @@ export default function PromoterDashboard() {
                   <button onClick={retryScoutingBoard} className="text-red-300 underline">Retry</button>
                 </p>
               )}
-              {!scoutingBoard && <p className="mt-3 text-sm text-gray-400">Loading shortlist…</p>}
-              {prospects?.length === 0 && <p className="mt-3 text-sm text-gray-400">No wrestlers shortlisted yet.</p>}
+              {!scoutingBoard && <Skeleton lines={2} className="mt-3" label="Loading shortlist" />}
+              {prospects?.length === 0 && <p className="mt-3 text-sm text-gray-400">No wrestlers shortlisted yet. Star a free agent below to add them.</p>}
               {!!prospects?.length && (
                 <ul className="mt-3 divide-y divide-gray-800 border-t border-gray-800">
                   {prospects.map(({ wrestler_id, wrestler_name, status, signed_federation_name }) => (
@@ -456,8 +456,8 @@ export default function PromoterDashboard() {
                 <h3 className="text-amber-300 font-semibold mb-4">Start New Storyline</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
                   <div>
-                    <label className="text-xs text-gray-400 block mb-1">Name (optional)</label>
-                    <input
+                    <label htmlFor="storyline-name" className="text-xs text-gray-400 block mb-1">Name (optional)</label>
+                    <input id="storyline-name"
                       className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       placeholder="Auto-generated if blank"
                       value={formData.sl_name || ''}
@@ -465,8 +465,8 @@ export default function PromoterDashboard() {
                     />
                   </div>
                   <div>
-                    <label className="text-xs text-gray-400 block mb-1">Type</label>
-                    <select
+                    <label htmlFor="storyline-type" className="text-xs text-gray-400 block mb-1">Type</label>
+                    <select id="storyline-type"
                       className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       value={formData.sl_type || 'feud'}
                       onChange={e => setFormData({ ...formData, sl_type: e.target.value })}
@@ -491,8 +491,8 @@ export default function PromoterDashboard() {
                   />
                 </div>
                 <div className="mb-4">
-                  <label className="text-xs text-gray-400 block mb-1">Description (optional)</label>
-                  <input
+                  <label htmlFor="storyline-description" className="text-xs text-gray-400 block mb-1">Description (optional)</label>
+                  <input id="storyline-description"
                     className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                     placeholder="Auto-generated if blank"
                     value={formData.sl_desc || ''}

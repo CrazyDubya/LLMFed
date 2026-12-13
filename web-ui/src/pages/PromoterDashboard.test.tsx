@@ -734,7 +734,7 @@ it('stars a free agent, shows a rival signing after reload, and removes the unav
   fireEvent.click(screen.getByRole('link', { name: 'Free Agents (0)' }));
   expect(await boardRegion().findByText('Unavailable · Signed by Iron Circuit')).toBeDefined();
   fireEvent.click(boardRegion().getByRole('button', { name: 'Unstar Nova Reyes' }));
-  expect(await boardRegion().findByText('No wrestlers shortlisted yet.')).toBeDefined();
+  expect(await boardRegion().findByText('No wrestlers shortlisted yet. Star a free agent below to add them.')).toBeDefined();
   expect(fetchMock.mock.calls.some(([path]) => path.startsWith(`${world}/tick`))).toBe(false);
 });
 
@@ -991,13 +991,15 @@ it('rechecks a pending signing on later same-world socket ticks, then stops once
 
 it('reports a failed dissolution separately from a successful day advance', async () => {
   const { signing, advance, getAction } = await renderRefreshDashboard();
-  vi.stubGlobal('confirm', () => true);
   getAction.mockReturnValueOnce(Response.json(
     { id: 'dissolution', status: 'failed', result: { error: 'Internal stable error' } },
   ));
   fireEvent.click(screen.getByRole('link', { name: 'Factions (1)' }));
   fireEvent.click(screen.getByRole('heading', { name: 'The Wolfpack' }));
   fireEvent.click(screen.getByRole('button', { name: 'Dissolve' }));
+  const confirmRow = screen.getByRole('group', { name: 'Confirm' });
+  expect(confirmRow.textContent).toContain("Dissolve The Wolfpack? This can't be undone.");
+  fireEvent.click(within(confirmRow).getByRole('button', { name: 'Dissolve' }));
   await act(async () => signing.resolve(Response.json({ id: 'dissolution', status: 'pending' }, { status: 202 })));
   await act(async () => advance.resolve(Response.json({ current_tick: 2 })));
 

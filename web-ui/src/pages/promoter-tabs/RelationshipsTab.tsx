@@ -48,8 +48,8 @@ export default function RelationshipsTab({
           <h3 className="text-cyan-300 font-semibold mb-4">Create New Manager</h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
             <div>
-              <label className="text-xs text-gray-400 block mb-1">Name</label>
-              <input
+              <label htmlFor="rel-name" className="text-xs text-gray-400 block mb-1">Name</label>
+              <input id="rel-name"
                 className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 placeholder="Paul Bearer"
                 value={formData.mgr_name || ''}
@@ -57,8 +57,8 @@ export default function RelationshipsTab({
               />
             </div>
             <div>
-              <label className="text-xs text-gray-400 block mb-1">Archetype</label>
-              <select
+              <label htmlFor="rel-archetype" className="text-xs text-gray-400 block mb-1">Archetype</label>
+              <select id="rel-archetype"
                 className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 value={formData.mgr_archetype || 'scheming_manager'}
                 onChange={e => setFormData({ ...formData, mgr_archetype: e.target.value })}
@@ -71,8 +71,8 @@ export default function RelationshipsTab({
               </select>
             </div>
             <div>
-              <label className="text-xs text-gray-400 block mb-1">Alignment</label>
-              <select
+              <label htmlFor="rel-alignment" className="text-xs text-gray-400 block mb-1">Alignment</label>
+              <select id="rel-alignment"
                 className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 value={formData.mgr_alignment || 'heel'}
                 onChange={e => setFormData({ ...formData, mgr_alignment: e.target.value })}
@@ -84,8 +84,8 @@ export default function RelationshipsTab({
             </div>
           </div>
           <div className="mb-4">
-            <label className="text-xs text-gray-400 block mb-1">Catchphrase (optional)</label>
-            <input
+            <label htmlFor="rel-catchphrase" className="text-xs text-gray-400 block mb-1">Catchphrase (optional)</label>
+            <input id="rel-catchphrase"
               className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
               placeholder="Oh yesss!"
               value={formData.mgr_catchphrase || ''}
@@ -118,8 +118,8 @@ export default function RelationshipsTab({
           <h3 className="text-green-300 font-semibold mb-4">Assign Manager to Client</h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
             <div>
-              <label className="text-xs text-gray-400 block mb-1">Manager</label>
-              <select
+              <label htmlFor="rel-manager" className="text-xs text-gray-400 block mb-1">Manager</label>
+              <select id="rel-manager"
                 className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 value={formData.assign_mgr || ''}
                 onChange={e => setFormData({ ...formData, assign_mgr: e.target.value })}
@@ -131,8 +131,8 @@ export default function RelationshipsTab({
               </select>
             </div>
             <div>
-              <label className="text-xs text-gray-400 block mb-1">Client Wrestler</label>
-              <select
+              <label htmlFor="rel-client-wrestler" className="text-xs text-gray-400 block mb-1">Client Wrestler</label>
+              <select id="rel-client-wrestler"
                 className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 value={formData.assign_client || ''}
                 onChange={e => setFormData({ ...formData, assign_client: e.target.value })}
@@ -144,8 +144,8 @@ export default function RelationshipsTab({
               </select>
             </div>
             <div>
-              <label className="text-xs text-gray-400 block mb-1">Role</label>
-              <select
+              <label htmlFor="rel-role" className="text-xs text-gray-400 block mb-1">Role</label>
+              <select id="rel-role"
                 className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 value={formData.assign_role || 'manager'}
                 onChange={e => setFormData({ ...formData, assign_role: e.target.value })}

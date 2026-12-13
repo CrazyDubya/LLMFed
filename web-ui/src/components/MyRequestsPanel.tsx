@@ -6,6 +6,7 @@ import {
   INTENT_STATUS_LABELS,
   describeIntent,
 } from '../utils/intents';
+import { Skeleton } from './ui';
 
 const SHOWN = 8;
 
@@ -86,9 +87,9 @@ export default function MyRequestsPanel({ worldId, wrestlerId, dayKey }: {
         <p className="mt-2 text-xs text-gray-500">You already have a request with the booker.</p>
       )}
       {error && <p role="alert" className="mt-3 text-sm text-red-400">Couldn't load your requests: {error}</p>}
-      {!intents && !error && <p className="mt-3 text-sm text-gray-500">Loading…</p>}
+      {!intents && !error && <Skeleton lines={2} className="mt-3" label="Loading requests" />}
       {intents && intents.length === 0 && (
-        <p className="mt-3 text-sm text-gray-500">No requests yet.</p>
+        <p className="mt-3 text-sm text-gray-500">No requests yet. Use the buttons above to ask the booker for a match.</p>
       )}
       {intents && intents.length > 0 && (
         <ul className="mt-3 space-y-2">
@@ -96,7 +97,7 @@ export default function MyRequestsPanel({ worldId, wrestlerId, dayKey }: {
             <li key={intent.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <span className="text-gray-300">
                 {describeIntent(intent, false)}
-                {intent.created_date && <span className="ml-1 text-xs text-gray-600">({intent.created_date})</span>}
+                {intent.created_date && <span className="ml-1 text-xs text-gray-500">({intent.created_date})</span>}
               </span>
               <span className="flex items-center gap-2">
                 {intent.resolution_note && <span className="text-xs text-gray-500">{intent.resolution_note}</span>}

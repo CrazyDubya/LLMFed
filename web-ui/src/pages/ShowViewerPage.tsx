@@ -256,7 +256,7 @@ export default function ShowViewerPage() {
               {/* Segment header */}
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3 bg-surface/50 border-b border-gray-800">
                 <div className="flex items-center gap-3">
-                  <span className="text-gray-600 text-xs font-mono">#{idx + 1}</span>
+                  <span className="text-gray-500 text-xs font-mono">#{idx + 1}</span>
                   <span className={`px-2 py-0.5 rounded text-xs font-medium ${
                     seg.segment_type === 'match' ? 'bg-amber-900/50 text-amber-300' :
                     seg.segment_type === 'promo' ? 'bg-purple-900/50 text-purple-300' :
