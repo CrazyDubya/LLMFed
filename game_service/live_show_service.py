@@ -149,7 +149,7 @@ def call_audible(db: Session, world: WorldDB, show: ShowDB, kind: str,
             raise LiveShowError("That's already the planned finish")
         old = db.get(GameWrestlerDB, match.winner_id) if match.winner_id else None
         if old is not None:
-            old.morale = max(0, (old.morale or 50) - CHANGE_FINISH_MORALE)
+            old.morale = max(0, (50 if old.morale is None else old.morale) - CHANGE_FINISH_MORALE)
         match.winner_id = wrestler_id
         entry.update(wrestler_id=wrestler_id, was=old.id if old else None,
                      summary=f"Changed the finish: {_name(db, wrestler_id)} goes over"

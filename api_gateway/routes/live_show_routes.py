@@ -9,9 +9,10 @@ from sqlalchemy.orm import Session
 from agent_service.database import get_db_sync
 from api_gateway.dependencies import can_read_world, require_world_write_access
 from api_gateway.security import TokenData, get_current_user
-from game_service import invite_service
+from game_service import invite_service, llm_policy
 from game_service import live_show_service as live
 from game_service.snapshot_service import get_world_lock
+from game_service.world_service import lock_world_for_tick
 from models.core_models import PlayerDB
 from models.game_models import ShowDB, WorldDB
 
@@ -96,11 +97,14 @@ def _control(db: Session, user: TokenData, world_id: str, show_id: str):
     return world, show
 
 
-def _run(db: Session, world_id: str, show: ShowDB, action) -> Dict[str, Any]:
-    with get_world_lock(world_id):
-        db.refresh(show)
+def _run(db: Session, world: WorldDB, show: ShowDB, action) -> Dict[str, Any]:
+    with get_world_lock(world.id):
         try:
-            result = action()
+            if lock_world_for_tick(db, world.id) is None:
+                raise ValueError("World not found")
+            db.refresh(show)
+            with llm_policy.world_scope(db, world):
+                result = action()
         except ValueError as e:
             raise _fail(db, e) from e
         db.commit()
@@ -117,7 +121,7 @@ def api_go_live(
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
     world, show = _control(db, current_user, world_id, show_id)
-    return _run(db, world_id, show, lambda: live.start(db, world, show))
+    return _run(db, world, show, lambda: live.start(db, world, show))
 
 
 @router.post("/worlds/{world_id}/live/{show_id}/next")
@@ -129,7 +133,7 @@ def api_next_segment(
 ) -> Dict[str, Any]:
     """Run the next segment; after the last one, the show is over."""
     world, show = _control(db, current_user, world_id, show_id)
-    return _run(db, world_id, show, lambda: live.step(db, world, show, live.narrative_logger(db, world)))
+    return _run(db, world, show, lambda: live.step(db, world, show, live.narrative_logger(db, world)))
 
 
 @router.post("/worlds/{world_id}/live/{show_id}/audible")
@@ -141,7 +145,7 @@ def api_audible(
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
     world, show = _control(db, current_user, world_id, show_id)
-    return _run(db, world_id, show, lambda: live.call_audible(
+    return _run(db, world, show, lambda: live.call_audible(
         db, world, show, data.kind, wrestler_id=data.wrestler_id, for_wrestler_id=data.for_wrestler_id))
 
 

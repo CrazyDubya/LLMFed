@@ -106,6 +106,9 @@ def create_storyline(db: Session, world_id: str, federation_id: str,
                      game_date: str = None,
                      kayfabe_level: int = 100) -> StorylineDB:
     """Create a new storyline between wrestlers."""
+    world = db.get(WorldDB, world_id)
+    if world is None:
+        raise ValueError("World not found")
     participant_ids = validate_storyline_wrestler_ids(wrestler_ids)
     wrestlers = db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(
         GameWrestlerDB.world_id == world_id,
@@ -118,7 +121,8 @@ def create_storyline(db: Session, world_id: str, federation_id: str,
         names = STORYLINE_NAMES.get(storyline_type, STORYLINE_NAMES["feud"])
         name = random.choice(names)
 
-    if not description:
+    authored_description = bool(description)
+    if not authored_description:
         w_names = dict(wrestlers)
 
         if storyline_type == "feud" and len(wrestler_ids) >= 2:
@@ -142,26 +146,29 @@ def create_storyline(db: Session, world_id: str, federation_id: str,
         else:
             description = f"A new {storyline_type} storyline unfolds."
 
-    # LLM-as-booker: the head booker AI crafts the storyline
+    # Intents and initial world rivalries also reach this service directly.
+    # Apply their world's policy here, reusing an outer tick/route scope.
     from game_service import llm_policy
-    if llm_policy.allowed("storyline_booker"):
-        try:
-            from game_service.character_agent import booker_decide_storyline
-            names = [w_names.get(wid, "Unknown") for wid in wrestler_ids[:2]]
-            booker_result = booker_decide_storyline(
-                db, federation_id,
-                names[0] if names else "Unknown",
-                names[1] if len(names) > 1 else "Unknown",
-                context=f"Creating a {storyline_type} storyline.",
-            )
-            if booker_result.get("name"):
-                name = booker_result["name"]
-            if booker_result.get("description"):
-                description = booker_result["description"]
-            if booker_result.get("storyline_type"):
-                storyline_type = booker_result["storyline_type"]
-        except Exception:
-            pass  # Keep template values
+    if not authored_description:
+        with llm_policy.world_scope(db, world):
+            if llm_policy.allowed("storyline_booker"):
+                try:
+                    from game_service.character_agent import booker_decide_storyline
+                    names = [w_names.get(wid, "Unknown") for wid in wrestler_ids[:2]]
+                    booker_result = booker_decide_storyline(
+                        db, federation_id,
+                        names[0] if names else "Unknown",
+                        names[1] if len(names) > 1 else "Unknown",
+                        context=f"Creating a {storyline_type} storyline.",
+                    )
+                    if booker_result.get("name"):
+                        name = booker_result["name"]
+                    if booker_result.get("description"):
+                        description = booker_result["description"]
+                    if booker_result.get("storyline_type"):
+                        storyline_type = booker_result["storyline_type"]
+                except Exception:
+                    pass  # Keep template values
 
     storyline = StorylineDB(
         world_id=world_id,

@@ -9,8 +9,11 @@ from sqlalchemy.orm import Session
 from agent_service.database import get_db_sync
 from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import TokenData, get_current_user
+from game_service import llm_policy
 from game_service import rival_service as rivals
 from game_service import season_service
+from game_service.snapshot_service import get_world_lock
+from game_service.world_service import lock_world_for_tick
 from models.game_models import WorldDB
 
 router = APIRouter(prefix="/game", tags=["game-rivals"])
@@ -41,17 +44,23 @@ def _mine(db: Session, user: TokenData, world_id: str) -> Tuple[WorldDB, str]:
 
 
 def _act(db: Session, world: WorldDB, fed: str, fn: Callable[[], Any]) -> Dict[str, Any]:
-    try:
-        rivals.ensure_rivals(db, world)
-        fn()
-    except ValueError as e:
+    with get_world_lock(world.id):
+        try:
+            # Share the tick's database lock, including across server workers.
+            world = lock_world_for_tick(db, world.id)
+            if world is None:
+                raise ValueError("World not found")
+            with llm_policy.world_scope(db, world):
+                rivals.ensure_rivals(db, world)
+                fn()
+        except ValueError as e:
+            db.rollback()
+            text = str(e)
+            raise HTTPException(status_code=404 if "not found" in text.lower() else 409, detail=text)
+        db.commit()
+        result = rivals.view(db, world, fed)
         db.rollback()
-        text = str(e)
-        raise HTTPException(status_code=404 if "not found" in text.lower() else 409, detail=text)
-    db.commit()
-    result = rivals.view(db, world, fed)
-    db.rollback()
-    return result
+        return result
 
 
 @router.get("/worlds/{world_id}/rivals")

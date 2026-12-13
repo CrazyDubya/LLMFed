@@ -504,7 +504,7 @@ def _simulate_match_segment(
             show_momentum = min(85, show_momentum + 4)  # A run-in wakes the crowd
             helper = db.get(GameWrestlerDB, audible["wrestler_id"])
             if helper is not None:
-                helper.condition = max(0, (helper.condition or 100) - 3)
+                helper.condition = max(0, (100 if helper.condition is None else helper.condition) - 3)
                 beneficiary = db.get(GameWrestlerDB, audible["for_wrestler_id"])
                 line = f"{helper.name} ran in at {show.name}" + (
                     f" to help {beneficiary.name}" if beneficiary else "")
