@@ -253,14 +253,16 @@ it.each([
 
   await screen.findByRole('heading', { name: 'Book a Match' });
   expect(screen.getByRole('button', { name: /Add Promo Segment/ })).toBeDefined();
+  await waitFor(() => expect(sockets[0]?.onmessage).toBeTypeOf('function'));
   const [socket] = sockets;
   const send = (type: string, game_date?: string, world_id = 'card-world') => act(async () => {
-    socket?.onmessage?.({ data: JSON.stringify({ type, game_date, world_id }) });
+    socket.onmessage!({ data: JSON.stringify({ type, game_date, world_id }) });
   });
   await send('tick', '2026-01-02');
   await send('tick', '2026-01-03', 'other-world');
   expect(getCard).toHaveBeenCalledTimes(1);
   await send('connected');
+  expect(getCard).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('heading', { name: 'Book a Match' })).toBeDefined();
 
   closed = true;
