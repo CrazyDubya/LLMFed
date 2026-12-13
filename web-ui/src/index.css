@@ -53,7 +53,9 @@
   --color-gray-200: var(--color-stone-200);
   --color-gray-300: var(--color-stone-300);
   --color-gray-400: var(--color-stone-400);
-  --color-gray-500: var(--color-stone-500);
+  /* Lifted from stone-500 so small grey text reads at 4.5:1 or better on
+   * panels and surfaces (stone-500 was about 3.6:1 on a panel). */
+  --color-gray-500: #948d86;
   --color-gray-600: var(--color-stone-600);
   --color-gray-700: var(--color-stone-700);
   --color-gray-800: var(--color-stone-800);
@@ -91,6 +93,12 @@ body {
 /* Page and panel headings are set in poster capitals. Anton has one weight,
    so never let the browser fake a bold one. */
 @layer base {
+  /* A visible ring on whatever the keyboard lands on, for every control. */
+  :focus-visible {
+    outline: 2px solid var(--color-amber-400);
+    outline-offset: 2px;
+  }
+
   h1,
   h2 {
     font-family: var(--font-display);

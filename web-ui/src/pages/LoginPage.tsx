@@ -64,6 +64,7 @@ export default function LoginPage() {
             {isRegister && (
               <input
                 type="email"
+                aria-label="Email"
                 placeholder="Email"
                 value={email}
                 onChange={e => setEmail(e.target.value)}
@@ -73,7 +74,8 @@ export default function LoginPage() {
             )}
             <input
               type="text"
-              placeholder="Username"
+              aria-label="Username"
+                placeholder="Username"
               value={username}
               onChange={e => setUsername(e.target.value)}
               className="w-full p-3 bg-surface border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
@@ -81,13 +83,14 @@ export default function LoginPage() {
             />
             <input
               type="password"
-              placeholder="Password"
+              aria-label="Password"
+                placeholder="Password"
               value={password}
               onChange={e => setPassword(e.target.value)}
               className="w-full p-3 bg-surface border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
               required
             />
-            {error && <p className="text-red-400 text-sm">{error}</p>}
+            {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
             <button
               type="submit"
               className="w-full py-3 bg-amber-600 hover:bg-amber-500 text-white font-semibold rounded transition-colors"

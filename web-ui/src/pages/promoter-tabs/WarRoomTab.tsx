@@ -182,7 +182,7 @@ export default function WarRoomTab({
               </div>
             ))}
             {roster.filter(w => !stableMemberMap[w.id] && !managerMap[w.id]).length === 0 && (
-              <p className="text-gray-600 text-sm">Everyone is affiliated!</p>
+              <p className="text-gray-500 text-sm">Everyone is affiliated!</p>
             )}
           </div>
         </div>

@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type DealProposal, type DealStatus, type FederationDeals, type PromoterDeal } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { Skeleton } from './ui';
 
 export const DEAL_STATUS_LABELS: Record<DealStatus, string> = {
   proposed: 'Waiting for an answer',
@@ -175,7 +176,7 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
         Champions can&apos;t be dealt.
       </p>
       {error && <p role="alert" className="mt-3 text-sm text-red-400">{error}</p>}
-      {!data && !error && <p className="mt-3 text-sm text-gray-500">Loading…</p>}
+      {!data && !error && <Skeleton lines={2} className="mt-3" label="Loading deals" />}
 
       {open.length > 0 && (
         <ul className="mt-3 space-y-3">

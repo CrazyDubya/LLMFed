@@ -9,6 +9,7 @@ import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, type PromoDetails } from '../utils/promo';
 import { formatSlot, matchFormatLabel } from '../utils/showSlots';
+import { Skeleton } from '../components/ui';
 
 const MATCH_FORMATS = {
   singles: { label: 'Singles', count: 2 },
@@ -303,8 +304,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-surface flex items-center justify-center text-gray-400">
-        Loading...
+      <div className="min-h-screen bg-surface p-6">
+        <Skeleton lines={6} className="mx-auto max-w-3xl" label="Loading the card" />
       </div>
     );
   }
@@ -449,7 +450,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                     className="bg-panel rounded border border-gray-800 px-4 py-3 flex items-center justify-between"
                   >
                     <div className="flex items-center gap-3">
-                      <span className="text-gray-600 text-xs font-mono w-6">#{idx + 1}</span>
+                      <span className="text-gray-500 text-xs font-mono w-6">#{idx + 1}</span>
                       <span className={`px-2 py-0.5 rounded text-xs ${
                         seg.segment_type === 'match' ? 'bg-amber-900/50 text-amber-300' :
                         'bg-purple-900/50 text-purple-300'
@@ -505,8 +506,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
               className="text-sm text-gray-400 hover:text-white">Cancel filling match slot</button>}
             {/* Match Type */}
             <div>
-              <label className="block text-sm text-gray-400 mb-1">Match Type</label>
-              <select
+              <label htmlFor="segment-match-type" className="block text-sm text-gray-400 mb-1">Match Type</label>
+              <select id="segment-match-type"
                 value={activeMatchType}
                 disabled={Boolean(matchSlot?.slot?.match_type)}
                 onChange={e => {
@@ -596,8 +597,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             {/* Planned Winner */}
             {selectedWrestlers.length >= 2 && (
               <div>
-                <label className="block text-sm text-gray-400 mb-1">Planned Winner</label>
-                <select
+                <label htmlFor="segment-planned-winner" className="block text-sm text-gray-400 mb-1">Planned Winner</label>
+                <select id="segment-planned-winner"
                   value={plannedWinner}
                   onChange={e => setPlannedWinner(e.target.value)}
                   className="w-full bg-surface border border-gray-700 rounded p-2 text-white text-sm"
@@ -613,8 +614,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
 
             {/* Finish Type */}
             <div>
-              <label className="block text-sm text-gray-400 mb-1">Planned Finish</label>
-              <select
+              <label htmlFor="segment-planned-finish" className="block text-sm text-gray-400 mb-1">Planned Finish</label>
+              <select id="segment-planned-finish"
                 value={plannedFinish}
                 onChange={e => setPlannedFinish(e.target.value)}
                 className="w-full bg-surface border border-gray-700 rounded p-2 text-white text-sm"
@@ -628,8 +629,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
 
             {/* Stipulation */}
             <div>
-              <label className="block text-sm text-gray-400 mb-1">Stipulation (optional)</label>
-              <input
+              <label htmlFor="segment-stipulation" className="block text-sm text-gray-400 mb-1">Stipulation (optional)</label>
+              <input id="segment-stipulation"
                 type="text"
                 value={stipulation}
                 onChange={e => setStipulation(e.target.value)}
@@ -702,8 +703,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                     {promoSlot ? `Fill Promo Slot #${promoSlot.position}` : 'This promo slot is no longer open.'}
                   </p>}
                   <div>
-                    <label className="text-xs text-gray-400 block mb-1">Speaker</label>
-                    <select
+                    <label htmlFor="segment-speaker" className="text-xs text-gray-400 block mb-1">Speaker</label>
+                    <select id="segment-speaker"
                       className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       value={promoWrestler}
                       onChange={e => {
@@ -719,8 +720,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                     </select>
                   </div>
                   <div>
-                    <label className="text-xs text-gray-400 block mb-1">Target (optional)</label>
-                    <select
+                    <label htmlFor="segment-target" className="text-xs text-gray-400 block mb-1">Target (optional)</label>
+                    <select id="segment-target"
                       className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       value={promoTarget}
                       onChange={e => setPromoTarget(e.target.value)}

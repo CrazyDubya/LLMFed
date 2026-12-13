@@ -131,7 +131,7 @@ export default function PickemPanel({ worldId, dayKey }: PickemPanelProps) {
               <div className="flex flex-wrap items-center gap-2">
                 {match.sides.map((side, i) => (
                   <div key={i} className="flex items-center gap-2">
-                    {i > 0 && <span className="text-xs text-gray-600">vs</span>}
+                    {i > 0 && <span className="text-xs text-gray-500">vs</span>}
                     {side.map(entrant => {
                       const chosen = match.your_pick?.wrestler_id === entrant.wrestler_id;
                       const canPick = match.open && !card.you_book_it;

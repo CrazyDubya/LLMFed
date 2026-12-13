@@ -77,7 +77,7 @@ export default function AudiencePanel({
       {data && (current || data.shows.length > 0) && (
         <div className="mt-5 border-t border-gray-800 pt-4">
           <h3 className="text-sm font-semibold text-white">Changes by show</h3>
-          {data.shows.length === 0 && <p className="mt-2 text-sm text-gray-400">No completed shows yet.</p>}
+          {data.shows.length === 0 && <p className="mt-2 text-sm text-gray-400">No completed shows yet. Run a show to see how the crowd took it.</p>}
           <ul className="mt-3 space-y-2">
             {data.shows.map(({ id, name, game_date, audience_impact: impact }, index) => (
               <li key={id} className="rounded border border-gray-800 bg-surface text-sm">

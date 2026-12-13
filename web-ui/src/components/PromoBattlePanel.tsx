@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { api, type BattlePromo, type PromoBattle, type PromoBattleList } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { Skeleton } from './ui';
 
 const field = 'mt-1 w-full rounded bg-surface border border-gray-700 p-1 text-white';
 const MAX_CHARS = 4000;
@@ -204,10 +205,10 @@ export default function PromoBattlePanel({ worldId, speakers, dayKey }: {
           </div>
         </div>
       )}
-      {!data && !loadFailed && <p className="mt-3 text-sm text-gray-500">Loading…</p>}
+      {!data && !loadFailed && <Skeleton lines={2} className="mt-3" label="Loading promo battles" />}
       {!data && loadFailed && <p className="mt-3 text-sm text-gray-500">Promo battles couldn't load just now.</p>}
       {data && list.length === 0 && (
-        <p className="mt-3 text-sm text-gray-500">No promo battles yet.</p>
+        <p className="mt-3 text-sm text-gray-500">No promo battles yet. Cut a promo at a rival to start one.</p>
       )}
       {list.length > 0 && (
         <ul className="mt-3 space-y-2">

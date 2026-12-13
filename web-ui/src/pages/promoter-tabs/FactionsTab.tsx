@@ -1,6 +1,6 @@
 import { api } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
-import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge } from '../../components/ui';
+import { AlignmentBadge, CheckboxList, ConfirmButton, HeatBar, RoleBadge } from '../../components/ui';
 import type { Wrestler } from '../PromoterDashboard';
 
 interface FactionsTabProps {
@@ -47,8 +47,8 @@ export default function FactionsTab({
           <h3 className="text-purple-300 font-semibold mb-4">Form New Faction</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
             <div>
-              <label className="text-xs text-gray-400 block mb-1">Name</label>
-              <input
+              <label htmlFor="faction-name" className="text-xs text-gray-400 block mb-1">Name</label>
+              <input id="faction-name"
                 className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 placeholder="The Wolfpack"
                 value={formData.name || ''}
@@ -56,8 +56,8 @@ export default function FactionsTab({
               />
             </div>
             <div>
-              <label className="text-xs text-gray-400 block mb-1">Alignment</label>
-              <select
+              <label htmlFor="faction-alignment" className="text-xs text-gray-400 block mb-1">Alignment</label>
+              <select id="faction-alignment"
                 className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 value={formData.alignment || 'heel'}
                 onChange={e => setFormData({ ...formData, alignment: e.target.value })}
@@ -89,8 +89,8 @@ export default function FactionsTab({
               </select>
             </div>
             <div>
-              <label className="text-xs text-gray-400 block mb-1">Catchphrase</label>
-              <input
+              <label htmlFor="faction-catchphrase" className="text-xs text-gray-400 block mb-1">Catchphrase</label>
+              <input id="faction-catchphrase"
                 className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                 placeholder="Optional..."
                 value={formData.catchphrase || ''}
@@ -198,6 +198,7 @@ export default function FactionsTab({
               {/* Management controls */}
               <div className="mt-4 pt-3 border-t border-gray-800 flex items-center gap-3">
                 <select
+                  aria-label={`Add a member to ${s.name}`}
                   className="p-1.5 bg-surface border border-gray-700 rounded text-white text-xs flex-1"
                   value={formData[`add_to_${s.id}`] || ''}
                   onChange={e => setFormData({ ...formData, [`add_to_${s.id}`]: e.target.value })}
@@ -219,14 +220,13 @@ export default function FactionsTab({
                   }}
                   className="px-3 py-1.5 bg-purple-700 hover:bg-purple-600 text-white rounded text-xs"
                 >Add</button>
-                <button
+                <ConfirmButton
+                  label="Dissolve"
+                  question={`Dissolve ${s.name}? This can't be undone.`}
                   disabled={dayActionPending}
-                  onClick={() => {
-                    if (!confirm(`Dissolve ${s.name}? This cannot be undone.`)) return;
-                    void dissolveStable(s.id, s.name);
-                  }}
+                  onConfirm={() => { void dissolveStable(s.id, s.name); }}
                   className="px-3 py-1.5 bg-red-800 enabled:hover:bg-red-700 disabled:bg-gray-700 text-red-200 rounded text-xs"
-                >Dissolve</button>
+                />
               </div>
             </div>
           )}

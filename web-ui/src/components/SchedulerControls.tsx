@@ -70,8 +70,8 @@ export default function SchedulerControls() {
 
       {isAdmin && (
         <div className="flex items-center gap-2 mb-3">
-          <label className="text-xs text-gray-500">Interval (sec):</label>
-          <input
+          <label htmlFor="scheduler-interval" className="text-xs text-gray-500">Interval (sec):</label>
+          <input id="scheduler-interval"
             type="number"
             min={10}
             max={3600}

@@ -21,6 +21,7 @@ import MultiplayerPanel from '../components/MultiplayerPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import PromoBattlePanel from '../components/PromoBattlePanel';
 import HistoryPanel from '../components/HistoryPanel';
+import { Tabs, tabPanelProps } from '../components/ui';
 
 const goalLabels = new Map([
   ['main_event_ppv', 'Main event a PPV'],
@@ -38,6 +39,14 @@ const goalLabels = new Map([
   ['retirement_match', 'Have a retirement match'],
   ['win_title_at_crown_jewel', 'Win a title at Crown Jewel'],
 ]);
+
+type WrestlerTab = 'stats' | 'train' | 'career' | 'world';
+const WRESTLER_TABS: ReadonlyArray<{ key: WrestlerTab; label: string }> = [
+  { key: 'stats', label: 'Stats' },
+  { key: 'train', label: 'Train' },
+  { key: 'career', label: 'Career' },
+  { key: 'world', label: 'World' },
+];
 
 function goalLabel(type: string) {
   return goalLabels.get(type) ?? type.replaceAll('_', ' ').replace(/^./, char => char.toUpperCase());
@@ -59,7 +68,7 @@ export default function WrestlerDashboard() {
   const [federations, setFederations] = useState<any[]>([]);
   const [stableInfo, setStableInfo] = useState<any>(null);
   const [managerInfo, setManagerInfo] = useState<any>(null);
-  const [tab, setTab] = useState<'stats' | 'career' | 'train' | 'world'>('stats');
+  const [tab, setTab] = useState<WrestlerTab>('stats');
   const [trainingStat, setTrainingStat] = useState('stamina');
   const [trainingPending, setTrainingPending] = useState(false);
   // In a shared world only the host (or a ready check) moves the day on.
@@ -162,7 +171,7 @@ export default function WrestlerDashboard() {
       <header className="bg-panel border-b border-gray-800 px-4 sm:px-6 py-4">
         <div className="max-w-7xl mx-auto flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-amber-400">{wrestler?.name || 'Loading...'}</h1>
+            <h1 className="text-2xl font-bold text-amber-400">{wrestler?.name || <span className="inline-block h-6 w-48 animate-pulse rounded bg-gray-800 align-middle"><span className="sr-only">Loading</span></span>}</h1>
             <p className="text-sm text-gray-400">
               Wrestler Mode | {worldData?.current_game_date || '...'} |
               Popularity: {wrestler?.popularity || 0} |
@@ -211,19 +220,16 @@ export default function WrestlerDashboard() {
       {worldId && <AwayDigestPanel worldId={worldId} kind="wrestler" />}
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6">
-        {/* Tabs */}
-        <div className="flex flex-wrap gap-1 mb-6">
-          {(['stats', 'train', 'career', 'world'] as const).map(t => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={`px-4 py-2 rounded-t text-sm ${tab === t ? 'bg-panel text-amber-400 border-t border-x border-gray-800' : 'text-gray-500 hover:text-gray-300'}`}
-            >
-              {t.charAt(0).toUpperCase() + t.slice(1)}
-            </button>
-          ))}
-        </div>
+        <Tabs
+          label="Wrestler screens"
+          idPrefix="wrestler"
+          className="mb-6"
+          tabs={WRESTLER_TABS}
+          active={tab}
+          onChange={setTab}
+        />
 
+        <div {...tabPanelProps(tab, 'wrestler')} className="focus:outline-none">
         {/* Stats Tab */}
         {tab === 'stats' && stats && (
           <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2">
@@ -302,6 +308,7 @@ export default function WrestlerDashboard() {
               Higher stats are harder to improve.
             </p>
             <select
+              aria-label="Stat to train"
               value={trainingStat}
               onChange={e => setTrainingStat(e.target.value)}
               className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none mb-4"
@@ -421,10 +428,11 @@ export default function WrestlerDashboard() {
                   <p className="text-gray-300 text-sm mt-1">{n.description}</p>
                 </div>
               ))}
-              {narrative.length === 0 && <p className="text-gray-500 text-sm">No events yet</p>}
+              {narrative.length === 0 && <p className="text-gray-500 text-sm">No events yet. They show up here as the days go by.</p>}
             </div>
           </div>
         )}
+        </div>
 
         {/* Live Feed & Scheduler Controls */}
         <div className="mt-8 grid grid-cols-1 lg:grid-cols-3 gap-4 pb-8">

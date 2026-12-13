@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { api, type BackstageTalk, type FederationTalks, type TalkApproach } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { Skeleton } from './ui';
 
 export const APPROACH_LABELS: Record<TalkApproach, string> = {
   praise: 'Praise their work',
@@ -88,7 +89,7 @@ export default function BackstagePanel({ federationId, dayKey }: { federationId:
         One talk per wrestler a week. Keep your promises: a broken one costs morale and they remember it.
       </p>
       {error && <p role="alert" className="mt-3 text-sm text-red-400">{error}</p>}
-      {!data && !error && <p className="mt-3 text-sm text-gray-500">Loading…</p>}
+      {!data && !error && <Skeleton lines={2} className="mt-3" label="Loading backstage talks" />}
       {data && (
         <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
           <div>

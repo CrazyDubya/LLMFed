@@ -66,13 +66,13 @@ export default function LiveFeed({ events, connected, maxItems = 50 }: LiveFeedP
           <span className="text-sm font-semibold text-gray-300">Live Feed</span>
           <span className={`w-2 h-2 rounded-full ${connected ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`} />
         </div>
-        <span className="text-xs text-gray-600">{events.length} events</span>
+        <span className="text-xs text-gray-500">{events.length} events</span>
       </div>
 
       {/* Events list */}
       <div className="max-h-64 overflow-y-auto">
         {visible.length === 0 ? (
-          <div className="px-4 py-6 text-center text-gray-600 text-sm">
+          <div className="px-4 py-6 text-center text-gray-500 text-sm">
             {connected ? 'Waiting for events...' : 'Not connected'}
           </div>
         ) : (
@@ -97,7 +97,7 @@ export default function LiveFeed({ events, connected, maxItems = 50 }: LiveFeedP
                         </div>
                       ))}
                       {ev.events.length > 5 && (
-                        <div className="text-xs text-gray-600 pl-2">
+                        <div className="text-xs text-gray-500 pl-2">
                           +{ev.events.length - 5} more
                         </div>
                       )}
@@ -105,7 +105,7 @@ export default function LiveFeed({ events, connected, maxItems = 50 }: LiveFeedP
                   )}
                 </div>
                 {ev.auto && (
-                  <span className="text-[10px] text-gray-600 bg-gray-800 px-1.5 py-0.5 rounded">
+                  <span className="text-[10px] text-gray-500 bg-gray-800 px-1.5 py-0.5 rounded">
                     auto
                   </span>
                 )}

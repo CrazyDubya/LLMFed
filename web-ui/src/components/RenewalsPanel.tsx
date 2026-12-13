@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type ContractRenewal, type RenewalStatus } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { Skeleton } from './ui';
 
 export const RENEWAL_STATUS_LABELS: Record<RenewalStatus, string> = {
   open: 'Waiting on your offer',
@@ -64,7 +65,7 @@ export default function RenewalsPanel({ federationId, dayKey }: { federationId: 
         Talks open eight weeks before a deal ends. Anyone without a new deal when it ends becomes a free agent.
       </p>
       {error && <p role="alert" className="mt-3 text-sm text-red-400">{error}</p>}
-      {!rows && !error && <p className="mt-3 text-sm text-gray-500">Loading…</p>}
+      {!rows && !error && <Skeleton lines={2} className="mt-3" label="Loading contracts" />}
       {rows && open.length === 0 && <p className="mt-3 text-sm text-gray-500">No deals are up for renewal.</p>}
       {open.length > 0 && (
         <ul className="mt-3 space-y-3">

@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { AlignmentBadge, Button, Card, CheckboxList, EmptyState, Field, HeatBar, RoleBadge, Skeleton, Tabs, tabPanelProps } from '.';
+import { AlignmentBadge, Button, Card, CheckboxList, ConfirmButton, EmptyState, Field, HeatBar, RoleBadge, Skeleton, Tabs, tabPanelProps } from '.';
 
 afterEach(cleanup);
 
@@ -142,4 +142,26 @@ it('CheckboxList picks several items by tapping, with no keyboard modifier', () 
 it('CheckboxList says so when there is nothing to pick', () => {
   render(<CheckboxList legend="Members" options={[]} value={[]} onChange={() => {}} emptyText="No other wrestlers yet." />);
   expect(screen.getByText('No other wrestlers yet.')).toBeTruthy();
+});
+
+it('ConfirmButton asks first, focuses Cancel, and goes ahead only on the second press', () => {
+  const onConfirm = vi.fn();
+  render(<ConfirmButton label="Delete" question="Delete the save? This can't be undone." onConfirm={onConfirm} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+  expect(onConfirm).not.toHaveBeenCalled();
+  expect(screen.getByText("Delete the save? This can't be undone.")).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete' }));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+  fireEvent.keyDown(screen.getByRole('group', { name: 'Confirm' }), { key: 'Escape' });
+  expect(screen.queryByRole('group', { name: 'Confirm' })).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]);
+  expect(onConfirm).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('group', { name: 'Confirm' })).toBeNull();
 });
