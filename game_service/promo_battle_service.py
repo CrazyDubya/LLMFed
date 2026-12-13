@@ -99,13 +99,31 @@ def _shared_story_heat(db: Session, a_id: str, b_id: str) -> List[str]:
     return names
 
 
+def _morale(wrestler: GameWrestlerDB) -> int:
+    """Morale with 50 standing in only when it is unset; 0 is a real value."""
+    return 50 if wrestler.morale is None else wrestler.morale
+
+
+def _claim(db: Session, battle: PromoBattleDB, status: str) -> bool:
+    """Move an open battle to ``status`` in one conditional update.
+
+    Two requests can both read a battle as open; only one of them wins this
+    update, so a battle is settled once even when answers arrive together.
+    """
+    claimed = db.query(PromoBattleDB).filter(
+        PromoBattleDB.id == battle.id, PromoBattleDB.status == "open",
+    ).update({PromoBattleDB.status: status}, synchronize_session=False)
+    db.refresh(battle)
+    return claimed == 1
+
+
 def _apply(db: Session, battle: PromoBattleDB, winner: Optional[GameWrestlerDB],
            loser: Optional[GameWrestlerDB]) -> Dict:
     effects: Dict = {"sways_matches": SWAYS_MATCHES}
     if winner is not None and loser is not None:
         winner.popularity = max(0, min(100, (winner.popularity or 0) + WIN_POPULARITY))
-        winner.morale = max(0, min(100, (winner.morale or 50) + WIN_MORALE))
-        loser.morale = max(0, min(100, (loser.morale or 50) + LOSS_MORALE))
+        winner.morale = max(0, min(100, _morale(winner) + WIN_MORALE))
+        loser.morale = max(0, min(100, _morale(loser) + LOSS_MORALE))
         effects.update({
             "winner": {"popularity": WIN_POPULARITY, "morale": WIN_MORALE},
             "loser": {"morale": LOSS_MORALE},
@@ -201,6 +219,8 @@ def respond(db: Session, world: WorldDB, user_id: str, battle_id: str, content: 
     opponent = _wrestler(db, world.id, battle.opponent_wrestler_id)
     if not can_speak_for(db, user_id, opponent):
         raise PromoBattleError("You don't speak for that wrestler")
+    if not _claim(db, battle, "judged"):
+        raise PromoBattleError("This battle is already settled")
     answer = generate_promo(
         db, world.id, opponent.id, target_wrestler_id=battle.challenger_wrestler_id,
         promo_type=battle.challenger_promo.promo_type or "in_ring",
@@ -219,15 +239,18 @@ def expire_battles(db: Session, world: WorldDB) -> List[PromoBattleDB]:
         PromoBattleDB.world_id == world.id, PromoBattleDB.status == "open",
         PromoBattleDB.expires_tick <= tick,
     ).all()
+    expired = []
     for battle in stale:
+        if not _claim(db, battle, "expired"):
+            continue  # answered while we were looking
         a = _wrestler(db, world.id, battle.challenger_wrestler_id)
         b = _wrestler(db, world.id, battle.opponent_wrestler_id)
-        battle.status = "expired"
         battle.winner_wrestler_id = a.id
         battle.verdict = f"{b.name} never answered {a.name}, so {a.name} takes it."
         battle.effects = _apply(db, battle, a, b)
+        expired.append(battle)
     db.flush()
-    return stale
+    return expired
 
 
 def get_battle(db: Session, world_id: str, battle_id: str) -> PromoBattleDB:

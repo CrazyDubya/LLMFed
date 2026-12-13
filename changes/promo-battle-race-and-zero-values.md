@@ -1,0 +1,1 @@
+- Promo battles settle once even when two answers (or an answer and the expiry) arrive together, and a wrestler or promotion at 0 morale, momentum or popularity now stays at 0 instead of being treated as 50 by promo battles and rival invasions.
