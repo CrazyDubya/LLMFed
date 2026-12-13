@@ -211,6 +211,16 @@ it('sends one removal request and refreshes only the card once it succeeds', asy
   expect(removePromo.disabled).toBe(false);
 });
 
+it('shows an aired promo as done without offering removal on the open card', async () => {
+  renderBookingBookmark(() => Response.json({
+    show: { name: 'Live PPV', is_completed: false, federation_id: 'fed' },
+    segments: [{ ...bookedPromo, is_completed: true }],
+  }));
+  expect(await screen.findByText('Rex Mason')).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Remove Rex Mason' })).toBeNull();
+  expect(screen.getByText('Done')).toBeDefined();
+});
+
 it.each([
   ['completed', { is_completed: true, is_canceled: false, federation_id: 'fed' }],
   ['canceled', { is_completed: false, is_canceled: true, federation_id: 'fed' }],

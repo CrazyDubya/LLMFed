@@ -192,7 +192,7 @@ def run_segment(
     title_change = None
     alignment_turns: list[GameNarrativeLogDB] = []
     pending_promos = state.get("pending_promos", {})
-    live_ppv = show.show_type == "ppv" and show.live_state is not None
+    is_live = show.live_state is not None
     match_segments = [s for s in segments if s.segment_type == "match" and s.match_id]
     scratched_match_ids = state.get("scratched_match_ids", [])
 
@@ -209,7 +209,7 @@ def run_segment(
                 _get_match_aftermath(), log_event, tournament_bookings.get(seg.match_id),
                 audible=(state.get("audibles") or {}).get(seg.id),
                 alignment_turns=alignment_turns,
-                before_match=play_pending_promos if pending_promos and not live_ppv else None,
+                before_match=play_pending_promos if pending_promos else None,
             )
             if scratched:
                 state["scratched_match_ids"] = [*scratched_match_ids, seg.id]
@@ -218,10 +218,12 @@ def run_segment(
         elif seg.segment_type == "promo" and not seg.is_completed:
             promo_rating = _evaluate_promo_segment(db, seg, show)
             ran = set(state["done"]).difference(scratched_match_ids)
-            if live_ppv or (
-                show.show_type == "ppv" and match_segments and not any(match.id in ran for match in match_segments)
-            ):
+            if (show.show_type == "ppv" and (is_live or match_segments)
+                    and not any(match.id in ran for match in match_segments)):
                 state["pending_promos"] = {**pending_promos, seg.id: promo_rating}
+                if is_live:
+                    seg.is_completed = True
+                    seg.rating = promo_rating
             else:
                 _complete_promo(db, seg, show, promo_rating, alignment_turns)
             # Good promos build show momentum
@@ -246,8 +248,12 @@ def finish_show(
     canceled = (show.show_type == "ppv" and match_segments
                 and all(match.id in scratched_match_ids for match in match_segments))
     if canceled:
-        state.pop("pending_promos", None)
+        pending_promos = state.pop("pending_promos", {})
         if show.live_state is not None:
+            for seg in segments:
+                if seg.id in pending_promos:
+                    seg.is_completed = False
+                    seg.rating = None
             show.live_state = {**state, "finished": True}
         return _cancel_show(db, show, log_event, "all matches scratched", events)
 
@@ -453,7 +459,7 @@ def _simulate_match_segment(
         MatchDB.id == seg.match_id, MatchDB.world_id == world.id,
     ).first()
     if not match or match.is_completed:
-        if before_match is not None:
+        if match and before_match is not None:
             before_match()
         if match and tournament_booking:
             settle_bout(db, show, tournament_booking, match)

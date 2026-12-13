@@ -208,9 +208,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   // On a joint supershow each promoter books and removes only their own half;
   // segments with no marker are the host's.
   const bookedBy = (seg: Segment) => seg.booked_by_federation_id ?? show?.federation_id ?? null;
-  const canRemoveSegment = (seg: Segment) => joint
+  const canRemoveSegment = (seg: Segment) => !seg.is_completed && (joint
     ? Boolean(pendingShow && federationId && bookedBy(seg) === federationId)
-    : canDraft;
+    : canDraft);
   const refreshCard = async () => {
     liveRefresh.current?.abort();
     const controller = new AbortController();

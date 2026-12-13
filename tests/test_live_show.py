@@ -10,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from agent_service.database import get_db, get_db_sync
 from api_gateway.main import app
 from api_gateway.security import create_access_token
+from core_engine import match_engine
 from game_service import intent_service, live_show_service as live, pickem_service, rng, show_service
 from game_service.show_simulation_service import simulate_show
 from game_service.world_service import create_world
@@ -278,6 +279,85 @@ def test_live_ppv_applies_no_promo_turns_if_a_replacement_match_scratches(db):
     assert [speaker.popularity for speaker in speakers] == popularity
     assert opening.promo_turn_result is None and followup.promo_turn_result is None
     assert not db.query(GameNarrativeLogDB).filter_by(world_id=world.id, event_type="heel_turn").count()
+
+
+def test_live_ppv_applies_opening_promo_turn_before_match_aftermath(db, monkeypatch):
+    world, fed, _, roster = _world(db)
+    speaker, opponent = roster[:2]
+    speaker.alignment = "face"
+    speaker.alignment_momentum = 0
+    show = show_service.create_show(db, world.id, fed.id, "Opening Turn", show_type="ppv")
+    show_service.book_promo_segment(
+        db, show.id, wrestler_id=speaker.id, turn_wrestler_id=speaker.id, turn_alignment="heel",
+    )
+    show_service.book_match(db, show.id, world.id, [speaker.id, opponent.id], planned_winner_id=speaker.id)
+    db.commit()
+    alignments_at_bell = []
+    simulate_match = match_engine.simulate_match_from_db
+
+    def record_alignment(*args, **kwargs):
+        alignments_at_bell.append(speaker.alignment)
+        return simulate_match(*args, **kwargs)
+
+    monkeypatch.setattr(match_engine, "simulate_match_from_db", record_alignment)
+    live.start(db, world, show)
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    assert speaker.alignment == "face"
+    assert live.step(db, world, show, _quiet)["status"] == "finished"
+
+    assert alignments_at_bell == ["heel"]
+    assert speaker.alignment == "heel"
+    assert speaker.alignment_momentum != 0
+
+
+def test_live_ppv_cannot_remove_aired_promo_after_a_match_runs(db):
+    world, fed, _, roster = _world(db)
+    speaker = roster[0]
+    speaker.alignment = "face"
+    show = show_service.create_show(db, world.id, fed.id, "Late Turn", show_type="ppv")
+    show_service.book_match(db, show.id, world.id, [w.id for w in roster[1:3]])
+    promo = show_service.book_promo_segment(
+        db, show.id, wrestler_id=speaker.id, turn_wrestler_id=speaker.id, turn_alignment="heel",
+    )
+    show_service.book_promo_segment(db, show.id)
+    db.commit()
+
+    live.start(db, world, show)
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    db.commit()
+
+    with pytest.raises(ValueError, match="Cannot remove a completed segment"):
+        show_service.remove_segment(db, show.id, promo.id)
+    assert promo.is_completed and promo.rating is not None
+    assert promo.promo_turn_result and speaker.alignment == "heel"
+
+
+def test_live_ppv_cannot_remove_unscratched_match_after_turns_are_released(db, monkeypatch):
+    world, fed, _, roster = _world(db)
+    speaker = roster[0]
+    speaker.alignment = "face"
+    show = show_service.create_show(db, world.id, fed.id, "Incomplete Match", show_type="ppv")
+    show_service.book_promo_segment(
+        db, show.id, wrestler_id=speaker.id, turn_wrestler_id=speaker.id, turn_alignment="heel",
+    )
+    match = show_service.book_match(db, show.id, world.id, [w.id for w in roster[1:3]])
+    show_service.book_match(db, show.id, world.id, [w.id for w in roster[3:5]])
+    db.commit()
+
+    def fail_match(*args, **kwargs):
+        raise RuntimeError("Match did not finish")
+
+    monkeypatch.setattr(match_engine, "simulate_match_from_db", fail_match)
+    live.start(db, world, show)
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    db.commit()
+
+    assert not match.is_completed and not match.match.is_completed
+    assert speaker.alignment == "heel"
+    with pytest.raises(ValueError, match="Cannot remove a match that has already run"):
+        show_service.remove_segment(db, show.id, match.id)
 
 
 def test_going_live_needs_show_day_and_a_card(db):

@@ -647,15 +647,21 @@ def remove_segment(db: Session, show_id: str, segment_id: str) -> bool:
     if not lock_pending_show(db, show_id):
         _require_open_show(db, show_id, action="remove", refresh=True)
 
-    segment = db.query(ShowSegmentDB).filter_by(show_id=show_id, id=segment_id).first()
+    segment = db.query(ShowSegmentDB).filter_by(show_id=show_id, id=segment_id).populate_existing().first()
     if segment is None:
         return False
 
     match, promo = segment.match, segment.promo
     if segment.is_completed or (match is not None and match.is_completed):
         raise ValueError("Cannot remove a completed segment")
+    show = segment.show
+    if match is not None and show.show_type == "ppv":
+        db.refresh(show, ["live_state"])
+        state = show.live_state or {}
+        if segment.id in state.get("done", ()) and segment.id not in state.get("scratched_match_ids", ()):
+            raise ValueError("Cannot remove a match that has already run")
 
-    world_id = segment.show.world_id
+    world_id = show.world_id
     db.delete(segment)
     db.flush()
     if match is not None and match.world_id == world_id:
