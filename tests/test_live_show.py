@@ -245,6 +245,41 @@ def test_live_ppv_applies_opposite_promo_turns_in_order_after_last_match_removed
     assert [event_type for (event_type,) in turns] == ["heel_turn", "face_turn"]
 
 
+def test_live_ppv_applies_no_promo_turns_if_a_replacement_match_scratches(db):
+    world, fed, _, roster = _world(db)
+    speakers = roster[:2]
+    for speaker in speakers:
+        speaker.alignment = "face"
+    popularity = [speaker.popularity for speaker in speakers]
+    show = show_service.create_show(db, world.id, fed.id, "Replacement Night", show_type="ppv")
+    opening = show_service.book_promo_segment(
+        db, show.id, wrestler_id=speakers[0].id, turn_wrestler_id=speakers[0].id, turn_alignment="heel",
+    )
+    match = show_service.book_match(db, show.id, world.id, [w.id for w in roster[2:4]])
+    followup = show_service.book_promo_segment(
+        db, show.id, wrestler_id=speakers[1].id, turn_wrestler_id=speakers[1].id, turn_alignment="heel",
+    )
+    show_service.book_promo_segment(db, show.id)
+    db.commit()
+
+    live.start(db, world, show)
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    assert show_service.remove_segment(db, show.id, match.id)
+    db.commit()
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    show_service.book_match(db, show.id, world.id, [w.id for w in roster[4:6]])
+    roster[4].is_injured = True
+    db.commit()
+
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    assert live.step(db, world, show, _quiet)["status"] == "canceled"
+    assert show.attendance == show.gate_revenue == show.ppv_buys == 0
+    assert [speaker.alignment for speaker in speakers] == ["face", "face"]
+    assert [speaker.popularity for speaker in speakers] == popularity
+    assert opening.promo_turn_result is None and followup.promo_turn_result is None
+    assert not db.query(GameNarrativeLogDB).filter_by(world_id=world.id, event_type="heel_turn").count()
+
+
 def test_going_live_needs_show_day_and_a_card(db):
     w, fed, _, roster = _world(db)
     future = _book(db, w, fed, roster, date="2099-01-01")

@@ -192,6 +192,7 @@ def run_segment(
     title_change = None
     alignment_turns: list[GameNarrativeLogDB] = []
     pending_promos = state.get("pending_promos", {})
+    live_ppv = show.show_type == "ppv" and show.live_state is not None
     match_segments = [s for s in segments if s.segment_type == "match" and s.match_id]
     scratched_match_ids = state.get("scratched_match_ids", [])
 
@@ -208,7 +209,7 @@ def run_segment(
                 _get_match_aftermath(), log_event, tournament_bookings.get(seg.match_id),
                 audible=(state.get("audibles") or {}).get(seg.id),
                 alignment_turns=alignment_turns,
-                before_match=play_pending_promos if pending_promos else None,
+                before_match=play_pending_promos if pending_promos and not live_ppv else None,
             )
             if scratched:
                 state["scratched_match_ids"] = [*scratched_match_ids, seg.id]
@@ -217,11 +218,11 @@ def run_segment(
         elif seg.segment_type == "promo" and not seg.is_completed:
             promo_rating = _evaluate_promo_segment(db, seg, show)
             ran = set(state["done"]).difference(scratched_match_ids)
-            if show.show_type == "ppv" and match_segments and not any(match.id in ran for match in match_segments):
+            if live_ppv or (
+                show.show_type == "ppv" and match_segments and not any(match.id in ran for match in match_segments)
+            ):
                 state["pending_promos"] = {**pending_promos, seg.id: promo_rating}
             else:
-                if pending_promos:
-                    play_pending_promos()
                 _complete_promo(db, seg, show, promo_rating, alignment_turns)
             # Good promos build show momentum
             if promo_rating >= 3.5:
