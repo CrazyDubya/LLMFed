@@ -212,6 +212,39 @@ def test_live_ppv_settles_aired_promo_after_the_last_match_is_removed(db, finish
     assert db.query(WorldNewsDB).filter_by(world_id=world.id, category="alignment_turn").count() == 1
 
 
+def test_live_ppv_applies_opposite_promo_turns_in_order_after_last_match_removed(db):
+    world, fed, _, roster = _world(db)
+    speaker = roster[0]
+    speaker.alignment = "face"
+    show = show_service.create_show(db, world.id, fed.id, "Double Turn Night", show_type="ppv")
+    opening = show_service.book_promo_segment(
+        db, show.id, wrestler_id=speaker.id, turn_wrestler_id=speaker.id, turn_alignment="heel",
+    )
+    match = show_service.book_match(db, show.id, world.id, [w.id for w in roster[1:3]])
+    speaker.alignment = "heel"
+    closing = show_service.book_promo_segment(
+        db, show.id, wrestler_id=speaker.id, turn_wrestler_id=speaker.id, turn_alignment="face",
+    )
+    speaker.alignment = "face"
+    db.commit()
+
+    live.start(db, world, show)
+    view = live.step(db, world, show, _quiet)
+    assert view["status"] == "live" and speaker.alignment == "face"
+    assert show_service.remove_segment(db, show.id, match.id)
+    db.commit()
+    view = live.step(db, world, show, _quiet)
+
+    assert view["status"] == "finished"
+    assert speaker.alignment == "face"
+    assert opening.promo_turn_result and closing.promo_turn_result
+    turns = db.query(GameNarrativeLogDB.event_type).filter(
+        GameNarrativeLogDB.world_id == world.id,
+        GameNarrativeLogDB.event_type.in_(("heel_turn", "face_turn")),
+    ).order_by(GameNarrativeLogDB.id).all()
+    assert [event_type for (event_type,) in turns] == ["heel_turn", "face_turn"]
+
+
 def test_going_live_needs_show_day_and_a_card(db):
     w, fed, _, roster = _world(db)
     future = _book(db, w, fed, roster, date="2099-01-01")

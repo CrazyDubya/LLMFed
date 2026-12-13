@@ -220,6 +220,8 @@ def run_segment(
             if show.show_type == "ppv" and match_segments and not any(match.id in ran for match in match_segments):
                 state["pending_promos"] = {**pending_promos, seg.id: promo_rating}
             else:
+                if pending_promos:
+                    play_pending_promos()
                 _complete_promo(db, seg, show, promo_rating, alignment_turns)
             # Good promos build show momentum
             if promo_rating >= 3.5:
