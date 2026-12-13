@@ -335,6 +335,11 @@ def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approac
 
 # --- invasions -----------------------------------------------------------------------------------------------
 
+def _or50(value: Optional[int]) -> int:
+    """50 stands in only for an unset value; 0 is a real score."""
+    return 50 if value is None else value
+
+
 def _roster(db: Session, fed_id: str) -> List[GameWrestlerDB]:
     return db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
         ContractDB.federation_id == fed_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True),
@@ -445,7 +450,7 @@ def _schedule_ai_invasion(db: Session, world: WorldDB, rival: GameFederationDB, 
 
 
 def _strength(wrestlers: List[GameWrestlerDB]) -> float:
-    return sum(w.popularity or 50 for w in wrestlers) / len(wrestlers) if wrestlers else 0.0
+    return sum(_or50(w.popularity) for w in wrestlers) / len(wrestlers) if wrestlers else 0.0
 
 
 def _post(db: Session, world: WorldDB, day: str, headline: str, body: str, related: list) -> WorldNewsDB:
@@ -479,11 +484,11 @@ def _resolve(db: Session, world: WorldDB, inv: InvasionDB, day: str, private_eve
         if response == "brawl" and random.random() < BRAWL_INJURY_ODDS:
             hurt = random.choice(defenders + team) if defenders else random.choice(team)
     fx = SUCCESS if won else FAILURE
-    invader.momentum = _clamp((invader.momentum or 50) + fx["invader_momentum"], 0, 100)
+    invader.momentum = _clamp(_or50(invader.momentum) + fx["invader_momentum"], 0, 100)
     target_change = fx["target_momentum"] + (SECURITY_MOMENTUM if response == "security" else 0)
-    target.momentum = _clamp((target.momentum or 50) + target_change, 0, 100)
+    target.momentum = _clamp(_or50(target.momentum) + target_change, 0, 100)
     for w in team:
-        w.popularity = _clamp((w.popularity or 50) + fx["invader_popularity"], 0, 100)
+        w.popularity = _clamp(_or50(w.popularity) + fx["invader_popularity"], 0, 100)
     effects = {
         "odds": round(odds, 2), "invader_momentum": fx["invader_momentum"], "target_momentum": target_change,
         "invader_popularity": fx["invader_popularity"],

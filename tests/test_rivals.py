@@ -181,6 +181,21 @@ def test_planning_an_invasion_checks_the_show_and_the_wrestlers(db):
     assert rivals.call_off(db, world, fed.id, inv.id).status == "called_off"
 
 
+def test_zero_momentum_and_popularity_are_kept_not_reset_to_fifty(db):
+    world, fed, rival = _seed(db)
+    show = _show(db, world, rival, 2, "Zero Night")
+    team = _signed(db, fed)[:1]
+    fed.momentum, rival.momentum = 0, 0
+    db.get(GameWrestlerDB, team[0]).popularity = 0
+    inv = rivals.plan_invasion(db, world, fed.id, show.id, team)
+    show.is_completed = True
+    rivals.tick(db, world, show.game_date, Feed())
+    fx = rivals.SUCCESS if inv.succeeded else rivals.FAILURE
+    assert fed.momentum == max(0, fx["invader_momentum"])
+    assert rival.momentum == max(0, fx["target_momentum"])
+    assert db.get(GameWrestlerDB, team[0]).popularity == max(0, fx["invader_popularity"])
+
+
 def test_borrowed_wrestlers_cannot_be_sent_on_an_invasion(db):
     world, fed, rival = _seed(db)
     show = _show(db, world, rival, 5)

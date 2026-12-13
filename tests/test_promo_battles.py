@@ -217,6 +217,48 @@ def test_unanswered_battle_expires_to_challenger(db):
     assert b.status == "expired" and b.winner_wrestler_id == "kid" and "never answered" in b.verdict
 
 
+def _settle_elsewhere(db, battle_id, status):
+    """Another request settles the battle; this session's copy still reads it as open."""
+    from models.game_models import PromoBattleDB
+    db.query(PromoBattleDB).filter(PromoBattleDB.id == battle_id).update(
+        {PromoBattleDB.status: status}, synchronize_session=False)
+
+
+def test_an_answer_that_loses_the_race_settles_nothing(db):
+    b = battles.start_battle(db, _world(db), "u-p", "kid", "vega", GOOD)
+    vega_morale = db.get(GameWrestlerDB, "vega").morale
+    _settle_elsewhere(db, b.id, "judged")
+    assert b.status == "open"  # stale copy, as a second request would see it
+    with pytest.raises(battles.PromoBattleError, match="already settled"):
+        battles.respond(db, _world(db), "u-rival", b.id, LAZY)
+    assert db.get(GameWrestlerDB, "vega").morale == vega_morale
+
+
+def test_expiry_skips_a_battle_answered_meanwhile(db, monkeypatch):
+    b = battles.start_battle(db, _world(db), "u-p", "kid", "vega", GOOD)
+    world = _world(db)
+    world.current_tick = b.expires_tick
+    claim = battles._claim
+
+    def answered_first(session, battle, status):
+        _settle_elsewhere(session, battle.id, "judged")  # the answer lands between the read and the claim
+        return claim(session, battle, status)
+
+    monkeypatch.setattr(battles, "_claim", answered_first)
+    assert battles.expire_battles(db, world) == []
+    assert b.status == "judged" and b.winner_wrestler_id is None
+
+
+def test_zero_morale_is_kept_not_reset_to_fifty(db):
+    b = battles.start_battle(db, _world(db), "u-p", "kid", "vega", GOOD)
+    kid, vega = db.get(GameWrestlerDB, "kid"), db.get(GameWrestlerDB, "vega")
+    kid.morale, vega.morale = 0, 0
+    world = _world(db)
+    world.current_tick = b.expires_tick
+    battles.expire_battles(db, world)
+    assert kid.morale == battles.WIN_MORALE and vega.morale == 0
+
+
 def test_sways_matches_is_off():
     assert battles.SWAYS_MATCHES is False
 
