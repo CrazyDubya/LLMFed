@@ -196,10 +196,7 @@ def run_segment(
     scratched_match_ids = state.get("scratched_match_ids", [])
 
     def play_pending_promos() -> None:
-        for promo in segments:
-            if promo.id in pending_promos:
-                _complete_promo(db, promo, show, pending_promos[promo.id], alignment_turns)
-        state.pop("pending_promos", None)
+        _settle_pending_promos(db, show, segments, state, alignment_turns)
 
     with _seeded(world, f"show:{_key(show.id)}:seg:{_key(seg.id)}"):
         if seg.segment_type == "match" and seg.match_id:
@@ -247,9 +244,8 @@ def finish_show(
                 and all(match.id in scratched_match_ids for match in match_segments))
     if canceled:
         state.pop("pending_promos", None)
-    if show.live_state is not None:
-        show.live_state = {**state, "finished": True}
-    if canceled:
+        if show.live_state is not None:
+            show.live_state = {**state, "finished": True}
         return _cancel_show(db, show, log_event, "all matches scratched", events)
 
     if state.get("title_change_ids"):
@@ -261,6 +257,9 @@ def finish_show(
     ).all()} if turn_ids else {}
     alignment_turns = [turns[turn_id] for turn_id in turn_ids if turn_id in turns]
     with _seeded(world, f"show:{_key(show.id)}:finish"):
+        _settle_pending_promos(db, show, segments, state, alignment_turns)
+        if show.live_state is not None:
+            show.live_state = {**state, "finished": True}
         return _finish_show(
             db, show, world, segments, list(state["ratings"]), log_event, title_changes, alignment_turns, events,
         )
@@ -632,6 +631,16 @@ def _simulate_match_segment(
         settle_bout(db, show, tournament_booking, match)
 
     return show_momentum, events, title_change, False
+
+
+def _settle_pending_promos(
+    db: Session, show: ShowDB, segments: List[ShowSegmentDB], state: dict,
+    alignment_turns: list[GameNarrativeLogDB],
+) -> None:
+    pending_promos = state.pop("pending_promos", {})
+    for promo in segments:
+        if promo.id in pending_promos:
+            _complete_promo(db, promo, show, pending_promos[promo.id], alignment_turns)
 
 
 def _complete_promo(

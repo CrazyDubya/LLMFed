@@ -181,6 +181,37 @@ def test_live_ppv_ignores_removed_scratches_when_finishing(db, last_match_scratc
         assert pick.result in ("right", "wrong")
 
 
+@pytest.mark.parametrize("finish_live", [False, True])
+def test_live_ppv_settles_aired_promo_after_the_last_match_is_removed(db, finish_live):
+    world, fed, _, roster = _world(db)
+    speaker = roster[0]
+    speaker.alignment = "face"
+    show = show_service.create_show(db, world.id, fed.id, "Promo Night", show_type="ppv")
+    promo = show_service.book_promo_segment(
+        db, show.id, wrestler_id=speaker.id, turn_wrestler_id=speaker.id, turn_alignment="heel",
+    )
+    match = show_service.book_match(db, show.id, world.id, [w.id for w in roster[1:3]])
+    db.commit()
+
+    live.start(db, world, show)
+    view = live.step(db, world, show, _quiet)
+    rating = view["segments"][0]["rating"]
+    assert rating is not None and speaker.alignment == "face"
+    assert show_service.remove_segment(db, show.id, match.id)
+    db.commit()
+
+    if finish_live:
+        view = live.step(db, world, show, _quiet)
+    else:
+        simulate_show(db, show, world, _quiet)
+        view = live.view(db, show)
+    assert view["status"] == "finished"
+    assert promo.is_completed and promo.rating == rating
+    assert view["segments"][0]["rating"] == rating
+    assert promo.promo_turn_result is not None and speaker.alignment == "heel"
+    assert db.query(WorldNewsDB).filter_by(world_id=world.id, category="alignment_turn").count() == 1
+
+
 def test_going_live_needs_show_day_and_a_card(db):
     w, fed, _, roster = _world(db)
     future = _book(db, w, fed, roster, date="2099-01-01")
