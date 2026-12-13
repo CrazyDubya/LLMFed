@@ -15,7 +15,7 @@ from game_service.show_simulation_service import simulate_show
 from game_service.world_service import create_world
 from models import ids
 from models.game_models import (
-    Base, GameFederationDB, GameNarrativeLogDB, GameWrestlerDB, MatchDB, PlayerDB, ShowDB, UserDB,
+    Base, GameFederationDB, GameNarrativeLogDB, GameWrestlerDB, MatchDB, PickemPickDB, PlayerDB, ShowDB, UserDB,
     WorldNewsDB, WorldSpectatorDB,
 )
 
@@ -142,6 +142,43 @@ def test_live_ppv_only_applies_opening_promo_turn_when_a_match_runs(db, scratch)
     assert db.query(WorldNewsDB).filter_by(world_id=world.id, category="alignment_turn").count() == (0 if scratch else 1)
     if scratch:
         assert show.attendance == show.gate_revenue == show.ppv_buys == 0
+
+
+@pytest.mark.parametrize("last_match_scratches", [False, True])
+def test_live_ppv_ignores_removed_scratches_when_finishing(db, last_match_scratches):
+    world, fed, _, roster = _world(db)
+    show = show_service.create_show(db, world.id, fed.id, "Scratch Night", show_type="ppv")
+    removed = show_service.book_match(db, show.id, world.id, [w.id for w in roster[:2]])
+    remaining = show_service.book_match(
+        db, show.id, world.id, [w.id for w in roster[2:4]], planned_winner_id=roster[2].id,
+    )
+    fan = UserDB(username="fan", email="fan@example.test", password_hash="x")
+    db.add(fan)
+    db.flush()
+    pick = PickemPickDB(
+        world_id=world.id, show_id=show.id, match_id=remaining.match_id,
+        wrestler_id=roster[2].id, user_id=fan.id,
+    )
+    db.add(pick)
+    roster[0].is_injured = True
+    roster[2].is_injured = last_match_scratches
+    db.commit()
+
+    live.start(db, world, show)
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    assert not removed.match.is_completed
+    assert show_service.remove_segment(db, show.id, removed.id)
+    db.commit()
+    view = live.step(db, world, show, _quiet)
+
+    if last_match_scratches:
+        assert view["status"] == "canceled"
+        assert show.attendance == show.gate_revenue == show.ppv_buys == 0
+        assert pick.result == "void"
+    else:
+        assert view["status"] == "finished"
+        assert show.gate_revenue > 0 and show.ppv_buys > 0
+        assert pick.result in ("right", "wrong")
 
 
 def test_going_live_needs_show_day_and_a_card(db):

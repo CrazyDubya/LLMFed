@@ -193,7 +193,7 @@ def run_segment(
     alignment_turns: list[GameNarrativeLogDB] = []
     pending_promos = state.get("pending_promos", {})
     match_segments = [s for s in segments if s.segment_type == "match" and s.match_id]
-    scratched_matches = state.get("scratched_matches", 0)
+    scratched_match_ids = state.get("scratched_match_ids", [])
 
     def play_pending_promos() -> None:
         for promo in segments:
@@ -214,14 +214,13 @@ def run_segment(
                 before_match=play_pending_promos if pending_promos else None,
             )
             if scratched:
-                state["scratched_matches"] = scratched_matches + 1
+                state["scratched_match_ids"] = [*scratched_match_ids, seg.id]
             state["momentum"] = momentum
             state["ratings"] = ratings
         elif seg.segment_type == "promo" and not seg.is_completed:
             promo_rating = _evaluate_promo_segment(db, seg, show)
-            done = set(state["done"])
-            if (show.show_type == "ppv" and match_segments
-                    and sum(match.id in done for match in match_segments) == scratched_matches):
+            ran = set(state["done"]).difference(scratched_match_ids)
+            if show.show_type == "ppv" and match_segments and not any(match.id in ran for match in match_segments):
                 state["pending_promos"] = {**pending_promos, seg.id: promo_rating}
             else:
                 _complete_promo(db, seg, show, promo_rating, alignment_turns)
@@ -243,8 +242,9 @@ def finish_show(
 ) -> dict:
     """The show's totals once every segment has run: rating, crowd, money, news and fan voice."""
     match_segments = [s for s in segments if s.segment_type == "match" and s.match_id]
+    scratched_match_ids = set(state.get("scratched_match_ids", []))
     canceled = (show.show_type == "ppv" and match_segments
-                and state.get("scratched_matches", 0) == len(match_segments))
+                and all(match.id in scratched_match_ids for match in match_segments))
     if canceled:
         state.pop("pending_promos", None)
     if show.live_state is not None:
