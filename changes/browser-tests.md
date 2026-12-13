@@ -1,0 +1,1 @@
+- **Browser tests in CI:** a new e2e job runs a whole journey in Chromium against the real backend with the fake LLM: register, start a shared world, sign talent, book a show, Draft my card, run the week, watch the show, and have a second player join from an invite.

@@ -1,0 +1,135 @@
+import { useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../api/client';
+import EventPoster from '../components/EventPoster';
+import { posterPng } from '../utils/poster';
+import { getErrorMessage } from '../utils/errors';
+import { backTarget } from '../utils/backTarget';
+import { useGame } from '../context/GameContext';
+
+function slug(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'show';
+}
+
+/** One show to share: its poster, the results once it has run, and any title changes. */
+export default function ShowPage() {
+  const { showId } = useParams<{ showId: string }>();
+  const posterRef = useRef<SVGSVGElement>(null);
+  const back = backTarget(useGame().playerType);
+  const [note, setNote] = useState('');
+  const { data: page, error, isLoading } = useQuery({
+    queryKey: ['show-page', showId],
+    queryFn: ({ signal }) => api.getShowPage(showId!, signal),
+    enabled: !!showId,
+  });
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setNote('Link copied. Anyone signed in to LLMFed can open it.');
+    } catch {
+      setNote('Copying is blocked here. The address bar has the link.');
+    }
+  };
+
+  const download = async () => {
+    if (!posterRef.current || !page) return;
+    try {
+      const blob = await posterPng(posterRef.current);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${slug(page.name)}-poster.png`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (err) {
+      setNote(getErrorMessage(err));
+    }
+  };
+
+  if (isLoading) return <div className="min-h-screen bg-surface p-6 text-gray-400">Loading the show…</div>;
+  if (error || !page) {
+    return (
+      <div className="min-h-screen bg-surface p-6">
+        <p role="alert" className="text-red-400 text-sm">{error ? getErrorMessage(error) : 'Show not found.'}</p>
+      </div>
+    );
+  }
+
+  const played = page.status === 'completed';
+  return (
+    <div className="min-h-screen bg-surface">
+      <div className="max-w-4xl mx-auto px-4 py-6 sm:px-6 grid gap-6 md:grid-cols-2">
+        <div className="space-y-3">
+          <EventPoster ref={posterRef} poster={page.poster} />
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={download}
+              className="px-3 py-2 rounded bg-amber-600 hover:bg-amber-500 text-black text-sm font-semibold">
+              Download poster
+            </button>
+            <button type="button" onClick={copyLink}
+              className="px-3 py-2 rounded border border-gray-700 text-gray-200 text-sm hover:border-gray-500">
+              Copy link
+            </button>
+          </div>
+          {note && <p className="text-xs text-gray-400" role="status">{note}</p>}
+        </div>
+
+        <div className="space-y-4">
+          <header>
+            <h1 className="text-2xl font-bold text-amber-400">{page.name}</h1>
+            <p className="text-sm text-gray-400">
+              {page.federation} · {page.game_date}{page.venue ? ` · ${page.venue}` : ''}
+            </p>
+            {played && (
+              <p className="text-sm text-amber-300 mt-1">
+                {page.overall_rating?.toFixed(1)} stars · {page.attendance?.toLocaleString()} fans
+              </p>
+            )}
+            {page.status === 'canceled' && <p className="text-sm text-gray-400 mt-1">This show was called off.</p>}
+            {page.status === 'upcoming' && <p className="text-sm text-gray-400 mt-1">Coming up. Results appear once it runs.</p>}
+          </header>
+
+          {page.star_of_the_night && (
+            <p className="text-sm text-gray-200">
+              Star of the night: <span className="text-amber-300">{page.star_of_the_night.names.join(' & ')}</span>
+              {' '}({page.star_of_the_night.rating.toFixed(1)} stars)
+            </p>
+          )}
+
+          {page.title_changes.length > 0 && (
+            <ul className="text-sm space-y-1">
+              {page.title_changes.map(t => (
+                <li key={t.championship_id} className="text-gray-200">
+                  New champion: <span className="text-amber-300">{t.new_champion}</span>,{' '}
+                  <Link to={`/titles/${t.championship_id}`} className="underline hover:text-white">{t.championship}</Link>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <ol className="space-y-2">
+            {page.segments.map(s => (
+              <li key={s.segment_id} className="border border-gray-800 rounded p-2">
+                <div className="flex justify-between gap-2 text-sm">
+                  <span className="text-gray-200">{s.title}</span>
+                  {played && s.rating != null && <span className="text-amber-300">{s.rating.toFixed(1)}★</span>}
+                </div>
+                {s.championship_id && s.championship && (
+                  <Link to={`/titles/${s.championship_id}`} className="text-xs text-gray-400 underline hover:text-gray-200">
+                    {s.championship}
+                  </Link>
+                )}
+                {played && s.winners && s.winners.length > 0 && (
+                  <p className="text-xs text-gray-300">{s.winners.join(' & ')} won.{s.finish ? ` ${s.finish}` : ''}</p>
+                )}
+              </li>
+            ))}
+          </ol>
+          <Link to={`/show/${page.show_id}`} className="text-sm text-gray-400 hover:text-gray-200">Full show with replays</Link>
+          <Link to={back.to} className="block text-sm text-gray-400 hover:text-gray-200">{back.label}</Link>
+        </div>
+      </div>
+    </div>
+  );
+}

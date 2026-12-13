@@ -10,6 +10,7 @@ import AwayDigestPanel from '../components/AwayDigestPanel';
 import DayActionReceipt from '../components/DayActionReceipt';
 import LiveFeed from '../components/LiveFeed';
 import CareerSoFar from '../components/CareerSoFar';
+import CareerModePanel from '../components/CareerModePanel';
 import FanMailPanel from '../components/FanMailPanel';
 import MyRequestsPanel from '../components/MyRequestsPanel';
 import ContractTalksPanel from '../components/ContractTalksPanel';
@@ -18,6 +19,8 @@ import CheckpointsPanel from '../components/CheckpointsPanel';
 import LLMPanel from '../components/LLMPanel';
 import MultiplayerPanel from '../components/MultiplayerPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
+import PromoBattlePanel from '../components/PromoBattlePanel';
+import HistoryPanel from '../components/HistoryPanel';
 
 const goalLabels = new Map([
   ['main_event_ppv', 'Main event a PPV'],
@@ -383,6 +386,8 @@ export default function WrestlerDashboard() {
               )}
             </section>
             <CareerSoFar wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
+            <HistoryPanel worldId={worldId} />
+            <CareerModePanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
           </div>
         )}
 
@@ -427,6 +432,11 @@ export default function WrestlerDashboard() {
             <ContractTalksPanel wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
             <MyRequestsPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
             <FanMailPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
+            <PromoBattlePanel
+              worldId={worldId}
+              speakers={[{ id: wrestlerId, name: wrestler?.name ?? 'You' }]}
+              dayKey={worldData?.current_game_date}
+            />
             <LiveFeed events={eventLog} connected={wsConnected} />
           </div>
           <div className="space-y-4">

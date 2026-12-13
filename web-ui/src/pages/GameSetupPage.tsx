@@ -5,6 +5,8 @@ import { useAuth } from '../context/AuthContext';
 import { useGame } from '../context/GameContext';
 import { api, type Player, type PlayerOptions } from '../api/client';
 import InviteJoin from '../components/InviteJoin';
+import WorldStartPicker, { type WorldStart } from '../components/WorldStartPicker';
+import { HISTORY_CHOICES } from '../utils/history';
 import { EmptyState, Tabs, tabPanelProps } from '../components/ui';
 import { inviteCodeFrom } from '../utils/inviteLink';
 import { getErrorMessage } from '../utils/errors';
@@ -114,6 +116,8 @@ export default function GameSetupPage() {
   const [wrestlerStyle, setWrestlerStyle] = useState('allrounder');
   const [alignment, setAlignment] = useState('face');
   const [shared, setShared] = useState(false);
+  const [historyYears, setHistoryYears] = useState(0);
+  const [start, setStart] = useState<WorldStart>({ kind: 'classic' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const openGame = (worldId: string, player: Player, extraWorldIds?: string[]) => {
@@ -142,6 +146,10 @@ export default function GameSetupPage() {
   };
 
   const startGame = async (playerType: 'promoter' | 'wrestler') => {
+    if (start.kind === 'scenario' && !start.scenario) {
+      setError('Pick a scenario first, or choose another way to start.');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -157,7 +165,14 @@ export default function GameSetupPage() {
         playerData.wrestler_style = wrestlerStyle;
       }
 
-      const world = shared ? { name: worldName, is_multiplayer: true, max_players: 4 } : { name: worldName };
+      const world: {
+        name: string; is_multiplayer?: boolean; max_players?: number; premise?: string; scenario?: string;
+        history_years?: number;
+      } =
+        shared ? { name: worldName, is_multiplayer: true, max_players: 4 } : { name: worldName };
+      if (start.kind === 'premise' && start.premise.trim()) world.premise = start.premise.trim();
+      if (start.kind === 'scenario' && start.scenario) world.scenario = start.scenario;
+      if (historyYears) world.history_years = historyYears;
       const player = await api.createNewGame({ world, player: playerData });
       openGame(player.world_id, player);
     } catch (err) {
@@ -361,6 +376,21 @@ export default function GameSetupPage() {
               </span>
             </span>
           </label>
+          <WorldStartPicker value={start} onChange={setStart} />
+          <div className="mt-4">
+            <label htmlFor="history-years" className="text-sm text-gray-300 block mb-1">Start with a past</label>
+            <select
+              id="history-years"
+              value={historyYears}
+              onChange={e => setHistoryYears(Number(e.target.value))}
+              className="w-full p-2 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+            >
+              {HISTORY_CHOICES.map(c => <option key={c.years} value={c.years}>{c.label}</option>)}
+            </select>
+            <p className="text-xs text-gray-500 mt-1">
+              Retired legends, title histories, a Hall of Fame and old grudges your wrestlers remember.
+            </p>
+          </div>
         </div>
         )}
 
@@ -381,7 +411,9 @@ export default function GameSetupPage() {
 
             <button
               onClick={() => setStep('wrestler')}
-              className="bg-panel rounded-lg p-8 border border-gray-800 hover:border-amber-500 transition-colors text-left group"
+              disabled={start.kind === 'scenario'}
+              title={start.kind === 'scenario' ? 'Scenarios are played as a promoter' : undefined}
+              className="bg-panel rounded-lg p-8 border border-gray-800 hover:border-amber-500 transition-colors text-left group disabled:opacity-40 disabled:hover:border-gray-800"
             >
               <div className="text-4xl mb-4">&#128170;</div>
               <h2 className="text-xl text-white mb-2 group-hover:text-amber-400">Wrestler Mode</h2>

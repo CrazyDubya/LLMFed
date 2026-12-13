@@ -7,9 +7,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.routes.booking_routes import _get_show_or_404, _require_show_owner, _serialize_segments
+from api_gateway.routes.booking_routes import (
+    _get_show_or_404, _joint_info, _require_show_owner, _serialize_segments,
+)
 from api_gateway.security import TokenData, get_current_user
-from game_service import card_draft_service
+from game_service import card_draft_service, promoter_deal_service
 from game_service.show_service import get_show_card
 from models.game_schemas import ShowCardResponse, ShowResponse
 
@@ -43,10 +45,18 @@ def api_draft_card(
     show = _get_show_or_404(db, show_id)
     _require_show_owner(db, current_user.user_id, show)
     try:
-        return card_draft_service.draft(db, show)
+        result = card_draft_service.draft(db, show)
     except card_draft_service.DraftError as e:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(e))
+    joint = promoter_deal_service.joint_deal(db, show.id)
+    if joint is not None:
+        # On a joint supershow the host drafts only its own half; keep the main event last.
+        each = (joint.terms or {}).get("segments_each") or promoter_deal_service.DEFAULT_SEGMENTS_EACH
+        segments = result["segments"]
+        if len(segments) > each:
+            result["segments"] = segments[:each - 1] + segments[-1:]
+    return result
 
 
 @router.post("/shows/{show_id}/card-draft/book", response_model=ShowCardResponse)
@@ -64,6 +74,11 @@ def api_book_draft(
             raise HTTPException(status_code=422, detail="A promo needs a wrestler")
         if item.kind == "match" and len(item.participant_ids) < 2:
             raise HTTPException(status_code=422, detail="A match needs at least two wrestlers")
+    joint = promoter_deal_service.joint_deal(db, show.id)
+    if joint is not None:
+        each = (joint.terms or {}).get("segments_each") or promoter_deal_service.DEFAULT_SEGMENTS_EACH
+        if promoter_deal_service.segments_booked(db, show, show.federation_id) + len(data.segments) > each:
+            raise HTTPException(status_code=409, detail=f"Your half of this joint card is {each} segments.")
     try:
         card_draft_service.book(db, show, [s.model_dump() for s in data.segments])
         db.commit()
@@ -74,4 +89,5 @@ def api_book_draft(
     return ShowCardResponse(
         show=ShowResponse.model_validate(show),
         segments=_serialize_segments(db, show, get_show_card(db, show_id)),
+        joint=_joint_info(db, show),
     )

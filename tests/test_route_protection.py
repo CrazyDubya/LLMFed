@@ -31,7 +31,8 @@ from models.federation_models import ContractRenewalDB
 from models.core_models import UserDB, WorldSpectatorDB
 from models.db_models import Base
 from models.game_models import (
-    ChampionshipDB, ContractDB, GameWrestlerDB, MatchDB, PlayerActionDB, WorldDB,
+    ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, PlayerActionDB, PromoterDealDB,
+    WorldDB,
 )
 
 OWNER, OUTSIDER = "owner-user", "outsider-user"
@@ -53,6 +54,7 @@ SPECTATOR_READS = {
     ("GET", "/game/analytics/world/{world_id}/summary"),
     ("GET", "/game/analytics/world/{world_id}/wrestler/{wrestler_id}"),
     ("GET", "/game/championships/{championship_id}/history"),
+    ("GET", "/game/championships/{championship_id}/page"),
     ("GET", "/game/federations/{federation_id}"),
     ("GET", "/game/federations/{federation_id}/championships"),
     ("GET", "/game/federations/{federation_id}/roster"),
@@ -60,6 +62,7 @@ SPECTATOR_READS = {
     ("GET", "/game/matches/{match_id}"),
     ("GET", "/game/matches/{match_id}/play-by-play"),
     ("GET", "/game/shows/{show_id}/card"),
+    ("GET", "/game/shows/{show_id}/page"),
     ("GET", "/game/stables/{stable_id}"),
     ("GET", "/game/worlds/{world_id}"),
     ("GET", "/game/worlds/{world_id}/federations"),
@@ -91,6 +94,15 @@ SHOWS_FEDERATIONS = {
 # Routes that belong to a wrestler player, so the promoter seeded here is rightly refused too.
 NOT_FOR_A_PROMOTER: Dict[Tuple[str, str], str] = {
     ("GET", "/game/wrestlers/{wrestler_id}/goals"): "A wrestler player's own career goals.",
+    ("GET", "/game/bot/me"): "A bot seat's own view; tests/test_bot_seats.py covers it.",
+    ("GET", "/game/worlds/{world_id}/career/{wrestler_id}"): "Only the player who is this wrestler; tests/test_career.py covers it.",
+    ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/pitch"): "Only the player who is this wrestler; tests/test_career.py covers it.",
+    ("PUT", "/game/worlds/{world_id}/career/{wrestler_id}/agent"): "Only the player who is this wrestler; tests/test_career.py covers it.",
+    ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/work-hurt"): "Only the player who is this wrestler; tests/test_career.py covers it.",
+    ("DELETE", "/game/worlds/{world_id}/career/{wrestler_id}/work-hurt"): "Only the player who is this wrestler; tests/test_career.py covers it.",
+    ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/gigs"): "Only the player who is this wrestler; tests/test_career.py covers it.",
+    ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/posts"): "Only the player who is this wrestler; tests/test_career.py covers it.",
+    ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/farewell"): "Only the player who is this wrestler; tests/test_career.py covers it.",
 }
 
 # Routes that take no world, federation or game entity, so "outsider" means
@@ -100,7 +112,8 @@ NOT_FOR_A_PROMOTER: Dict[Tuple[str, str], str] = {
 NOT_WORLD_SCOPED = re.compile(
     r"^(/$|/health|/metrics|/match-profiles|/api/tags|/agents|/engine|/federations|/prompter"
     r"|/scheduler/(start|stop|status|interval)$"
-    r"|/game/auth/|/game/analytics/llm-usage$|/game/new-game$|/game/worlds$|/game/watching$|/game/invites/)"
+    r"|/game/auth/|/game/analytics/llm-usage$|/game/new-game$|/game/worlds$|/game/watching$|/game/invites/"
+    r"|/game/scenarios$)"
 )
 
 
@@ -227,8 +240,17 @@ def _seed(w: World) -> None:
             ask_salary=contract.salary_weekly or 1000.0, deadline=today, opened_date=today)
         db.add(renewal)
         db.commit()
+        other = db.query(GameFederationDB).filter(
+            GameFederationDB.world_id == wid, GameFederationDB.id != fid).first()
+        deal = PromoterDealDB(
+            world_id=wid, kind="trade", proposer_federation_id=fid, partner_federation_id=other.id,
+            terms={"give_wrestler_ids": [], "get_wrestler_ids": [], "cash": 0, "salaries": {}},
+            proposed_on=today, respond_by=today)
+        db.add(deal)
+        db.commit()
         ids["intent_id"] = intent.id
         ids["renewal_id"] = renewal.id
+        ids["deal_id"] = deal.id
     ids["today"] = today
     year, month, day = (int(x) for x in today.split("-"))
     ids["later"] = f"{year + 1}-{month:02d}-{min(day, 28):02d}"
@@ -264,6 +286,74 @@ def _seed(w: World) -> None:
         "name": "Test PPV", "scheduled_date": ids["later"]}), 200, 201)
     ids["ppv_id"] = ppv["id"]
 
+    with w.sessions() as db:
+        rival = db.query(GameWrestlerDB).filter(
+            GameWrestlerDB.world_id == wid, GameWrestlerDB.id.notin_(wrestlers)).first()
+        ids["rival_wrestler_id"] = rival.id
+    battle = w.ok(c.post(f"/game/worlds/{wid}/promo-battles", json={
+        "challenger_wrestler_id": wrestlers[5], "opponent_wrestler_id": ids["rival_wrestler_id"],
+        "content": "Route test promo for the record."}), 201)
+    ids["battle_id"] = battle["id"]
+
+    with w.sessions() as db:
+        from game_service import season_service
+        world_row = db.get(WorldDB, wid)
+        award = season_service.nominate(db, world_row, world_row.current_game_date)[0]
+        ids["award_id"], ids["nominee_id"] = award.id, award.nominees[0]["id"]
+        db.commit()
+    season = w.ok(c.post(f"/game/worlds/{wid}/season/challenges", json={"key": "ten_shows"}))
+    ids["challenge_id"] = season["challenges"]["mine"][0]["challenge_id"]
+    with w.sessions.begin() as db:
+        from models.game_models import CareerMoveDB
+        pitch = CareerMoveDB(world_id=wid, wrestler_id=wrestlers[7], federation_id=fid, kind="pitch",
+                             status="pending", move_date=today,
+                             detail={"gimmick_name": "Route Test", "archetype": "legacy",
+                                     "alignment": "face", "pitch": "A route test character."})
+        db.add(pitch)
+        db.flush()
+        ids["move_id"] = pitch.id
+
+    bot = w.ok(c.post(f"/game/worlds/{wid}/bots", json={"name": "Route Bot"}), 201)
+    ids["bot_id"] = bot["bot"]["id"]
+    w.ok(c.post(f"/game/worlds/{wid}/school"))
+    scouted = w.ok(c.post(f"/game/worlds/{wid}/school/scouting", json={"region": "japan", "depth": "quick"}))
+    ids["trainee_id"] = scouted["scouted"][0]["id"]
+    split = w.ok(c.post(f"/game/worlds/{wid}/brands", json={"brands": [
+        {"name": "Red", "show_name": "Route Monday", "show_day": 0},
+        {"name": "Blue", "show_name": "Route Friday", "show_day": 4}]}))
+    ids["brand_id"] = split["brands"][0]["id"]
+    with w.sessions.begin() as db:
+        from game_service import press_service
+        from models.game_models import PressConferenceDB, ShowDB
+        world_row = db.get(WorldDB, wid)
+        press_service.ensure_reporters(db, world_row)
+        ids["reporter_id"] = press_service.reporters(db, wid)[0].id
+        show = ShowDB(world_id=wid, federation_id=fid, name="Route PPV", show_type="ppv", game_date=today,
+                      is_completed=True)
+        db.add(show)
+        db.flush()
+        conf = PressConferenceDB(world_id=wid, federation_id=fid, show_id=show.id, game_date=today,
+                                 expires_date=today, status="open", answers={}, effects=[], questions=[
+                                     {"id": "heckle", "reporter_id": ids["reporter_id"], "text": "Route?",
+                                      "subject": {}, "choices": [press_service.NO_COMMENT]}])
+        db.add(conf)
+        db.flush()
+        ids["conference_id"] = conf.id
+    with w.sessions.begin() as db:
+        from game_service import rival_service
+        from models.game_models import InvasionDB
+        world_row = db.get(WorldDB, wid)
+        rival_service.ensure_rivals(db, world_row)
+        rival_fed = rival_service._ai_feds(db, wid)[0]
+        ids["rival_id"] = rival_fed.id
+        invasion = InvasionDB(world_id=wid, invader_federation_id=rival_fed.id, target_federation_id=fid,
+                              show_id=ids["show_id"], wrestler_ids=[], planned_date=today,
+                              show_date=ids["later"], reason="grudge", status="planned")
+        db.add(invasion)
+        db.flush()
+        ids["invasion_id"] = invasion.id
+    ids["bot_token"] = bot["token"]
+
     invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)
     ids["invite_id"] = invite["id"]
     with w.sessions.begin() as db:
@@ -292,6 +382,7 @@ def _value(name: str, ids: Dict[str, Any]) -> Any:
         "participant_ids": w[:2], "wrestler_ids": w[:4], "founding_member_ids": [w[7], w[0]],
         "game_date": ids["later"], "scheduled_date": ids["later"],
         "name": "Route Test", "days": 1, "n_ticks": 1, "decision": "defer",
+        "challenger_wrestler_id": w[0], "opponent_wrestler_id": ids.get("rival_wrestler_id"),
     }
     if name in by_name:
         return by_name[name]
@@ -333,7 +424,12 @@ def _sample(schema: Dict[str, Any], comps: Dict[str, Any], ids: Dict[str, Any], 
 
 
 # Bodies the schema alone can't get right.
-BODY_OVERRIDES: Dict[Tuple[str, str], Any] = {}
+BODY_OVERRIDES: Dict[Tuple[str, str], Any] = {
+    ("POST", "/game/worlds/{world_id}/season/challenges"): lambda ids: {"key": "sellout"},
+    ("POST", "/game/worlds/{world_id}/brands"): lambda ids: {"brands": [
+        {"name": "Gold", "show_name": "Route Sunday", "show_day": 6},
+        {"name": "Green", "show_name": "Route Tuesday", "show_day": 1}]},
+}
 
 
 def _request(method: str, path: str, ids: Dict[str, Any]) -> Tuple[str, Dict, Any]:
@@ -413,4 +509,8 @@ def test_an_outsider_never_sees_a_federations_money(world, method, path):
     for fed in outsider if isinstance(outsider, list) else [outsider]:
         assert all(fed[field] is None for field in FEDERATION_MONEY), fed
     for fed in owner if isinstance(owner, list) else [owner]:
+        # A federation another player (or a bot seat) runs is a rival's, hidden from the owner too.
+        if not fed.get("is_npc") and fed["id"] != world.ids["federation_id"]:
+            assert all(fed[field] is None for field in FEDERATION_MONEY), fed
+            continue
         assert all(fed[field] is not None for field in FEDERATION_MONEY), fed

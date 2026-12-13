@@ -166,6 +166,9 @@ class ContractDB(Base):
     is_exclusive = Column(Boolean, default=True)
     merchandise_split = Column(Float, default=0.1)  # Wrestler's cut (10%)
     downside_guarantee = Column(Float, default=0.0)
+    # Set on the stand-in contract a wrestler works under while on loan. The
+    # home contract waits with status "loaned" until the loan ends.
+    loan_deal_id = Column(String, nullable=True, index=True)
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
 

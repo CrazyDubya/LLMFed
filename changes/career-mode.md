@@ -1,0 +1,1 @@
+- Wrestler career mode: pitch a new character to the booker (a player promoter decides in a pitch inbox, an AI booker decides at once), hire an agent for more room in contract counters, work hurt at the risk of making it worse, take weekly side gigs, post daily on social media, and run a farewell tour into retirement.

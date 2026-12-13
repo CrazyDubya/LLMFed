@@ -20,7 +20,7 @@ from game_service.ticker_query_helpers import (
 )
 from game_service import (
     backstage_talk_service, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
-    multiplayer_service, rng, tick_feed,
+    multiplayer_service, promoter_deal_service, rng, tick_feed,
 )
 from models.core_models import PlayerDB
 from models import ids
@@ -186,6 +186,9 @@ class WorldTicker:
         # 1. Process player actions
         self._process_player_actions(earliest_show_date=old_date)
 
+        # 1b. Brands: tidy rosters, draft week, the yearly draft
+        self._safe_tick("Brands", lambda: self._brand_tick(new_date))
+
         # 2. NPC AI decisions
         self._npc_decisions()
         self._create_due_promoter_ppvs(new_date)
@@ -203,7 +206,12 @@ class WorldTicker:
         # 6. Random world events
         self._world_events(new_date)
 
-        # 7. Contract management: renewal talks first, so a deal signed today
+        # 7. Contract management. Deals first, so a loaned wrestler is home
+        # before their contract is looked at.
+        self._safe_tick("Promoter deals", lambda: promoter_deal_service.process_deals(
+            self.db, self.world, new_date, self._log_event, self._private_event,
+        ))
+        # Then renewal talks, so a deal signed today
         # extends the contract before expiry looks at it.
         self._safe_tick("Contract renewals", lambda: contract_renewal_service.process_renewals(
             self.db, self.world, new_date, self._log_event, self._private_event,
@@ -228,6 +236,10 @@ class WorldTicker:
 
         # 12. Weekly news generation (Sundays)
         self._generate_weekly_news(new_date)
+        # 12b. The press: scoops settle, press conferences open and close, Sunday scoops
+        self._safe_tick("Press", lambda: self._press_tick(new_date))
+        # 12c. Rival promoters: invasions resolve after their show, grudges cool, sore rivals strike
+        self._safe_tick("Rival promoters", lambda: self._rival_tick(new_date))
 
         # 13. Wrestler lifecycle (Groups 1-6)
         self._wrestler_lifecycle(new_date)
@@ -247,6 +259,9 @@ class WorldTicker:
         # 17. Character agency — LLM-driven wrestler decisions
         self._character_agency_tick(new_date)
 
+        # 17b. Scenario goal: won, lost, or still going
+        self._safe_tick("Scenario", lambda: self._scenario_tick(new_date))
+
         # 18. Reset daily LLM budget window and log spend
         self._reset_llm_budget()
 
@@ -256,6 +271,13 @@ class WorldTicker:
             "events": list(self.events),
             "feed": self.feed,
         }
+
+    def _scenario_tick(self, new_date: str) -> None:
+        from game_service import scenario_service
+
+        line = scenario_service.check(self.db, self.world, new_date)
+        if line:
+            self.events.append(line)
 
     # ------------------------------------------------------------------
     # Phase 1: Process player action queue
@@ -334,9 +356,15 @@ class WorldTicker:
                 # the name, so a fed's show day survives a restart. A seeded
                 # world's ids drop their world namespace here, so same-seed
                 # worlds share show days.
-                show_day = zlib.crc32(ids.stable_key(fed.id).encode()) % 7
-                if day_of_week == show_day:
-                    self._npc_book_weekly_show(fed)
+                from game_service import brand_service
+                if brand_service.brands(self.db, fed.id):
+                    # A split promotion airs each brand's show on that brand's day.
+                    for brand in brand_service.brand_for_today(self.db, fed.id, game_date):
+                        self._npc_book_weekly_show(fed, brand)
+                else:
+                    show_day = zlib.crc32(ids.stable_key(fed.id).encode()) % 7
+                    if day_of_week == show_day:
+                        self._npc_book_weekly_show(fed)
 
             # Weekly vision check: plan upcoming PPV cards, adapt to hot/cold acts
             if day_of_week == MONDAY:  # Planning day
@@ -373,7 +401,19 @@ class WorldTicker:
                 f"PPV: {ppv.name} ({len(segments)} matches, capacity {ppv.capacity})"
             )
 
-    def _npc_book_weekly_show(self, fed: GameFederationDB):
+    def _rival_tick(self, game_date: str):
+        from game_service import rival_service
+        self.events.extend(rival_service.tick(self.db, self.world, game_date, self._private_event))
+
+    def _press_tick(self, game_date: str):
+        from game_service import press_service
+        self.events.extend(press_service.tick(self.db, self.world, game_date, self._log_event))
+
+    def _brand_tick(self, game_date: str):
+        from game_service import brand_service
+        self.events.extend(brand_service.tick(self.db, self.world, game_date, self._log_event))
+
+    def _npc_book_weekly_show(self, fed: GameFederationDB, brand=None):
         """NPC federation auto-books a weekly show, building toward next PPV."""
         show_svc = _get_show_service()
 
@@ -393,6 +433,10 @@ class WorldTicker:
             else:
                 show_name = f"{fed.short_name or fed.name} Weekly (Building to {next_ppv.name})"
 
+        if brand is not None:
+            show_name = brand.show_name if show_name == f"{fed.short_name or fed.name} Weekly" \
+                else f"{brand.show_name}: {show_name.removeprefix(f'{fed.short_name or fed.name} ')}"
+            show_name = show_name[:100]
         weekly_cap = random.randint(2000, 10000)
         from game_service.world_service import pick_venue
         weekly_venue = pick_venue(fed.home_region or "Northeast", weekly_cap)
@@ -403,6 +447,7 @@ class WorldTicker:
             venue=weekly_venue,
             capacity=weekly_cap,
             game_date=self.world.current_game_date,
+            brand_id=brand.id if brand is not None else None,
         )
         segments = show_svc.npc_book_card(self.db, show, next_ppv=next_ppv)
         if segments:
@@ -716,6 +761,7 @@ class WorldTicker:
         expiring = self.db.query(ContractDB).filter(
             ContractDB.world_id == self.world.id,
             ContractDB.status == "active",
+            ContractDB.loan_deal_id.is_(None),  # loans end in promoter_deal_service
             ContractDB.end_date != None,
             ContractDB.end_date <= game_date,
         ).all()
@@ -1094,6 +1140,21 @@ class WorldTicker:
             for fed in get_active_federations(self.db, self.world.id):
                 fed.momentum = min(100, (fed.momentum or 50) + 2)
 
+        if game_date.endswith("-12-01"):
+            from game_service import season_service
+            if season_service.nominate(self.db, self.world, game_date):
+                self._log_event("award_nominees",
+                                f"The {game_date[:4]} award nominees are in. Voting is open until Dec 31.",
+                                [], importance=7)
+                self.events.append(f"Award nominees named for {game_date[:4]}")
+
+        from game_service import season_service as _season
+        for ch in _season.check_challenges(self.db, self.world, game_date, self._log_event):
+            self.events.append(f"TROPHY: challenge met ({_season.CHALLENGES[ch.key]['title']})")
+
+        from game_service import career_service
+        self.events.extend(career_service.tick(self.db, self.world, game_date, self._log_event))
+
         if game_date.endswith("-12-31"):
             self._generate_year_end_summary(game_date)
 
@@ -1149,6 +1210,9 @@ class WorldTicker:
         conditioning_data = load_conditioning_data(self.db, self.world.id, game_date)
         for w in wrestlers:
             update_conditioning(self.db, w, game_date, conditioning_data=conditioning_data)
+
+        from game_service import school_service
+        self.events.extend(school_service.tick(self.db, self.world, game_date, self._log_event))
 
     def _lifecycle_daily_ring_rust(self, game_date: str):
         """Daily ring rust tracking — days since last booked."""
@@ -1307,6 +1371,12 @@ class WorldTicker:
                 )
         except Exception as e:
             logger.error("Intent expiry failed: %s", e, exc_info=True)
+        try:
+            from game_service import promo_battle_service
+            for battle in promo_battle_service.expire_battles(self.db, self.world):
+                self.events.append(f"[PROMO] {battle.verdict}")
+        except Exception as e:
+            logger.error("Promo battle expiry failed: %s", e, exc_info=True)
         try:
             from game_service.character_agent import tick_character_agency
             agent_events = tick_character_agency(
@@ -1509,8 +1579,20 @@ class WorldTicker:
         ).order_by(GameFederationDB.momentum.desc()).all()
         fed_of_year = feds[0] if feds else None
 
-        # Build summary
-        awards = []
+        # Build summary. The voted awards come first; a category nobody could be
+        # nominated for falls back to the year's numbers.
+        from game_service import season_service
+        voted = season_service.announce(self.db, self.world, game_date)
+        voted_categories = {a.category for a in voted}
+        awards = season_service.award_lines(voted)
+        if "wrestler" in voted_categories:
+            wrestler_of_year = None
+        if "show" in voted_categories:
+            best_show = None
+        if "match" in voted_categories:
+            best_match = None
+        if "promotion" in voted_categories:
+            fed_of_year = None
         if wrestler_of_year:
             awards.append(f"Wrestler of the Year: {wrestler_of_year.name} (Popularity: {wrestler_of_year.popularity})")
         if best_show:

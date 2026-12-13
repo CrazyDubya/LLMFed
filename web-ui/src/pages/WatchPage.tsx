@@ -4,6 +4,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import PromotionWarPanel from '../components/PromotionWarPanel';
+import PickemPanel from '../components/PickemPanel';
+import LiveShowPanel from '../components/LiveShowPanel';
+import SeasonPanel from '../components/SeasonPanel';
+import HistoryPanel from '../components/HistoryPanel';
 import { getErrorMessage } from '../utils/errors';
 
 const archivePageSize = 10;
@@ -170,7 +174,13 @@ export default function WatchPage() {
               ))}
             </ul>
           </section>
-          <PromotionWarPanel worldId={worldId} dayKey={world.data?.current_game_date} />
+          <div className="space-y-4">
+            <LiveShowPanel worldId={worldId} dayKey={world.data?.current_game_date} />
+            <PickemPanel worldId={worldId} dayKey={world.data?.current_game_date} />
+            <SeasonPanel worldId={worldId} dayKey={world.data?.current_game_date} />
+            <HistoryPanel worldId={worldId} />
+            <PromotionWarPanel worldId={worldId} dayKey={world.data?.current_game_date} />
+          </div>
         </div>
       </div>
     </div>

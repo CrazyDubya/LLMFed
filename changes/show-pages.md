@@ -1,0 +1,1 @@
+- Show pages and posters: every show has a page to share with an event poster drawn from its card in the Fight poster look (downloadable as a PNG), the results, the star of the night and any title changes once it runs, and each title has a lineage page with its longest and most frequent reigns; like a show's card, these open for anyone signed in, with no public link yet.

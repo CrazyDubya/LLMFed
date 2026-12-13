@@ -13,7 +13,18 @@ import SchedulerControls from '../components/SchedulerControls';
 import CheckpointsPanel from '../components/CheckpointsPanel';
 import LLMPanel from '../components/LLMPanel';
 import MultiplayerPanel from '../components/MultiplayerPanel';
+import BotSeatsPanel from '../components/BotSeatsPanel';
+import ScenarioPanel from '../components/ScenarioPanel';
+import PickemPanel from '../components/PickemPanel';
+import LiveShowPanel from '../components/LiveShowPanel';
+import SeasonPanel from '../components/SeasonPanel';
+import PitchInboxPanel from '../components/PitchInboxPanel';
+import SchoolPanel from '../components/SchoolPanel';
+import BrandsPanel from '../components/BrandsPanel';
+import PressPanel from '../components/PressPanel';
+import FirstMonthPanel from '../components/FirstMonthPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
+import RivalsPanel from '../components/RivalsPanel';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
@@ -25,10 +36,13 @@ import AudiencePanel from './promoter-tabs/AudiencePanel';
 import TalentOffersTab from './promoter-tabs/TalentOffersTab';
 import BackstagePanel from '../components/BackstagePanel';
 import RenewalsPanel from '../components/RenewalsPanel';
+import DealsPanel from '../components/DealsPanel';
 import LockerRoomTab from './promoter-tabs/LockerRoomTab';
 import CreativeTab from './promoter-tabs/CreativeTab';
 import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge } from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
+import PromoBattlePanel from '../components/PromoBattlePanel';
+import HistoryPanel from '../components/HistoryPanel';
 import { TAB_LABELS, tabFromSlug, tabPath, type TabKey } from './promoterScreens';
 import { useLockerRoom } from '../hooks/useLockerRoom';
 import { useTurnStatus } from '../hooks/useTurnStatus';
@@ -190,6 +204,9 @@ export default function PromoterDashboard() {
       <div className="max-w-7xl mx-auto px-6 mt-6">
 
         {/* ========== WAR ROOM TAB ========== */}
+        {tab === 'warroom' && federationId && (
+          <FirstMonthPanel worldId={worldId} dayKey={worldData?.current_game_date} onOpen={setTab} />
+        )}
         {tab === 'warroom' && (
           <AudiencePanel
             data={audience?.data ?? null}
@@ -364,7 +381,16 @@ export default function PromoterDashboard() {
         {tab === 'talent' && federationId && (
           <>
             <RenewalsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <DealsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <BackstagePanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <PitchInboxPanel worldId={worldId} dayKey={worldData?.current_game_date} />
+            <SchoolPanel worldId={worldId} dayKey={worldData?.current_game_date} />
+            <BrandsPanel worldId={worldId} dayKey={worldData?.current_game_date} />
+            <PromoBattlePanel
+              worldId={worldId}
+              speakers={roster.map(w => ({ id: w.id, name: w.name }))}
+              dayKey={worldData?.current_game_date}
+            />
           </>
         )}
         {tab === 'talent' && (
@@ -383,7 +409,8 @@ export default function PromoterDashboard() {
           <ShowsList shows={shows} today={worldData?.current_game_date || '2026-01-01'} bookFormId="book-show" />
         )}
         {worldId && federationId && (
-          <BookShowForm key={federationId} id="book-show" federationId={federationId} visible={tab === 'shows'}
+          <BookShowForm key={federationId} id="book-show" federationId={federationId} worldId={worldId}
+            visible={tab === 'shows'}
             currentDate={worldData?.current_game_date || '2026-01-01'}
             defaultName={`${federation?.short_name || 'My'} Live Event`}
             defaultVenue={`${federation?.home_region || 'Local'} Arena`}
@@ -573,7 +600,12 @@ export default function PromoterDashboard() {
           />
         )}
 
-        {tab === 'news' && <NewsTab news={news} worldId={worldId} />}
+        {tab === 'news' && (
+          <div className="space-y-4">
+            {federationId && <PressPanel worldId={worldId} dayKey={worldData?.current_game_date} />}
+            <NewsTab news={news} worldId={worldId} />
+          </div>
+        )}
 
         {tab === 'creative' && (
           <CreativeTab
@@ -600,7 +632,14 @@ export default function PromoterDashboard() {
         {tab === 'world' && (
           <div className="grid grid-cols-1 gap-4 pb-8 lg:grid-cols-3">
             <div className="space-y-4 lg:col-span-2">
+              <ScenarioPanel worldId={worldId} dayKey={worldData?.current_game_date} />
+              <LiveShowPanel worldId={worldId} dayKey={worldData?.current_game_date} />
+              <PickemPanel worldId={worldId} dayKey={worldData?.current_game_date} />
+              <SeasonPanel worldId={worldId} dayKey={worldData?.current_game_date} />
+              <HistoryPanel worldId={worldId} />
               <MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={setTurn} />
+              <BotSeatsPanel worldId={worldId} />
+              <RivalsPanel worldId={worldId} dayKey={worldData?.current_game_date} />
               <PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} />
               <LiveFeed events={eventLog} connected={wsConnected} />
             </div>

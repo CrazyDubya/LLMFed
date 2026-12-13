@@ -400,7 +400,20 @@ def generate_promo(db: Session, world_id: str, wrestler_id: str,
 
     # Evaluate promo quality
     gimmick = _get_current_gimmick(db, wrestler_id)
-    quality = _evaluate_promo_quality(stats, content, is_player_written, gimmick)
+    verdict = None
+    if player_content:
+        # Words a player wrote are judged on what they say; delivery still counts.
+        from game_service import promo_judge
+        target = None
+        if target_wrestler_id:
+            target = db.query(GameWrestlerDB).filter(
+                GameWrestlerDB.id == target_wrestler_id,
+                GameWrestlerDB.world_id == world_id,
+            ).first()
+        verdict = promo_judge.judge(content, promo_judge.build_context(db, wrestler, target))
+        quality = promo_judge.combine(verdict.score, promo_judge.delivery_score(stats, gimmick))
+    else:
+        quality = _evaluate_promo_quality(stats, content, is_player_written, gimmick)
     heat = _calculate_promo_heat(wrestler, quality, target_wrestler_id is not None)
 
     # A manager at ringside/backstage boosts both the delivery and the pop
@@ -425,6 +438,9 @@ def generate_promo(db: Session, world_id: str, wrestler_id: str,
         game_date=game_date,
         is_player_written=is_player_written,
         player_direction=player_direction,
+        judge_score=verdict.score if verdict else None,
+        judge_reason=verdict.reason if verdict else None,
+        judge_source=verdict.source if verdict else None,
     )
     db.add(promo)
     db.flush()

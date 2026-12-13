@@ -136,6 +136,30 @@ class WorldSpectatorDB(Base):
     __table_args__ = (UniqueConstraint("world_id", "user_id", name="uq_world_spectators_world_user"),)
 
 
+class BotSeatDB(Base):
+    """An outside AI agent playing a promoter seat in one world.
+
+    The host adds it; it gets its own player (and a federation) under a bot
+    account nobody can sign in to, and a token that only works for that seat:
+    reads in its world, and a short list of a promoter's moves for its own
+    federation (see ``game_service.bot_seat_service.allowed``). Only a hash of
+    the token is kept.
+    """
+    __tablename__ = "bot_seats"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(String, ForeignKey("users.id"), nullable=False, unique=True)
+    player_id = Column(String, ForeignKey("players.id"), nullable=False)
+    created_by_user_id = Column(String, ForeignKey("users.id"), nullable=True)
+    name = Column(String(60), nullable=False)
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    token_hint = Column(String(16), nullable=False)
+    last_used_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
+
+
 class WorldStateDB(Base):
     """Key-value store for world-level state."""
     __tablename__ = "world_state"

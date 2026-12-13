@@ -23,10 +23,24 @@ from api_gateway.routes.vision_routes import router as vision_router
 from api_gateway.routes.social_routes import router as social_router
 from api_gateway.routes.timeline_routes import router as timeline_router
 from api_gateway.routes.renewal_routes import router as renewal_router
+from api_gateway.routes.deal_routes import router as deal_router
 from api_gateway.routes.talk_routes import router as talk_router
 from api_gateway.routes.card_draft_routes import router as card_draft_router
 from api_gateway.routes.advance_routes import router as advance_router
 from api_gateway.routes.digest_routes import router as digest_router
+from api_gateway.routes.promo_battle_routes import router as promo_battle_router
+from api_gateway.routes.pickem_routes import router as pickem_router
+from api_gateway.routes.live_show_routes import router as live_show_router
+from api_gateway.routes.season_routes import router as season_router
+from api_gateway.routes.show_page_routes import router as show_page_router
+from api_gateway.routes.career_routes import router as career_router
+from api_gateway.routes.history_routes import router as history_router
+from api_gateway.routes.school_routes import router as school_router
+from api_gateway.routes.brand_routes import router as brand_router
+from api_gateway.routes.press_routes import router as press_router
+from api_gateway.routes.rival_routes import router as rival_router
+from api_gateway.routes.first_month_routes import router as first_month_router
+from api_gateway.routes.bot_routes import router as bot_router
 
 router = APIRouter()
 
@@ -46,7 +60,21 @@ router.include_router(vision_router)
 router.include_router(social_router)
 router.include_router(timeline_router)
 router.include_router(renewal_router)
+router.include_router(deal_router)
 router.include_router(talk_router)
 router.include_router(card_draft_router)
 router.include_router(advance_router)
 router.include_router(digest_router)
+router.include_router(promo_battle_router)
+router.include_router(pickem_router)
+router.include_router(live_show_router)
+router.include_router(season_router)
+router.include_router(show_page_router)
+router.include_router(career_router)
+router.include_router(history_router)
+router.include_router(school_router)
+router.include_router(brand_router)
+router.include_router(press_router)
+router.include_router(rival_router)
+router.include_router(first_month_router)
+router.include_router(bot_router)

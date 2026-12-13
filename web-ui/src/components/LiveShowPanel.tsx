@@ -1,0 +1,230 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api, type LiveAudible, type LiveReaction, type LiveSegment, type LiveShow, type LiveTonight } from '../api/client';
+import { getErrorMessage } from '../utils/errors';
+
+interface LiveShowPanelProps {
+  worldId: string;
+  /** Changes when the day moves on, so tonight's shows are read again. */
+  dayKey?: string | null;
+}
+
+const REACTION_LABELS: Record<LiveReaction, string> = { cheer: 'Cheer', boo: 'Boo', fire: 'Fire', sleep: 'Snooze' };
+const POLL_MS = 5000;
+
+function isTonight(data: unknown): data is { shows: LiveTonight[] } {
+  return !!data && typeof data === 'object' && Array.isArray((data as { shows?: unknown }).shows);
+}
+
+function crowdWord(crowd: number | null): string {
+  if (crowd === null) return '';
+  if (crowd >= 70) return 'Red hot';
+  if (crowd >= 55) return 'Warm';
+  if (crowd >= 40) return 'Steady';
+  return 'Cold';
+}
+
+function AudibleControls({ show, next, busy, onCall }: {
+  show: LiveShow;
+  next: LiveSegment;
+  busy: boolean;
+  onCall: (audible: LiveAudible) => void;
+}) {
+  const [helper, setHelper] = useState('');
+  const entrants = next.entrants ?? [];
+  const bench = show.bench ?? [];
+  if (next.audible) return <p className="text-xs text-amber-300">Audible called: {next.audible}</p>;
+  if (show.audibles_left <= 0) return <p className="text-xs text-gray-500">No audibles left tonight.</p>;
+  return (
+    <div className="space-y-2 border-t border-gray-800 pt-2">
+      <p className="text-xs text-gray-400">
+        Call an audible on the next match ({show.audibles_left} left tonight):
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={busy} onClick={() => onCall({ kind: 'cut_short' })}
+          className="px-2 py-1 rounded text-xs border border-gray-700 text-gray-200 hover:border-gray-500 disabled:opacity-50">
+          Keep it short
+        </button>
+        {entrants.map(e => (
+          <button key={e.wrestler_id} type="button" disabled={busy}
+            onClick={() => onCall({ kind: 'change_finish', wrestler_id: e.wrestler_id })}
+            className="px-2 py-1 rounded text-xs border border-gray-700 text-gray-200 hover:border-gray-500 disabled:opacity-50">
+            {e.name} goes over
+          </button>
+        ))}
+      </div>
+      {bench.length > 0 && entrants.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="live-run-in" className="text-xs text-gray-400">Run-in (${show.run_in_fee.toLocaleString()}):</label>
+          <select id="live-run-in" value={helper} onChange={e => setHelper(e.target.value)}
+            className="bg-surface border border-gray-700 rounded text-xs text-gray-200 px-1 py-0.5">
+            <option value="">Pick a wrestler</option>
+            {bench.map(b => <option key={b.wrestler_id} value={b.wrestler_id}>{b.name}</option>)}
+          </select>
+          {helper && entrants.map(e => (
+            <button key={e.wrestler_id} type="button" disabled={busy}
+              onClick={() => onCall({ kind: 'run_in', wrestler_id: helper, for_wrestler_id: e.wrestler_id })}
+              className="px-2 py-1 rounded text-xs border border-gray-700 text-gray-200 hover:border-gray-500 disabled:opacity-50">
+              Helps {e.name}
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="text-[11px] text-gray-500">
+        Keeping it short holds the rating between 2 and 3.5 stars. Changing the finish costs the planned winner{' '}
+        {show.change_finish_morale} morale.
+      </p>
+    </div>
+  );
+}
+
+/** Tonight's show, one segment at a time: run it, call audibles, and react with everyone watching. */
+export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
+  const [tonight, setTonight] = useState<LiveTonight[] | null>(null);
+  const [showId, setShowId] = useState<string | null>(null);
+  const [show, setShow] = useState<LiveShow | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.getLiveTonight(worldId, controller.signal)
+      .then(data => {
+        if (!controller.signal.aborted) setTonight(isTonight(data) ? data.shows : null);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setTonight(null);
+      });
+    return () => controller.abort();
+  }, [worldId, dayKey]);
+
+  const load = useCallback((signal?: AbortSignal) => {
+    if (!showId) return Promise.resolve();
+    return api.getLiveShow(worldId, showId, signal)
+      .then(data => {
+        if (!signal?.aborted && data && Array.isArray(data.segments)) setShow(data);
+      })
+      .catch(err => {
+        if (!signal?.aborted) setError(getErrorMessage(err));
+      });
+  }, [worldId, showId]);
+
+  useEffect(() => {
+    if (!showId) {
+      setShow(null);
+      return;
+    }
+    const controller = new AbortController();
+    load(controller.signal);
+    return () => controller.abort();
+  }, [showId, load, dayKey]);
+
+  // Watchers follow along while the show is live.
+  const following = show?.status === 'live' && !show.you_run_it;
+  useEffect(() => {
+    if (!following) return;
+    const timer = window.setInterval(() => { load(); }, POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [following, load]);
+
+  if (!tonight || tonight.length === 0) return null;
+
+  const act = async (fn: () => Promise<LiveShow>) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      setShow(await fn());
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const next = show?.segments.find(s => s.status === 'next') ?? null;
+
+  return (
+    <section className="bg-inset border border-gray-800 rounded-lg p-4 space-y-3" aria-labelledby="live-title">
+      <h3 id="live-title" className="text-sm font-bold text-gray-200">Show night</h3>
+      <ul className="flex flex-wrap gap-2" aria-label="Tonight's shows">
+        {tonight.map(t => (
+          <li key={t.show_id}>
+            <button type="button" aria-pressed={showId === t.show_id}
+              onClick={() => setShowId(showId === t.show_id ? null : t.show_id)}
+              className={`px-2 py-1 rounded text-xs border ${showId === t.show_id
+                ? 'border-amber-500 text-amber-300' : 'border-gray-700 text-gray-300 hover:border-gray-500'}`}>
+              {t.status === 'live' ? 'LIVE · ' : ''}{t.name}
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+
+      {show && (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-gray-400">
+              {show.status === 'not_started' && 'Ready when you are.'}
+              {show.status === 'live' && `Live. Crowd: ${crowdWord(show.crowd)}`}
+              {show.status === 'finished' && `Final: ${show.overall_rating ?? '?'} stars, ${show.attendance?.toLocaleString() ?? '?'} fans`}
+              {show.status === 'canceled' && 'Called off.'}
+            </span>
+            {show.you_run_it && show.status === 'not_started' && (
+              <button type="button" disabled={busy}
+                onClick={() => act(() => api.goLive(worldId, show.show_id))}
+                className="px-3 py-1 rounded bg-red-700 hover:bg-red-600 text-white text-xs font-semibold disabled:opacity-50">
+                Go live
+              </button>
+            )}
+            {show.you_run_it && show.status === 'live' && (
+              <button type="button" disabled={busy}
+                onClick={() => act(() => api.runNextSegment(worldId, show.show_id))}
+                className="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 text-black text-xs font-semibold disabled:opacity-50">
+                {next ? 'Run next segment' : 'Close the show'}
+              </button>
+            )}
+          </div>
+
+          <ol className="space-y-2">
+            {show.segments.map(seg => (
+              <li key={seg.segment_id} className={`border rounded p-2 ${seg.status === 'next'
+                ? 'border-amber-600' : 'border-gray-800'} ${seg.status === 'waiting' ? 'opacity-60' : ''}`}>
+                <div className="flex justify-between gap-2 text-xs">
+                  <span className="text-gray-200">{seg.title}</span>
+                  {seg.rating !== null && <span className="text-amber-300">{seg.rating.toFixed(1)}★</span>}
+                </div>
+                {seg.audible && <p className="text-[11px] text-amber-400">{seg.audible}</p>}
+                {seg.status === 'done' && seg.winner && (
+                  <p className="text-xs text-gray-300">{seg.winner} wins.{seg.finish ? ` ${seg.finish}` : ''}</p>
+                )}
+                {seg.status === 'done' && seg.highlights && seg.highlights.length > 0 && (
+                  <ul className="text-[11px] text-gray-400 list-disc ml-4">
+                    {seg.highlights.map((h, i) => <li key={i}>{h}</li>)}
+                  </ul>
+                )}
+                {seg.status === 'done' && (
+                  <div className="flex flex-wrap gap-1 mt-1" aria-label="Reactions">
+                    {show.reactions.map(r => (
+                      <button key={r} type="button" disabled={busy} aria-pressed={seg.your_reaction === r}
+                        onClick={() => act(() => api.reactToSegment(worldId, show.show_id, seg.segment_id, r))}
+                        className={`px-1.5 py-0.5 rounded text-[11px] border ${seg.your_reaction === r
+                          ? 'border-amber-500 text-amber-200' : 'border-gray-700 text-gray-400'}`}>
+                        {REACTION_LABELS[r]} {seg.reactions[r] ?? 0}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ol>
+
+          {show.you_run_it && show.status === 'live' && next && show.next_is_match && (
+            <AudibleControls show={show} next={next} busy={busy}
+              onCall={audible => act(() => api.callAudible(worldId, show.show_id, audible))} />
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

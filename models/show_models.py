@@ -5,7 +5,7 @@ match events, promos, and narrative/news logs.
 
 from sqlalchemy import (
     Column, String, Integer, Float, DateTime, JSON, ForeignKey, Text, Boolean,
-    Index, false,
+    Index, UniqueConstraint, false,
 )
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
@@ -48,6 +48,10 @@ class ShowDB(Base):
     gate_revenue = Column(Float, nullable=True)
     ppv_buys = Column(Integer, nullable=True)
     audience_impact = Column(JSON(none_as_null=True), nullable=True)
+    # Set while the show runs live, segment by segment (game_service.live_show_service)
+    live_state = Column(JSON(none_as_null=True), nullable=True)
+    # The brand whose weekly show this is (game_service.brand_service). None: the whole roster.
+    brand_id = Column(String, nullable=True, index=True)
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
 
@@ -91,6 +95,8 @@ class ShowSegmentDB(Base):
     promo_turn_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
     promo_turn_alignment = Column(String(20), nullable=True)
     promo_turn_result = Column(Text, nullable=True)
+    # On a joint supershow, the guest promotion's segments; empty means the show's own promotion.
+    booked_by_federation_id = Column(String, nullable=True)
     slot = Column(JSON(none_as_null=True), nullable=True)
     description = Column(Text, nullable=True)  # For non-match/promo segments
     planned_duration_minutes = Column(Integer, default=15)
@@ -204,6 +210,11 @@ class PromoDB(Base):
     game_date = Column(String(10), nullable=True)
     is_player_written = Column(Boolean, default=False)
     player_direction = Column(Text, nullable=True)  # Player's general direction for AI
+    # What the promo judge made of the words (player-written promos only):
+    # a 0-5 content score, a one-line reason, and "rules" or "llm".
+    judge_score = Column(Float, nullable=True)
+    judge_reason = Column(Text, nullable=True)
+    judge_source = Column(String(10), nullable=True)
     created_at = Column(DateTime, default=_utc_now)
 
     wrestler = relationship("GameWrestlerDB", back_populates="promos",
@@ -211,6 +222,61 @@ class PromoDB(Base):
     target_wrestler = relationship("GameWrestlerDB",
                                    foreign_keys="PromoDB.target_wrestler_id")
     segment = relationship("ShowSegmentDB", back_populates="promo", uselist=False)
+
+
+class PromoBattleDB(Base):
+    """Two wrestlers trade promos and a judge picks the winner on the words.
+
+    open: the challenger has spoken and the opponent's side may answer.
+    judged: both promos are in and a winner (or a draw) is set.
+    expired: nobody answered in time; the challenger takes the win by default.
+    """
+    __tablename__ = "promo_battles"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    challenger_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False)
+    opponent_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False)
+    challenger_promo_id = Column(String, ForeignKey("promos.id"), nullable=False)
+    response_promo_id = Column(String, ForeignKey("promos.id"), nullable=True)
+    status = Column(String(20), nullable=False, default="open")
+    challenger_score = Column(Float, nullable=True)
+    opponent_score = Column(Float, nullable=True)
+    winner_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
+    verdict = Column(Text, nullable=True)
+    effects = Column(JSON, nullable=True)
+    started_tick = Column(Integer, nullable=False, default=0)
+    expires_tick = Column(Integer, nullable=False, default=0)
+    game_date = Column(String(10), nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
+
+    challenger_promo = relationship("PromoDB", foreign_keys=[challenger_promo_id])
+    response_promo = relationship("PromoDB", foreign_keys=[response_promo_id])
+
+    __table_args__ = (Index("ix_promo_battles_world_status", "world_id", "status"),)
+
+
+class PickemPickDB(Base):
+    """Someone's call on who wins a match on an upcoming show.
+
+    Scored once the show runs: right, wrong, or void when the match ends with
+    no winner or the show is called off. Calling an underdog scores double.
+    """
+    __tablename__ = "pickem_picks"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
+    show_id = Column(String, ForeignKey("shows.id"), nullable=False, index=True)
+    match_id = Column(String, ForeignKey("matches.id"), nullable=False, index=True)
+    user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
+    wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False)
+    underdog = Column(Boolean, nullable=False, default=False)
+    result = Column(String(10), nullable=True)  # right, wrong, void; None until the show runs
+    points = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=_utc_now)
+    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+
+    __table_args__ = (UniqueConstraint("match_id", "user_id", name="uq_pickem_picks_match_user"),)
 
 
 # ---------------------------------------------------------------------------

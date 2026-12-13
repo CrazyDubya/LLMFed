@@ -99,6 +99,11 @@ def simulate_show(
 ) -> dict:
     """Simulate a single show, running each match through the match engine.
 
+    A show that was started live (``game_service.live_show_service``) picks up
+    where the live night stopped, with any audibles still waiting. In a seeded
+    world each segment runs on its own seed, so a live night with no audibles
+    plays out exactly as the same show run whole.
+
     Parameters
     ----------
     db : Session
@@ -118,85 +123,156 @@ def simulate_show(
     if not _get_show_service().lock_open_show(db, show.id):
         return {"attendance": show.attendance, "overall_rating": show.overall_rating, "events": []}
 
-    segments = db.query(ShowSegmentDB).filter(
+    segments = card_segments(db, show)
+    if not segments:
+        return _cancel_show(db, show, log_event, "nothing booked", [])
+
+    state = dict(show.live_state) if show.live_state else fresh_state()
+    title_changes: List[GameNarrativeLogDB] = []
+    events: List[str] = []
+    while True:
+        seg = next_segment(segments, state)
+        if seg is None:
+            break
+        seg_events, title_change = run_segment(db, show, world, segments, seg, state, log_event)
+        events.extend(seg_events)
+        if title_change is not None:
+            title_changes.append(title_change)
+    return finish_show(db, show, world, segments, state, log_event, title_changes, events)
+
+
+# ------------------------------------------------------------------
+# Steps: one segment at a time, then the show's totals
+# ------------------------------------------------------------------
+
+def fresh_state() -> dict:
+    """Where a show stands between segments. Stored on the show while it runs live."""
+    return {
+        "momentum": 50,  # Neutral start; a hot crowd carries forward
+        "ratings": [],
+        "done": [],
+        "title_change_ids": [],
+        "audibles": {},
+        "log": [],
+        "reactions": {},
+        "reacted": {},
+    }
+
+
+def card_segments(db: Session, show: ShowDB) -> List[ShowSegmentDB]:
+    """The show's booked segments in running order (open card slots aren't segments yet)."""
+    return db.query(ShowSegmentDB).filter(
         ShowSegmentDB.show_id == show.id,
         ShowSegmentDB.slot.is_(None),
     ).order_by(ShowSegmentDB.position).all()
-    if not segments:
-        return _cancel_show(show, log_event, "nothing booked", [])
 
-    me = _get_match_engine()
-    sl_svc = _get_storyline_service()
-    aftermath = _get_match_aftermath()
 
+def next_segment(segments: List[ShowSegmentDB], state: dict):
+    done = set(state.get("done", []))
+    return next((s for s in segments if s.id not in done), None)
+
+
+def _seeded(world: WorldDB, label: str):
+    from game_service import rng
+    return rng.seeded(rng.world_seed(world), label, world_id=world.id)
+
+
+def _key(value: str) -> str:
+    """An id without its world namespace, so a replay branch draws the same numbers."""
+    from models import ids
+    return ids.stable_key(value)
+
+
+def run_segment(
+    db: Session, show: ShowDB, world: WorldDB, segments: List[ShowSegmentDB],
+    seg: ShowSegmentDB, state: dict, log_event: Callable,
+):
+    """Run one segment and move ``state`` on. Returns the segment's events and any title change."""
+    events: List[str] = []
+    title_change = None
+    alignment_turns: list[GameNarrativeLogDB] = []
+    pending_promos = state.get("pending_promos", {})
+    match_segments = [s for s in segments if s.segment_type == "match" and s.match_id]
+    scratched_matches = state.get("scratched_matches", 0)
+
+    def play_pending_promos() -> None:
+        for promo in segments:
+            if promo.id in pending_promos:
+                _complete_promo(db, promo, show, pending_promos[promo.id], alignment_turns)
+        state.pop("pending_promos", None)
+
+    with _seeded(world, f"show:{_key(show.id)}:seg:{_key(seg.id)}"):
+        if seg.segment_type == "match" and seg.match_id:
+            tournament_bookings = bookings_for_show(db, show)
+            ratings = list(state["ratings"])
+            momentum, events, title_change, scratched = _simulate_match_segment(
+                db, seg, show, world, match_segments, len(match_segments),
+                ratings, state["momentum"], _get_match_engine(), _get_storyline_service(),
+                _get_match_aftermath(), log_event, tournament_bookings.get(seg.match_id),
+                audible=(state.get("audibles") or {}).get(seg.id),
+                alignment_turns=alignment_turns,
+                before_match=play_pending_promos if pending_promos else None,
+            )
+            if scratched:
+                state["scratched_matches"] = scratched_matches + 1
+            state["momentum"] = momentum
+            state["ratings"] = ratings
+        elif seg.segment_type == "promo" and not seg.is_completed:
+            promo_rating = _evaluate_promo_segment(db, seg, show)
+            done = set(state["done"])
+            if (show.show_type == "ppv" and match_segments
+                    and sum(match.id in done for match in match_segments) == scratched_matches):
+                state["pending_promos"] = {**pending_promos, seg.id: promo_rating}
+            else:
+                _complete_promo(db, seg, show, promo_rating, alignment_turns)
+            # Good promos build show momentum
+            if promo_rating >= 3.5:
+                state["momentum"] = min(80, state["momentum"] + 4)
+            elif promo_rating < 2.0:
+                state["momentum"] = max(30, state["momentum"] - 3)
+    if alignment_turns:
+        db.flush()
+        state["alignment_turn_ids"] = state.get("alignment_turn_ids", []) + [turn.id for turn in alignment_turns]
+    state["done"] = list(state["done"]) + [seg.id]
+    return events, title_change
+
+
+def finish_show(
+    db: Session, show: ShowDB, world: WorldDB, segments: List[ShowSegmentDB], state: dict,
+    log_event: Callable, title_changes: List[GameNarrativeLogDB], events: List[str],
+) -> dict:
+    """The show's totals once every segment has run: rating, crowd, money, news and fan voice."""
+    match_segments = [s for s in segments if s.segment_type == "match" and s.match_id]
+    canceled = (show.show_type == "ppv" and match_segments
+                and state.get("scratched_matches", 0) == len(match_segments))
+    if canceled:
+        state.pop("pending_promos", None)
+    if show.live_state is not None:
+        show.live_state = {**state, "finished": True}
+    if canceled:
+        return _cancel_show(db, show, log_event, "all matches scratched", events)
+
+    if state.get("title_change_ids"):
+        title_changes = db.query(GameNarrativeLogDB).filter(
+            GameNarrativeLogDB.id.in_(state["title_change_ids"])).order_by(GameNarrativeLogDB.id).all() + title_changes
+    turn_ids = state.get("alignment_turn_ids", [])
+    turns = {turn.id: turn for turn in db.query(GameNarrativeLogDB).filter(
+        GameNarrativeLogDB.id.in_(turn_ids),
+    ).all()} if turn_ids else {}
+    alignment_turns = [turns[turn_id] for turn_id in turn_ids if turn_id in turns]
+    with _seeded(world, f"show:{_key(show.id)}:finish"):
+        return _finish_show(
+            db, show, world, segments, list(state["ratings"]), log_event, title_changes, alignment_turns, events,
+        )
+
+
+def _finish_show(db, show, world, segments, match_ratings, log_event, title_changes, alignment_turns, events) -> dict:
     fed = db.query(GameFederationDB).filter(
         GameFederationDB.id == show.federation_id,
         GameFederationDB.world_id == show.world_id,
     ).first()
-
     prestige_factor = (fed.prestige if fed else 50) / 100
-
     match_segments = [s for s in segments if s.segment_type == "match" and s.match_id]
-    total_segments = len(match_segments)
-    tournament_bookings = bookings_for_show(db, show) if match_segments else {}
-
-    match_ratings: List[float] = []
-    promo_ratings: list[tuple[ShowSegmentDB, float]] = []
-    title_changes: list[GameNarrativeLogDB] = []
-    alignment_turns: list[GameNarrativeLogDB] = []
-    events: List[str] = []
-    scratched_matches = 0
-    waiting_for_match = show.show_type == "ppv" and bool(match_segments)
-    pending_promo_turns: list[ShowSegmentDB] = []
-
-    def play_promo_turn(seg: ShowSegmentDB) -> None:
-        turn = _simulate_promo_turn(db, seg, show)
-        if turn is not None:
-            alignment_turns.append(turn)
-            seg.promo_turn_result = turn.description
-
-    def play_pending_promo_turns() -> None:
-        nonlocal waiting_for_match
-        waiting_for_match = False
-        for promo in pending_promo_turns:
-            play_promo_turn(promo)
-        pending_promo_turns.clear()
-
-    # Show momentum flows between segments — hot crowd carries forward
-    show_momentum = 50  # Neutral start
-
-    for seg in segments:
-        if seg.segment_type == "match" and seg.match_id:
-            show_momentum, seg_events, title_change, scratched = _simulate_match_segment(
-                db, seg, show, world, match_segments, total_segments,
-                match_ratings, show_momentum, me, sl_svc, aftermath, log_event,
-                tournament_bookings.get(seg.match_id), alignment_turns=alignment_turns,
-                before_match=play_pending_promo_turns if waiting_for_match else None,
-            )
-            if scratched:
-                scratched_matches += 1
-            events.extend(seg_events)
-            if title_change is not None:
-                title_changes.append(title_change)
-        elif seg.segment_type == "promo" and not seg.is_completed:
-            if waiting_for_match:
-                pending_promo_turns.append(seg)
-            else:
-                play_promo_turn(seg)
-            promo_rating = _evaluate_promo_segment(db, seg, show)
-            promo_ratings.append((seg, promo_rating))
-            # Good promos build show momentum
-            if promo_rating >= 3.5:
-                show_momentum = min(80, show_momentum + 4)
-            elif promo_rating < 2.0:
-                show_momentum = max(30, show_momentum - 3)
-
-    if show.show_type == "ppv" and total_segments and scratched_matches == total_segments:
-        return _cancel_show(show, log_event, "all matches scratched", events)
-
-    for seg, promo_rating in promo_ratings:
-        seg.is_completed = True
-        seg.rating = promo_rating
 
     # The booth calls PPV and title matches as they happen; the rest are
     # called the first time someone watches them.
@@ -309,6 +385,7 @@ def simulate_show(
         importance=6,
     )
     events.append(f"Show completed: {show.name} ({attendance} attendance, TV: {show.tv_rating})")
+    _settle_picks(db, show)
 
     return {
         "attendance": attendance,
@@ -321,7 +398,7 @@ def simulate_show(
 # Internal helpers
 # ------------------------------------------------------------------
 
-def _cancel_show(show: ShowDB, log_event: Callable, reason: str, events: list[str]) -> dict:
+def _cancel_show(db: Session, show: ShowDB, log_event: Callable, reason: str, events: list[str]) -> dict:
     show.is_canceled = True
     show.attendance = 0
     show.gate_revenue = 0
@@ -329,7 +406,15 @@ def _cancel_show(show: ShowDB, log_event: Callable, reason: str, events: list[st
         show.ppv_buys = 0
     event = f"Show canceled: {show.name} ({reason})"
     log_event("show", event, [show.federation_id])
+    _settle_picks(db, show)
     return {"attendance": 0, "overall_rating": None, "events": [*events, event]}
+
+
+def _settle_picks(db, show) -> None:
+    """Score pick'em calls on the show. The leaderboard also settles any show it finds unscored."""
+    from game_service import pickem_service
+
+    pickem_service.settle_show(db, show)
 
 
 def _call_key_matches(db, show, fed, match_segments, world) -> None:
@@ -353,9 +438,14 @@ def _call_key_matches(db, show, fed, match_segments, world) -> None:
 def _simulate_match_segment(
     db, seg, show, world, match_segments, total_segments,
     match_ratings, show_momentum, me, sl_svc, aftermath, log_event, tournament_booking=None,
-    *, alignment_turns, before_match=None,
+    *, alignment_turns, before_match=None, audible=None,
 ) -> tuple[int, list[str], GameNarrativeLogDB | None, bool]:
-    """Return updated momentum, events, any title change, and whether the match was scratched."""
+    """Return updated momentum, events, any title change, and whether the match was scratched.
+
+    ``audible`` is a live call made before the match (``game_service.live_show_service``):
+    ``cut_short`` keeps it brief (rating held between 2.0 and 3.5, and a cold match can't
+    cool the crowd); ``run_in`` has a wrestler interfere for one side.
+    """
     events: List[str] = []
     match = db.query(MatchDB).filter(
         MatchDB.id == seg.match_id, MatchDB.world_id == world.id,
@@ -432,12 +522,22 @@ def _simulate_match_segment(
         match._manager_interference = interference_boosts
     except Exception as e:
         logger.debug("Manager interference check skipped: %s", e)
+    kind = (audible or {}).get("kind")
+    if kind == "run_in":
+        boosts = dict(getattr(match, "_manager_interference", {}) or {})
+        boosts[audible["for_wrestler_id"]] = boosts.get(audible["for_wrestler_id"], 0) + 25
+        match._manager_interference = boosts
 
     title_change = None
     try:
         result = me.simulate_match_from_db(
             db, match, game_date=show.game_date, ringside_managers=ringside_managers,
         )
+        if kind == "cut_short":
+            result.match_rating = round(min(3.5, max(2.0, result.match_rating)), 2)
+            result.duration_ticks = max(3, round((result.duration_ticks or 10) * 0.6))
+            match.match_rating = result.match_rating
+            match.duration_minutes = result.duration_ticks
         seg.is_completed = True
         seg.rating = result.match_rating
         seg.crowd_reaction = "pop" if result.crowd_heat > 60 else "mixed"
@@ -448,8 +548,19 @@ def _simulate_match_segment(
         # Good matches lift the crowd, bad ones cool them
         if result.crowd_heat > 60:
             show_momentum = min(80, show_momentum + 5)
-        elif result.crowd_heat < 35:
+        elif result.crowd_heat < 35 and kind != "cut_short":
             show_momentum = max(30, show_momentum - 5)
+        if kind == "run_in":
+            show_momentum = min(85, show_momentum + 4)  # A run-in wakes the crowd
+            helper = db.get(GameWrestlerDB, audible["wrestler_id"])
+            if helper is not None:
+                helper.condition = max(0, (helper.condition or 100) - 3)
+                beneficiary = db.get(GameWrestlerDB, audible["for_wrestler_id"])
+                line = f"{helper.name} ran in at {show.name}" + (
+                    f" to help {beneficiary.name}" if beneficiary else "")
+                match.finish_description = ((match.finish_description or "").rstrip() + f" {line}.").strip()
+                log_event("run_in", line, [helper.id, audible["for_wrestler_id"]], importance=5)
+                events.append(line)
 
         # Process post-match consequences
         title_change = aftermath.process_match_aftermath(db, match, show.game_date, alignment_turns=alignment_turns)
@@ -521,6 +632,17 @@ def _simulate_match_segment(
         settle_bout(db, show, tournament_booking, match)
 
     return show_momentum, events, title_change, False
+
+
+def _complete_promo(
+    db: Session, seg: ShowSegmentDB, show: ShowDB, rating: float, alignment_turns: list[GameNarrativeLogDB],
+) -> None:
+    turn = _simulate_promo_turn(db, seg, show)
+    if turn is not None:
+        alignment_turns.append(turn)
+        seg.promo_turn_result = turn.description
+    seg.is_completed = True
+    seg.rating = rating
 
 
 def _simulate_promo_turn(db: Session, seg: ShowSegmentDB, show: ShowDB) -> GameNarrativeLogDB | None:

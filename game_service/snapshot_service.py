@@ -304,8 +304,9 @@ def _model_classes_by_table() -> Dict[str, Any]:
     for table in Base.metadata.sorted_tables:
         # Who plays and who may join belong to the live world, not to a checkpoint.
         # The LLM tape outlives checkpoints and rewinds: replays read it (game_service.llm_tape).
+        # Bot seats are seats, like players: the live world's, not a checkpoint's.
         if table.name in {"players", "player_actions", "world_snapshots", "world_invites", "world_spectators",
-                          "llm_tape"}:
+                          "llm_tape", "bot_seats"}:
             continue
         if (table.name in owned or "world_id" in table.c
                 or any(fk.column.table.name in owned for fk in table.foreign_keys)):

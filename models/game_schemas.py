@@ -90,6 +90,11 @@ class WorldCreate(BaseModel):
     is_multiplayer: bool = False
     max_players: int = Field(default=1, ge=1, le=100)
     world_config: Dict[str, Any] = Field(default_factory=dict)
+    # Build the world around a description ("1987 territory days"), or start a scenario.
+    premise: Optional[str] = Field(default=None, max_length=500)
+    scenario: Optional[str] = Field(default=None, max_length=40)
+    # Give the world a past before play starts: 0, 10, 20 or 30 years of history.
+    history_years: int = Field(default=0, ge=0, le=30)
 
 
 class WorldResponse(BaseModel):
@@ -426,6 +431,7 @@ class ShowCreate(BaseModel):
     region: Optional[str] = None
     capacity: int = Field(default=5000, ge=100, le=100000)
     game_date: str  # YYYY-MM-DD
+    brand_id: Optional[str] = Field(default=None, max_length=64)  # a brand's show uses only that brand's roster
 
 
 class ShowBookingRequest(ShowCreate):
@@ -472,6 +478,7 @@ class ShowResponse(BaseModel):
     tv_rating: Optional[float]
     gate_revenue: Optional[float]
     created_at: datetime
+    brand_id: Optional[str] = None
     # Booked segments, not counting empty preset slots. Zero means the card is empty.
     booked_segments: int = 0
 
@@ -700,6 +707,7 @@ class ShowSegmentResponse(BaseModel):
     promo_turn_wrestler_id: Optional[str] = None
     promo_turn_alignment: Optional[str] = None
     promo_turn_result: Optional[str] = None
+    booked_by_federation_id: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -721,9 +729,27 @@ class MatchResultResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class JointShowSide(BaseModel):
+    federation_id: str
+    name: str
+
+
+class JointShowInfo(BaseModel):
+    """A joint supershow: each promoter books their own half of the card."""
+    deal_id: str
+    host: JointShowSide
+    guest: JointShowSide
+    guest_share: int
+    segments_each: int
+
+
 class ShowCardResponse(BaseModel):
     show: ShowResponse
     segments: List[ShowSegmentResponse] = []
+    # On a brand's show: the brand's name and who may be booked (its wrestlers plus anyone with no brand)
+    brand_name: Optional[str] = None
+    brand_wrestler_ids: Optional[List[str]] = None
+    joint: Optional[JointShowInfo] = None
 
 
 class CardReorderRequest(BaseModel):
@@ -753,6 +779,9 @@ class PromoResponse(BaseModel):
     quality_rating: Optional[float]
     game_date: Optional[str]
     is_player_written: bool
+    judge_score: Optional[float] = None
+    judge_reason: Optional[str] = None
+    judge_source: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 

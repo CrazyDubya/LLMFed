@@ -620,3 +620,42 @@ it('filters available match participants case-insensitively across two picks whi
   }));
   expect(search.value).toBe('');
 });
+
+it('lets the guest of a joint supershow book and remove only their own half', async () => {
+  vi.stubGlobal('WebSocket', class { close() {} });
+  const participants = (a: string, b: string) => [
+    { wrestler_id: a, name: a, role: 'competitor', team: null },
+    { wrestler_id: b, name: b, role: 'competitor', team: null },
+  ];
+  const segment = (id: string, position: number, by: string | null, a: string, b: string) => ({
+    id, position, segment_type: 'match', match_id: `m-${id}`, planned_duration_minutes: 10,
+    is_completed: false, participants: participants(a, b), booked_by_federation_id: by,
+  });
+  const removeSegment = vi.fn(async () => new Response(null, { status: 204 }));
+  renderBookingBookmark(
+    () => Response.json({
+      show: { name: 'Clash', world_id: 'world', federation_id: 'host', is_completed: false, is_canceled: false },
+      segments: [segment('s1', 1, null, 'Hale', 'Ives'), segment('s2', 2, 'fed', 'Atlas', 'Blaze')],
+      joint: {
+        deal_id: 'deal',
+        host: { federation_id: 'host', name: 'Host Pro' },
+        guest: { federation_id: 'fed', name: 'Guest Fed' },
+        guest_share: 40,
+        segments_each: 2,
+      },
+    }),
+    [{ id: 'c', name: 'Crane' }, { id: 'd', name: 'Drake' }],
+    undefined,
+    removeSegment,
+  );
+
+  const banner = await screen.findByRole('region', { name: 'Joint supershow' });
+  expect(banner.textContent).toContain('Joint supershow with Host Pro. Each promoter books 2 segments, and you\'ve booked 1 of yours. Guest Fed takes 40% of the gate.');
+  expect(screen.getByText("Host Pro's half")).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Remove Hale vs Ives' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Draft my card' })).toBeNull();
+  expect(screen.getByRole('button', { name: /Crane/ })).toBeDefined();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Atlas vs Blaze' }));
+  await waitFor(() => expect(removeSegment).toHaveBeenCalledTimes(1));
+});
