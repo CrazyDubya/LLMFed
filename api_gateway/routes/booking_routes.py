@@ -376,9 +376,8 @@ def api_book_promo(
             target_wrestler_id=target_wrestler_id,
             promo_type=promo_type, slot_id=slot_id,
             turn_wrestler_id=turn_wrestler_id, turn_alignment=turn_alignment,
+            booked_by_federation_id=side if joint else None,
         )
-        if joint:
-            seg.booked_by_federation_id = side
         db.commit()
         db.refresh(seg)
         return _serialize_segments(db, show, [seg])[0]

@@ -651,7 +651,9 @@ def _simulate_promo_turn(db: Session, seg: ShowSegmentDB, show: ShowDB) -> GameN
     wrestler = db.query(GameWrestlerDB).filter_by(
         id=seg.promo_turn_wrestler_id, world_id=show.world_id,
     ).first()
-    if wrestler is None or _get_show_service().promo_turn_eligibility_error(db, show, wrestler, seg.promo_turn_alignment):
+    if wrestler is None or _get_show_service().promo_turn_eligibility_error(
+        db, show, wrestler, seg.promo_turn_alignment, booked_by_federation_id=seg.booked_by_federation_id,
+    ):
         return None
     return _get_match_aftermath().execute_alignment_turn(db, wrestler, seg.promo_turn_alignment, show.game_date)
 
