@@ -8,7 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.orm import sessionmaker
 
-from core_engine.match_engine import MatchSimulator, simulate_match_from_db
+from core_engine.match_engine import MatchResult, MatchSimulator, simulate_match_from_db
 from models.db_models import Base
 from models.game_models import (
     BookingVisionDB, ChampionshipDB, ChampionshipHistoryDB, TalentOfferDB,
@@ -245,7 +245,12 @@ class TestWorldTicker:
             assert day["events"].count(event) == 1
 
     @pytest.mark.parametrize("stale_defense", [True, False], ids=["stale-defense", "vacant-title"])
-    def test_booked_title_match_after_champion_contract_expires(self, db_session, stale_defense):
+    def test_booked_title_match_after_champion_contract_expires(self, db_session, monkeypatch, stale_defense):
+        def run_booked_finish(simulator, participants):
+            assert simulator.planned_winner_id in {p.wrestler_id for p in participants}
+            return MatchResult(winner_id=simulator.planned_winner_id)
+
+        monkeypatch.setattr(MatchSimulator, "simulate", run_booked_finish)
         db_session.autoflush = False
         world = WorldDB(
             id="expiry-world", name="Expiry World", current_game_date="2026-01-05", world_config={"seed": 42},
