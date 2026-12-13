@@ -254,7 +254,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
             ) : (
               <div className="space-y-3">
                 {data.shows.map(show => (
-                  <div key={show.id} className="flex flex-wrap items-center rounded-lg border border-gray-800 bg-panel transition hover:border-gray-700">
+                  <div key={show.id} className="paper flex flex-wrap items-center rounded-lg border border-gray-800 transition hover:border-gray-600">
                     <Link
                       to={`/show/${show.id}`}
                       className="block min-w-0 flex-1 rounded-lg overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
@@ -268,7 +268,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
                             }`}>
                               {show.show_type.toUpperCase()}
                             </span>
-                            <h3 className="text-lg font-semibold text-white">{show.name}</h3>
+                            <h3 className="font-display text-xl font-normal uppercase tracking-wide text-gray-50 [font-synthesis:none]">{show.name}</h3>
                             {show.is_canceled ? (
                               <span className="px-2 py-0.5 rounded text-xs bg-gray-800 text-gray-300">
                                 CANCELED
@@ -303,7 +303,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
                             )}
                             {show.attendance != null && (
                               <div>
-                                <div className="text-white font-semibold">
+                                <div className="text-gray-50 font-semibold">
                                   {show.attendance.toLocaleString()}
                                 </div>
                                 <div className="text-xs text-gray-500">attendance</div>

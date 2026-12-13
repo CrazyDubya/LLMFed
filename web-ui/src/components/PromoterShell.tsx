@@ -63,7 +63,7 @@ export default function PromoterShell({ tab, renderLabel, groupBadge = {}, heade
   if (wide) {
     return (
       <div className="min-h-screen bg-surface flex">
-        <aside className="sticky top-0 h-screen w-56 shrink-0 overflow-y-auto border-r border-line bg-panel">
+        <aside className="sticky top-0 h-screen w-56 shrink-0 overflow-y-auto border-r border-line bg-inset">
           <nav aria-label="Promoter screens" className="px-3 py-4">
             {SCREEN_GROUPS.map(group => (
               <div key={group.key} className="mb-3">
@@ -75,8 +75,8 @@ export default function PromoterShell({ tab, renderLabel, groupBadge = {}, heade
                   {group.screens.map(entry => (
                     <li key={entryKey(entry)}>
                       {entryLink(entry, active => cx(
-                        'block rounded px-3 py-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-amber-400',
-                        active ? 'bg-surface font-medium text-amber-400' : 'text-gray-300 hover:bg-gray-800/60 hover:text-white',
+                        'block border-l-2 px-3 py-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-amber-400',
+                        active ? 'border-amber-500 bg-surface font-medium text-amber-300' : 'border-transparent text-gray-300 hover:bg-gray-800/60 hover:text-white',
                       ))}
                     </li>
                   ))}
@@ -99,7 +99,7 @@ export default function PromoterShell({ tab, renderLabel, groupBadge = {}, heade
       {current.screens.length > 1 && (
         <nav aria-label={`${current.label} screens`} className="flex gap-2 overflow-x-auto border-b border-line px-4 py-2">
           {current.screens.map(entry => entryLink(entry, active => cx(
-            'inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-full px-4 text-sm focus-visible:outline-2 focus-visible:outline-amber-400',
+            'inline-flex min-h-11 shrink-0 items-center whitespace-nowrap px-4 text-sm font-semibold uppercase tracking-wide focus-visible:outline-2 focus-visible:outline-amber-400',
             active ? 'bg-amber-600 font-medium text-white' : 'bg-gray-800 text-gray-300',
           )))}
         </nav>
@@ -107,7 +107,7 @@ export default function PromoterShell({ tab, renderLabel, groupBadge = {}, heade
       {children}
       <nav
         aria-label="Promoter sections"
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t-2 border-paper bg-inset pb-[env(safe-area-inset-bottom)]"
       >
         {SCREEN_GROUPS.map(group => {
           const active = group.key === current.key;

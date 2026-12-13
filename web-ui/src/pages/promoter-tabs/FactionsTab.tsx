@@ -135,7 +135,7 @@ export default function FactionsTab({
       {stables.map(s => (
         <div key={s.id} className="bg-panel rounded-lg border border-gray-800 overflow-hidden">
           <div
-            className="p-4 cursor-pointer hover:bg-[#1e1e2a] transition-colors"
+            className="p-4 cursor-pointer hover:bg-gray-800/60 transition-colors"
             onClick={() => setExpandedStable(expandedStable === s.id ? null : s.id)}
           >
             <div className="flex items-center justify-between">
