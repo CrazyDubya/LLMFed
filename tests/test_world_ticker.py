@@ -465,8 +465,8 @@ class TestWorldTicker:
             (ctx.client_wrestler_id, ctx.manager_id, ctx.specialization, ctx.interference_skill, ctx.cunning)
             for ctx in contexts
         ) == ([
-            ("client-0", "shared", "all_around", 50, 50),
-            ("client-1", "shared", "heat", 50, 50),
+            ("client-0", "shared", "all_around", 0, 0),
+            ("client-1", "shared", "heat", 0, 0),
         ] if bonds == "shared" else [])
 
     def test_tuesday_tick_disbands_tag_team_once_across_npc_federations(self, db_session):
