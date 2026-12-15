@@ -51,6 +51,7 @@ import { TAB_LABELS, tabFromSlug, tabPath, type TabKey } from './promoterScreens
 import { useLockerRoom } from '../hooks/useLockerRoom';
 import { useTurnStatus } from '../hooks/useTurnStatus';
 import { useCreativePlan } from '../hooks/useCreativePlan';
+import NotificationBell from '../components/NotificationBell';
 
 export interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
@@ -168,6 +169,7 @@ export default function PromoterDashboard() {
                 <AdvanceJobControl worldId={worldId} events={eventLog} disabled={dayActionPending} />
               </>
             )}
+            <NotificationBell />
             <button onClick={exitGame} className="text-gray-500 hover:text-gray-300 text-sm">Exit</button>
           </div>
         </div>

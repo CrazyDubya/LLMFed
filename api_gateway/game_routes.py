@@ -28,6 +28,7 @@ from api_gateway.routes.assistant_routes import router as assistant_router
 from api_gateway.routes.briefcase_routes import router as briefcase_router
 from api_gateway.routes.interview_routes import router as interview_router
 from api_gateway.routes.custom_roster_routes import router as custom_roster_router
+from api_gateway.routes.notification_routes import router as notification_router
 from api_gateway.routes.deal_routes import router as deal_router
 from api_gateway.routes.talk_routes import router as talk_router
 from api_gateway.routes.card_draft_routes import router as card_draft_router
@@ -88,3 +89,4 @@ router.include_router(assistant_router)
 router.include_router(briefcase_router)
 router.include_router(interview_router)
 router.include_router(custom_roster_router)
+router.include_router(notification_router)

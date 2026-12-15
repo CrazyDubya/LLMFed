@@ -251,7 +251,9 @@ def run_deadline(db: Session, world: WorldDB, now: Optional[datetime] = None) ->
     if not due(world, now):
         return None
     days = settings(world)["days"]
-    autopilot(db, world, days)
+    done = autopilot(db, world, days)
+    from game_service import notification_service
+    notification_service.safely(notification_service.autopilot_covered, db, world, done)
     with llm_policy.as_world():
         result = WorldTicker(db, world.id).tick(days)
     db.refresh(world)

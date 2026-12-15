@@ -111,11 +111,13 @@ NOT_FOR_A_PROMOTER: Dict[Tuple[str, str], str] = {
 # nothing for them. Legacy agent-simulator routes outside /game are here too.
 # /game/invites/{code} is reached by an invite code, which is the secret itself:
 # anyone holding a host's link may see which world it opens (test_world_invites.py).
+# /game/notifications/* is each signed-in person's own alerts inbox, never another
+# world's or person's; tests/test_notifications.py checks one person can't read another's.
 NOT_WORLD_SCOPED = re.compile(
     r"^(/$|/health|/metrics|/match-profiles|/api/tags|/agents|/engine|/federations|/prompter"
     r"|/scheduler/(start|stop|status|interval)$"
     r"|/game/auth/|/game/analytics/llm-usage$|/game/new-game$|/game/worlds$|/game/watching$|/game/invites/"
-    r"|/game/scenarios$)"
+    r"|/game/scenarios$|/game/notifications)"
 )
 
 

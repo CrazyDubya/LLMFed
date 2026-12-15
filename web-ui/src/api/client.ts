@@ -2002,6 +2002,19 @@ export const api = {
   markDigestSeen: (worldId: string) =>
     request<void>(`/worlds/${worldId}/digest/seen`, { method: 'POST' }),
 
+  // Alerts
+  getNotifications: () => request<NotificationInbox>('/notifications'),
+  markNotificationsRead: (ids?: string[]) =>
+    request<{ marked: number }>('/notifications/read', { method: 'POST', body: JSON.stringify(ids ? { ids } : {}) }),
+  getNotificationPrefs: () => request<NotificationPrefs>('/notifications/prefs'),
+  setNotificationPrefs: (kinds: Record<string, boolean>) =>
+    request<NotificationPrefs>('/notifications/prefs', { method: 'PUT', body: JSON.stringify({ kinds }) }),
+  getPushKey: () => request<PushStatus>('/notifications/push-key'),
+  addPushSubscription: (sub: { endpoint: string; p256dh: string; auth: string }) =>
+    request<PushStatus>('/notifications/push-subscriptions', { method: 'POST', body: JSON.stringify(sub) }),
+  removePushSubscription: (endpoint: string) =>
+    request<PushStatus>('/notifications/push-subscriptions', { method: 'DELETE', body: JSON.stringify({ endpoint }) }),
+
   // Narrative
   getNarrative: (worldId: string, limit = 50) =>
     request<any[]>(`/worlds/${worldId}/narrative?limit=${limit}`),
@@ -2728,4 +2741,31 @@ export interface AwayDigest {
   opener: string;
   written_by_ai: boolean;
   sections: Record<'results' | 'lost' | 'waiting' | 'rivals', AwayDigestSection> & { done_for_you?: AwayDigestSection };
+}
+
+export interface NotificationItem {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  link: string | null;
+  world_id: string | null;
+  created_at: string | null;
+  read: boolean;
+}
+
+export interface NotificationInbox {
+  unread: number;
+  items: NotificationItem[];
+}
+
+export interface NotificationPrefs {
+  kinds: Record<string, boolean>;
+  descriptions: Record<string, string>;
+}
+
+export interface PushStatus {
+  enabled: boolean;
+  public_key: string | null;
+  subscriptions: number;
 }

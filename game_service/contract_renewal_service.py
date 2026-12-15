@@ -28,6 +28,7 @@ from typing import Callable, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import notification_service
 from game_service.audit_service import record_change
 from game_service.inter_federation_service import OFFER_EXPIRY_DAYS, advance_game_date
 from game_service.salary_calculator import MAX_BUDGET_FRACTION, MIN_SALARY, calculate_salary
@@ -276,10 +277,23 @@ def _offer_player_renewals(db: Session, world: WorldDB, game_date: str, private_
                 f"[CONTRACT] {fed_name} offers {_money(offer)} for {renewal.length_weeks} more weeks. "
                 f"Your deal ends {renewal.deadline}.", wrestler_ids=[wrestler.id],
             )
+            _alert_wrestler_offer(db, renewal)
         else:
             _close(renewal, "released", game_date, "The federation chose not to renew.")
             private_event(f"[CONTRACT] {fed_name} won't renew your deal, which ends {renewal.deadline}.",
                           wrestler_ids=[wrestler.id])
+
+
+def _alert(db: Session, world_id: str, kind: str, title: str, body: str, **kw) -> None:
+    notification_service.safely(notification_service.notify_players, db, world_id, kind, title, body, **kw)
+
+
+def _alert_wrestler_offer(db: Session, renewal: ContractRenewalDB) -> None:
+    _, fed_name = _names(db, renewal)
+    _alert(db, renewal.world_id, "offer", f"{fed_name} offers {_money(renewal.offer_salary)} to keep you",
+           f"For {renewal.length_weeks} more weeks. Your deal ends {renewal.deadline}.",
+           wrestler_ids=[renewal.wrestler_id], link=notification_service.WRESTLER,
+           key=f"renewal-offer:{renewal.id}:{renewal.offers_made}")
 
 
 def _rival_bid_pending(db: Session, contract_id: str) -> bool:
@@ -337,6 +351,11 @@ def _ai_rival_bids(db: Session, world: WorldDB, game_date: str, private_event: C
             f"with {fed_name} ends on {renewal.deadline}. Sign them before then to keep them.",
             federation_ids=[renewal.federation_id],
         )
+        _alert(db, world.id, "offer", f"A rival made {wrestler.name} an offer",
+               f"{bidder.short_name or bidder.name} wants them when their deal ends on {renewal.deadline}. "
+               "Sign them before then to keep them.",
+               federation_ids=[renewal.federation_id], link=notification_service.TALENT,
+               key=f"rival-bid:{renewal.id}")
 
 
 def _settle_ai_talks(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> None:
@@ -393,6 +412,7 @@ def promoter_offer(db: Session, renewal: ContractRenewalDB, salary: float, lengt
     renewal.offers_made = (renewal.offers_made or 0) + 1
     if wrestler_player(db, renewal) is not None:
         renewal.status, renewal.outcome = "offered", None
+        _alert_wrestler_offer(db, renewal)
         return renewal
     wrestler = db.get(GameWrestlerDB, renewal.wrestler_id)
     if salary >= renewal.ask_salary:
@@ -464,6 +484,10 @@ def wrestler_counter(db: Session, renewal: ContractRenewalDB, salary: float, gam
     _agent_speaks(db, renewal, salary)
     if promoter_player(db, renewal) is not None:
         renewal.status, renewal.outcome = "countered", None
+        name, _ = _names(db, renewal)
+        _alert(db, renewal.world_id, "offer", f"{name} wants {_money(salary)} to stay",
+               "Their counter is waiting in contract talks.", federation_ids=[renewal.federation_id],
+               link=notification_service.TALENT, key=f"counter:{renewal.id}:{renewal.offers_made}")
         return renewal
     from game_service import career_service
     fed = db.get(GameFederationDB, renewal.federation_id)

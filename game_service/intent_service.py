@@ -165,7 +165,37 @@ def create_intent(
     )
     db.add(intent)
     db.flush()
+    _alert_booker(db, intent)
     return intent
+
+
+def _alert_booker(db: Session, intent: WrestlerIntentDB) -> None:
+    """A player-run federation hears about new Locker Room requests, once per game day."""
+    from game_service import notification_service
+    if not is_player_run(db, intent.federation_id):
+        return
+    wrestler = db.get(GameWrestlerDB, intent.wrestler_id)
+    notification_service.safely(
+        notification_service.notify_players, db, intent.world_id, "request", "New Locker Room requests",
+        f"{wrestler.name if wrestler else 'A wrestler'} asked for a {_label(intent)}. "
+        "Requests left unanswered expire.",
+        federation_ids=[intent.federation_id], link=notification_service.LOCKER_ROOM,
+        key=f"request:{intent.federation_id}:{intent.created_date}",
+    )
+
+
+def _alert_wrestler(db: Session, intent: WrestlerIntentDB, decision: str) -> None:
+    """A wrestler player hears their booker's answer."""
+    from game_service import notification_service
+    if (intent.payload or {}).get("booker_talk") and intent.resolved_date == intent.created_date:
+        return  # an AI booker answered while they were talking; they saw it
+    word = "yes" if decision == "grant" else "no"
+    notification_service.safely(
+        notification_service.notify_players, db, intent.world_id, "answer",
+        f"Your booker said {word} to your {_label(intent)}",
+        intent.resolution_note or "", wrestler_ids=[intent.wrestler_id],
+        link=notification_service.WRESTLER, key=f"answer:{intent.id}",
+    )
 
 
 # -- Picking targets for agency actions ---------------------------------------
@@ -392,6 +422,7 @@ def resolve_intent(db: Session, intent: WrestlerIntentDB, decision: str, game_da
         _history(db, intent, wrestler, "request_denied", game_date,
                  f"The booker turned down {wrestler.name}'s {_label(intent)}")
         db.flush()
+        _alert_wrestler(db, intent, decision)
         return intent
 
     intent.status = "granted"
@@ -405,6 +436,7 @@ def resolve_intent(db: Session, intent: WrestlerIntentDB, decision: str, game_da
         creative_plan_service.add_title_challenger(
             db, intent.federation_id, intent.championship_id, intent.wrestler_id, game_date)
     db.flush()
+    _alert_wrestler(db, intent, decision)
     return intent
 
 
