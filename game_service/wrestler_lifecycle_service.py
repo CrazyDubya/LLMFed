@@ -576,7 +576,7 @@ def update_conditioning(db: Session, wrestler: GameWrestlerDB, game_date: str, c
         ).count()
     )
 
-    cond = stats.conditioning_level or LC.CONDITIONING_DEFAULT
+    cond = stats.conditioning_level if stats.conditioning_level is not None else LC.CONDITIONING_DEFAULT
     if matches_this_week >= LC.CONDITIONING_OVERWORK_THRESHOLD:
         cond = max(LC.CONDITIONING_MIN, cond - LC.CONDITIONING_OVERWORK_PENALTY)
     elif matches_this_week == 0 and not wrestler.is_injured:

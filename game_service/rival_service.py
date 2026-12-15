@@ -217,6 +217,27 @@ def _in_truce(st: RivalStandingDB, day: str) -> bool:
     return bool(st.truce_until and st.truce_until >= day)
 
 
+def _pair_in_truce(db: Session, world_id: str, a: str, b: str, day: str) -> bool:
+    """A ceasefire is bilateral, regardless of which side is invading."""
+    standings = db.query(RivalStandingDB).filter(
+        RivalStandingDB.world_id == world_id,
+        ((RivalStandingDB.rival_federation_id == a) & (RivalStandingDB.player_federation_id == b))
+        | ((RivalStandingDB.rival_federation_id == b) & (RivalStandingDB.player_federation_id == a)),
+    ).all()
+    return any(_in_truce(st, day) for st in standings)
+
+
+def _cancel_for_truce(inv: InvasionDB) -> None:
+    inv.status = "called_off"
+    inv.effects = {"why": "Truce agreed"}
+
+
+def _cancel_pair_invasions(db: Session, world_id: str, a: str, b: str) -> None:
+    for inv in _planned(db, world_id):
+        if {inv.invader_federation_id, inv.target_federation_id} == {a, b}:
+            _cancel_for_truce(inv)
+
+
 def _rival(db: Session, world: WorldDB, rival_id: str) -> tuple[GameFederationDB, RivalPromoterDB]:
     fed = db.get(GameFederationDB, rival_id)
     if fed is None or fed.world_id != world.id or rival_id in _player_feds(db, world.id):
@@ -320,11 +341,14 @@ def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approac
             _grudge(st, day, "talked trash about us", abs(change))
         elif outcome == "truce":
             st.truce_until = _days_after(day, TRUCE_DAYS)
+            _cancel_pair_invasions(db, world.id, rival_id, player_fed_id)
         elif outcome == "forgave":
             st.grudges = list(st.grudges or [])[:-1]
         elif outcome == "challenge_taken":
             _schedule_ai_invasion(db, world, fed, player_fed, day, "challenge")
-        reply, voiced = _voice(person, fed, player_fed, approach, words, outcome, meaning, list(st.grudges or []))
+        # Direct service callers must obey the world policy too. Same-world scopes nest safely.
+        with llm_policy.world_scope(db, world):
+            reply, voiced = _voice(person, fed, player_fed, approach, words, outcome, meaning, list(st.grudges or []))
     row = RivalTalkDB(world_id=world.id, rival_federation_id=rival_id, player_federation_id=player_fed_id,
                       game_date=day, approach=approach, words=(words or None), outcome=outcome,
                       regard_change=change, reply=reply, voiced_by_ai=voiced)
@@ -429,6 +453,8 @@ def respond(db: Session, world: WorldDB, player_fed_id: str, invasion_id: str, r
 
 def _schedule_ai_invasion(db: Session, world: WorldDB, rival: GameFederationDB, player_fed: GameFederationDB,
                           day: str, reason: str) -> Optional[InvasionDB]:
+    if _pair_in_truce(db, world.id, rival.id, player_fed.id, day):
+        return None
     planned = _planned(db, world.id)
     if any(i.invader_federation_id == rival.id and i.target_federation_id == player_fed.id for i in planned):
         return None
@@ -447,6 +473,11 @@ def _schedule_ai_invasion(db: Session, world: WorldDB, rival: GameFederationDB, 
     st.last_invasion_date = day
     db.flush()
     return row
+
+
+def _stat(value: Optional[int], default: int) -> int:
+    """Zero is a valid stat; only a missing value receives the legacy default."""
+    return default if value is None else value
 
 
 def _strength(wrestlers: List[GameWrestlerDB]) -> float:
@@ -494,7 +525,7 @@ def _resolve(db: Session, world: WorldDB, inv: InvasionDB, day: str, private_eve
         "invader_popularity": fx["invader_popularity"],
     }
     if hurt is not None:
-        hurt.condition = max(0, (hurt.condition or 100) - 15)
+        hurt.condition = max(0, _stat(hurt.condition, 100) - 15)
         effects["hurt"] = hurt.id
     inv.status, inv.succeeded, inv.effects = "done", won, effects
     names = ", ".join(w.name for w in team)
@@ -566,6 +597,9 @@ def tick(db: Session, world: WorldDB, game_date: str, private_event: Callable) -
     ensure_rivals(db, world)
     events = []
     for inv in _planned(db, world.id):
+        if _pair_in_truce(db, world.id, inv.invader_federation_id, inv.target_federation_id, game_date):
+            _cancel_for_truce(inv)
+            continue
         show = db.get(ShowDB, inv.show_id)
         if show is None or show.is_canceled:
             inv.status = "called_off"

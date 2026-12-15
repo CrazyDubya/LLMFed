@@ -1,0 +1,64 @@
+"""Live-show penalties preserve valid zero stats and only default missing values."""
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from game_service import intent_service, llm_policy, live_show_service as live, show_service
+from game_service.world_service import create_world
+from models.game_models import Base, GameFederationDB, MatchDB
+
+
+@pytest.fixture
+def live_match():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with sessionmaker(bind=engine)() as db, llm_policy.offline():
+            world = create_world(db, "Audible penalties", world_config={"seed": 21})
+            db.flush()
+            feds = db.query(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.name).all()
+            fed = next(f for f in feds if len(intent_service.roster(db, world.id, f.id)) >= 3)
+            roster = sorted(intent_service.roster(db, world.id, fed.id), key=lambda w: w.name)
+            show = show_service.create_show(db, world.id, fed.id, "Fight Night", game_date=world.current_game_date)
+            show_service.book_match(db, show.id, world.id, [w.id for w in roster[:2]],
+                                    planned_winner_id=roster[0].id)
+            fed.budget = 10000
+            db.flush()
+            live.start(db, world, show)
+            yield db, world, fed, show, roster
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("morale,expected", [(0, 0), (3, 0), (60, 52), (None, 42)])
+def test_changing_finish_never_raises_morale_from_zero(live_match, morale, expected):
+    db, world, _, show, roster = live_match
+    old_winner, new_winner = roster[:2]
+    old_winner.morale = morale
+    db.flush()
+
+    live.call_audible(db, world, show, "change_finish", wrestler_id=new_winner.id)
+    match = db.get(MatchDB, live.sim.card_segments(db, show)[0].match_id)
+    assert match.winner_id == new_winner.id
+    db.commit()
+    db.refresh(old_winner)
+    assert old_winner.morale == expected
+
+
+@pytest.mark.parametrize("condition,expected", [(0, 0), (2, 0), (60, 57), (None, 97)])
+def test_run_in_never_heals_zero_condition(live_match, condition, expected):
+    db, world, fed, show, roster = live_match
+    beneficiary, helper = roster[1:3]
+    helper.condition = condition
+    db.flush()
+    live.call_audible(db, world, show, "run_in", wrestler_id=helper.id, for_wrestler_id=beneficiary.id)
+    events = []
+
+    result = live.step(db, world, show, lambda event, *_args, **_kwargs: events.append(event))
+    assert result["status"] == "finished"
+    assert "run_in" in events
+    assert fed.budget == 10000 - live.RUN_IN_FEE
+    db.commit()
+    db.refresh(helper)
+    assert helper.condition == expected

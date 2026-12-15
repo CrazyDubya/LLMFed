@@ -173,6 +173,43 @@ def test_a_classic_world_is_unchanged(db):
     assert world.current_game_date == "2026-01-01"
 
 
+@pytest.mark.parametrize("settings,server_enabled,builder_calls,storyline_calls", [
+    pytest.param({"mode": "off"}, True, 0, 0, id="world-off"),
+    pytest.param({"mode": "full"}, False, 0, 0, id="server-off"),
+    pytest.param({"mode": "full", "daily_budget_usd": 0}, True, 0, 0, id="zero-budget"),
+    pytest.param({"mode": "full", "overrides": {"storyline_booker": False}},
+                 True, 1, 0, id="storyline-disabled"),
+    pytest.param({"mode": "full", "daily_budget_usd": 0.01}, True, 1, 0, id="builder-spent-budget"),
+    pytest.param({"mode": "key_moments"}, True, 1, 1, id="key-moments"),
+    pytest.param({"mode": "full"}, True, 1, 1, id="full"),
+])
+def test_initial_rivalries_share_the_world_llm_policy(
+    db, monkeypatch, fake_llm, settings, server_enabled, builder_calls, storyline_calls,
+):
+    # A valid model blueprint may omit the optional rivalry reason. That
+    # makes population ask the storyline booker after blueprint generation.
+    draft = {**DRAFT, "rivalries": [{"a": "Vic Marlowe", "b": "Sal Brennan"}]}
+    monkeypatch.setenv("LLMFED_USE_LLM", "1" if server_enabled else "0")
+    fake_llm.cost_per_call = 0.01
+    fake_llm.queue(json.dumps(draft))
+    fake_llm.queue("TYPE: feud\nNAME: Dockside Reckoning\nDESCRIPTION: Vic and Sal fight for the harbor.")
+    world = create_world(db, "Harbor", premise="1979 city wars", world_config={"seed": 11, "llm": settings})
+    world_id = world.id
+    assert len(fake_llm.calls) == builder_calls + storyline_calls
+    if builder_calls:
+        assert world.world_config["blueprint"]["source"] == "llm"
+        assert world.world_config["blueprint"]["rivalries"][0]["reason"] == ""
+    with sessionmaker(bind=db.get_bind())() as persisted:
+        today = llm_policy.usage_report(persisted, persisted.get(WorldDB, world_id))["today"]
+        assert today["calls"] == builder_calls + storyline_calls
+        assert today["cost_usd"] == pytest.approx(0.01 * (builder_calls + storyline_calls))
+        assert today["by_feature"].get("world_builder", {}).get("calls", 0) == builder_calls
+        assert today["by_feature"].get("storyline_booker", {}).get("calls", 0) == storyline_calls
+        if storyline_calls:
+            assert persisted.query(StorylineDB).filter_by(world_id=world_id, name="Dockside Reckoning").count() == 1
+    assert llm_policy.current_world_id() is None
+
+
 def test_clients_cannot_plant_a_scenario_or_blueprint(db):
     world = create_world(db, "Sneaky", world_config={"seed": 1, "scenario": {"status": "won"},
                                                     "blueprint": {"source": "llm"}})

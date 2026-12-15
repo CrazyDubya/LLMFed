@@ -11,7 +11,7 @@ from agent_service.database import get_db, get_db_sync
 from api_gateway.main import app
 from api_gateway.security import create_access_token
 from core_engine import match_engine
-from game_service import intent_service, live_show_service as live, pickem_service, rng, show_service
+from game_service import intent_service, llm_policy, live_show_service as live, pickem_service, rng, show_service
 from game_service.show_simulation_service import simulate_show
 from game_service.world_service import create_world
 from models import ids
@@ -560,3 +560,59 @@ def test_routes_round_trip(api):
     with sessions() as db:
         assert db.get(ShowDB, ids_["show"]).is_completed
         assert db.query(GameWrestlerDB).count() > 0
+
+
+@pytest.mark.parametrize("settings,server_enabled,spent,expected", [
+    pytest.param({"mode": "off"}, True, 0, False, id="world-off"),
+    pytest.param({"mode": "full"}, False, 0, False, id="server-off"),
+    pytest.param({"mode": "full", "daily_budget_usd": 0}, True, 0, False, id="zero-budget"),
+    pytest.param({"mode": "full", "daily_budget_usd": 0.01}, True, 0.01, False, id="spent-budget"),
+    pytest.param({"mode": "full", "overrides": {f: False for f in llm_policy.FEATURES}},
+                 True, 0, False, id="disabled-features"),
+    pytest.param({"mode": "key_moments"}, True, 0, True, id="key-moments"),
+    pytest.param({"mode": "full"}, True, 0, True, id="full"),
+    pytest.param({"mode": "full", "daily_budget_usd": 0.01}, True, 0, True, id="budget-during-show"),
+    pytest.param({"mode": "full", "overrides": {f: f == "match_narrative" for f in llm_policy.FEATURES}},
+                 True, 0, True, id="narrative-only"),
+])
+def test_live_next_applies_world_policy_and_records_usage(
+    api, monkeypatch, fake_llm, settings, server_enabled, spent, expected,
+):
+    from models.core_models import WorldDB, WorldStateDB
+
+    client, tokens, ids_, sessions = api
+    with sessions() as db:
+        llm_policy.set_settings(db.get(WorldDB, ids_["world"]), settings)
+        if spent:
+            db.add(WorldStateDB(world_id=ids_["world"], key=llm_policy.USAGE_KEY, value={
+                llm_policy._today(): {"calls": 1, "cost_usd": spent,
+                                      "by_feature": {"promo": {"calls": 1, "cost_usd": spent}}},
+            }))
+        db.commit()
+    monkeypatch.setenv("LLMFED_USE_LLM", "1" if server_enabled else "0")
+    fake_llm.cost_per_call = 0.01
+    before = len(fake_llm.calls)
+    path = f"/game/worlds/{ids_['world']}/live/{ids_['show']}"
+    response = client.post(f"{path}/start", headers=tokens["boss"])
+    assert response.status_code == 200, response.text
+    assert len(fake_llm.calls) == before
+    response = client.post(f"{path}/next", headers=tokens["boss"])
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "finished"
+    calls = len(fake_llm.calls) - before
+    assert bool(calls) is expected
+    if expected and (settings.get("daily_budget_usd") == 0.01 or settings.get("overrides")):
+        assert calls == 1
+    assert client.post(f"{path}/next", headers=tokens["boss"]).status_code == 409
+    assert len(fake_llm.calls) - before == calls
+    assert llm_policy.current_world_id() is None
+    with sessions() as db:
+        world = db.get(WorldDB, ids_["world"])
+        today = llm_policy.usage_report(db, world)["today"]
+        assert today["calls"] == calls + int(bool(spent))
+        assert today["cost_usd"] == pytest.approx(spent + 0.01 * calls)
+        assert sum(v["calls"] for v in today["by_feature"].values()) == today["calls"]
+        if expected:
+            assert today["by_feature"]["match_narrative"]["calls"] == 1
+        if settings["mode"] == "key_moments":
+            assert "character_agency" not in today["by_feature"]
