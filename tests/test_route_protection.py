@@ -133,8 +133,9 @@ def _routes() -> List[Tuple[str, str]]:
 
 
 ROUTES = _routes()
-# The promoter's calls that destroy or replace what later calls use run last.
-OWNER_ORDER = sorted(ROUTES, key=lambda r: (r[0] == "DELETE", r[1].endswith("/restore"), r))
+# The promoter's calls that destroy or replace what later calls use run last
+# (retiring a title would leave later title routes with nothing to find).
+OWNER_ORDER = sorted(ROUTES, key=lambda r: (r[0] == "DELETE", r[1].endswith(("/restore", "/retire")), r))
 
 
 # ---------------------------------------------------------------------------

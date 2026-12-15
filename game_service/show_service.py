@@ -296,6 +296,8 @@ def link_ppv_show(db: Session, show: ShowDB) -> None:
     ).order_by(PPVEventDB.created_at, PPVEventDB.id).first()
     if event:
         event.show_id = show.id
+        if event.brand_id and not show.brand_id:
+            show.brand_id = event.brand_id  # a brand-only PPV keeps to its brand
         db.flush()
 
 
@@ -307,6 +309,7 @@ def create_ppv_show(db: Session, federation: GameFederationDB, event: PPVEventDB
     return create_show(
         db, event.world_id, federation.id, event.name, "ppv",
         venue=venue, capacity=capacity, game_date=event.scheduled_date, ppv_event=event,
+        brand_id=event.brand_id,
     )
 
 
@@ -456,6 +459,7 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
         raise ValueError(f"Wrestlers not found in this world: {', '.join(missing)}")
     from game_service import brand_service, briefcase_service, divisions
     brand_service.check_booking(db, show, wrestler_ids)
+    brand_service.check_title(db, show, championship if championship_id else None)
     briefcase_service.check_booking(db, show, match_type, stipulation, len(wrestler_ids), is_title_match)
     divisions.check_match(
         [wrestlers[wid] for wid in wrestler_ids],
@@ -812,10 +816,10 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     wrestlers = _sort_roster_by_style(db, wrestlers, booking_style)
 
     # Championships for potential title matches
-    championships = db.query(ChampionshipDB).filter(
+    championships = brand_service.titles_for_show(show, db.query(ChampionshipDB).filter(
         ChampionshipDB.federation_id == fed.id,
         ChampionshipDB.is_active,
-    ).all()
+    ).all())
 
     # Load push tiers for vision-aware booking
     from models.game_models import WrestlerPushDB

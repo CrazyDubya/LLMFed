@@ -666,6 +666,9 @@ export interface BrandsView {
     year: number; total: number;
     picks: { round: number; pick: number; brand: string; wrestler: string }[];
   } | null;
+  /** Titles and upcoming PPVs, each one brand's or shared (brand_id null). Empty until a split. */
+  titles?: { id: string; name: string; brand_id: string | null; holder: string | null; holder_brand_id: string | null }[];
+  ppvs?: { id: string; name: string; date: string; brand_id: string | null }[];
 }
 
 export interface PressReporter {
@@ -2380,6 +2383,14 @@ export const api = {
   tradeBrandWrestlers: (worldId: string, wrestlerId: string, otherWrestlerId: string) =>
     request<BrandsView>(`/worlds/${encodeURIComponent(worldId)}/brand-trades`,
       { method: 'POST', body: JSON.stringify({ wrestler_id: wrestlerId, other_wrestler_id: otherWrestlerId }) }),
+
+  setTitleBrand: (worldId: string, championshipId: string, brandId: string | null) =>
+    request<BrandsView>(`/worlds/${encodeURIComponent(worldId)}/brand-titles/${encodeURIComponent(championshipId)}`,
+      { method: 'PUT', body: JSON.stringify({ brand_id: brandId }) }),
+
+  setPpvBrand: (worldId: string, ppvId: string, brandId: string | null) =>
+    request<BrandsView>(`/worlds/${encodeURIComponent(worldId)}/brand-ppvs/${encodeURIComponent(ppvId)}`,
+      { method: 'PUT', body: JSON.stringify({ brand_id: brandId }) }),
 
   getPress: (worldId: string, signal?: AbortSignal) =>
     request<PressView>(`/worlds/${encodeURIComponent(worldId)}/press`, { signal }),

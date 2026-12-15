@@ -46,6 +46,10 @@ class ProtectRequest(BaseModel):
     protected: bool = True
 
 
+class BrandChoice(BaseModel):
+    brand_id: Optional[str] = Field(default=None, max_length=64)  # None: promotion-wide
+
+
 def _mine(db: Session, user: TokenData, world_id: str) -> Tuple[WorldDB, str]:
     """Only a promoter in this world, for their own promotion. Anyone else gets 404."""
     fed = season_service.promoter_federation(db, world_id, user.user_id)
@@ -121,3 +125,21 @@ def api_trade(world_id: str, data: TradeRequest, current_user: TokenData = Depen
               db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     return _act(db, world, fed, lambda: brands.trade(db, world, fed, data.wrestler_id, data.other_wrestler_id))
+
+
+@router.put("/worlds/{world_id}/brand-titles/{championship_id}")
+def api_title_brand(world_id: str, championship_id: str, data: BrandChoice,
+                    current_user: TokenData = Depends(get_current_user),
+                    db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+    """Make a title one brand's, or promotion-wide again."""
+    world, fed = _mine(db, current_user, world_id)
+    return _act(db, world, fed, lambda: brands.set_title_brand(db, world, fed, championship_id, data.brand_id))
+
+
+@router.put("/worlds/{world_id}/brand-ppvs/{ppv_id}")
+def api_ppv_brand(world_id: str, ppv_id: str, data: BrandChoice,
+                  current_user: TokenData = Depends(get_current_user),
+                  db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+    """Make an upcoming PPV one brand's, or the whole roster's again."""
+    world, fed = _mine(db, current_user, world_id)
+    return _act(db, world, fed, lambda: brands.set_ppv_brand(db, world, fed, ppv_id, data.brand_id))
