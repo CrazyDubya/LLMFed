@@ -153,6 +153,9 @@ class WorldTicker:
                 self.db.flush()
         if results:
             llm_tape.prune(self.db, self.world)
+            # A shared world on the league clock waits a full turn from whenever it last moved.
+            from game_service import league_clock
+            league_clock.restart(self.world)
         summary = {
             "world_id": self.world.id,
             "new_game_date": self.world.current_game_date,

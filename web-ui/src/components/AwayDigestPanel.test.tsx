@@ -50,3 +50,13 @@ it('shows nothing when you are caught up', async () => {
   await waitFor(() => expect(get).toHaveBeenCalled());
   expect(container.innerHTML).toBe('');
 });
+
+it('lists what autopilot did in your name', async () => {
+  const base = digest();
+  vi.spyOn(api, 'getAwayDigest').mockResolvedValue(digest({
+    sections: { ...base.sections, done_for_you: { lines: ['Booked Guest Weekly (2026-01-03): 5 segments from Draft my card'], more: 0 } },
+  }));
+  render(<AwayDigestPanel worldId="w" kind="promoter" />);
+  expect(await screen.findByText('Done for you')).toBeDefined();
+  expect(screen.getByText('Booked Guest Weekly (2026-01-03): 5 segments from Draft my card')).toBeDefined();
+});

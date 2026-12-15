@@ -162,3 +162,32 @@ it('copies an open invite as a join link', async () => {
   await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/join/ABCD1234`));
   expect(await screen.findByText('Copied')).toBeDefined();
 });
+
+it('lets the host turn on the league clock and shows every player when the world moves next', async () => {
+  const clock = { on: true, every_hours: 24, days: 7, next_at: '2026-12-16T00:00:00+00:00', seconds_left: 5 * 3600 + 20 * 60 };
+  const calls = stubApi({
+    'GET /game/worlds/world-1/turn': () => Response.json(turn({ league_clock: { ...clock, on: false, seconds_left: null } })),
+    'GET /game/worlds/world-1/invites': () => Response.json([]),
+    'PUT /game/worlds/world-1/league-clock': () => Response.json(turn({ league_clock: clock })),
+  });
+  render(<MultiplayerPanel worldId="world-1" />);
+  const box = await screen.findByRole('checkbox', { name: 'League clock' });
+  expect(screen.getByRole('combobox', { name: 'League clock pace' })).toHaveProperty('disabled', true);
+  fireEvent.click(box);
+  await screen.findByTestId('league-clock-line');
+  expect(screen.getByTestId('league-clock-line').textContent).toContain('7 days in 5h 20m');
+  expect(calls.find(c => c.method === 'PUT')?.body).toEqual({ on: true, every_hours: 24, days: 7 });
+});
+
+it('shows a guest the league clock without the controls', async () => {
+  stubApi({
+    'GET /game/worlds/world-1/turn': () => Response.json(turn({
+      is_host: false, can_advance: false,
+      league_clock: { on: true, every_hours: 12, days: 1, next_at: null, seconds_left: 30 },
+    })),
+  });
+  render(<MultiplayerPanel worldId="world-1" />);
+  const line = await screen.findByTestId('league-clock-line');
+  expect(line.textContent).toContain('1 day in under a minute');
+  expect(screen.queryByRole('checkbox', { name: 'League clock' })).toBeNull();
+});

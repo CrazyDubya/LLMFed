@@ -10,6 +10,7 @@ interface Props {
 
 const HEADINGS: Record<keyof AwayDigest['sections'], { promoter: string; wrestler: string }> = {
   results: { promoter: 'Your shows', wrestler: 'Your matches' },
+  done_for_you: { promoter: 'Done for you', wrestler: 'Done for you' },
   waiting: { promoter: 'Waiting on you', wrestler: 'Waiting on you' },
   lost: { promoter: 'What you lost', wrestler: 'What you lost' },
   rivals: { promoter: 'Rivals in public', wrestler: 'Around the business' },
@@ -59,10 +60,10 @@ export default function AwayDigestPanel({ worldId, kind }: Props) {
           <div key={key} className="mt-3">
             <h3 className="text-xs uppercase tracking-wide text-gray-400">{HEADINGS[key][kind]}</h3>
             <ul className="mt-1 list-disc pl-5 text-gray-300">
-              {digest.sections[key].lines.map(line => <li key={line}>{line}</li>)}
+              {digest.sections[key]!.lines.map(line => <li key={line}>{line}</li>)}
             </ul>
-            {(digest.sections[key].more ?? 0) > 0 && (
-              <p className="pl-5 text-xs text-gray-500">and {digest.sections[key].more} more</p>
+            {(digest.sections[key]!.more ?? 0) > 0 && (
+              <p className="pl-5 text-xs text-gray-500">and {digest.sections[key]!.more} more</p>
             )}
           </div>
         ))}

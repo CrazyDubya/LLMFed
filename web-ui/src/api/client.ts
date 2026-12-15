@@ -1422,6 +1422,22 @@ export interface TurnStatus {
   can_advance: boolean;
   you_are_ready: boolean;
   players: TurnPlayer[];
+  /** Shared worlds only: the world moves on by itself at this deadline. */
+  league_clock?: LeagueClock | null;
+}
+
+export interface LeagueClock {
+  on: boolean;
+  every_hours: number;
+  days: number;
+  next_at: string | null;
+  seconds_left: number | null;
+}
+
+export interface LeagueClockSettings {
+  on: boolean;
+  every_hours?: number;
+  days?: number;
 }
 
 export interface ReadyResult {
@@ -2249,6 +2265,8 @@ export const api = {
 
   setTickMode: (worldId: string, tickMode: TickMode) =>
     request<TurnStatus>(`/worlds/${worldId}/turn`, { method: 'PUT', body: JSON.stringify({ tick_mode: tickMode }) }),
+  setLeagueClock: (worldId: string, settings: LeagueClockSettings) =>
+    request<TurnStatus>(`/worlds/${worldId}/league-clock`, { method: 'PUT', body: JSON.stringify(settings) }),
 
   markReady: (worldId: string, days = 1) =>
     request<ReadyResult>(`/worlds/${worldId}/ready`, { method: 'POST', body: JSON.stringify({ days }) }),
@@ -2340,5 +2358,5 @@ export interface AwayDigest {
   until_tick: number;
   opener: string;
   written_by_ai: boolean;
-  sections: Record<'results' | 'lost' | 'waiting' | 'rivals', AwayDigestSection>;
+  sections: Record<'results' | 'lost' | 'waiting' | 'rivals', AwayDigestSection> & { done_for_you?: AwayDigestSection };
 }

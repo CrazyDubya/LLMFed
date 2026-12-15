@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { inviteLink } from '../utils/inviteLink';
-import { api, type InviteRole, type TickMode, type TurnStatus, type WorldInvite } from '../api/client';
+import { api, type InviteRole, type LeagueClock, type TickMode, type TurnStatus, type WorldInvite } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 
 interface MultiplayerPanelProps {
@@ -17,6 +17,30 @@ const MODE_LABELS: Record<TickMode, { label: string; hint: string }> = {
 };
 
 const ROLE_LABELS: Record<InviteRole, string> = { player: 'Play', watch: 'Watch' };
+
+/** League clock paces a host can pick: real hours between deadlines, game days per move. */
+export const CLOCK_PACES = [
+  { key: '24-7', every_hours: 24, days: 7, label: '1 game week each day' },
+  { key: '12-7', every_hours: 12, days: 7, label: '1 game week every 12 hours' },
+  { key: '48-7', every_hours: 48, days: 7, label: '1 game week every 2 days' },
+  { key: '24-1', every_hours: 24, days: 1, label: '1 game day each day' },
+] as const;
+
+/** "5h 20m", "40m", "under a minute". */
+export function timeLeft(seconds: number): string {
+  if (seconds < 60) return 'under a minute';
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return hours ? `${hours}h ${minutes}m` : `${minutes}m`;
+}
+
+/** One line on when the world moves next, for every player. */
+export function clockLine(clock: LeagueClock): string {
+  const step = clock.days === 1 ? '1 day' : `${clock.days} days`;
+  const when = clock.seconds_left ? `in ${timeLeft(clock.seconds_left)}` : 'at the next check';
+  return `The world moves on ${step} ${when} unless it moves sooner. Autopilot books empty cards and `
+    + 'answers requests for any promoter who isn\'t ready.';
+}
 
 const panelClass = 'bg-inset border border-gray-800 rounded-lg p-4';
 const smallButton = 'px-2.5 py-1 text-xs font-semibold rounded transition-colors disabled:opacity-50';
@@ -100,6 +124,12 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
   });
   const setMode = (mode: TickMode) => run(`mode-${mode}`, async () => {
     setTurn(await api.setTickMode(worldId, mode));
+  });
+  const clock = turn.league_clock ?? null;
+  const paceKey = clock ? `${clock.every_hours}-${clock.days}` : '24-7';
+  const setClock = (on: boolean, key: string = paceKey) => run('clock', async () => {
+    const pace = CLOCK_PACES.find(p => p.key === key) ?? CLOCK_PACES[0];
+    setTurn(await api.setLeagueClock(worldId, { on, every_hours: pace.every_hours, days: pace.days }));
   });
   const createInvite = () => run('invite', async () => {
     const invite = await api.createInvite(worldId, { role: inviteRole });
@@ -197,6 +227,9 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
       {turn.tick_mode === 'host' && !turn.is_host && (
         <p className="text-xs text-gray-500 mb-3">The host moves the day on in this world.</p>
       )}
+      {clock?.on && (
+        <p className="text-xs text-amber-300 mb-3" data-testid="league-clock-line">{clockLine(clock)}</p>
+      )}
 
       {turn.is_host && (
         <div className="border-t border-gray-800 pt-3 space-y-3">
@@ -217,6 +250,28 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
               </button>
             ))}
           </fieldset>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1.5 text-xs text-gray-300">
+              <input
+                type="checkbox"
+                checked={Boolean(clock?.on)}
+                onChange={e => setClock(e.target.checked)}
+                disabled={busy !== null}
+                className="accent-amber-500"
+              />
+              League clock
+            </label>
+            <select
+              aria-label="League clock pace"
+              value={CLOCK_PACES.some(p => p.key === paceKey) ? paceKey : '24-7'}
+              onChange={e => setClock(Boolean(clock?.on), e.target.value)}
+              disabled={busy !== null || !clock?.on}
+              className="bg-surface border border-gray-700 rounded text-gray-200 text-xs px-1 py-1 disabled:opacity-50"
+            >
+              {CLOCK_PACES.map(p => <option key={p.key} value={p.key}>{p.label}</option>)}
+            </select>
+          </div>
 
           <div>
             <div className="flex items-center gap-2 mb-2">

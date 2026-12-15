@@ -17,7 +17,7 @@ from models.game_schemas import (
     NarrativeLogResponse, WorldNewsResponse, WorldTickStatus,
     PromoRequest, PromoResponse,
     WorldInviteCreate, WorldInviteResponse,
-    TurnStatus, TurnSettings, ReadyRequest, ReadyResult, PromotionWarResponse,
+    TurnStatus, TurnSettings, LeagueClockSettings, ReadyRequest, ReadyResult, PromotionWarResponse,
     WatchRequest, SpectatorResponse, WatchedWorld, InvitePreview,
 )
 from models.core_models import UserDB, WorldDB, WorldSpectatorDB
@@ -548,6 +548,31 @@ def api_set_turn_mode(
     if current_user.role != "admin" and not invite_service.is_host(world, current_user.user_id):
         raise HTTPException(status_code=403, detail="Only the host can change how the day advances.")
     turn_service.set_tick_mode(world, data.tick_mode)
+    db.commit()
+    return turn_service.status(db, world, player, current_user.role == "admin")
+
+
+@router.put("/worlds/{world_id}/league-clock", response_model=TurnStatus)
+def api_set_league_clock(
+    world_id: str,
+    data: LeagueClockSettings,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Turn the league clock on or off: the world moves on by itself after ``every_hours``
+    of real time if nobody has moved it, with autopilot covering absent promoters.
+    The host of a shared world only."""
+    from game_service import league_clock
+
+    world, player = _world_player(db, current_user, world_id)
+    if not turn_service.is_shared(world):
+        raise HTTPException(status_code=400, detail="The league clock is for multiplayer worlds.")
+    if current_user.role != "admin" and not invite_service.is_host(world, current_user.user_id):
+        raise HTTPException(status_code=403, detail="Only the host can set the league clock.")
+    try:
+        league_clock.configure(world, on=data.on, every_hours=data.every_hours, days=data.days)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     db.commit()
     return turn_service.status(db, world, player, current_user.role == "admin")
 
