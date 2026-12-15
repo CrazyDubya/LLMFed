@@ -60,7 +60,7 @@ it('shows a five-button bottom bar and the group\'s screens on a phone', () => {
   expect(bar.getByRole('link', { name: 'Home' }).getAttribute('href')).toBe('/promoter');
 
   const sub = within(screen.getByRole('navigation', { name: 'Roster screens' }));
-  expect(sub.getAllByRole('link').map(l => l.textContent)).toEqual(['Roster', 'Free Agents', 'Talent Offers', 'Locker Room']);
+  expect(sub.getAllByRole('link').map(l => l.textContent)).toEqual(['Roster', 'Free Agents', 'Talent Offers', 'Locker Room', 'Create & Edit']);
   expect(sub.getByRole('link', { name: 'Free Agents' }).getAttribute('aria-current')).toBe('page');
 });
 

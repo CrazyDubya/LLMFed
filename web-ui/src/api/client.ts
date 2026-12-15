@@ -137,6 +137,101 @@ export interface InterviewRequest {
   target_wrestler_id?: string | null;
 }
 
+export interface WorkshopRules {
+  stats: string[];
+  stat_min: number;
+  stat_max: number;
+  stat_budget: number;
+  creates_per_week: number;
+  creates_left: number;
+  genders: string[];
+  alignments: string[];
+  weight_classes: string[];
+  finisher_types: string[];
+  title_divisions: string[];
+  title_weight_classes: string[];
+  max_titles: number;
+  titles: number;
+  imports_allowed: boolean;
+  text_limits: Record<string, number>;
+}
+
+export interface WorkshopWrestler {
+  id: string;
+  name: string;
+  gender: string;
+  alignment: string;
+  weight_class: string;
+  age: number;
+  hometown: string | null;
+  gimmick: string | null;
+  catchphrase: string | null;
+  entrance_music: string | null;
+  finisher_name: string | null;
+  finisher_type: string | null;
+  is_player: boolean;
+  created_here: boolean;
+  stats: Record<string, number | null>;
+}
+
+export interface WorkshopTitle {
+  id: string;
+  name: string;
+  division: string | null;
+  weight_class: string | null;
+  is_tag_team: boolean;
+  prestige: number;
+  holder_name: string | null;
+}
+
+export interface WorkshopView {
+  rules: WorkshopRules;
+  wrestlers: WorkshopWrestler[];
+  titles: WorkshopTitle[];
+}
+
+export interface NewWrestlerRequest {
+  name: string;
+  gender: string;
+  alignment: string;
+  weight_class: string;
+  age: number;
+  hometown?: string | null;
+  gimmick?: string | null;
+  catchphrase?: string | null;
+  entrance_music?: string | null;
+  finisher_name?: string | null;
+  finisher_type: string;
+  stats: Record<string, number>;
+}
+
+export type WrestlerEditRequest = Partial<Pick<WorkshopWrestler,
+  'name' | 'hometown' | 'gimmick' | 'catchphrase' | 'entrance_music' | 'finisher_name' | 'finisher_type'>>;
+
+export interface TitleRequest {
+  name?: string;
+  division?: string;
+  weight_class?: string | null;
+  is_tag_team?: boolean;
+}
+
+export interface RosterFile {
+  format: string;
+  version: number;
+  promotion?: string;
+  exported_on?: string;
+  wrestlers: Record<string, unknown>[];
+  titles: Record<string, unknown>[];
+}
+
+export interface ImportReport {
+  added: string[];
+  skipped: { name: string; reason: string }[];
+  scaled_down: number;
+  titles_added: string[];
+  titles_skipped: { name: string; reason: string }[];
+}
+
 export interface Briefcase {
   id: string;
   status: 'held' | 'pending' | 'cashed' | 'expired' | 'vacated';
@@ -2334,6 +2429,41 @@ export const api = {
     }),
 
   // Booker's assistant
+  getWorkshop: (federationId: string, signal?: AbortSignal) =>
+    request<WorkshopView>(`/game/federations/${encodeURIComponent(federationId)}/workshop`, { signal }),
+
+  createWrestler: (federationId: string, data: NewWrestlerRequest) =>
+    request<WorkshopView & { wrestler: WorkshopWrestler }>(
+      `/game/federations/${encodeURIComponent(federationId)}/wrestlers`,
+      { method: 'POST', body: JSON.stringify(data) }),
+
+  editWrestler: (federationId: string, wrestlerId: string, data: WrestlerEditRequest) =>
+    request<{ wrestler: WorkshopWrestler }>(
+      `/game/federations/${encodeURIComponent(federationId)}/wrestlers/${encodeURIComponent(wrestlerId)}`,
+      { method: 'PATCH', body: JSON.stringify(data) }),
+
+  createTitle: (federationId: string, data: TitleRequest) =>
+    request<{ title: WorkshopTitle }>(`/game/federations/${encodeURIComponent(federationId)}/championships`,
+      { method: 'POST', body: JSON.stringify(data) }),
+
+  editTitle: (federationId: string, titleId: string, data: TitleRequest) =>
+    request<{ title: WorkshopTitle }>(
+      `/game/federations/${encodeURIComponent(federationId)}/championships/${encodeURIComponent(titleId)}`,
+      { method: 'PATCH', body: JSON.stringify(data) }),
+
+  retireTitle: (federationId: string, titleId: string) =>
+    request<WorkshopView>(
+      `/game/federations/${encodeURIComponent(federationId)}/championships/${encodeURIComponent(titleId)}/retire`,
+      { method: 'POST' }),
+
+  exportRoster: (federationId: string) =>
+    request<RosterFile>(`/game/federations/${encodeURIComponent(federationId)}/roster/export`),
+
+  importRoster: (federationId: string, file: RosterFile) =>
+    request<WorkshopView & { report: ImportReport }>(
+      `/game/federations/${encodeURIComponent(federationId)}/roster/import`,
+      { method: 'POST', body: JSON.stringify(file) }),
+
   getBriefcase: (federationId: string, signal?: AbortSignal) =>
     request<BriefcaseView>(`/game/federations/${encodeURIComponent(federationId)}/briefcase`, { signal }),
 
