@@ -38,6 +38,8 @@ class ChampionshipDB(Base):
     weight_class = Column(String(20), nullable=True)
     # men, women or open (game_service.divisions); open titles go to anyone.
     division = Column(String(10), nullable=False, default="open", server_default="open")
+    # A brand title belongs to one brand of a split promotion (game_service.brand_service); None is promotion-wide.
+    brand_id = Column(String, nullable=True, index=True)
     is_tag_team = Column(Boolean, default=False)
     current_holder_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
     current_reign_start = Column(String(10), nullable=True)

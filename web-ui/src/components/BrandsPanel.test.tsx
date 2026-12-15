@@ -61,3 +61,25 @@ it('says how many wrestlers a split needs', async () => {
   render(<BrandsPanel worldId="w" />);
   expect(await screen.findByText(/needs at least 8 signed wrestlers. You have 5/)).toBeTruthy();
 });
+
+it('sets a title and a PPV to one brand', async () => {
+  const withTitles: BrandsView = {
+    ...split,
+    titles: [
+      { id: 't1', name: 'World Title', brand_id: null, holder: null, holder_brand_id: null },
+      { id: 't2', name: 'TV Title', brand_id: null, holder: 'Ace', holder_brand_id: 'red' },
+    ],
+    ppvs: [{ id: 'p1', name: 'Summer Clash', date: '2026-07-01', brand_id: null }],
+  };
+  vi.spyOn(api, 'getBrands').mockResolvedValue(withTitles);
+  const setTitle = vi.spyOn(api, 'setTitleBrand').mockResolvedValue(withTitles);
+  const setPpv = vi.spyOn(api, 'setPpvBrand').mockResolvedValue(withTitles);
+  render(<BrandsPanel worldId="w" />);
+  const tv = await screen.findByLabelText('Brand for TV Title') as HTMLSelectElement;
+  const blue = Array.from(tv.options).find(o => o.value === 'blue')!;
+  expect(blue.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('Brand for World Title'), { target: { value: 'blue' } });
+  await waitFor(() => expect(setTitle).toHaveBeenCalledWith('w', 't1', 'blue'));
+  fireEvent.change(screen.getByLabelText('Brand for Summer Clash'), { target: { value: 'red' } });
+  await waitFor(() => expect(setPpv).toHaveBeenCalledWith('w', 'p1', 'red'));
+});

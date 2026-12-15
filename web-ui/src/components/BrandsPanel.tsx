@@ -173,6 +173,48 @@ export default function BrandsPanel({ worldId, dayKey }: BrandsPanelProps) {
               <ul className="space-y-1">{view.unassigned.map(w => wrestlerRow(w, null))}</ul>
             </div>
           )}
+          {(view.titles?.length ?? 0) > 0 && (
+            <div className="space-y-1">
+              <h4 className="text-xs text-gray-400 font-semibold">Titles</h4>
+              <p className="text-[11px] text-gray-500">
+                A brand title is defended on that brand's show or on shows with no brand, and follows its champion between brands.
+              </p>
+              <ul className="space-y-1">
+                {view.titles!.map(t => (
+                  <li key={t.id} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-gray-200">{t.name}{t.holder && <span className="text-gray-500"> · {t.holder}</span>}</span>
+                    <select aria-label={`Brand for ${t.name}`} className={field} disabled={busy} value={t.brand_id ?? ''}
+                      onChange={e => act(() => api.setTitleBrand(worldId, t.id, e.target.value || null))}>
+                      <option value="">Every brand</option>
+                      {view.brands.map(b => (
+                        <option key={b.id} value={b.id} disabled={Boolean(t.holder_brand_id && t.holder_brand_id !== b.id)}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {(view.ppvs?.length ?? 0) > 0 && (
+            <div className="space-y-1">
+              <h4 className="text-xs text-gray-400 font-semibold">Upcoming PPVs</h4>
+              <p className="text-[11px] text-gray-500">A brand-only PPV books just that brand's wrestlers and titles.</p>
+              <ul className="space-y-1">
+                {view.ppvs!.map(p => (
+                  <li key={p.id} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-gray-200">{p.name} <span className="text-gray-500">· {p.date}</span></span>
+                    <select aria-label={`Brand for ${p.name}`} className={field} disabled={busy} value={p.brand_id ?? ''}
+                      onChange={e => act(() => api.setPpvBrand(worldId, p.id, e.target.value || null))}>
+                      <option value="">Whole roster</option>
+                      {view.brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                    </select>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {view.last_draft && (
             <details className="text-xs text-gray-300">
               <summary className="cursor-pointer text-gray-400">{view.last_draft.year} draft: {view.last_draft.total} picks</summary>

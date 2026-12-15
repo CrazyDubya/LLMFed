@@ -159,6 +159,7 @@ class PPVEventDB(Base):
     theme = Column(String(50), nullable=True)  # tournament, grudge_matches, showcase, etc.
     scheduled_date = Column(String(10), nullable=False)  # YYYY-MM-DD
     is_crown_jewel = Column(Boolean, default=False)  # The big one (WrestleMania equivalent)
+    brand_id = Column(String, nullable=True, index=True)  # a brand-only PPV uses only that brand's roster
     is_completed = Column(Boolean, default=False)
     show_id = Column(String, ForeignKey("shows.id"), nullable=True)  # Linked when show is created
     capacity = Column(Integer, default=10000)
