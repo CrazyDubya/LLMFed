@@ -499,7 +499,10 @@ def adjust_tv_deals(db: Session, world: WorldDB, events: List[str],
         GameFederationDB.is_active,
     ).all()
 
+    from game_service import business_office
     for fed in feds:
+        if business_office.has_contract(db, fed.id):
+            continue  # A signed TV deal fixes the fee until it runs out.
         momentum = fed.momentum or 50
         if momentum > 70:
             # Hot fed: TV deal increases

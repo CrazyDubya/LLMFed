@@ -73,6 +73,31 @@ class GameFederationDB(Base):
 
 
 # ---------------------------------------------------------------------------
+# Business office (game_service.business_office)
+# ---------------------------------------------------------------------------
+
+class FederationBusinessDB(Base):
+    """A promotion's business settings: ticket and production levers, TV talks, sponsors."""
+    __tablename__ = "federation_business"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, unique=True)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    ticket_level = Column(String(10), nullable=False, default="standard")  # cheap, standard, premium
+    production_level = Column(String(10), nullable=False, default="standard")  # lean, standard, lavish
+    # The signed TV deal: {"network", "weekly_fee", "until_tick", "min_rating"}
+    tv_contract = Column(JSON(none_as_null=True), nullable=True)
+    # Open talks: {"network", "offer", "ask", "round", "exec_line", "opened_tick"}
+    tv_talks = Column(JSON(none_as_null=True), nullable=True)
+    # Signed sponsors and offers on the table: [{"id", "name", "kind", "weekly", "status", ...}]
+    sponsors = Column(JSON, default=list)
+    # Last week's money, line by line, for the office screen.
+    last_week = Column(JSON(none_as_null=True), nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
+    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+
+
+# ---------------------------------------------------------------------------
 # Scouting shortlist
 # ---------------------------------------------------------------------------
 

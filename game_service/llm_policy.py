@@ -57,6 +57,7 @@ KEY_MOMENT_FEATURES = frozenset({
     "away_digest",
     "promo_judge",
     "rival_promoter",
+    "business_exec",
 })
 FULL_ONLY_FEATURES = frozenset({"character_agency", "social", "memory"})
 FEATURES = tuple(sorted(KEY_MOMENT_FEATURES | FULL_ONLY_FEATURES))
