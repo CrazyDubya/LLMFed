@@ -98,6 +98,12 @@ class MatchParticipantState:
     signature_moves: list = field(default_factory=list)  # [(name, damage, type), ...]
     charisma_style: str = "humble"  # cocky, humble, intense, funny, mysterious
     hometown_bonus: bool = False  # True if wrestling in home region
+    pronouns: str = ""  # "she/her" etc., for the LLM narrative; empty when unknown
+
+
+def _pronoun_note(participants) -> str:
+    known = [f"{p.name} ({p.pronouns})" for p in participants if getattr(p, "pronouns", "")]
+    return ("Pronouns: " + ", ".join(known) + ".\n") if known else ""
 
 
 @dataclass
@@ -955,6 +961,7 @@ class MatchSimulator:
                     key_spots=narrative_parts,
                     stipulation=self.stipulation or "",
                     is_title_match=self.is_title_match,
+                    pronoun_note=_pronoun_note(participants),
                 )
                 if llm_narrative and len(llm_narrative.strip()) > 20:
                     narrative = llm_narrative

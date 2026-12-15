@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 MANAGER_PROMO_TEMPLATES = {
     "scheming_manager": {
         "openers": [
-            "Now, now, settle down. My client doesn't need to waste his time on any of you.",
+            "Now, now, settle down. My client doesn't need to waste any time on any of you.",
             "I've arranged a little... surprise for tonight.",
             "*adjusts glasses* Let me explain something to you simple people.",
             "My client and I have been discussing strategy, and we've come to a decision.",
@@ -88,11 +88,11 @@ MANAGER_PROMO_TEMPLATES = {
             "...",
             "Listen up. I'm only gonna say this once.",
             "*cracks knuckles*",
-            "You want to get to my guy? You go through me first.",
+            "You want to get to my client? You go through me first.",
         ],
         "body": [
             "Nobody touches {client}. Period.",
-            "Last guy who tried something funny with {client}? He's still in rehab.",
+            "The last one who tried something funny with {client}? Still in rehab.",
             "{client} focuses on winning. I focus on making sure nobody gets in the way.",
             "I don't do speeches. I do damage.",
         ],

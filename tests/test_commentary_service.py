@@ -51,7 +51,7 @@ def llm_on(monkeypatch, fake_llm):
 
 
 def _setup(db):
-    world = create_world(db, "Booth", world_config={"seed": 5})
+    world = create_world(db, "Booth", world_config={"seed": 5, "intergender": True})
     db.commit()
     for fed in db.query(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.id):
         title = db.query(ChampionshipDB).filter_by(federation_id=fed.id, is_active=True, is_tag_team=False).first()

@@ -175,7 +175,8 @@ def test_a_free_agent_weighs_rival_offers_best_first(world, monkeypatch):
     _set_prestige(sessions, {feds[HOST]: 50, feds[GUEST]: 50})
     wrestler_id = _free_agent(sessions, world_id)
     with sessions.begin() as db:
-        db.get(GameWrestlerDB, wrestler_id).is_npc = True
+        free_agent = db.get(GameWrestlerDB, wrestler_id)
+        free_agent.is_npc, free_agent.popularity = True, 50  # a star is pickier and could turn both down
         for fed, salary in ((feds[HOST], 1200), (feds[GUEST], 3000)):
             db.add(TalentOfferDB(
                 world_id=world_id, federation_id=fed, wrestler_id=wrestler_id,

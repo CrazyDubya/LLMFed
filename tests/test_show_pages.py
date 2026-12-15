@@ -28,7 +28,7 @@ def db():
 
 @pytest.fixture
 def world(db):
-    w = create_world(db, "Pages", world_config={"seed": 31})
+    w = create_world(db, "Pages", world_config={"seed": 31, "intergender": True})
     db.flush()
     feds = db.query(GameFederationDB).filter_by(world_id=w.id).order_by(GameFederationDB.id).all()
     fed = next(f for f in feds if len(intent_service.roster(db, w.id, f.id)) >= 6)

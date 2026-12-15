@@ -14,7 +14,7 @@ from models.game_models import (
     GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
     ContractDB, ChampionshipDB,
 )
-from game_service import fan_service, rng
+from game_service import divisions, fan_service, name_pool, rng
 from game_service.goal_service import create_wrestler_goals
 
 logger = logging.getLogger(__name__)
@@ -23,21 +23,9 @@ logger = logging.getLogger(__name__)
 # NPC wrestler generation data
 # ---------------------------------------------------------------------------
 
-WRESTLER_FIRST_NAMES = [
-    "Stone", "The", "Big", "Iron", "Lightning", "Shadow", "Diamond", "Golden",
-    "Razor", "Thunder", "Crimson", "Silver", "Black", "White", "Red", "Blue",
-    "King", "Prince", "Duke", "Baron", "Count", "Lord", "Mad", "Wild",
-]
-
-WRESTLER_LAST_NAMES = [
-    "Havoc", "Storm", "Wolf", "Dragon", "Phoenix", "Titan", "Cobra", "Viper",
-    "Hawk", "Eagle", "Bull", "Bear", "Panther", "Jaguar", "Fury", "Blaze",
-    "Cross", "Steele", "Hart", "Austin", "Rock", "Edge", "Kane", "Mysterio",
-]
-
 GIMMICKS = [
     "A trash-talking powerhouse who backs up every boast",
-    "A silent assassin who lets his moves do the talking",
+    "A silent assassin who lets the moves do the talking",
     "A flamboyant showman who lives for the spotlight",
     "A blue-collar brawler fighting for the working class",
     "A cunning tactician who always has a plan",
@@ -46,7 +34,7 @@ GIMMICKS = [
     "A charismatic leader who inspires loyalty",
     "A ruthless competitor who will do anything to win",
     "A technical wizard who can counter any move",
-    "A monster heel who destroys everything in his path",
+    "A monster heel who destroys everything in the way",
     "A plucky underdog who never gives up",
     "A conniving villain who hides behind henchmen",
     "A street-smart brawler from the wrong side of the tracks",
@@ -229,9 +217,28 @@ def _pick_archetype(alignment: str, stats_dict: dict) -> str:
     return random.choice(options)
 
 
-def _generate_npc_wrestler(world_id: str, year: int = 2026, plan=None) -> tuple:
-    """Generate a random NPC wrestler with stats (named and shaped by a blueprint plan if given)."""
-    name = plan.name if plan is not None else f"{random.choice(WRESTLER_FIRST_NAMES)} {random.choice(WRESTLER_LAST_NAMES)}"
+def _generate_npc_wrestler(world_id: str, year: int = 2026, plan=None, *,
+                           gender: str | None = None, women_share: float = divisions.DEFAULT_WOMEN_SHARE,
+                           taken: set | None = None) -> tuple:
+    """Generate a random NPC wrestler with stats (named and shaped by a blueprint plan if given).
+
+    ``gender`` defaults to the plan's, then to a draw where ``women_share`` of
+    wrestlers are women; ``taken`` holds the world's names so none repeats.
+    """
+    if gender is None:
+        plan_gender = getattr(plan, "gender", "") if plan is not None else ""
+        if plan_gender in divisions.GENDERS:
+            gender = plan_gender
+        elif plan is not None:
+            gender = divisions.MALE
+        else:
+            gender = divisions.FEMALE if random.random() < women_share else divisions.MALE
+    if plan is not None:
+        name = plan.name
+        if taken is not None:
+            taken.add(name)
+    else:
+        name = name_pool.pick(gender, taken)
     age = random.randint(20, 42)
     exp = max(0, age - 18 - random.randint(0, 5))
 
@@ -280,6 +287,7 @@ def _generate_npc_wrestler(world_id: str, year: int = 2026, plan=None) -> tuple:
     wrestler = GameWrestlerDB(
         world_id=world_id,
         name=name,
+        gender=gender,
         is_npc=True,
         gimmick=(plan.gimmick if plan is not None and plan.gimmick else random.choice(GIMMICKS)),
         alignment=alignment,
@@ -415,6 +423,9 @@ def _populate_world(db: Session, world: WorldDB, blueprint=None) -> None:
         fed_plans = [(fed_name, short_name, None) for fed_name, short_name
                      in random.sample(FEDERATION_NAMES, min(num_feds, len(FEDERATION_NAMES)))]
     federations = []
+    mixed = divisions.intergender(world)
+    share = divisions.women_share(world)
+    taken = name_pool.taken_in_world(db, world.id)
 
     for fed_name, short_name, plan in fed_plans:
         if plan is None:  # classic world: the same draws, in the same order, as always
@@ -451,12 +462,20 @@ def _populate_world(db: Session, world: WorldDB, blueprint=None) -> None:
             fan_service.create_initial_fan_base(fed.id, federation_size=size_tier)
         )
 
-        # Create a championship per federation
+        # A world title per federation, and a women's title beside it
         db.add(ChampionshipDB(
             world_id=world.id,
             federation_id=fed.id,
             name=f"{short_name} World Championship",
             prestige=fed.prestige,
+            division=divisions.OPEN if mixed else divisions.MEN,
+        ))
+        db.add(ChampionshipDB(
+            world_id=world.id,
+            federation_id=fed.id,
+            name=f"{short_name} Women's Championship",
+            prestige=max(10, fed.prestige - 10),
+            division=divisions.WOMEN,
         ))
 
     # Generate NPC wrestlers and assign to federations
@@ -475,7 +494,7 @@ def _populate_world(db: Session, world: WorldDB, blueprint=None) -> None:
     named = {}
     for i in range(num_wrestlers):
         plan = plans[i] if i < len(plans) else None
-        wrestler, stats = _generate_npc_wrestler(world.id, year, plan)
+        wrestler, stats = _generate_npc_wrestler(world.id, year, plan, women_share=share, taken=taken)
         db.add(wrestler)
         db.flush()
         stats.wrestler_id = wrestler.id
@@ -668,12 +687,21 @@ def _create_player_federation(db: Session, world_id: str, kwargs: dict) -> GameF
         fan_service.create_initial_fan_base(fed.id, federation_size="small")
     )
 
-    # Create a starting championship
+    # Starting championships: the top title and a women's title
+    world = db.get(WorldDB, world_id)
     db.add(ChampionshipDB(
         world_id=world_id,
         federation_id=fed.id,
         name=f"{fed.short_name} Championship",
         prestige=20,
+        division=divisions.OPEN if divisions.intergender(world) else divisions.MEN,
+    ))
+    db.add(ChampionshipDB(
+        world_id=world_id,
+        federation_id=fed.id,
+        name=f"{fed.short_name} Women's Championship",
+        prestige=15,
+        division=divisions.WOMEN,
     ))
     db.flush()
 
@@ -693,6 +721,7 @@ def _create_player_wrestler(db: Session, world: WorldDB, kwargs: dict) -> GameWr
     wrestler = GameWrestlerDB(
         world_id=world.id,
         name=name,
+        gender=kwargs.get("wrestler_gender") if kwargs.get("wrestler_gender") in divisions.GENDERS else divisions.MALE,
         is_npc=False,
         gimmick=kwargs.get("wrestler_gimmick", "A hungry newcomer looking to make a name."),
         alignment=kwargs.get("wrestler_alignment", "face"),

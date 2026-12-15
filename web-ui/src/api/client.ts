@@ -916,6 +916,7 @@ export interface VisionTitlePipeline {
   championship_id: string;
   name: string;
   is_tag_team: boolean;
+  division?: 'men' | 'women' | 'open';
   holder_id: string | null;
   holder_name: string | null;
   planned_reign_weeks: number | null;
@@ -1066,6 +1067,7 @@ export interface PlayerOptions {
   wrestler_gimmick?: string;
   wrestler_alignment?: string;
   wrestler_style?: string;
+  wrestler_gender?: 'male' | 'female' | 'non_binary';
 }
 
 export interface PlayerCreateData extends PlayerOptions {
@@ -1547,7 +1549,7 @@ export const api = {
   createNewGame: (data: {
     world: {
       name: string; is_multiplayer?: boolean; max_players?: number; premise?: string; scenario?: string;
-      history_years?: number;
+      history_years?: number; world_config?: Record<string, unknown>;
     };
     player: PlayerOptions;
   }) =>

@@ -25,7 +25,7 @@ def _quiet(*_args, **_kwargs):
 
 
 def _seed(db):
-    world = create_world(db, "Seasons", world_config={"seed": 21})
+    world = create_world(db, "Seasons", world_config={"seed": 21, "intergender": True})
     db.flush()
     feds = db.query(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.id).all()
     home = next(f for f in feds if len(intent_service.roster(db, world.id, f.id)) >= 6)

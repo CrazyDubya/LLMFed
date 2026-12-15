@@ -382,7 +382,8 @@ def generate_match_narrative(winner_name: str, loser_name: str,
                              finish_type: str, finish_description: str,
                              rating: float, key_spots: List[str],
                              stipulation: str = "",
-                             is_title_match: bool = False) -> str:
+                             is_title_match: bool = False,
+                             pronoun_note: str = "") -> str:
     """Generate an evocative match summary using the LLM.
 
     Falls back to spot-based narrative when LLM is off.
@@ -397,7 +398,7 @@ def generate_match_narrative(winner_name: str, loser_name: str,
 
     user_prompt = build_match_narrative_prompt(
         winner_name, loser_name, finish_type, finish_description,
-        rating, key_spots, stipulation, is_title_match,
+        rating, key_spots, stipulation, is_title_match, pronoun_note,
     )
 
     return _llm_call(MATCH_NARRATOR_SYSTEM, user_prompt, fallback, max_tokens=120,

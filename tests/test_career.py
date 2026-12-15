@@ -25,7 +25,7 @@ def _log(*_args, **_kwargs):
 
 
 def _seed(db):
-    world = create_world(db, "Careers", world_config={"seed": 33})
+    world = create_world(db, "Careers", world_config={"seed": 33, "intergender": True})
     db.flush()
     feds = db.query(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.id).all()
     rosters = {f.id: intent_service.roster(db, world.id, f.id) for f in feds}
