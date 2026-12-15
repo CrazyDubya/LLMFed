@@ -82,6 +82,7 @@ class MatchType(str, enum.Enum):
     LAST_MAN_STANDING = "last_man_standing"
     SIX_WAY = "six_way"
     EIGHT_WAY = "eight_way"
+    MIXED_TAG = "mixed_tag"
 
 
 class MatchFinish(str, enum.Enum):

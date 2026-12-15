@@ -37,8 +37,8 @@ def _competitors(db: Session, match_id: str) -> List[MatchParticipantDB]:
 
 
 def _sides(match: MatchDB, competitors: List[MatchParticipantDB]) -> List[List[MatchParticipantDB]]:
-    """Group tag and handicap competitors by booked team, when available."""
-    if match.match_type in ("tag_team", "handicap") and all(p.booked_team is not None for p in competitors):
+    """Group tag, mixed-tag, and handicap competitors by booked team, when available."""
+    if match.match_type in ("tag_team", "mixed_tag", "handicap") and all(p.booked_team is not None for p in competitors):
         teams: Dict[int, List[MatchParticipantDB]] = {}
         for p in competitors:
             teams.setdefault(p.booked_team, []).append(p)

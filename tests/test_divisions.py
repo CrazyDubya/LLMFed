@@ -156,3 +156,46 @@ def test_pronouns_reach_the_character_prompt(db):
     fed = db.query(GameFederationDB).filter_by(world_id=world.id).first()
     (her,) = _roster(db, world, fed, ["female"])
     assert "she/her" in _build_character_system_prompt(db, her, None)
+
+
+def test_mixed_tag_teams_pair_a_man_and_a_woman():
+    m, f, nb = W("male"), W("female"), W("non_binary")
+    divisions.check_mixed_tag([m, f, W("female"), W("male")])
+    divisions.check_mixed_tag([nb, f, m, nb])
+    with pytest.raises(DivisionError, match="a man and a woman"):
+        divisions.check_mixed_tag([m, W("male", "Two"), f, W("female")])
+    with pytest.raises(DivisionError, match="four wrestlers"):
+        divisions.check_mixed_tag([m, f])
+
+
+def test_mixed_tag_books_even_when_divisions_are_separate(db):
+    from core_engine.match_engine import simulate_match_from_db
+
+    world = create_world(db, "Gimmick", world_config={"seed": 5})
+    assert not divisions.intergender(world)
+    fed = db.query(GameFederationDB).filter_by(world_id=world.id).first()
+    m1, f1, m2, f2 = _roster(db, world, fed, ["male", "female", "male", "female"])
+    show = create_show(db, world.id, fed.id, "Night", game_date="2026-01-05")
+
+    # A regular tag match still keeps the divisions apart.
+    with pytest.raises(DivisionError, match="separate"):
+        book_match(db, show.id, world.id, wrestler_ids=[m1.id, f1.id, m2.id, f2.id], match_type="tag_team")
+    # Each mixed tag team has to be a man and a woman.
+    with pytest.raises(DivisionError, match="a man and a woman"):
+        book_match(db, show.id, world.id, wrestler_ids=[m1.id, m2.id, f1.id, f2.id], match_type="mixed_tag")
+    # A divisional title can't ride on it.
+    womens = db.query(ChampionshipDB).filter_by(federation_id=fed.id, division="women").one()
+    with pytest.raises(DivisionError, match="women's title"):
+        book_match(db, show.id, world.id, wrestler_ids=[m1.id, f1.id, m2.id, f2.id], match_type="mixed_tag",
+                   is_title_match=True, championship_id=womens.id)
+
+    seg = book_match(db, show.id, world.id, wrestler_ids=[m1.id, f1.id, m2.id, f2.id],
+                     match_type="mixed_tag", planned_winner_id=f2.id)
+    match = db.get(MatchDB, seg.match_id)
+    teams = {p.wrestler_id: p.team for p in db.query(MatchParticipantDB).filter_by(match_id=match.id)}
+    assert teams == {m1.id: 0, f1.id: 0, m2.id: 1, f2.id: 1}
+
+    simulate_match_from_db(db, match)
+    winners = {p.wrestler_id for p in db.query(MatchParticipantDB).filter_by(match_id=match.id, is_winner=True)}
+    winning_team = teams[match.winner_id]
+    assert winners == {wid for wid, team in teams.items() if team == winning_team}

@@ -170,7 +170,7 @@ def credit_tag_team_partners(db: Session) -> int:
             winner.match_id == MatchParticipantDB.match_id,
             winner.wrestler_id == MatchDB.winner_id,
             winner.role == "competitor",
-            MatchDB.match_type == "tag_team",
+            MatchDB.match_type.in_(("tag_team", "mixed_tag")),
             MatchDB.is_completed,
         )
         .scalar_subquery()

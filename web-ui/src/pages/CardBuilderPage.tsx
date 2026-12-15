@@ -24,6 +24,8 @@ interface MatchFormatInfo {
 const MATCH_FORMATS: Record<string, MatchFormatInfo> = {
   singles: { label: 'Singles', count: 2 },
   tag_team: { label: 'Tag Team', count: 4 },
+  mixed_tag: { label: 'Mixed Tag', count: 4,
+    hint: 'Gimmick match: each team is a man and a woman. Pick one team, then the other.' },
   triple_threat: { label: 'Triple Threat', count: 3 },
   fatal_four_way: { label: 'Fatal Four Way', count: 4 },
   handicap: { label: 'Handicap (2-on-1 or 3-on-1)', count: 3, max: 4,
@@ -343,7 +345,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
     wrestler_id: id,
     name: roster.find(w => w.id === id)?.name || '???',
     role: 'competitor',
-    team: activeMatchType === 'tag_team' ? Math.floor(index / 2) : null,
+    team: activeMatchType === 'tag_team' || activeMatchType === 'mixed_tag' ? Math.floor(index / 2) : null,
   })));
 
   if (loading) {
