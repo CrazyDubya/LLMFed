@@ -1,0 +1,54 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, expect, it, vi } from 'vitest';
+import { api, type AssistantEntry } from '../api/client';
+import AssistantPanel from './AssistantPanel';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const entry = (over: Partial<AssistantEntry> = {}): AssistantEntry => ({
+  question: 'Plan my next show', answer: 'The road ahead: Next PPV in 12 days.', written_by_ai: false,
+  topics: ['plan'], facts: { plan: ['Next PPV in 12 days.'] }, game_date: '2026-01-04', asked_at: '2026-12-15T05:00:00Z',
+  proposal: {
+    show_id: 's1', show_name: 'Monday Mayhem', game_date: '2026-01-05', builds_to: 'Summer Clash',
+    segments: [{ kind: 'match', reason: '', participants: [{ id: 'a', name: 'Ada Stone' }, { id: 'b', name: 'Bo Reyes' }],
+      championship_name: 'World Championship' } as AssistantEntry['proposal'] extends infer P ? P extends { segments: (infer S)[] } ? S : never : never],
+  },
+  ...over,
+});
+
+it('offers starter questions, then shows the answer and the proposed card', async () => {
+  vi.spyOn(api, 'getAssistant').mockResolvedValue({ federation_id: 'f', entries: [] });
+  const ask = vi.spyOn(api, 'askAssistant').mockResolvedValue(entry());
+  render(<MemoryRouter><AssistantPanel federationId="f" /></MemoryRouter>);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Plan the road to the next PPV' }));
+  await waitFor(() => expect(ask).toHaveBeenCalledWith('f', 'Plan the road to the next PPV'));
+  expect(await screen.findByText('The road ahead: Next PPV in 12 days.')).toBeDefined();
+  expect(screen.getByText('Ada Stone vs Bo Reyes for the World Championship')).toBeDefined();
+  const link = screen.getByRole('link', { name: 'Look it over in the card builder' }) as HTMLAnchorElement;
+  expect(link.getAttribute('href')).toBe('/show/s1/book');
+  expect(screen.queryByRole('button', { name: 'Why did ratings drop?' })).toBeNull();
+});
+
+it('asks a typed question and clears the history', async () => {
+  vi.spyOn(api, 'getAssistant').mockResolvedValue({ federation_id: 'f', entries: [entry({ proposal: null })] });
+  const ask = vi.spyOn(api, 'askAssistant').mockResolvedValue(entry({ question: 'Money?', answer: 'Money: Bank $5.', proposal: null, written_by_ai: true }));
+  const clear = vi.spyOn(api, 'clearAssistant').mockResolvedValue({ federation_id: 'f', entries: [] });
+  render(<MemoryRouter><AssistantPanel federationId="f" /></MemoryRouter>);
+
+  expect(await screen.findByText('You: Plan my next show')).toBeDefined();
+  fireEvent.change(screen.getByLabelText('Question for the assistant'), { target: { value: 'Money?' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+  expect(await screen.findByText('Money: Bank $5.')).toBeDefined();
+  expect(ask).toHaveBeenCalledWith('f', 'Money?');
+  expect(screen.getByText('Written by AI from your records.')).toBeDefined();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+  await waitFor(() => expect(clear).toHaveBeenCalledWith('f'));
+  await waitFor(() => expect(screen.queryAllByTestId('assistant-entry')).toHaveLength(0));
+});
