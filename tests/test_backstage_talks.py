@@ -367,6 +367,20 @@ def test_list_talks_preserves_roster_details_and_recent_history(api):
     assert [row["id"] for row in body["titles"]] == ["belt"]
 
 
+def test_list_talks_shows_renewal_for_a_traded_contract(api):
+    client, tokens, sessions = api
+    with sessions.begin() as db:
+        _wrestler(db, "traded", fed="away")
+        db.add(ContractRenewalDB(world_id="w", federation_id="away", wrestler_id="traded", contract_id="c-traded",
+                                 current_salary=3000, ask_salary=4000, deadline="2026-12-31", opened_date=TODAY))
+        db.get(ContractDB, "c-traded").federation_id = "home"
+
+    response = client.get("/game/federations/home/talks", headers=tokens["p"])
+    assert response.status_code == 200, response.text
+    traded = next(row for row in response.json()["roster"] if row["wrestler_id"] == "traded")
+    assert traded["contract_talks"] is True
+
+
 def test_list_talk_selects_do_not_grow_with_roster_or_recent_talks(api):
     client, tokens, sessions = api
     engine = sessions.kw["bind"]

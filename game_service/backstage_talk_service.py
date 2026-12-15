@@ -413,8 +413,7 @@ def roster(db: Session, fed: GameFederationDB) -> List[dict]:
             ContractDB, and_(ContractDB.id == ContractRenewalDB.contract_id,
                              ContractDB.end_date == ContractRenewalDB.deadline),
         ).filter(
-            ContractRenewalDB.world_id == fed.world_id, ContractRenewalDB.federation_id == fed.id,
-            ContractRenewalDB.contract_id.in_(renewable_ids),
+            ContractRenewalDB.world_id == fed.world_id, ContractRenewalDB.contract_id.in_(renewable_ids),
         )}
 
     roster_talks = db.query(BackstageTalkDB).filter(
