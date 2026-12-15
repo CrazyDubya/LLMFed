@@ -16,7 +16,7 @@ from game_service.show_simulation_service import simulate_show
 from game_service.world_service import create_world
 from models import ids
 from models.game_models import (
-    Base, GameFederationDB, GameNarrativeLogDB, GameWrestlerDB, MatchDB, PickemPickDB, PlayerDB, ShowDB, UserDB,
+    Base, ContractDB, GameFederationDB, GameNarrativeLogDB, GameWrestlerDB, MatchDB, PickemPickDB, PlayerDB, ShowDB, UserDB,
     WorldNewsDB, WorldSpectatorDB,
 )
 
@@ -422,6 +422,43 @@ def test_run_in_comes_from_the_roster_and_costs_a_fee(db):
     db.flush()
     assert "ran in" in (match.finish_description or "")
     assert db.query(GameNarrativeLogDB).filter_by(world_id=w.id, event_type="run_in").count() == 1
+
+
+@pytest.mark.parametrize("status", ["expired", "terminated"])
+def test_run_in_bench_only_lists_wrestlers_with_active_contracts(db, status):
+    world, fed, _, roster = _world(db)
+    show = _book(db, world, fed, roster, matches=1, promo=False)
+    contract = db.query(ContractDB).filter_by(federation_id=fed.id, wrestler_id=roster[2].id, status="active").one()
+    contract.status = status
+    db.flush()
+
+    live.start(db, world, show)
+    assert live.bench(db, show) == [{"wrestler_id": w.id, "name": w.name} for w in roster[3:]]
+
+
+@pytest.mark.parametrize("status", ["expired", "terminated"])
+def test_run_in_audible_rejects_inactive_contracts(db, status):
+    world, fed, _, roster = _world(db)
+    show = _book(db, world, fed, roster, matches=1, promo=False)
+    contract = db.query(ContractDB).filter_by(federation_id=fed.id, wrestler_id=roster[2].id, status="active").one()
+    contract.status = status
+    fed.budget = 10000
+    db.flush()
+
+    live.start(db, world, show)
+    with pytest.raises(live.LiveShowError, match="your own roster"):
+        live.call_audible(db, world, show, "run_in", wrestler_id=roster[2].id, for_wrestler_id=roster[1].id)
+    assert fed.budget == 10000
+
+
+def test_live_show_title_groups_booked_handicap_teams(db):
+    world, fed, _, roster = _world(db)
+    solo, partner_a, partner_b = roster[:3]
+    show = show_service.create_show(db, world.id, fed.id, "Handicap Night")
+    show_service.book_match(db, show.id, world.id, [solo.id, partner_a.id, partner_b.id], match_type="handicap")
+
+    view = live.start(db, world, show)
+    assert view["segments"][0]["title"] == f"{solo.name} vs {partner_a.name} & {partner_b.name}"
 
 
 def test_run_in_needs_the_money(db):
