@@ -12,6 +12,11 @@ tier, for prompts under the long-context threshold. Sources, checked on
   model's price rises on a published date in early 2027 the higher price is
   used, so the table stays on the safe side.
 
+Anthropic prompt caching: a cached prompt prefix is billed at the cache
+write rate the first time (1.25x the input price for the 5-minute cache) and
+at the cache read rate after that (about 0.1x the input price; the table sets
+the read price where Anthropic publishes a different one).
+
 A model that is not in the table is charged at :data:`UNKNOWN_MODEL_PRICE`,
 the highest rate in the table, and the response is marked ``price_known=False``
 so the spend meter can say so. That keeps a world's daily budget binding even
@@ -29,28 +34,53 @@ from typing import Dict, Optional, Tuple
 PRICES_CHECKED = "2026-12-11"
 
 
+# Prompt caching multipliers on the input price (5-minute cache).
+CACHE_WRITE_MULTIPLIER = 1.25
+CACHE_READ_MULTIPLIER = 0.1
+
+
 @dataclass(frozen=True)
 class Price:
     input_per_m: float
     output_per_m: float
+    # Set where the provider publishes a cache read price other than 0.1x input.
+    cache_read_per_m: Optional[float] = None
 
-    def cost(self, prompt_tokens: int, completion_tokens: int) -> float:
-        return (prompt_tokens * self.input_per_m + completion_tokens * self.output_per_m) / 1_000_000
+    @property
+    def cache_write_rate(self) -> float:
+        return self.input_per_m * CACHE_WRITE_MULTIPLIER
+
+    @property
+    def cache_read_rate(self) -> float:
+        if self.cache_read_per_m is not None:
+            return self.cache_read_per_m
+        return self.input_per_m * CACHE_READ_MULTIPLIER
+
+    def cost(self, prompt_tokens: int, completion_tokens: int,
+             cache_read_tokens: int = 0, cache_write_tokens: int = 0) -> float:
+        """USD for one request. ``prompt_tokens`` is the uncached input only;
+        cached input is passed as ``cache_read_tokens`` / ``cache_write_tokens``."""
+        return (
+            prompt_tokens * self.input_per_m
+            + completion_tokens * self.output_per_m
+            + cache_read_tokens * self.cache_read_rate
+            + cache_write_tokens * self.cache_write_rate
+        ) / 1_000_000
 
 
 PRICES: Dict[str, Price] = {
     # --- Anthropic -------------------------------------------------------
-    "claude-fable-5-2": Price(8.00, 40.00),
-    "claude-mythos-5-2": Price(8.00, 40.00),
-    "claude-fable-5-1": Price(10.00, 50.00),
-    "claude-mythos-5-1": Price(10.00, 50.00),
+    "claude-fable-5-2": Price(8.00, 40.00, cache_read_per_m=0.20),
+    "claude-mythos-5-2": Price(8.00, 40.00, cache_read_per_m=0.20),
+    "claude-fable-5-1": Price(10.00, 50.00, cache_read_per_m=0.25),
+    "claude-mythos-5-1": Price(10.00, 50.00, cache_read_per_m=0.25),
     "claude-fable-5": Price(10.00, 50.00),
-    "claude-opus-5-5": Price(4.00, 20.00),
+    "claude-opus-5-5": Price(4.00, 20.00, cache_read_per_m=0.20),
     "claude-opus-5": Price(5.00, 25.00),
     "claude-opus-4-8": Price(5.00, 25.00),
     "claude-opus-4-7": Price(5.00, 25.00),
     "claude-opus-4-6": Price(5.00, 25.00),
-    "claude-sonnet-5-5": Price(2.00, 10.00),
+    "claude-sonnet-5-5": Price(2.00, 10.00, cache_read_per_m=0.10),
     "claude-sonnet-5": Price(2.00, 10.00),
     "claude-sonnet-4-6": Price(3.00, 15.00),
     "claude-haiku-5-5": Price(0.10, 0.50),
@@ -159,10 +189,20 @@ def price_for(model: str) -> Tuple[Price, bool]:
     return price, True
 
 
-def estimate_cost(model: str, prompt_tokens: int, completion_tokens: int) -> float:
+def estimate_cost(model: str, prompt_tokens: int, completion_tokens: int,
+                  cache_read_tokens: int = 0, cache_write_tokens: int = 0) -> float:
     """USD cost of one request to a paid provider."""
     price, _ = price_for(model)
-    return price.cost(prompt_tokens or 0, completion_tokens or 0)
+    return price.cost(prompt_tokens or 0, completion_tokens or 0,
+                      cache_read_tokens or 0, cache_write_tokens or 0)
+
+
+def worst_case_cost(model: str, prompt_tokens: int, max_output_tokens: int) -> float:
+    """The most one request can cost before it is sent: every prompt token at
+    the cache write rate (the dearest input rate) and every allowed output
+    token used. Used to refuse a call that could take a world past its cap."""
+    price, _ = price_for(model)
+    return price.cost(0, max_output_tokens or 0, cache_write_tokens=prompt_tokens or 0)
 
 
 # ---------------------------------------------------------------------------

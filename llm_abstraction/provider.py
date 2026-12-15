@@ -74,7 +74,21 @@ from llm_abstraction.pricing import (  # noqa: E402
     estimate_cost,
     is_local_endpoint,
     is_priced,
+    worst_case_cost,
 )
+
+# Output allowed when a caller passes no max_tokens, for the pre-call spend
+# check of providers with no cap of their own.
+GUARD_DEFAULT_OUTPUT_TOKENS = 4096
+
+
+def estimate_prompt_tokens(messages: List["LLMMessage"]) -> int:
+    """A deliberately high token count for ``messages``: one token per three
+    characters plus a little per message. Real counts are usually lower."""
+    total = 0
+    for msg in messages:
+        total += -(-len(msg.content or "") // 3) + 4
+    return total
 
 
 # ---------------------------------------------------------------------------
@@ -278,6 +292,13 @@ class LLMProviderBase(ABC):
     def validate_config(self) -> bool:
         """Validate that the provider is properly configured."""
 
+    def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
+        """The most this call could cost, in USD, before it is sent.
+
+        Local providers cost nothing; paid providers override this.
+        """
+        return 0.0
+
 
 # ---------------------------------------------------------------------------
 # OpenAI provider
@@ -300,6 +321,12 @@ class OpenAIProvider(LLMProviderBase):
         if self.free:
             return 0.0
         return estimate_cost(self.model, prompt_tokens, completion_tokens)
+
+    def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
+        if self.free:
+            return 0.0
+        return worst_case_cost(self.model, estimate_prompt_tokens(messages),
+                               max_tokens or GUARD_DEFAULT_OUTPUT_TOKENS)
 
     def validate_config(self) -> bool:
         return self.api_key is not None
@@ -493,6 +520,17 @@ def _claude_takes_effort(model: str) -> bool:
     return (major, minor) >= (4, 6)
 
 
+# About 512 tokens at four characters a token: the shortest system prompt
+# worth marking for caching.
+CACHE_MIN_SYSTEM_CHARS = 2048
+
+
+def _token_count(usage: Any, name: str) -> int:
+    """A token count from an SDK usage object; 0 when it is missing or not a number."""
+    value = getattr(usage, name, 0)
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+
 class AnthropicProvider(LLMProviderBase):
     """Anthropic Claude API provider."""
 
@@ -503,9 +541,29 @@ class AnthropicProvider(LLMProviderBase):
         # doesn't need long reasoning, so ask for low effort where the model
         # takes it. ANTHROPIC_EFFORT overrides; "none" sends no setting.
         self.effort = (kwargs.get("effort") or os.getenv("ANTHROPIC_EFFORT") or "low").strip().lower()
+        # Prompt caching for long system prompts (a wrestler's character
+        # prompt is sent again for each promo, reaction and decision that
+        # day). ANTHROPIC_PROMPT_CACHE=off turns it off.
+        setting = str(kwargs.get("prompt_cache") or os.getenv("ANTHROPIC_PROMPT_CACHE") or "on")
+        self.prompt_cache = setting.strip().lower() not in ("off", "0", "false", "no")
 
     def validate_config(self) -> bool:
         return self.api_key is not None
+
+    def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
+        # The request below sends max_tokens or 1024, so that is the output cap.
+        return worst_case_cost(self.model, estimate_prompt_tokens(messages), max_tokens or 1024)
+
+    def _system_param(self, system_msg: str) -> Any:
+        """The system prompt, marked for caching when it is long enough to cache.
+
+        Claude caches a prefix of at least 512 tokens on current models (more
+        on some older ones); a shorter one is sent as plain text, since it
+        would not be cached anyway.
+        """
+        if self.prompt_cache and len(system_msg) >= CACHE_MIN_SYSTEM_CHARS:
+            return [{"type": "text", "text": system_msg, "cache_control": {"type": "ephemeral"}}]
+        return system_msg
 
     def _request_kwargs(self, conv_messages: List[Dict[str, Any]], max_tokens: Optional[int]) -> Dict[str, Any]:
         # No temperature: the anthropic SDK from 2.0 sends API version
@@ -554,7 +612,7 @@ class AnthropicProvider(LLMProviderBase):
 
             create_kwargs = self._request_kwargs(conv_messages, max_tokens)
             if system_msg:
-                create_kwargs["system"] = system_msg
+                create_kwargs["system"] = self._system_param(system_msg)
 
             return client.messages.create(**create_kwargs)
 
@@ -573,8 +631,13 @@ class AnthropicProvider(LLMProviderBase):
             if hasattr(block, "text"):
                 content += block.text
 
-        prompt_tokens = getattr(response.usage, "input_tokens", 0)
-        completion_tokens = getattr(response.usage, "output_tokens", 0)
+        usage = response.usage
+        uncached = _token_count(usage, "input_tokens")
+        cache_write = _token_count(usage, "cache_creation_input_tokens")
+        cache_read = _token_count(usage, "cache_read_input_tokens")
+        completion_tokens = _token_count(usage, "output_tokens")
+        # input_tokens is only the uncached part; the whole prompt is the sum.
+        prompt_tokens = uncached + cache_write + cache_read
 
         return LLMResponse(
             content=content,
@@ -583,10 +646,12 @@ class AnthropicProvider(LLMProviderBase):
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,
                 "total_tokens": prompt_tokens + completion_tokens,
+                "cache_read_tokens": cache_read,
+                "cache_write_tokens": cache_write,
             },
             finish_reason=response.stop_reason,
             raw_response=response,
-            cost_usd=estimate_cost(self.model, prompt_tokens, completion_tokens),
+            cost_usd=estimate_cost(self.model, uncached, completion_tokens, cache_read, cache_write),
             price_known=is_priced(self.model),
             latency_ms=(time.monotonic() - t0) * 1000,
         )
@@ -619,7 +684,7 @@ class AnthropicProvider(LLMProviderBase):
 
         create_kwargs = self._request_kwargs(conv_messages, max_tokens)
         if system_msg:
-            create_kwargs["system"] = system_msg
+            create_kwargs["system"] = self._system_param(system_msg)
 
         try:
             with client.messages.stream(**create_kwargs) as stream:
@@ -646,6 +711,10 @@ class GeminiProvider(LLMProviderBase):
 
     def validate_config(self) -> bool:
         return self.api_key is not None
+
+    def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
+        return worst_case_cost(self.model, estimate_prompt_tokens(messages),
+                               max_tokens or GUARD_DEFAULT_OUTPUT_TOKENS)
 
     def generate(
         self,
@@ -763,6 +832,9 @@ class FakeProvider(LLMProviderBase):
     def validate_config(self) -> bool:
         return True
 
+    def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
+        return self.cost_per_call
+
     def queue(self, *replies: str) -> None:
         """Queue replies to return, in order, before the derived ones."""
         self._replies.extend(replies)
@@ -857,11 +929,17 @@ class TokenBudget:
         if self.hard_limit_usd == 0:
             self.hard_limit_usd = float(os.getenv("LLMFED_BUDGET_HARD_USD", "0"))
 
-    def check_budget(self) -> None:
-        """Raise if hard limit exceeded; warn on soft limit."""
+    def check_budget(self, next_call_usd: float = 0.0) -> None:
+        """Raise if the hard limit is reached, or if a call that could cost
+        ``next_call_usd`` would pass it; warn on soft limit."""
         if self.hard_limit_usd > 0 and self.lifetime_cost_usd >= self.hard_limit_usd:
             raise BudgetExceededError(
                 f"LLM budget hard limit reached: ${self.lifetime_cost_usd:.4f} >= ${self.hard_limit_usd:.4f}"
+            )
+        if self.hard_limit_usd > 0 and self.lifetime_cost_usd + next_call_usd > self.hard_limit_usd:
+            raise BudgetExceededError(
+                f"LLM call could cost up to ${next_call_usd:.4f}, which would pass the hard limit "
+                f"(${self.lifetime_cost_usd:.4f} of ${self.hard_limit_usd:.4f} spent)"
             )
         if self.soft_limit_usd > 0 and self.lifetime_cost_usd >= self.soft_limit_usd and not self._soft_warned:
             self._soft_warned = True
@@ -950,6 +1028,34 @@ def _notify_usage(response: "LLMResponse") -> None:
 
 
 # ---------------------------------------------------------------------------
+# Spend guards
+# ---------------------------------------------------------------------------
+
+_spend_guards: List[Any] = []
+
+
+def add_spend_guard(guard) -> None:
+    """Call ``guard(worst_case_usd)`` before every LLM call.
+
+    The guard raises :class:`BudgetExceededError` to refuse a call that could
+    take spending past a cap. Used by per-world budgets, so the last call of
+    the day can't run past the daily cap.
+    """
+    if guard not in _spend_guards:
+        _spend_guards.append(guard)
+
+
+def remove_spend_guard(guard) -> None:
+    if guard in _spend_guards:
+        _spend_guards.remove(guard)
+
+
+def _check_spend_guards(worst_case_usd: float) -> None:
+    for guard in list(_spend_guards):
+        guard(worst_case_usd)
+
+
+# ---------------------------------------------------------------------------
 # Main abstraction
 # ---------------------------------------------------------------------------
 
@@ -1031,6 +1137,12 @@ class LLMAbstraction:
         self.model = instance.model
         return instance
 
+    def _check_spend(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> None:
+        """Refuse a call that could pass the hard limit or a world's daily cap."""
+        worst = self.provider.worst_case_cost(messages, max_tokens)
+        self.budget.check_budget(worst)
+        _check_spend_guards(worst)
+
     def _effective_max_tokens(self, max_tokens: Optional[int]) -> Optional[int]:
         """Reduce max_tokens when over the soft budget limit."""
         if self.budget.is_over_soft_limit and (max_tokens is None or max_tokens > 100):
@@ -1045,16 +1157,17 @@ class LLMAbstraction:
         max_tokens: Optional[int] = None,
         **kwargs,
     ) -> LLMResponse:
-        self.budget.check_budget()
         messages = []
         if system_message:
             messages.append(LLMMessage(role="system", content=system_message))
         messages.append(LLMMessage(role="user", content=prompt))
 
+        max_tokens = self._effective_max_tokens(max_tokens)
+        self._check_spend(messages, max_tokens)
         response = self.provider.generate(
             messages=messages,
             temperature=temperature,
-            max_tokens=self._effective_max_tokens(max_tokens),
+            max_tokens=max_tokens,
             **kwargs,
         )
         self.budget.record(response)
@@ -1067,11 +1180,12 @@ class LLMAbstraction:
         max_tokens: Optional[int] = None,
         **kwargs,
     ) -> LLMResponse:
-        self.budget.check_budget()
+        max_tokens = self._effective_max_tokens(max_tokens)
+        self._check_spend(messages, max_tokens)
         response = self.provider.generate(
             messages=messages,
             temperature=temperature,
-            max_tokens=self._effective_max_tokens(max_tokens),
+            max_tokens=max_tokens,
             **kwargs,
         )
         self.budget.record(response)
@@ -1090,6 +1204,7 @@ class LLMAbstraction:
         if system_message:
             messages.append(LLMMessage(role="system", content=system_message))
         messages.append(LLMMessage(role="user", content=prompt))
+        self._check_spend(messages, max_tokens)
         return self.provider.generate_stream(
             messages=messages,
             temperature=temperature,
@@ -1112,11 +1227,16 @@ class LLMAbstraction:
         messages = [LLMMessage(role="user", content=json.dumps(prompt))]
 
         try:
+            # A daily cap the call could pass refuses it here; the stub stands in.
+            _check_spend_guards(self.provider.worst_case_cost(messages, None))
             response = await self.provider.generate_async(messages=messages, temperature=0.7)
             self.budget.record(response)
             return self._parse_response(response.content)
         except LLMPermanentError:
             raise
+        except BudgetExceededError as e:
+            logger.info("LLM call skipped (daily budget), using fallback: %s", e)
+            return self._fallback_stub()
         except Exception as e:
             logger.warning("LLM call failed (transient), using fallback: %s", e)
             return self._fallback_stub()
