@@ -9,6 +9,9 @@ Kept apart from the engine so booking, the simulator and the UI read one table.
   when someone says "I quit".
 * ``last_man_standing``: no pinfalls, no count-outs, no disqualifications. It
   ends when someone can't answer a ten count.
+* ``mixed_tag``: a gimmick tag match of two teams, each a man and a woman
+  (a non-binary wrestler can fill either spot). It can be booked even in a
+  world that keeps men's and women's matches apart. Every normal finish counts.
 * ``six_way`` / ``eight_way``: one fall to a finish among everyone in the ring,
   no eliminations and no disqualifications or count-outs (a pin or a
   submission on anyone wins it).
@@ -27,7 +30,12 @@ RULES: Dict[str, dict] = {
     "last_man_standing": {"sizes": (2,), "finishes": ("ten_count",), "label": "Last Man Standing"},
     "six_way": {"sizes": (6,), "finishes": CLEAN_FINISHES, "label": "Six-way"},
     "eight_way": {"sizes": (8,), "finishes": CLEAN_FINISHES, "label": "Eight-way"},
+    "mixed_tag": {"sizes": (4,), "finishes": NORMAL_FINISHES, "label": "Mixed tag"},
 }
+
+# Match types fought between two teams of two: the first two wrestlers booked
+# against the last two, and a win counts for both partners.
+TEAM_MATCHES = ("tag_team", "mixed_tag")
 
 # A wrestler must be this worn down before they quit or stay down for ten.
 BREAKING_POINT = 35
@@ -68,6 +76,10 @@ def finish_for(match_type: Optional[str], planned: Optional[str]) -> str:
 def allows(match_type: Optional[str], finish: str) -> bool:
     rule = rules(match_type)
     return rule is None or finish in rule["finishes"]
+
+
+def is_team_match(match_type: Optional[str]) -> bool:
+    return match_type in TEAM_MATCHES
 
 
 def handicap_teams(count: int) -> list:

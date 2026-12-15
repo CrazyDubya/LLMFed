@@ -12,7 +12,7 @@ interface DraftCardPanelProps {
 function title(segment: CardDraftSegment): string {
   if (segment.kind === 'promo') return `Promo: ${segment.wrestler_name ?? 'A wrestler'}`;
   const names = (segment.participants ?? []).map(p => p.name);
-  if (segment.match_type === 'tag_team' && names.length === 4) {
+  if ((segment.match_type === 'tag_team' || segment.match_type === 'mixed_tag') && names.length === 4) {
     return `${names[0]} & ${names[1]} vs ${names[2]} & ${names[3]}`;
   }
   return names.join(' vs ');

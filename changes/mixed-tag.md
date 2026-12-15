@@ -1,0 +1,1 @@
+- **Mixed tag gimmick match:** book a "Mixed Tag" match from the card builder. It is two teams, each a man and a woman (a non-binary wrestler can fill either spot), and it can be booked even in a world that keeps men's and women's matches separate. A win counts for both partners. A men's or women's title can't be put on it.

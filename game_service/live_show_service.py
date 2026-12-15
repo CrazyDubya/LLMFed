@@ -212,7 +212,7 @@ def _segment_title(db: Session, seg, names: Dict[str, str]) -> str:
     if seg.segment_type == "match" and seg.match_id:
         parts = _competitors(db, seg.match_id)
         match = db.get(MatchDB, seg.match_id)
-        group_teams = match is not None and match.match_type in {"tag_team", "handicap"}
+        group_teams = match is not None and match.match_type in {"tag_team", "mixed_tag", "handicap"}
         sides: Dict = {}
         for p in parts:
             team = p.booked_team if group_teams else None

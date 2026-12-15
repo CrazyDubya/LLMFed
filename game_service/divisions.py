@@ -106,6 +106,23 @@ def check_match(wrestlers: Sequence, mixed: bool, championship=None) -> None:
             raise DivisionError(f"The {championship.name} is a {label} title, so {names} cannot compete for it")
 
 
+def check_mixed_tag(wrestlers: Sequence) -> None:
+    """A mixed tag match pairs a man with a woman on each side.
+
+    ``wrestlers`` come in booking order: the first two are one team, the last
+    two the other. A non-binary wrestler can fill either spot on a team.
+    """
+    if len(wrestlers) != 4:
+        raise DivisionError("A mixed tag match takes four wrestlers: two teams of a man and a woman")
+    for team in (wrestlers[:2], wrestlers[2:]):
+        binary = [gender_of(w) for w in team if gender_of(w) != NON_BINARY]
+        if len(binary) == 2 and binary[0] == binary[1]:
+            names = " and ".join(getattr(w, "name", "?") for w in team)
+            raise DivisionError(
+                f"In a mixed tag match each team is a man and a woman, so {names} can't team up"
+            )
+
+
 def first_opponent(wrestler, candidates: Iterable, mixed: bool) -> Optional[object]:
     return next((c for c in candidates if can_face(wrestler, c, mixed)), None)
 
