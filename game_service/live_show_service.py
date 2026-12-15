@@ -164,6 +164,7 @@ def call_audible(db: Session, world: WorldDB, show: ShowDB, kind: str,
         helper = db.get(GameWrestlerDB, wrestler_id)
         signed = db.query(ContractDB.id).filter(
             ContractDB.wrestler_id == wrestler_id, ContractDB.federation_id == show.federation_id,
+            ContractDB.status == "active",
         ).first()
         if helper is None or helper.world_id != world.id or not signed:
             raise LiveShowError("The run-in has to come from your own roster")
@@ -211,10 +212,11 @@ def _segment_title(db: Session, seg, names: Dict[str, str]) -> str:
     if seg.segment_type == "match" and seg.match_id:
         parts = _competitors(db, seg.match_id)
         match = db.get(MatchDB, seg.match_id)
+        group_teams = match is not None and match.match_type in {"tag_team", "mixed_tag", "handicap"}
         sides: Dict = {}
         for p in parts:
-            key = p.booked_team if match and match.match_type in ("tag_team", "mixed_tag") and p.booked_team is not None \
-                else p.wrestler_id
+            team = p.booked_team if group_teams else None
+            key = team if team is not None else p.wrestler_id
             sides.setdefault(key, []).append(names.get(p.wrestler_id, "Unknown"))
         title = " vs ".join(" & ".join(side) for side in sides.values()) or "Match"
         if match and match.is_title_match:
@@ -306,6 +308,7 @@ def bench(db: Session, show: ShowDB) -> List[dict]:
         ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
     ).filter(
         ContractDB.federation_id == show.federation_id, GameWrestlerDB.world_id == show.world_id,
+        ContractDB.status == "active",
         GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_injured.is_(False),
     ).order_by(GameWrestlerDB.name).all()
     seen, out = set(), []
