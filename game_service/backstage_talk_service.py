@@ -33,15 +33,15 @@ from __future__ import annotations
 import random
 from typing import Callable, Dict, List, Optional
 
-from sqlalchemy import or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from game_service import contract_renewal_service as renewals
 from game_service import llm_policy
 from game_service.inter_federation_service import advance_game_date
 from models.game_models import (
-    BackstageTalkDB, ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB,
-    ShowDB, ShowSegmentDB, WrestlerHistoryDB,
+    BackstageTalkDB, ChampionshipDB, ContractDB, ContractRenewalDB, GameFederationDB, GameWrestlerDB, MatchDB,
+    MatchParticipantDB, ShowDB, ShowSegmentDB, WrestlerHistoryDB,
 )
 
 FEATURE = "backstage_talk"
@@ -178,7 +178,7 @@ def _broke_a_promise_lately(db: Session, federation_id: str, wrestler_id: str, g
 def open_promise(db: Session, federation_id: str, wrestler_id: str) -> Optional[BackstageTalkDB]:
     return db.query(BackstageTalkDB).filter_by(
         federation_id=federation_id, wrestler_id=wrestler_id, promise_status="open",
-    ).first()
+    ).order_by(BackstageTalkDB.created_at, BackstageTalkDB.id).first()
 
 
 def last_talk(db: Session, federation_id: str, wrestler_id: str) -> Optional[BackstageTalkDB]:
@@ -351,10 +351,14 @@ def check_promises(db: Session, world_id: str, game_date: str, private_event: Ca
 def serialize(db: Session, row: BackstageTalkDB) -> dict:
     wrestler = db.get(GameWrestlerDB, row.wrestler_id)
     title = db.get(ChampionshipDB, row.championship_id) if row.championship_id else None
+    return _serialize(row, wrestler.name if wrestler else None, title.name if title else None)
+
+
+def _serialize(row: BackstageTalkDB, wrestler_name: Optional[str], championship_name: Optional[str]) -> dict:
     return {
         "id": row.id,
         "wrestler_id": row.wrestler_id,
-        "wrestler_name": wrestler.name if wrestler else None,
+        "wrestler_name": wrestler_name,
         "talk_date": row.talk_date,
         "approach": row.approach,
         "words": row.words,
@@ -366,11 +370,26 @@ def serialize(db: Session, row: BackstageTalkDB) -> dict:
         "morale_change": row.morale_change,
         "promise_kind": row.promise_kind,
         "championship_id": row.championship_id,
-        "championship_name": title.name if title else None,
+        "championship_name": championship_name,
         "promise_deadline": row.promise_deadline,
         "promise_status": row.promise_status,
         "promise_closed_date": row.promise_closed_date,
     }
+
+
+def _talks_with_title(db: Session, fed: GameFederationDB):
+    return db.query(BackstageTalkDB, ChampionshipDB.name).outerjoin(ChampionshipDB, and_(
+        ChampionshipDB.id == BackstageTalkDB.championship_id,
+        ChampionshipDB.world_id == BackstageTalkDB.world_id,
+    )).filter(BackstageTalkDB.world_id == fed.world_id, BackstageTalkDB.federation_id == fed.id)
+
+
+def recent_talks(db: Session, fed: GameFederationDB) -> List[dict]:
+    rows = _talks_with_title(db, fed).add_columns(GameWrestlerDB.name).outerjoin(GameWrestlerDB, and_(
+        GameWrestlerDB.id == BackstageTalkDB.wrestler_id,
+        GameWrestlerDB.world_id == BackstageTalkDB.world_id,
+    )).order_by(BackstageTalkDB.talk_date.desc(), BackstageTalkDB.created_at.desc()).limit(30).all()
+    return [_serialize(row, wrestler_name, title_name) for row, title_name, wrestler_name in rows]
 
 
 def roster(db: Session, fed: GameFederationDB) -> List[dict]:
@@ -378,22 +397,52 @@ def roster(db: Session, fed: GameFederationDB) -> List[dict]:
     rows = db.query(ContractDB, GameWrestlerDB).join(
         GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id,
     ).filter(
-        ContractDB.federation_id == fed.id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True),
+        ContractDB.federation_id == fed.id, ContractDB.world_id == fed.world_id, ContractDB.status == "active",
+        GameWrestlerDB.world_id == fed.world_id, GameWrestlerDB.is_active.is_(True),
     ).order_by(GameWrestlerDB.name, GameWrestlerDB.id).all()
-    out, seen = [], set()
+    roster_rows = {}
     for contract, wrestler in rows:
-        if wrestler.id in seen:
-            continue
-        seen.add(wrestler.id)
-        promise = open_promise(db, fed.id, wrestler.id)
+        roster_rows.setdefault(wrestler.id, (contract, wrestler))
+    if not roster_rows:
+        return []
+
+    renewable_ids = [contract.id for contract, _ in roster_rows.values() if contract.end_date]
+    renewing_ids = set()
+    if renewable_ids:
+        renewing_ids = {contract_id for (contract_id,) in db.query(ContractRenewalDB.contract_id).join(
+            ContractDB, and_(ContractDB.id == ContractRenewalDB.contract_id,
+                             ContractDB.end_date == ContractRenewalDB.deadline),
+        ).filter(
+            ContractRenewalDB.world_id == fed.world_id, ContractRenewalDB.contract_id.in_(renewable_ids),
+        )}
+
+    roster_talks = db.query(BackstageTalkDB).filter(
+        BackstageTalkDB.world_id == fed.world_id, BackstageTalkDB.federation_id == fed.id,
+        BackstageTalkDB.wrestler_id.in_(roster_rows),
+    )
+    next_dates = {
+        wrestler_id: advance_game_date(talk_date, COOLDOWN_DAYS)
+        for wrestler_id, talk_date in roster_talks.with_entities(
+            BackstageTalkDB.wrestler_id, func.max(BackstageTalkDB.talk_date),
+        ).group_by(BackstageTalkDB.wrestler_id)
+    }
+    promises = {}
+    for promise, title_name in _talks_with_title(db, fed).filter(
+        BackstageTalkDB.wrestler_id.in_(roster_rows), BackstageTalkDB.promise_status == "open",
+    ).order_by(BackstageTalkDB.created_at, BackstageTalkDB.id):
+        promises.setdefault(promise.wrestler_id, (promise, title_name))
+
+    out = []
+    for contract, wrestler in roster_rows.values():
+        promise, title_name = promises.get(wrestler.id, (None, None))
         out.append({
             "wrestler_id": wrestler.id,
             "name": wrestler.name,
             "morale": wrestler.morale,
             "contract_end": contract.end_date,
-            "contract_talks": renewals.talks_for(db, contract) is not None if contract.end_date else False,
-            "next_talk_date": next_talk_date(db, fed.id, wrestler.id),
-            "open_promise": serialize(db, promise) if promise else None,
+            "contract_talks": contract.id in renewing_ids,
+            "next_talk_date": next_dates.get(wrestler.id),
+            "open_promise": _serialize(promise, wrestler.name, title_name) if promise else None,
         })
     return out
 
