@@ -1,12 +1,13 @@
 """Backstage talks: outcomes from the rules, the wrestler's voice, promises kept and broken, and the routes."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from threading import Event
 
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -318,6 +319,91 @@ def test_promoter_lists_the_roster_and_holds_a_talk(api):
     star = next(w for w in again["roster"] if w["wrestler_id"] == "star")
     assert star["next_talk_date"] == "2026-04-08" and star["open_promise"]["promise_kind"] == "title_shot"
     assert again["talks"][0]["id"] == body["id"]
+
+
+def test_list_talks_preserves_roster_details_and_recent_history(api):
+    client, tokens, sessions = api
+    with sessions.begin() as db:
+        _wrestler(db, "no-talks", ends=None)
+        _wrestler(db, "alumni").is_active = False
+        db.add(ChampionshipDB(id="retired", world_id="w", federation_id="home", name="Old Title", is_active=False))
+        for wid, deadline, status in (("star", "2026-12-31", "walked"), ("champ", "2025-12-31", "signed")):
+            db.add(ContractRenewalDB(world_id="w", federation_id="home", wrestler_id=wid, contract_id=f"c-{wid}",
+                                     status=status, current_salary=3000, ask_salary=4000, deadline=deadline,
+                                     opened_date="2025-08-01"))
+        promise = BackstageTalkDB(id="promise", world_id="w", federation_id="home", wrestler_id="star",
+                                  talk_date="2026-03-20", approach="promise_title_shot", reply="I'm in.",
+                                  outcome="promised", promise_kind="title_shot", championship_id="belt",
+                                  promise_status="open", promise_deadline="2026-04-19")
+        db.add(promise)
+        recent = (
+            ("first", "home", "star", "2026-03-28", 1, None),
+            ("second", "home", "alumni", "2026-03-28", 2, "retired"),
+            ("other-fed", "away", "star", TODAY, 3, None),
+        )
+        for tid, fed, wid, day, hour, title in recent:
+            db.add(BackstageTalkDB(id=tid, world_id="w", federation_id=fed, wrestler_id=wid, talk_date=day,
+                                   created_at=datetime(2026, 3, 28, hour), approach="praise", reply="Thanks.",
+                                   outcome="pleased", championship_id=title))
+        db.flush()
+        expected_promise = talks.serialize(db, promise)
+
+    response = client.get("/game/federations/home/talks", headers=tokens["p"])
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["roster"] == [
+        {"wrestler_id": "champ", "name": "Champ", "morale": 60, "contract_end": "2026-12-31",
+         "contract_talks": False, "next_talk_date": None, "open_promise": None},
+        {"wrestler_id": "no-talks", "name": "No-Talks", "morale": 60, "contract_end": None,
+         "contract_talks": False, "next_talk_date": None, "open_promise": None},
+        {"wrestler_id": "star", "name": "Star", "morale": 60, "contract_end": "2026-12-31",
+         "contract_talks": True, "next_talk_date": "2026-04-04", "open_promise": expected_promise},
+    ]
+    assert [row["id"] for row in body["talks"]] == ["second", "first", "promise"]
+    assert body["talks"][0]["wrestler_name"] == "Alumni"
+    assert body["talks"][0]["championship_name"] == "Old Title"
+    assert body["talks"][1]["championship_name"] is None
+    assert body["talks"][2] == expected_promise
+    assert [row["id"] for row in body["titles"]] == ["belt"]
+
+
+def test_list_talk_selects_do_not_grow_with_roster_or_recent_talks(api):
+    client, tokens, sessions = api
+    engine = sessions.kw["bind"]
+
+    def seed(start, stop):
+        with sessions.begin() as db:
+            for i in range(start, stop):
+                wid = f"wrestler-{i:02d}"
+                _wrestler(db, wid)
+                db.add(BackstageTalkDB(id=f"talk-{i:02d}", world_id="w", federation_id="home", wrestler_id=wid,
+                                       talk_date=TODAY, created_at=datetime(2026, 4, 1, 0, i),
+                                       approach="promise_title_shot", reply="I'm in.", outcome="promised",
+                                       promise_kind="title_shot", championship_id="belt", promise_status="open"))
+
+    def fetch():
+        selects = []
+
+        def count(_conn, _cursor, statement, *_):
+            if statement.lstrip().upper().startswith(("SELECT", "WITH")):
+                selects.append(statement)
+
+        event.listen(engine, "before_cursor_execute", count)
+        try:
+            response = client.get("/game/federations/home/talks", headers=tokens["p"])
+        finally:
+            event.remove(engine, "before_cursor_execute", count)
+        assert response.status_code == 200, response.text
+        return response.json(), len(selects)
+
+    seed(0, 1)
+    small, small_count = fetch()
+    seed(1, 48)
+    large, large_count = fetch()
+    assert (len(small["roster"]), len(small["talks"])) == (3, 1)
+    assert (len(large["roster"]), len(large["talks"])) == (50, 30)
+    assert [row["id"] for row in large["talks"]] == [f"talk-{i:02d}" for i in range(47, 17, -1)]
+    assert large_count == small_count <= 10
 
 
 def test_talks_are_refused_politely_and_kept_from_rivals(api):
