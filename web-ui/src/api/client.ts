@@ -81,6 +81,20 @@ export interface FederationIntents {
   intents: WrestlerIntent[];
 }
 
+// Booker's assistant
+export interface AssistantEntry {
+  question: string;
+  answer: string;
+  written_by_ai: boolean;
+  topics: string[];
+  facts: Record<string, string[]>;
+  proposal: {
+    show_id: string; show_name: string; game_date: string; builds_to?: string | null; segments: CardDraftSegment[];
+  } | null;
+  game_date: string;
+  asked_at: string;
+}
+
 // Business office
 export type TicketLevel = 'cheap' | 'standard' | 'premium';
 export type ProductionLevel = 'lean' | 'standard' | 'lavish';
@@ -2230,6 +2244,20 @@ export const api = {
   answerPromoBattle: (worldId: string, battleId: string, content: string) =>
     request<PromoBattle>(`/worlds/${encodeURIComponent(worldId)}/promo-battles/${encodeURIComponent(battleId)}/answer`, {
       method: 'POST', body: JSON.stringify({ content }),
+    }),
+
+  // Booker's assistant
+  getAssistant: (fedId: string, signal?: AbortSignal) =>
+    request<{ federation_id: string; entries: AssistantEntry[] }>(`/federations/${encodeURIComponent(fedId)}/assistant`, { signal }),
+
+  askAssistant: (fedId: string, question: string) =>
+    request<AssistantEntry>(`/federations/${encodeURIComponent(fedId)}/assistant`, {
+      method: 'POST', body: JSON.stringify({ question }),
+    }),
+
+  clearAssistant: (fedId: string) =>
+    request<{ federation_id: string; entries: AssistantEntry[] }>(`/federations/${encodeURIComponent(fedId)}/assistant`, {
+      method: 'DELETE',
     }),
 
   // Business office

@@ -1,0 +1,1 @@
+- **Booker's assistant**: a new Assistant screen under Story lets a promoter ask about their own promotion (ratings, title contenders, the road to the next PPV, injuries and morale, contracts, money). Answers come from the world's records, written by AI only when the world allows it; a planned card is a proposal that opens in the card builder, and nothing is booked for you.
