@@ -163,7 +163,10 @@ def settle_show(db: Session, show: ShowDB) -> int:
             if show.is_canceled or match is None or not match.is_completed:
                 winners[pick.match_id] = set()
             else:
-                winners[pick.match_id] = {p.wrestler_id for p in _competitors(db, match.id) if p.is_winner}
+                sides = _sides(match, _competitors(db, match.id))
+                winners[pick.match_id] = {
+                    p.wrestler_id for side in sides if any(member.is_winner for member in side) for p in side
+                }
         won = winners[pick.match_id]
         if not won:
             pick.result, pick.points = "void", 0

@@ -135,6 +135,29 @@ def test_tag_match_has_two_sides(db, world):
     assert [len(side) for side in row["sides"]] == [2, 2]
 
 
+def test_handicap_pick_scores_for_the_finishers_teammate(db, world):
+    w, fed, roster = world
+    solo, finisher, teammate = roster[:3]
+    solo.popularity = finisher.popularity = teammate.popularity = 50
+    show = show_service.create_show(db, w.id, fed.id, "Handicap TV", game_date=w.current_game_date)
+    segment = show_service.book_match(
+        db, show.id, w.id, [solo.id, finisher.id, teammate.id],
+        match_type="handicap", planned_winner_id=finisher.id,
+    )
+    match = db.get(MatchDB, segment.match_id)
+    team_pick = pickem.make_pick(db, w.id, "u-fan", show.id, match.id, teammate.id)
+    solo_pick = pickem.make_pick(db, w.id, "u-rival", show.id, match.id, solo.id)
+    show.is_completed = match.is_completed = True
+    for participant in match.participants:
+        participant.is_winner = participant.wrestler_id == finisher.id
+    db.flush()
+
+    assert pickem.settle_show(db, show) == 2
+    assert (team_pick.result, team_pick.points) == ("right", 1)
+    assert (solo_pick.result, solo_pick.points) == ("wrong", 0)
+    assert {p.wrestler_id for p in match.participants if p.is_winner} == {finisher.id}
+
+
 def test_show_scores_picks_when_it_runs(db, world):
     w, fed, roster = world
     show, (match,) = _show(db, w, fed, roster)
