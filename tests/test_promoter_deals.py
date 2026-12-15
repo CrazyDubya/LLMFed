@@ -13,6 +13,7 @@ from api_gateway.security import create_access_token
 from game_service import contract_renewal_service as renewals
 from game_service import inter_federation_service as market
 from game_service import promoter_deal_service as deals
+from game_service.show_simulation_service import simulate_show
 from models.db_models import Base
 from models.game_models import (
     ChampionshipDB, ContractDB, ContractRenewalDB, GameFederationDB, GameNarrativeLogDB, GameWrestlerDB,
@@ -492,6 +493,38 @@ def test_each_side_has_its_own_half_of_the_card(db):
     with pytest.raises(ValueError, match="half of this joint card is full"):
         deals.booking_room(db, show, "home")
     deals.booking_room(db, show, "away")
+
+
+def test_joint_supershow_promo_turns_require_the_booking_promoters_npc_roster(api):
+    client, tokens, sessions = api
+    with sessions.begin() as db:
+        _supershow(db)
+        for wid in ("ace", "bo"):
+            db.get(GameWrestlerDB, wid).alignment = "face"
+        _wrestler(db, "player", "away")
+        player = db.get(GameWrestlerDB, "player")
+        player.alignment = "face"
+        player.is_npc = False
+
+    def book(side, wrestler):
+        return client.post("/game/shows/big/promos", headers=tokens[side], params={
+            "wrestler_id": wrestler, "turn_wrestler_id": wrestler, "turn_alignment": "heel",
+        })
+
+    for side, wrestler in (("away", "ace"), ("home", "bo")):
+        resp = book(side, wrestler)
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["message"] == "Turn wrestler must be on this federation's roster"
+    resp = book("away", "player")
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["message"] == "Booked promo turns are for NPC wrestlers only"
+    resp = book("away", "bo")
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["booked_by_federation_id"] == "away"
+    with sessions.begin() as db:
+        simulate_show(db, db.get(ShowDB, "big"), _w(db), Feed().log)
+        assert db.get(GameWrestlerDB, "bo").alignment == "heel"
+        assert db.get(GameWrestlerDB, "ace").alignment == "face"
 
 
 def test_a_joint_supershow_is_booked_by_both_promoters(api):

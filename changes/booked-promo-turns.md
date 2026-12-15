@@ -1,0 +1,1 @@
+- **Booked promo turns.** Promoters can book a face or heel turn for an NPC on their roster during a promo. The result appears in the completed show and the world's news.

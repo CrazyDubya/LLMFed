@@ -1,0 +1,1 @@
+- **Backstage talk concurrency:** Simultaneous backstage talks with the same wrestler no longer create duplicate open promises.

@@ -1,0 +1,1 @@
+- **Reschedule or withdraw announced PPVs.** Promoters can rename, reschedule, or withdraw upcoming announcements for their own promotion in the PPV Calendar until a show card is linked.

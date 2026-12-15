@@ -20,8 +20,9 @@ from core_engine import match_engine, tag_match_simulator
 from game_service.wrestler_lifecycle_service import retire_wrestler
 from models.db_models import Base
 from models.game_models import (
-    ChampionshipDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, MatchType,
-    PlayerDB, PromoDB, ShowDB, ShowSegmentDB, UserDB, WorldDB, WrestlerHistoryDB, WrestlerStatsDB,
+    ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, MatchType,
+    PlayerDB, PromoDB, ShowDB, ShowSegmentDB, UserDB, WorldDB, WorldNewsDB, WorldSpectatorDB,
+    WrestlerHistoryDB, WrestlerStatsDB,
 )
 
 
@@ -94,7 +95,7 @@ def test_reuse_show_preset_with_empty_slots(booking_client):
     preset = saved.json()
     assert preset == {
         "id": preset["id"], "name": "Booking Show", "show_type": "weekly",
-        "venue": None, "capacity": 5000,
+        "venue": None, "region": None, "capacity": 5000,
         "slots": [
             {"segment_type": "promo", "position": 1, "planned_duration_minutes": 10, "match_type": None},
             {"segment_type": "match", "position": 2, "planned_duration_minutes": 25, "match_type": "cage"},
@@ -142,6 +143,99 @@ def test_reuse_show_preset_with_empty_slots(booking_client):
         )
 
 
+def test_book_regular_show_in_a_market_and_save_it_in_a_preset(booking_client):
+    b = booking_client
+    fed_url = f"/game/federations/{b.federation_id}"
+    with b.sessions.begin() as db:
+        fed = db.get(GameFederationDB, b.federation_id)
+        fed.home_region = "Northeast"
+        fed.regional_strength = {"Midwest": 75}
+
+    venues = b.client.get(f"{fed_url}/venues")
+    assert venues.status_code == 200, venues.text
+    markets = {market["region"]: market for market in venues.json()}
+    assert markets["Northeast"]["is_home_region"]
+    assert markets["Northeast"]["regional_strength"] == 50
+    assert not markets["Midwest"]["is_home_region"]
+    assert markets["Midwest"]["regional_strength"] == 75
+    club, arena, stadium = markets["Midwest"]["tiers"]
+    assert "Davis Arena" in club["venues"]
+    assert [room["min_capacity"] for room in (club, arena, stadium)] == [1, 1501, 15001]
+    assert 0 < club["venue_cost"] < arena["venue_cost"] < stadium["venue_cost"]
+
+    def book(**kwargs):
+        return b.client.post(f"{fed_url}/shows", json={"name": "Tour", "game_date": "2026-01-12", **kwargs})
+
+    created = book(region="Midwest", venue="Davis Arena", capacity=1500)
+    assert created.status_code == 201, created.text
+    show = created.json()
+    assert show["region"] == "Midwest"
+    assert show["venue_cost"] == club["venue_cost"]
+    listing = b.client.get(f"/worlds/{b.world_id}/shows")
+    assert listing.status_code == 200, listing.text
+    listed = next(item for item in listing.json() if item["id"] == show["id"])
+    assert (listed["region"], listed["venue_cost"]) == ("Midwest", club["venue_cost"])
+    preset = b.client.post(f"/game/shows/{show['id']}/preset").json()
+    assert preset["region"] == "Midwest"
+    assert book(preset_id=preset["id"], capacity=1501).json()["venue_cost"] == arena["venue_cost"]
+    assert book(preset_id=preset["id"], region=None).json()["region"] is None
+
+    for legacy in (book(venue="Custom Hall"), book(region="Midwest", show_type="ppv")):
+        assert legacy.status_code == 201, legacy.text
+        assert legacy.json()["region"] is legacy.json()["venue_cost"] is None
+    assert book(venue="Custom Hall").json()["venue"] == "Custom Hall"
+    rejected = book(region="<invalid market>")
+    assert rejected.status_code == 400
+    assert rejected.json()["message"] == "Invalid show region"
+
+
+@pytest.mark.parametrize("show_type, region, booked", [
+    ("weekly", "Midwest", True),
+    ("special", "Midwest", False),
+    ("ppv", "Midwest", True),
+    ("weekly", None, True),
+])
+def test_only_completed_regular_market_shows_charge_and_grow(booking_client, monkeypatch, show_type, region, booked):
+    from game_service import show_simulation_service, viewership_service
+    from game_service.world_ticker import WorldTicker
+
+    b = booking_client
+    monkeypatch.setattr(viewership_service.random, "uniform", lambda *_: 0)
+    with b.sessions.begin() as db:
+        fed = db.get(GameFederationDB, b.federation_id)
+        fed.regional_strength = {"Midwest": 99.9, "Northeast": 30}
+    created = b.client.post(f"/game/federations/{b.federation_id}/shows", json={
+        "name": "Tour", "game_date": "2026-01-12", "show_type": show_type, "region": region,
+    }).json()
+    if booked:
+        promo = b.client.post(
+            f"/game/shows/{created['id']}/promos", params={"wrestler_id": b.wrestler_ids[0]},
+        )
+        assert promo.status_code == 201, promo.text
+
+    for _ in range(2):  # A completed or canceled show cannot settle twice.
+        with b.sessions.begin() as db:
+            show = db.get(ShowDB, created["id"])
+            world = db.get(WorldDB, b.world_id)
+            show_simulation_service.simulate_show(db, show, world, lambda *args, **kwargs: None)
+    with b.sessions() as db:
+        show = db.get(ShowDB, created["id"])
+        fed = db.get(GameFederationDB, b.federation_id)
+        ppv_revenue = (show.ppv_buys or 0) * 49.99
+        has_market_economics = booked and show_type != "ppv" and region is not None
+        cost = created["venue_cost"] if has_market_economics else 0
+        assert show.is_completed is booked
+        assert show.is_canceled is not booked
+        assert fed.weekly_revenue == pytest.approx(show.gate_revenue + ppv_revenue - cost)
+        assert fed.regional_strength == {"Midwest": 100 if has_market_economics else 99.9, "Northeast": 30}
+        expected_budget = fed.budget + fed.tv_deal_value + fed.weekly_revenue
+        ticker = WorldTicker(db, b.world_id)
+        ticker.world.current_game_date = "2026-01-18"  # Sunday settlement.
+        ticker._economy_tick()
+        assert fed.budget == pytest.approx(expected_budget)
+        assert fed.weekly_revenue == 0
+
+
 def test_show_presets_are_scoped_to_the_promoters_federation(booking_client):
     b = booking_client
     with b.sessions.begin() as db:
@@ -168,6 +262,7 @@ def test_show_presets_are_scoped_to_the_promoters_federation(booking_client):
     preset_id = saved.json()["id"]
     assert b.client.post(f"/game/shows/{rival_show_id}/preset").status_code == 403
     assert b.client.get(f"/game/federations/{rival_fed_id}/show-presets").status_code == 403
+    assert b.client.get(f"/game/federations/{rival_fed_id}/venues").status_code == 403
     assert b.client.delete(f"/game/federations/{rival_fed_id}/show-presets/{preset_id}").status_code == 403
     another = f"/game/federations/{another_fed_id}"
     assert b.client.get(f"{another}/show-presets").json() == []
@@ -660,6 +755,22 @@ def test_queued_show_accepts_default_name_and_valid_capacity(booking_client):
         assert (show.name, show.capacity, show.venue) == ("Live Event", 100, None)
 
 
+def test_queued_show_saves_market_and_venue_cost(booking_client):
+    b = booking_client
+    world_url = f"/game/worlds/{b.world_id}"
+    queued = b.client.post(f"{world_url}/actions", json={
+        "action_type": "book_show",
+        "action_data": {"federation_id": b.federation_id, "region": "Midwest", "capacity": 1200},
+    })
+    assert queued.status_code == 202, queued.text
+    assert b.client.post(f"{world_url}/tick").status_code == 200
+    action, = b.client.get(f"{world_url}/actions").json()
+    assert action["status"] == "completed", action
+    with b.sessions() as db:
+        show = db.get(ShowDB, action["result"]["show_id"])
+        assert (show.region, show.venue_cost) == ("Midwest", 1500)
+
+
 @pytest.mark.parametrize(
     "case, message",
     [
@@ -911,6 +1022,155 @@ def test_book_promo_rejects_invalid_wrestlers(booking_client, speaker, target, m
     with b.sessions() as db:
         assert db.query(PromoDB).count() == 0
         assert db.query(ShowSegmentDB).count() == 0
+
+
+@pytest.mark.parametrize("alignment, role", [("heel", 0), ("face", 1)])
+def test_booked_promo_turn_runs_once_and_makes_news(booking_client, alignment, role):
+    from game_service.show_simulation_service import simulate_show
+
+    b = booking_client
+    wrestler_id = b.wrestler_ids[role]
+    before = "face" if alignment == "heel" else "heel"
+    with b.sessions.begin() as db:
+        wrestler = db.get(GameWrestlerDB, wrestler_id)
+        wrestler.alignment = before
+        wrestler.alignment_momentum = 8
+        wrestler.popularity = 50
+        db.add(ContractDB(world_id=b.world_id, federation_id=b.federation_id, wrestler_id=wrestler_id,
+                          start_date="2026-01-01"))
+
+    path = f"/game/shows/{b.show_id}"
+    booked = b.client.post(f"{path}/promos", params={
+        "wrestler_id": b.wrestler_ids[0], "target_wrestler_id": b.wrestler_ids[1],
+        "turn_wrestler_id": wrestler_id, "turn_alignment": alignment,
+    })
+    assert booked.status_code == 201, booked.text
+    segment = booked.json()
+    assert segment["promo_turn_alignment"] == alignment
+    assert segment["promo_turn_wrestler_id"] == wrestler_id
+    assert segment["promo_turn_result"] is None
+
+    with b.sessions.begin() as db:
+        db.autoflush = False
+        show = db.get(ShowDB, b.show_id)
+        world = db.get(WorldDB, b.world_id)
+        assert db.get(GameWrestlerDB, wrestler_id).alignment == before
+        simulate_show(db, show, world, lambda *args, **kwargs: None)
+        db.flush()
+        simulate_show(db, show, world, lambda *args, **kwargs: None)
+        wrestler = db.get(GameWrestlerDB, wrestler_id)
+        assert (wrestler.alignment, wrestler.alignment_momentum, wrestler.popularity) == (alignment, 0, 55)
+        assert db.query(WrestlerHistoryDB).filter_by(
+            wrestler_id=wrestler_id, event_type=f"{alignment}_turn",
+        ).count() == 1
+        news = db.query(WorldNewsDB).filter_by(world_id=b.world_id, category="alignment_turn").one()
+        headline = news.headline
+
+    assert b.client.get(f"{path}/card").json()["segments"][0]["promo_turn_result"] == headline
+
+
+@pytest.mark.parametrize("match_scratched", [False, True])
+def test_ppv_promo_turn_runs_before_match_only_if_the_ppv_goes_ahead(booking_client, monkeypatch, match_scratched):
+    from game_service.show_simulation_service import simulate_show
+
+    b = booking_client
+    wrestler_id, opponent_id = b.wrestler_ids
+    with b.sessions.begin() as db:
+        db.get(ShowDB, b.show_id).show_type = "ppv"
+        db.get(GameWrestlerDB, wrestler_id).alignment = "face"
+        db.add(ContractDB(world_id=b.world_id, federation_id=b.federation_id, wrestler_id=wrestler_id,
+                          start_date="2026-01-01"))
+
+    path = f"/game/shows/{b.show_id}"
+    booked = b.client.post(f"{path}/promos", params={
+        "wrestler_id": wrestler_id, "turn_wrestler_id": wrestler_id, "turn_alignment": "heel",
+    })
+    assert booked.status_code == 201, booked.text
+    match = b.client.post(f"{path}/matches", json={"participant_ids": b.wrestler_ids})
+    assert match.status_code == 201, match.text
+
+    alignments_at_bell = []
+    simulate_match = match_engine.simulate_match_from_db
+
+    def record_alignment(db, *args, **kwargs):
+        alignments_at_bell.append(db.get(GameWrestlerDB, wrestler_id).alignment)
+        return simulate_match(db, *args, **kwargs)
+
+    monkeypatch.setattr(match_engine, "simulate_match_from_db", record_alignment)
+    with b.sessions.begin() as db:
+        db.autoflush = False
+        show = db.get(ShowDB, b.show_id)
+        opponent = db.get(GameWrestlerDB, opponent_id)
+        opponent.is_injured = match_scratched
+        simulate_show(db, show, db.get(WorldDB, b.world_id), lambda *args, **kwargs: None)
+        promo = db.get(ShowSegmentDB, booked.json()["id"])
+        assert show.is_canceled == match_scratched
+        assert promo.is_completed != match_scratched
+        assert (promo.promo_turn_result is None) == match_scratched
+        assert alignments_at_bell == ([] if match_scratched else ["heel"])
+        if match_scratched:
+            assert db.get(GameWrestlerDB, wrestler_id).alignment == "face"
+            db.flush()
+            assert not db.query(WrestlerHistoryDB).filter_by(wrestler_id=wrestler_id, event_type="heel_turn").count()
+
+
+@pytest.mark.parametrize("case, message", [
+    ("player", "Booked promo turns are for NPC wrestlers only"),
+    ("same", "Wrestler already has that alignment"),
+    ("outside-promo", "Turn wrestler must be the promo speaker or target"),
+    ("foreign", "Wrestler not found in this world"),
+    ("invalid", "Turn alignment must be face or heel"),
+    ("incomplete", "A booked promo turn requires a wrestler and an alignment"),
+    ("uncontracted", "Turn wrestler must be on this federation's roster"),
+])
+def test_booked_promo_turn_rejects_invalid_booking(booking_client, case, message):
+    b = booking_client
+    speaker = b.outsider_id if case == "foreign" else b.wrestler_ids[0]
+    with b.sessions.begin() as db:
+        wrestler = db.get(GameWrestlerDB, b.wrestler_ids[0])
+        wrestler.alignment = "face"
+        wrestler.is_npc = case != "player"
+        if case != "uncontracted":
+            db.add(ContractDB(world_id=b.world_id, federation_id=b.federation_id, wrestler_id=wrestler.id,
+                              start_date="2026-01-01"))
+    params = {
+        "wrestler_id": speaker,
+        "turn_wrestler_id": b.bench_id if case == "outside-promo" else speaker,
+        "turn_alignment": {"same": "face", "invalid": "invalid-value"}.get(case, "heel"),
+    }
+    if case == "incomplete":
+        del params["turn_wrestler_id"]
+    response = b.client.post(f"/game/shows/{b.show_id}/promos", params=params)
+    assert response.status_code == 400, response.text
+    assert response.json()["message"] == message
+    with b.sessions() as db:
+        assert db.query(PromoDB).count() == db.query(ShowSegmentDB).count() == 0
+
+
+def test_booked_promo_turn_does_not_run_if_wrestler_becomes_player_controlled(booking_client):
+    from game_service.show_simulation_service import simulate_show
+
+    b = booking_client
+    wrestler_id = b.wrestler_ids[0]
+    with b.sessions.begin() as db:
+        db.add(ContractDB(world_id=b.world_id, federation_id=b.federation_id, wrestler_id=wrestler_id,
+                          start_date="2026-01-01"))
+    path = f"/game/shows/{b.show_id}"
+    booked = b.client.post(f"{path}/promos", params={
+        "wrestler_id": wrestler_id, "turn_wrestler_id": wrestler_id, "turn_alignment": "heel",
+    })
+    assert booked.status_code == 201, booked.text
+
+    with b.sessions.begin() as db:
+        wrestler = db.get(GameWrestlerDB, wrestler_id)
+        wrestler.is_npc = False
+        db.flush()
+        simulate_show(db, db.get(ShowDB, b.show_id), db.get(WorldDB, b.world_id), lambda *args, **kwargs: None)
+        assert wrestler.alignment == "face"
+        assert db.query(WorldNewsDB).filter_by(category="alignment_turn").count() == 0
+
+    segment = b.client.get(f"{path}/card").json()["segments"][0]
+    assert segment["is_completed"] and segment["promo_turn_result"] is None
 
 
 @pytest.mark.parametrize(
@@ -1369,3 +1629,42 @@ def test_show_listings_count_booked_segments_but_not_empty_slots(booking_client)
     world = b.client.get(f"/worlds/{b.world_id}/shows")
     assert world.status_code == 200, world.text
     assert {show["id"]: show["booked_segments"] for show in world.json()} == counts
+
+
+def test_spectator_can_page_booked_cards_without_empty_slots_or_other_worlds(booking_client):
+    b = booking_client
+    with b.sessions.begin() as db:
+        spectator = UserDB(username="spectator", email="spectator@example.test", password_hash="unused", role="viewer")
+        other_world = WorldDB(name="Unwatched World")
+        db.add_all([spectator, other_world])
+        db.flush()
+        headers = {"Authorization": f"Bearer {create_access_token({'sub': spectator.id})}"}
+        db.add(WorldSpectatorDB(world_id=b.world_id, user_id=spectator.id))
+        other_fed = GameFederationDB(world_id=other_world.id, name="Unwatched Federation")
+        db.add(other_fed)
+        db.flush()
+        shows = [
+            ShowDB(world_id=b.world_id, federation_id=b.federation_id, name="Preset Only", game_date="2026-02-01"),
+            ShowDB(world_id=b.world_id, federation_id=b.federation_id, name="Canceled", game_date="2026-03-01",
+                   is_canceled=True),
+            ShowDB(world_id=other_world.id, federation_id=other_fed.id, name="Other Card", game_date="2026-04-01"),
+        ]
+        db.add_all(shows)
+        db.flush()
+        db.add(ShowSegmentDB(show_id=shows[0].id, position=1, segment_type="match", slot={"match_type": "singles"}))
+        for show in shows[1:]:
+            db.add(ShowSegmentDB(show_id=show.id, position=1, segment_type="promo"))
+
+    booked = b.client.post(f"/game/shows/{b.show_id}/matches", json={"participant_ids": b.wrestler_ids})
+    assert booked.status_code == 201, booked.text
+    listing = f"/worlds/{b.world_id}/shows"
+    params = {"status": "upcoming", "booked_only": True, "include_counts": True, "limit": 1}
+    page = b.client.get(listing, headers=headers, params=params)
+    assert page.status_code == 200, page.text
+    assert [show["id"] for show in page.json()["shows"]] == [b.show_id]
+    assert page.json()["counts"]["upcoming"] == 1
+    assert b.client.get(listing, headers=headers, params={**params, "offset": 1}).json()["shows"] == []
+
+    card = b.client.get(f"/game/shows/{b.show_id}/card", headers=headers)
+    assert card.status_code == 200, card.text
+    assert card.json()["segments"][0]["segment_type"] == "match"

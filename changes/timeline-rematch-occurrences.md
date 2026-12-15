@@ -1,0 +1,1 @@
+- **Timeline Compare rematches:** Compare repeated bouts in card order so identical cards agree and extra or missing rematches count as card differences.

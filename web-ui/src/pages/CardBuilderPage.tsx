@@ -7,7 +7,7 @@ import { useWorldSocket } from '../hooks/useWorldSocket';
 import DraftCardPanel from '../components/DraftCardPanel';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
-import { formatPromo, type PromoDetails } from '../utils/promo';
+import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
 import { formatSlot, matchFormatLabel } from '../utils/showSlots';
 import { Skeleton } from '../components/ui';
 
@@ -24,6 +24,7 @@ interface Wrestler {
   name: string;
   popularity: number;
   alignment: string;
+  is_npc: boolean;
   condition: number;
   is_injured: boolean;
 }
@@ -142,6 +143,19 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const promoSlot = segments.find(segment => segment.id === promoSlotId && segment.slot);
   const [promoWrestler, setPromoWrestler] = useState('');
   const [promoTarget, setPromoTarget] = useState('');
+  const [promoTurn, setPromoTurn] = useState('');
+  const promoTurnOptions = roster.filter(w => w.is_npc && (w.id === promoWrestler || w.id === promoTarget))
+    .flatMap(w => (['face', 'heel'] as const)
+      .filter(alignment => alignment !== w.alignment)
+      .map(alignment => ({
+        value: `${w.id}:${alignment}`, wrestlerId: w.id, alignment, label: `${w.name} turns ${alignment}`,
+      })));
+  const selectedTurn = promoTurnOptions.find(option => option.value === promoTurn);
+  const updatePromoCast = (speaker: string, target: string) => {
+    setPromoWrestler(speaker);
+    setPromoTarget(target);
+    if (selectedTurn?.wrestlerId !== speaker && selectedTurn?.wrestlerId !== target) setPromoTurn('');
+  };
 
   const [loading, setLoading] = useState(true);
   const [booking, setBooking] = useState(false);
@@ -195,9 +209,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   // On a joint supershow each promoter books and removes only their own half;
   // segments with no marker are the host's.
   const bookedBy = (seg: Segment) => seg.booked_by_federation_id ?? show?.federation_id ?? null;
-  const canRemoveSegment = (seg: Segment) => joint
+  const canRemoveSegment = (seg: Segment) => !seg.is_completed && (joint
     ? Boolean(pendingShow && federationId && bookedBy(seg) === federationId)
-    : canDraft;
+    : canDraft);
   const refreshCard = async () => {
     liveRefresh.current?.abort();
     const controller = new AbortController();
@@ -444,6 +458,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 const segmentName = seg.slot ? formatSlot(seg.segment_type, seg.slot, seg.planned_duration_minutes) : seg.segment_type === 'promo'
                   ? formatPromo(seg)
                   : formatMatchup(seg.participants) || seg.description || (seg.match_id ? 'Match' : seg.segment_type);
+                const promoTurnText = formatPromoTurn(seg);
                 return (
                   <div
                     key={seg.id}
@@ -459,6 +474,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       </span>
                       <span className="text-gray-300 text-sm">
                         {segmentName}
+                        {promoTurnText && <span className="block text-purple-300">{promoTurnText}</span>}
                       </span>
                       {partner && bookedBy(seg) === partner.federation_id && (
                         <span className="text-xs text-gray-500">{partner.name}'s half</span>
@@ -709,8 +725,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       value={promoWrestler}
                       onChange={e => {
                         const speaker = e.target.value;
-                        setPromoWrestler(speaker);
-                        if (speaker === promoTarget) setPromoTarget('');
+                        updatePromoCast(speaker, speaker === promoTarget ? '' : promoTarget);
                       }}
                     >
                       <option value="">Select wrestler...</option>
@@ -724,11 +739,26 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                     <select id="segment-target"
                       className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       value={promoTarget}
-                      onChange={e => setPromoTarget(e.target.value)}
+                      onChange={e => updatePromoCast(promoWrestler, e.target.value)}
                     >
                       <option value="">No target</option>
                       {roster.filter(w => w.id !== promoWrestler).map(w => (
                         <option key={w.id} value={w.id}>{w.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="promo-turn" className="text-xs text-gray-400 block mb-1">Booked promo turn (NPCs only)</label>
+                    <select
+                      id="promo-turn"
+                      className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm disabled:opacity-50"
+                      value={selectedTurn?.value ?? ''}
+                      onChange={e => setPromoTurn(e.target.value)}
+                      disabled={promoTurnOptions.length === 0 || booking}
+                    >
+                      <option value="">No turn</option>
+                      {promoTurnOptions.map(option => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
                       ))}
                     </select>
                   </div>
@@ -739,10 +769,18 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       try {
                         setBooking(true);
                         setError('');
-                        if (promoSlotId) await api.bookPromo(showId, promoWrestler, promoTarget || undefined, undefined, promoSlotId);
-                        else await api.bookPromo(showId, promoWrestler, promoTarget || undefined);
+                        if (selectedTurn) {
+                          await api.bookPromo(
+                            showId, promoWrestler, promoTarget || undefined, undefined, promoSlotId || undefined, selectedTurn,
+                          );
+                        } else if (promoSlotId) {
+                          await api.bookPromo(showId, promoWrestler, promoTarget || undefined, undefined, promoSlotId);
+                        } else {
+                          await api.bookPromo(showId, promoWrestler, promoTarget || undefined);
+                        }
                         setPromoWrestler('');
                         setPromoTarget('');
+                        setPromoTurn('');
                         setPromoMode(false);
                         setPromoSlotId(null);
                         await loadData();

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
@@ -11,6 +11,7 @@ afterEach(() => {
 });
 
 const calendarPath = '/worlds/world-1/ppv-calendar';
+const ownedCalendarPath = '/worlds/world-1/federations/my-fed/ppv-calendar';
 const announced = {
   id: 'world-summit', name: 'World Summit', federation_id: 'watch-fed', federation_name: 'Watch Federation',
   scheduled_date: '2026-02-15', theme: 'showcase',
@@ -27,6 +28,16 @@ function renderCalendar(promoter: boolean) {
       { id: 'watch-fed', name: 'Watch Federation' },
     ]);
     if (path === calendarPath) return Response.json({ current_game_date: '2026-01-15', events });
+    if (path === `${ownedCalendarPath}/new-ppv`) {
+      if (options?.method === 'PATCH') {
+        Object.assign(events[1], JSON.parse(options.body as string));
+        return Response.json({ id: 'new-ppv' });
+      }
+      if (options?.method === 'DELETE') {
+        events.pop();
+        return new Response(null, { status: 204 });
+      }
+    }
     if (path === '/worlds/world-1/federations/my-fed/ppv-calendar') {
       const payload = JSON.parse(options?.body as string);
       events.push({ ...payload, id: 'new-ppv', federation_id: 'my-fed', federation_name: 'My Federation', announced_matches: [] });
@@ -65,6 +76,8 @@ it('shows announced PPVs and their inked matchups to a spectator without promote
   expect(screen.getByText('Ace Iron vs. Duke Storm')).toBeDefined();
   expect(screen.getByText(announced.scheduled_date)).toBeDefined();
   expect(screen.queryByRole('button', { name: 'Plan a PPV' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Withdraw' })).toBeNull();
 });
 
 it('lets a promoter schedule a PPV for their own federation without advancing the world', async () => {
@@ -88,6 +101,42 @@ it('lets a promoter schedule a PPV for their own federation without advancing th
   await user.click(screen.getByRole('button', { name: 'Build Card' }));
   await screen.findByRole('heading', { name: /Card Builder/ });
   expect(window.location.pathname).toBe('/show/new-show/book');
+});
+
+it('lets the promoter rename, reschedule and withdraw only their own unlinked upcoming announcement', async () => {
+  const fetchMock = renderCalendar(true);
+  const user = userEvent.setup();
+  await screen.findByRole('heading', { name: announced.name });
+  expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Withdraw' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Plan a PPV' }));
+  await user.type(screen.getByLabelText('PPV name'), 'Winter Classic');
+  fireEvent.change(screen.getByLabelText('PPV date'), { target: { value: '2026-02-14' } });
+  await user.click(screen.getByRole('button', { name: 'Announce PPV' }));
+  await user.click(await screen.findByRole('button', { name: 'Edit' }));
+  const name = screen.getByLabelText<HTMLInputElement>('PPV name');
+  expect(name.value).toBe('Winter Classic');
+  expect(screen.getByLabelText<HTMLInputElement>('PPV date').value).toBe('2026-02-14');
+  await user.clear(name);
+  await user.type(name, 'Spring Classic');
+  fireEvent.change(screen.getByLabelText('PPV date'), { target: { value: '2026-01-15' } });
+  const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Save changes' });
+  expect(submit.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('PPV date'), { target: { value: '2026-03-14' } });
+  await user.click(submit);
+  await screen.findByRole('heading', { name: 'Spring Classic' });
+  expect(screen.getByText('2026-03-14')).toBeDefined();
+  expect(fetchMock).toHaveBeenCalledWith(`${ownedCalendarPath}/new-ppv`, expect.objectContaining({
+    method: 'PATCH', body: JSON.stringify({ name: 'Spring Classic', scheduled_date: '2026-03-14' }),
+  }));
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  vi.stubGlobal('confirm', confirm);
+  await user.click(screen.getByRole('button', { name: 'Withdraw' }));
+  expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'DELETE')).toHaveLength(0);
+  await user.click(screen.getByRole('button', { name: 'Withdraw' }));
+  await waitFor(() => expect(screen.queryByRole('heading', { name: 'Spring Classic' })).toBeNull());
+  expect(screen.getByRole('heading', { name: announced.name })).toBeDefined();
+  expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'DELETE')).toHaveLength(1);
 });
 
 it('labels a canceled show without displaying result stats', async () => {
@@ -268,6 +317,8 @@ it('lets the promoter reopen a linked far-future PPV without exposing edits on o
 
   expect((await screen.findByRole('link', { name: /PPV Far Future PPV/ })).getAttribute('href')).toBe('/show/far-future');
   expect((screen.getByRole('link', { name: 'Edit card: Far Future PPV' })).getAttribute('href')).toBe('/show/far-future/book');
+  expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Withdraw' })).toBeNull();
   expect(screen.getAllByRole('link', { name: /Edit card:/ })).toHaveLength(1);
 });
 

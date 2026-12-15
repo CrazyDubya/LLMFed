@@ -1,0 +1,1 @@
+- **Correct tag match results in the away digest.** Both teammates get the result their team earned, and the digest names only wrestlers from the opposing team.

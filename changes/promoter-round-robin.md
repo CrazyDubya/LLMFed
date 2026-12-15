@@ -1,0 +1,1 @@
+- **Promoter round-robin tournaments:** Run a league of up to six wrestlers, book bouts on your shows, and track 3/1/0 standings with head-to-head tiebreaks and a bookable first-place decider.

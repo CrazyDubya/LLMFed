@@ -36,6 +36,8 @@ class ShowDB(Base):
     name = Column(String(100), nullable=False)
     show_type = Column(String(20), default="weekly")
     venue = Column(String(100), nullable=True)
+    region = Column(String(50), nullable=True)
+    venue_cost = Column(Float, nullable=True)
     capacity = Column(Integer, default=5000)
     attendance = Column(Integer, nullable=True)
     game_date = Column(String(10), nullable=False)  # In-game date
@@ -73,6 +75,7 @@ class ShowPresetDB(Base):
     name = Column(String(100), nullable=False)
     show_type = Column(String(20), nullable=False)
     venue = Column(String(100), nullable=True)
+    region = Column(String(50), nullable=True)
     capacity = Column(Integer, nullable=False)
     slots = Column(JSON, nullable=False)
 
@@ -89,6 +92,9 @@ class ShowSegmentDB(Base):
     segment_type = Column(String(20), nullable=False)  # match, promo, backstage, etc.
     match_id = Column(String, ForeignKey("matches.id"), nullable=True)
     promo_id = Column(String, ForeignKey("promos.id"), nullable=True)
+    promo_turn_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
+    promo_turn_alignment = Column(String(20), nullable=True)
+    promo_turn_result = Column(Text, nullable=True)
     # On a joint supershow, the guest promotion's segments; empty means the show's own promotion.
     booked_by_federation_id = Column(String, nullable=True)
     slot = Column(JSON(none_as_null=True), nullable=True)

@@ -428,6 +428,7 @@ class ShowCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     show_type: str = Field(default="weekly", pattern=r"^(weekly|ppv|special|house_show)$")
     venue: Optional[str] = Field(default=None, max_length=100)
+    region: Optional[str] = None
     capacity: int = Field(default=5000, ge=100, le=100000)
     game_date: str  # YYYY-MM-DD
     brand_id: Optional[str] = Field(default=None, max_length=64)  # a brand's show uses only that brand's roster
@@ -452,6 +453,7 @@ class ShowPresetResponse(BaseModel):
     name: str
     show_type: str
     venue: Optional[str]
+    region: Optional[str] = None
     capacity: int
     slots: list[ShowPresetSlot]
 
@@ -465,6 +467,8 @@ class ShowResponse(BaseModel):
     name: str
     show_type: str
     venue: Optional[str]
+    region: Optional[str] = None
+    venue_cost: Optional[float] = None
     capacity: int
     attendance: Optional[int]
     game_date: str
@@ -479,6 +483,21 @@ class ShowResponse(BaseModel):
     booked_segments: int = 0
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class VenueTierResponse(BaseModel):
+    tier: str
+    min_capacity: int
+    suggested_capacity: int
+    venue_cost: float
+    venues: list[str]
+
+
+class VenueMarketResponse(BaseModel):
+    region: str
+    regional_strength: float
+    is_home_region: bool
+    tiers: list[VenueTierResponse]
 
 
 # ---------------------------------------------------------------------------
@@ -685,6 +704,9 @@ class ShowSegmentResponse(BaseModel):
     )
     promo_speaker: Optional[PromoWrestlerSummary] = None
     promo_target: Optional[PromoWrestlerSummary] = None
+    promo_turn_wrestler_id: Optional[str] = None
+    promo_turn_alignment: Optional[str] = None
+    promo_turn_result: Optional[str] = None
     booked_by_federation_id: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)

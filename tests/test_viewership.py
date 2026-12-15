@@ -327,6 +327,21 @@ class TestTVRating:
 # =========================================================================
 
 class TestAttendance:
+    def test_market_demand_applies_only_to_regular_shows_with_a_market(self, monkeypatch):
+        from types import SimpleNamespace
+        from game_service import viewership_service as vs
+
+        monkeypatch.setattr(vs.random, "uniform", lambda *_: 0)
+        fed = GameFederationDB(prestige=50, momentum=50, home_region="Northeast",
+                               regional_strength={"Northeast": 30, "Midwest": 90})
+
+        def attendance(region, show_type="weekly"):
+            show = SimpleNamespace(region=region, show_type=show_type, capacity=5000)
+            return vs.calculate_attendance(None, show, fed, 50)[0]
+
+        assert attendance("Midwest") > attendance("Southeast") > attendance(None)
+        assert attendance("Midwest", "ppv") == attendance(None, "ppv")
+
     def test_attendance_within_capacity(self, db_session):
         _create_world(db_session)
         fed = _create_fed(db_session, prestige=50, momentum=50)

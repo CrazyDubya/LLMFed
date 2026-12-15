@@ -287,6 +287,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
                             <span>{show.game_date}</span>
                             <span>{show.federation_name}</span>
                             {show.venue && <span>{show.venue}</span>}
+                            {show.region && <span>{show.region}</span>}
                           </div>
                         </div>
 
@@ -315,6 +316,9 @@ function ShowsHub({ worldId }: { worldId: string }) {
                                   ${(show.gate_revenue / 1000).toFixed(0)}k
                                 </div>
                                 <div className="text-xs text-gray-500">gate</div>
+                                {show.venue_cost != null && (
+                                  <div className="text-xs text-gray-400">Room: ${show.venue_cost.toLocaleString()}</div>
+                                )}
                               </div>
                             )}
                             {show.tv_rating != null && (

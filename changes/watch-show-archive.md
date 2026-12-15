@@ -1,0 +1,1 @@
+- **Spectator show archive:** Watch a world's completed results and upcoming booked cards, and open either in the Show Viewer without joining as a player.

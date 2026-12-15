@@ -10,13 +10,14 @@ from sqlalchemy.orm import sessionmaker
 from agent_service.database import get_db, get_db_sync
 from api_gateway.main import app
 from api_gateway.security import create_access_token
+from core_engine import match_engine
 from game_service import intent_service, live_show_service as live, pickem_service, rng, show_service
 from game_service.show_simulation_service import simulate_show
 from game_service.world_service import create_world
 from models import ids
 from models.game_models import (
-    Base, GameFederationDB, GameNarrativeLogDB, GameWrestlerDB, MatchDB, PlayerDB, ShowDB, UserDB,
-    WorldSpectatorDB,
+    Base, GameFederationDB, GameNarrativeLogDB, GameWrestlerDB, MatchDB, PickemPickDB, PlayerDB, ShowDB, UserDB,
+    WorldNewsDB, WorldSpectatorDB,
 )
 
 SEED = 21
@@ -114,6 +115,249 @@ def test_ticker_finishes_a_live_show_left_halfway(db):
     assert show.is_completed
     assert all(s.is_completed for s in live.sim.card_segments(db, show) if s.match_id)
     assert live.view(db, show)["status"] == "finished"
+
+
+@pytest.mark.parametrize("scratch", [False, True])
+def test_live_ppv_only_applies_opening_promo_turn_when_a_match_runs(db, scratch):
+    world, fed, _, roster = _world(db)
+    speaker, wrestler, opponent = roster[:3]
+    speaker.alignment = "face"
+    show = show_service.create_show(db, world.id, fed.id, "Turn Night", show_type="ppv")
+    promo = show_service.book_promo_segment(
+        db, show.id, wrestler_id=speaker.id, turn_wrestler_id=speaker.id, turn_alignment="heel",
+    )
+    show_service.book_match(db, show.id, world.id, [wrestler.id, opponent.id])
+    wrestler.is_injured = scratch
+    db.commit()
+
+    live.start(db, world, show)
+    view = live.step(db, world, show, _quiet)
+    assert view["segments"][0]["rating"] is not None
+    assert speaker.alignment == "face"
+    db.commit()
+    view = live.step(db, world, show, _quiet)
+    assert view["status"] == ("canceled" if scratch else "finished")
+    assert promo.is_completed is not scratch
+    assert (promo.promo_turn_result is None) is scratch
+    assert speaker.alignment == ("face" if scratch else "heel")
+    assert db.query(WorldNewsDB).filter_by(world_id=world.id, category="alignment_turn").count() == (0 if scratch else 1)
+    if scratch:
+        assert show.attendance == show.gate_revenue == show.ppv_buys == 0
+
+
+@pytest.mark.parametrize("last_match_scratches", [False, True])
+def test_live_ppv_ignores_removed_scratches_when_finishing(db, last_match_scratches):
+    world, fed, _, roster = _world(db)
+    show = show_service.create_show(db, world.id, fed.id, "Scratch Night", show_type="ppv")
+    removed = show_service.book_match(db, show.id, world.id, [w.id for w in roster[:2]])
+    remaining = show_service.book_match(
+        db, show.id, world.id, [w.id for w in roster[2:4]], planned_winner_id=roster[2].id,
+    )
+    fan = UserDB(username="fan", email="fan@example.test", password_hash="x")
+    db.add(fan)
+    db.flush()
+    pick = PickemPickDB(
+        world_id=world.id, show_id=show.id, match_id=remaining.match_id,
+        wrestler_id=roster[2].id, user_id=fan.id,
+    )
+    db.add(pick)
+    roster[0].is_injured = True
+    roster[2].is_injured = last_match_scratches
+    db.commit()
+
+    live.start(db, world, show)
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    assert not removed.match.is_completed
+    assert show_service.remove_segment(db, show.id, removed.id)
+    db.commit()
+    view = live.step(db, world, show, _quiet)
+
+    if last_match_scratches:
+        assert view["status"] == "canceled"
+        assert show.attendance == show.gate_revenue == show.ppv_buys == 0
+        assert pick.result == "void"
+    else:
+        assert view["status"] == "finished"
+        assert show.gate_revenue > 0 and show.ppv_buys > 0
+        assert pick.result in ("right", "wrong")
+
+
+@pytest.mark.parametrize("finish_live", [False, True])
+def test_live_ppv_settles_aired_promo_after_the_last_match_is_removed(db, finish_live):
+    world, fed, _, roster = _world(db)
+    speaker = roster[0]
+    speaker.alignment = "face"
+    show = show_service.create_show(db, world.id, fed.id, "Promo Night", show_type="ppv")
+    promo = show_service.book_promo_segment(
+        db, show.id, wrestler_id=speaker.id, turn_wrestler_id=speaker.id, turn_alignment="heel",
+    )
+    match = show_service.book_match(db, show.id, world.id, [w.id for w in roster[1:3]])
+    db.commit()
+
+    live.start(db, world, show)
+    view = live.step(db, world, show, _quiet)
+    rating = view["segments"][0]["rating"]
+    assert rating is not None and speaker.alignment == "face"
+    assert show_service.remove_segment(db, show.id, match.id)
+    db.commit()
+
+    if finish_live:
+        view = live.step(db, world, show, _quiet)
+    else:
+        simulate_show(db, show, world, _quiet)
+        view = live.view(db, show)
+    assert view["status"] == "finished"
+    assert promo.is_completed and promo.rating == rating
+    assert view["segments"][0]["rating"] == rating
+    assert promo.promo_turn_result is not None and speaker.alignment == "heel"
+    assert db.query(WorldNewsDB).filter_by(world_id=world.id, category="alignment_turn").count() == 1
+
+
+def test_live_ppv_applies_opposite_promo_turns_in_order_after_last_match_removed(db):
+    world, fed, _, roster = _world(db)
+    speaker = roster[0]
+    speaker.alignment = "face"
+    show = show_service.create_show(db, world.id, fed.id, "Double Turn Night", show_type="ppv")
+    opening = show_service.book_promo_segment(
+        db, show.id, wrestler_id=speaker.id, turn_wrestler_id=speaker.id, turn_alignment="heel",
+    )
+    match = show_service.book_match(db, show.id, world.id, [w.id for w in roster[1:3]])
+    speaker.alignment = "heel"
+    closing = show_service.book_promo_segment(
+        db, show.id, wrestler_id=speaker.id, turn_wrestler_id=speaker.id, turn_alignment="face",
+    )
+    speaker.alignment = "face"
+    db.commit()
+
+    live.start(db, world, show)
+    view = live.step(db, world, show, _quiet)
+    assert view["status"] == "live" and speaker.alignment == "face"
+    assert show_service.remove_segment(db, show.id, match.id)
+    db.commit()
+    view = live.step(db, world, show, _quiet)
+
+    assert view["status"] == "finished"
+    assert speaker.alignment == "face"
+    assert opening.promo_turn_result and closing.promo_turn_result
+    turns = db.query(GameNarrativeLogDB.event_type).filter(
+        GameNarrativeLogDB.world_id == world.id,
+        GameNarrativeLogDB.event_type.in_(("heel_turn", "face_turn")),
+    ).order_by(GameNarrativeLogDB.id).all()
+    assert [event_type for (event_type,) in turns] == ["heel_turn", "face_turn"]
+
+
+def test_live_ppv_applies_no_promo_turns_if_a_replacement_match_scratches(db):
+    world, fed, _, roster = _world(db)
+    speakers = roster[:2]
+    for speaker in speakers:
+        speaker.alignment = "face"
+    popularity = [speaker.popularity for speaker in speakers]
+    show = show_service.create_show(db, world.id, fed.id, "Replacement Night", show_type="ppv")
+    opening = show_service.book_promo_segment(
+        db, show.id, wrestler_id=speakers[0].id, turn_wrestler_id=speakers[0].id, turn_alignment="heel",
+    )
+    match = show_service.book_match(db, show.id, world.id, [w.id for w in roster[2:4]])
+    followup = show_service.book_promo_segment(
+        db, show.id, wrestler_id=speakers[1].id, turn_wrestler_id=speakers[1].id, turn_alignment="heel",
+    )
+    show_service.book_promo_segment(db, show.id)
+    db.commit()
+
+    live.start(db, world, show)
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    assert show_service.remove_segment(db, show.id, match.id)
+    db.commit()
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    show_service.book_match(db, show.id, world.id, [w.id for w in roster[4:6]])
+    roster[4].is_injured = True
+    db.commit()
+
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    assert live.step(db, world, show, _quiet)["status"] == "canceled"
+    assert show.attendance == show.gate_revenue == show.ppv_buys == 0
+    assert [speaker.alignment for speaker in speakers] == ["face", "face"]
+    assert [speaker.popularity for speaker in speakers] == popularity
+    assert opening.promo_turn_result is None and followup.promo_turn_result is None
+    assert not db.query(GameNarrativeLogDB).filter_by(world_id=world.id, event_type="heel_turn").count()
+
+
+def test_live_ppv_applies_opening_promo_turn_before_match_aftermath(db, monkeypatch):
+    world, fed, _, roster = _world(db)
+    speaker, opponent = roster[:2]
+    speaker.alignment = "face"
+    speaker.alignment_momentum = 0
+    show = show_service.create_show(db, world.id, fed.id, "Opening Turn", show_type="ppv")
+    show_service.book_promo_segment(
+        db, show.id, wrestler_id=speaker.id, turn_wrestler_id=speaker.id, turn_alignment="heel",
+    )
+    show_service.book_match(db, show.id, world.id, [speaker.id, opponent.id], planned_winner_id=speaker.id)
+    db.commit()
+    alignments_at_bell = []
+    simulate_match = match_engine.simulate_match_from_db
+
+    def record_alignment(*args, **kwargs):
+        alignments_at_bell.append(speaker.alignment)
+        return simulate_match(*args, **kwargs)
+
+    monkeypatch.setattr(match_engine, "simulate_match_from_db", record_alignment)
+    live.start(db, world, show)
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    assert speaker.alignment == "face"
+    assert live.step(db, world, show, _quiet)["status"] == "finished"
+
+    assert alignments_at_bell == ["heel"]
+    assert speaker.alignment == "heel"
+    assert speaker.alignment_momentum != 0
+
+
+def test_live_ppv_cannot_remove_aired_promo_after_a_match_runs(db):
+    world, fed, _, roster = _world(db)
+    speaker = roster[0]
+    speaker.alignment = "face"
+    show = show_service.create_show(db, world.id, fed.id, "Late Turn", show_type="ppv")
+    show_service.book_match(db, show.id, world.id, [w.id for w in roster[1:3]])
+    promo = show_service.book_promo_segment(
+        db, show.id, wrestler_id=speaker.id, turn_wrestler_id=speaker.id, turn_alignment="heel",
+    )
+    show_service.book_promo_segment(db, show.id)
+    db.commit()
+
+    live.start(db, world, show)
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    db.commit()
+
+    with pytest.raises(ValueError, match="Cannot remove a completed segment"):
+        show_service.remove_segment(db, show.id, promo.id)
+    assert promo.is_completed and promo.rating is not None
+    assert promo.promo_turn_result and speaker.alignment == "heel"
+
+
+def test_live_ppv_cannot_remove_unscratched_match_after_turns_are_released(db, monkeypatch):
+    world, fed, _, roster = _world(db)
+    speaker = roster[0]
+    speaker.alignment = "face"
+    show = show_service.create_show(db, world.id, fed.id, "Incomplete Match", show_type="ppv")
+    show_service.book_promo_segment(
+        db, show.id, wrestler_id=speaker.id, turn_wrestler_id=speaker.id, turn_alignment="heel",
+    )
+    match = show_service.book_match(db, show.id, world.id, [w.id for w in roster[1:3]])
+    show_service.book_match(db, show.id, world.id, [w.id for w in roster[3:5]])
+    db.commit()
+
+    def fail_match(*args, **kwargs):
+        raise RuntimeError("Match did not finish")
+
+    monkeypatch.setattr(match_engine, "simulate_match_from_db", fail_match)
+    live.start(db, world, show)
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    assert live.step(db, world, show, _quiet)["status"] == "live"
+    db.commit()
+
+    assert not match.is_completed and not match.match.is_completed
+    assert speaker.alignment == "heel"
+    with pytest.raises(ValueError, match="Cannot remove a match that has already run"):
+        show_service.remove_segment(db, show.id, match.id)
 
 
 def test_going_live_needs_show_day_and_a_card(db):
