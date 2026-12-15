@@ -590,11 +590,13 @@ async def list_world_shows(
         scope_filters.append(ShowDB.segments.any(ShowSegmentDB.slot.is_(None)))
 
     query = db.query(ShowDB).filter(*scope_filters)
+    order = (ShowDB.game_date.desc(), ShowDB.id.desc())
     if status == "completed" or (status is None and completed_only):
         query = query.filter(ShowDB.is_completed.is_(True))
     elif status == "upcoming":
         query = query.filter(ShowDB.is_completed.is_not(True), ShowDB.is_canceled.is_(False))
-    shows = query.order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).offset(offset).limit(limit).all()
+        order = (ShowDB.game_date.asc(), ShowDB.id.asc())
+    shows = query.order_by(*order).offset(offset).limit(limit).all()
 
     fed_names = {
         f.id: f.name for f in db.query(GameFederationDB).filter(

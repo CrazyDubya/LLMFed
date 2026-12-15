@@ -96,7 +96,7 @@ class TestWorldShows:
             ("all", 0, range(205, 180, -1)),
             ("all", 25, range(180, 155, -1)),
             ("completed", 100, range(4, 0, -1)),
-            ("upcoming", 75, range(129, 104, -1)),
+            ("upcoming", 75, range(180, 205)),
         ):
             response = client.get(listing_url, params={
                 "federation_id": fed_id, "include_counts": True, "status": status,
@@ -150,10 +150,25 @@ class TestWorldShows:
         assert client.get(listing_url, params={"offset": -1}).status_code == 422
         assert client.get(listing_url, params={"limit": 201}).status_code == 422
 
+    @pytest.mark.parametrize(("status", "expected"), [
+        ("upcoming", [204, 205, 105]),
+        ("completed", [1, 104, 103]),
+    ])
+    def test_status_orders_by_date_then_id(self, listing_url, status, expected):
+        world_id = listing_url.split("/")[2]
+        with SessionLocal.begin() as db:
+            db.query(ShowDB).filter_by(world_id=world_id, name="Show 1").one().game_date = "2026-01-02"
+            for name in ("Show 204", "Show 205"):
+                db.query(ShowDB).filter_by(world_id=world_id, name=name).one().game_date = "2026-01-31"
+
+        response = client.get(listing_url, params={"status": status, "limit": 3})
+        assert response.status_code == 200
+        assert [row["name"] for row in response.json()] == [f"Show {i}" for i in expected]
+
     def test_filtered_pages_include_global_counts(self, listing_url):
         for status, offset, expected in (
             ("completed", 100, [4, 3, 2, 1]),
-            ("upcoming", 100, [105]),
+            ("upcoming", 100, [205]),
             ("completed", 200, []),
         ):
             response = client.get(listing_url, params={
