@@ -11,6 +11,7 @@ from agent_service.database import get_db_sync
 from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import TokenData, get_current_user
 from game_service import contract_renewal_service as renewals
+from game_service import llm_policy
 from game_service.world_service import get_federation
 from models.game_models import ContractRenewalDB, GameNarrativeLogDB, GameWrestlerDB, PlayerDB, WorldDB
 
@@ -52,7 +53,8 @@ def _require_wrestler_player(db: Session, user: TokenData, renewal: ContractRene
 def _act(db: Session, renewal: ContractRenewalDB, move: Callable, *args) -> Dict[str, Any]:
     world = db.get(WorldDB, renewal.world_id)
     try:
-        move(db, renewal, *args, world.current_game_date, _logger(db, world))
+        with llm_policy.world_scope(db, world):
+            move(db, renewal, *args, world.current_game_date, _logger(db, world))
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
     db.commit()

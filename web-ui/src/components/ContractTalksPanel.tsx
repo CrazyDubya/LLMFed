@@ -62,6 +62,9 @@ export default function ContractTalksPanel({ wrestlerId, dayKey }: { wrestlerId:
           {renewal.status === 'countered' && (
             <p className="mt-2 text-sm text-gray-300">You asked for {money(renewal.counter_salary)}. Waiting on your promoter.</p>
           )}
+          {renewal.agent_line && (
+            <p className="mt-1 text-xs italic text-gray-300">Your agent: &ldquo;{renewal.agent_line}&rdquo;</p>
+          )}
           {renewal.outcome && <p className="mt-1 text-xs text-amber-300">{renewal.outcome}</p>}
           {renewal.status === 'offered' && (
             <div className="mt-3 flex flex-wrap items-center gap-2">

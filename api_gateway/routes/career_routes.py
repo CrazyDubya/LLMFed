@@ -9,10 +9,12 @@ from sqlalchemy.orm import Session
 from agent_service.database import get_db_sync
 from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import TokenData, get_current_user
+from game_service import booker_talk_service as booker_talks
 from game_service import career_service as career
+from game_service import llm_policy
 from game_service import season_service
 from game_service.live_show_service import narrative_logger
-from models.game_models import WorldDB
+from models.game_models import GameWrestlerDB, WorldDB
 
 router = APIRouter(prefix="/game", tags=["game-career"])
 
@@ -41,6 +43,13 @@ class PostRequest(BaseModel):
     text: str = Field(min_length=1, max_length=280)
     tone: str = Field(min_length=1, max_length=10)
     target_wrestler_id: Optional[str] = Field(default=None, max_length=64)
+
+
+class BookerTalkRequest(BaseModel):
+    ask: str = Field(min_length=1, max_length=20)
+    words: Optional[str] = Field(default=None, max_length=booker_talks.MAX_CHARS)
+    target_wrestler_id: Optional[str] = Field(default=None, max_length=64)
+    championship_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class FarewellRequest(BaseModel):
@@ -209,3 +218,32 @@ def api_farewell(
     except ValueError as e:
         raise _fail(db, e)
     return _done(db, world, wrestler_id)
+
+
+@router.get("/worlds/{world_id}/career/{wrestler_id}/booker")
+def api_booker_talks(
+    world_id: str, wrestler_id: str,
+    current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """What you can ask your booker, who you could name, and your recent talks with their answers."""
+    world = _own(db, current_user, world_id, wrestler_id)
+    return booker_talks.view(db, world, db.get(GameWrestlerDB, wrestler_id))
+
+
+@router.post("/worlds/{world_id}/career/{wrestler_id}/booker")
+def api_talk_to_booker(
+    world_id: str, wrestler_id: str, body: BookerTalkRequest,
+    current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """Ask your booker for a match, a title shot, a feud or an alliance, in your own words."""
+    world = _own(db, current_user, world_id, wrestler_id)
+    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    try:
+        with llm_policy.world_scope(db, world):
+            row = booker_talks.talk(db, world, wrestler, body.ask, words=body.words,
+                                    target_wrestler_id=body.target_wrestler_id,
+                                    championship_id=body.championship_id, log_event=narrative_logger(db, world))
+    except ValueError as e:
+        raise _fail(db, e)
+    db.commit()
+    return {"talk": booker_talks.serialize(db, row), **booker_talks.view(db, world, wrestler)}
