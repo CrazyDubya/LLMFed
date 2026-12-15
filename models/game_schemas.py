@@ -236,14 +236,33 @@ class TurnStatus(BaseModel):
     can_advance: bool
     you_are_ready: bool
     players: List[TurnPlayer]
+    league_clock: Optional["LeagueClockStatus"] = None
 
 
 class TurnSettings(BaseModel):
     tick_mode: str = Field(pattern=r"^(host|ready)$")
 
 
+class LeagueClockStatus(BaseModel):
+    on: bool = False
+    every_hours: int = 24
+    days: int = 7
+    next_at: Optional[str] = None
+    seconds_left: Optional[int] = None
+
+
+class LeagueClockSettings(BaseModel):
+    on: bool
+    # Real hours between deadlines, and game days the world moves at each one.
+    every_hours: int = Field(default=24, ge=1, le=168)
+    days: int = Field(default=7, ge=1, le=30)
+
+
 class ReadyRequest(BaseModel):
     days: int = Field(default=1, ge=1, le=30)
+
+
+TurnStatus.model_rebuild()
 
 
 # ---------------------------------------------------------------------------

@@ -10,7 +10,8 @@ what the world keeps:
   that went nowhere;
 - what waits on you: renewal talks, Locker Room requests, promises coming due,
   and offers to a wrestler player;
-- what rivals did in public: the biggest narrative lines not about you.
+- what rivals did in public: the biggest narrative lines not about you;
+- what autopilot did in your name when the league clock moved the world on.
 
 Only public lines and the player's own records go in, so a rival's plans
 (#337) stay with them. A last-seen tick per player marks where "away" starts.
@@ -26,7 +27,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
-from game_service import llm_policy
+from game_service import league_clock, llm_policy
 from models.core_models import PlayerDB, WorldDB
 from models.federation_models import ContractRenewalDB, GameFederationDB, TalentOfferDB
 from models.wrestler_models import ContractDB, GameWrestlerDB
@@ -238,6 +239,9 @@ def _template_opener(days: int, sections: Dict[str, Dict[str, Any]], promoter: b
         bits.append(f"{results} {noun}{'s' if results != 1 else ''} of yours ran")
     if waiting:
         bits.append(f"{waiting} thing{'s' if waiting != 1 else ''} need{'s' if waiting == 1 else ''} you")
+    done = count("done_for_you") if "done_for_you" in sections else 0
+    if done:
+        bits.append(f"autopilot handled {done} thing{'s' if done != 1 else ''} for you")
     if not bits:
         return opener + " Nothing needs you."
     return opener + " " + " and ".join(bits).capitalize() + "."
@@ -250,7 +254,8 @@ def _ai_opener(days: int, sections: Dict[str, Dict[str, Any]], fallback: str) ->
         return fallback, False
     facts = "\n".join(
         f"{title}: " + " ".join(sections[key]["lines"])
-        for key, title in (("results", "Results"), ("lost", "Lost"), ("waiting", "Waiting"), ("rivals", "Rivals"))
+        for key, title in (("results", "Results"), ("done_for_you", "Done in their name"), ("lost", "Lost"),
+                           ("waiting", "Waiting"), ("rivals", "Rivals"))
         if sections[key]["lines"]
     ) or "Nothing happened that involves them."
     text = _llm_call(
@@ -279,7 +284,7 @@ def build(db: Session, world: WorldDB, player: PlayerDB) -> Dict[str, Any]:
     }
     if days == 0:
         digest.update(opener="You're all caught up.", written_by_ai=False,
-                      sections={k: _capped([]) for k in ("results", "lost", "waiting", "rivals")})
+                      sections={k: _capped([]) for k in ("results", "lost", "waiting", "rivals", "done_for_you")})
         return digest
 
     promoter = bool(player.federation_id)
@@ -296,6 +301,8 @@ def build(db: Session, world: WorldDB, player: PlayerDB) -> Dict[str, Any]:
         "lost": _capped(lost),
         "waiting": _capped(_waiting_lines(db, world.id, player, today)),
         "rivals": _capped(_rival_lines(db, world.id, _mine(db, world.id, player), since_tick, until_tick)),
+        "done_for_you": _capped(league_clock.log_lines(db, world.id, player.federation_id, since_tick, until_tick)
+                                if promoter else []),
     }
     fallback = _template_opener(days, sections, promoter)
     cached = player.away_digest or {}

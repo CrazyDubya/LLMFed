@@ -119,13 +119,19 @@ class AutoScheduler:
         results: Dict[str, dict] = {}
         try:
             worlds = db.query(WorldDB).filter(WorldDB.is_active).all()
-            from game_service import advance_jobs, turn_service
+            from game_service import advance_jobs, league_clock, turn_service
 
             for world in worlds:
                 if world.id in self._paused_worlds:
                     continue
                 # A player's background advance has the world.
                 if advance_jobs.is_busy(world.id):
+                    continue
+                # A world on the league clock moves at its deadline, not every interval.
+                if league_clock.is_on(world):
+                    result = self._run_league_deadline(db, world)
+                    if result is not None:
+                        results[world.id] = result
                     continue
                 # A ready-check world waits for its players, not the clock.
                 if turn_service.is_shared(world) and turn_service.tick_mode(world) == turn_service.READY:
@@ -147,6 +153,17 @@ class AutoScheduler:
         finally:
             db.close()
         return results
+
+    def _run_league_deadline(self, db: Session, world: WorldDB) -> Optional[dict]:
+        from game_service import league_clock
+
+        try:
+            return league_clock.run_locked(db, world)
+        except Exception as e:
+            msg = f"League clock failed for world {world.id}: {e}"
+            logger.error(msg)
+            self._errors.append(msg)
+            return None
 
 
 # Singleton

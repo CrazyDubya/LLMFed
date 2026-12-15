@@ -108,9 +108,12 @@ def _label(player: PlayerDB) -> str:
 
 
 def status(db: Session, world: WorldDB, viewer: PlayerDB | None, is_admin: bool = False) -> dict[str, Any]:
+    from game_service import league_clock
+
     ready = ready_players(db, world) if tick_mode(world) == READY else {}
     players = voters(db, world.id)
     return {
+        "league_clock": league_clock.status(world) if is_shared(world) else None,
         "world_id": world.id,
         "shared": is_shared(world),
         "tick_mode": tick_mode(world),
