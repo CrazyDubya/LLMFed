@@ -19,7 +19,9 @@ Two switches decide whether an LLM call happens:
 
 Inside :func:`world_scope` the world's setting applies, spend is counted per
 feature, and a world that reached its daily budget falls back to templates
-for the rest of that (UTC) day. Spend is stored in ``WorldStateDB`` under the
+for the rest of that (UTC) day. Just before each call, the most it could cost
+(its prompt plus every output token it may use) is checked against what is
+left, so the last call of the day can't run past the cap. Spend is stored in ``WorldStateDB`` under the
 ``llm_usage`` key, one entry per UTC date. Outside any world scope (scripts)
 only the env switch applies, as before.
 
@@ -286,12 +288,46 @@ def _record_usage(response) -> None:
             models.append(model)
 
 
+def _guard_spend(worst_case_usd: float) -> None:
+    """Refuse a call that could take the current world past its daily budget.
+
+    ``within_budget`` only knows what was spent so far, so the last call of a
+    day could start under the cap and finish over it. This runs just before
+    the call is sent, with the most it could cost, and raises
+    ``BudgetExceededError`` (the caller then uses its template) when that
+    could pass the cap. A refused call costs nothing.
+    """
+    scope = _current.get()
+    if scope is None:
+        return
+    budget = scope.settings.get("daily_budget_usd")
+    if budget is None:
+        return
+    if scope.spent_today + max(0.0, float(worst_case_usd or 0.0)) > budget:
+        from llm_abstraction.provider import BudgetExceededError
+
+        if not scope.budget_hit:
+            scope.budget_hit = True
+            logger.info(
+                "World %s stopped short of its daily LLM budget ($%.4f of $%.4f spent; "
+                "the next call could cost up to $%.4f); using templates",
+                scope.world_id, scope.spent_today, budget, worst_case_usd,
+            )
+        pending = scope.pending
+        pending["refused_calls"] = pending.get("refused_calls", 0) + 1
+        raise BudgetExceededError(
+            f"World {scope.world_id}: a call costing up to ${worst_case_usd:.4f} "
+            f"would pass the daily budget (${scope.spent_today:.4f} of ${budget:.4f} spent)"
+        )
+
+
 def _register_listener() -> None:
     try:
-        from llm_abstraction.provider import add_usage_listener
+        from llm_abstraction.provider import add_spend_guard, add_usage_listener
     except ImportError:  # pragma: no cover - llm_abstraction ships with the repo
         return
     add_usage_listener(_record_usage)
+    add_spend_guard(_guard_spend)
 
 
 _register_listener()
@@ -307,7 +343,7 @@ def _load_usage(db, world_id: str) -> Dict[str, Any]:
 
 
 def _flush(db, scope: _Scope) -> None:
-    if scope.pending["calls"] == 0:
+    if scope.pending["calls"] == 0 and not scope.pending.get("refused_calls"):
         return
     from models.core_models import WorldStateDB
 
@@ -322,7 +358,7 @@ def _flush(db, scope: _Scope) -> None:
         "cost_usd": round(float(day.get("cost_usd", 0.0)) + scope.pending["cost_usd"], 6),
         "by_feature": dict(day.get("by_feature") or {}),
     }
-    for key in ("unpriced_calls", "unpriced_models"):
+    for key in ("unpriced_calls", "unpriced_models", "refused_calls"):
         if key in prev_day:
             day[key] = prev_day[key]
     for feature, entry in scope.pending["by_feature"].items():
@@ -338,6 +374,10 @@ def _flush(db, scope: _Scope) -> None:
             if model not in models:
                 models.append(model)
         day["unpriced_models"] = models
+    if scope.pending.get("refused_calls"):
+        # Calls refused because they could have passed the cap: the day is
+        # on templates even though a little budget is left.
+        day["refused_calls"] = int(day.get("refused_calls", 0)) + scope.pending["refused_calls"]
     usage[scope.date] = day
     for old in sorted(usage)[:-USAGE_HISTORY_DAYS]:
         usage.pop(old, None)
@@ -428,6 +468,8 @@ def legacy_scope() -> Iterator[None]:
         day = _legacy_usage.setdefault(date, _empty_day())
         day["calls"] += scope.pending["calls"]
         day["cost_usd"] = round(day["cost_usd"] + scope.pending["cost_usd"], 6)
+        if scope.pending.get("refused_calls"):
+            day["refused_calls"] = int(day.get("refused_calls", 0)) + scope.pending["refused_calls"]
         for old in sorted(_legacy_usage)[:-USAGE_HISTORY_DAYS]:
             _legacy_usage.pop(old, None)
 
@@ -466,6 +508,10 @@ def usage_report(db, world, days: int = 7) -> Dict[str, Any]:
     today_entry = usage.get(today) or _empty_day()
     budget = settings["daily_budget_usd"]
     spent = float(today_entry.get("cost_usd", 0.0))
+    # A call that could have passed the cap was refused: what's left is too
+    # little for another call, so the day is on templates.
+    stopped_short = int(today_entry.get("refused_calls", 0)) > 0
+    reached = budget is not None and (spent >= budget or stopped_short)
     status = provider_status()
     active = settings["mode"] != "off" and status["available"]
     return {
@@ -474,14 +520,15 @@ def usage_report(db, world, days: int = 7) -> Dict[str, Any]:
         "server_enabled": env_enabled(),
         "provider": status,
         # True when the world wants the LLM but will get templates instead.
-        "using_templates": not active or (budget is not None and spent >= budget),
+        "using_templates": not active or reached,
         "today": {
             "date": today,
             "calls": int(today_entry.get("calls", 0)),
             "cost_usd": round(spent, 6),
             "budget_usd": budget,
             "remaining_usd": None if budget is None else round(max(0.0, budget - spent), 6),
-            "budget_reached": budget is not None and spent >= budget,
+            "budget_reached": reached,
+            "refused_calls": int(today_entry.get("refused_calls", 0)),
             "by_feature": today_entry.get("by_feature", {}),
             # Calls to a model the price table doesn't know, charged at the
             # table's highest rate so the budget still binds.

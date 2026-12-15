@@ -43,14 +43,16 @@ async def test_spend_is_counted_and_stops_at_the_daily_budget(engine, fake_llm, 
     results = await engine.run_ticks(6)
 
     assert len(results) == 6
-    # 0.1 + 0.1 + 0.1 passes $0.25, so the next ticks use stub actions.
-    assert len(fake_llm.calls) == 3
+    # After two calls ($0.20), a third ($0.10 more) could pass $0.25, so it is
+    # never sent: the cap holds and the remaining ticks use stub actions.
+    assert len(fake_llm.calls) == 2
     today = llm_policy.legacy_usage_today()
-    assert today["calls"] == 3
-    assert today["cost_usd"] == pytest.approx(0.3)
+    assert today["calls"] == 2
+    assert today["cost_usd"] == pytest.approx(0.2)
+    assert today["cost_usd"] <= 0.25
 
     await engine.run_ticks(2)
-    assert len(fake_llm.calls) == 3, "a later call the same day stays on stub actions"
+    assert len(fake_llm.calls) == 2, "a later call the same day stays on stub actions"
 
 
 @pytest.mark.asyncio
