@@ -216,3 +216,15 @@ def test_game_never_passes_the_cap_and_falls_back(db, world, monkeypatch, fake_l
     assert today["cost_usd"] <= 0.035
     assert today["budget_reached"] is True
     assert today["refused_calls"] >= 1
+
+
+def test_a_provider_that_cannot_price_itself_is_priced_by_its_model():
+    from llm_abstraction.provider import LLMAbstraction, LLMMessage
+
+    class Plain:
+        model = "claude-haiku-5-5"
+
+    client = LLMAbstraction.__new__(LLMAbstraction)
+    client.provider, client.model = Plain(), "claude-haiku-5-5"
+    worst = client._worst_case([LLMMessage(role="user", content="hello there")], 1000)
+    assert worst > 0

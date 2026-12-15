@@ -1137,9 +1137,18 @@ class LLMAbstraction:
         self.model = instance.model
         return instance
 
+    def _worst_case(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
+        """The most this call could cost. A provider plugged in from outside may not
+        say, so price it by its model (or this client's) at the dearest rates."""
+        method = getattr(self.provider, "worst_case_cost", None)
+        if callable(method):
+            return method(messages, max_tokens)
+        model = getattr(self.provider, "model", None) or self.model or ""
+        return worst_case_cost(model, estimate_prompt_tokens(messages), max_tokens or 1024)
+
     def _check_spend(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> None:
         """Refuse a call that could pass the hard limit or a world's daily cap."""
-        worst = self.provider.worst_case_cost(messages, max_tokens)
+        worst = self._worst_case(messages, max_tokens)
         self.budget.check_budget(worst)
         _check_spend_guards(worst)
 
@@ -1228,7 +1237,7 @@ class LLMAbstraction:
 
         try:
             # A daily cap the call could pass refuses it here; the stub stands in.
-            _check_spend_guards(self.provider.worst_case_cost(messages, None))
+            _check_spend_guards(self._worst_case(messages, None))
             response = await self.provider.generate_async(messages=messages, temperature=0.7)
             self.budget.record(response)
             return self._parse_response(response.content)
