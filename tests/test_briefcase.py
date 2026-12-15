@@ -1,5 +1,8 @@
 """Briefcases: won in a ladder match, cashed in on the champion whenever the holder chooses."""
 
+import threading
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -8,14 +11,15 @@ from sqlalchemy.pool import StaticPool
 
 from agent_service.database import get_db_sync
 from api_gateway.main import app
+from api_gateway.routes import briefcase_routes
 from api_gateway.security import TokenData, get_current_user
-from game_service import briefcase_service, live_show_service, show_service
+from game_service import advance_jobs, brand_service, briefcase_service, live_show_service, show_service
 from game_service import show_simulation_service as sim
 from models.core_models import UserDB
 from models.db_models import Base
 from models.game_models import (
-    BriefcaseDB, ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB,
-    MatchParticipantDB, PPVEventDB, ShowSegmentDB, WorldDB,
+    BrandRosterDB, BriefcaseDB, ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB,
+    MatchParticipantDB, PPVEventDB, ShowDB, ShowSegmentDB, WorldDB,
 )
 
 OWNER, RIVAL = "owner", "rival"
@@ -280,3 +284,203 @@ def test_an_ai_promotion_puts_a_briefcase_on_its_first_ordinary_ppv(api):
         count = db.query(MatchParticipantDB).filter_by(match_id=ladders[0].id).count()
         assert briefcase_service.MIN_LADDER_SIZE <= count <= briefcase_service.NPC_LADDER_SIZE
         assert not briefcase_service.npc_should_contest(db, show, npc, False)
+
+
+def _split_brands(db, wid, fid):
+    world = db.get(WorldDB, wid)
+    plan = [
+        {"name": "Red", "show_name": "Red Monday", "show_day": 0},
+        {"name": "Blue", "show_name": "Blue Friday", "show_day": 4},
+    ]
+    red, blue = brand_service.split(db, world, fid, plan, lambda *a, **k: None)
+    rows = {r.wrestler_id: r.brand_id for r in db.query(BrandRosterDB).filter_by(federation_id=fid)}
+    reds = [w for w, b in rows.items() if b == red.id]
+    blues = [w for w, b in rows.items() if b == blue.id]
+    return red, blue, reds, blues
+
+
+def test_cash_in_rejects_while_background_advance_is_running(api):
+    as_user, sessions = api
+    wid, fid = _world(as_user)
+    with sessions.begin() as db:
+        ids = _staff(db, wid, fid)
+        _title(db, wid, fid, ids[0])
+        _give_briefcase(db, wid, fid, ids[5])
+        show = _show(db, wid, fid)
+        show_service.book_match(db, show.id, wid, [ids[0], ids[1]], "singles")
+        show_id = show.id
+        today = db.get(WorldDB, wid).current_game_date
+
+    advance_jobs.start(wid, OWNER, 2, today)
+    try:
+        res = as_user(OWNER).post(URL.format(fid) + "/cash-in", json={"show_id": show_id})
+        assert res.status_code == 409
+        assert "advancing" in res.json()["message"].lower()
+    finally:
+        advance_jobs.reset()
+
+    with sessions.begin() as db:
+        case = db.query(BriefcaseDB).filter_by(federation_id=fid).one()
+        assert case.status == "held"
+        assert len(sim.card_segments(db, db.get(ShowDB, show_id))) == 1
+
+
+def test_cash_in_serializes_with_world_lock_and_tick_lock(api, monkeypatch):
+    from game_service.snapshot_service import get_world_lock
+
+    as_user, sessions = api
+    wid, fid = _world(as_user)
+    with sessions.begin() as db:
+        ids = _staff(db, wid, fid)
+        _title(db, wid, fid, ids[0])
+        _give_briefcase(db, wid, fid, ids[5])
+        show = _show(db, wid, fid)
+        show_service.book_match(db, show.id, wid, [ids[0], ids[1]], "singles")
+        show_id = show.id
+
+    tick_locks = []
+    orig_lock = getattr(briefcase_routes, "lock_world_for_tick", None)
+    assert orig_lock is not None, "briefcase_routes must import lock_world_for_tick"
+
+    def spy_lock(db, world_id):
+        tick_locks.append(world_id)
+        return orig_lock(db, world_id)
+
+    monkeypatch.setattr(briefcase_routes, "lock_world_for_tick", spy_lock)
+
+    result = {}
+
+    def do_cash_in():
+        result["response"] = as_user(OWNER).post(URL.format(fid) + "/cash-in", json={"show_id": show_id})
+
+    with get_world_lock(wid):
+        worker = threading.Thread(target=do_cash_in)
+        worker.start()
+        time.sleep(0.1)
+        assert worker.is_alive(), "cash-in must wait for the world lock"
+        with sessions.begin() as db:
+            _run(db, wid, db.get(ShowDB, show_id))
+
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert result["response"].status_code == 409
+    assert "already run" in result["response"].json()["message"].lower()
+    assert tick_locks == [wid]
+    with sessions.begin() as db:
+        case = db.query(BriefcaseDB).filter_by(federation_id=fid).one()
+        assert case.status == "held"
+
+
+def test_briefcase_targets_only_holders_brand_or_shared_titles(api):
+    as_user, sessions = api
+    wid, fid = _world(as_user)
+    with sessions.begin() as db:
+        _staff(db, wid, fid, n=10)
+        red, blue, reds, blues = _split_brands(db, wid, fid)
+        for t in db.query(ChampionshipDB).filter_by(federation_id=fid):
+            t.is_active = False
+        blue_title = ChampionshipDB(
+            world_id=wid, federation_id=fid, name="Blue World Title", prestige=95,
+            division="open", current_holder_id=blues[0], current_reign_start="2026-01-01", brand_id=blue.id,
+        )
+        red_title = ChampionshipDB(
+            world_id=wid, federation_id=fid, name="Red World Title", prestige=80,
+            division="open", current_holder_id=reds[0], current_reign_start="2026-01-01", brand_id=red.id,
+        )
+        db.add_all([blue_title, red_title])
+        db.flush()
+
+        # Holder on Red must not target higher-prestige Blue title.
+        case = _give_briefcase(db, wid, fid, reds[1])
+        assert briefcase_service._target_title(db, case).id == red_title.id
+
+        # Even if case.championship_id points to another brand's title (e.g. after a draft/trade), re-target.
+        case.championship_id = blue_title.id
+        db.flush()
+        assert briefcase_service._target_title(db, case).id == red_title.id
+
+        # If no title is available on the holder's brand or promotion-wide, target is None.
+        red_title.is_active = False
+        db.flush()
+        assert briefcase_service._target_title(db, case) is None
+
+
+def test_cash_in_enforces_brand_booking_and_title_checks(api):
+    as_user, sessions = api
+    wid, fid = _world(as_user)
+    with sessions.begin() as db:
+        _staff(db, wid, fid, n=10)
+        red, blue, reds, blues = _split_brands(db, wid, fid)
+        for t in db.query(ChampionshipDB).filter_by(federation_id=fid):
+            t.is_active = False
+        world_title = _title(db, wid, fid, reds[0])  # promotion-wide title held by Red wrestler
+        _give_briefcase(db, wid, fid, blues[0])  # holder is on Blue
+
+        world = db.get(WorldDB, wid)
+        red_show = show_service.create_show(
+            db, wid, fid, "Red Monday", game_date=world.current_game_date, brand_id=red.id,
+        )
+        show_service.book_match(db, red_show.id, wid, [reds[0], reds[1]], "singles")
+        shared_ppv = show_service.create_show(
+            db, wid, fid, "Shared PPV", show_type="ppv", game_date=world.current_game_date,
+        )
+        show_service.book_match(db, shared_ppv.id, wid, [reds[0], reds[2]], "singles")
+        red_show_id, shared_ppv_id = red_show.id, shared_ppv.id
+        blue_id = blue.id
+        world_title_id = world_title.id
+
+    # Red's brand show must not be listed as a valid cash-in show for a Blue holder.
+    listed = as_user(OWNER).get(URL.format(fid)).json()["cash_in_shows"]
+    assert [s["show_id"] for s in listed] == [shared_ppv_id]
+
+    # Direct cash-in on Red's brand show must fail with brand booking check.
+    blocked = as_user(OWNER).post(URL.format(fid) + "/cash-in", json={"show_id": red_show_id})
+    assert blocked.status_code == 409
+    assert "works for Blue" in blocked.json()["message"]
+
+    # Brand title check: Blue brand title held by an unassigned wrestler booked on Red's show cannot be cashed in there.
+    with sessions.begin() as db:
+        unassigned = _staff(db, wid, fid, n=3)
+        champ_u, holder_u, opp_u = unassigned[0], unassigned[1], unassigned[2]
+        blue_title = ChampionshipDB(
+            world_id=wid, federation_id=fid, name="Blue TV Title", prestige=70,
+            division="open", current_holder_id=champ_u, current_reign_start="2026-01-01", brand_id=blue_id,
+        )
+        db.add(blue_title)
+        db.flush()
+        red_show = db.get(ShowDB, red_show_id)
+        show_service.book_match(db, red_show.id, wid, [champ_u, opp_u], "singles")
+        temp_case = BriefcaseDB(
+            world_id=wid, federation_id=fid, holder_id=holder_u, championship_id=blue_title.id,
+            won_on="2026-01-01", expires_on="2027-06-01", status="held",
+        )
+        db.add(temp_case)
+        db.flush()
+        with pytest.raises(briefcase_service.BriefcaseError, match="belongs to Blue"):
+            briefcase_service.cash_in(db, db.get(WorldDB, wid), red_show, temp_case)
+        db.delete(temp_case)
+        blue_title.is_active = False
+
+    # Cash-in on the shared PPV (no brand) succeeds for the Blue holder against the Red champion.
+    ok = as_user(OWNER).post(URL.format(fid) + "/cash-in", json={"show_id": shared_ppv_id})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["briefcase"]["status"] == "pending"
+    assert ok.json()["briefcase"]["championship_id"] == world_title_id
+
+
+def test_ai_holder_does_not_cash_in_across_brands(api):
+    as_user, sessions = api
+    wid, _ = _world(as_user)
+    with sessions.begin() as db:
+        npc = db.query(GameFederationDB).filter_by(world_id=wid, is_npc=True).order_by(GameFederationDB.id).first()
+        _staff(db, wid, npc.id, n=10)
+        red, blue, reds, blues = _split_brands(db, wid, npc.id)
+        for t in db.query(ChampionshipDB).filter_by(federation_id=npc.id):
+            t.is_active = False
+        _title(db, wid, npc.id, reds[0])  # promotion-wide title held by Red wrestler
+        today = db.get(WorldDB, wid).current_game_date
+        case = _give_briefcase(db, wid, npc.id, blues[0], expires_on=today)  # last day, Blue holder
+        red_show = show_service.create_show(db, wid, npc.id, "NPC Red", game_date=today, brand_id=red.id)
+        show_service.book_match(db, red_show.id, wid, [reds[0], reds[1]], "singles")
+        _run(db, wid, red_show)
+        assert case.status == "held"
