@@ -76,6 +76,11 @@ class MatchType(str, enum.Enum):
     ROYAL_RUMBLE = "royal_rumble"
     TABLES = "tables"
     IRON_MAN = "iron_man"
+    HANDICAP = "handicap"
+    I_QUIT = "i_quit"
+    LAST_MAN_STANDING = "last_man_standing"
+    SIX_WAY = "six_way"
+    EIGHT_WAY = "eight_way"
 
 
 class MatchFinish(str, enum.Enum):

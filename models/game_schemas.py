@@ -534,7 +534,9 @@ class MatchBooking(BaseModel):
         min_length=2,
         description=(
             "List exactly two wrestlers for singles, three for triple_threat, or four for fatal_four_way. "
-            "For tag_team, list exactly four wrestlers: two for the first team, then two for the second."
+            "For tag_team, list exactly four wrestlers: two for the first team, then two for the second. "
+            "For handicap, list three or four: the first works alone against the rest. "
+            "i_quit and last_man_standing take two, six_way six and eight_way eight."
         ),
     )
     planned_winner_id: Optional[str] = None  # Promoter's planned finish

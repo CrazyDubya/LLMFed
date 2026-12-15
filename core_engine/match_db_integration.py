@@ -299,6 +299,7 @@ def simulate_match_from_db(
         rivalry_heat=rivalry_heat,
         show_momentum=show_momentum,
         venue_capacity=venue_capacity,
+        match_type=match.match_type,
     )
     simulator._trust_penalty = trust_penalty
     result = simulator.simulate(participant_states)

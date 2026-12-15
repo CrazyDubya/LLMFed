@@ -11,13 +11,40 @@ import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo'
 import { formatSlot, matchFormatLabel } from '../utils/showSlots';
 import { Skeleton } from '../components/ui';
 
-const MATCH_FORMATS = {
+interface MatchFormatInfo {
+  label: string;
+  count: number;
+  /** Most wrestlers allowed, when the format takes a range. */
+  max?: number;
+  /** Finishes this format allows; all four when missing. */
+  finishes?: string[];
+  hint?: string;
+}
+
+const MATCH_FORMATS: Record<string, MatchFormatInfo> = {
   singles: { label: 'Singles', count: 2 },
   tag_team: { label: 'Tag Team', count: 4 },
   triple_threat: { label: 'Triple Threat', count: 3 },
   fatal_four_way: { label: 'Fatal Four Way', count: 4 },
+  handicap: { label: 'Handicap (2-on-1 or 3-on-1)', count: 3, max: 4,
+    hint: 'The first wrestler you pick works alone against the rest.' },
+  i_quit: { label: 'I Quit', count: 2, finishes: ['i_quit'], hint: 'It only ends when someone says "I quit".' },
+  last_man_standing: { label: 'Last Man Standing', count: 2, finishes: ['ten_count'],
+    hint: 'It only ends when someone can\'t answer a ten count.' },
+  six_way: { label: 'Six-way', count: 6, finishes: ['pinfall', 'submission'], hint: 'One fall to a finish, no eliminations.' },
+  eight_way: { label: 'Eight-way', count: 8, finishes: ['pinfall', 'submission'], hint: 'One fall to a finish, no eliminations.' },
 };
 type MatchFormat = keyof typeof MATCH_FORMATS;
+
+const FINISH_LABELS: Record<string, string> = {
+  pinfall: 'Pinfall',
+  submission: 'Submission',
+  count_out: 'Count Out',
+  disqualification: 'Disqualification',
+  i_quit: 'I Quit',
+  ten_count: 'Ten Count',
+};
+const NORMAL_FINISHES = ['pinfall', 'submission', 'count_out', 'disqualification'];
 
 interface Wrestler {
   id: string;
@@ -115,11 +142,14 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [matchSlotId, setMatchSlotId] = useState<string | null>(null);
   const matchSlot = segments.find(segment => segment.id === matchSlotId && segment.slot);
   const activeMatchType = matchSlot?.slot?.match_type || matchType;
-  const standardFormat = MATCH_FORMATS[activeMatchType as MatchFormat];
+  const standardFormat: MatchFormatInfo | undefined = MATCH_FORMATS[activeMatchType as MatchFormat];
   const count = standardFormat?.count ?? 2;
+  const maxCount = standardFormat?.max ?? count;
   const label = standardFormat?.label ?? matchFormatLabel(activeMatchType);
   const variableCount = !standardFormat;
-  const hasRequiredParticipants = variableCount ? selectedWrestlers.length >= count : selectedWrestlers.length === count;
+  const hasRequiredParticipants = variableCount ? selectedWrestlers.length >= count
+    : selectedWrestlers.length >= count && selectedWrestlers.length <= maxCount;
+  const allowedFinishes = standardFormat?.finishes ?? NORMAL_FINISHES;
   const [plannedWinner, setPlannedWinner] = useState('');
   const [plannedFinish, setPlannedFinish] = useState('pinfall');
   const [stipulation, setStipulation] = useState('');
@@ -241,7 +271,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
     if (id === plannedWinner) setPlannedWinner('');
     setSelectedWrestlers(prev => {
       if (prev.includes(id)) return prev.filter(w => w !== id);
-      if (!variableCount && prev.length >= count) return prev;
+      if (!variableCount && prev.length >= maxCount) return prev;
       return [...prev, id];
     });
   };
@@ -256,7 +286,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         participant_ids: selectedWrestlers,
         match_type: activeMatchType,
         planned_winner_id: plannedWinner || undefined,
-        planned_finish: plannedFinish,
+        planned_finish: allowedFinishes.includes(plannedFinish) ? plannedFinish : allowedFinishes[0],
         stipulation: stipulation || undefined,
         is_title_match: isTitleMatch,
         championship_id: isTitleMatch ? selectedChampionship : undefined,
@@ -547,7 +577,10 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 {selectedMatchup && <span className="text-amber-400 ml-2">{selectedMatchup}</span>}
               </div>
               <p id="participants-hint" className="text-sm text-gray-400 mb-2">
-                Select {variableCount ? 'at least' : 'exactly'} {count} wrestlers for a {label.toLowerCase()} match.
+                {maxCount > count
+                  ? `Select ${count} or ${maxCount} wrestlers for a ${label.toLowerCase()} match.`
+                  : `Select ${variableCount ? 'at least' : 'exactly'} ${count} wrestlers for a ${label.toLowerCase()} match.`}
+                {standardFormat?.hint && <> {standardFormat.hint}</>}
               </p>
               <div className="mb-2">
                 <label htmlFor="participant-search" className="block text-xs text-gray-400 mb-1">
@@ -581,7 +614,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       key={w.id}
                       onClick={() => toggleWrestler(w.id)}
                       aria-pressed={isSelected}
-                      disabled={!variableCount && hasRequiredParticipants && !isSelected}
+                      disabled={!variableCount && selectedWrestlers.length >= maxCount && !isSelected}
                       className={`w-full text-left px-3 py-2 text-sm border-b border-gray-800 transition-colors ${
                         isSelected
                           ? 'bg-amber-900/30 text-amber-300'
@@ -632,14 +665,11 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             <div>
               <label htmlFor="segment-planned-finish" className="block text-sm text-gray-400 mb-1">Planned Finish</label>
               <select id="segment-planned-finish"
-                value={plannedFinish}
+                value={allowedFinishes.includes(plannedFinish) ? plannedFinish : allowedFinishes[0]}
                 onChange={e => setPlannedFinish(e.target.value)}
                 className="w-full bg-surface border border-gray-700 rounded p-2 text-white text-sm"
               >
-                <option value="pinfall">Pinfall</option>
-                <option value="submission">Submission</option>
-                <option value="count_out">Count Out</option>
-                <option value="disqualification">Disqualification</option>
+                {allowedFinishes.map(f => <option key={f} value={f}>{FINISH_LABELS[f] ?? f}</option>)}
               </select>
             </div>
 

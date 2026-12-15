@@ -45,6 +45,8 @@ FINISH_LABELS = {
     "count_out": "count-out",
     "disqualification": "disqualification",
     "no_contest": "no contest",
+    "i_quit": "I quit",
+    "ten_count": "ten count",
 }
 
 

@@ -197,6 +197,8 @@ STIPULATION_SPECIALIST_MAP = {
     "falls_count_anywhere": "hardcore_specialist",
     "extreme_rules": "hardcore_specialist",
     "street_fight": "hardcore_specialist",
+    "i_quit": "hardcore_specialist",
+    "last_man_standing": "hardcore_specialist",
 }
 
 # Stipulation bonus formula

@@ -303,6 +303,8 @@ FINISH_LINES = {
     "count_out": "{l} can't beat the count! {w} takes it by count-out.",
     "disqualification": "The bell's ringing, that's a disqualification! {w} wins, but nobody's happy.",
     "last_person_standing": "{l} can't answer the ten count! {w} is the last one standing!",
+    "ten_count": "{l} can't answer the ten count! {w} is the last man standing!",
+    "i_quit": "{l} says it! I QUIT! {w} wins!",
 }
 FINISH_DEFAULT = "It's over! {w} wins!"
 DRAW_LINE = "That's the time limit! Nobody wins this one."

@@ -73,7 +73,7 @@ GIMMICK_MATCH_CONFIG = {
     "Tables": {"match_type": "tables", "finish": "stipulation"},
     "Hell in a Cell": {"match_type": "hell_in_a_cell", "finish": "pinfall"},
     "No DQ": {"match_type": "singles", "finish": "pinfall"},
-    "Last Man Standing": {"match_type": "singles", "finish": "pinfall"},
+    "Last Man Standing": {"match_type": "last_man_standing", "finish": "ten_count"},
     "Iron Man": {"match_type": "iron_man", "finish": "pinfall"},
 }
 
@@ -438,6 +438,10 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
     is_tag_match = match_type == "tag_team"
     if is_tag_match and len(wrestler_ids) != 4:
         raise ValueError("Tag team matches require exactly four wrestlers")
+    from core_engine import match_rules
+    match_rules.check_size(match_type, len(wrestler_ids))
+    teams = (match_rules.handicap_teams(len(wrestler_ids)) if match_type == "handicap"
+             else [i // 2 if is_tag_match else None for i in range(len(wrestler_ids))])
 
     if len(set(wrestler_ids)) != len(wrestler_ids):
         raise ValueError("Match participants must be distinct")
@@ -475,6 +479,9 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
                 planned_finish = adjusted
                 break
 
+    # Each match type allows only some finishes (an I Quit match can't end by pinfall)
+    planned_finish = match_rules.finish_for(match_type, planned_finish)
+
     # Create match
     match = MatchDB(
         world_id=world_id,
@@ -494,7 +501,7 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
             match_id=match.id,
             wrestler_id=wid,
             role="competitor",
-            team=i // 2 if is_tag_match else None,
+            team=teams[i],
         ))
 
     if segment is None:
