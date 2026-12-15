@@ -304,7 +304,11 @@ def calculate_attendance(
     market_strength = (fed.regional_strength or {}).get(region, 50)
     regional_bonus = (market_strength - 50) / 500.0
 
-    fill_rate = base_fill + card_bonus + momentum_bonus + event_bonus + regional_bonus + noise
+    # The business office's ticket prices: cheap seats fill, dear seats pay.
+    from game_service import business_office
+    levers = business_office.ticket_levers(db, fed.id if fed else None)
+
+    fill_rate = base_fill + card_bonus + momentum_bonus + event_bonus + regional_bonus + noise + levers["fill"]
     fill_rate = min(1.0, max(loyalty_floor, fill_rate))
 
     capacity = show.capacity or 5000
@@ -314,7 +318,7 @@ def calculate_attendance(
     base_ticket = 15.0 + (fed.prestige / 100.0) * 60.0
     demand_multiplier = 0.8 + fill_rate * 0.4
     ppv_premium = 1.5 if show.show_type == "ppv" else 1.0
-    ticket_price = round(base_ticket * demand_multiplier * ppv_premium, 2)
+    ticket_price = round(base_ticket * demand_multiplier * ppv_premium * levers["price"], 2)
 
     gate_revenue = round(attendance * ticket_price, 2)
     return attendance, ticket_price, gate_revenue

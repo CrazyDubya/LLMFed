@@ -81,6 +81,49 @@ export interface FederationIntents {
   intents: WrestlerIntent[];
 }
 
+// Business office
+export type TicketLevel = 'cheap' | 'standard' | 'premium';
+export type ProductionLevel = 'lean' | 'standard' | 'lavish';
+
+export interface BusinessSponsor {
+  id: string;
+  name: string;
+  kind: 'family' | 'ratings' | 'local';
+  condition: string;
+  weekly: number;
+  status: 'offered' | 'signed' | 'left';
+  note?: string | null;
+  misses?: number;
+}
+
+export interface BusinessOffice {
+  federation_id: string;
+  budget: number;
+  ticket_level: TicketLevel;
+  production_level: ProductionLevel;
+  ticket_levels: Record<TicketLevel, { price: number; fill: number }>;
+  production_levels: Record<ProductionLevel, { weekly: number; rating: number }>;
+  tv_contract: {
+    network: string; weekly_fee: number; min_rating: number; strikes: number; strikes_to_cut: number; days_left: number;
+  } | null;
+  tv_talks: {
+    status: 'open' | 'walked' | 'signed'; network: string; offer: number; round: number; counters_left: number;
+    exec_line?: string; history: string[]; days_until_new_talks?: number;
+  } | null;
+  market_value: number;
+  recent_tv_rating: number | null;
+  recent_show_rating: number | null;
+  sponsors: BusinessSponsor[];
+  max_sponsors: number;
+  last_week: {
+    date: string;
+    income: Record<string, number>;
+    costs: Record<string, number>;
+    net: number;
+    notes: string[];
+  } | null;
+}
+
 // Contract renewals
 export type RenewalStatus = 'open' | 'offered' | 'countered' | 'signed' | 'walked' | 'released' | 'lapsed';
 
@@ -2187,6 +2230,25 @@ export const api = {
   answerPromoBattle: (worldId: string, battleId: string, content: string) =>
     request<PromoBattle>(`/worlds/${encodeURIComponent(worldId)}/promo-battles/${encodeURIComponent(battleId)}/answer`, {
       method: 'POST', body: JSON.stringify({ content }),
+    }),
+
+  // Business office
+  getBusinessOffice: (fedId: string, signal?: AbortSignal) =>
+    request<BusinessOffice>(`/federations/${encodeURIComponent(fedId)}/business`, { signal }),
+
+  setBusinessLevers: (fedId: string, levers: { ticket_level?: TicketLevel; production_level?: ProductionLevel }) =>
+    request<BusinessOffice>(`/federations/${encodeURIComponent(fedId)}/business/levers`, {
+      method: 'PUT', body: JSON.stringify(levers),
+    }),
+
+  tvMove: (fedId: string, move: 'open' | 'counter' | 'accept' | 'walk', ask?: number) =>
+    request<BusinessOffice>(`/federations/${encodeURIComponent(fedId)}/business/tv`, {
+      method: 'POST', body: JSON.stringify(ask === undefined ? { move } : { move, ask }),
+    }),
+
+  sponsorMove: (fedId: string, sponsorId: string, action: 'accept' | 'decline' | 'end') =>
+    request<BusinessOffice>(`/federations/${encodeURIComponent(fedId)}/business/sponsors`, {
+      method: 'POST', body: JSON.stringify({ sponsor_id: sponsorId, action }),
     }),
 
   // Contract renewals

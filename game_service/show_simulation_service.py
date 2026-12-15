@@ -296,6 +296,11 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
         )
     else:
         show.overall_rating = round(2.5 * prestige_factor, 1)
+    # Production values from the business office lift or dent every show a little.
+    from game_service import business_office
+    lift = business_office.production_lift(db, show.federation_id)
+    if lift:
+        show.overall_rating = round(min(5.0, max(0.0, show.overall_rating + lift)), 1)
 
     # --- Viewership model ---
     vs = _get_viewership_service()
@@ -325,6 +330,12 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
                 fed.weekly_revenue -= show.venue_cost
             if show.region:
                 grow_show_market(fed, show.region, show.overall_rating, attendance / (show.capacity or 5000))
+
+    # A family sponsor walks the moment a hardcore match airs.
+    if fed and match_segments:
+        from game_service import business_office
+        aired = db.query(MatchDB).filter(MatchDB.id.in_([s.match_id for s in match_segments])).all()
+        business_office.after_show(db, show, aired)
 
     # Dynamic prestige adjustment based on show performance
     if fed:

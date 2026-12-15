@@ -1,0 +1,229 @@
+import { useEffect, useState } from 'react';
+import {
+  api, type BusinessOffice, type BusinessSponsor, type ProductionLevel, type TicketLevel,
+} from '../api/client';
+import { getErrorMessage } from '../utils/errors';
+
+interface BusinessOfficePanelProps {
+  federationId: string;
+  /** Changes when the day moves on, so the office is read again. */
+  dayKey?: string | null;
+}
+
+const button = 'px-2 py-1 rounded border border-gray-700 text-xs text-gray-200 hover:border-amber-500 disabled:opacity-40';
+const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
+const signed = (n: number) => (n < 0 ? `-${money(-n)}` : money(n));
+
+const TICKET_NOTE: Record<TicketLevel, string> = {
+  cheap: 'Fills more seats, less per head',
+  standard: 'The usual prices',
+  premium: 'Fewer seats filled, more per head',
+};
+const PRODUCTION_NOTE: Record<ProductionLevel, string> = {
+  lean: 'Saves money, shows rate a little lower',
+  standard: 'The usual production',
+  lavish: 'Costs more, shows rate a little higher',
+};
+const LINE_LABELS: Record<string, string> = {
+  tv: 'TV deal', shows: 'Shows (gate, PPV, merch)', sponsors: 'Sponsors',
+  salaries: 'Salaries', operations: 'Running costs', production: 'Production',
+};
+
+/** Ticket prices, production, the TV deal and sponsors: the money levers a promoter can pull. */
+export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOfficePanelProps) {
+  const [office, setOffice] = useState<BusinessOffice | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [ask, setAsk] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.getBusinessOffice(federationId, controller.signal)
+      .then(data => { if (!controller.signal.aborted) { setOffice(data); setLoadError(''); } })
+      .catch(e => { if (!controller.signal.aborted) setLoadError(getErrorMessage(e)); });
+    return () => controller.abort();
+  }, [federationId, dayKey]);
+
+  if (loadError) return <p role="alert" className="text-sm text-red-400">{loadError}</p>;
+  if (!office) return <p className="text-sm text-gray-500">Opening the books…</p>;
+
+  const act = async (fn: () => Promise<BusinessOffice>) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      setOffice(await fn());
+      setAsk('');
+    } catch (e) {
+      setError(getErrorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const talks = office.tv_talks?.status === 'open' ? office.tv_talks : null;
+  const walked = office.tv_talks?.status === 'walked' ? office.tv_talks : null;
+  const deal = office.tv_contract;
+  const canOpenTalks = !talks && (!deal || deal.days_left <= 28) && !(walked && (walked.days_until_new_talks ?? 0) > 0);
+  const offers = office.sponsors.filter(s => s.status === 'offered');
+  const signedSponsors = office.sponsors.filter(s => s.status === 'signed');
+  const gone = office.sponsors.filter(s => s.status === 'left');
+
+  const sponsorLine = (s: BusinessSponsor) => (
+    <span><span className="text-gray-100">{s.name}</span>: {money(s.weekly)} a week. {s.condition}</span>
+  );
+
+  return (
+    <div className="space-y-4" data-testid="business-office">
+      {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+
+      <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-3" aria-labelledby="levers-heading">
+        <div className="flex items-baseline justify-between gap-2">
+          <h3 id="levers-heading" className="text-sm font-semibold text-amber-300">Tickets and production</h3>
+          <span className="text-xs text-gray-400">Bank: {signed(office.budget)}</span>
+        </div>
+        <fieldset className="space-y-1">
+          <legend className="text-xs text-gray-400">Ticket prices</legend>
+          <div className="flex flex-wrap gap-2">
+            {(Object.keys(office.ticket_levels) as TicketLevel[]).map(level => (
+              <button key={level} type="button" className={`${button} ${office.ticket_level === level ? 'border-amber-500 text-amber-200' : ''}`}
+                aria-pressed={office.ticket_level === level} disabled={busy}
+                onClick={() => act(() => api.setBusinessLevers(federationId, { ticket_level: level }))}>
+                {level[0].toUpperCase() + level.slice(1)}
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-gray-500">{TICKET_NOTE[office.ticket_level]}.</p>
+        </fieldset>
+        <fieldset className="space-y-1">
+          <legend className="text-xs text-gray-400">Production</legend>
+          <div className="flex flex-wrap gap-2">
+            {(Object.keys(office.production_levels) as ProductionLevel[]).map(level => {
+              const cost = office.production_levels[level].weekly;
+              return (
+                <button key={level} type="button" className={`${button} ${office.production_level === level ? 'border-amber-500 text-amber-200' : ''}`}
+                  aria-pressed={office.production_level === level} disabled={busy}
+                  onClick={() => act(() => api.setBusinessLevers(federationId, { production_level: level }))}>
+                  {level[0].toUpperCase() + level.slice(1)}{cost ? ` (${cost > 0 ? '+' : '-'}${money(Math.abs(cost))}/wk)` : ''}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-xs text-gray-500">{PRODUCTION_NOTE[office.production_level]}.</p>
+        </fieldset>
+      </section>
+
+      <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="tv-heading">
+        <h3 id="tv-heading" className="text-sm font-semibold text-amber-300">TV deal</h3>
+        {deal ? (
+          <p className="text-xs text-gray-300" data-testid="tv-contract">
+            {deal.network} pays {money(deal.weekly_fee)} a week for {deal.days_left} more days. Weekly shows need a
+            {' '}{deal.min_rating} rating or better: {deal.strikes} of {deal.strikes_to_cut} misses so far before
+            the fee is cut.
+          </p>
+        ) : (
+          <p className="text-xs text-gray-400">
+            You aren't on TV. Networks think your slot is worth about {money(office.market_value)} a week
+            {office.recent_tv_rating != null ? `, going by your recent ${office.recent_tv_rating} ratings` : ''}.
+          </p>
+        )}
+        {talks && (
+          <div className="space-y-2 border border-amber-700/50 rounded p-2" data-testid="tv-talks">
+            {talks.exec_line && <p className="text-xs italic text-amber-100">{talks.network}: {talks.exec_line}</p>}
+            <p className="text-xs text-gray-300">
+              On the table: {money(talks.offer)} a week for a year. You can counter {talks.counters_left} more
+              {talks.counters_left === 1 ? ' time' : ' times'}; push too far and they walk.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className={button} disabled={busy}
+                onClick={() => act(() => api.tvMove(federationId, 'accept'))}>Accept {money(talks.offer)}</button>
+              <label className="text-xs text-gray-400 flex items-center gap-1">
+                Ask $
+                <input type="number" min={talks.offer + 100} step={100} value={ask} aria-label="Weekly fee to ask for"
+                  onChange={e => setAsk(e.target.value)}
+                  className="w-24 bg-gray-900 border border-gray-700 rounded px-1 py-0.5 text-gray-100" />
+              </label>
+              <button type="button" className={button} disabled={busy || !ask || Number(ask) <= talks.offer}
+                onClick={() => act(() => api.tvMove(federationId, 'counter', Number(ask)))}>Counter</button>
+              <button type="button" className={button} disabled={busy}
+                onClick={() => act(() => api.tvMove(federationId, 'walk'))}>Walk away</button>
+            </div>
+          </div>
+        )}
+        {walked && (walked.days_until_new_talks ?? 0) > 0 && (
+          <p className="text-xs text-gray-500">
+            Talks with {walked.network} ended. The networks will talk again in {walked.days_until_new_talks} days.
+          </p>
+        )}
+        {canOpenTalks && (
+          <button type="button" className={button} disabled={busy}
+            onClick={() => act(() => api.tvMove(federationId, 'open'))}>
+            {deal ? 'Talk about a new deal' : 'Open talks with a network'}
+          </button>
+        )}
+      </section>
+
+      <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="sponsors-heading">
+        <h3 id="sponsors-heading" className="text-sm font-semibold text-amber-300">
+          Sponsors ({signedSponsors.length} of {office.max_sponsors})
+        </h3>
+        {offers.length === 0 && signedSponsors.length === 0 && gone.length === 0 && (
+          <p className="text-xs text-gray-500">No offers yet. Sponsors come calling on Sundays.</p>
+        )}
+        <ul className="space-y-2">
+          {offers.map(s => (
+            <li key={s.id} className="text-xs text-gray-300 space-y-1">
+              <p>Offer from {sponsorLine(s)}</p>
+              <div className="flex gap-2">
+                <button type="button" className={button} disabled={busy || signedSponsors.length >= office.max_sponsors}
+                  onClick={() => act(() => api.sponsorMove(federationId, s.id, 'accept'))}>Sign</button>
+                <button type="button" className={button} disabled={busy}
+                  onClick={() => act(() => api.sponsorMove(federationId, s.id, 'decline'))}>Turn down</button>
+              </div>
+            </li>
+          ))}
+          {signedSponsors.map(s => (
+            <li key={s.id} className="text-xs text-gray-300 flex flex-wrap items-center gap-2">
+              <span>Signed: {sponsorLine(s)}</span>
+              <button type="button" className={button} disabled={busy}
+                onClick={() => act(() => api.sponsorMove(federationId, s.id, 'end'))}>End deal</button>
+            </li>
+          ))}
+          {gone.map(s => (
+            <li key={s.id} className="text-xs text-gray-500">{s.name}: {s.note}</li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="books-heading">
+        <h3 id="books-heading" className="text-sm font-semibold text-amber-300">Last week's books</h3>
+        {office.last_week ? (
+          <>
+            <table className="w-full text-xs text-gray-300">
+              <tbody>
+                {Object.entries(office.last_week.income).map(([k, v]) => (
+                  <tr key={`in-${k}`}><td>{LINE_LABELS[k] ?? k}</td><td className="text-right text-green-400">{signed(v)}</td></tr>
+                ))}
+                {Object.entries(office.last_week.costs).filter(([, v]) => v !== 0).map(([k, v]) => (
+                  <tr key={`out-${k}`}><td>{LINE_LABELS[k] ?? k}</td><td className="text-right text-red-400">{signed(-v)}</td></tr>
+                ))}
+                <tr className="border-t border-gray-700 font-semibold">
+                  <td>Net for the week to {office.last_week.date}</td>
+                  <td className={`text-right ${office.last_week.net < 0 ? 'text-red-400' : 'text-green-400'}`}>{signed(office.last_week.net)}</td>
+                </tr>
+              </tbody>
+            </table>
+            {office.last_week.notes.length > 0 && (
+              <ul className="text-xs text-gray-400 list-disc pl-4">
+                {office.last_week.notes.map((n, i) => <li key={i}>{n}</li>)}
+              </ul>
+            )}
+          </>
+        ) : (
+          <p className="text-xs text-gray-500">The first sheet comes after Sunday's books close.</p>
+        )}
+      </section>
+    </div>
+  );
+}

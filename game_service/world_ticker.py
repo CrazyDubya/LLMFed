@@ -19,7 +19,7 @@ from game_service.ticker_query_helpers import (
     get_active_wrestlers, get_npc_federations, get_active_federations,
 )
 from game_service import (
-    backstage_talk_service, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
+    backstage_talk_service, business_office, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
     multiplayer_service, promoter_deal_service, rng, tick_feed,
 )
 from models.core_models import PlayerDB
@@ -622,8 +622,17 @@ class WorldTicker:
             total_salary = sum(c.salary_weekly for c in contracts)
 
             # Add TV deal income
+            operations = random.uniform(5000, 20000)  # Operating costs
             income = fed.tv_deal_value + fed.weekly_revenue
-            expenses = total_salary + random.uniform(5000, 20000)  # Operating costs
+            expenses = total_salary + operations
+            # The business office: sponsors, production, the TV contract's clause, last week's sheet.
+            office = business_office.settle_week(
+                self.db, self.world, fed, salaries=total_salary, operations=operations,
+                shows_net=fed.weekly_revenue or 0.0,
+                notify=lambda line, fid=fed.id: self._private_event(line, federation_ids=[fid]),
+            )
+            income += office["income"]
+            expenses += office["expense"]
 
             fed.budget += income - expenses
             fed.weekly_expenses = round(expenses, 2)

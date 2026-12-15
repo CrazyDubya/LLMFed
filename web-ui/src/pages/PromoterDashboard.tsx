@@ -29,6 +29,7 @@ import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
 import NewsTab from './promoter-tabs/NewsTab';
+import BusinessOfficePanel from '../components/BusinessOfficePanel';
 import BookShowForm from './promoter-tabs/BookShowForm';
 import ShowsList from './promoter-tabs/ShowsList';
 import ReignHistory from './promoter-tabs/ReignHistory';
@@ -605,6 +606,10 @@ export default function PromoterDashboard() {
             {federationId && <PressPanel worldId={worldId} dayKey={worldData?.current_game_date} />}
             <NewsTab news={news} worldId={worldId} />
           </div>
+        )}
+
+        {tab === 'business' && federationId && (
+          <BusinessOfficePanel federationId={federationId} dayKey={worldData?.current_game_date} />
         )}
 
         {tab === 'creative' && (
