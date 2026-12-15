@@ -439,6 +439,20 @@ def wrestler_accept(db: Session, renewal: ContractRenewalDB, game_date: str,
     return renewal
 
 
+def _agent_speaks(db: Session, renewal: ContractRenewalDB, salary: float) -> None:
+    """The wrestler's agent, if they have one, says their piece. The words never change the deal."""
+    from game_service import agent_voice
+    from models.career_models import CareerProfileDB
+    world = db.get(WorldDB, renewal.world_id)
+    wrestler = db.get(GameWrestlerDB, renewal.wrestler_id)
+    if world is None or wrestler is None:
+        return
+    profile = db.query(CareerProfileDB).filter_by(wrestler_id=wrestler.id).first()
+    style = (profile.agent if profile else None) or "none"
+    renewal.agent_line, _ = agent_voice.line(db, world, renewal, wrestler, style, salary,
+                                             db.get(GameFederationDB, renewal.federation_id))
+
+
 def wrestler_counter(db: Session, renewal: ContractRenewalDB, salary: float, game_date: str,
                      log_event: Callable) -> ContractRenewalDB:
     """A wrestler player asks for more. An AI federation decides at once; a player promoter later."""
@@ -447,6 +461,7 @@ def wrestler_counter(db: Session, renewal: ContractRenewalDB, salary: float, gam
         raise ValueError("They've given their final offer: accept it or walk.")
     salary = _salary(salary)
     renewal.counter_salary = salary
+    _agent_speaks(db, renewal, salary)
     if promoter_player(db, renewal) is not None:
         renewal.status, renewal.outcome = "countered", None
         return renewal
@@ -486,7 +501,7 @@ def serialize(db: Session, renewal: ContractRenewalDB) -> dict:
         "counter_salary": renewal.counter_salary, "length_weeks": renewal.length_weeks,
         "offers_made": renewal.offers_made, "offers_left": max(0, MAX_OFFERS - (renewal.offers_made or 0)),
         "deadline": renewal.deadline, "opened_date": renewal.opened_date,
-        "closed_date": renewal.closed_date, "outcome": renewal.outcome,
+        "closed_date": renewal.closed_date, "outcome": renewal.outcome, "agent_line": renewal.agent_line,
         # Another federation has bid for the wrestler for when this deal ends.
         "rival_bid": renewal.status in OPEN and _rival_bid_pending(db, renewal.contract_id),
     }

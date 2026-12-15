@@ -293,5 +293,6 @@ class ContractRenewalDB(Base):
     opened_date = Column(String(10), nullable=False)
     closed_date = Column(String(10), nullable=True)
     outcome = Column(Text, nullable=True)
+    agent_line = Column(Text, nullable=True)  # the wrestler's agent, in character, on their latest counter
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)

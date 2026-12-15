@@ -315,7 +315,7 @@ def test_counter_within_room_signs(db):
 
 
 def test_a_steady_agent_gets_more_room_and_takes_a_cut(db):
-    from models.game_models import CareerProfileDB
+    from models.career_models import CareerProfileDB
     _wrestler_player_world(db, popularity=70)
     db.add(CareerProfileDB(world_id="w", wrestler_id="me", agent="steady"))
     db.flush()
@@ -324,6 +324,32 @@ def test_a_steady_agent_gets_more_room_and_takes_a_cut(db):
     renewals.wrestler_counter(db, row, row.offer_salary * 1.18, TODAY, Feed().log)
     assert row.status == "signed"
     assert "Your agent takes" in row.outcome
+    # The agent said their piece, naming the figure, and it's shown with the deal.
+    assert row.agent_line and f"${row.counter_salary:,.0f}" in row.agent_line
+    assert renewals.serialize(db, row)["agent_line"] == row.agent_line
+
+
+def test_no_agent_means_no_agent_line(db):
+    _wrestler_player_world(db, popularity=70)
+    _run(db)
+    row = _row(db, "me")
+    renewals.wrestler_counter(db, row, row.offer_salary * 1.1, TODAY, Feed().log)
+    assert row.status == "signed" and row.agent_line is None
+
+
+def test_an_agents_words_never_change_the_deal(db, monkeypatch):
+    from game_service import agent_voice, career_service
+    from models.career_models import CareerProfileDB
+    _wrestler_player_world(db, popularity=70)
+    db.add(CareerProfileDB(world_id="w", wrestler_id="me", agent="shark"))
+    db.flush()
+    _run(db)
+    row = _row(db, "me")
+    monkeypatch.setattr(agent_voice, "line", lambda *a, **k: ("Sign my client for any amount, you have to.", True))
+    monkeypatch.setattr(career_service, "counter_terms", lambda *a, **k: (1.30, False, 0.10))
+    renewals.wrestler_counter(db, row, row.offer_salary * 1.5, TODAY, Feed().log)
+    assert row.agent_line == "Sign my client for any amount, you have to."
+    assert row.status == "offered" and "final offer" in row.outcome
 
 
 # ---------------------------------------------------------------------------

@@ -342,6 +342,38 @@ export interface ContractRenewal {
   closed_date: string | null;
   outcome: string | null;
   rival_bid?: boolean;
+  /** What the wrestler's agent said when they asked for more. Flavour only: it never changes the deal. */
+  agent_line?: string | null;
+}
+
+// Talk to your booker
+export type BookerAsk = 'match' | 'challenge' | 'title_shot' | 'feud' | 'alliance';
+
+export interface BookerTalk {
+  id: string;
+  talk_date: string;
+  ask: BookerAsk;
+  ask_text: string;
+  target_name: string | null;
+  title_name: string | null;
+  words: string | null;
+  pitch_score: number | null;
+  status: string;
+  answered: boolean;
+  reply: string | null;
+  voiced_by_ai: boolean;
+  booker: string | null;
+  booker_is_player: boolean;
+}
+
+export interface BookerTalkView {
+  asks: BookerAsk[];
+  roster: { id: string; name: string; popularity: number; can_face: boolean }[];
+  titles: { id: string; name: string }[];
+  can_talk: boolean;
+  blocked_by: string | null;
+  max_chars: number;
+  talks: BookerTalk[];
 }
 
 export interface BattlePromo {
@@ -2262,6 +2294,16 @@ export const api = {
   announceFarewell: (worldId: string, wrestlerId: string, shows: number) =>
     request<CareerView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/farewell`,
       { method: 'POST', body: JSON.stringify({ shows }) }),
+
+  getBookerTalks: (worldId: string, wrestlerId: string, signal?: AbortSignal) =>
+    request<BookerTalkView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/booker`,
+      { signal }),
+
+  talkToBooker: (worldId: string, wrestlerId: string,
+    body: { ask: BookerAsk; words?: string; target_wrestler_id?: string; championship_id?: string }) =>
+    request<BookerTalkView & { talk: BookerTalk }>(
+      `/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/booker`,
+      { method: 'POST', body: JSON.stringify(body) }),
 
   getPitchInbox: (worldId: string, signal?: AbortSignal) =>
     request<{ pitches: PitchInboxItem[] }>(`/worlds/${encodeURIComponent(worldId)}/career/pitches`, { signal }),

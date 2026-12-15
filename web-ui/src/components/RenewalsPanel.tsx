@@ -87,6 +87,9 @@ export default function RenewalsPanel({ federationId, dayKey }: { federationId: 
                     Another federation has made them an offer for when this deal ends. Sign them first to keep them.
                   </p>
                 )}
+                {row.agent_line && (
+                  <p className="mt-1 text-xs italic text-gray-300">Their agent: &ldquo;{row.agent_line}&rdquo;</p>
+                )}
                 {row.outcome && <p className="mt-1 text-xs text-amber-300">{row.outcome}</p>}
                 {row.status === 'offered' && (
                   <p className="mt-1 text-xs text-gray-400">You offered {money(row.offer_salary)}. Waiting on their answer.</p>

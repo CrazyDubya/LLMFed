@@ -18,7 +18,7 @@ from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, T
 from models.db_models import Base
 from models.ids import new_id
 
-__all__ = ["BackstageTalkDB"]
+__all__ = ["BackstageTalkDB", "BookerTalkDB"]
 
 
 def _utc_now():
@@ -52,4 +52,29 @@ class BackstageTalkDB(Base):
     promise_deadline = Column(String(10), nullable=True)
     promise_status = Column(String(10), nullable=True)  # open, kept, broken, void
     promise_closed_date = Column(String(10), nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
+
+
+class BookerTalkDB(Base):
+    """A wrestler player's word with their booker: an ask, in their own words, and the booker's answer.
+
+    The ask becomes a Locker Room request (``intent_id``). An AI booker answers at once; a player
+    promoter answers in the Locker Room, and their note is the reply. ``reply`` holds an AI booker's
+    words; a player promoter's answer is read from the request.
+    """
+    __tablename__ = "booker_talks"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
+    wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
+    talk_date = Column(String(10), nullable=False)
+    ask = Column(String(20), nullable=False)  # match, challenge, title_shot, feud, alliance
+    target_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
+    championship_id = Column(String, ForeignKey("championships.id"), nullable=True)
+    words = Column(Text, nullable=True)  # what the wrestler said
+    pitch_score = Column(Integer, nullable=True)  # 0-5, from the rules judge
+    intent_id = Column(String, ForeignKey("wrestler_intents.id"), nullable=True)
+    reply = Column(Text, nullable=True)  # an AI booker's answer
+    voiced_by_ai = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, default=_utc_now)
