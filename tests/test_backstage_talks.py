@@ -1,5 +1,8 @@
 """Backstage talks: outcomes from the rules, the wrestler's voice, promises kept and broken, and the routes."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
@@ -272,7 +275,7 @@ async def api(tmp_path, monkeypatch):
     db_path = tmp_path / "talks.db"
     engine = create_engine(f"sqlite:///{db_path}")
     auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
-    sessions = sessionmaker(bind=engine)
+    sessions = sessionmaker(bind=engine, autoflush=False)
     Base.metadata.create_all(engine)
     with sessions.begin() as db:
         _seed(db)
@@ -328,3 +331,37 @@ def test_talks_are_refused_politely_and_kept_from_rivals(api):
     assert client.post(url, headers=tokens["p"], json={"wrestler_id": "star", "approach": "praise"}).status_code == 200
     second = client.post(url, headers=tokens["p"], json={"wrestler_id": "star", "approach": "listen"})
     assert second.status_code == 409 and "next talk" in second.text
+
+
+def test_concurrent_talks_leave_only_one_open_promise(api, monkeypatch):
+    client, tokens, sessions = api
+    first_voicing = Event()
+    second_voicing = Event()
+    voice = talks._voice
+
+    def overlap_replies(*args, **kwargs):
+        if first_voicing.is_set():
+            second_voicing.set()
+        else:
+            first_voicing.set()
+            second_voicing.wait(timeout=1)
+        return voice(*args, **kwargs)
+
+    def promise():
+        return client.post("/game/federations/home/talks", headers=tokens["p"],
+                           json={"wrestler_id": "star", "approach": "promise_match"})
+
+    monkeypatch.setattr(talks, "_voice", overlap_replies)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(promise)
+        assert first_voicing.wait(timeout=5), "First talk did not reach the reply"
+        second = pool.submit(promise)
+        responses = [first.result(timeout=5), second.result(timeout=5)]
+
+    with sessions() as db:
+        open_promises = db.query(BackstageTalkDB).filter_by(
+            federation_id="home", wrestler_id="star", promise_status="open",
+        ).count()
+    assert (sorted(r.status_code for r in responses), open_promises) == ([200, 409], 1)
+    conflict = next(r for r in responses if r.status_code == 409)
+    assert "next talk" in conflict.json()["message"]

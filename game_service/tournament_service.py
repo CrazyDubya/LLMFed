@@ -45,6 +45,7 @@ class TournamentParticipant:
     losses: int = 0
     points: float = 0.0  # For round-robin
     entry_number: int = 0  # For Royal Rumble
+    draws: int = 0
 
 
 @dataclass
@@ -72,6 +73,12 @@ class TournamentMatch:
     participant_a_resolved: bool = True
     participant_b_resolved: bool = True
     active: bool = True
+    decider_entrant_ids: List[str] = field(default_factory=list)
+
+    def entrant_ids(self) -> List[str]:
+        return self.decider_entrant_ids or [
+            entrant for entrant in (self.participant_a_id, self.participant_b_id) if entrant is not None
+        ]
 
     def is_ready(self) -> bool:
         """Both participants are set and match hasn't been played."""
@@ -513,6 +520,56 @@ def record_double_forfeit(bracket: TournamentBracket, match_id: str) -> None:
         _resolve_single_elimination_walkovers(bracket)
 
 
+def record_round_robin_result(
+    bracket: TournamentBracket, match: TournamentMatch, winner_id: Optional[str], *, double_forfeit: bool = False,
+) -> None:
+    entrants = match.entrant_ids()
+    if (bracket.is_complete or match.status not in (MatchStatus.PENDING, MatchStatus.IN_PROGRESS)
+            or not entrants or (winner_id is not None and winner_id not in entrants)):
+        raise ValueError("Invalid round-robin result")
+
+    match.status = MatchStatus.COMPLETED
+    match.winner_id = winner_id
+    if len(entrants) == 2 and winner_id is not None:
+        match.loser_id = next(entrant for entrant in entrants if entrant != winner_id)
+    if match.stage == "decider":
+        bracket.winner_id = winner_id
+        bracket.is_complete = True
+        return
+
+    for participant in bracket.participants:
+        if participant.wrestler_id not in entrants:
+            continue
+        if participant.wrestler_id == winner_id:
+            participant.wins += 1
+            participant.points += 3
+        elif winner_id is not None or double_forfeit:
+            participant.losses += 1
+        else:
+            participant.draws += 1
+            participant.points += 1
+
+    unfinished = [bout.round_number for bout in bracket.matches if bout.status != MatchStatus.COMPLETED]
+    if unfinished:
+        bracket.current_round = min(unfinished)
+        return
+
+    leaders = _round_robin_groups(bracket)[0]
+    winner = leaders[0].wrestler_id if len(leaders) == 1 else _head_to_head_winner(bracket, leaders)
+    if winner is not None:
+        bracket.winner_id = winner
+        bracket.is_complete = True
+    else:
+        bracket.total_rounds += 1
+        bracket.current_round = bracket.total_rounds
+        entrant_ids = [participant.wrestler_id for participant in leaders]
+        bracket.matches.append(TournamentMatch(
+            round_number=bracket.current_round, match_number=len(bracket.matches) + 1,
+            participant_a_id=entrant_ids[0], participant_b_id=entrant_ids[1],
+            is_final=True, stage="decider", decider_entrant_ids=entrant_ids,
+        ))
+
+
 def record_match_result(
     bracket: TournamentBracket,
     match_id: str,
@@ -529,11 +586,21 @@ def record_match_result(
     if match.status == MatchStatus.COMPLETED:
         raise ValueError("Match already completed")
 
-    if winner_id not in (match.participant_a_id, match.participant_b_id):
+    if winner_id not in match.entrant_ids():
         raise ValueError(f"Winner '{winner_id}' is not a participant in this match")
 
     if bracket.format == TournamentFormat.DOUBLE_ELIMINATION:
         return _record_double_elimination_result(bracket, match, winner_id)
+
+    if bracket.format == TournamentFormat.ROUND_ROBIN:
+        record_round_robin_result(bracket, match, winner_id)
+        result = {
+            "match_id": match_id, "winner_id": winner_id, "loser_id": match.loser_id,
+            "round": match.round_number, "is_final": match.is_final, "tournament_complete": bracket.is_complete,
+        }
+        if bracket.is_complete:
+            result["tournament_winner_id"] = bracket.winner_id
+        return result
 
     # Record result
     match.winner_id = winner_id
@@ -548,8 +615,6 @@ def record_match_result(
     for p in bracket.participants:
         if p.wrestler_id == winner_id:
             p.wins += 1
-            if bracket.format == TournamentFormat.ROUND_ROBIN:
-                p.points += 3  # 3 points for a win
         elif p.wrestler_id == match.loser_id:
             p.losses += 1
             if bracket.format == TournamentFormat.SINGLE_ELIMINATION:
@@ -655,11 +720,35 @@ def _record_double_elimination_result(
     return result
 
 
+def _round_robin_groups(bracket: TournamentBracket) -> List[List[TournamentParticipant]]:
+    groups = {}
+    for participant in sorted(bracket.participants, key=lambda p: (-p.points, p.seed)):
+        groups.setdefault(participant.points, []).append(participant)
+    return list(groups.values())
+
+
+def _head_to_head_winner(bracket: TournamentBracket, tied: List[TournamentParticipant]) -> Optional[str]:
+    if len(tied) != 2:
+        return None
+    entrants = {participant.wrestler_id for participant in tied}
+    return next(
+        (match.winner_id for match in bracket.matches
+         if match.stage != "decider" and set(match.entrant_ids()) == entrants),
+        None,
+    )
+
+
 def get_standings(bracket: TournamentBracket) -> List[Dict[str, Any]]:
     """Get current tournament standings (especially useful for round-robin)."""
-    standings = []
-    for p in bracket.participants:
-        standings.append({
+    league = bracket.format == TournamentFormat.ROUND_ROBIN
+    participants = bracket.participants
+    if league:
+        participants = []
+        for group in _round_robin_groups(bracket):
+            winner = bracket.winner_id if not participants and bracket.winner_id else _head_to_head_winner(bracket, group)
+            participants.extend(sorted(group, key=lambda p: p.wrestler_id != winner))
+    standings = [
+        {
             "wrestler_id": p.wrestler_id,
             "name": p.name,
             "seed": p.seed,
@@ -667,11 +756,12 @@ def get_standings(bracket: TournamentBracket) -> List[Dict[str, Any]]:
             "losses": p.losses,
             "points": p.points,
             "eliminated": p.eliminated,
-        })
+            **({"draws": p.draws} if league else {}),
+        }
+        for p in participants
+    ]
 
-    if bracket.format == TournamentFormat.ROUND_ROBIN:
-        standings.sort(key=lambda s: (-s["points"], -s["wins"], s["losses"]))
-    else:
+    if not league:
         standings.sort(key=lambda s: (s["eliminated"], -s["wins"], s["seed"]))
 
     return standings

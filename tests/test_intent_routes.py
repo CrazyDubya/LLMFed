@@ -1,5 +1,6 @@
 """HTTP tests for the Locker Room inbox and a wrestler's own requests."""
 
+import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -9,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from agent_service.database import get_db, get_db_sync
 from api_gateway.main import app
 from api_gateway.security import create_access_token
+from game_service import llm_policy
 from models.db_models import Base
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, PlayerDB, StorylineDB, UserDB, WorldDB,
@@ -164,3 +166,119 @@ def test_only_the_federations_promoter_resolves(inbox):
                        json={"decision": "grant"}).status_code == 404
     assert client.post("/game/intents/title/resolve", headers=tokens["promoter"],
                        json={"decision": "maybe"}).status_code == 422
+
+
+@pytest.mark.parametrize("intent_type", ["feud_proposal", "alliance_proposal"])
+@pytest.mark.parametrize("settings,server_enabled,spent,expected", [
+    pytest.param({"mode": "off"}, True, 0, False, id="world-off"),
+    pytest.param({"mode": "full"}, False, 0, False, id="server-off"),
+    pytest.param({"mode": "full", "daily_budget_usd": 0}, True, 0, False, id="zero-budget"),
+    pytest.param({"mode": "full", "daily_budget_usd": 0.01}, True, 0.01, False, id="spent-budget"),
+    pytest.param({"mode": "full", "overrides": {"storyline_booker": False}},
+                 True, 0, False, id="disabled-feature"),
+    pytest.param({"mode": "key_moments"}, True, 0, True, id="key-moments"),
+    pytest.param({"mode": "full"}, True, 0, True, id="full"),
+])
+def test_grant_storyline_intent_obeys_world_policy(
+    inbox, monkeypatch, fake_llm, intent_type, settings, server_enabled, spent, expected,
+):
+    from models.core_models import WorldStateDB
+
+    client, tokens, sessions = inbox
+    with sessions.begin() as db:
+        llm_policy.set_settings(db.get(WorldDB, "w"), settings)
+        db.get(WrestlerIntentDB, "feud").intent_type = intent_type
+        if spent:
+            db.add(WorldStateDB(world_id="w", key=llm_policy.USAGE_KEY, value={
+                llm_policy._today(): {"calls": 1, "cost_usd": spent,
+                                      "by_feature": {"promo": {"calls": 1, "cost_usd": spent}}},
+            }))
+    monkeypatch.setenv("LLMFED_USE_LLM", "1" if server_enabled else "0")
+    fake_llm.cost_per_call = 0.01
+    kind = "feud" if intent_type == "feud_proposal" else "alliance"
+    fake_llm.queue(f"TYPE: {kind}\nNAME: Terms of Engagement\nDESCRIPTION: Foe and Star settle their future.")
+    response = client.post("/game/intents/feud/resolve", headers=tokens["promoter"], json={"decision": "grant"})
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "fulfilled"
+    assert len(fake_llm.calls) == int(expected)
+    with sessions() as db:
+        storyline = db.get(StorylineDB, response.json()["payload"]["storyline_id"])
+        assert storyline.storyline_type == kind
+        assert (storyline.name == "Terms of Engagement") is expected
+        today = llm_policy.usage_report(db, db.get(WorldDB, "w"))["today"]
+        assert today["calls"] == int(expected) + int(bool(spent))
+        assert today["cost_usd"] == pytest.approx(spent + 0.01 * int(expected))
+        assert today["by_feature"].get("storyline_booker", {}).get("calls", 0) == int(expected)
+    again = client.post("/game/intents/feud/resolve", headers=tokens["promoter"], json={"decision": "grant"})
+    assert again.status_code == 409
+    assert len(fake_llm.calls) == int(expected)
+    assert llm_policy.current_world_id() is None
+
+
+def test_storyline_service_reuses_outer_policy_budget(inbox, monkeypatch, fake_llm):
+    from game_service.storyline_service import create_storyline
+
+    _, _, sessions = inbox
+    monkeypatch.setenv("LLMFED_USE_LLM", "1")
+    fake_llm.cost_per_call = 0.01
+    with sessions.begin() as db:
+        world = db.get(WorldDB, "w")
+        llm_policy.set_settings(world, {"mode": "full", "daily_budget_usd": 0.01})
+        with llm_policy.world_scope(db, world):
+            create_storyline(db, "w", "home", ["foe", "star"])
+            create_storyline(db, "w", "home", ["foe", "mine"])
+            assert llm_policy.current_world_id() == "w"
+        assert llm_policy.current_world_id() is None
+    assert len(fake_llm.calls) == 1
+    with sessions() as db:
+        today = llm_policy.usage_report(db, db.get(WorldDB, "w"))["today"]
+        assert today["calls"] == 1
+        assert today["by_feature"]["storyline_booker"]["cost_usd"] == 0.01
+
+
+@pytest.mark.parametrize("target_enabled", [False, True])
+def test_storyline_service_uses_its_own_world_policy(inbox, monkeypatch, fake_llm, target_enabled):
+    from game_service.storyline_service import create_storyline
+
+    _, _, sessions = inbox
+    monkeypatch.setenv("LLMFED_USE_LLM", "1")
+    fake_llm.cost_per_call = 0.01
+    with sessions.begin() as db:
+        target = db.get(WorldDB, "w")
+        other = WorldDB(id="other", name="Another World")
+        db.add(other)
+        llm_policy.set_settings(target, {"mode": "full" if target_enabled else "off"})
+        llm_policy.set_settings(other, {"mode": "off" if target_enabled else "full"})
+        with llm_policy.world_scope(db, other):
+            create_storyline(db, "w", "home", ["foe", "star"])
+            assert llm_policy.current_world_id() == "other"
+    assert len(fake_llm.calls) == int(target_enabled)
+    assert llm_policy.current_world_id() is None
+    with sessions() as db:
+        assert llm_policy.usage_report(db, db.get(WorldDB, "w"))["today"]["calls"] == int(target_enabled)
+        assert llm_policy.usage_report(db, db.get(WorldDB, "other"))["today"]["calls"] == 0
+
+
+def test_storyline_unknown_world_never_calls_provider(inbox, monkeypatch, fake_llm):
+    from game_service.storyline_service import create_storyline
+
+    _, _, sessions = inbox
+    monkeypatch.setenv("LLMFED_USE_LLM", "1")
+    with sessions() as db:
+        with pytest.raises(ValueError, match="World not found"):
+            create_storyline(db, "missing", "home", [])
+    assert fake_llm.calls == []
+
+
+def test_authored_storyline_keeps_its_description_with_ai_on(inbox, monkeypatch, fake_llm):
+    from game_service.storyline_service import create_storyline
+
+    _, _, sessions = inbox
+    monkeypatch.setenv("LLMFED_USE_LLM", "1")
+    with sessions.begin() as db:
+        llm_policy.set_settings(db.get(WorldDB, "w"), {"mode": "full"})
+        storyline = create_storyline(db, "w", "home", ["foe", "star"],
+                                     name="Their Story", description="They chose these terms.")
+        assert storyline.name == "Their Story"
+        assert storyline.description == "They chose these terms."
+    assert fake_llm.calls == []

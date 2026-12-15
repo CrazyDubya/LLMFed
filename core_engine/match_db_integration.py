@@ -123,7 +123,7 @@ def simulate_match_from_db(
             continue
 
         morale = wrestler.morale if wrestler.morale is not None else 50
-        conditioning = getattr(stats, "conditioning_level", 70) or 70
+        conditioning = stats.conditioning_level if stats.conditioning_level is not None else 70
         stat_modifier = _build_stat_modifiers(morale, wrestler, conditioning)
 
         # Stipulation specialists get a boost in their match type (cage,
@@ -204,8 +204,8 @@ def simulate_match_from_db(
                     manager_id=mgr.id,
                     manager_name=mgr.name,
                     client_wrestler_id=p_state.wrestler_id,
-                    interference_skill=mgr.interference_skill or 50,
-                    cunning=mgr.cunning or 50,
+                    interference_skill=mgr.interference_skill if mgr.interference_skill is not None else 50,
+                    cunning=mgr.cunning if mgr.cunning is not None else 50,
                     specialization=bond.specialization or "all_around",
                 ))
     except Exception:
@@ -260,7 +260,7 @@ def simulate_match_from_db(
         for p_state in participant_states:
             wrestler = wrestlers_by_id.get(p_state.wrestler_id)
             if wrestler:
-                p_state._morale = wrestler.morale or 50
+                p_state._morale = wrestler.morale if wrestler.morale is not None else 50
                 # Get max frustration from active goals
                 p_state._frustration = frustration_by_id.get(p_state.wrestler_id, 0)
                 # Get ego from backstory

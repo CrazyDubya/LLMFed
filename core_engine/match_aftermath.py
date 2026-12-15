@@ -126,7 +126,9 @@ def _get_relationship(db: Session, world_id: str, id1: str, id2: str):
     ).first()
 
 
-def process_match_aftermath(db: Session, match: MatchDB, game_date: str) -> GameNarrativeLogDB | None:
+def process_match_aftermath(
+    db: Session, match: MatchDB, game_date: str, *, alignment_turns: list[GameNarrativeLogDB] | None = None,
+) -> GameNarrativeLogDB | None:
     """Process all consequences of a completed match and return its title-change event, if any."""
     if not match.is_completed or not match.winner_id:
         return
@@ -169,7 +171,9 @@ def process_match_aftermath(db: Session, match: MatchDB, game_date: str) -> Game
     _update_tag_team_records(db, match, participants)
 
     # 8. Alignment momentum shifts
-    _update_alignment_momentum(db, match, winners, losers, game_date)
+    turns = _update_alignment_momentum(db, match, winners, losers, game_date)
+    if alignment_turns is not None:
+        alignment_turns.extend(turns)
 
     # 9. Career highlights (Group 5) and specialization growth (Group 6)
     _post_match_lifecycle(db, match, participants, game_date)
@@ -439,10 +443,11 @@ def _update_tag_team_records(db: Session, match: MatchDB, participants: list):
 
 
 def _update_alignment_momentum(db: Session, match: MatchDB,
-                               winners: list, losers: list, game_date: str):
+                               winners: list, losers: list, game_date: str) -> list[GameNarrativeLogDB]:
     """Shift alignment momentum based on how the match played out."""
     # Clean wins push toward face, dirty finishes push toward heel
     is_clean = match.finish_type in ("pinfall", "submission")
+    turns = []
 
     for wp in winners:
         w = _get_wrestler(db, wp.wrestler_id)
@@ -453,7 +458,8 @@ def _update_alignment_momentum(db: Session, match: MatchDB,
         else:
             w.alignment_momentum = max(-MOMENTUM_MAX, (w.alignment_momentum or 0) + MOMENTUM_DIRTY_WIN)
 
-        _check_alignment_turn(db, w, game_date, match.world_id)
+        if turn := _check_alignment_turn(db, w, game_date):
+            turns.append(turn)
 
     for lp in losers:
         w = _get_wrestler(db, lp.wrestler_id)
@@ -465,11 +471,13 @@ def _update_alignment_momentum(db: Session, match: MatchDB,
         else:
             w.alignment_momentum = min(MOMENTUM_MAX, (w.alignment_momentum or 0) + MOMENTUM_SYMPATHY)
 
-        _check_alignment_turn(db, w, game_date, match.world_id)
+        if turn := _check_alignment_turn(db, w, game_date):
+            turns.append(turn)
+    return turns
 
 
-def _execute_alignment_turn(db: Session, wrestler: GameWrestlerDB,
-                            new_alignment: str, game_date: str, world_id: str):
+def execute_alignment_turn(db: Session, wrestler: GameWrestlerDB,
+                           new_alignment: str, game_date: str) -> GameNarrativeLogDB:
     """Execute an alignment turn — shared logic for face/heel transitions."""
     wrestler.alignment = new_alignment
     wrestler.alignment_momentum = 0
@@ -482,28 +490,31 @@ def _execute_alignment_turn(db: Session, wrestler: GameWrestlerDB,
         event_type = "face_turn"
         narrative = f"THE CROWD GOES WILD! {wrestler.name} has turned babyface!"
 
-    db.add(GameNarrativeLogDB(
-        world_id=world_id, game_date=game_date, tick=0,
+    event = GameNarrativeLogDB(
+        world_id=wrestler.world_id, game_date=game_date, tick=0,
         event_type=event_type,
         description=narrative,
         involved_entities=[wrestler.id], importance=9,
-    ))
+    )
+    db.add(event)
     db.add(WrestlerHistoryDB(
         wrestler_id=wrestler.id, game_date=game_date,
         event_type=event_type,
         description=f"{wrestler.name} turned {new_alignment}",
     ))
+    return event
 
 
 def _check_alignment_turn(db: Session, wrestler: GameWrestlerDB,
-                          game_date: str, world_id: str):
+                          game_date: str) -> GameNarrativeLogDB | None:
     """Check if alignment momentum has crossed the threshold for a turn."""
     momentum = wrestler.alignment_momentum or 0
 
     if wrestler.alignment == "face" and momentum <= FACE_TO_HEEL_THRESHOLD:
-        _execute_alignment_turn(db, wrestler, "heel", game_date, world_id)
-    elif wrestler.alignment == "heel" and momentum >= HEEL_TO_FACE_THRESHOLD:
-        _execute_alignment_turn(db, wrestler, "face", game_date, world_id)
+        return execute_alignment_turn(db, wrestler, "heel", game_date)
+    if wrestler.alignment == "heel" and momentum >= HEEL_TO_FACE_THRESHOLD:
+        return execute_alignment_turn(db, wrestler, "face", game_date)
+    return None
 
 
 def get_chemistry_bonus(db: Session, world_id: str,

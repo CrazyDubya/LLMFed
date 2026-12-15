@@ -20,7 +20,7 @@ router = APIRouter(prefix="/game/worlds/{world_id}/federations/{federation_id}/t
 
 class TournamentCreate(BaseModel):
     name: str
-    format: Literal["single_elimination", "double_elimination"]
+    format: Literal["single_elimination", "double_elimination", "round_robin"]
     wrestler_ids: list[str] = Field(min_length=2)
 
 

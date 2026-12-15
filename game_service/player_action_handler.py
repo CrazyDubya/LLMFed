@@ -15,7 +15,7 @@ from typing import Callable
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from game_service.show_service import link_ppv_show, validate_show_date
+from game_service.show_service import link_ppv_show, show_market_fields, validate_show_date
 from models.game_models import (
     WorldDB, PlayerActionDB, GameWrestlerDB,
     WrestlerStatsDB, ContractDB, ShowDB, StorylineDB,
@@ -317,6 +317,7 @@ class PlayerActionHandler:
             venue=booking.venue,
             capacity=booking.capacity,
             game_date=booking.game_date,
+            **show_market_fields(booking.show_type, booking.region, booking.capacity),
         )
         self.db.add(show)
         self.db.flush()

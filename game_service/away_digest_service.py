@@ -24,7 +24,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from game_service import llm_policy
 from models.core_models import PlayerDB, WorldDB
@@ -98,7 +98,7 @@ def _show_lines(db: Session, world_id: str, federation_id: str, since: str, unti
 
 
 def _match_lines(db: Session, world_id: str, wrestler_id: str, since: str, until: str) -> List[str]:
-    rows = db.query(MatchDB, ShowDB).join(
+    rows = db.query(MatchDB, ShowDB, MatchParticipantDB).options(selectinload(MatchDB.participants)).join(
         ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id,
     ).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).join(
         MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id,
@@ -108,16 +108,17 @@ def _match_lines(db: Session, world_id: str, wrestler_id: str, since: str, until
         ShowDB.game_date > since, ShowDB.game_date <= until,
     ).order_by(ShowDB.game_date, MatchDB.id).all()
     opponents: Dict[str, List[str]] = {}
-    for match, _show in rows:
-        opponents[match.id] = [wid for (wid,) in db.query(MatchParticipantDB.wrestler_id).filter(
-            MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor",
-            MatchParticipantDB.wrestler_id != wrestler_id,
-        ).order_by(MatchParticipantDB.id)]
+    for match, _show, participant in rows:
+        opponents[match.id] = [
+            other.wrestler_id for other in match.participants
+            if other.role == "competitor" and other.wrestler_id != wrestler_id
+            and (participant.team is None or other.team != participant.team)
+        ]
     names = _names(db, [w for ws in opponents.values() for w in ws])
     lines = []
-    for match, show in rows:
+    for match, show, participant in rows:
         against = " and ".join(names.get(w, "someone") for w in opponents[match.id]) or "the field"
-        if match.winner_id == wrestler_id:
+        if participant.is_winner:
             verdict = "Beat"
         elif match.winner_id is None:
             verdict = "No winner against"

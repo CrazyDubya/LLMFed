@@ -1,0 +1,1 @@
+- **Cancel PPVs when all matches scratch**: If none of the booked matches can run because their wrestlers are unavailable, the PPV is canceled without gate revenue or pay-per-view buys.

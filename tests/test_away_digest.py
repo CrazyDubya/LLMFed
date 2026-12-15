@@ -278,6 +278,44 @@ def test_a_wrestler_player_sees_their_matches_and_offers(api):
     assert digest["sections"]["lost"]["lines"] == []
 
 
+def _tag_match_digest(api, player_won):
+    as_user, sessions = api
+    world_id = _shared_world(as_user, guest="wrestler")
+    _digest(as_user, WRESTLER, world_id)
+    _, date = _skip_days(sessions, world_id, 2)
+    day1 = _plus(date, 1)
+    with sessions.begin() as db:
+        me = _player(db, world_id, WRESTLER).wrestler_id
+        host_fed = _player(db, world_id, HOST).federation_id
+        partner, first_rival, second_rival = [
+            GameWrestlerDB(world_id=world_id, name=name)
+            for name in ("Golden Bull", "Red Falcon", "Blue Wolf")
+        ]
+        db.add_all([partner, first_rival, second_rival])
+        db.flush()
+        winning_team = 0 if player_won else 1
+        finisher = partner if player_won else first_rival
+        show = ShowDB(world_id=world_id, federation_id=host_fed, name="Host Weekly", game_date=day1,
+                      is_completed=True)
+        match = MatchDB(world_id=world_id, match_type="tag_team", is_completed=True, winner_id=finisher.id)
+        db.add_all([show, match])
+        db.flush()
+        db.add(ShowSegmentDB(show_id=show.id, position=1, segment_type="match", match_id=match.id))
+        db.add_all([
+            MatchParticipantDB(match_id=match.id, wrestler_id=wrestler_id, role="competitor",
+                               team=team, is_winner=team == winning_team)
+            for wrestler_id, team in ((me, 0), (partner.id, 0), (first_rival.id, 1), (second_rival.id, 1))
+        ])
+
+    return _digest(as_user, WRESTLER, world_id)["sections"]["results"]["lines"], day1
+
+
+@pytest.mark.parametrize(("player_won", "verdict"), [(True, "Beat"), (False, "Lost to")], ids=["win", "loss"])
+def test_a_wrestler_player_sees_only_opponents_in_tag_match_results(api, player_won, verdict):
+    lines, date = _tag_match_digest(api, player_won)
+    assert lines == [f"{verdict} Red Falcon and Blue Wolf at Host Weekly on {date}."]
+
+
 def test_your_own_advance_counts_as_seen_but_not_for_the_others(api):
     as_user, sessions = api
     world_id = _shared_world(as_user)

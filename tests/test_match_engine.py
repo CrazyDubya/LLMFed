@@ -304,7 +304,7 @@ class TestSimulateMatchFromDB:
         states = {state.wrestler_id: state for state in captured}
         for index, wrestler in enumerate(wrestlers):
             state = states[wrestler.id]
-            assert state._morale == (50 if index == 0 else 65)
+            assert state._morale == (0 if index == 0 else 65)
             assert state._frustration == (73 if populated and index == 0 else 0)
             if populated and index < 2:
                 assert state.stats["ego"] == (0 if index == 0 else 50)

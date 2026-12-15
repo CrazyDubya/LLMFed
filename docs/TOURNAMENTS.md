@@ -3,11 +3,11 @@
 ## Promoter tournaments
 
 Open **Tournaments** from the promoter dashboard. Select active roster wrestlers
-in seed order and choose single or double elimination. Book each ready bout on
-one of your pending shows. Booking adds a singles match to that show's card;
-only the simulated result (or a forfeit) advances the bracket.
+in seed order and choose single elimination, double elimination, or round robin.
+Book each ready bout on one of your pending shows. Only the simulated result
+(or a forfeit) advances the tournament.
 
-A draw frees the same bout to be booked on a later show. If an entrant is injured
+In elimination tournaments, a draw frees the same bout to be booked on a later show. If an entrant is injured
 or retired at bell time, the opponent advances by forfeit. If both are
 unavailable, both are eliminated; there is no champion if no finalist remains.
 
@@ -15,6 +15,19 @@ The API lives at `/game/worlds/{world_id}/federations/{federation_id}/tournament
 List and create at that path; get a bracket at `/{tournament_id}`; add a bout
 to a card with `POST /{tournament_id}/bouts/{bout_id}/book` and a `show_id`.
 Only the federation's promoter can create or book its tournaments.
+
+## Round robin
+
+One league takes two to six entrants and schedules one singles bout per pair
+(up to 15 league bouts). A win is worth 3 points, a draw 1 each and a loss 0.
+A single forfeit counts as a win for the available entrant; a double forfeit
+awards neither entrant points. Neither result removes entrants from the league.
+
+Two wrestlers tied on points are ordered by their head-to-head result when it
+was decisive. If first place is still tied after all league bouts, book the
+first-place decider on an upcoming show. It includes all tied leaders, and its
+winner is the champion without changing league points. Rebook a drawn decider
+on a later show.
 
 ## Double elimination
 

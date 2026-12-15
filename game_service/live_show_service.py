@@ -149,7 +149,7 @@ def call_audible(db: Session, world: WorldDB, show: ShowDB, kind: str,
             raise LiveShowError("That's already the planned finish")
         old = db.get(GameWrestlerDB, match.winner_id) if match.winner_id else None
         if old is not None:
-            old.morale = max(0, (old.morale or 50) - CHANGE_FINISH_MORALE)
+            old.morale = max(0, (50 if old.morale is None else old.morale) - CHANGE_FINISH_MORALE)
         match.winner_id = wrestler_id
         entry.update(wrestler_id=wrestler_id, was=old.id if old else None,
                      summary=f"Changed the finish: {_name(db, wrestler_id)} goes over"
@@ -242,6 +242,7 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
     done = set(state.get("done", []))
     nxt = sim.next_segment(segments, state) if state and not show.is_completed else None
     audibles = state.get("audibles") or {}
+    pending_promos = state.get("pending_promos", {})
     rows = []
     for seg in segments:
         ran = seg.id in done
@@ -251,7 +252,7 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
             "type": seg.segment_type,
             "title": _segment_title(db, seg, names),
             "status": "done" if ran else ("next" if nxt is not None and seg.id == nxt.id else "waiting"),
-            "rating": seg.rating if ran else None,
+            "rating": pending_promos.get(seg.id, seg.rating) if ran else None,
             "crowd": seg.crowd_reaction if ran else None,
             "audible": (audibles.get(seg.id) or {}).get("summary"),
             "reactions": (state.get("reactions") or {}).get(seg.id, {}) if ran else {},
