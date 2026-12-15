@@ -27,6 +27,7 @@ from core_engine.match_constants import (
     HIGHLIGHT_DAMAGE_THRESHOLD,
 )
 from game_service.manager_service import RingsideManagers
+from core_engine import match_rules
 
 logger = logging.getLogger(__name__)
 
@@ -363,7 +364,7 @@ def simulate_match_from_db(
     winner = next((p for p in participants_db if p.wrestler_id == result.winner_id), None)
     for p in participants_db:
         p.is_winner = winner is not None and (
-            p is winner or (match.match_type == "tag_team" and p.team is not None and p.team == winner.team)
+            p is winner or (match_rules.is_team_match(match.match_type) and p.team is not None and p.team == winner.team)
         )
         p.performance_rating = result.match_rating
 

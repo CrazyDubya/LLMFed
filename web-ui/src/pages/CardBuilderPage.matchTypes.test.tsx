@@ -54,3 +54,17 @@ it('takes three or four wrestlers for a handicap match', async () => {
     match_type: 'handicap', participant_ids: ['0', '1', '2', '3'],
   }));
 });
+
+it('books a mixed tag gimmick match with four wrestlers in two teams', async () => {
+  const { bookMatch } = renderCardBuilder();
+  fireEvent.change(await screen.findByLabelText('Match Type'), { target: { value: 'mixed_tag' } });
+  expect(screen.getByText(/each team is a man and a woman/)).toBeTruthy();
+  for (const name of ['Avery', 'Blake', 'Casey', 'Drew']) {
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(name) }));
+  }
+  expect(screen.getByText(/Avery & Blake vs\.? Casey & Drew/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Book Match (4 wrestlers)' }));
+  expect(bookMatch).toHaveBeenCalledWith(expect.objectContaining({
+    match_type: 'mixed_tag', participant_ids: ['0', '1', '2', '3'],
+  }));
+});
