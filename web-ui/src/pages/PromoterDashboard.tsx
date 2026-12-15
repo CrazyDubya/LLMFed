@@ -32,6 +32,7 @@ import NewsTab from './promoter-tabs/NewsTab';
 import BusinessOfficePanel from '../components/BusinessOfficePanel';
 import AssistantPanel from '../components/AssistantPanel';
 import BriefcasePanel from '../components/BriefcasePanel';
+import WorkshopPanel from '../components/WorkshopPanel';
 import BookShowForm from './promoter-tabs/BookShowForm';
 import ShowsList from './promoter-tabs/ShowsList';
 import ReignHistory from './promoter-tabs/ReignHistory';
@@ -612,6 +613,10 @@ export default function PromoterDashboard() {
         )}
 
         {tab === 'assistant' && federationId && <AssistantPanel federationId={federationId} />}
+
+        {tab === 'workshop' && federationId && (
+          <WorkshopPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+        )}
 
         {tab === 'business' && federationId && (
           <BusinessOfficePanel federationId={federationId} dayKey={worldData?.current_game_date} />
