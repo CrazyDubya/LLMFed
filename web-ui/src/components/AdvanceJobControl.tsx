@@ -7,14 +7,20 @@ interface Props {
   worldId: string;
   /** The world's live feed, newest first. Progress arrives as `advance` messages. */
   events: WorldEvent[];
+  wsConnected?: boolean;
   disabled?: boolean;
 }
 
 /** Keep whichever copy of the same job is further along. */
 function newer(prev: AdvanceJob | null, next: AdvanceJob): AdvanceJob {
-  if (prev && prev.id === next.id && (prev.status !== 'running' || prev.days_done > next.days_done)) return prev;
+  if (prev && prev.id === next.id) {
+    if (prev.status !== 'running' || prev.days_done > next.days_done) return prev;
+    if (prev.stop_requested && !next.stop_requested) return { ...next, stop_requested: true };
+  }
   return next;
 }
+
+const POLL_INTERVAL_MS = 2000;
 
 function outcome(job: AdvanceJob): string {
   if (job.status === 'failed') return job.error || 'The advance stopped early. The days before it were kept.';
@@ -24,7 +30,7 @@ function outcome(job: AdvanceJob): string {
 }
 
 /** Advance to the day before the next PPV, in the background, with a progress bar and Stop. */
-export default function AdvanceJobControl({ worldId, events, disabled }: Props) {
+export default function AdvanceJobControl({ worldId, events, wsConnected, disabled }: Props) {
   const [job, setJob] = useState<AdvanceJob | null>(null);
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
@@ -43,6 +49,32 @@ export default function AdvanceJobControl({ worldId, events, disabled }: Props) 
     if (latest && latest.world_id === worldId) setJob(prev => newer(prev, latest));
   }, [latest, worldId]);
 
+  const runningJobId = job?.world_id === worldId && job.status === 'running' ? job.id : null;
+  useEffect(() => {
+    if (!runningJobId) return;
+
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const current = await api.getAdvance(worldId);
+        if (live && current) {
+          setJob(prev => prev?.id === runningJobId ? newer(prev, current) : prev);
+        }
+      } catch {
+        // A failed status check should not interrupt the advance or stop future checks.
+      } finally {
+        if (live) timer = setTimeout(refresh, POLL_INTERVAL_MS);
+      }
+    };
+
+    timer = setTimeout(refresh, wsConnected ? 0 : POLL_INTERVAL_MS);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [runningJobId, worldId, wsConnected]);
+
   const start = async () => {
     setStarting(true);
     setError('');
@@ -57,6 +89,7 @@ export default function AdvanceJobControl({ worldId, events, disabled }: Props) 
   };
 
   const stop = async () => {
+    setError('');
     try {
       const stopping = await api.stopAdvance(worldId);
       setJob(prev => newer(prev, stopping));
@@ -65,7 +98,7 @@ export default function AdvanceJobControl({ worldId, events, disabled }: Props) 
     }
   };
 
-  if (job?.status === 'running') {
+  if (runningJobId && job) {
     const label = job.ppv_name ? `Advancing to ${job.ppv_name}` : 'Advancing';
     return (
       <div className="flex items-center gap-2 text-sm text-gray-300" role="status">
@@ -78,11 +111,12 @@ export default function AdvanceJobControl({ worldId, events, disabled }: Props) 
         >
           {job.stop_requested ? 'Stopping...' : 'Stop'}
         </button>
+        {error && <span className="text-xs text-red-400" role="alert">{error}</span>}
       </div>
     );
   }
 
-  const note = error || (job ? outcome(job) : '');
+  const note = job ? outcome(job) : '';
   return (
     <div className="flex items-center gap-2">
       <button
@@ -92,7 +126,8 @@ export default function AdvanceJobControl({ worldId, events, disabled }: Props) 
       >
         To next PPV
       </button>
-      {note && <span className={`text-xs ${error || job?.status === 'failed' ? 'text-red-400' : 'text-gray-400'}`} role={error ? 'alert' : undefined}>{note}</span>}
+      {error && <span className="text-xs text-red-400" role="alert">{error}</span>}
+      {note && <span className={`text-xs ${job?.status === 'failed' ? 'text-red-400' : 'text-gray-400'}`}>{note}</span>}
     </div>
   );
 }
