@@ -45,7 +45,7 @@ def db():
 
 
 def _world(db):
-    world = create_world(db, "Live", world_config={"seed": SEED})
+    world = create_world(db, "Live", world_config={"seed": SEED, "intergender": True})
     db.flush()
     feds = db.query(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.name).all()
     fed = next(f for f in feds if len(intent_service.roster(db, world.id, f.id)) >= 7)

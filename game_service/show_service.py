@@ -450,8 +450,13 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
     missing = [wid for wid in wrestler_ids if wid not in wrestlers]
     if missing:
         raise ValueError(f"Wrestlers not found in this world: {', '.join(missing)}")
-    from game_service import brand_service
+    from game_service import brand_service, divisions
     brand_service.check_booking(db, show, wrestler_ids)
+    divisions.check_match(
+        [wrestlers[wid] for wid in wrestler_ids],
+        divisions.intergender(db.get(WorldDB, world_id)),
+        championship if championship_id else None,
+    )
     if not allow_inactive and any(not wrestler.is_active for wrestler in wrestlers.values()):
         raise ValueError("Match participants must be active")
     if planned_winner_id and planned_winner_id not in wrestlers:
@@ -811,6 +816,8 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
         push_map[p.wrestler_id] = p
 
     show = _require_open_show(db, show.id)
+    from game_service import divisions
+    mixed = divisions.intergender(db.get(WorldDB, show.world_id))
 
     # If this is a PPV with planned matches, book those first
     if ppv_event and (ppv_event.planned_main_event or ppv_event.planned_matches):
@@ -846,10 +853,12 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
         # Find available pairs from the storyline
         available = [wid for wid in sl_wrestler_ids
                      if wid in wrestler_ids and wid not in used]
-        if len(available) >= 2:
-            w1_id, w2_id = available[0], available[1]
-            w1 = next((w for w in wrestlers if w.id == w1_id), None)
-            w2 = next((w for w in wrestlers if w.id == w2_id), None)
+        by_id = {w.id: w for w in wrestlers}
+        pair = next(((a, b) for i, a in enumerate(available) for b in available[i + 1:]
+                     if a in by_id and b in by_id
+                     and divisions.can_face(by_id[a], by_id[b], mixed)), None)
+        if pair is not None:
+            w1, w2 = by_id[pair[0]], by_id[pair[1]]
             if w1 and w2 and not w1.is_injured and not w2.is_injured:
                 # Higher-heat storyline gets higher card position
                 planned_winner = w1 if _calculate_wrestler_score(
@@ -904,8 +913,10 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     if len(tag_teams) >= 2 and random.random() < TAG_TEAM_BOOKING_RATE:
         t1, t2 = random.sample(tag_teams, 2)
         tag_wrestlers = [t1.wrestler1_id, t1.wrestler2_id, t2.wrestler1_id, t2.wrestler2_id]
-        # Ensure no overlap
-        if len(set(tag_wrestlers)) == 4:
+        # Ensure no overlap, and that all four may share a match
+        tag_people = [w for w in wrestlers if w.id in set(tag_wrestlers)]
+        if len(set(tag_wrestlers)) == 4 and len(tag_people) == 4 \
+                and divisions.can_share_match(tag_people, mixed):
             # Winner is the team with higher combined chemistry + popularity
             t1_score = t1.team_chemistry + random.randint(-10, 10)
             t2_score = t2.team_chemistry + random.randint(-10, 10)
@@ -957,20 +968,31 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                 intent.resolved_date = show.game_date
                 intent.resolution_note = "The title picture changed before the match"
                 continue
+            if not divisions.fits_title(requester, championship):
+                intent.status = "denied"
+                intent.resolved_date = show.game_date
+                intent.resolution_note = "That title belongs to another division"
+                continue
             opp = next((w for w in wrestlers if w.id == holder_id and w.id not in used), None) \
                 if holder_id else None
             if holder_id and not opp:
                 continue  # Champion unavailable this week; try the next show
             if opp is None:
                 candidates = [w for w in wrestlers if w.id not in used and w.id != requester.id
-                              and not w.is_injured]
+                              and not w.is_injured and divisions.fits_title(w, championship)
+                              and divisions.can_face(requester, w, mixed)]
                 opp = max(candidates, key=lambda w: _calculate_wrestler_score(w, push_map, PUSH_TIERS)) \
                     if candidates else None
         elif intent.target_wrestler_id:
             opp = next((w for w in wrestlers if w.id == intent.target_wrestler_id and w.id not in used), None)
+            if opp is not None and not divisions.can_face(requester, opp, mixed):
+                intent.status = "denied"
+                intent.resolved_date = show.game_date
+                intent.resolution_note = "This world keeps men's and women's matches separate"
+                continue
         else:
             candidates = [w for w in wrestlers if w.id not in used and w.id != requester.id
-                          and not w.is_injured]
+                          and not w.is_injured and divisions.can_face(requester, w, mixed)]
             opp = random.choice(candidates) if candidates else None
         if not opp or opp.is_injured:
             continue
@@ -1017,7 +1039,8 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     if not player_match_booked:
         for w in wrestlers:
             if not w.is_npc and w.id not in used and not w.is_injured:
-                candidates = [o for o in wrestlers if o.id not in used and o.id != w.id and not o.is_injured]
+                candidates = [o for o in wrestlers if o.id not in used and o.id != w.id and not o.is_injured
+                              and divisions.can_face(w, o, mixed)]
                 if candidates:
                     opp = random.choice(candidates)
                     seg = _book_match(
@@ -1044,6 +1067,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     match_wrestlers.reverse()
 
     triple_threat_booked = False
+    titles_booked = {getattr(s.match, "championship_id", None) for s in segments if getattr(s, "match", None)}
     for i in range(num_matches):
         available = [w for w in match_wrestlers if w.id not in used]
         if len(available) < 2:
@@ -1053,9 +1077,18 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
         actual_pos = i + (1 if booked_tag else 0)
         is_main_event_slot = (actual_pos == num_matches + (1 if booked_tag else 0) - 1)
         match_type = "singles"
+        w1 = available[0]
+        partners = divisions.compatible(w1, available[1:], mixed)
+        if not partners:
+            used.add(w1.id)  # nobody left in this division to face
+            continue
+        trio = None
+        if len(partners) >= 2:
+            trio = next(([w1, a, b] for i, a in enumerate(partners) for b in partners[i + 1:]
+                         if divisions.can_share_match([w1, a, b], mixed)), None)
         if (not triple_threat_booked and not is_main_event_slot
-                and len(available) >= 3 and random.random() < TRIPLE_THREAT_RATE):
-            w1, w2, w3 = available[0], available[1], available[2]
+                and trio is not None and random.random() < TRIPLE_THREAT_RATE):
+            w1, w2, w3 = trio
             used.add(w1.id)
             used.add(w2.id)
             used.add(w3.id)
@@ -1077,7 +1110,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
             card_priority[seg.id] = 100 + position
             continue
 
-        w1, w2 = available[0], available[1]
+        w2 = partners[0]
         used.add(w1.id)
         used.add(w2.id)
 
@@ -1089,11 +1122,28 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
         # Title match for main event if the belt is vacant or the champion is available
         is_title = False
         champ_id = None
-        if is_main_event_slot and championships:
-            champ = championships[0]
-            if champ.current_holder_id is None or champ.current_holder_id in (w1.id, w2.id):
+        champ = None
+        last_of_division = not any(
+            divisions.can_face(a, b, mixed)
+            for i, a in enumerate([w for w in available if w.id not in used])
+            for b in [w for w in available if w.id not in used][i + 1:]
+            if divisions.can_face(a, w1, mixed)
+        )
+        for candidate in championships:
+            if candidate.id in titles_booked or candidate.is_tag_team:
+                continue
+            if not divisions.title_open_to(candidate, [w1, w2]):
+                continue
+            top_spot = is_main_event_slot or (
+                divisions.division_of(candidate) != divisions.OPEN and last_of_division)
+            if not top_spot:
+                continue
+            if candidate.current_holder_id is None or candidate.current_holder_id in (w1.id, w2.id):
+                champ = candidate
                 is_title = True
-                champ_id = champ.id
+                champ_id = candidate.id
+                titles_booked.add(candidate.id)
+                break
 
         # Hardcore booking style adds stipulations and gimmick matches
         stipulation = None
@@ -1169,10 +1219,19 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
     Uses planned_main_event and planned_matches from the PPV calendar,
     falling back to the regular booking logic for unplanned slots.
     """
+    from game_service import divisions
+    mixed = divisions.intergender(db.get(WorldDB, show.world_id))
     segments = []
     used = set()
     wrestler_map = {w.id: w for w in wrestlers}
     position = 1
+
+    def allowed(wids, title_id=None):
+        people = [wrestler_map[wid] for wid in wids]
+        if not divisions.can_share_match(people, mixed):
+            return False
+        champ = champs_by_id.get(title_id) if title_id else None
+        return champ is None or divisions.title_open_to(champ, people)
 
     def available_wrestlers(planned):
         wids = planned.get("wrestler_ids", [])
@@ -1199,9 +1258,13 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
         available = available_wrestlers(planned)
         if len(available) < 2:
             continue
+        title_id = title_id_for_match(planned)
+        if not allowed(available):
+            continue
+        if title_id and not allowed(available, title_id):
+            title_id = None
         used.update(available)
 
-        title_id = title_id_for_match(planned)
         winner = pick_winner(available)
         finish, reasoning = "pinfall", None
         if title_id and planned.get("match_type", "singles") == "singles":
@@ -1227,11 +1290,13 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
     main_event = ppv_event.planned_main_event or {}
     me_available = available_wrestlers(main_event)
 
-    if len(me_available) >= 2:
+    if len(me_available) >= 2 and allowed(me_available):
         used.update(me_available)
 
         # Main event: champion usually retains at non-crown-jewel, 40% title change at crown jewel
         title_id = title_id_for_match(main_event)
+        if title_id and not allowed(me_available, title_id):
+            title_id = None
         champ = None
         if title_id:
             champ = db.query(ChampionshipDB).filter(ChampionshipDB.id == title_id).first()
@@ -1275,10 +1340,11 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
     remaining = [w for w in wrestlers if w.id not in used and not w.is_injured]
 
     is_crown_jewel = getattr(ppv_event, 'is_crown_jewel', False)
-    if is_crown_jewel and len(remaining) >= 6:
+    group = divisions.largest_group(remaining, mixed)
+    if is_crown_jewel and len(group) >= 6:
         # Crown Jewel battle royal with 6-10 participants
-        br_count = min(len(remaining), 10)
-        br_wrestlers = remaining[:br_count]
+        br_count = min(len(group), 10)
+        br_wrestlers = group[:br_count]
         br_ids = [w.id for w in br_wrestlers]
         for wid in br_ids:
             used.add(wid)
@@ -1295,10 +1361,10 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
         segments.append(seg)
         position += 1
         remaining = [w for w in remaining if w.id not in used]
-    elif len(remaining) >= 4:
+    elif len(group) >= 4:
         # Fatal four way on non-crown-jewel PPVs (60% chance)
         if random.random() < FATAL_FOUR_WAY_RATE:
-            ffw = remaining[:4]
+            ffw = group[:4]
             ffw_ids = [w.id for w in ffw]
             for wid in ffw_ids:
                 used.add(wid)
@@ -1316,8 +1382,15 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
             remaining = [w for w in remaining if w.id not in used]
 
     # Fill remaining slots with singles matches
-    for i in range(0, min(len(remaining) - 1, 4), 2):
-        w1, w2 = remaining[i], remaining[i + 1]
+    pairs = []
+    pool = list(remaining)
+    while pool and len(pairs) < 2:
+        w1 = pool.pop(0)
+        w2 = divisions.first_opponent(w1, pool, mixed)
+        if w2 is not None:
+            pool.remove(w2)
+            pairs.append((w1, w2))
+    for w1, w2 in pairs:
         used.add(w1.id)
         used.add(w2.id)
         w1_score = w1.popularity + random.randint(-20, 20)

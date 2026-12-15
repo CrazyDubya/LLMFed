@@ -221,7 +221,7 @@ class TestSimulateMatchFromDB:
     def test_booked_finish_is_simulated_and_persisted(
         self, db_session, monkeypatch, planned_finish, finish_text
     ):
-        world = create_world(db_session, "Booked finish")
+        world = create_world(db_session, "Booked finish", world_config={"intergender": True})
         fed = db_session.query(GameFederationDB).filter_by(world_id=world.id).first()
         show = create_show(db_session, world.id, fed.id, "Booked finish")
         wrestlers = db_session.query(GameWrestlerDB).filter_by(world_id=world.id).limit(2).all()

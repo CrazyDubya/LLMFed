@@ -60,7 +60,7 @@ def _get_target_wrestler(db, target_id):
 
 
 FACE_OPENERS = [
-    "Let me tell you something, brother!",
+    "Let me tell you something, and you had better listen!",
     "I came here tonight for one reason and one reason only!",
     "The people in this arena deserve better!",
     "I've worked my entire life for this moment!",
@@ -209,7 +209,7 @@ ARCHETYPE_BODIES = {
     "anti_hero": [
         "I'll fight anyone. Face. Heel. Management. The referee. I don't care.",
         "They want me to pick a side. I pick MY side.",
-        "I'm not a good guy. I'm not a bad guy. I'm THE guy you don't want to cross.",
+        "I'm not the hero. I'm not the villain. I'm the one you don't want to cross.",
     ],
     "legacy": [
         "I've watched tapes of every match in my family's history. I carry that knowledge in this ring.",

@@ -61,11 +61,14 @@ def _days(a: str, b: str) -> int:
 
 def _make_legends(db: Session, world: WorldDB, feds: list[GameFederationDB], start: int, today_year: int,
                   count: int) -> list[_Career]:
+    from game_service import divisions, name_pool
     from game_service.world_service import _generate_npc_wrestler
 
     out = []
+    taken = name_pool.taken_in_world(db, world.id)
+    share = divisions.women_share(world)
     for _ in range(count):
-        w, stats = _generate_npc_wrestler(world.id, start)
+        w, stats = _generate_npc_wrestler(world.id, start, women_share=share, taken=taken)
         first = random.randint(start - 8, max(start, today_year - 8))
         length = random.randint(8, 18)
         last = min(today_year - 1, first + length)

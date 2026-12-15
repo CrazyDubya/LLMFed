@@ -215,7 +215,7 @@ def test_scheduled_show_keeps_its_card_locked_until_close(tmp_path, monkeypatch)
     Base.metadata.create_all(bind=engine)
     sessions = sessionmaker(bind=engine, autoflush=False)
     with sessions() as session:
-        world = create_world(session, "Show Test World")
+        world = create_world(session, "Show Test World", world_config={"intergender": True})
         world_id = world.id
         fed_id = session.query(GameFederationDB.id).filter_by(world_id=world_id).first()[0]
         entrant_ids = []
@@ -305,7 +305,7 @@ def test_tournament_booking_locks_world_before_show(db_session, world_with_fed):
 @pytest.fixture
 def world_with_fed(db_session):
     """Create a world and return (world, first_federation)."""
-    world = create_world(db_session, "Show Test World")
+    world = create_world(db_session, "Show Test World", world_config={"intergender": True})
     fed = db_session.query(GameFederationDB).filter(
         GameFederationDB.world_id == world.id
     ).first()

@@ -260,6 +260,7 @@ class PlayerOptions(BaseModel):
     wrestler_gimmick: Optional[str] = None
     wrestler_alignment: Optional[str] = Field(default="face", pattern=r"^(face|heel|tweener)$")
     wrestler_style: Optional[str] = None  # technical, brawler, highflyer, powerhouse, allrounder
+    wrestler_gender: Optional[str] = Field(default=None, pattern=r"^(male|female|non_binary)$")
 
 
 class PlayerCreate(PlayerOptions):
@@ -383,6 +384,7 @@ class WrestlerResponse(BaseModel):
     age: int
     experience_years: int
     weight_class: str
+    gender: Optional[str] = "male"
     finisher_name: Optional[str]
     finisher_type: Optional[str]
     catchphrase: Optional[str]
@@ -592,6 +594,7 @@ class ChampionshipCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     weight_class: Optional[str] = None
     is_tag_team: bool = False
+    division: str = Field(default="open", pattern=r"^(men|women|open)$")
 
 
 class ChampionshipResponse(BaseModel):
@@ -602,6 +605,7 @@ class ChampionshipResponse(BaseModel):
     prestige: int
     weight_class: Optional[str]
     is_tag_team: bool
+    division: str = "open"
     current_holder_id: Optional[str]
     defenses: int
     is_active: bool

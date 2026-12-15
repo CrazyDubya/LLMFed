@@ -33,6 +33,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from game_service import divisions
 from models.ids import stable_key
 from models.game_models import (
     ChampionshipDB,
@@ -143,6 +144,7 @@ class _Context:
     is_ppv: bool = False
     duration: Optional[int] = None
     extra: Dict[str, Any] = field(default_factory=dict)
+    pronouns: Dict[str, str] = field(default_factory=dict)
 
     def name(self, wrestler_id: Optional[str]) -> str:
         return self.names.get(wrestler_id or "", "the challenger")
@@ -199,6 +201,7 @@ def build_context(db, match: MatchDB, show: Optional[ShowDB] = None) -> _Context
     ctx = _Context(
         names={w.id: w.name for w in wrestlers},
         alignments={w.id: (w.alignment or "face") for w in wrestlers},
+        pronouns={w.id: divisions.pronouns(w) for w in wrestlers},
         competitors=[w.id for w in wrestlers],
         winner_id=match.winner_id,
         finish_type=match.finish_type,
@@ -432,7 +435,10 @@ def _llm_prompt(log, indices: List[int], ctx: _Context, team) -> str:
     lines = [
         f"PBP: {pbp['name']} ({pbp['style']}). COLOR: {color['name']} "
         f"({color['style']}, sides with the {color['lean']}s).",
-        "Wrestlers: " + ", ".join(f"{ctx.name(c)} ({ctx.alignments.get(c, 'face')})" for c in ctx.competitors),
+        "Wrestlers: " + ", ".join(
+            f"{ctx.name(c)} ({ctx.alignments.get(c, 'face')}"
+            + (f", {ctx.pronouns[c]}" if ctx.pronouns.get(c) else "") + ")"
+            for c in ctx.competitors),
     ]
     if ctx.title_name:
         outcome = {"new": "the title changes hands", "retained": "the champion retains"}.get(

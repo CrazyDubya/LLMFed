@@ -36,6 +36,8 @@ class ChampionshipDB(Base):
     name = Column(String(100), nullable=False)
     prestige = Column(Integer, default=50)  # 0-100
     weight_class = Column(String(20), nullable=True)
+    # men, women or open (game_service.divisions); open titles go to anyone.
+    division = Column(String(10), nullable=False, default="open", server_default="open")
     is_tag_team = Column(Boolean, default=False)
     current_holder_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
     current_reign_start = Column(String(10), nullable=True)

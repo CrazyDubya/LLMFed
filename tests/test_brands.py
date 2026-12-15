@@ -12,7 +12,7 @@ from api_gateway.main import app
 from api_gateway.security import create_access_token
 from game_service import brand_service as brands
 from game_service import show_service
-from game_service.world_service import create_world, get_free_agents
+from game_service.world_service import _generate_npc_wrestler, create_world, get_free_agents
 from models.ids import stable_key
 from models.game_models import (
     Base, BrandDraftDB, BrandRosterDB, ContractDB, GameFederationDB, PlayerDB, ShowDB,
@@ -28,7 +28,7 @@ def _log(*_args, **_kwargs):
 
 
 def _seed(db, seed=41, roster=12):
-    world = create_world(db, "Brands", world_config={"seed": seed})
+    world = create_world(db, "Brands", world_config={"seed": seed, "intergender": True})
     fed = db.query(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.id).first()
     fed.is_npc, fed.budget = False, 300000
     signed = len(brands._signed(db, fed.id))
@@ -108,7 +108,11 @@ def test_a_brand_show_books_only_its_own_roster(db):
     show_service.book_match(db, show.id, world.id, reds[:2])
 
     # A new signing has no brand yet and can work either show.
-    newcomer = get_free_agents(db, world.id)[0]
+    newcomer, stats = _generate_npc_wrestler(world.id)
+    db.add(newcomer)
+    db.flush()
+    stats.wrestler_id = newcomer.id
+    db.add(stats)
     db.add(ContractDB(world_id=world.id, wrestler_id=newcomer.id, federation_id=fed.id, status="active",
                       start_date=world.current_game_date))
     db.flush()

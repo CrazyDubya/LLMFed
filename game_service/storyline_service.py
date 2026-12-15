@@ -10,6 +10,8 @@ import random
 import logging
 from sqlalchemy.orm import Session
 
+from game_service import divisions
+
 from models.game_models import (
     StorylineDB, StorylineParticipantDB, GameWrestlerDB, GameFederationDB,
     ContractDB, MatchDB, MatchParticipantDB, GameNarrativeLogDB,
@@ -286,8 +288,18 @@ def auto_generate_storylines(db: Session, world_id: str, game_date: str):
         if len(available) < 2:
             continue
 
-        # Pick two wrestlers for a new storyline
-        pair = random.sample(available, 2)
+        # Pick two wrestlers for a new storyline, from one division unless the world mixes them
+        mixed = divisions.intergender(db.get(WorldDB, world_id))
+        if mixed:
+            pair = random.sample(available, 2)
+        else:
+            people = {w.id: w for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(available))}
+            first = random.choice(available)
+            partners = [wid for wid in available if wid != first
+                        and divisions.can_face(people.get(first), people.get(wid), mixed)]
+            if not partners:
+                continue
+            pair = [first, random.choice(partners)]
         stype = random.choices(
             ["feud", "championship_chase", "alliance", "betrayal"],
             weights=[50, 25, 15, 10],

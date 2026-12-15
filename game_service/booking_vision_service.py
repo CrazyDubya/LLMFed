@@ -256,17 +256,28 @@ def _build_title_pipelines(
         ChampionshipDB.is_active,
     ).all()
 
+    from game_service import divisions
     pipelines = {}
     main_eventers = push_tiers.get("main_event", [])
     upper_mid = push_tiers.get("upper_midcard", [])
+    everyone = [wid for tier in push_tiers.values() for wid in tier]
+    people = {w.id: w for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(everyone))} \
+        if everyone else {}
 
     for champ in championships:
         holder = champ.current_holder_id
+
+        def fits(wid):
+            return wid in people and divisions.fits_title(people[wid], champ)
+
         # Next challengers: main eventers who aren't the champion
-        challengers = [wid for wid in main_eventers if wid != holder]
+        challengers = [wid for wid in main_eventers if wid != holder and fits(wid)]
         # Pad with upper midcarders if needed
         if len(challengers) < 2:
-            challengers.extend([wid for wid in upper_mid if wid != holder and wid not in challengers])
+            challengers.extend([wid for wid in upper_mid if wid != holder and wid not in challengers and fits(wid)])
+        # A division title with few stars at the top looks further down the card
+        if len(challengers) < 2:
+            challengers.extend([wid for wid in everyone if wid != holder and wid not in challengers and fits(wid)])
 
         pipelines[champ.id] = {
             "current_holder": holder,
@@ -295,6 +306,11 @@ def _generate_planned_storylines(
     if len(all_top) < 2:
         return planned
 
+    from game_service import divisions
+    from models.game_models import WorldDB
+    mixed = divisions.intergender(db.get(WorldDB, federation.world_id))
+    people = {w.id: w for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(all_top))}
+
     # Plan 2-4 storylines
     used = set()
     for _ in range(min(4, len(all_top) // 2)):
@@ -302,7 +318,13 @@ def _generate_planned_storylines(
         if len(available) < 2:
             break
 
-        pair = random.sample(available, 2)
+        first = random.choice(available)
+        partners = [wid for wid in available if wid != first and divisions.can_face(
+            people.get(first), people.get(wid), mixed)]
+        if not partners:
+            used.add(first)
+            continue
+        pair = [first, random.choice(partners)]
         used.update(pair)
 
         stype = random.choices(

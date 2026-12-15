@@ -175,8 +175,9 @@ def _build_character_system_prompt(db, wrestler, gimmick) -> str:
     personality = ARCHETYPE_PERSONALITIES.get(archetype, ARCHETYPE_PERSONALITIES["anti_hero"])
     alignment = ALIGNMENT_MODIFIERS.get(wrestler.alignment or "face", "")
 
+    from game_service.divisions import pronouns
     parts = [
-        f"You ARE {wrestler.name}, a professional wrestler.",
+        f"You ARE {wrestler.name}, a professional wrestler (pronouns: {pronouns(wrestler)}).",
         personality,
         alignment,
     ]
@@ -407,7 +408,8 @@ def build_match_narrative_prompt(winner_name: str, loser_name: str,
                                  finish_type: str, finish_description: str,
                                  rating: float, key_spots: List[str],
                                  stipulation: str = "",
-                                 is_title_match: bool = False) -> str:
+                                 is_title_match: bool = False,
+                                 pronoun_note: str = "") -> str:
     """Build the user prompt for generate_match_narrative()."""
     stip_note = f" Stipulation: {stipulation}." if stipulation else ""
     title_note = " This was a championship match." if is_title_match else ""
@@ -418,6 +420,7 @@ def build_match_narrative_prompt(winner_name: str, loser_name: str,
         f"Winner: {winner_name}. Loser: {loser_name}. "
         f"Finish: {finish_type} ({finish_description}). "
         f"Rating: {rating:.1f}/5.0 stars.{stip_note}{title_note}\n"
+        f"{pronoun_note}"
         f"Key moments: {spots_summary}\n\n"
         f"Write like a wrestling journalist. Vivid, concise, dramatic."
     )

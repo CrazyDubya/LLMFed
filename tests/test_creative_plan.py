@@ -35,7 +35,7 @@ def db():
 
 @pytest.fixture
 def world(db):
-    made = create_world(db, "Creative", world_config={"seed": 3})
+    made = create_world(db, "Creative", world_config={"seed": 3, "intergender": True})
     db.commit()
     return made
 
@@ -135,7 +135,7 @@ def test_moving_a_wrestler_up_syncs_the_push_row_and_logs_it(db, world, fed):
 ])
 def test_bad_edits_are_refused_and_change_nothing(db, world, fed, bad, message):
     signed, vision = _full_roster(db, world, fed)
-    title = db.query(ChampionshipDB).filter_by(federation_id=fed.id).one()
+    title = db.query(ChampionshipDB).filter_by(federation_id=fed.id, division="open").one()
     title.current_holder_id = signed[0].id
     db.add(PPVEventDB(id="old", world_id=world.id, federation_id=fed.id, name="Gone", scheduled_date="2000-01-01"))
     db.flush()
@@ -158,7 +158,7 @@ def test_bad_edits_are_refused_and_change_nothing(db, world, fed, bad, message):
 
 def test_pipelines_storylines_and_trajectories_are_saved(db, world, fed):
     signed, vision = _full_roster(db, world, fed)
-    title = db.query(ChampionshipDB).filter_by(federation_id=fed.id).one()
+    title = db.query(ChampionshipDB).filter_by(federation_id=fed.id, division="open").one()
     db.add(PPVEventDB(id="ppv", world_id=world.id, federation_id=fed.id, name="Summit Slam",
                       scheduled_date="2099-01-01"))
     db.flush()
@@ -202,7 +202,7 @@ def test_drift_warnings_name_hot_and_cold_acts(db, world, fed):
 
 def test_granted_title_shot_moves_the_wrestler_to_the_front_of_the_line(db, world, fed):
     signed, vision = _full_roster(db, world, fed)
-    title = db.query(ChampionshipDB).filter_by(federation_id=fed.id).one()
+    title = db.query(ChampionshipDB).filter_by(federation_id=fed.id, division="open").one()
     title.current_holder_id = signed[0].id
     plan_service.update_vision(db, fed, vision, {"title_pipelines": {
         title.id: {"next_challengers": [signed[1].id, signed[2].id, signed[3].id]}}}, world.current_game_date)

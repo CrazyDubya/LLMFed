@@ -58,6 +58,12 @@ def create_promoter_tournament(
     ).all())
     if set(roster) != set(wrestler_ids):
         raise ValueError("Entrants must be active wrestlers on this federation's roster")
+    from game_service import divisions
+    from models.game_models import WorldDB
+    entrants = db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(set(wrestler_ids))).all()
+    if not divisions.can_share_match(entrants, divisions.intergender(db.get(WorldDB, world_id))):
+        raise ValueError("This world keeps men's and women's matches separate, "
+                         "so a tournament's entrants must all be in one division")
     bracket = create_tournament(name.strip(), format, wrestler_ids, wrestler_names=roster)
     tournament = PromoterTournamentDB(
         id=bracket.tournament_id, world_id=world_id, federation_id=federation_id, bracket=asdict(bracket),

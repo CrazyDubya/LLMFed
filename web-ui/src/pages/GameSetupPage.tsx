@@ -115,6 +115,8 @@ export default function GameSetupPage() {
   const [wrestlerGimmick, setWrestlerGimmick] = useState('');
   const [wrestlerStyle, setWrestlerStyle] = useState('allrounder');
   const [alignment, setAlignment] = useState('face');
+  const [division, setDivision] = useState<'male' | 'female' | 'non_binary'>('male');
+  const [intergender, setIntergender] = useState(false);
   const [shared, setShared] = useState(false);
   const [historyYears, setHistoryYears] = useState(0);
   const [start, setStart] = useState<WorldStart>({ kind: 'classic' });
@@ -163,13 +165,15 @@ export default function GameSetupPage() {
         playerData.wrestler_gimmick = wrestlerGimmick;
         playerData.wrestler_alignment = alignment;
         playerData.wrestler_style = wrestlerStyle;
+        playerData.wrestler_gender = division;
       }
 
       const world: {
         name: string; is_multiplayer?: boolean; max_players?: number; premise?: string; scenario?: string;
-        history_years?: number;
+        history_years?: number; world_config?: Record<string, unknown>;
       } =
         shared ? { name: worldName, is_multiplayer: true, max_players: 4 } : { name: worldName };
+      if (intergender) world.world_config = { intergender: true };
       if (start.kind === 'premise' && start.premise.trim()) world.premise = start.premise.trim();
       if (start.kind === 'scenario' && start.scenario) world.scenario = start.scenario;
       if (historyYears) world.history_years = historyYears;
@@ -376,6 +380,20 @@ export default function GameSetupPage() {
               </span>
             </span>
           </label>
+          <label className="mt-3 flex items-start gap-2 text-sm text-gray-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={intergender}
+              onChange={e => setIntergender(e.target.checked)}
+              className="mt-1 accent-amber-500"
+            />
+            <span>
+              Intergender matches
+              <span className="block text-xs text-gray-500">
+                Let men and women wrestle each other. Off, they have their own matches and titles.
+              </span>
+            </span>
+          </label>
           <WorldStartPicker value={start} onChange={setStart} />
           <div className="mt-4">
             <label htmlFor="history-years" className="text-sm text-gray-300 block mb-1">Start with a past</label>
@@ -516,6 +534,18 @@ export default function GameSetupPage() {
                     <option value="face">Face (Fan Favorite)</option>
                     <option value="heel">Heel (Villain)</option>
                     <option value="tweener">Tweener</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="setup-division" className="text-sm text-gray-400 block mb-1">Division</label>
+                  <select id="setup-division"
+                    value={division}
+                    onChange={e => setDivision(e.target.value as 'male' | 'female' | 'non_binary')}
+                    className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+                  >
+                    <option value="male">Men's</option>
+                    <option value="female">Women's</option>
+                    <option value="non_binary">Open (non-binary)</option>
                   </select>
                 </div>
               </div>

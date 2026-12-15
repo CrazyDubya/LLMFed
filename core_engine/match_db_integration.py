@@ -6,6 +6,7 @@ and the match simulation engine.  Includes ``simulate_match_from_db`` (the
 main entry point used by world_ticker) and ``_generate_post_match_angle``.
 """
 
+from game_service.divisions import PRONOUNS
 import random
 import logging
 from typing import Optional, Dict, Any
@@ -172,6 +173,7 @@ def simulate_match_from_db(
             team=p.team,
             signature_moves=sig_moves,
             charisma_style=charisma_style,
+            pronouns=PRONOUNS.get(getattr(wrestler, "gender", None) or "male", "he/him"),
         )
         participant_states.append(state)
 
