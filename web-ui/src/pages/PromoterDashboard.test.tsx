@@ -32,8 +32,8 @@ it('lets promoter header controls wrap and keeps the budget with the buttons on 
   expect(controls.classList.contains('flex-wrap')).toBe(true);
   expect(budget.classList.contains('basis-full')).toBe(true);
   expect(budget.classList.contains('sm:basis-auto')).toBe(true);
-  expect(within(controls).getAllByRole('button').map(button => button.textContent)).toEqual([
-    'Next Day', 'Next Week', 'To next PPV', 'Exit',
+  expect(within(controls).getAllByRole('button').map(button => button.getAttribute('aria-label') ?? button.textContent)).toEqual([
+    'Next Day', 'Next Week', 'To next PPV', 'Alerts', 'Exit',
   ]);
 });
 

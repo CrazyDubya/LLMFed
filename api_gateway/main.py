@@ -76,8 +76,9 @@ async def lifespan(app: FastAPI):
     validate_production_config()
     credit_stored_tag_partner_wins()
     start_reaper()
-    from game_service import league_clock_watcher
+    from game_service import league_clock_watcher, notification_watcher
     league_clock_watcher.start()
+    notification_watcher.start()
 
     # Setup Redis Cache
     redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
@@ -94,6 +95,7 @@ async def lifespan(app: FastAPI):
     # Stop the WebSocket stale-connection reaper and the league clock check
     stop_reaper()
     await league_clock_watcher.stop()
+    await notification_watcher.stop()
     # Close all active WebSocket connections cleanly
     for world_id in list(manager.active_connections):
         for ws in list(manager.active_connections.get(world_id, [])):

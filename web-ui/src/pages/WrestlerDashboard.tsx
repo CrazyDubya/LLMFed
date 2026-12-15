@@ -23,6 +23,7 @@ import PromotionWarPanel from '../components/PromotionWarPanel';
 import PromoBattlePanel from '../components/PromoBattlePanel';
 import HistoryPanel from '../components/HistoryPanel';
 import { Tabs, tabPanelProps } from '../components/ui';
+import NotificationBell from '../components/NotificationBell';
 
 const goalLabels = new Map([
   ['main_event_ppv', 'Main event a PPV'],
@@ -205,6 +206,7 @@ export default function WrestlerDashboard() {
                 </button>
               </>
             )}
+            <NotificationBell />
             <button onClick={exitGame} className="px-2 py-2 text-gray-500 hover:text-gray-300 text-sm sm:px-0 sm:py-0">Exit</button>
           </div>
         </div>

@@ -305,8 +305,9 @@ def _model_classes_by_table() -> Dict[str, Any]:
         # Who plays and who may join belong to the live world, not to a checkpoint.
         # The LLM tape outlives checkpoints and rewinds: replays read it (game_service.llm_tape).
         # Bot seats are seats, like players: the live world's, not a checkpoint's.
+        # Alerts are a person's inbox, not world state: a rewind or a branch doesn't copy them.
         if table.name in {"players", "player_actions", "world_snapshots", "world_invites", "world_spectators",
-                          "llm_tape", "bot_seats"}:
+                          "llm_tape", "bot_seats", "notifications", "push_subscriptions", "notification_prefs"}:
             continue
         if (table.name in owned or "world_id" in table.c
                 or any(fk.column.table.name in owned for fk in table.foreign_keys)):

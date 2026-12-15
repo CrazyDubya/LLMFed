@@ -240,6 +240,13 @@ def _new_deal(db: Session, world: WorldDB, kind: str, proposer: GameFederationDB
     )
     db.add(deal)
     db.flush()
+    from game_service import notification_service
+    notification_service.safely(
+        notification_service.notify_players, db, world.id, "deal",
+        f"{_fed_name(proposer)} proposed a {kind.replace('_', ' ')}",
+        f"Answer by {deal.respond_by}.", federation_ids=[partner.id],
+        link=notification_service.TALENT, key=f"deal:{deal.id}",
+    )
     return deal
 
 
