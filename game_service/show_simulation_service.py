@@ -284,9 +284,12 @@ def finish_show(
         _settle_pending_promos(db, show, segments, state, alignment_turns)
         if show.live_state is not None:
             show.live_state = {**state, "finished": True}
-        return _finish_show(
+        result = _finish_show(
             db, show, world, segments, list(state["ratings"]), log_event, title_changes, alignment_turns, events,
         )
+    from game_service import interview_service  # its own random stream, after the show's rolls
+    interview_service.ai_after_show(db, world, show, segments, log_event)
+    return result
 
 
 def _finish_show(db, show, world, segments, match_ratings, log_event, title_changes, alignment_turns, events) -> dict:

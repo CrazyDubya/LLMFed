@@ -6,6 +6,7 @@ import { backTarget } from '../utils/backTarget';
 import { api, ApiError, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import ChantMeter from '../components/ChantMeter';
+import PostMatchInterviewPanel from '../components/PostMatchInterviewPanel';
 import { linesBySpot } from '../utils/commentary';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
@@ -67,7 +68,7 @@ type Show = Pick<ShowSummary,
 export default function ShowViewerPage() {
   const { showId } = useParams<{ showId: string }>();
   const [searchParams] = useSearchParams();
-  const { playerType } = useGame();
+  const { playerType, federationId } = useGame();
   const watchWorldId = searchParams.get('watch');
   const watchBack = watchWorldId
     ? { to: `/watch/${encodeURIComponent(watchWorldId)}`, label: 'Back to Watch' }
@@ -533,6 +534,10 @@ export default function ShowViewerPage() {
               )}
             </div>
           </div>
+        )}
+
+        {showData?.is_completed && !watchWorldId && federationId && showData.federation_id === federationId && showId && (
+          <PostMatchInterviewPanel showId={showId} />
         )}
       </div>
     </div>

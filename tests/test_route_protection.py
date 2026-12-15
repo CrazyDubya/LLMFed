@@ -429,6 +429,9 @@ BODY_OVERRIDES: Dict[Tuple[str, str], Any] = {
     ("POST", "/game/worlds/{world_id}/brands"): lambda ids: {"brands": [
         {"name": "Gold", "show_name": "Route Sunday", "show_day": 6},
         {"name": "Green", "show_name": "Route Tuesday", "show_day": 1}]},
+    ("POST", "/game/shows/{show_id}/interviews"): lambda ids: {
+        "match_id": "route-test", "wrestler_id": "route-test",
+        "content": "Route test words long enough for the judge to read."},
 }
 
 
