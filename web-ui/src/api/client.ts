@@ -84,6 +84,59 @@ export interface FederationIntents {
 // Booker's assistant
 // --- Briefcases ---
 
+export type InterviewCall = 'none' | 'call_out' | 'title_shot' | 'turn_face' | 'turn_heel';
+
+export interface PostMatchInterview {
+  id: string;
+  show_id: string;
+  match_id: string;
+  wrestler_id: string;
+  wrestler_name: string | null;
+  call: InterviewCall;
+  target_wrestler_id: string | null;
+  target_name: string | null;
+  championship_name: string | null;
+  content: string;
+  content_score: number | null;
+  quality: number | null;
+  verdict_reason: string | null;
+  written_by: 'player' | 'ai' | 'template';
+  outcome: string | null;
+  game_date: string;
+}
+
+export interface InterviewSpeaker {
+  id: string;
+  name: string;
+  alignment: string | null;
+  result: string;
+}
+
+export interface InterviewMatch {
+  match_id: string;
+  segment_id: string;
+  label: string;
+  match_type: string;
+  winner_id: string | null;
+  speakers: InterviewSpeaker[];
+  interview: PostMatchInterview | null;
+  can_interview: boolean;
+}
+
+export interface InterviewView {
+  show_id: string;
+  matches: InterviewMatch[];
+  call_targets: Record<string, { id: string; name: string }[]>;
+  window_days: number;
+}
+
+export interface InterviewRequest {
+  match_id: string;
+  wrestler_id: string;
+  call: InterviewCall;
+  target_wrestler_id?: string | null;
+}
+
 export interface Briefcase {
   id: string;
   status: 'held' | 'pending' | 'cashed' | 'expired' | 'vacated';
@@ -2287,6 +2340,19 @@ export const api = {
   cashInBriefcase: (federationId: string, showId: string) =>
     request<BriefcaseView>(`/game/federations/${encodeURIComponent(federationId)}/briefcase/cash-in`,
       { method: 'POST', body: JSON.stringify({ show_id: showId }) }),
+
+  getInterviews: (showId: string, signal?: AbortSignal) =>
+    request<InterviewView>(`/game/shows/${encodeURIComponent(showId)}/interviews`, { signal }),
+
+  draftInterview: (showId: string, body: InterviewRequest) =>
+    request<{ content: string; written_by: 'ai' | 'template' }>(
+      `/game/shows/${encodeURIComponent(showId)}/interviews/draft`,
+      { method: 'POST', body: JSON.stringify(body) }),
+
+  cutInterview: (showId: string, body: InterviewRequest & { content: string }) =>
+    request<InterviewView & { interview: PostMatchInterview }>(
+      `/game/shows/${encodeURIComponent(showId)}/interviews`,
+      { method: 'POST', body: JSON.stringify(body) }),
 
   getAssistant: (fedId: string, signal?: AbortSignal) =>
     request<{ federation_id: string; entries: AssistantEntry[] }>(`/federations/${encodeURIComponent(fedId)}/assistant`, { signal }),

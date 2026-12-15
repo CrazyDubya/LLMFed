@@ -96,6 +96,35 @@ class BriefcaseDB(Base):
 
 
 # ---------------------------------------------------------------------------
+# Post-match interviews (game_service.interview_service)
+# ---------------------------------------------------------------------------
+
+class PostMatchInterviewDB(Base):
+    """A short promo cut right after a match: written by the promoter and judged, or by the AI."""
+    __tablename__ = "post_match_interviews"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
+    show_id = Column(String, ForeignKey("shows.id"), nullable=False, index=True)
+    match_id = Column(String, ForeignKey("matches.id"), nullable=False, unique=True)
+    wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False)
+    # none, call_out, title_shot, turn_face or turn_heel
+    call = Column(String(12), nullable=False, default="none", server_default="none")
+    target_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
+    championship_id = Column(String, ForeignKey("championships.id"), nullable=True)
+    content = Column(Text, nullable=False)
+    content_score = Column(Float, nullable=True)
+    quality = Column(Float, nullable=True)
+    verdict_reason = Column(Text, nullable=True)
+    written_by = Column(String(10), nullable=False, default="player", server_default="player")
+    intent_id = Column(String, nullable=True)
+    outcome = Column(Text, nullable=True)
+    game_date = Column(String(10), nullable=False)
+    created_at = Column(DateTime, default=_utc_now)
+
+
+# ---------------------------------------------------------------------------
 # Storylines
 # ---------------------------------------------------------------------------
 
