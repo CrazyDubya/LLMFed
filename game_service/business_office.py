@@ -72,7 +72,7 @@ SPONSORS: Tuple[Dict[str, Any], ...] = (
     {"name": "Big Rig Logistics", "kind": "local", "rate": 0.8,
      "condition": "None. Smaller money, no strings."},
 )
-HARDCORE_MATCH_TYPES = {"cage", "hell_in_a_cell", "tables", "ladder"}
+HARDCORE_MATCH_TYPES = {"cage", "hell_in_a_cell", "tables", "ladder", "i_quit", "last_man_standing"}
 HARDCORE_WORDS = ("no dq", "no disqualification", "street fight", "street_fight", "hardcore", "falls count anywhere")
 RATING_MISSES_TO_LEAVE = 2
 
