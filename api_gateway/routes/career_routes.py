@@ -12,6 +12,7 @@ from api_gateway.security import TokenData, get_current_user
 from game_service import booker_talk_service as booker_talks
 from game_service import career_service as career
 from game_service import llm_policy
+from game_service import play_match_service as play_match
 from game_service import season_service
 from game_service.live_show_service import narrative_logger
 from models.game_models import GameWrestlerDB, WorldDB
@@ -54,6 +55,11 @@ class BookerTalkRequest(BaseModel):
 
 class FarewellRequest(BaseModel):
     shows: int = Field(ge=career.FAREWELL_MIN, le=career.FAREWELL_MAX)
+
+
+class MatchCallRequest(BaseModel):
+    match_id: str = Field(min_length=1, max_length=64)
+    call: str = Field(min_length=1, max_length=30)
 
 
 def _own(db: Session, user: TokenData, world_id: str, wrestler_id: str) -> WorldDB:
@@ -247,3 +253,28 @@ def api_talk_to_booker(
         raise _fail(db, e)
     db.commit()
     return {"talk": booker_talks.serialize(db, row), **booker_talks.view(db, world, wrestler)}
+
+
+@router.get("/worlds/{world_id}/career/{wrestler_id}/match")
+def api_play_match_view(
+    world_id: str, wrestler_id: str,
+    current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """Your next booked match: the calls you've made and the next beat to call."""
+    world = _own(db, current_user, world_id, wrestler_id)
+    return play_match.view(db, world, wrestler_id)
+
+
+@router.post("/worlds/{world_id}/career/{wrestler_id}/match")
+def api_play_match_call(
+    world_id: str, wrestler_id: str, body: MatchCallRequest,
+    current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """Make the next call in your next match. A call can't be taken back."""
+    world = _own(db, current_user, world_id, wrestler_id)
+    try:
+        play_match.call(db, world, wrestler_id, body.match_id, body.call)
+    except ValueError as e:
+        raise _fail(db, e)
+    db.commit()
+    return play_match.view(db, world, wrestler_id)

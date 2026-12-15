@@ -366,6 +366,29 @@ export interface BookerTalk {
   booker_is_player: boolean;
 }
 
+/** A wrestler player's own calls in their next booked match (game_service.play_match_service). */
+export interface PlayedBeat {
+  beat: string; title: string; call: string; label: string;
+  /** null for a safe call, which isn't rolled. */
+  success: boolean | null;
+  edge: number; crowd: number; line: string;
+}
+
+export interface PlayMatchView {
+  match: { id: string; show: string; date: string; opponents: string[]; stipulation: string | null } | null;
+  beats?: PlayedBeat[];
+  next?: {
+    key: string; title: string; text: string;
+    /** chance is the odds in percent, or null for a safe call. */
+    calls: { key: string; label: string; chance: number | null }[];
+  } | null;
+  done?: boolean;
+  edge?: number; crowd?: number;
+  /** What the calls are worth when the show runs: starting momentum and stars. */
+  momentum?: number; stars?: number;
+  beats_total?: number;
+}
+
 export interface BookerTalkView {
   asks: BookerAsk[];
   roster: { id: string; name: string; popularity: number; can_face: boolean }[];
@@ -2314,6 +2337,14 @@ export const api = {
   getBookerTalks: (worldId: string, wrestlerId: string, signal?: AbortSignal) =>
     request<BookerTalkView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/booker`,
       { signal }),
+
+  getPlayMatch: (worldId: string, wrestlerId: string, signal?: AbortSignal) =>
+    request<PlayMatchView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/match`,
+      { signal }),
+
+  callMatchBeat: (worldId: string, wrestlerId: string, matchId: string, call: string) =>
+    request<PlayMatchView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/match`,
+      { method: 'POST', body: JSON.stringify({ match_id: matchId, call }) }),
 
   talkToBooker: (worldId: string, wrestlerId: string,
     body: { ask: BookerAsk; words?: string; target_wrestler_id?: string; championship_id?: string }) =>

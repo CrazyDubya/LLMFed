@@ -105,6 +105,8 @@ NOT_FOR_A_PROMOTER: Dict[Tuple[str, str], str] = {
     ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/farewell"): "Only the player who is this wrestler; tests/test_career.py covers it.",
     ("GET", "/game/worlds/{world_id}/career/{wrestler_id}/booker"): "Only the player who is this wrestler; tests/test_booker_talks.py covers it.",
     ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/booker"): "Only the player who is this wrestler; tests/test_booker_talks.py covers it.",
+    ("GET", "/game/worlds/{world_id}/career/{wrestler_id}/match"): "Only the player who is this wrestler; tests/test_play_match.py covers it.",
+    ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/match"): "Only the player who is this wrestler; tests/test_play_match.py covers it.",
 }
 
 # Routes that take no world, federation or game entity, so "outsider" means

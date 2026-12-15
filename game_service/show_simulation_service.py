@@ -565,11 +565,26 @@ def _simulate_match_segment(
         boosts[audible["for_wrestler_id"]] = boosts.get(audible["for_wrestler_id"], 0) + 25
         match._manager_interference = boosts
 
+    # A wrestler player who called their own match starts with the momentum their calls earned.
+    from game_service import play_match_service
+    called = play_match_service.boosts(db, match)
+    if called:
+        boosts = dict(getattr(match, "_manager_interference", {}) or {})
+        for wid, boost in called.items():
+            boosts[wid] = boosts.get(wid, 0) + boost
+        match._manager_interference = boosts
+
     title_change = None
     try:
         result = me.simulate_match_from_db(
             db, match, game_date=show.game_date, ringside_managers=ringside_managers,
         )
+        if called:
+            result.match_rating, lines = play_match_service.settle(db, match, result.match_rating)
+            match.match_rating = result.match_rating
+            for line, wid in lines:
+                log_event("called_match", line, [wid], importance=4)
+                events.append(line)
         if kind == "cut_short" or (match.stipulation or "") == "Briefcase cash-in":
             result.match_rating = round(min(3.5, max(2.0, result.match_rating)), 2)
             result.duration_ticks = max(3, round((result.duration_ticks or 10) * 0.6))
