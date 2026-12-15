@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, type NotificationInbox, type NotificationPrefs, type PushStatus } from '../api/client';
+import { api, type NotificationInbox, type NotificationItem, type NotificationPrefs, type PushStatus } from '../api/client';
+import { useGame } from '../context/GameContext';
 
 const POLL_MS = 60_000;
 
@@ -23,6 +24,7 @@ async function currentSubscription(): Promise<PushSubscription | null> {
 /** The bell in the header: alerts from your worlds, what you get alerted about, and browser alerts. */
 export default function NotificationBell() {
   const navigate = useNavigate();
+  const { worldId, setGame } = useGame();
   const [inbox, setInbox] = useState<NotificationInbox>({ unread: 0, items: [] });
   const [open, setOpen] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -105,15 +107,27 @@ export default function NotificationBell() {
     }
   };
 
-  const openItem = async (id: string, link: string | null) => {
+  const openItem = async ({ id, link, world_id: targetWorldId }: NotificationItem) => {
     setOpen(false);
+    setMessage(null);
     try {
       await api.markNotificationsRead([id]);
     } catch {
       // The alert still opens.
     }
     load();
-    if (link && link.startsWith('/')) navigate(link);
+    if (!link?.startsWith('/')) return;
+    if (targetWorldId && targetWorldId !== worldId) {
+      try {
+        const player = await api.getMyPlayer(targetWorldId);
+        setGame(targetWorldId, player);
+      } catch {
+        setMessage('Could not open the world for this alert.');
+        setOpen(true);
+        return;
+      }
+    }
+    navigate(link);
   };
 
   const markAll = async () => {
@@ -176,7 +190,7 @@ export default function NotificationBell() {
               <li key={item.id}>
                 <button
                   type="button"
-                  onClick={() => openItem(item.id, item.link)}
+                  onClick={() => openItem(item)}
                   className={`block w-full px-3 py-2 text-left hover:bg-gray-800 ${item.read ? 'text-gray-500' : 'text-gray-200'}`}
                 >
                   <span className="block text-sm font-medium">{item.title}</span>
