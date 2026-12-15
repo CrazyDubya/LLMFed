@@ -1,0 +1,1 @@
+- **Briefcases**: a ladder match booked with the briefcase on the line gives the winner a title shot to cash in within a year. A cash-in slots a short title match right after the champion's match (next, on a live night); AI promotions contest one on their first ordinary PPV of the year and pick their own moment, while a player's holder waits for the player.

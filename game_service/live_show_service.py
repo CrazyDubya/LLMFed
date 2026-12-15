@@ -89,6 +89,8 @@ def step(db: Session, world: WorldDB, show: ShowDB, log_event: Callable) -> dict
             db.flush()
             state["title_change_ids"] = list(state.get("title_change_ids", [])) + [title_change.id]
         state["log"] = list(state.get("log", [])) + events
+        if state.pop("refresh_card", False):
+            segments = sim.card_segments(db, show)
         show.live_state = state
     if seg is None or sim.next_segment(segments, state) is None:
         show.live_state = state

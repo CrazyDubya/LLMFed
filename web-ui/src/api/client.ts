@@ -82,6 +82,40 @@ export interface FederationIntents {
 }
 
 // Booker's assistant
+// --- Briefcases ---
+
+export interface Briefcase {
+  id: string;
+  status: 'held' | 'pending' | 'cashed' | 'expired' | 'vacated';
+  holder_id: string;
+  holder_name: string | null;
+  championship_id: string | null;
+  championship_name: string | null;
+  champion_id: string | null;
+  champion_name: string | null;
+  won_on: string;
+  expires_on: string;
+  days_left: number;
+  cash_in_show_id: string | null;
+  outcome: 'won' | 'lost' | null;
+  closed_on: string | null;
+}
+
+export interface BriefcaseCashInShow {
+  show_id: string;
+  show_name: string;
+  game_date: string;
+  is_live: boolean;
+}
+
+export interface BriefcaseView {
+  briefcase: Briefcase | null;
+  can_contest: boolean;
+  contest_blocked_by: string | null;
+  history: Briefcase[];
+  cash_in_shows: BriefcaseCashInShow[];
+}
+
 export interface AssistantEntry {
   question: string;
   answer: string;
@@ -2247,6 +2281,13 @@ export const api = {
     }),
 
   // Booker's assistant
+  getBriefcase: (federationId: string, signal?: AbortSignal) =>
+    request<BriefcaseView>(`/game/federations/${encodeURIComponent(federationId)}/briefcase`, { signal }),
+
+  cashInBriefcase: (federationId: string, showId: string) =>
+    request<BriefcaseView>(`/game/federations/${encodeURIComponent(federationId)}/briefcase/cash-in`,
+      { method: 'POST', body: JSON.stringify({ show_id: showId }) }),
+
   getAssistant: (fedId: string, signal?: AbortSignal) =>
     request<{ federation_id: string; entries: AssistantEntry[] }>(`/federations/${encodeURIComponent(fedId)}/assistant`, { signal }),
 
