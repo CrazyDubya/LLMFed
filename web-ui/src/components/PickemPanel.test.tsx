@@ -51,6 +51,35 @@ it('opens a show and makes a pick', async () => {
   expect(ace.getAttribute('aria-pressed')).toBe('true');
 });
 
+it('updates the upcoming picked count after making or changing a pick', async () => {
+  vi.spyOn(api, 'getPickem').mockResolvedValue(home);
+  vi.spyOn(api, 'getPickemCard').mockResolvedValue(card(null));
+  vi.spyOn(api, 'makePick').mockResolvedValueOnce(card('a')).mockResolvedValueOnce(card('b'));
+  render(<PickemPanel worldId="w1" />);
+
+  fireEvent.click(await screen.findByRole('button', { name: /Weekly TV.*0\/1 picked/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Ace' }));
+  expect(await screen.findByRole('button', { name: /Weekly TV.*1\/1 picked/ })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Bolt (0)' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Bolt (0)' }).getAttribute('aria-pressed')).toBe('true'));
+  expect(screen.getByRole('button', { name: /Weekly TV.*1\/1 picked/ })).toBeTruthy();
+});
+
+it('updates the upcoming picked count after clearing a pick', async () => {
+  vi.spyOn(api, 'getPickem').mockResolvedValue({
+    ...home, upcoming: [{ ...home.upcoming[0], picked: 1 }],
+  });
+  vi.spyOn(api, 'getPickemCard').mockResolvedValueOnce(card('a')).mockResolvedValueOnce(card(null));
+  const clear = vi.spyOn(api, 'clearPick').mockResolvedValue(undefined);
+  render(<PickemPanel worldId="w1" />);
+
+  fireEvent.click(await screen.findByRole('button', { name: /Weekly TV.*1\/1 picked/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Ace (1)' }));
+  await waitFor(() => expect(clear).toHaveBeenCalledWith('w1', 's1', 'm1'));
+  expect(await screen.findByRole('button', { name: /Weekly TV.*0\/1 picked/ })).toBeTruthy();
+});
+
 it('stays hidden when pick\'em fails to load', async () => {
   vi.spyOn(api, 'getPickem').mockResolvedValue([] as unknown as PickemHome);
   const { container } = render(<PickemPanel worldId="w1" />);
