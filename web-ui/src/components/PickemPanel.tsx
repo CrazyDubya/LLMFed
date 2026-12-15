@@ -65,13 +65,19 @@ export default function PickemPanel({ worldId, dayKey }: PickemPanelProps) {
     setBusy(match.match_id);
     setError('');
     try {
-      const mine = match.your_pick?.wrestler_id === wrestlerId;
-      if (mine) {
+      let updatedCard: PickemCard;
+      if (match.your_pick?.wrestler_id === wrestlerId) {
         await api.clearPick(worldId, card.show_id, match.match_id);
-        setCard(await api.getPickemCard(worldId, card.show_id));
+        updatedCard = await api.getPickemCard(worldId, card.show_id);
       } else {
-        setCard(await api.makePick(worldId, card.show_id, match.match_id, wrestlerId));
+        updatedCard = await api.makePick(worldId, card.show_id, match.match_id, wrestlerId);
       }
+      setCard(updatedCard);
+      const picked = updatedCard.matches.filter(m => m.your_pick !== null).length;
+      setHome(current => current && {
+        ...current,
+        upcoming: current.upcoming.map(s => s.show_id === updatedCard.show_id ? { ...s, picked } : s),
+      });
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {

@@ -10,11 +10,12 @@ from sqlalchemy.orm import sessionmaker
 from agent_service.database import get_db, get_db_sync
 from api_gateway.main import app
 from api_gateway.security import create_access_token
-from game_service import intent_service, pickem_service as pickem, show_service
+from game_service import intent_service, pickem_service as pickem, promoter_deal_service, show_service
+from game_service.inter_federation_service import advance_game_date
 from game_service.show_simulation_service import simulate_show
 from game_service.world_service import create_world
 from models.game_models import (
-    Base, GameFederationDB, MatchDB, MatchParticipantDB, PickemPickDB, PlayerDB, ShowDB, UserDB,
+    Base, GameFederationDB, MatchDB, MatchParticipantDB, PickemPickDB, PlayerDB, PromoterDealDB, ShowDB, UserDB,
     WorldSpectatorDB,
 )
 
@@ -245,6 +246,59 @@ async def api(tmp_path, monkeypatch):
         client.close()
         await auth_engine.dispose()
         engine.dispose()
+
+
+def test_routes_handicap_groups_sides_and_uses_team_popularity(api):
+    client, tokens, ids, sessions = api
+    with sessions() as db:
+        show = db.get(ShowDB, ids["show"])
+        roster = intent_service.roster(db, show.world_id, show.federation_id)
+        solo, partner, underdog = roster[2:5]
+        solo.popularity, partner.popularity, underdog.popularity = 60, 90, 30
+        wrestler_ids = [w.id for w in (solo, partner, underdog)]
+        segment = show_service.book_match(db, show.id, show.world_id, wrestler_ids, match_type="handicap")
+        match_id = segment.match_id
+        db.commit()
+
+    path = f"/game/worlds/{ids['world']}/pickem/shows/{ids['show']}/matches/{match_id}"
+    response = client.put(path, headers=tokens["fan"], json={"wrestler_id": wrestler_ids[2]})
+    assert response.status_code == 200, response.text
+    row = next(match for match in response.json()["matches"] if match["match_id"] == match_id)
+    sides = {frozenset(w["wrestler_id"] for w in side) for side in row["sides"]}
+    assert (sorted(map(len, sides)), row["your_pick"]["underdog"]) == ([1, 2], False)
+    assert sides == {frozenset(wrestler_ids[:1]), frozenset(wrestler_ids[1:])}
+
+
+def test_routes_joint_supershow_blocks_guest_promoter(api):
+    client, tokens, ids, sessions = api
+    with sessions() as db:
+        show = db.get(ShowDB, ids["show"])
+        guest_id = db.query(PlayerDB.federation_id).filter_by(user_id="u-rival", world_id=show.world_id).scalar()
+        for federation_id in (show.federation_id, guest_id):
+            db.get(GameFederationDB, federation_id).is_npc = False
+        show.game_date = advance_game_date(show.world.current_game_date, 7)
+        db.flush()
+        deal = promoter_deal_service.propose_supershow(db, show.world, show.federation_id, guest_id, show.id)
+        deal_id = deal.id
+        db.commit()
+
+    base = f"/game/worlds/{ids['world']}/pickem"
+    card_path = f"{base}/shows/{ids['show']}"
+    path = f"{card_path}/matches/{ids['match']}"
+    guest = tokens["rival"]
+    assert client.get(card_path, headers=guest).json()["you_book_it"] is False
+    with sessions() as db:
+        show = db.get(ShowDB, ids["show"])
+        promoter_deal_service.accept(db, db.get(PromoterDealDB, deal_id), show.world, _quiet)
+        db.commit()
+
+    response = client.put(path, headers=guest, json={"wrestler_id": ids["a"]})
+    assert response.status_code == 409, response.text
+    assert response.json()["message"] == "You book this show, so you can't pick its matches"
+    assert client.get(card_path, headers=guest).json()["you_book_it"] is True
+    upcoming = client.get(base, headers=guest).json()["upcoming"]
+    assert next(entry for entry in upcoming if entry["show_id"] == ids["show"])["you_book_it"] is True
+    assert client.put(path, headers=tokens["fan"], json={"wrestler_id": ids["a"]}).status_code == 200
 
 
 def test_routes_round_trip(api):

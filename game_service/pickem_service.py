@@ -13,6 +13,7 @@ from typing import Dict, List, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from game_service.promoter_deal_service import joint_deal
 from models.core_models import PlayerDB, UserDB
 from models.show_models import MatchDB, MatchParticipantDB, PickemPickDB, ShowDB, ShowSegmentDB
 from models.wrestler_models import GameWrestlerDB
@@ -36,8 +37,8 @@ def _competitors(db: Session, match_id: str) -> List[MatchParticipantDB]:
 
 
 def _sides(match: MatchDB, competitors: List[MatchParticipantDB]) -> List[List[MatchParticipantDB]]:
-    """Group a match's competitors into sides: teams in a tag match, one wrestler each otherwise."""
-    if match.match_type == "tag_team" and all(p.booked_team is not None for p in competitors):
+    """Group tag and handicap competitors by booked team, when available."""
+    if match.match_type in ("tag_team", "handicap") and all(p.booked_team is not None for p in competitors):
         teams: Dict[int, List[MatchParticipantDB]] = {}
         for p in competitors:
             teams.setdefault(p.booked_team, []).append(p)
@@ -69,11 +70,16 @@ def _is_underdog(db: Session, sides: List[List[MatchParticipantDB]], wrestler_id
 
 
 def books_show(db: Session, user_id: str, show: ShowDB) -> bool:
-    """True when this user is the promoter running the show's federation."""
+    """True when this user promotes the host or the guest of a joint supershow."""
+    federation_ids = [show.federation_id]
+    deal = joint_deal(db, show.id)
+    guest_id = (deal.terms or {}).get("guest_federation_id") if deal else None
+    if guest_id:
+        federation_ids.append(guest_id)
     return db.query(PlayerDB.id).filter(
         PlayerDB.user_id == user_id,
         PlayerDB.world_id == show.world_id,
-        PlayerDB.federation_id == show.federation_id,
+        PlayerDB.federation_id.in_(federation_ids),
         PlayerDB.player_type == "promoter",
     ).first() is not None
 
