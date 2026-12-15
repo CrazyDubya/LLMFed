@@ -14,6 +14,13 @@ move morale, popularity, feud heat, momentum and how each writer feels about
 the promotion. A promoter who denies a story that turns out true pays for it.
 A promoter can also leak a good story to a friendly writer once a week.
 
+AI promotions face the press too. Their promoter answers on the spot, in
+character (a shark fires back, an old-school booker credits both workers),
+and the answers move their wrestlers and momentum the same way. When the
+world allows the ``press`` LLM feature, each writer's questions to a player
+promotion are reworded in that writer's own voice; the choices and their
+effects stay the same, and the template wording is the fallback.
+
 Everything rolls from the world seed, so replays match.
 """
 
@@ -54,6 +61,24 @@ CONTRACT_SOON_DAYS = 60
 MONEY_TIGHT = 50000
 DEFAULT_SOURCE = 30
 NO_COMMENT = {"key": "no_comment", "label": "No comment"}
+LLM_FEATURE = "press"
+MAX_QUESTION_CHARS = 240
+VOICE = {
+    "insider": "a dirt-sheet insider who hints at what they know backstage",
+    "straight": "a straight news reporter, polite and precise",
+    "mark": "an excitable fan-site writer who loves the product",
+    "hater": "a snarky critic who expects the worst",
+}
+# What each kind of AI promoter tends to say, by question. Anything else is
+# picked less often, and "No comment" now and then.
+AI_LEANS = {
+    "shark": {"main": "put_over", "feud": "fire_up", "rumor": "deny", "heckle": "fire_back"},
+    "old_school": {"main": "credit_both", "feud": "close_book", "rumor": "no_comment", "heckle": "take_it"},
+    "showman": {"main": "put_over", "feud": "fire_up", "rumor": "confirm", "heckle": "fire_back"},
+    "upstart": {"main": "put_over", "feud": "fire_up", "rumor": "deny", "heckle": "fire_back"},
+}
+AI_LEAN_CHANCE = 0.6
+AI_NO_COMMENT_CHANCE = 0.1
 
 
 def _days_after(day: str, n: int) -> str:
@@ -317,12 +342,80 @@ def _questions(db: Session, world: WorldDB, fed: GameFederationDB, show: ShowDB)
     return qs
 
 
+def _names_in(q: dict, db: Session) -> list[str]:
+    sub = q.get("subject") or {}
+    return [w.name for w in (_wrestler(db, sub.get("winner_id")), _wrestler(db, sub.get("loser_id")))
+            if w is not None and w.name in q["text"]]
+
+
+def _voiced(db: Session, world: WorldDB, fed: GameFederationDB, show: ShowDB, qs: list[dict]) -> list[dict]:
+    """Reword each question in its writer's voice, when the world allows it. Templates are the fallback."""
+    from game_service import character_agent, llm_policy
+
+    if not qs or not llm_policy.allowed(LLM_FEATURE):
+        return qs
+    lines = [f"{_fed_label(fed)} just ran the pay-per-view {show.name}, rated {show.overall_rating or 0:.1f} stars.",
+             "Reword each question below as its writer would ask it at the press conference. Keep every fact and "
+             "every wrestler's name, keep it one question, under 35 words. Don't name real people, companies or "
+             "publications. Answer as 'ID: question', one per line, using the IDs given."]
+    for q in qs:
+        r = db.get(ReporterDB, q["reporter_id"])
+        voice = VOICE.get(r.style, "a wrestling reporter") if r else "a wrestling reporter"
+        lines.append(f"{q['id'].upper()} ({r.name if r else 'a writer'} of {r.outlet if r else 'the press'}, "
+                     f"{voice}): {q['text']}")
+    reply = character_agent._llm_call(
+        "You write questions wrestling reporters ask a promoter at a press conference, in kayfabe.",
+        "\n".join(lines), fallback="", temperature=0.9, max_tokens=400, feature=LLM_FEATURE,
+    )
+    parsed = character_agent._parse_tagged_response(reply, {q["id"]: None for q in qs}, {})
+    out = []
+    for q in qs:
+        text = (parsed.get(q["id"]) or "").strip().strip('"')
+        keeps_names = all(name in text for name in _names_in(q, db))
+        if text and len(text) <= MAX_QUESTION_CHARS and keeps_names:
+            q = {**q, "text": text, "template": q["text"]}
+        out.append(q)
+    return out
+
+
+def _ai_style(db: Session, fed: GameFederationDB) -> Optional[str]:
+    from game_service import rival_service
+
+    row = rival_service.promoter(db, fed.id)
+    return row.style if row is not None else None
+
+
+def _ai_pick(style: Optional[str], q: dict) -> str:
+    keys = [c["key"] for c in q["choices"] if c["key"] != "no_comment"]
+    if random.random() < AI_NO_COMMENT_CHANCE:
+        return "no_comment"
+    lean = AI_LEANS.get(style or "", {}).get(q["id"])
+    if lean is not None and random.random() < AI_LEAN_CHANCE:
+        return lean
+    return random.choice(keys)
+
+
+def _ai_conference(db: Session, world: WorldDB, fed: GameFederationDB, show: ShowDB, game_date: str) -> Optional[str]:
+    """An AI promotion faces the press after its pay-per-view and answers on the spot, in character."""
+    qs = _questions(db, world, fed, show)
+    if not qs:
+        return None
+    style = _ai_style(db, fed)
+    with rng.seeded(rng.world_seed(world), f"press-ai:{show.game_date}:{fed.name}:{show.name}", world.id):
+        chosen = {q["id"]: _ai_pick(style, q) for q in qs}
+        conf = PressConferenceDB(world_id=world.id, federation_id=fed.id, show_id=show.id, game_date=game_date,
+                                 expires_date=game_date, status="answered", questions=qs, answers=chosen,
+                                 effects=[])
+        db.add(conf)
+        conf.effects = [_apply(db, world, fed, q, chosen[q["id"]]) for q in qs]
+    _write_up(db, world, fed, conf)
+    return f"{_fed_label(fed)} faced the press after {show.name}"
+
+
 def _open_conferences(db: Session, world: WorldDB, game_date: str) -> list[str]:
     earliest = _days_after(game_date, -CONFERENCE_WINDOW_DAYS)
     events = []
     for fed in _feds(db, world.id):
-        if fed.is_npc:
-            continue
         shows = db.query(ShowDB).filter(ShowDB.world_id == world.id, ShowDB.federation_id == fed.id,
                                         ShowDB.show_type == "ppv", ShowDB.is_completed, ~ShowDB.is_canceled,
                                         ShowDB.game_date >= earliest, ShowDB.game_date <= game_date).order_by(
@@ -330,7 +423,12 @@ def _open_conferences(db: Session, world: WorldDB, game_date: str) -> list[str]:
         for show in shows:
             if db.query(PressConferenceDB).filter(PressConferenceDB.show_id == show.id).first():
                 continue
-            qs = _questions(db, world, fed, show)
+            if fed.is_npc:
+                event = _ai_conference(db, world, fed, show, game_date)
+                if event:
+                    events.append(event)
+                continue
+            qs = _voiced(db, world, fed, show, _questions(db, world, fed, show))
             if not qs:
                 continue
             db.add(PressConferenceDB(world_id=world.id, federation_id=fed.id, show_id=show.id, game_date=game_date,
@@ -407,13 +505,25 @@ def _apply(db: Session, world: WorldDB, fed: GameFederationDB, q: dict, key: str
     return "Noted"
 
 
+def _boss(db: Session, fed: GameFederationDB) -> str:
+    """How the write-up names the promoter: an AI promotion's promoter by name."""
+    if fed.is_npc:
+        from game_service import rival_service
+
+        row = rival_service.promoter(db, fed.id)
+        if row is not None:
+            return f"{row.name}, the {_fed_label(fed)} boss,"
+    return f"the {_fed_label(fed)} boss"
+
+
 def _write_up(db: Session, world: WorldDB, fed: GameFederationDB, conf: PressConferenceDB) -> None:
     show = db.get(ShowDB, conf.show_id)
+    boss = _boss(db, fed)
     lines = []
     for q in conf.questions or []:
         key = (conf.answers or {}).get(q["id"], "no_comment")
         label = next((c["label"] for c in q["choices"] if c["key"] == key), "No comment")
-        lines.append(f"Asked \"{q['text']}\", the {_fed_label(fed)} boss said: \"{label}\"")
+        lines.append(f"Asked \"{q['text']}\", {boss} said: \"{label}\"")
     _post(db, world.id, world.current_game_date,
           f"{_fed_label(fed)} boss faces the press after {show.name if show else 'the show'}",
           "\n".join(lines) if conf.status == "answered" else

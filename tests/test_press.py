@@ -203,13 +203,108 @@ def test_a_skipped_press_conference_costs_momentum(db):
     assert conf.status == "expired" and fed.momentum == 49
 
 
-def test_ai_promotions_hold_no_press_conferences(db):
+def test_ai_promotions_face_the_press_and_answer_in_character(db):
+    from game_service import rival_service
+
     world, fed = _seed(db)
     press.ensure_reporters(db, world)
-    _ppv(db, world, fed)
+    show, a, b = _ppv(db, world, fed)
     fed.is_npc = True
+    db.query(PlayerDB).delete()
+    db.flush()
+    rival_service.ensure_rivals(db, world)
+    boss = rival_service.promoter(db, fed.id)
+    boss.style = "shark"
+    press.AI_LEAN_CHANCE, saved = 1.0, press.AI_LEAN_CHANCE
+    press.AI_NO_COMMENT_CHANCE, saved_nc = 0.0, press.AI_NO_COMMENT_CHANCE
+    try:
+        events = press.tick(db, world, world.current_game_date, _log)
+    finally:
+        press.AI_LEAN_CHANCE, press.AI_NO_COMMENT_CHANCE = saved, saved_nc
+    conf = db.query(PressConferenceDB).filter_by(show_id=show.id).one()
+    assert conf.status == "answered"
+    assert conf.answers == {"main": "put_over", "feud": "fire_up", "heckle": "fire_back"}
+    assert len(conf.effects) == 3
+    assert any("faced the press" in e for e in events)
+    rel = db.query(WrestlerRelationshipDB).filter_by(wrestler1_id=min(a.id, b.id),
+                                                     wrestler2_id=max(a.id, b.id)).one()
+    assert rel.rivalry_heat == 10
+    news = db.query(WorldNewsDB).filter_by(category="press").one()
+    assert f"{boss.name}, the" in news.body
+    press.tick(db, world, world.current_game_date, _log)  # once per show
+    assert db.query(PressConferenceDB).filter_by(show_id=show.id).count() == 1
+
+
+def test_ai_press_answers_replay_the_same_from_the_same_seed():
+    def run():
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine)
+        session = sessionmaker(bind=engine)()
+        world, fed = _seed(session, seed=21)
+        press.ensure_reporters(session, world)
+        show, *_ = _ppv(session, world, fed)
+        fed.is_npc = True
+        session.flush()
+        press.tick(session, world, world.current_game_date, _log)
+        answers = session.query(PressConferenceDB).filter_by(show_id=show.id).one().answers
+        session.close()
+        engine.dispose()
+        return answers
+
+    assert run() == run()
+
+
+def test_writers_reword_questions_in_their_own_voice_when_the_world_allows(db, monkeypatch):
+    from game_service import character_agent, llm_policy
+
+    world, fed = _seed(db)
+    press.ensure_reporters(db, world)
+    show, a, b = _ppv(db, world, fed)
+    seen = {}
+
+    def fake_call(system, user, fallback="", **kwargs):
+        seen["feature"], seen["prompt"] = kwargs.get("feature"), user
+        return (f"MAIN: So {a.name} beat {b.name}. Who on earth is left for them?\n"
+                f"FEUD: Word is {a.name} and {b.name} aren't done. Care to comment?\n"
+                "HECKLE: " + "x" * 300)
+
+    monkeypatch.setattr(llm_policy, "allowed", lambda feature: feature == "press")
+    monkeypatch.setattr(character_agent, "_llm_call", fake_call)
     press.tick(db, world, world.current_game_date, _log)
-    assert db.query(PressConferenceDB).count() == 0
+    conf = db.query(PressConferenceDB).filter_by(show_id=show.id).one()
+    qs = {q["id"]: q for q in conf.questions}
+    assert seen["feature"] == "press" and "snarky critic" in seen["prompt"]
+    assert qs["main"]["text"].startswith(f"So {a.name} beat")
+    assert qs["main"]["template"].startswith(f"{a.name} won the main event")
+    assert qs["feud"]["text"].startswith("Word is")
+    assert "template" not in qs["heckle"]  # too long, so the template stays
+    assert [c["key"] for c in qs["main"]["choices"]] == ["put_over", "credit_both", "no_comment"]
+
+
+def test_a_rewording_that_drops_a_name_keeps_the_template(db, monkeypatch):
+    from game_service import character_agent, llm_policy
+
+    world, fed = _seed(db)
+    press.ensure_reporters(db, world)
+    show, a, b = _ppv(db, world, fed)
+    monkeypatch.setattr(llm_policy, "allowed", lambda feature: True)
+    monkeypatch.setattr(character_agent, "_llm_call", lambda *a_, **k: "MAIN: What's next for the champ?")
+    press.tick(db, world, world.current_game_date, _log)
+    conf = db.query(PressConferenceDB).filter_by(show_id=show.id).one()
+    main = next(q for q in conf.questions if q["id"] == "main")
+    assert a.name in main["text"] and "template" not in main
+
+
+def test_no_llm_means_template_questions(db, monkeypatch):
+    from game_service import character_agent
+
+    world, fed = _seed(db)
+    press.ensure_reporters(db, world)
+    show, a, _ = _ppv(db, world, fed)
+    monkeypatch.setattr(character_agent, "_llm_call", lambda *a_, **k: pytest.fail("no LLM call expected"))
+    press.tick(db, world, world.current_game_date, _log)
+    conf = db.query(PressConferenceDB).filter_by(show_id=show.id).one()
+    assert conf.questions[0]["text"].startswith(f"{a.name} won the main event")
 
 
 def test_leaks_once_a_week_and_only_to_a_writer_who_takes_your_call(db):
