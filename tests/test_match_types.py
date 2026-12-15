@@ -90,6 +90,11 @@ def test_finish_rules_table():
         match_rules.check_size("handicap", 2)
     with pytest.raises(ValueError, match="exactly 8"):
         match_rules.check_size("eight_way", 6)
+    with pytest.raises(ValueError, match="exactly 4"):
+        match_rules.check_size("mixed_tag", 2)
+    assert match_rules.finish_for("mixed_tag", "count_out") == "count_out"
+    assert match_rules.is_team_match("mixed_tag") and match_rules.is_team_match("tag_team")
+    assert not match_rules.is_team_match("fatal_four_way")
 
 
 # -- booking and the full match path -----------------------------------------

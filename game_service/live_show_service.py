@@ -213,7 +213,7 @@ def _segment_title(db: Session, seg, names: Dict[str, str]) -> str:
         match = db.get(MatchDB, seg.match_id)
         sides: Dict = {}
         for p in parts:
-            key = p.booked_team if match and match.match_type == "tag_team" and p.booked_team is not None \
+            key = p.booked_team if match and match.match_type in ("tag_team", "mixed_tag") and p.booked_team is not None \
                 else p.wrestler_id
             sides.setdefault(key, []).append(names.get(p.wrestler_id, "Unknown"))
         title = " vs ".join(" & ".join(side) for side in sides.values()) or "Match"

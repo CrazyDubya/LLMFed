@@ -438,10 +438,10 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
         if not championship:
             raise ValueError("Championship must be active and belong to the show's world and federation")
 
-    is_tag_match = match_type == "tag_team"
-    if is_tag_match and len(wrestler_ids) != 4:
-        raise ValueError("Tag team matches require exactly four wrestlers")
     from core_engine import match_rules
+    is_tag_match = match_rules.is_team_match(match_type)
+    if match_type == "tag_team" and len(wrestler_ids) != 4:
+        raise ValueError("Tag team matches require exactly four wrestlers")
     match_rules.check_size(match_type, len(wrestler_ids))
     teams = (match_rules.handicap_teams(len(wrestler_ids)) if match_type == "handicap"
              else [i // 2 if is_tag_match else None for i in range(len(wrestler_ids))])
@@ -461,9 +461,14 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
     brand_service.check_booking(db, show, wrestler_ids)
     brand_service.check_title(db, show, championship if championship_id else None)
     briefcase_service.check_booking(db, show, match_type, stipulation, len(wrestler_ids), is_title_match)
+    booked = [wrestlers[wid] for wid in wrestler_ids]
+    if match_type == "mixed_tag":
+        # A gimmick match: men and women share the ring even in a world that
+        # keeps the divisions apart, as long as each team is a man and a woman.
+        divisions.check_mixed_tag(booked)
     divisions.check_match(
-        [wrestlers[wid] for wid in wrestler_ids],
-        divisions.intergender(db.get(WorldDB, world_id)),
+        booked,
+        match_type == "mixed_tag" or divisions.intergender(db.get(WorldDB, world_id)),
         championship if championship_id else None,
     )
     if not allow_inactive and any(not wrestler.is_active for wrestler in wrestlers.values()):
