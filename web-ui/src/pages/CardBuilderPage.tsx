@@ -653,6 +653,17 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 placeholder="No DQ, Steel Cage, etc."
                 className="w-full bg-surface border border-gray-700 rounded p-2 text-white text-sm"
               />
+              {activeMatchType === 'ladder' && (
+                <label className="mt-2 flex items-center gap-2 text-sm text-gray-400 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={stipulation.trim().toLowerCase() === 'briefcase'}
+                    onChange={e => setStipulation(e.target.checked ? 'Briefcase' : '')}
+                    className="rounded bg-surface border-gray-700"
+                  />
+                  Briefcase on the line (the winner gets a title shot to cash in within a year)
+                </label>
+              )}
             </div>
 
             {/* Title Match */}

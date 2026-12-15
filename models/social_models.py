@@ -70,6 +70,32 @@ class ChampionshipHistoryDB(Base):
 
 
 # ---------------------------------------------------------------------------
+# Briefcases (game_service.briefcase_service)
+# ---------------------------------------------------------------------------
+
+class BriefcaseDB(Base):
+    """A title shot won in a briefcase ladder match, cashed in whenever the holder chooses."""
+    __tablename__ = "briefcases"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
+    holder_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False)
+    championship_id = Column(String, ForeignKey("championships.id"), nullable=True)
+    won_match_id = Column(String, ForeignKey("matches.id"), nullable=True)
+    won_on = Column(String(10), nullable=False)
+    expires_on = Column(String(10), nullable=False)
+    # held, pending (a cash-in is on a card), cashed, expired or vacated
+    status = Column(String(10), nullable=False, default="held", server_default="held")
+    cash_in_show_id = Column(String, ForeignKey("shows.id"), nullable=True)
+    cash_in_match_id = Column(String, ForeignKey("matches.id"), nullable=True)
+    outcome = Column(String(10), nullable=True)  # won or lost, once cashed
+    closed_on = Column(String(10), nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
+    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+
+
+# ---------------------------------------------------------------------------
 # Storylines
 # ---------------------------------------------------------------------------
 

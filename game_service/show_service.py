@@ -450,8 +450,9 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
     missing = [wid for wid in wrestler_ids if wid not in wrestlers]
     if missing:
         raise ValueError(f"Wrestlers not found in this world: {', '.join(missing)}")
-    from game_service import brand_service, divisions
+    from game_service import brand_service, briefcase_service, divisions
     brand_service.check_booking(db, show, wrestler_ids)
+    briefcase_service.check_booking(db, show, match_type, stipulation, len(wrestler_ids), is_title_match)
     divisions.check_match(
         [wrestlers[wid] for wid in wrestler_ids],
         divisions.intergender(db.get(WorldDB, world_id)),
@@ -667,6 +668,9 @@ def remove_segment(db: Session, show_id: str, segment_id: str) -> bool:
             raise ValueError("Cannot remove a match that has already run")
 
     world_id = show.world_id
+    if match is not None:
+        from game_service import briefcase_service
+        briefcase_service.release(db, match.id)
     db.delete(segment)
     db.flush()
     if match is not None and match.world_id == world_id:
@@ -1219,7 +1223,7 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
     Uses planned_main_event and planned_matches from the PPV calendar,
     falling back to the regular booking logic for unplanned slots.
     """
-    from game_service import divisions
+    from game_service import briefcase_service, divisions
     mixed = divisions.intergender(db.get(WorldDB, show.world_id))
     segments = []
     used = set()
@@ -1357,6 +1361,26 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
             planned_winner_id=winner.id,
             planned_finish="last_person_standing",
             position=position,
+        )
+        segments.append(seg)
+        position += 1
+        remaining = [w for w in remaining if w.id not in used]
+    elif len(group) >= briefcase_service.MIN_LADDER_SIZE + 1 and briefcase_service.npc_should_contest(
+            db, show, fed, is_crown_jewel):
+        # The year's briefcase ladder match takes the multi-person slot
+        ladder = group[:briefcase_service.NPC_LADDER_SIZE]
+        ladder_ids = [w.id for w in ladder]
+        used.update(ladder_ids)
+        winner = max(ladder, key=lambda w: _calculate_wrestler_score(w, push_map, PUSH_TIERS))
+        seg = _book_match(
+            db, show, show.world_id,
+            wrestler_ids=ladder_ids,
+            match_type="ladder",
+            stipulation=briefcase_service.BRIEFCASE_STIPULATION,
+            planned_winner_id=winner.id,
+            planned_finish="stipulation",
+            position=position,
+            planned_duration_minutes=20,
         )
         segments.append(seg)
         position += 1

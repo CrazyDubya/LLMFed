@@ -19,7 +19,7 @@ from game_service.ticker_query_helpers import (
     get_active_wrestlers, get_npc_federations, get_active_federations,
 )
 from game_service import (
-    backstage_talk_service, business_office, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
+    backstage_talk_service, briefcase_service, business_office, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
     multiplayer_service, promoter_deal_service, rng, tick_feed,
 )
 from models.core_models import PlayerDB
@@ -612,6 +612,8 @@ class WorldTicker:
             return
 
         feds = get_active_federations(self.db, self.world.id)
+        briefcase_service.weekly(
+            self.db, self.world, notify=lambda line, fids: self._private_event(line, federation_ids=fids))
 
         for fed in feds:
             # Calculate weekly expenses (salaries)

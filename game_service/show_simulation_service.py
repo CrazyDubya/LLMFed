@@ -138,6 +138,8 @@ def simulate_show(
         events.extend(seg_events)
         if title_change is not None:
             title_changes.append(title_change)
+        if state.pop("refresh_card", False):
+            segments = card_segments(db, show)
     return finish_show(db, show, world, segments, state, log_event, title_changes, events)
 
 
@@ -215,6 +217,16 @@ def run_segment(
                 state["scratched_match_ids"] = [*scratched_match_ids, seg.id]
             state["momentum"] = momentum
             state["ratings"] = ratings
+            match = db.get(MatchDB, seg.match_id)
+            if match is not None and match.is_completed:
+                from game_service import briefcase_service
+                if briefcase_service.is_cash_in(match):
+                    briefcase_service.settle(db, match, show, log_event)
+                    state["momentum"] = min(85, state["momentum"] + 6)  # A cash-in blows the roof off
+                elif briefcase_service.award(db, match, show, log_event) is None and \
+                        briefcase_service.ai_after_match(db, world, show, match, segments, seg, log_event):
+                    events.append(f"Briefcase cash-in at {show.name}!")
+                    state["refresh_card"] = True
         elif seg.segment_type == "promo" and not seg.is_completed:
             promo_rating = _evaluate_promo_segment(db, seg, show)
             ran = set(state["done"]).difference(scratched_match_ids)
@@ -243,6 +255,9 @@ def finish_show(
     log_event: Callable, title_changes: List[GameNarrativeLogDB], events: List[str],
 ) -> dict:
     """The show's totals once every segment has run: rating, crowd, money, news and fan voice."""
+    from game_service import briefcase_service
+    state.pop("refresh_card", None)
+    briefcase_service.after_show(db, show)
     match_segments = [s for s in segments if s.segment_type == "match" and s.match_id]
     scratched_match_ids = set(state.get("scratched_match_ids", []))
     canceled = (show.show_type == "ppv" and match_segments
@@ -552,7 +567,7 @@ def _simulate_match_segment(
         result = me.simulate_match_from_db(
             db, match, game_date=show.game_date, ringside_managers=ringside_managers,
         )
-        if kind == "cut_short":
+        if kind == "cut_short" or (match.stipulation or "") == "Briefcase cash-in":
             result.match_rating = round(min(3.5, max(2.0, result.match_rating)), 2)
             result.duration_ticks = max(3, round((result.duration_ticks or 10) * 0.6))
             match.match_rating = result.match_rating

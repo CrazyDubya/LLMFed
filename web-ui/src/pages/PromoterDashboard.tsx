@@ -31,6 +31,7 @@ import RelationshipsTab from './promoter-tabs/RelationshipsTab';
 import NewsTab from './promoter-tabs/NewsTab';
 import BusinessOfficePanel from '../components/BusinessOfficePanel';
 import AssistantPanel from '../components/AssistantPanel';
+import BriefcasePanel from '../components/BriefcasePanel';
 import BookShowForm from './promoter-tabs/BookShowForm';
 import ShowsList from './promoter-tabs/ShowsList';
 import ReignHistory from './promoter-tabs/ReignHistory';
@@ -422,6 +423,7 @@ export default function PromoterDashboard() {
         {/* ========== CHAMPIONSHIPS TAB ========== */}
         {tab === 'titles' && (
           <div className="space-y-3">
+            {federationId && <BriefcasePanel federationId={federationId} dayKey={worldData?.current_game_date} />}
             {championships.map(c => (
               <div key={c.id} className="bg-panel rounded-lg border border-gray-800 p-4">
                 <h3 className="text-amber-400 font-medium">{c.name}</h3>

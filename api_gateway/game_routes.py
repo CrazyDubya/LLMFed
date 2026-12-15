@@ -25,6 +25,7 @@ from api_gateway.routes.timeline_routes import router as timeline_router
 from api_gateway.routes.renewal_routes import router as renewal_router
 from api_gateway.routes.business_routes import router as business_router
 from api_gateway.routes.assistant_routes import router as assistant_router
+from api_gateway.routes.briefcase_routes import router as briefcase_router
 from api_gateway.routes.deal_routes import router as deal_router
 from api_gateway.routes.talk_routes import router as talk_router
 from api_gateway.routes.card_draft_routes import router as card_draft_router
@@ -82,3 +83,4 @@ router.include_router(first_month_router)
 router.include_router(bot_router)
 router.include_router(business_router)
 router.include_router(assistant_router)
+router.include_router(briefcase_router)
