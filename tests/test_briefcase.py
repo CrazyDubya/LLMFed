@@ -421,8 +421,13 @@ def test_cash_in_enforces_brand_booking_and_title_checks(api):
             db, wid, fid, "Red Monday", game_date=world.current_game_date, brand_id=red.id,
         )
         show_service.book_match(db, red_show.id, wid, [reds[0], reds[1]], "singles")
+        for idx in range(10):
+            extra = show_service.create_show(
+                db, wid, fid, f"Red Extra {idx}", game_date=world.current_game_date, brand_id=red.id,
+            )
+            show_service.book_match(db, extra.id, wid, [reds[0], reds[1]], "singles")
         shared_ppv = show_service.create_show(
-            db, wid, fid, "Shared PPV", show_type="ppv", game_date=world.current_game_date,
+            db, wid, fid, "Shared PPV", show_type="ppv", game_date="2026-12-20",
         )
         show_service.book_match(db, shared_ppv.id, wid, [reds[0], reds[2]], "singles")
         red_show_id, shared_ppv_id = red_show.id, shared_ppv.id

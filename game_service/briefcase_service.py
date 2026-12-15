@@ -444,7 +444,12 @@ def cash_in_shows(db: Session, case: BriefcaseDB, world: WorldDB) -> List[Dict]:
     shows = db.query(ShowDB).filter(
         ShowDB.federation_id == case.federation_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
         ShowDB.game_date >= world.current_game_date, ShowDB.game_date <= case.expires_on,
-    ).order_by(ShowDB.game_date, ShowDB.id).limit(10).all()
-    return [{"show_id": s.id, "show_name": s.name, "game_date": s.game_date, "is_live": bool(s.live_state)}
-            for s in shows
-            if _brand_allows_show(db, s, case, champ) and _champion_matches(db, s, champ.current_holder_id)]
+    ).order_by(ShowDB.game_date, ShowDB.id).all()
+    eligible = []
+    for s in shows:
+        if _brand_allows_show(db, s, case, champ) and _champion_matches(db, s, champ.current_holder_id):
+            eligible.append({"show_id": s.id, "show_name": s.name, "game_date": s.game_date,
+                             "is_live": bool(s.live_state)})
+            if len(eligible) == 10:
+                break
+    return eligible
