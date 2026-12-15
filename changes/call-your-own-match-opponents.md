@@ -1,0 +1,1 @@
+- **Call your own match:** Tag and handicap teammates no longer show up as opponents or affect your odds when you call a beat.
