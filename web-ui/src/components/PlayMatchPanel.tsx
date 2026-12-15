@@ -1,0 +1,99 @@
+import { useEffect, useState } from 'react';
+import { api, type PlayMatchView } from '../api/client';
+import { getErrorMessage } from '../utils/errors';
+
+interface PlayMatchPanelProps {
+  worldId: string;
+  wrestlerId: string;
+  /** Changes when the day moves on, so the next match is read again. */
+  dayKey?: string | null;
+}
+
+const box = 'rounded bg-surface p-3 space-y-2';
+const button = 'px-2 py-1 rounded text-xs border border-gray-700 text-gray-200 hover:border-gray-500 disabled:opacity-50 text-left';
+
+function isView(value: unknown): value is PlayMatchView {
+  return !!value && typeof value === 'object' && 'match' in (value as PlayMatchView);
+}
+
+function signed(n: number): string {
+  return n > 0 ? `+${n}` : `${n}`;
+}
+
+/** Call the big moments of your next booked match before the show runs it. */
+export default function PlayMatchPanel({ worldId, wrestlerId, dayKey }: PlayMatchPanelProps) {
+  const [view, setView] = useState<PlayMatchView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.getPlayMatch(worldId, wrestlerId, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setView(isView(data) ? data : null); })
+      .catch(() => { if (!controller.signal.aborted) setView(null); });
+    return () => controller.abort();
+  }, [worldId, wrestlerId, dayKey]);
+
+  if (!view || !view.match) return null;
+  const match = view.match;
+
+  async function makeCall(key: string) {
+    setBusy(true);
+    setError('');
+    try {
+      const next = await api.callMatchBeat(worldId, wrestlerId, match.id, key);
+      if (isView(next)) setView(next);
+    } catch (e) {
+      setError(getErrorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const beats = view.beats ?? [];
+  const versus = match.opponents.length ? `vs ${match.opponents.join(', ')}` : 'your match';
+
+  return (
+    <section aria-labelledby="play-match" className="mt-6 border-t border-gray-800 pt-5 space-y-3">
+      <h3 id="play-match" className="text-white font-medium">Call your match</h3>
+      <p className="text-xs text-gray-400">
+        {versus} at {match.show}, {match.date}{match.stipulation ? ` (${match.stipulation})` : ''}.
+        Your calls tilt the odds and the crowd when the show runs it. A call can't be taken back.
+      </p>
+      {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+
+      {beats.length > 0 && (
+        <ol className="space-y-1" aria-label="Your calls so far">
+          {beats.map(b => (
+            <li key={b.beat} className="text-xs text-gray-300">
+              <span className="text-gray-500">{b.title}:</span> {b.label}.{' '}
+              <span className={b.success === false ? 'text-red-400' : b.success ? 'text-green-400' : 'text-gray-400'}>
+                {b.line}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+
+      {view.next ? (
+        <div className={box}>
+          <p className="text-xs text-gray-500">{view.next.title} ({beats.length + 1} of {view.beats_total ?? 5})</p>
+          <p className="text-sm text-white">{view.next.text}</p>
+          <div className="flex flex-col gap-1">
+            {view.next.calls.map(c => (
+              <button key={c.key} type="button" className={button} disabled={busy} onClick={() => void makeCall(c.key)}>
+                {c.label}{' '}
+                <span className="text-gray-500">· {c.chance === null ? 'safe' : `${c.chance}% to work`}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <p className="text-xs text-gray-300">
+          Every beat is called. You go in with {signed(view.momentum ?? 0)} momentum, and the crowd moves the
+          rating {signed(view.stars ?? 0)} stars.
+        </p>
+      )}
+    </section>
+  );
+}

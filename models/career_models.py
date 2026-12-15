@@ -5,7 +5,7 @@ side money, farewell tour) and the log of career moves they make.
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
 
 from models.db_models import Base
 from models.ids import new_id
@@ -56,4 +56,24 @@ class CareerMoveDB(Base):
     outcome = Column(Text, nullable=True)
     move_date = Column(String(10), nullable=False)
     decided_date = Column(String(10), nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
+
+
+class PlayedMatchDB(Base):
+    """A wrestler player's own calls for one booked match, played beat by beat
+    before the show runs. ``beats`` holds each call and how it went; ``edge``
+    tilts the match toward or away from them and ``crowd`` moves its rating.
+    ``used`` turns true once the show has run the match with these calls."""
+    __tablename__ = "played_matches"
+    __table_args__ = (UniqueConstraint("match_id", "wrestler_id", name="uq_played_match_wrestler"),)
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    match_id = Column(String, ForeignKey("matches.id"), nullable=False, index=True)
+    wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
+    beats = Column(JSON, nullable=False, default=list)
+    edge = Column(Integer, nullable=False, default=0)
+    crowd = Column(Integer, nullable=False, default=0)
+    used = Column(Boolean, nullable=False, default=False)
+    started_date = Column(String(10), nullable=False)
     created_at = Column(DateTime, default=_utc_now)
