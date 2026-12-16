@@ -584,12 +584,12 @@ class WorldTicker:
 
             # Long-running climax storylines auto-resolve
             if storyline.status == "climax" and storyline.heat < 30:
-                sl_svc.resolve_storyline(self.db, storyline, "Fizzled out")
+                sl_svc.resolve_storyline(self.db, storyline, "Fizzled out", game_date=game_date)
             elif storyline.status in ("brewing", "active") and storyline.heat == 0:
                 if storyline.zero_heat_since is None:
                     storyline.zero_heat_since = game_date
                 elif game_date >= advance_game_date(storyline.zero_heat_since, ZERO_HEAT_GRACE_DAYS):
-                    sl_svc.resolve_storyline(self.db, storyline, "Fizzled out after a week at zero heat")
+                    sl_svc.resolve_storyline(self.db, storyline, "Fizzled out after a week at zero heat", game_date=game_date)
                     storyline.end_date = game_date
                     expired_cold_arcs = True
 

@@ -228,11 +228,130 @@ def progress_storyline(db: Session, storyline: StorylineDB, event_type: str,
         ))
 
 
-def resolve_storyline(db: Session, storyline: StorylineDB, resolution: str = None):
+def resolve_storyline(db: Session, storyline: StorylineDB, resolution: str = None,
+                      game_date: str = None):
     """Mark a storyline as resolved."""
     storyline.status = "resolved"
     if resolution:
         storyline.planned_blowoff = resolution
+    if game_date and not storyline.end_date:
+        storyline.end_date = game_date
+
+
+# ---------------------------------------------------------------------------
+# Blowoffs: a feud ends on a match, not only by fading away
+# ---------------------------------------------------------------------------
+
+# Storyline types settled by a match between the two sides. Alliances end
+# some other way (a betrayal storyline usually takes their place).
+BLOWOFF_TYPES = {
+    "feud", "betrayal", "championship_chase", "faction_war",
+    "power_struggle", "manager_betrayal",
+}
+
+# What a blowoff pays. The winner's popularity gain grows with the feud's heat.
+WINNER_POPULARITY_PER_10_HEAT = 1   # 80 heat -> +8
+WINNER_MORALE = 8
+# Taste call (asked of the user): a loser who lost a great blowoff keeps their
+# standing; otherwise they give up a little popularity and morale.
+LOSER_POPULARITY_PENALTY = 3
+LOSER_MORALE_PENALTY = 5
+LOSER_PROTECTED_RATING = 4.0
+
+
+def is_blowoff(storyline: StorylineDB, *, is_ppv: bool, is_main_event: bool,
+               has_stipulation: bool) -> bool:
+    """Whether a match between a storyline's two sides settles it.
+
+    A feud at its climax ends on its next big stage: a PPV, a main event or a
+    stipulation match. A hot feud that is merely active can still end at a PPV.
+    """
+    if storyline.storyline_type not in BLOWOFF_TYPES:
+        return False
+    if storyline.status == "climax":
+        return is_ppv or is_main_event or has_stipulation
+    if storyline.status == "active":
+        return is_ppv and (storyline.heat or 0) >= 65
+    return False
+
+
+def blowoff_storyline(db: Session, storyline: StorylineDB, match: MatchDB,
+                      winner: GameWrestlerDB, loser: GameWrestlerDB,
+                      game_date: str, venue: str | None = None) -> dict:
+    """Settle a storyline with the match that just finished, and pay it off."""
+    heat = storyline.heat or 0
+    rating = match.match_rating or 0.0
+
+    winner_gain = max(1, round(heat / 10) * WINNER_POPULARITY_PER_10_HEAT)
+    winner.popularity = min(100, (winner.popularity or 50) + winner_gain)
+    winner.morale = min(100, (winner.morale or 75) + WINNER_MORALE)
+
+    loser_protected = rating >= LOSER_PROTECTED_RATING
+    loser_loss = 0 if loser_protected else LOSER_POPULARITY_PENALTY
+    loser.popularity = max(0, (loser.popularity or 50) - loser_loss)
+    if not loser_protected:
+        loser.morale = max(0, (loser.morale or 75) - LOSER_MORALE_PENALTY)
+
+    # The two have settled it, so their personal rivalry cools.
+    rel = db.query(WrestlerRelationshipDB).filter(
+        ((WrestlerRelationshipDB.wrestler1_id == winner.id) & (WrestlerRelationshipDB.wrestler2_id == loser.id))
+        | ((WrestlerRelationshipDB.wrestler1_id == loser.id) & (WrestlerRelationshipDB.wrestler2_id == winner.id))
+    ).first()
+    if rel is not None and rel.rivalry_heat:
+        rel.rivalry_heat = rel.rivalry_heat // 2
+
+    if storyline.storyline_type == "championship_chase" and match.is_title_match:
+        resolution = (f"{winner.name} won the title from {loser.name}"
+                      if _won_title(db, match, winner.id) else
+                      f"{winner.name} turned back {loser.name}'s title chase")
+    else:
+        resolution = f"{winner.name} beat {loser.name} to end it"
+    if venue:
+        resolution += f" at {venue}"
+
+    notes = dict(storyline.ai_notes or {})
+    notes["blowoff"] = {
+        "match_id": match.id, "winner_id": winner.id, "loser_id": loser.id,
+        "rating": round(rating, 2), "heat": heat, "date": game_date,
+        "winner_popularity": winner_gain, "loser_popularity": -loser_loss,
+        "loser_protected": loser_protected,
+    }
+    storyline.ai_notes = notes
+    resolve_storyline(db, storyline, resolution, game_date=game_date)
+
+    world = db.get(WorldDB, storyline.world_id)
+    db.add(GameNarrativeLogDB(
+        world_id=storyline.world_id,
+        game_date=game_date,
+        tick=world.current_tick if world else 0,
+        event_type="storyline_blowoff",
+        description=f"{storyline.name}: {resolution}.",
+        involved_entities=[storyline.id, winner.id, loser.id],
+        importance=8,
+    ))
+    return notes["blowoff"]
+
+
+def _won_title(db: Session, match: MatchDB, wrestler_id: str) -> bool:
+    if not match.championship_id:
+        return False
+    from models.game_models import ChampionshipDB
+    title = db.get(ChampionshipDB, match.championship_id)
+    return bool(title and title.current_holder_id == wrestler_id)
+
+
+def _match_stage(db: Session, match: MatchDB) -> tuple[bool, bool, str | None]:
+    """(is_ppv, is_main_event, show name) for the show a match ran on."""
+    seg = match.segment
+    show = seg.show if seg is not None else None
+    if show is None:
+        return False, False, None
+    from models.game_models import ShowSegmentDB
+    last = db.query(ShowSegmentDB.position).filter(
+        ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == "match",
+    ).order_by(ShowSegmentDB.position.desc()).first()
+    is_main = last is not None and seg.position == last[0]
+    return show.show_type == "ppv", is_main, show.name
 
 
 # ---------------------------------------------------------------------------
@@ -366,6 +485,16 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
                             heat_delta = int(heat_delta * 1.5)  # Regular PPV build: +50%
         except Exception:
             pass  # PPV calendar system is optional
+
+        is_ppv, is_main, venue = _match_stage(db, match)
+        stip = (match.stipulation or "").strip()
+        has_stip = bool(stip) and stip.lower() not in ("title match", "briefcase cash-in")
+        if is_blowoff(existing, is_ppv=is_ppv, is_main_event=is_main, has_stipulation=has_stip):
+            w = db.get(GameWrestlerDB, winner.wrestler_id)
+            lo = db.get(GameWrestlerDB, loser.wrestler_id)
+            if w is not None and lo is not None:
+                blowoff_storyline(db, existing, match, w, lo, game_date, venue)
+                return
 
         progress_storyline(
             db, existing, "match_result", heat_delta,

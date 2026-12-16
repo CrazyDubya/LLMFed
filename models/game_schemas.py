@@ -602,6 +602,9 @@ class StorylineResponse(BaseModel):
     description: Optional[str]
     heat: int
     start_date: Optional[str]
+    end_date: Optional[str] = None
+    resolution: Optional[str] = None
+    blowoff: Optional[Dict[str, Any]] = None
     participants: List[Dict[str, Any]] = []
 
     model_config = ConfigDict(from_attributes=True)
