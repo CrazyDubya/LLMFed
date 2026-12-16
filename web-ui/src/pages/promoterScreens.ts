@@ -71,7 +71,7 @@ export const SCREEN_GROUPS: ScreenGroup[] = [
   { key: 'roster', label: 'Roster', screens: [{ tab: 'roster' }, { tab: 'freeagents' }, { tab: 'talent' }, { tab: 'lockerroom' }, { tab: 'workshop' }] },
   { key: 'shows', label: 'Shows', screens: [{ tab: 'shows' }, { tab: 'titles' }, { href: '/tournaments', label: 'Tournaments' }] },
   { key: 'story', label: 'Story', screens: [{ tab: 'creative' }, { tab: 'assistant' }, { tab: 'storylines' }, { tab: 'factions' }, { tab: 'relationships' }] },
-  { key: 'world', label: 'World', screens: [{ tab: 'world' }, { tab: 'business' }, { tab: 'news' }] },
+  { key: 'world', label: 'World', screens: [{ tab: 'world' }, { tab: 'business' }, { tab: 'news' }, { href: '/records', label: 'Record book' }] },
 ];
 
 export function groupOf(tab: TabKey): ScreenGroup {

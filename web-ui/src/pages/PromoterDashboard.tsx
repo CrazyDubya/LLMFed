@@ -52,6 +52,7 @@ import { useLockerRoom } from '../hooks/useLockerRoom';
 import { useTurnStatus } from '../hooks/useTurnStatus';
 import { useCreativePlan } from '../hooks/useCreativePlan';
 import NotificationBell from '../components/NotificationBell';
+import WrestlerLink from '../components/WrestlerLink';
 
 export interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
@@ -262,7 +263,7 @@ export default function PromoterDashboard() {
                   const mgr = managerMap[w.id];
                   return (
                     <tr key={w.id} className="border-t border-gray-800 hover:bg-surface/50">
-                      <td className="p-3 text-white">{w.name}</td>
+                      <td className="p-3 text-white"><WrestlerLink id={w.id} name={w.name} /></td>
                       <td className="p-3"><AlignmentBadge alignment={w.alignment} /></td>
                       <td className="p-3">
                         {faction ? (
@@ -355,7 +356,7 @@ export default function PromoterDashboard() {
                     const starred = starredIds.has(w.id);
                     return (
                       <tr key={w.id} className="border-t border-gray-800 hover:bg-surface/50">
-                        <td className="p-2 text-white sm:p-3">{w.name}</td>
+                        <td className="p-2 text-white sm:p-3"><WrestlerLink id={w.id} name={w.name} /></td>
                         <td className="p-2 sm:p-3"><AlignmentBadge alignment={w.alignment} /></td>
                         <td className="p-2 text-center text-gray-300 sm:p-3">{w.popularity}</td>
                         <td className="hidden p-3 text-center text-gray-300 sm:table-cell">{w.condition}%</td>

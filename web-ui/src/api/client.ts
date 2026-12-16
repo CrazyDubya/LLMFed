@@ -578,6 +578,55 @@ export interface TitlePage {
   most_reigns: { wrestler: string; count: number } | null;
 }
 
+export interface WrestlerPageRecord {
+  matches: number; wins: number; losses: number; draws: number; win_rate: number;
+  avg_rating: number | null;
+  current_streak: { kind: 'win' | 'loss' | 'draw' | null; count: number };
+  longest_win_streak: number;
+}
+
+export interface WrestlerPage {
+  wrestler_id: string;
+  world_id: string;
+  name: string;
+  alignment: string;
+  popularity: number;
+  hometown: string | null;
+  federation: string | null;
+  is_injured: boolean;
+  finisher: string | null;
+  is_hall_of_famer: boolean;
+  record: WrestlerPageRecord;
+  titles: {
+    championship_id: string; title: string; reign_start: string; reign_end: string | null;
+    days: number | null; defenses: number; current: boolean;
+  }[];
+  best_matches: {
+    match_id: string; rating: number; result: 'win' | 'loss' | 'draw'; opponents: string[];
+    show: string | null; date: string | null;
+  }[];
+  rivals: {
+    wrestler_id: string; wrestler: string; rivalry_heat: number; matches: number; chemistry: number;
+    record: { wins: number; losses: number; draws: number };
+  }[];
+  allies: { wrestler_id: string; wrestler: string; kind: string; matches: number }[];
+  storylines: { storyline_id: string; name: string; status: string; heat: number | null; against: string[] }[];
+}
+
+export interface RecordBook {
+  world_id: string;
+  longest_reigns: {
+    wrestler_id: string; wrestler: string; championship_id: string; title: string;
+    days: number; defenses: number; current: boolean;
+  }[];
+  best_matches: {
+    match_id: string; rating: number; wrestlers: { id: string; name: string }[];
+    show: string | null; date: string | null;
+  }[];
+  win_streaks: { wrestler_id: string; wrestler: string; streak: number; active: boolean }[];
+  most_wins: { wrestler_id: string; wrestler: string; wins: number; matches: number }[];
+}
+
 export interface SeasonNominee { id: string; label: string; detail: string | null }
 
 export interface SeasonAward {
@@ -2330,6 +2379,12 @@ export const api = {
 
   getTitlePage: (championshipId: string, signal?: AbortSignal) =>
     request<TitlePage>(`/championships/${encodeURIComponent(championshipId)}/page`, { signal }),
+
+  getWrestlerPage: (wrestlerId: string, signal?: AbortSignal) =>
+    request<WrestlerPage>(`/wrestlers/${encodeURIComponent(wrestlerId)}/page`, { signal }),
+
+  getRecordBook: (worldId: string, signal?: AbortSignal) =>
+    request<RecordBook>(`/worlds/${encodeURIComponent(worldId)}/records`, { signal }),
 
   getCareer: (worldId: string, wrestlerId: string, signal?: AbortSignal) =>
     request<CareerView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}`, { signal }),
