@@ -30,6 +30,7 @@ import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
 import NewsTab from './promoter-tabs/NewsTab';
 import BusinessOfficePanel from '../components/BusinessOfficePanel';
+import MerchPanel from '../components/MerchPanel';
 import AssistantPanel from '../components/AssistantPanel';
 import BriefcasePanel from '../components/BriefcasePanel';
 import WorkshopPanel from '../components/WorkshopPanel';
@@ -631,7 +632,10 @@ export default function PromoterDashboard() {
         )}
 
         {tab === 'business' && federationId && (
-          <BusinessOfficePanel federationId={federationId} dayKey={worldData?.current_game_date} />
+          <div className="space-y-4">
+            <BusinessOfficePanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <MerchPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+          </div>
         )}
 
         {tab === 'creative' && (

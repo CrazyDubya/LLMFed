@@ -585,6 +585,25 @@ export interface WrestlerPageRecord {
   longest_win_streak: number;
 }
 
+export interface MerchSeller {
+  rank: number;
+  wrestler_id: string;
+  wrestler: string;
+  revenue: number;
+  cut: number;
+  shows: number;
+  share: number;
+}
+
+export interface MerchReport {
+  federation_id: string;
+  month: string;
+  months: string[];
+  this_month: { revenue: number; paid_to_talent: number };
+  top_sellers: MerchSeller[];
+  renewal_bonus: Record<string, number>;
+}
+
 export type InjuryPlan = 'rest' | 'rush' | 'written_off';
 
 export interface Injury {
@@ -1993,6 +2012,9 @@ export const api = {
 
   getRoster: (fedId: string) =>
     request<any[]>(`/federations/${fedId}/roster`),
+
+  getMerch: (fedId: string, signal?: AbortSignal) =>
+    request<MerchReport>(`/federations/${encodeURIComponent(fedId)}/merch`, { signal }),
 
   setInjuryPlan: (fedId: string, wrestlerId: string, plan: 'rest' | 'rush' | 'write_off', blamedId?: string) =>
     request<InjuryPlanResult>(`/federations/${fedId}/injuries/${encodeURIComponent(wrestlerId)}`, {

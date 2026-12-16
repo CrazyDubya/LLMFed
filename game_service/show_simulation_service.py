@@ -394,9 +394,17 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
                 "surprise": 30,
             })
             fed.fan_base_snapshot = fan_service.fan_base_to_json(fan_base)
-            fed.weekly_revenue += impact["merch_revenue_this_show"]
+            merch = impact["merch_revenue_this_show"]
+            # Who sold it: the roster's share follows popularity, alignment and
+            # who worked tonight. Their cut comes out of the promotion's take.
+            from game_service import merch_service
+            worked_ids = {p.wrestler_id for p in db.query(MatchParticipantDB.wrestler_id).filter(
+                MatchParticipantDB.match_id.in_([s.match_id for s in match_segments]))} if match_segments else set()
+            paid = merch_service.after_show(db, fed, show.game_date, merch, worked_ids)
+            fed.weekly_revenue += merch - paid
             show.audience_impact = {
-                "merch_revenue": impact["merch_revenue_this_show"],
+                "merch_revenue": merch,
+                "merch_paid_to_talent": paid,
                 "segments": {
                     name: {
                         "population_delta": change["population_delta"],

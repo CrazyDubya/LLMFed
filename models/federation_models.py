@@ -98,6 +98,26 @@ class FederationBusinessDB(Base):
 
 
 # ---------------------------------------------------------------------------
+# Merchandise by wrestler (game_service.merch_service)
+# ---------------------------------------------------------------------------
+
+class MerchSalesDB(Base):
+    """One wrestler's merch sales for one promotion in one month, and their cut."""
+    __tablename__ = "merch_sales"
+    __table_args__ = (UniqueConstraint("federation_id", "wrestler_id", "month", name="uq_merch_month"),)
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
+    wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
+    month = Column(String(7), nullable=False)  # YYYY-MM
+    revenue = Column(Float, nullable=False, default=0.0)
+    cut = Column(Float, nullable=False, default=0.0)  # paid to the wrestler from merchandise_split
+    shows = Column(Integer, nullable=False, default=0)  # shows they worked that month
+    created_at = Column(DateTime, default=_utc_now)
+
+
+# ---------------------------------------------------------------------------
 # Scouting shortlist
 # ---------------------------------------------------------------------------
 
