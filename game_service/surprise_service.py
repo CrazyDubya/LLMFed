@@ -58,7 +58,9 @@ LEGEND_FEE_PER_POPULARITY = 100.0
 def _roll(world: Optional[WorldDB], label: str) -> float:
     """A draw from the world seed that leaves the shared random stream alone."""
     seed = rng.world_seed(world) if world is not None else None
-    return random.Random(rng.derive(seed or 0, f"{label}:{world.id if world else ''}")).random()
+    if seed is None:  # unseeded worlds still differ from one another
+        label = f"{label}:{world.id if world is not None else ''}"
+    return random.Random(rng.derive(seed or 0, label)).random()
 
 
 def _days(start: str, end: str) -> Optional[int]:
