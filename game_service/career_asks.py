@@ -216,7 +216,7 @@ def grant(db: Session, intent: WrestlerIntentDB, wrestler: GameWrestlerDB, game_
     if kind == "raise_request":
         if contract is None:
             raise ValueError(f"{wrestler.name} has no contract to raise.")
-        with rng.seeded(rng.world_seed(wrestler.world), f"raise:{intent.id}", wrestler.world_id):
+        with rng.seeded(rng.world_seed(wrestler.world), f"raise:{stable_key(intent.id)}", wrestler.world_id):
             bump = random.uniform(RAISE_MIN, RAISE_MAX)
         old = contract.salary_weekly or 0
         new = float(int(round(old * (1 + bump) / 50.0)) * 50) or old
@@ -239,7 +239,7 @@ def grant(db: Session, intent: WrestlerIntentDB, wrestler: GameWrestlerDB, game_
     elif kind == "time_off":
         if wrestler.is_injured:
             raise ValueError(f"{wrestler.name} is already out.")
-        with rng.seeded(rng.world_seed(wrestler.world), f"time-off:{intent.id}", wrestler.world_id):
+        with rng.seeded(rng.world_seed(wrestler.world), f"time-off:{stable_key(intent.id)}", wrestler.world_id):
             weeks = random.randint(TIME_OFF_MIN_WEEKS, TIME_OFF_MAX_WEEKS)
         wrestler.is_injured = True
         wrestler.injury_return_date = _after(game_date, weeks * 7)
@@ -248,7 +248,7 @@ def grant(db: Session, intent: WrestlerIntentDB, wrestler: GameWrestlerDB, game_
         payload.update(weeks=weeks, back_on=wrestler.injury_return_date)
     elif kind == "gimmick_change":
         from game_service import persona_service
-        with rng.seeded(rng.world_seed(wrestler.world), f"gimmick-ask:{intent.id}", wrestler.world_id):
+        with rng.seeded(rng.world_seed(wrestler.world), f"gimmick-ask:{stable_key(intent.id)}", wrestler.world_id):
             gimmick = persona_service.execute_gimmick_change(
                 db, wrestler, game_date, reason="asking the booker for a fresh start")
         payload.update(archetype=gimmick.archetype)
