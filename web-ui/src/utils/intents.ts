@@ -6,6 +6,11 @@ export const INTENT_TYPE_LABELS: Record<string, string> = {
   title_shot: 'Title shot',
   feud_proposal: 'Feud pitch',
   alliance_proposal: 'Alliance pitch',
+  raise_request: 'Raise',
+  release_request: 'Release',
+  time_off: 'Time off',
+  gimmick_change: 'Gimmick change',
+  booking_complaint: 'Booking complaint',
 };
 
 export const INTENT_STATUS_LABELS: Record<IntentStatus, string> = {
@@ -45,13 +50,32 @@ export function describeIntent(intent: WrestlerIntent, includeName = true): stri
       return `${who} ${wants} a feud with ${target}`;
     case 'alliance_proposal':
       return `${who} ${wants} to team up with ${target}`;
+    case 'raise_request':
+      return `${who} ${wants} a raise`;
+    case 'release_request':
+      return `${who} ${wants} out of their contract`;
+    case 'time_off':
+      return `${who} ${wants} some time off to rest`;
+    case 'gimmick_change':
+      return `${who} ${wants} a new gimmick`;
+    case 'booking_complaint': {
+      const days = typeof intent.payload?.days_unused === 'number' ? intent.payload.days_unused : null;
+      const complains = includeName ? 'says they' : 'say you';
+      return `${who} ${complains} haven't been booked${days ? ` in ${days} days` : ' in weeks'}`;
+    }
     case 'match_request':
     default:
       return `${who} ${wants} a match on the next card`;
   }
 }
 
+/** What it costs to turn the ask down or leave it unanswered, if the ask says. */
+export function intentCost(intent: WrestlerIntent): string | null {
+  const cost = intent.payload?.cost;
+  return typeof cost === 'string' && cost.trim() ? cost : null;
+}
+
 /** Feed lines about the booker and wrestlers' requests. */
 export function isBookerLine(line: string): boolean {
-  return line.startsWith('[BOOKER]') || line.includes('asked the booker');
+  return line.startsWith('[BOOKER]') || line.startsWith('[LOCKER ROOM]') || line.includes('asked the booker');
 }

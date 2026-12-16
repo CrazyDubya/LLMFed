@@ -68,3 +68,24 @@ it('says when nobody is waiting', () => {
     onResolve={async () => {}} onRetry={() => {}} />);
   expect(screen.getByText('Nobody is waiting on an answer.')).toBeDefined();
 });
+
+it('shows career asks in plain words with what ignoring them costs', () => {
+  const asks: FederationIntents = {
+    federation_id: 'f',
+    pending_count: 3,
+    intents: [
+      intent({ id: 'raise', intent_type: 'raise_request',
+               payload: { cost: 'Their morale drops and their next contract ask goes up 10%.' } }),
+      intent({ id: 'rest', wrestler_name: 'Blake Mercer', intent_type: 'time_off' }),
+      intent({ id: 'cold', wrestler_name: 'Cass Vale', intent_type: 'booking_complaint',
+               payload: { days_unused: 30 } }),
+    ],
+  };
+  render(<LockerRoomTab data={asks} error="" busyId={null} onResolve={async () => {}} onRetry={() => {}} />);
+  const raise = screen.getByRole('listitem', { name: 'Atlas Stone wants a raise' });
+  expect(within(raise).getByTestId('intent-cost').textContent)
+    .toBe('If you say no or let it sit: Their morale drops and their next contract ask goes up 10%.');
+  const rest = screen.getByRole('listitem', { name: 'Blake Mercer wants some time off to rest' });
+  expect(within(rest).queryByTestId('intent-cost')).toBeNull();
+  expect(screen.getByRole('listitem', { name: "Cass Vale says they haven't been booked in 30 days" })).toBeDefined();
+});

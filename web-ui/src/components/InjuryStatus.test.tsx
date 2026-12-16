@@ -66,3 +66,11 @@ it('shows a written-off wrestler without buttons', () => {
   expect(screen.getByText('Written off TV')).toBeTruthy();
   expect(screen.queryByRole('button')).toBeNull();
 });
+
+it('shows time off as a rest with nothing to decide', () => {
+  render(<InjuryStatus federationId="f1" roster={roster} onChanged={vi.fn()}
+                       wrestler={{ ...hurt, injury: { body_part: null, severity: null, plan: 'time_off' } }} />);
+  expect(screen.getByText('On time off')).toBeTruthy();
+  expect(screen.getByText('Back 2026-04-12')).toBeTruthy();
+  expect(screen.queryByRole('button')).toBeNull();
+});

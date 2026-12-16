@@ -89,6 +89,9 @@ def wrestler_ask(db: Session, contract: ContractDB, wrestler: GameWrestlerDB,
     elif morale < UNHAPPY_MORALE:
         ask *= 1.10
     ask *= 1 + merch_service.renewal_bonus(db, contract.federation_id, wrestler.id, game_date)
+    # Raises and releases this federation refused make them ask for more.
+    from game_service import career_asks
+    ask *= 1 + career_asks.grudge(db, wrestler.id, contract.federation_id, game_date)
     current = contract.salary_weekly or MIN_SALARY
     return _round(min(max(ask, current * ASK_FLOOR), current * ASK_CEILING))
 

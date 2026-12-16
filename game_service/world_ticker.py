@@ -1386,7 +1386,12 @@ class WorldTicker:
         template-based fallbacks drive the same mechanical effects.
         """
         try:
-            from game_service import intent_service
+            from game_service import career_asks, intent_service
+            for ask in career_asks.tick(self.db, self.world, game_date):
+                self._private_event(
+                    f"[LOCKER ROOM] {intent_service.describe_new(self.db, ask)}",
+                    federation_ids=[ask.federation_id], wrestler_ids=[ask.wrestler_id],
+                )
             answered = intent_service.expire_intents(self.db, self.world.id, game_date)
             answered += intent_service.resolve_npc_intents(self.db, self.world.id, game_date)
             for intent in answered:

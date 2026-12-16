@@ -517,10 +517,17 @@ def recover_injury(wrestler: GameWrestlerDB, game_date: str) -> bool:
             and wrestler.injury_return_date <= game_date):
         return False
     from game_service import injuries
+    rested = (wrestler.injury or {}).get("plan") == "time_off"
     injuries.on_return(wrestler)
     wrestler.is_injured = False
     wrestler.injury_return_date = None
-    wrestler.condition = 70
+    if rested:
+        # Time off they asked for: back fresh and glad of the break.
+        from game_service.career_asks import TIME_OFF_RETURN_MORALE
+        wrestler.condition = 100
+        wrestler.morale = min(100, (wrestler.morale if wrestler.morale is not None else 75) + TIME_OFF_RETURN_MORALE)
+    else:
+        wrestler.condition = 70
     return True
 
 

@@ -612,7 +612,7 @@ export interface MerchReport {
   renewal_bonus: Record<string, number>;
 }
 
-export type InjuryPlan = 'rest' | 'rush' | 'written_off';
+export type InjuryPlan = 'rest' | 'rush' | 'written_off' | 'time_off';
 
 export interface Injury {
   body_part: string | null;
