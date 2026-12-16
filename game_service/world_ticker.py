@@ -20,7 +20,7 @@ from game_service.ticker_query_helpers import (
 )
 from game_service import (
     backstage_talk_service, briefcase_service, business_office, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
-    multiplayer_service, promoter_deal_service, rng, tick_feed,
+    incident_service, multiplayer_service, promoter_deal_service, rng, tick_feed,
 )
 from models.core_models import PlayerDB
 from models import ids
@@ -229,6 +229,10 @@ class WorldTicker:
         # 7b. Promises made in backstage talks: kept, broken, or void
         self._safe_tick("Backstage promises", lambda: backstage_talk_service.check_promises(
             self.db, self.world.id, new_date, self._private_event,
+        ))
+        # 7c. Trouble in the locker room at promotions a person runs
+        self._safe_tick("Backstage incidents", lambda: incident_service.tick(
+            self.db, self.world, new_date, self._private_event,
         ))
 
         # 8. Wrestler condition recovery

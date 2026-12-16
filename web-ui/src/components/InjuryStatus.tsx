@@ -56,10 +56,10 @@ export default function InjuryStatus({ federationId, wrestler, roster, onChanged
     );
   }
   if (!wrestler.is_injured) return <span className="text-green-400 text-xs">Active</span>;
-  if (injury?.plan === 'time_off') {
+  if (injury?.plan === 'time_off' || injury?.plan === 'suspended') {
     return (
       <div className="text-xs space-y-1">
-        <span className="text-sky-300">On time off</span>
+        <span className="text-sky-300">{injury.plan === 'suspended' ? 'Suspended' : 'On time off'}</span>
         {wrestler.injury_return_date && <div className="text-gray-500">Back {wrestler.injury_return_date}</div>}
       </div>
     );

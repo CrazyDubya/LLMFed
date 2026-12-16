@@ -613,7 +613,7 @@ export interface MerchReport {
   renewal_bonus: Record<string, number>;
 }
 
-export type InjuryPlan = 'rest' | 'rush' | 'written_off' | 'time_off';
+export type InjuryPlan = 'rest' | 'rush' | 'written_off' | 'time_off' | 'suspended';
 
 export interface Injury {
   body_part: string | null;
@@ -1129,6 +1129,38 @@ export interface BackstageTalk {
   promise_deadline: string | null;
   promise_status: 'open' | 'kept' | 'broken' | 'void' | null;
   promise_closed_date: string | null;
+}
+
+export type IncidentKind = 'fight' | 'no_show' | 'prank' | 'refusal';
+export type IncidentResponseKind = 'fine' | 'suspend' | 'talk' | 'storyline';
+
+export interface BackstageIncident {
+  id: string;
+  kind: IncidentKind;
+  label: string;
+  wrestler: { id: string; name: string } | null;
+  other: { id: string; name: string } | null;
+  occurred_on: string;
+  summary: string;
+  status: 'open' | 'handled' | 'ignored' | 'void';
+  response: IncidentResponseKind | null;
+  handled_on: string | null;
+  outcome: string | null;
+  fine_amount: number | null;
+  suspended_until: string | null;
+  storyline_id: string | null;
+  responses?: IncidentResponseKind[];
+  fine_preview?: number;
+  ignored_on?: string;
+}
+
+export interface FederationIncidents {
+  federation_id: string;
+  game_date: string;
+  enabled: boolean;
+  open: BackstageIncident[];
+  recent: BackstageIncident[];
+  suspend_weeks: [number, number];
 }
 
 export interface FederationTalks {
@@ -2863,6 +2895,15 @@ export const api = {
     request<BackstageTalk>(`/federations/${encodeURIComponent(fedId)}/talks`, {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+
+  getFederationIncidents: (fedId: string, signal?: AbortSignal) =>
+    request<FederationIncidents>(`/federations/${encodeURIComponent(fedId)}/incidents`, { signal }),
+
+  respondToIncident: (incidentId: string, response: IncidentResponseKind, weeks?: number) =>
+    request<BackstageIncident>(`/incidents/${encodeURIComponent(incidentId)}/respond`, {
+      method: 'POST',
+      body: JSON.stringify(weeks != null ? { response, weeks } : { response }),
     }),
 
   getFederationRenewals: (fedId: string, signal?: AbortSignal) =>
