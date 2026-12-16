@@ -407,6 +407,7 @@ def simulate_match_from_db(
         if wrestler:
             stamina_loss = int((100 - p_state.stamina) * STAMINA_WEAR_FACTOR)
             health_loss = int((100 - p_state.health) * HEALTH_WEAR_FACTOR)
+            booked_condition = wrestler.condition
             wrestler.condition = max(0, wrestler.condition - stamina_loss - health_loss)
 
             # Injury risk check
@@ -417,10 +418,10 @@ def simulate_match_from_db(
                 ).first()
                 if s:
                     injury_prone = s.injury_prone
-                if random.random() < injury_prone / INJURY_PRONE_DIVISOR:
-                    wrestler.is_injured = True
+                from game_service import injuries
+                risk = injury_prone / INJURY_PRONE_DIVISOR * injuries.condition_risk(booked_condition)
+                if random.random() < risk:
                     weeks = random.randint(2, 12)
-                    from game_service.world_ticker import advance_game_date
                     # Use the match's actual game date for return date calculation
                     match_date = game_date or getattr(match, "game_date", None)
                     if not match_date and match.world_id:
@@ -428,13 +429,11 @@ def simulate_match_from_db(
                         world = db.query(WorldDB).filter(WorldDB.id == match.world_id).first()
                         if world:
                             match_date = world.current_game_date
-                    if match_date:
-                        wrestler.injury_return_date = advance_game_date(
-                            match_date, weeks * 7
-                        )
-                    else:
+                    if not match_date:
                         logger.warning("No game_date available for injury return date; skipping return date")
-                        wrestler.injury_return_date = None
+                    taken = [s.move_type for s in result.spots if s.defender_id == wrestler.id and s.damage]
+                    injuries.injure(wrestler, match_date, weeks, cause="match",
+                                    part=injuries.body_part(taken))
 
     # Generate post-match angle (faction run-ins, beatdowns)
     result.post_match_angle = _generate_post_match_angle(

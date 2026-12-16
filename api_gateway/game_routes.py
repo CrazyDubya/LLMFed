@@ -31,6 +31,7 @@ from api_gateway.routes.custom_roster_routes import router as custom_roster_rout
 from api_gateway.routes.notification_routes import router as notification_router
 from api_gateway.routes.deal_routes import router as deal_router
 from api_gateway.routes.talk_routes import router as talk_router
+from api_gateway.routes.injury_routes import router as injury_router
 from api_gateway.routes.card_draft_routes import router as card_draft_router
 from api_gateway.routes.advance_routes import router as advance_router
 from api_gateway.routes.digest_routes import router as digest_router
@@ -68,6 +69,7 @@ router.include_router(timeline_router)
 router.include_router(renewal_router)
 router.include_router(deal_router)
 router.include_router(talk_router)
+router.include_router(injury_router)
 router.include_router(card_draft_router)
 router.include_router(advance_router)
 router.include_router(digest_router)

@@ -693,9 +693,10 @@ def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
             injury_risk = BOTCH_BASE_INJURY_RISK + (stats.injury_prone if stats else 30) / BOTCH_INJURY_PRONE_DIVISOR
             if random.random() < injury_risk:
                 weeks_out = random.randint(*BOTCH_WEEKS_RANGE)
-                from game_service.world_ticker import advance_game_date
-                victim.is_injured = True
-                victim.injury_return_date = advance_game_date(game_date, weeks_out * 7)
+                from game_service import injuries
+                kind = botch.get("move_type")
+                injuries.injure(victim, game_date, weeks_out, cause="botch",
+                                part=injuries.body_part([kind] if kind else []))
                 victim.condition = max(0, victim.condition - random.randint(*BOTCH_CONDITION_LOSS_RANGE))
 
                 db.add(

@@ -93,6 +93,8 @@ def _initialize_tables(conn: Connection) -> None:
                 conn.exec_driver_sql("ALTER TABLE shows ADD COLUMN audience_impact JSON")
             if "quarter_hours" not in show_columns:
                 conn.exec_driver_sql("ALTER TABLE shows ADD COLUMN quarter_hours JSON")
+            if not any(column["name"] == "injury" for column in inspector.get_columns("game_wrestlers")):
+                conn.exec_driver_sql("ALTER TABLE game_wrestlers ADD COLUMN injury JSON")
             if not any(column["name"] == "notes" for column in inspector.get_columns("matches")):
                 conn.exec_driver_sql("ALTER TABLE matches ADD COLUMN notes JSON")
             if not any(column["name"] == "fan_base_snapshot" for column in inspector.get_columns("game_federations")):
