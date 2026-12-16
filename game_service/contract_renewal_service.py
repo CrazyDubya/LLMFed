@@ -409,11 +409,21 @@ def _salary(amount: float) -> float:
     return float(amount)
 
 
+def _league_check(db: Session, renewal: ContractRenewalDB, salary: float) -> None:
+    """A raise mustn't take a player promotion over the league's salary cap."""
+    from game_service import league_rules
+    contract = db.get(ContractDB, renewal.contract_id)
+    current = (contract.salary_weekly or 0) if contract is not None else 0
+    league_rules.check(db, db.get(WorldDB, renewal.world_id), renewal.federation_id,
+                       add_salary=float(salary) - current)
+
+
 def promoter_offer(db: Session, renewal: ContractRenewalDB, salary: float, length_weeks: Optional[int],
                    game_date: str, log_event: Callable) -> ContractRenewalDB:
     """The promoter offers terms. An AI wrestler answers at once; a wrestler player answers later."""
     _require(renewal, "open", "countered")
     salary, renewal.length_weeks = _salary(salary), _length(length_weeks)
+    _league_check(db, renewal, salary)
     renewal.offer_salary = salary
     renewal.offers_made = (renewal.offers_made or 0) + 1
     if wrestler_player(db, renewal) is not None:
@@ -444,6 +454,7 @@ def promoter_offer(db: Session, renewal: ContractRenewalDB, salary: float, lengt
 def promoter_accept_counter(db: Session, renewal: ContractRenewalDB, game_date: str,
                             log_event: Callable) -> ContractRenewalDB:
     _require(renewal, "countered")
+    _league_check(db, renewal, renewal.counter_salary)
     _sign(db, renewal, renewal.counter_salary, game_date, log_event)
     return renewal
 

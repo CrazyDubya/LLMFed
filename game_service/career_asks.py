@@ -220,13 +220,18 @@ def grant(db: Session, intent: WrestlerIntentDB, wrestler: GameWrestlerDB, game_
             bump = random.uniform(RAISE_MIN, RAISE_MAX)
         old = contract.salary_weekly or 0
         new = float(int(round(old * (1 + bump) / 50.0)) * 50) or old
-        contract.salary_weekly = max(new, old + 50)
+        new = max(new, old + 50)
+        from game_service import league_rules
+        league_rules.check(db, wrestler.world, intent.federation_id, add_salary=new - old)
+        contract.salary_weekly = new
         payload.update(salary_from=old, salary_to=contract.salary_weekly)
     elif kind == "release_request":
         if contract is None:
             raise ValueError(f"{wrestler.name} has no contract to release.")
         if _holds_title(db, wrestler.id):
             raise ValueError(f"{wrestler.name} holds a title. Have them drop it first.")
+        from game_service import league_rules
+        league_rules.check(db, wrestler.world, intent.federation_id, add_wrestlers=-1)
         contract.end_date = game_date  # the next day's contract check lets them go
         from game_service import contract_renewal_service as renewals
         from models.game_models import ContractRenewalDB

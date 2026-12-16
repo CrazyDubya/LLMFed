@@ -253,6 +253,8 @@ def call_up(db: Session, world: WorldDB, federation_id: str, trainee_id: str, lo
                          f"{DEBUT_MIN_AVG_RING}.")
     today = world.current_game_date
     fed = _fed(db, world, federation_id)
+    from game_service import league_rules
+    league_rules.check(db, world, federation_id, add_wrestlers=1, add_salary=ROOKIE_SALARY)
     w.is_active, w.debut_date, w.career_phase = True, today, "rookie"
     w.popularity = max(w.popularity or 0, 10)
     db.add(ContractDB(world_id=world.id, wrestler_id=w.id, federation_id=federation_id, salary_weekly=ROOKIE_SALARY,

@@ -18,6 +18,7 @@ from models.game_schemas import (
     PromoRequest, PromoResponse,
     WorldInviteCreate, WorldInviteResponse,
     TurnStatus, TurnSettings, LeagueClockSettings, ReadyRequest, ReadyResult, PromotionWarResponse,
+    LeagueRulesUpdate, LeagueView,
     WatchRequest, SpectatorResponse, WatchedWorld, InvitePreview,
 )
 from models.core_models import UserDB, WorldDB, WorldSpectatorDB
@@ -575,6 +576,48 @@ def api_set_league_clock(
         raise HTTPException(status_code=400, detail=str(e))
     db.commit()
     return turn_service.status(db, world, player, current_user.role == "admin")
+
+
+def _league_view(db: Session, world, player, user: TokenData) -> dict:
+    from game_service import league_rules
+    federation_id = player.federation_id if player is not None and player.player_type == "promoter" else None
+    host = user.role == "admin" or invite_service.is_host(world, user.user_id)
+    return league_rules.view(db, world, federation_id, host)
+
+
+@router.get("/worlds/{world_id}/league", response_model=LeagueView)
+def api_get_league(
+    world_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """League rules, where each player promotion stands (your payroll only), the signings and
+    deals log, and for the host the trades and loans waiting on them. Players in the world only."""
+    world, player = _world_player(db, current_user, world_id)
+    return _league_view(db, world, player, current_user)
+
+
+@router.put("/worlds/{world_id}/league", response_model=LeagueView)
+def api_set_league_rules(
+    world_id: str,
+    data: LeagueRulesUpdate,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Change the league rules: salary cap, roster limits, trade deadline, host veto. The host only."""
+    from game_service import league_rules
+
+    world, player = _world_player(db, current_user, world_id)
+    if not turn_service.is_shared(world):
+        raise HTTPException(status_code=400, detail="League rules are for multiplayer worlds.")
+    if current_user.role != "admin" and not invite_service.is_host(world, current_user.user_id):
+        raise HTTPException(status_code=403, detail="Only the host can change the league rules.")
+    try:
+        league_rules.configure(world, **data.model_dump(exclude_unset=True))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    db.commit()
+    return _league_view(db, world, player, current_user)
 
 
 @router.post("/worlds/{world_id}/ready", response_model=ReadyResult)
