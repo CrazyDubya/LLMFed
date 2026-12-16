@@ -242,6 +242,9 @@ def validate_show_date(game_date: str, current_game_date: str | None = None) -> 
 
 def show_market_fields(show_type: str, region: str | None, capacity: int) -> dict:
     cost = calculate_venue_cost(region, capacity) if region is not None else None
+    if show_type == "house_show":
+        from game_service.house_shows import venue_cost
+        cost = venue_cost(cost)
     return {} if show_type == "ppv" or region is None else {"region": region, "venue_cost": cost}
 
 

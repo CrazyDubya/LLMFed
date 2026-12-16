@@ -802,9 +802,26 @@ class JointShowInfo(BaseModel):
     segments_each: int
 
 
+class HousePairing(BaseModel):
+    match_id: str
+    wrestler_ids: List[str]
+    wrestlers: List[str]
+    rating: Optional[float] = None
+    verdict: str
+
+
+class HouseShowReport(BaseModel):
+    """What a house show told you: which pairings work and who shook off ring rust."""
+    region: Optional[str] = None
+    rust_shaken_off: List[str] = []
+    pairings: List[HousePairing] = []
+
+
 class ShowCardResponse(BaseModel):
     show: ShowResponse
     segments: List[ShowSegmentResponse] = []
+    # After a house show: the pairings tried and who shook off ring rust. Money stays private.
+    house_report: Optional[HouseShowReport] = None
     # On a brand's show: the brand's name and who may be booked (its wrestlers plus anyone with no brand)
     brand_name: Optional[str] = None
     brand_wrestler_ids: Optional[List[str]] = None

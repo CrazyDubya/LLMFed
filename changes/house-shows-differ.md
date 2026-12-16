@@ -1,0 +1,1 @@
+- **House shows are their own thing**: A house show costs less to run and charges less at the door, draws more from its home region, grows that market faster and sells merch to the crowd. It shakes off ring rust for everyone who works it, and afterwards it reports which pairings are worth a TV slot and which need work. It doesn't move prestige, TV fans or feuds.

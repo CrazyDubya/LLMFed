@@ -303,6 +303,11 @@ def calculate_attendance(
     region = show.region if show.show_type != "ppv" and show.region else fed.home_region
     market_strength = (fed.regional_strength or {}).get(region, 50)
     regional_bonus = (market_strength - 50) / 500.0
+    from game_service import house_shows
+    house = house_shows.is_house(show)
+    if house:
+        # Off TV, the local market decides who shows up.
+        regional_bonus *= house_shows.REGION_WEIGHT
 
     # The business office's ticket prices: cheap seats fill, dear seats pay.
     from game_service import business_office
@@ -318,7 +323,8 @@ def calculate_attendance(
     base_ticket = 15.0 + (fed.prestige / 100.0) * 60.0
     demand_multiplier = 0.8 + fill_rate * 0.4
     ppv_premium = 1.5 if show.show_type == "ppv" else 1.0
-    ticket_price = round(base_ticket * demand_multiplier * ppv_premium * levers["price"], 2)
+    house_discount = house_shows.TICKET_FACTOR if house else 1.0
+    ticket_price = round(base_ticket * demand_multiplier * ppv_premium * house_discount * levers["price"], 2)
 
     gate_revenue = round(attendance * ticket_price, 2)
     return attendance, ticket_price, gate_revenue
