@@ -340,6 +340,12 @@ def _won_title(db: Session, match: MatchDB, wrestler_id: str) -> bool:
     return bool(title and title.current_holder_id == wrestler_id)
 
 
+def has_blowoff_stipulation(match: MatchDB) -> bool:
+    """A real stipulation (a cage, a street fight), not just a title on the line or a cash-in."""
+    stip = (match.stipulation or "").strip()
+    return bool(stip) and stip.lower() not in ("title match", "briefcase cash-in")
+
+
 def _match_stage(db: Session, match: MatchDB) -> tuple[bool, bool, str | None]:
     """(is_ppv, is_main_event, show name) for the show a match ran on."""
     seg = match.segment
@@ -487,9 +493,8 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
             pass  # PPV calendar system is optional
 
         is_ppv, is_main, venue = _match_stage(db, match)
-        stip = (match.stipulation or "").strip()
-        has_stip = bool(stip) and stip.lower() not in ("title match", "briefcase cash-in")
-        if is_blowoff(existing, is_ppv=is_ppv, is_main_event=is_main, has_stipulation=has_stip):
+        if is_blowoff(existing, is_ppv=is_ppv, is_main_event=is_main,
+                      has_stipulation=has_blowoff_stipulation(match)):
             w = db.get(GameWrestlerDB, winner.wrestler_id)
             lo = db.get(GameWrestlerDB, loser.wrestler_id)
             if w is not None and lo is not None:

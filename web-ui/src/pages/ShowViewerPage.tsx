@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
@@ -9,6 +9,7 @@ import ChantMeter from '../components/ChantMeter';
 import PostMatchInterviewPanel from '../components/PostMatchInterviewPanel';
 import QuarterHourChart from '../components/QuarterHourChart';
 import { linesBySpot } from '../utils/commentary';
+import { phaseLabel, storySummary, type MatchStory } from '../utils/matchStory';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
@@ -55,11 +56,12 @@ interface PlayByPlaySpot {
   crowd_reaction: string;
   highlight_tier: number;
   description: string;
+  phase?: string;
 }
 
 type PlayByPlayState =
   | { status: 'loading' | 'error' }
-  | { status: 'loaded'; spots: PlayByPlaySpot[]; commentary: MatchCommentary | null };
+  | { status: 'loaded'; spots: PlayByPlaySpot[]; commentary: MatchCommentary | null; story: MatchStory | null };
 
 type Show = Pick<ShowSummary,
   'name' | 'game_date' | 'venue' | 'show_type' | 'is_completed' | 'is_canceled' |
@@ -140,6 +142,7 @@ export default function ShowViewerPage() {
           status: 'loaded',
           spots: (data.spots || []) as unknown as PlayByPlaySpot[],
           commentary: data.commentary ?? null,
+          story: data.story ?? null,
         },
       }));
     } catch {
@@ -414,9 +417,14 @@ export default function ShowViewerPage() {
                                   .filter(({ spot, index }) =>
                                     expandedMatches[match.id] === 'full' || spot.highlight_tier >= 2 || calls.has(index)
                                   )
-                                  .map(({ spot, index }) => (
+                                  .map(({ spot, index }, shown, list) => (
+                                    <Fragment key={index}>
+                                    {phaseLabel(spot.phase) && spot.phase !== list[shown - 1]?.spot.phase && (
+                                      <p className="pt-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                                        {phaseLabel(spot.phase)}
+                                      </p>
+                                    )}
                                     <div
-                                      key={index}
                                       className={`border-l-2 pl-3 py-1 text-sm ${getSpotStyle(spot)}`}
                                     >
                                       <span className="text-gray-500 text-xs mr-2">
@@ -444,9 +452,15 @@ export default function ShowViewerPage() {
                                         </p>
                                       ))}
                                     </div>
+                                    </Fragment>
                                   ))
                                 }
                               </div>
+                              {storySummary(replay.story) && (
+                                <p className="mt-2 text-sm text-gray-300">
+                                  <span className="font-semibold text-gray-400">Story:</span> {storySummary(replay.story)}
+                                </p>
+                              )}
                               {booth?.recap && (
                                 <p className="mt-2 text-sm text-gray-300">
                                   <span className="font-semibold text-gray-400">Recap:</span> {booth.recap}

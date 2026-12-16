@@ -1,3 +1,4 @@
+import type { MatchStory } from '../utils/matchStory';
 /**
  * API client for LLMFed game backend.
  */
@@ -1174,6 +1175,7 @@ export interface MatchCommentary {
 export interface PlayByPlayResponse {
   spots?: Record<string, unknown>[];
   commentary?: MatchCommentary | null;
+  story?: MatchStory | null;
 }
 
 export type StorylineStatus = PlanStatus | 'delayed' | 'cancelled';

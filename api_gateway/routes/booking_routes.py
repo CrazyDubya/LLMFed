@@ -479,4 +479,5 @@ def api_get_play_by_play(
         "duration_minutes": match.duration_minutes,
         "spots": log,
         "commentary": commentary,
+        "story": (match.notes or {}).get("story"),
     }

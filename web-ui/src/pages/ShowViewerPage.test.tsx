@@ -496,3 +496,33 @@ it('shows a chant meter for a finished match, shaped by the federation\'s fans',
     ['This is wrestling!', 'Holy ****!', 'Hardcore! Hardcore!'].some(c => meter.textContent?.includes(c)),
   ).toBe(true));
 });
+
+it('splits the play-by-play into the parts of the match and sums up its story', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/shows/show-1/card') {
+      return Response.json({ show: { name: 'Completed Show' }, segments: [segment(1)] });
+    }
+    if (path === '/game/matches/match-1') return Response.json(match(1));
+    if (path === '/game/matches/match-1/play-by-play?highlights_only=false') {
+      return Response.json({
+        spots: [
+          { index: 0, tick: 1, description: 'Hot start from the face.', highlight_tier: 1, phase: 'shine' },
+          { index: 1, tick: 2, description: 'Dropkick to the floor.', highlight_tier: 1, phase: 'shine' },
+          { index: 2, tick: 3, description: 'Cheap shot from the heel.', highlight_tier: 1, phase: 'control' },
+          { index: 3, tick: 4, description: 'Rolled up for the win.', highlight_tier: 1, phase: 'finish', is_finish: true },
+        ],
+        commentary: null,
+        story: { beats: ['shine', 'heat'], finish_fit: 'clean blowoff', rating_change: 0.41 },
+      });
+    }
+    return new Response(null, { status: 404 });
+  }));
+  renderViewer();
+  fireEvent.click(await screen.findByRole('button', { name: 'Full Play-by-Play' }));
+
+  expect(await screen.findByText('Hot start from the face.')).toBeDefined();
+  expect(screen.getAllByText('Shine')).toHaveLength(1);
+  expect(screen.getByText('Heat')).toBeDefined();
+  expect(screen.getByText('Finish')).toBeDefined();
+  expect(screen.getByText('Hit a shine and heat, clean blowoff (+0.41 stars).')).toBeDefined();
+});
