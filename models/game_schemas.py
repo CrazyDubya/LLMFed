@@ -481,6 +481,18 @@ class ShowPresetResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class QuarterHourPoint(BaseModel):
+    segment_id: str
+    position: int
+    label: str
+    segment_type: str
+    minute: int
+    viewers: int
+    delta: int
+    change: float
+    mark: Optional[Literal["gained_most", "lost_most"]] = None
+
+
 class ShowResponse(BaseModel):
     id: str
     world_id: str
@@ -502,6 +514,8 @@ class ShowResponse(BaseModel):
     brand_id: Optional[str] = None
     # Booked segments, not counting empty preset slots. Zero means the card is empty.
     booked_segments: int = 0
+    # Viewers segment by segment on a TV show; None for PPVs, house shows and shows not yet run.
+    quarter_hours: Optional[List[QuarterHourPoint]] = None
 
     model_config = ConfigDict(from_attributes=True)
 

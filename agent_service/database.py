@@ -91,10 +91,16 @@ def _initialize_tables(conn: Connection) -> None:
                 conn.exec_driver_sql("ALTER TABLE shows ADD COLUMN is_canceled BOOLEAN DEFAULT 0 NOT NULL")
             if "audience_impact" not in show_columns:
                 conn.exec_driver_sql("ALTER TABLE shows ADD COLUMN audience_impact JSON")
+            if "quarter_hours" not in show_columns:
+                conn.exec_driver_sql("ALTER TABLE shows ADD COLUMN quarter_hours JSON")
+            if not any(column["name"] == "notes" for column in inspector.get_columns("matches")):
+                conn.exec_driver_sql("ALTER TABLE matches ADD COLUMN notes JSON")
             if not any(column["name"] == "fan_base_snapshot" for column in inspector.get_columns("game_federations")):
                 conn.exec_driver_sql("ALTER TABLE game_federations ADD COLUMN fan_base_snapshot JSON")
-            if not any(column["name"] == "slot" for column in inspector.get_columns("show_segments")):
-                conn.exec_driver_sql("ALTER TABLE show_segments ADD COLUMN slot JSON")
+            segment_columns = {column["name"] for column in inspector.get_columns("show_segments")}
+            for name in ("slot", "angle"):
+                if name not in segment_columns:
+                    conn.exec_driver_sql(f"ALTER TABLE show_segments ADD COLUMN {name} JSON")
             offer_columns = {column["name"] for column in inspector.get_columns("talent_offers")}
             for name, sql_type in (("source_contract_id", "VARCHAR"), ("buyout_fee", "FLOAT"), ("outcome", "TEXT")):
                 if name not in offer_columns:

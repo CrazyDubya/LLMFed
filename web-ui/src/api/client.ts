@@ -1392,6 +1392,20 @@ export interface ShowSummary {
   federation_name: string;
   /** Booked segments, not counting empty preset slots. 0 means the card is empty. */
   booked_segments?: number;
+  /** Viewers segment by segment on a TV show that has run. */
+  quarter_hours?: QuarterHourPoint[] | null;
+}
+
+export interface QuarterHourPoint {
+  segment_id: string;
+  position: number;
+  label: string;
+  segment_type: string;
+  minute: number;
+  viewers: number;
+  delta: number;
+  change: number;
+  mark?: 'gained_most' | 'lost_most' | null;
 }
 
 type FederationShow = Omit<ShowSummary, 'ppv_buys' | 'federation_name'>;
