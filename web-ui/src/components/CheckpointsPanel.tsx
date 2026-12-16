@@ -5,6 +5,7 @@ import { useGame } from '../context/GameContext';
 import { getErrorMessage } from '../utils/errors';
 import { parseSeedInput } from '../utils/seed';
 import TimelineCompareDrawer from './TimelineCompareDrawer';
+import DreamMatchDrawer from './DreamMatchDrawer';
 
 interface CheckpointsPanelProps {
   worldId: string;
@@ -29,6 +30,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
   const [seedText, setSeedText] = useState('');
   const actionInFlight = useRef(false);
   const [comparing, setComparing] = useState(false);
+  const [dreaming, setDreaming] = useState(false);
   const [tape, setTape] = useState<{ worldId: string | null; size: TapeSize | null }>(
     { worldId: null, size: null },
   );
@@ -87,6 +89,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
   }, [worldId]);
 
   const closeCompare = useCallback(() => setComparing(false), []);
+  const closeDream = useCallback(() => setDreaming(false), []);
   const tapeSize = tape.worldId === worldId ? tape.size : null;
 
   const worldSeed = seedInfo.worldId === worldId ? seedInfo.seed : null;
@@ -178,10 +181,18 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
           >
             Compare timelines
           </button>
+          <button
+            type="button"
+            onClick={() => setDreaming(true)}
+            className="px-2 py-1 border border-gray-700 hover:border-amber-600 text-gray-300 text-xs rounded transition"
+          >
+            Dream match
+          </button>
         </div>
       </div>
 
       {comparing && <TimelineCompareDrawer worldId={worldId} onClose={closeCompare} />}
+      {dreaming && <DreamMatchDrawer worldId={worldId} onClose={closeDream} />}
 
       {worldSeed !== null && (
         <p data-testid="world-seed" className="text-xs text-gray-500 mb-3">

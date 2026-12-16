@@ -22,6 +22,7 @@ from api_gateway.routes.intent_routes import router as intent_router
 from api_gateway.routes.vision_routes import router as vision_router
 from api_gateway.routes.social_routes import router as social_router
 from api_gateway.routes.timeline_routes import router as timeline_router
+from api_gateway.routes.dream_match_routes import router as dream_match_router
 from api_gateway.routes.renewal_routes import router as renewal_router
 from api_gateway.routes.business_routes import router as business_router
 from api_gateway.routes.assistant_routes import router as assistant_router
@@ -67,6 +68,7 @@ router.include_router(intent_router)
 router.include_router(vision_router)
 router.include_router(social_router)
 router.include_router(timeline_router)
+router.include_router(dream_match_router)
 router.include_router(renewal_router)
 router.include_router(deal_router)
 router.include_router(talk_router)

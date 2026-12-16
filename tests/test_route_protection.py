@@ -367,6 +367,11 @@ def _seed(w: World) -> None:
         db.add(incident)
         db.flush()
         ids["incident_id"] = incident.id
+        from models.game_models import DreamMatchDB
+        dream = DreamMatchDB(world_id=wid, user_id=OWNER, match_type="singles", entrants=[], winner_keys=[], spots=[])
+        db.add(dream)
+        db.flush()
+        ids["dream_id"] = dream.id
     ids["bot_token"] = bot["token"]
 
     invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)
