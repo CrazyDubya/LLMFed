@@ -592,7 +592,14 @@ def _simulate_match_segment(
             match.duration_minutes = result.duration_ticks
         seg.is_completed = True
         seg.rating = result.match_rating
-        seg.crowd_reaction = "pop" if result.crowd_heat > 60 else "mixed"
+        crowd_read = getattr(result, "crowd_read", None)
+        if crowd_read is not None and crowd_read.reaction != "mixed":
+            seg.crowd_reaction = crowd_read.reaction
+        else:
+            seg.crowd_reaction = "pop" if result.crowd_heat > 60 else "mixed"
+        if crowd_read is not None:
+            for note in crowd_read.notes:
+                events.append(note)
         seg.actual_duration_minutes = result.duration_ticks
         match_ratings.append(result.match_rating)
 
