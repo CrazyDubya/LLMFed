@@ -2249,6 +2249,12 @@ export const api = {
   getMatchupHistory: (worldId: string, a: string, b: string, signal?: AbortSignal) =>
     request<MatchupHistory>(`/analytics/world/${worldId}/head-to-head?${new URLSearchParams({ a, b })}`, { signal }),
 
+  reorderCard: (showId: string, segmentOrder: string[]) =>
+    request<any>(`/shows/${encodeURIComponent(showId)}/card/order`, {
+      method: 'PATCH',
+      body: JSON.stringify({ segment_order: segmentOrder }),
+    }),
+
   removeShowSegment: (showId: string, segmentId: string) =>
     request<void>(`/shows/${showId}/segments/${segmentId}`, { method: 'DELETE' }),
 

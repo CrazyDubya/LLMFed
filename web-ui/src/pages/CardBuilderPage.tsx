@@ -70,6 +70,28 @@ interface Segment extends PromoDetails {
   booked_by_federation_id?: string | null;
 }
 
+/** Same fallback the ratings use when a segment has no length yet. */
+const DEFAULT_SEGMENT_MINUTES = 10;
+
+function segmentMinutes(seg: Pick<Segment, 'planned_duration_minutes'>): number {
+  return seg.planned_duration_minutes || DEFAULT_SEGMENT_MINUTES;
+}
+
+function segmentStartMinutes(segments: Pick<Segment, 'planned_duration_minutes'>[]): number[] {
+  let minute = 0;
+  return segments.map(seg => {
+    const start = minute;
+    minute += segmentMinutes(seg);
+    return start;
+  });
+}
+
+function formatClock(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = String(minutes % 60).padStart(2, '0');
+  return `${hours}:${rest}`;
+}
+
 type CardShow = Pick<ShowSummary, 'name' | 'game_date' | 'venue' | 'is_completed' | 'is_canceled' | 'federation_id'>
   & { world_id: string };
 
@@ -195,6 +217,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [loading, setLoading] = useState(true);
   const [booking, setBooking] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
   const removing = useRef(false);
   const [error, setError] = useState('');
   const [presetStatus, setPresetStatus] = useState<'saving' | 'saved' | null>(null);
@@ -330,6 +353,30 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       setRemovingId(null);
     }
   };
+
+  // Only the promoter who owns the show sets its running order, and only before it runs.
+  const canReorder = canDraft && segments.length > 1 && !segments.some(seg => seg.is_completed);
+  const moveSegment = async (index: number, step: -1 | 1) => {
+    const target = index + step;
+    if (!canReorder || moving || booking || removingId !== null || target < 0 || target >= segments.length) return;
+    const before = segments;
+    const next = [...segments];
+    [next[index], next[target]] = [next[target], next[index]];
+    setSegments(next);
+    setMoving(true);
+    setError('');
+    try {
+      const card = await api.reorderCard(showId, next.map(seg => seg.id));
+      setSegments(card.segments);
+    } catch (err) {
+      setSegments(before);
+      setError(getErrorMessage(err));
+    } finally {
+      setMoving(false);
+    }
+  };
+  const startMinutes = segmentStartMinutes(segments);
+  const runningTime = segments.reduce((total, seg) => total + segmentMinutes(seg), 0);
 
   const bookedIds = new Set(segments.flatMap(seg => seg.participants.map(p => p.wrestler_id)));
 
@@ -470,7 +517,14 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       <div className="max-w-6xl mx-auto px-6 mt-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Current Card */}
         <div>
-          <h2 className="text-lg font-semibold text-white mb-3">Current Card</h2>
+          <div className="mb-3 flex items-baseline justify-between gap-3">
+            <h2 className="text-lg font-semibold text-white">Current Card</h2>
+            {segments.length > 0 && (
+              <span data-testid="card-running-time" className="text-sm text-gray-400">
+                Running time {formatClock(runningTime)}
+              </span>
+            )}
+          </div>
           <div className="space-y-2">
             {segments.length === 0 ? (
               <>
@@ -501,6 +555,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                   >
                     <div className="flex items-center gap-3">
                       <span className="text-gray-500 text-xs font-mono w-6">#{idx + 1}</span>
+                      <span className="text-gray-500 text-xs font-mono w-10" title="Starts at">
+                        {formatClock(startMinutes[idx])}
+                      </span>
                       <span className={`px-2 py-0.5 rounded text-xs ${
                         seg.segment_type === 'match' ? 'bg-amber-900/50 text-amber-300' :
                         'bg-purple-900/50 text-purple-300'
@@ -526,6 +583,28 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                         }}>
                         Fill Slot
                       </button>
+                    )}
+                    {canReorder && (
+                      <span className="ml-3 flex shrink-0 gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Move ${segmentName} up`}
+                          onClick={() => void moveSegment(idx, -1)}
+                          disabled={idx === 0 || moving || booking || removingId !== null}
+                          className="rounded border border-gray-700 px-2 py-1 text-xs text-gray-300 hover:bg-gray-800 disabled:opacity-30"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Move ${segmentName} down`}
+                          onClick={() => void moveSegment(idx, 1)}
+                          disabled={idx === segments.length - 1 || moving || booking || removingId !== null}
+                          className="rounded border border-gray-700 px-2 py-1 text-xs text-gray-300 hover:bg-gray-800 disabled:opacity-30"
+                        >
+                          ↓
+                        </button>
+                      </span>
                     )}
                     {canRemoveSegment(seg) ? (
                       <button
