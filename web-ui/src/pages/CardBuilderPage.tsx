@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
-import { api, type AngleKind, type JointShowInfo, type ShowSummary, type SlotFormat } from '../api/client';
+import { api, type AngleKind, type HypePackage, type JointShowInfo, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import DraftCardPanel from '../components/DraftCardPanel';
 import { getErrorMessage } from '../utils/errors';
@@ -158,6 +158,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [brandName, setBrandName] = useState<string | null>(null);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [joint, setJoint] = useState<JointShowInfo | null>(null);
+  const [hype, setHype] = useState<HypePackage[]>([]);
   const [roster, setRoster] = useState<Wrestler[]>([]);
   const [championships, setChampionships] = useState<any[]>([]);
 
@@ -259,6 +260,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       setBrandName(typeof card.brand_name === 'string' ? card.brand_name : null);
       setSegments(card.segments);
       setJoint(card.joint ?? null);
+      setHype(Array.isArray(card.hype) ? card.hype : []);
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -289,6 +291,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       setShow(card.show);
       setSegments(card.segments);
       setJoint(card.joint ?? null);
+      setHype(Array.isArray(card.hype) ? card.hype : []);
     } catch {
       // Keep the current card visible and retry on the next eligible frame.
     }
@@ -534,6 +537,18 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
               </span>
             )}
           </div>
+          {hype.length > 0 && (
+            <section aria-label="Previously on" className="mb-3 space-y-2">
+              {hype.map(pkg => (
+                <blockquote key={pkg.storyline_id} className="border-l-2 border-amber-500 pl-3 text-sm text-gray-200">
+                  <Link to={`/feuds/${pkg.storyline_id}`} className="block text-xs text-amber-300 hover:underline mb-1">
+                    Previously on {pkg.name}
+                  </Link>
+                  {pkg.text}
+                </blockquote>
+              ))}
+            </section>
+          )}
           <div className="space-y-2">
             {segments.length === 0 ? (
               <>

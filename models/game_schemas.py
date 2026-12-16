@@ -823,6 +823,13 @@ class HouseShowReport(BaseModel):
     pairings: List[HousePairing] = []
 
 
+class HypePackage(BaseModel):
+    storyline_id: str
+    name: str
+    text: str
+    source: str  # llm or template
+
+
 class ShowCardResponse(BaseModel):
     show: ShowResponse
     segments: List[ShowSegmentResponse] = []
@@ -832,6 +839,8 @@ class ShowCardResponse(BaseModel):
     brand_name: Optional[str] = None
     brand_wrestler_ids: Optional[List[str]] = None
     joint: Optional[JointShowInfo] = None
+    # Before a pay-per-view: a "previously on" package for each feud settled on the card.
+    hype: List[HypePackage] = []
 
 
 class CardReorderRequest(BaseModel):
@@ -1006,3 +1015,40 @@ class StableUpdate(BaseModel):
     alignment: Optional[str] = Field(default=None, pattern=r"^(face|heel|tweener)$")
     catchphrase: Optional[str] = Field(default=None, max_length=200)
     group_finisher_name: Optional[str] = Field(default=None, max_length=100)
+
+
+class FeudBeat(BaseModel):
+    date: str
+    kind: str  # start, promo, angle, turn, match, end
+    text: str
+    rating: Optional[float] = None
+    match_id: Optional[str] = None
+    show_id: Optional[str] = None
+
+
+class FeudSide(BaseModel):
+    wrestler_id: str
+    name: str
+
+
+class FeudPackage(BaseModel):
+    show_id: str
+    show_name: str
+    date: str
+    text: str
+    source: str
+
+
+class FeudStoryResponse(BaseModel):
+    storyline_id: str
+    name: str
+    status: str
+    heat: int
+    storyline_type: str
+    federation_id: Optional[str] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    sides: List[FeudSide]
+    record: Dict[str, int]  # wins per wrestler id, plus "no_winner"
+    beats: List[FeudBeat]
+    packages: List[FeudPackage] = []

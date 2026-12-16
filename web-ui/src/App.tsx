@@ -14,6 +14,7 @@ import WatchPage from './pages/WatchPage';
 import JoinPage from './pages/JoinPage';
 import ShowPage from './pages/ShowPage';
 import TitlePage from './pages/TitlePage';
+import FeudPage from './pages/FeudPage';
 import WrestlerPage from './pages/WrestlerPage';
 import RecordsPage from './pages/RecordsPage';
 
@@ -77,6 +78,7 @@ function AppRoutes() {
       <Route path="/show/:showId/book" element={<ProtectedRoute><CardBuilderPage /></ProtectedRoute>} />
       <Route path="/show/:showId/page" element={<ProtectedRoute><ShowPage /></ProtectedRoute>} />
       <Route path="/titles/:championshipId" element={<ProtectedRoute><TitlePage /></ProtectedRoute>} />
+      <Route path="/feuds/:storylineId" element={<ProtectedRoute><FeudPage /></ProtectedRoute>} />
       <Route path="/wrestlers/:wrestlerId" element={<ProtectedRoute><WrestlerPage /></ProtectedRoute>} />
       <Route path="/records" element={<ProtectedRoute><RecordsPage /></ProtectedRoute>} />
       <Route path="/shows" element={<ProtectedRoute><ShowsHubPage /></ProtectedRoute>} />
