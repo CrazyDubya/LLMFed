@@ -1,0 +1,1 @@
+- **Tests for the quiet parts**: direct tests now cover salary offers, sign-in and accounts, the promotion war scoreboard, the league clock's settings, and the two background steps that move shared worlds and send alerts. A wrestler with zero morale or zero popularity now gets the lower salary offer they should, instead of being priced as average.

@@ -127,11 +127,12 @@ def calculate_salary_from_db(
     estimated_win_rate = max(0.0, min(1.0, estimated_win_rate))
 
     return calculate_salary(
-        popularity=wrestler.popularity or 50,
+        # 0 is a real value here (an unknown or brand-new act, a miserable wrestler); only None means unset.
+        popularity=wrestler.popularity if wrestler.popularity is not None else 50,
         charisma=charisma,
         avg_ring_skill=avg_ring,
         win_rate=estimated_win_rate,
         experience_weeks=0,  # could be computed from first contract start_date
-        morale=wrestler.morale or 50,
+        morale=wrestler.morale if wrestler.morale is not None else 50,
         federation_budget=fed_budget,
     )
