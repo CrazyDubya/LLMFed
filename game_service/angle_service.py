@@ -117,7 +117,8 @@ def run(db: Session, seg: ShowSegmentDB, show: ShowDB, game_date: str, log_event
         heat = round(FEUD_HEAT[kind] * (0.5 + rating / 5))
         if feud is not None:
             sl_svc.progress_storyline(db, feud, kind, heat)
-        elif random.random() < NEW_FEUD_CHANCE[kind]:
+        # A legend is only in town for one night, so they start no new feud.
+        elif (cast.get("surprise") or {}).get("type") != "legend" and random.random() < NEW_FEUD_CHANCE[kind]:
             feud = sl_svc.create_storyline(
                 db, show.world_id, show.federation_id, [a.id, b.id],
                 storyline_type="feud", game_date=game_date,

@@ -250,9 +250,14 @@ def run_segment(
             elif promo_rating < 2.0:
                 state["momentum"] = max(30, state["momentum"] - 3)
         elif seg.segment_type in _angle_types() and not seg.is_completed:
-            from game_service import angle_service
+            from game_service import angle_service, surprise_service
+            surprise_service.prepare(db, seg, show)
             angle_rating, angle_events = angle_service.run(db, seg, show, world.current_game_date, log_event)
             events.extend(angle_events)
+            angle_rating, pop, pop_lines = surprise_service.reveal(db, seg, show, angle_rating, log_event)
+            events.extend(pop_lines)
+            if pop:
+                state["momentum"] = min(85, state["momentum"] + pop)
             if angle_rating >= 3.5:
                 state["momentum"] = min(80, state["momentum"] + 4)
             elif angle_rating < 2.0:

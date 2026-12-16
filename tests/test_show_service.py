@@ -509,7 +509,7 @@ class TestNPCBooking:
 
         if roster_size:
             assert len(segments) >= 3
-            assert len(statements) <= 19  # one more for the feud angle lookup
+            assert len(statements) <= 21  # feud angle lookup, plus two when the AI springs a surprise
             assert sum("FROM shows" in sql for sql in statements) == 1
             assert sum("count(" in sql.lower() and "show_segments" in sql for sql in statements) == 1
             card = get_show_card(db_session, show.id)

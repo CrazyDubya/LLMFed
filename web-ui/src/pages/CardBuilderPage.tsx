@@ -9,6 +9,7 @@ import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
 import { formatSlot, matchFormatLabel } from '../utils/showSlots';
+import { formatSurprise, surpriseLeakNote, type SurpriseDetails } from '../utils/surprise';
 import { Skeleton } from '../components/ui';
 
 interface MatchFormatInfo {
@@ -58,7 +59,7 @@ interface Wrestler {
   is_injured: boolean;
 }
 
-interface Segment extends PromoDetails {
+interface Segment extends PromoDetails, Omit<SurpriseDetails, 'is_completed' | 'promo_speaker'> {
   id: string;
   position: number;
   segment_type: string;
@@ -151,6 +152,7 @@ export default function CardBuilderPage() {
 
 function CardBuilder({ showId, federationId }: { showId: string; federationId: string | null }) {
   const queryClient = useQueryClient();
+  const { worldId } = useGame();
 
   const [show, setShow] = useState<CardShow | null>(null);
   const [brandName, setBrandName] = useState<string | null>(null);
@@ -201,6 +203,13 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [segmentKind, setSegmentKind] = useState<'promo' | AngleKind>('promo');
   const isAngle = segmentKind !== 'promo' && !promoSlotId;
   const needsTarget = isAngle && segmentKind !== 'interview';
+  const [surprise, setSurprise] = useState(false);
+  const { data: legends } = useQuery({
+    queryKey: ['surprise-legends', worldId],
+    queryFn: ({ signal }) => api.getWorldHistory(worldId!, signal),
+    enabled: Boolean(worldId) && isAngle && surprise,
+    select: history => history.legends,
+  });
   const promoTurnOptions = roster.filter(w => w.is_npc && (w.id === promoWrestler || w.id === promoTarget))
     .flatMap(w => (['face', 'heel'] as const)
       .filter(alignment => alignment !== w.alignment)
@@ -548,6 +557,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                   ? formatPromo(seg)
                   : formatMatchup(seg.participants) || seg.description || (seg.match_id ? 'Match' : seg.segment_type);
                 const promoTurnText = formatPromoTurn(seg);
+                const surpriseText = formatSurprise(seg);
+                const leakNote = surpriseLeakNote(seg);
                 return (
                   <div
                     key={seg.id}
@@ -567,6 +578,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       <span className="text-gray-300 text-sm">
                         {segmentName}
                         {promoTurnText && <span className="block text-purple-300">{promoTurnText}</span>}
+                        {surpriseText && <span className="block text-amber-300" data-testid="surprise-label">{surpriseText}</span>}
+                        {leakNote && <span className="block text-red-300 text-xs" data-testid="surprise-leak">{leakNote}</span>}
                       </span>
                       {partner && bookedBy(seg) === partner.federation_id && (
                         <span className="text-xs text-gray-500">{partner.name}'s half</span>
@@ -873,8 +886,31 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       {roster.map(w => (
                         <option key={w.id} value={w.id}>{w.name}</option>
                       ))}
+                      {isAngle && surprise && legends && legends.length > 0 && (
+                        <optgroup label="Retired legends (one night, for a fee)">
+                          {legends.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+                        </optgroup>
+                      )}
                     </select>
                   </div>
+                  {isAngle && (
+                    <label className="flex items-start gap-2 text-sm text-gray-300">
+                      <input
+                        type="checkbox"
+                        className="mt-1"
+                        checked={surprise}
+                        onChange={e => setSurprise(e.target.checked)}
+                        data-testid="surprise-toggle"
+                      />
+                      <span>
+                        Keep it a surprise
+                        <span className="block text-xs text-gray-500">
+                          A debut, a return after 30+ days off TV, or a retired legend. Only you see the name until the
+                          show. If the press finds out first, the pop is half.
+                        </span>
+                      </span>
+                    </label>
+                  )}
                   <div>
                     <label htmlFor="segment-target" className="text-xs text-gray-400 block mb-1">{needsTarget ? 'Target' : 'Target (optional)'}</label>
                     <select id="segment-target"
@@ -911,7 +947,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                         setBooking(true);
                         setError('');
                         if (isAngle) {
-                          await api.bookAngle(showId, segmentKind as AngleKind, promoWrestler, promoTarget || undefined);
+                          await api.bookAngle(showId, segmentKind as AngleKind, promoWrestler, promoTarget || undefined, surprise);
                         } else if (selectedTurn) {
                           await api.bookPromo(
                             showId, promoWrestler, promoTarget || undefined, undefined, promoSlotId || undefined, selectedTurn,
@@ -924,6 +960,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                         setPromoWrestler('');
                         setPromoTarget('');
                         setPromoTurn('');
+                        setSurprise(false);
                         setSegmentKind('promo');
                         setPromoMode(false);
                         setPromoSlotId(null);

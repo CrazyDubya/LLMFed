@@ -2287,10 +2287,10 @@ export const api = {
     return request<any>(`/shows/${showId}/promos?${params}`, { method: 'POST' });
   },
 
-  bookAngle: (showId: string, kind: AngleKind, wrestlerId: string, targetId?: string) =>
+  bookAngle: (showId: string, kind: AngleKind, wrestlerId: string, targetId?: string, surprise = false) =>
     request<any>(`/shows/${showId}/angles`, {
       method: 'POST',
-      body: JSON.stringify({ kind, wrestler_id: wrestlerId, target_wrestler_id: targetId || null }),
+      body: JSON.stringify({ kind, wrestler_id: wrestlerId, target_wrestler_id: targetId || null, surprise }),
     }),
 
   getMatch: (matchId: string, signal?: AbortSignal) =>

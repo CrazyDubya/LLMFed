@@ -1266,21 +1266,28 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
 def _npc_angle(db: Session, show: ShowDB, segments: list, used: set) -> None:
     """Put a backstage confrontation or attack for the hottest feud left off the matches just before the main event."""
     from game_service import angle_service
+    from game_service import surprise_service
     if len(segments) < 3:
-        return
-    pick = angle_service.npc_angle_for_card(db, show, set(used))
-    if pick is None:
-        return
-    kind, a, b = pick
-    from game_service import brand_service
-    try:
-        brand_service.check_booking(db, show, {a.id, b.id})
-    except ValueError:
         return
     main = max(segments, key=lambda seg: seg.position)
     position = main.position
+    pick = angle_service.npc_angle_for_card(db, show, set(used))
+    if pick is not None:
+        kind, a, b = pick
+        from game_service import brand_service
+        try:
+            brand_service.check_booking(db, show, {a.id, b.id})
+        except ValueError:
+            pick = None
     main.position += 1
     db.flush()
+    # Now and then the AI booker springs a debut or a return instead.
+    if surprise_service.npc_surprise(db, show, set(used), position) is not None:
+        return
+    if pick is None:
+        main.position -= 1
+        db.flush()
+        return
     angle_service.add_to_card(db, show, kind, a, b, position=position)
 
 
