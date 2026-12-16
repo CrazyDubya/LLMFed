@@ -20,6 +20,8 @@ interface MatchFormatInfo {
   /** Finishes this format allows; all four when missing. */
   finishes?: string[];
   hint?: string;
+  /** Takes an even number of wrestlers (two equal teams). */
+  even?: boolean;
 }
 
 const MATCH_FORMATS: Record<string, MatchFormatInfo> = {
@@ -36,6 +38,10 @@ const MATCH_FORMATS: Record<string, MatchFormatInfo> = {
     hint: 'It only ends when someone can\'t answer a ten count.' },
   six_way: { label: 'Six-way', count: 6, finishes: ['pinfall', 'submission'], hint: 'One fall to a finish, no eliminations.' },
   eight_way: { label: 'Eight-way', count: 8, finishes: ['pinfall', 'submission'], hint: 'One fall to a finish, no eliminations.' },
+  war_games: { label: 'War Games', count: 6, max: 10, even: true, finishes: ['pinfall', 'submission'],
+    hint: 'Two teams of three, four or five. Pick one whole team, then the other. Nobody can win until everyone is in.' },
+  elimination_chamber: { label: 'Elimination Chamber', count: 6, finishes: ['pinfall', 'submission'],
+    hint: 'The first two you pick start; the rest come out of the pods in the order you pick them.' },
 };
 type MatchFormat = keyof typeof MATCH_FORMATS;
 
@@ -175,7 +181,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const label = standardFormat?.label ?? matchFormatLabel(activeMatchType);
   const variableCount = !standardFormat;
   const hasRequiredParticipants = variableCount ? selectedWrestlers.length >= count
-    : selectedWrestlers.length >= count && selectedWrestlers.length <= maxCount;
+    : selectedWrestlers.length >= count && selectedWrestlers.length <= maxCount
+      && (!standardFormat?.even || selectedWrestlers.length % 2 === 0);
   const allowedFinishes = standardFormat?.finishes ?? NORMAL_FINISHES;
   const [plannedWinner, setPlannedWinner] = useState('');
   const [plannedFinish, setPlannedFinish] = useState('pinfall');
@@ -407,7 +414,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
     wrestler_id: id,
     name: roster.find(w => w.id === id)?.name || '???',
     role: 'competitor',
-    team: activeMatchType === 'tag_team' || activeMatchType === 'mixed_tag' ? Math.floor(index / 2) : null,
+    team: activeMatchType === 'tag_team' || activeMatchType === 'mixed_tag' ? Math.floor(index / 2)
+      : activeMatchType === 'war_games' ? (index < selectedWrestlers.length / 2 ? 0 : 1) : null,
   })));
 
   if (loading) {

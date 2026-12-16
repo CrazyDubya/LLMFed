@@ -10,6 +10,7 @@ import PostMatchInterviewPanel from '../components/PostMatchInterviewPanel';
 import QuarterHourChart from '../components/QuarterHourChart';
 import HouseShowReportPanel from '../components/HouseShowReportPanel';
 import { linesBySpot } from '../utils/commentary';
+import { eliminationLine, entryLine, type MatchOrder } from '../utils/matchOrder';
 import { phaseLabel, storySummary, type MatchStory } from '../utils/matchStory';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
@@ -62,7 +63,8 @@ interface PlayByPlaySpot {
 
 type PlayByPlayState =
   | { status: 'loading' | 'error' }
-  | { status: 'loaded'; spots: PlayByPlaySpot[]; commentary: MatchCommentary | null; story: MatchStory | null };
+  | { status: 'loaded'; spots: PlayByPlaySpot[]; commentary: MatchCommentary | null; story: MatchStory | null;
+      order: MatchOrder | null };
 
 type Show = Pick<ShowSummary,
   'name' | 'game_date' | 'venue' | 'show_type' | 'is_completed' | 'is_canceled' |
@@ -144,6 +146,7 @@ export default function ShowViewerPage() {
           spots: (data.spots || []) as unknown as PlayByPlaySpot[],
           commentary: data.commentary ?? null,
           story: data.story ?? null,
+          order: data.order ?? null,
         },
       }));
     } catch {
@@ -457,6 +460,17 @@ export default function ShowViewerPage() {
                                   ))
                                 }
                               </div>
+                              {entryLine(replay.order) && (
+                                <p className="mt-2 text-sm text-gray-300">
+                                  <span className="font-semibold text-gray-400">Entrances:</span> {entryLine(replay.order)}
+                                </p>
+                              )}
+                              {eliminationLine(replay.order) && (
+                                <p className="mt-2 text-sm text-gray-300">
+                                  <span className="font-semibold text-gray-400">Eliminated:</span>{' '}
+                                  {eliminationLine(replay.order)}
+                                </p>
+                              )}
                               {storySummary(replay.story) && (
                                 <p className="mt-2 text-sm text-gray-300">
                                   <span className="font-semibold text-gray-400">Story:</span> {storySummary(replay.story)}

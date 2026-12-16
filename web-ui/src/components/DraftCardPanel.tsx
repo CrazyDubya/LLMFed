@@ -15,6 +15,10 @@ function title(segment: CardDraftSegment): string {
   if ((segment.match_type === 'tag_team' || segment.match_type === 'mixed_tag') && names.length === 4) {
     return `${names[0]} & ${names[1]} vs ${names[2]} & ${names[3]}`;
   }
+  if (segment.match_type === 'war_games' && names.length >= 6) {
+    const half = names.length / 2;
+    return `War Games: ${names.slice(0, half).join(' & ')} vs ${names.slice(half).join(' & ')}`;
+  }
   return names.join(' vs ');
 }
 

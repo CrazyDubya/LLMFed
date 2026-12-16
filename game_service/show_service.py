@@ -442,12 +442,12 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
             raise ValueError("Championship must be active and belong to the show's world and federation")
 
     from core_engine import match_rules
-    is_tag_match = match_rules.is_team_match(match_type)
     if match_type == "tag_team" and len(wrestler_ids) != 4:
         raise ValueError("Tag team matches require exactly four wrestlers")
     match_rules.check_size(match_type, len(wrestler_ids))
-    teams = (match_rules.handicap_teams(len(wrestler_ids)) if match_type == "handicap"
-             else [i // 2 if is_tag_match else None for i in range(len(wrestler_ids))])
+    if (is_title_match or championship_id) and match_type in match_rules.NO_TITLES:
+        raise ValueError(f"No title can be on the line in {match_rules.RULES[match_type]['label']}")
+    teams = match_rules.team_numbers(match_type, len(wrestler_ids))
 
     if len(set(wrestler_ids)) != len(wrestler_ids):
         raise ValueError("Match participants must be distinct")

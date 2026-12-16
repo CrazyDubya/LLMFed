@@ -15,6 +15,13 @@ Kept apart from the engine so booking, the simulator and the UI read one table.
 * ``six_way`` / ``eight_way``: one fall to a finish among everyone in the ring,
   no eliminations and no disqualifications or count-outs (a pin or a
   submission on anyone wins it).
+* ``war_games``: two teams of three, four or five in a double cage. One from
+  each side starts; the rest come in one at a time, the side that won the
+  advantage getting each extra body first. Nobody can win until everyone is
+  in, and then a pin or a submission on anyone wins it for the whole team.
+* ``elimination_chamber``: six wrestlers, two in the ring and four locked in
+  pods that open one at a time. Every pin or submission eliminates someone;
+  the last one left wins. No disqualifications or count-outs.
 """
 
 from __future__ import annotations
@@ -31,11 +38,19 @@ RULES: Dict[str, dict] = {
     "six_way": {"sizes": (6,), "finishes": CLEAN_FINISHES, "label": "Six-way"},
     "eight_way": {"sizes": (8,), "finishes": CLEAN_FINISHES, "label": "Eight-way"},
     "mixed_tag": {"sizes": (4,), "finishes": NORMAL_FINISHES, "label": "Mixed tag"},
+    "war_games": {"sizes": (6, 8, 10), "finishes": CLEAN_FINISHES, "label": "War Games"},
+    "elimination_chamber": {"sizes": (6,), "finishes": CLEAN_FINISHES, "label": "Elimination Chamber"},
 }
 
 # Match types fought between two teams of two: the first two wrestlers booked
 # against the last two, and a win counts for both partners.
 TEAM_MATCHES = ("tag_team", "mixed_tag")
+# Match types fought between two sides where a win counts for the whole side.
+SIDE_MATCHES = TEAM_MATCHES + ("war_games",)
+# Match types no title can ride on.
+NO_TITLES = ("war_games",)
+# Ticks between entrants in War Games, and between pods opening in the Chamber.
+ENTRY_INTERVAL = 3
 
 # A wrestler must be this worn down before they quit or stay down for ten.
 BREAKING_POINT = 35
@@ -59,6 +74,8 @@ def check_size(match_type: str, count: int) -> None:
     allowed = rule["sizes"]
     if match_type == "handicap":
         raise ValueError("Handicap matches take three or four wrestlers: one alone against two or three")
+    if match_type == "war_games":
+        raise ValueError("War Games takes two teams of three, four or five: six, eight or ten wrestlers")
     raise ValueError(f"{rule['label']} matches take exactly {allowed[0]} wrestlers")
 
 
@@ -80,6 +97,22 @@ def allows(match_type: Optional[str], finish: str) -> bool:
 
 def is_team_match(match_type: Optional[str]) -> bool:
     return match_type in TEAM_MATCHES
+
+
+def wins_as_side(match_type: Optional[str]) -> bool:
+    """Whether a win counts for everyone on the winner's side."""
+    return match_type in SIDE_MATCHES
+
+
+def team_numbers(match_type: Optional[str], count: int) -> list:
+    """The team each booked wrestler is on, in booking order (None for every-man-for-himself matches)."""
+    if match_type == "handicap":
+        return handicap_teams(count)
+    if match_type == "war_games":
+        return [0 if i < count // 2 else 1 for i in range(count)]
+    if is_team_match(match_type):
+        return [i // 2 for i in range(count)]
+    return [None] * count
 
 
 def handicap_teams(count: int) -> list:

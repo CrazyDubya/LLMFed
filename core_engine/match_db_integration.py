@@ -378,6 +378,8 @@ def simulate_match_from_db(
 
     if result.story:
         match.notes = {**(match.notes or {}), "story": result.story}
+    if result.order:
+        match.notes = {**(match.notes or {}), "order": result.order}
 
     # Persist individual match events
     for spot in result.spots:
@@ -397,7 +399,7 @@ def simulate_match_from_db(
     winner = next((p for p in participants_db if p.wrestler_id == result.winner_id), None)
     for p in participants_db:
         p.is_winner = winner is not None and (
-            p is winner or (match_rules.is_team_match(match.match_type) and p.team is not None and p.team == winner.team)
+            p is winner or (match_rules.wins_as_side(match.match_type) and p.team is not None and p.team == winner.team)
         )
         p.performance_rating = result.match_rating
 

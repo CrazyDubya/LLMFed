@@ -10,7 +10,7 @@ afterEach(() => {
 });
 
 function renderCardBuilder() {
-  const roster = ['Avery', 'Blake', 'Casey', 'Drew', 'Ellis'].map((name, index) => ({ id: String(index), name }));
+  const roster = ['Avery', 'Blake', 'Casey', 'Drew', 'Ellis', 'Frankie', 'Gale', 'Harper'].map((name, index) => ({ id: String(index), name }));
   const bookMatch = vi.fn();
   vi.stubGlobal('fetch', vi.fn(async (path: string, options: RequestInit) => {
     const responses: Record<string, unknown> = {
@@ -66,5 +66,23 @@ it('books a mixed tag gimmick match with four wrestlers in two teams', async () 
   fireEvent.click(screen.getByRole('button', { name: 'Book Match (4 wrestlers)' }));
   expect(bookMatch).toHaveBeenCalledWith(expect.objectContaining({
     match_type: 'mixed_tag', participant_ids: ['0', '1', '2', '3'],
+  }));
+});
+
+it('books War Games only with two even teams', async () => {
+  const { bookMatch } = renderCardBuilder();
+  fireEvent.change(await screen.findByLabelText('Match Type'), { target: { value: 'war_games' } });
+  expect(screen.getByText(/Nobody can win until everyone is in/)).toBeTruthy();
+  const names = ['Avery', 'Blake', 'Casey', 'Drew', 'Ellis', 'Frankie', 'Gale', 'Harper'];
+  for (const name of names.slice(0, 7)) {
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(name) }));
+  }
+  const sevenButton = screen.getByRole('button', { name: /Book Match/ }) as HTMLButtonElement;
+  expect(sevenButton.disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: /Harper/ }));
+  expect(screen.getByText(/Avery & Blake & Casey & Drew vs\.? Ellis & Frankie & Gale & Harper/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Book Match (8 wrestlers)' }));
+  expect(bookMatch).toHaveBeenCalledWith(expect.objectContaining({
+    match_type: 'war_games', participant_ids: ['0', '1', '2', '3', '4', '5', '6', '7'],
   }));
 });

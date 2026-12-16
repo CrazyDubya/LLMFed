@@ -596,7 +596,9 @@ class MatchBooking(BaseModel):
             "List exactly two wrestlers for singles, three for triple_threat, or four for fatal_four_way. "
             "For tag_team, list exactly four wrestlers: two for the first team, then two for the second. "
             "For handicap, list three or four: the first works alone against the rest. "
-            "i_quit and last_man_standing take two, six_way six and eight_way eight."
+            "i_quit and last_man_standing take two, six_way six and eight_way eight. "
+            "war_games takes six, eight or ten: the first half is one team, the second half the other. "
+            "elimination_chamber takes six: the first two start, the rest come out of the pods in order."
         ),
     )
     planned_winner_id: Optional[str] = None  # Promoter's planned finish

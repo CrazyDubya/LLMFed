@@ -1,5 +1,7 @@
 """Men's, women's and open divisions, and the invented name pool."""
 
+import random
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -195,6 +197,7 @@ def test_mixed_tag_books_even_when_divisions_are_separate(db):
     teams = {p.wrestler_id: p.team for p in db.query(MatchParticipantDB).filter_by(match_id=match.id)}
     assert teams == {m1.id: 0, f1.id: 0, m2.id: 1, f2.id: 1}
 
+    random.seed(7)  # a tag match can go to a draw; this one has a winner whatever ran before it
     simulate_match_from_db(db, match)
     winners = {p.wrestler_id for p in db.query(MatchParticipantDB).filter_by(match_id=match.id, is_winner=True)}
     winning_team = teams[match.winner_id]

@@ -16,6 +16,7 @@ from typing import Dict, Any, Optional
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased
 
+from core_engine import match_rules
 from models.db_models import NarrativeLogDB, EngineRequestDB
 
 logger = logging.getLogger(__name__)
@@ -170,7 +171,7 @@ def credit_tag_team_partners(db: Session) -> int:
             winner.match_id == MatchParticipantDB.match_id,
             winner.wrestler_id == MatchDB.winner_id,
             winner.role == "competitor",
-            MatchDB.match_type.in_(("tag_team", "mixed_tag")),
+            MatchDB.match_type.in_(match_rules.SIDE_MATCHES),
             MatchDB.is_completed,
         )
         .scalar_subquery()
