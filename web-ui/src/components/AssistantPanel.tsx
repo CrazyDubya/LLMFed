@@ -15,6 +15,8 @@ const STARTERS = [
   'Plan the road to the next PPV',
   "Who's hurt or unhappy?",
   'How is the money looking?',
+  'How are we doing against the rivals?',
+  'What do the fans think?',
 ];
 
 function segmentLine(s: CardDraftSegment): string {
@@ -74,7 +76,7 @@ export default function AssistantPanel({ federationId }: AssistantPanelProps) {
       <div className="flex items-baseline justify-between gap-2">
         <div>
           <h3 id="assistant-heading" className="text-sm font-semibold text-amber-300">Booker's assistant</h3>
-          <p className="text-xs text-gray-500">Ask about your promotion. Answers come from your own records; nothing gets booked for you.</p>
+          <p className="text-xs text-gray-500">Ask about your promotion, a wrestler, a title, your rivals or the fans. Answers come from the world's records; nothing gets booked for you.</p>
         </div>
         {entries.length > 0 && <button type="button" className={button} onClick={clear} disabled={busy}>Clear</button>}
       </div>
@@ -97,6 +99,16 @@ export default function AssistantPanel({ federationId }: AssistantPanelProps) {
                   Look it over in the card builder
                 </Link>
               </div>
+            )}
+            {e.lookups && e.lookups.length > 0 && (
+              <details className="text-[10px] text-gray-400" data-testid="assistant-lookups">
+                <summary>Looked up: {e.lookups.map(l => l.label).join(', ')}</summary>
+                <ul className="mt-1 space-y-1 pl-3">
+                  {e.lookups.map((l, j) => (
+                    <li key={j}><span className="text-gray-300">{l.label}:</span> {l.lines.join(' ')}</li>
+                  ))}
+                </ul>
+              </details>
             )}
             {e.written_by_ai && <p className="text-[10px] text-gray-500">Written by AI from your records.</p>}
           </li>

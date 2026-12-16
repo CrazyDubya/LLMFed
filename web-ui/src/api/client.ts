@@ -265,12 +265,20 @@ export interface BriefcaseView {
   cash_in_shows: BriefcaseCashInShow[];
 }
 
+export interface AssistantLookup {
+  tool: 'wrestler' | 'matchup' | 'title' | 'rivals' | 'fans' | 'history';
+  label: string;
+  lines: string[];
+}
+
 export interface AssistantEntry {
   question: string;
   answer: string;
   written_by_ai: boolean;
   topics: string[];
   facts: Record<string, string[]>;
+  /** Read-only lookups the assistant ran for this answer: its sources. Older entries have none. */
+  lookups?: AssistantLookup[];
   proposal: {
     show_id: string; show_name: string; game_date: string; builds_to?: string | null; segments: CardDraftSegment[];
   } | null;
