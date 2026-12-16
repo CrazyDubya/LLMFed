@@ -269,6 +269,7 @@ export default function ShowViewerPage() {
                   <span className={`px-2 py-0.5 rounded text-xs font-medium ${
                     seg.segment_type === 'match' ? 'bg-amber-900/50 text-amber-300' :
                     seg.segment_type === 'promo' ? 'bg-purple-900/50 text-purple-300' :
+                    seg.segment_type === 'angle' ? 'bg-red-900/50 text-red-300' :
                     'bg-gray-800 text-gray-300'
                   }`}>
                     {seg.segment_type.toUpperCase()}

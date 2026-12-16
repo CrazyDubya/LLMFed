@@ -744,8 +744,16 @@ class ShowSegmentResponse(BaseModel):
     promo_turn_alignment: Optional[str] = None
     promo_turn_result: Optional[str] = None
     booked_by_federation_id: Optional[str] = None
+    angle_kind: Optional[str] = None  # backstage, interview or attack
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class AngleBookingRequest(BaseModel):
+    kind: Literal["backstage", "interview", "attack"]
+    wrestler_id: str
+    target_wrestler_id: Optional[str] = None
+    description: Optional[str] = Field(default=None, max_length=300)
 
 
 class MatchResultResponse(BaseModel):

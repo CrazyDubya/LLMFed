@@ -551,6 +551,32 @@ def book_promo_segment(db: Session, show_id: str,
     )
 
 
+def book_angle_segment(db: Session, show_id: str, kind: str, wrestler_id: str,
+                       target_wrestler_id: str | None = None, *, description: str | None = None,
+                       position: int | None = None,
+                       booked_by_federation_id: str | None = None) -> ShowSegmentDB:
+    """Book a backstage confrontation, an interview or an attack onto an open card."""
+    from game_service import angle_service, brand_service
+    show = _require_editable_card(db, show_id)
+    _require_free_segment_position(db, show_id, position)
+    angle_service.validate(kind, wrestler_id, target_wrestler_id)
+    ids = {wid for wid in (wrestler_id, target_wrestler_id) if wid}
+    wrestlers = {w.id: w for w in db.query(GameWrestlerDB).filter(
+        GameWrestlerDB.world_id == show.world_id, GameWrestlerDB.id.in_(ids),
+    )}
+    if len(wrestlers) != len(ids):
+        raise ValueError("Wrestler not found in this world")
+    brand_service.check_booking(db, show, ids)
+    if position is None:
+        position = _get_next_segment_position(db, show.id)
+    return angle_service.add_to_card(
+        db, show, kind, wrestlers[wrestler_id],
+        wrestlers.get(target_wrestler_id) if target_wrestler_id else None,
+        position=position, description=description,
+        booked_by_federation_id=booked_by_federation_id,
+    )
+
+
 def promo_turn_eligibility_error(
     db: Session, show: ShowDB, wrestler: GameWrestlerDB, alignment: str,
     *, booked_by_federation_id: str | None = None,
@@ -1229,8 +1255,30 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                 game_date=show.game_date,
             )
 
+    _npc_angle(db, show, segments, used)
     db.flush()
     return segments
+
+
+def _npc_angle(db: Session, show: ShowDB, segments: list, used: set) -> None:
+    """Put a backstage confrontation or attack for the hottest feud left off the matches just before the main event."""
+    from game_service import angle_service
+    if len(segments) < 3:
+        return
+    pick = angle_service.npc_angle_for_card(db, show, set(used))
+    if pick is None:
+        return
+    kind, a, b = pick
+    from game_service import brand_service
+    try:
+        brand_service.check_booking(db, show, {a.id, b.id})
+    except ValueError:
+        return
+    main = max(segments, key=lambda seg: seg.position)
+    position = main.position
+    main.position += 1
+    db.flush()
+    angle_service.add_to_card(db, show, kind, a, b, position=position)
 
 
 def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map, booking_style):

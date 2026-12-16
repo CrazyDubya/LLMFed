@@ -10,17 +10,17 @@ from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     ShowBookingRequest, ShowResponse, ShowSegmentResponse, ShowCardResponse,
-    MatchResultResponse, PromoWrestlerSummary,
+    MatchResultResponse, PromoWrestlerSummary, AngleBookingRequest,
     MatchBooking, CardReorderRequest, ShowPresetResponse, JointShowInfo, JointShowSide, VenueMarketResponse,
 )
 from models.game_models import (
-    GameFederationDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB,
+    GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB,
 )
 from game_service import brand_service, commentary_service, promoter_deal_service
 from game_service.world_service import get_venue_markets, lock_world_for_tick, require_federation_owner
 from game_service.show_service import (
     create_show as svc_create_show, book_match as svc_book_match,
-    book_promo_segment as svc_book_promo_segment, get_show_card, get_card_promo_people,
+    book_promo_segment as svc_book_promo_segment, book_angle_segment as svc_book_angle_segment, get_show_card, get_card_promo_people,
     remove_segment as svc_remove_segment, reorder_card as svc_reorder_card, save_show_preset,
 )
 
@@ -221,8 +221,19 @@ def _serialize_segments(
             response.promo_speaker = PromoWrestlerSummary.model_validate(speaker)
             if target:
                 response.promo_target = PromoWrestlerSummary.model_validate(target)
+        if segment.angle:
+            _fill_angle_cast(db, segment, response)
         responses.append(response)
     return responses
+
+
+def _fill_angle_cast(db: Session, segment: ShowSegmentDB, response: ShowSegmentResponse) -> None:
+    angle = segment.angle or {}
+    response.angle_kind = angle.get("kind")
+    for key, field in (("wrestler_id", "promo_speaker"), ("target_wrestler_id", "promo_target")):
+        wrestler = db.get(GameWrestlerDB, angle[key]) if angle.get(key) else None
+        if wrestler is not None:
+            setattr(response, field, PromoWrestlerSummary.model_validate(wrestler))
 
 
 @router.get("/shows/{show_id}/card", response_model=ShowCardResponse)
@@ -377,6 +388,29 @@ def api_book_promo(
             promo_type=promo_type, slot_id=slot_id,
             turn_wrestler_id=turn_wrestler_id, turn_alignment=turn_alignment,
             booked_by_federation_id=side if joint else None,
+        )
+        db.commit()
+        db.refresh(seg)
+        return _serialize_segments(db, show, [seg])[0]
+    except ValueError as e:
+        _handle_value_error(e)
+
+
+@router.post("/shows/{show_id}/angles", response_model=ShowSegmentResponse, status_code=201)
+def api_book_angle(
+    show_id: str,
+    data: AngleBookingRequest,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Book a backstage confrontation, an interview or an attack on a show."""
+    show = _get_show_or_404(db, show_id)
+    side = _booking_side(db, current_user.user_id, show)
+    joint = _make_room(db, show, side)
+    try:
+        seg = svc_book_angle_segment(
+            db, show_id, data.kind, data.wrestler_id, data.target_wrestler_id,
+            description=data.description, booked_by_federation_id=side if joint else None,
         )
         db.commit()
         db.refresh(seg)

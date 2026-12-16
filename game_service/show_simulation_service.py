@@ -147,6 +147,11 @@ def simulate_show(
 # Steps: one segment at a time, then the show's totals
 # ------------------------------------------------------------------
 
+def _angle_types() -> set[str]:
+    from game_service.angle_service import ANGLE_SEGMENT_TYPES
+    return ANGLE_SEGMENT_TYPES
+
+
 def fresh_state() -> dict:
     """Where a show stands between segments. Stored on the show while it runs live."""
     return {
@@ -242,6 +247,14 @@ def run_segment(
             if promo_rating >= 3.5:
                 state["momentum"] = min(80, state["momentum"] + 4)
             elif promo_rating < 2.0:
+                state["momentum"] = max(30, state["momentum"] - 3)
+        elif seg.segment_type in _angle_types() and not seg.is_completed:
+            from game_service import angle_service
+            angle_rating, angle_events = angle_service.run(db, seg, show, world.current_game_date, log_event)
+            events.extend(angle_events)
+            if angle_rating >= 3.5:
+                state["momentum"] = min(80, state["momentum"] + 4)
+            elif angle_rating < 2.0:
                 state["momentum"] = max(30, state["momentum"] - 3)
     if alignment_turns:
         db.flush()
