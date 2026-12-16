@@ -33,6 +33,7 @@ def calculate_rating(
     tick: int,
     participants,
     venue_capacity: Optional[int] = None,
+    title_prestige: Optional[int] = None,
 ) -> float:
     """Calculate match star rating (0.0 - 5.0).
 
@@ -77,7 +78,10 @@ def calculate_rating(
     length_bonus = min(tick / LENGTH_BONUS_DIVISOR, LENGTH_BONUS_CAP) if tick > LENGTH_BONUS_MIN_TICKS else 0
 
     # Title match bonus
-    title_bonus = TITLE_MATCH_RATING_BONUS if is_title_match else 0
+    title_bonus = 0
+    if is_title_match:
+        from game_service.title_prestige import rating_bonus
+        title_bonus = rating_bonus(title_prestige, TITLE_MATCH_RATING_BONUS)
 
     # Rivalry heat bonus — hot feuds produce better matches
     rivalry_bonus = min(RIVALRY_HEAT_RATING_CAP, rivalry_heat / RIVALRY_HEAT_RATING_DIVISOR)

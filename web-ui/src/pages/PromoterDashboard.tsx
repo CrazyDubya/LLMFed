@@ -436,7 +436,7 @@ export default function PromoterDashboard() {
                   ) : 'Vacant'}
                 </p>
                 <p className="mt-1 text-sm text-gray-400">
-                  Prestige: {c.prestige} | Defenses: {c.defenses}
+                  Prestige: {c.prestige}{c.prestige_label ? ` (${c.prestige_label})` : ''} | Defenses: {c.defenses}
                 </p>
                 <ReignHistory
                   championshipId={c.id}

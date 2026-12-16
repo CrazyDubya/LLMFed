@@ -181,8 +181,10 @@ class MatchSimulator:
                  card_position: str = "midcard", is_title_match: bool = False,
                  stipulation: str = None, managers: List[ManagerContext] = None,
                  rivalry_heat: int = 0, show_momentum: int = 50,
-                 venue_capacity: int = None, match_type: str = None):
+                 venue_capacity: int = None, match_type: str = None,
+                 title_prestige: int = None):
         self.planned_winner_id = planned_winner_id
+        self.title_prestige = title_prestige  # the belt's prestige, for title matches
         self.match_type = match_type
         self.planned_finish = match_rules.finish_for(match_type, planned_finish or "pinfall")
         self.card_position = card_position
@@ -1070,6 +1072,7 @@ class MatchSimulator:
             self._interference_happened, self.stipulation,
             self.show_momentum, self.tick, participants,
             venue_capacity=self.venue_capacity,
+            title_prestige=getattr(self, "title_prestige", None),
         )
 
     def _calculate_heat(self) -> int:

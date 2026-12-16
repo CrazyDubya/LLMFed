@@ -218,8 +218,18 @@ def _handle_title_result(db: Session, match: MatchDB,
             ChampionshipHistoryDB.reign_end.is_(None),
         ).first()
 
+    from game_service import title_prestige
+    is_ppv, is_main = _match_stage(db, match)
+    rating = match.match_rating or 0.0
+
     if old_holder_id == winner_id:
         # Successful title defense
+        moved = title_prestige.apply(champ, title_prestige.defense_change(
+            rating, (winner.popularity or 50) if winner else 50,
+            is_ppv=is_ppv, is_main_event=is_main,
+        ))
+        if moved:
+            _note_prestige(match, champ, moved)
         champ.defenses += 1
         if active_reign:
             active_reign.defenses = champ.defenses
@@ -241,6 +251,15 @@ def _handle_title_result(db: Session, match: MatchDB,
             active_reign.reign_end = game_date
             active_reign.how_lost = match.finish_type or "pinfall"
 
+        reign_days = None
+        if active_reign and active_reign.reign_start:
+            reign_days = title_prestige.days_between(active_reign.reign_start, game_date)
+        moved = title_prestige.apply(champ, title_prestige.change_delta(
+            reign_days, rating, (winner.popularity or 50) if winner else 50,
+        ))
+        if moved:
+            _note_prestige(match, champ, moved)
+
         # Start new reign
         db.add(ChampionshipHistoryDB(
             championship_id=champ.id,
@@ -256,7 +275,8 @@ def _handle_title_result(db: Session, match: MatchDB,
 
         # Title change popularity/morale bonuses
         if winner:
-            winner.popularity = min(100, winner.popularity + TITLE_WIN_POP_BONUS)
+            winner.popularity = min(100, winner.popularity + title_prestige.win_popularity(
+                champ.prestige, TITLE_WIN_POP_BONUS))
             winner.morale = min(100, winner.morale + TITLE_WIN_MORALE_BONUS)
 
         if old_holder:
@@ -289,6 +309,26 @@ def _handle_title_result(db: Session, match: MatchDB,
         )
         db.add(title_change)
         return title_change
+
+
+def _match_stage(db: Session, match: MatchDB) -> tuple[bool, bool]:
+    """(is_ppv, is_main_event) for the show a match ran on."""
+    from models.show_models import ShowSegmentDB, ShowDB
+    seg = db.query(ShowSegmentDB).filter(ShowSegmentDB.match_id == match.id).first()
+    if seg is None:
+        return False, False
+    show = db.get(ShowDB, seg.show_id)
+    last = db.query(ShowSegmentDB.position).filter(
+        ShowSegmentDB.show_id == seg.show_id, ShowSegmentDB.segment_type == "match",
+    ).order_by(ShowSegmentDB.position.desc()).first()
+    return bool(show and show.show_type == "ppv"), bool(last and last[0] == seg.position)
+
+
+def _note_prestige(match: MatchDB, champ, moved: int) -> None:
+    """Remember how this match moved the belt, for the show page and the title screen."""
+    notes = dict(match.notes or {})
+    notes["title_prestige"] = {"championship_id": champ.id, "change": moved, "prestige": champ.prestige}
+    match.notes = notes
 
 
 def _update_popularity_morale(db: Session, match: MatchDB,
