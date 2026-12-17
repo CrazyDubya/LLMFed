@@ -258,6 +258,51 @@ class LeagueClockSettings(BaseModel):
     days: int = Field(default=7, ge=1, le=30)
 
 
+class LeagueRules(BaseModel):
+    on: bool
+    salary_cap: Optional[float] = None  # weekly payroll; None is no cap
+    roster_min: int
+    roster_max: int
+    deadline: Optional[str] = None  # month-day, e.g. "11-01"; None is no deadline
+    host_veto: bool
+
+
+class LeagueRulesUpdate(BaseModel):
+    """Only the rules sent change. Send ``salary_cap`` or ``deadline`` as null to drop it."""
+    on: Optional[bool] = None
+    salary_cap: Optional[float] = Field(default=None, gt=0, le=10_000_000)
+    roster_min: Optional[int] = Field(default=None, ge=0, le=200)
+    roster_max: Optional[int] = Field(default=None, ge=0, le=200)
+    deadline: Optional[str] = Field(default=None, max_length=5)
+    host_veto: Optional[bool] = None
+
+
+class LeagueTeam(BaseModel):
+    federation_id: str
+    name: str
+    roster: int
+    yours: bool
+    payroll: Optional[float] = None  # yours only
+    cap_room: Optional[float] = None
+
+
+class LeagueLogEntry(BaseModel):
+    date: str
+    kind: str
+    text: str
+    federation_ids: List[str] = []
+
+
+class LeagueView(BaseModel):
+    shared: bool
+    rules: LeagueRules
+    is_host: bool
+    deadline_passed: bool
+    teams: List[LeagueTeam] = []
+    log: List[LeagueLogEntry] = []
+    awaiting_host: List[Dict[str, Any]] = []
+
+
 class ReadyRequest(BaseModel):
     days: int = Field(default=1, ge=1, le=30)
 

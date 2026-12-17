@@ -6,12 +6,14 @@ import { Skeleton } from './ui';
 
 export const DEAL_STATUS_LABELS: Record<DealStatus, string> = {
   proposed: 'Waiting for an answer',
+  awaiting_host: 'Waiting on the host',
   active: 'Under way',
   completed: 'Done',
   declined: 'Declined',
   withdrawn: 'Withdrawn',
   expired: 'No answer in time',
   void: 'Called off',
+  vetoed: 'Vetoed by the host',
 };
 
 function dollars(amount: number | null | undefined): string {
@@ -158,8 +160,9 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
     set(list.includes(id) ? list.filter(x => x !== id) : list.length < maxEach ? [...list, id] : list);
   }
 
-  const open = (data?.deals ?? []).filter(d => d.status === 'proposed' || d.status === 'active');
-  const closed = (data?.deals ?? []).filter(d => d.status !== 'proposed' && d.status !== 'active').slice(0, 5);
+  const isOpen = (d: PromoterDeal) => d.status === 'proposed' || d.status === 'awaiting_host' || d.status === 'active';
+  const open = (data?.deals ?? []).filter(isOpen);
+  const closed = (data?.deals ?? []).filter(d => !isOpen(d)).slice(0, 5);
   const shareOk = guestShare >= minShare && guestShare <= maxShare;
   const segmentsOk = segmentsEach >= minSegments && segmentsEach <= maxSegments;
   const canPropose = !!partnerId && (
@@ -187,7 +190,9 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
                   {DEAL_KIND_LABELS[deal.kind]} {deal.you_proposed ? `offered to ${deal.partner.name}` : `from ${deal.proposer.name}`}
                 </span>
                 <span className="text-xs text-gray-400">
-                  {deal.status === 'active' ? `Until ${deal.ends_on}` : `Answer by ${deal.respond_by}`}
+                  {deal.status === 'active' ? `Until ${deal.ends_on}`
+                    : deal.status === 'awaiting_host' ? 'Both said yes. Waiting on the host'
+                      : `Answer by ${deal.respond_by}`}
                 </span>
               </div>
               <p className="mt-1 text-gray-300">{describeDeal(deal, federationId)}</p>

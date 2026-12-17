@@ -277,6 +277,8 @@ class PlayerActionHandler:
         federation = self.db.query(GameFederationDB).filter_by(id=federation_id, world_id=self.world.id).first()
         if not federation:
             raise ValueError("Federation not found in this world")
+        from game_service import league_rules
+        league_rules.check(self.db, self.world, federation_id, add_wrestlers=1, add_salary=salary)
 
         contract = ContractDB(
             world_id=self.world.id,

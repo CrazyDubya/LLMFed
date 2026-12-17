@@ -25,6 +25,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set
 
 from sqlalchemy.orm import Session
 
+from game_service import league_rules
 from game_service.inter_federation_service import advance_game_date
 from models.game_models import (
     ChampionshipDB, ContractDB, ContractRenewalDB, GameFederationDB, GameWrestlerDB, MatchParticipantDB,
@@ -32,8 +33,9 @@ from models.game_models import (
 )
 
 KINDS = ("loan", "trade", "supershow")
-OPEN = ("proposed", "active")
-STATUSES = OPEN + ("completed", "declined", "withdrawn", "expired", "void")
+# A trade or loan that both promoters said yes to can wait on the host (league rules' veto).
+OPEN = ("proposed", "awaiting_host", "active")
+STATUSES = OPEN + ("completed", "declined", "withdrawn", "expired", "void", "vetoed")
 
 MIN_LOAN_WEEKS = 1
 MAX_LOAN_WEEKS = 8
@@ -278,6 +280,7 @@ def propose_loan(db: Session, world: WorldDB, proposer_id: str, partner_id: str,
     """Offer to lend a wrestler, or ask to borrow one. The wrestler's promotion is the lender."""
     proposer, partner = _require_pair(db, world, proposer_id, partner_id)
     terms = _loan_terms(db, world, proposer, partner, wrestler_id, weeks, fee)
+    league_rules.check_deal(db, world, "loan", proposer.id, partner.id, terms)
     return _new_deal(db, world, "loan", proposer, partner, terms)
 
 
@@ -305,6 +308,7 @@ def propose_trade(db: Session, world: WorldDB, proposer_id: str, partner_id: str
     """Offer wrestlers for wrestlers. Positive cash is paid by the proposer, negative by the partner."""
     proposer, partner = _require_pair(db, world, proposer_id, partner_id)
     terms = _trade_terms(db, world, proposer, partner, give_ids, get_ids, cash)
+    league_rules.check_deal(db, world, "trade", proposer.id, partner.id, terms)
     return _new_deal(db, world, "trade", proposer, partner, terms)
 
 
@@ -444,12 +448,30 @@ def _feds(db: Session, deal: PromoterDealDB) -> tuple:
     return proposer, partner
 
 
-def accept(db: Session, deal: PromoterDealDB, world: WorldDB, log_event: Callable) -> None:
-    """The partner's yes. Checks every term again, then the deal happens at once."""
-    _require(deal, "proposed")
+def accept(db: Session, deal: PromoterDealDB, world: WorldDB, log_event: Callable,
+           host_approved: bool = False) -> None:
+    """The partner's yes. Checks every term again, then the deal happens at once.
+
+    With the league's host veto on, a trade or loan between two other promoters
+    waits for the host instead (``awaiting_host``) until :func:`host_decide`.
+    """
+    _require(deal, "awaiting_host" if host_approved else "proposed")
     game_date = world.current_game_date
     proposer, partner = _require_pair(db, world, deal.proposer_federation_id, deal.partner_federation_id)
     proposer, partner = _feds(db, deal)
+    league_rules.check_deal(db, world, deal.kind, proposer.id, partner.id, deal.terms or {})
+    if not host_approved and league_rules.needs_host(db, world, deal.kind, (proposer.id, partner.id)):
+        old = dict(deal.terms or {})
+        if deal.kind == "loan":  # check the terms still stand before the host sees them
+            _loan_terms(db, world, proposer, partner, old.get("wrestler_id"), old.get("weeks"), old.get("fee"),
+                        exclude_deal_id=deal.id)
+        else:
+            _trade_terms(db, world, proposer, partner, old.get("give_wrestler_ids") or [],
+                         old.get("get_wrestler_ids") or [], old.get("cash") or 0, exclude_deal_id=deal.id)
+        deal.status, deal.decided_on = "awaiting_host", game_date
+        deal.outcome = "Both said yes. Waiting on the host."
+        db.flush()
+        return
     if deal.kind == "loan":
         _accept_loan(db, deal, world, proposer, partner, game_date, log_event)
     elif deal.kind == "trade":
@@ -459,6 +481,27 @@ def accept(db: Session, deal: PromoterDealDB, world: WorldDB, log_event: Callabl
     else:
         raise ValueError("Unknown kind of deal.")
     deal.decided_on = game_date
+    db.flush()
+
+
+def host_decide(db: Session, deal: PromoterDealDB, world: WorldDB, approve: bool, log_event: Callable,
+                auto: bool = False) -> None:
+    """The host lets a trade or loan through, or vetoes it."""
+    _require(deal, "awaiting_host")
+    game_date = world.current_game_date
+    proposer, partner = (db.get(GameFederationDB, deal.proposer_federation_id),
+                         db.get(GameFederationDB, deal.partner_federation_id))
+    if not approve:
+        _close(deal, "vetoed", game_date, "The host vetoed it.")
+        log_event("deal_vetoed", f"The host vetoed a {deal.kind} between {_fed_name(proposer)} and "
+                                 f"{_fed_name(partner)}.", [proposer.id, partner.id], importance=5)
+        db.flush()
+        return
+    accept(db, deal, world, log_event, host_approved=True)
+    note = "No word from the host in time, so it went through." if auto else "The host approved it."
+    deal.outcome = f"{deal.outcome} {note}".strip() if deal.outcome else note
+    log_event("deal_approved", f"{note.rstrip('.')}: a {deal.kind} between {_fed_name(proposer)} and "
+                               f"{_fed_name(partner)}.", [proposer.id, partner.id], importance=4)
     db.flush()
 
 
@@ -591,6 +634,18 @@ def process_deals(db: Session, world: WorldDB, game_date: str, log_event: Callab
                       federation_ids=[deal.proposer_federation_id])
 
     for deal in db.query(PromoterDealDB).filter(
+        PromoterDealDB.world_id == world.id, PromoterDealDB.status == "awaiting_host",
+        PromoterDealDB.decided_on <= advance_game_date(game_date, -league_rules.HOST_DAYS),
+    ).order_by(PromoterDealDB.decided_on, PromoterDealDB.id).all():
+        try:
+            with db.begin_nested():
+                host_decide(db, deal, world, True, log_event, auto=True)
+        except ValueError as e:
+            _close(deal, "void", game_date, f"It couldn't go through: {e}")
+        private_event(f"[DEAL] {deal.outcome}",
+                      federation_ids=[deal.proposer_federation_id, deal.partner_federation_id])
+
+    for deal in db.query(PromoterDealDB).filter(
         PromoterDealDB.world_id == world.id, PromoterDealDB.kind == "loan", PromoterDealDB.status == "active",
         PromoterDealDB.ends_on <= game_date,
     ).order_by(PromoterDealDB.ends_on, PromoterDealDB.id).all():
@@ -660,6 +715,7 @@ def serialize(db: Session, deal: PromoterDealDB, viewer_federation_id: str) -> d
                     "name": _fed_name(feds[deal.partner_federation_id])},
         "you_proposed": you_proposed,
         "can_answer": deal.status == "proposed" and not you_proposed,
+        "waiting_on_host": deal.status == "awaiting_host",
         "can_withdraw": deal.status == "proposed" and you_proposed,
         "proposed_on": deal.proposed_on, "respond_by": deal.respond_by, "decided_on": deal.decided_on,
         "starts_on": deal.starts_on, "ends_on": deal.ends_on, "outcome": deal.outcome,
@@ -687,6 +743,30 @@ def serialize(db: Session, deal: PromoterDealDB, viewer_federation_id: str) -> d
             "get": [_wrestler(names, wid, salaries) for wid in terms.get("get_wrestler_ids") or []],
             "cash": terms.get("cash") or 0,
         }
+    return out
+
+
+def host_view(db: Session, deal: PromoterDealDB) -> dict:
+    """What the host sees of a deal waiting on them: who moves and any money, but no salaries."""
+    feds = {f.id: f for f in db.query(GameFederationDB).filter(GameFederationDB.id.in_(
+        [deal.proposer_federation_id, deal.partner_federation_id]))}
+    names = dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(
+        GameWrestlerDB.id.in_(deal_wrestler_ids(deal))))
+    terms = deal.terms or {}
+    out = {
+        "id": deal.id, "kind": deal.kind, "agreed_on": deal.decided_on,
+        "proposer": _fed_name(feds[deal.proposer_federation_id]),
+        "partner": _fed_name(feds[deal.partner_federation_id]),
+    }
+    if deal.kind == "loan":
+        out["loan"] = {"wrestler": names.get(terms.get("wrestler_id"), "Unknown"), "weeks": terms.get("weeks"),
+                       "fee": terms.get("fee") or 0,
+                       "to": _fed_name(feds[terms["borrower_federation_id"]])
+                       if terms.get("borrower_federation_id") in feds else None}
+    else:
+        out["trade"] = {"give": [names.get(w, "Unknown") for w in terms.get("give_wrestler_ids") or []],
+                        "get": [names.get(w, "Unknown") for w in terms.get("get_wrestler_ids") or []],
+                        "cash": terms.get("cash") or 0}
     return out
 
 

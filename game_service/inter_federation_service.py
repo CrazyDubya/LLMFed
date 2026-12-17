@@ -312,6 +312,8 @@ def create_promoter_offer(
         TalentOfferDB.source_contract_id.is_not(None),
     ).first():
         raise ValueError("You already have a pending offer for this wrestler.")
+    from game_service import league_rules
+    league_rules.check(db, world, buyer.id, add_wrestlers=1, add_salary=terms.salary_offered)
     offer = TalentOfferDB(
         world_id=world.id, federation_id=buyer.id, wrestler_id=wrestler.id,
         source_contract_id=contract.id, buyout_fee=fee, salary_offered=terms.salary_offered,
@@ -382,6 +384,12 @@ def process_promoter_offers(
             continue
         if offer.salary_offered < source.salary_weekly:
             _finish_promoter_offer(db, offer, "rejected", "The wrestler declined a lower weekly salary.")
+            continue
+        from game_service import league_rules
+        try:
+            league_rules.check(db, world, buyer.id, add_wrestlers=1, add_salary=offer.salary_offered)
+        except league_rules.LeagueRuleError as e:
+            _finish_promoter_offer(db, offer, "rejected", str(e))
             continue
         if not _finish_promoter_offer(db, offer, "accepted", f"Signed with {buyer.name}."):
             continue

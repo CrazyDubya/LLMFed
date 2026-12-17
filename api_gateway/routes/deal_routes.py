@@ -138,6 +138,30 @@ def api_accept(deal_id: str, current_user: TokenData = Depends(get_current_user)
     return _done(db, deal, side)
 
 
+class HostDecision(BaseModel):
+    approve: bool
+
+
+@router.post("/deals/{deal_id}/host")
+def api_host_decide(deal_id: str, data: HostDecision, current_user: TokenData = Depends(get_current_user),
+                    db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+    """The host lets a trade or loan through, or vetoes it (league rules with the host veto on)."""
+    from game_service import invite_service, league_rules
+
+    deal = _deal(db, deal_id)
+    world = db.get(WorldDB, deal.world_id)
+    if current_user.role != "admin" and not invite_service.is_host(world, current_user.user_id):
+        raise HTTPException(status_code=404, detail="Deal not found")
+    try:
+        deals.host_decide(db, deal, world, data.approve, _logger(db, world))
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    db.commit()
+    return {"id": deal.id, "status": deal.status, "outcome": deal.outcome,
+            "awaiting_host": league_rules.view(db, world, None, True)["awaiting_host"]}
+
+
 @router.post("/deals/{deal_id}/decline")
 def api_decline(deal_id: str, current_user: TokenData = Depends(get_current_user),
                 db: Session = Depends(get_db_sync)) -> Dict[str, Any]:

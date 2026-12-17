@@ -1154,7 +1154,8 @@ export interface FederationRenewals {
 }
 
 // Deals between player promoters: loans and trades
-export type DealStatus = 'proposed' | 'active' | 'completed' | 'declined' | 'withdrawn' | 'expired' | 'void';
+export type DealStatus =
+  | 'proposed' | 'awaiting_host' | 'active' | 'completed' | 'declined' | 'withdrawn' | 'expired' | 'void' | 'vetoed';
 
 export interface DealWrestler {
   wrestler_id: string;
@@ -1171,6 +1172,7 @@ export interface PromoterDeal {
   you_proposed: boolean;
   can_answer: boolean;
   can_withdraw: boolean;
+  waiting_on_host?: boolean;
   proposed_on: string;
   respond_by: string;
   decided_on: string | null;
@@ -1883,6 +1885,51 @@ export interface TurnStatus {
   players: TurnPlayer[];
   /** Shared worlds only: the world moves on by itself at this deadline. */
   league_clock?: LeagueClock | null;
+}
+
+export interface LeagueRules {
+  on: boolean;
+  salary_cap: number | null;
+  roster_min: number;
+  roster_max: number;
+  deadline: string | null;
+  host_veto: boolean;
+}
+
+export interface LeagueTeam {
+  federation_id: string;
+  name: string;
+  roster: number;
+  yours: boolean;
+  payroll: number | null;
+  cap_room: number | null;
+}
+
+export interface LeagueLogEntry {
+  date: string;
+  kind: string;
+  text: string;
+  federation_ids: string[];
+}
+
+export interface LeagueHostDeal {
+  id: string;
+  kind: 'loan' | 'trade';
+  agreed_on: string | null;
+  proposer: string;
+  partner: string;
+  loan?: { wrestler: string; weeks: number; fee: number; to: string | null };
+  trade?: { give: string[]; get: string[]; cash: number };
+}
+
+export interface LeagueView {
+  shared: boolean;
+  rules: LeagueRules;
+  is_host: boolean;
+  deadline_passed: boolean;
+  teams: LeagueTeam[];
+  log: LeagueLogEntry[];
+  awaiting_host: LeagueHostDeal[];
 }
 
 export interface LeagueClock {
@@ -2884,6 +2931,14 @@ export const api = {
     request<TurnStatus>(`/worlds/${worldId}/turn`, { method: 'PUT', body: JSON.stringify({ tick_mode: tickMode }) }),
   setLeagueClock: (worldId: string, settings: LeagueClockSettings) =>
     request<TurnStatus>(`/worlds/${worldId}/league-clock`, { method: 'PUT', body: JSON.stringify(settings) }),
+
+  getLeague: (worldId: string, signal?: AbortSignal) =>
+    request<LeagueView>(`/worlds/${worldId}/league`, { signal }),
+  setLeagueRules: (worldId: string, rules: Partial<LeagueRules>) =>
+    request<LeagueView>(`/worlds/${worldId}/league`, { method: 'PUT', body: JSON.stringify(rules) }),
+  hostDecideDeal: (dealId: string, approve: boolean) =>
+    request<{ id: string; status: DealStatus; outcome: string | null }>(
+      `/deals/${encodeURIComponent(dealId)}/host`, { method: 'POST', body: JSON.stringify({ approve }) }),
 
   markReady: (worldId: string, days = 1) =>
     request<ReadyResult>(`/worlds/${worldId}/ready`, { method: 'POST', body: JSON.stringify({ days }) }),
