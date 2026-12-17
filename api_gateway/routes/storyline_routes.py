@@ -45,6 +45,9 @@ def _storyline_response(storyline: StorylineDB, participants: list) -> Storyline
         description=storyline.description,
         heat=storyline.heat,
         start_date=storyline.start_date,
+        end_date=storyline.end_date,
+        resolution=storyline.planned_blowoff if storyline.status == "resolved" else None,
+        blowoff=(storyline.ai_notes or {}).get("blowoff"),
         participants=participants,
     )
 

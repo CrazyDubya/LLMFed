@@ -549,6 +549,12 @@ export default function PromoterDashboard() {
                   </div>
                 </div>
                 {sl.description && <p className="text-sm text-gray-300 mb-2">{sl.description}</p>}
+                {sl.status === 'resolved' && sl.resolution && (
+                  <p className="text-sm text-amber-300 mb-2" data-testid="storyline-resolution">
+                    Ended{sl.end_date ? ` ${sl.end_date}` : ''}: {sl.resolution}
+                    {sl.blowoff?.loser_protected ? ' (the loser kept their standing after a great match)' : ''}
+                  </p>
+                )}
                 {sl.participants && sl.participants.length > 0 && (
                   <div className="mt-2 flex gap-2 flex-wrap">
                     {sl.participants.map((p: any, i: number) => (
