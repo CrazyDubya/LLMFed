@@ -1,0 +1,1 @@
+- **The locker room asks for more**: wrestlers now ask for a raise, their release, time off or a new gimmick, or complain that they aren't being booked. Each ask shows in the Locker Room with what it costs to say no or let it sit: lower morale, a higher next contract ask, a tired wrestler who keeps working, a crowd cooling on a stale act, or friends who share the grudge.

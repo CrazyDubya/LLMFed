@@ -32,7 +32,8 @@ class WrestlerIntentDB(Base):
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
-    # match_request, challenge, title_shot, feud_proposal, alliance_proposal
+    # match_request, challenge, title_shot, feud_proposal, alliance_proposal,
+    # raise_request, release_request, time_off, gimmick_change, booking_complaint
     intent_type = Column(String(30), nullable=False)
     target_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
     championship_id = Column(String, ForeignKey("championships.id"), nullable=True)

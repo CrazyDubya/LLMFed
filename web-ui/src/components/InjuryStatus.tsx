@@ -56,6 +56,14 @@ export default function InjuryStatus({ federationId, wrestler, roster, onChanged
     );
   }
   if (!wrestler.is_injured) return <span className="text-green-400 text-xs">Active</span>;
+  if (injury?.plan === 'time_off') {
+    return (
+      <div className="text-xs space-y-1">
+        <span className="text-sky-300">On time off</span>
+        {wrestler.injury_return_date && <div className="text-gray-500">Back {wrestler.injury_return_date}</div>}
+      </div>
+    );
+  }
 
   const writtenOff = injury?.plan === 'written_off';
   const others = roster.filter(w => w.id !== wrestler.id);

@@ -4,6 +4,7 @@ import {
   INTENT_STATUS_CLASSES,
   INTENT_STATUS_LABELS,
   describeIntent,
+  intentCost,
   intentTypeLabel,
 } from '../../utils/intents';
 
@@ -29,6 +30,7 @@ function PendingRow({ intent, busy, onResolve }: {
 }) {
   const [note, setNote] = useState('');
   const deferred = deferCount(intent);
+  const cost = intentCost(intent);
   const decide = (decision: IntentDecision) => { void onResolve(intent.id, decision, note.trim() || undefined); };
   return (
     <li className="rounded border border-gray-800 bg-surface p-3" aria-label={describeIntent(intent)}>
@@ -41,6 +43,9 @@ function PendingRow({ intent, busy, onResolve }: {
             {intent.source === 'player' ? ' · from a player' : ''}
             {deferred > 0 ? ` · put off ${deferred} time${deferred === 1 ? '' : 's'}` : ''}
           </p>
+          {cost && (
+            <p className="mt-1 text-xs text-amber-300" data-testid="intent-cost">If you say no or let it sit: {cost}</p>
+          )}
         </div>
         <div className="flex gap-2">
           <button type="button" disabled={busy} onClick={() => decide('grant')}

@@ -49,11 +49,14 @@ from models.game_models import (
 
 logger = logging.getLogger(__name__)
 
-INTENT_TYPES = ("match_request", "challenge", "title_shot", "feud_proposal", "alliance_proposal")
+# Career asks (raise, release, time off, gimmick change, booking complaint)
+# live in game_service.career_asks.
+CAREER_TYPES = ("raise_request", "release_request", "time_off", "gimmick_change", "booking_complaint")
+INTENT_TYPES = ("match_request", "challenge", "title_shot", "feud_proposal", "alliance_proposal") + CAREER_TYPES
 TARGETED_TYPES = ("challenge", "feud_proposal", "alliance_proposal")
 STATUSES = ("pending", "granted", "denied", "expired", "fulfilled")
 # Granted requests of these types wait for a show; the others are settled on grant.
-MATCH_TYPES = ("match_request", "challenge", "title_shot")
+MATCH_TYPES = ("match_request", "challenge", "title_shot", "booking_complaint")
 OPEN_STATUSES = ("pending", "granted")
 SOURCES = ("agent", "player")
 
@@ -312,6 +315,9 @@ def expire_intents(db: Session, world_id: str, game_date: str) -> List[WrestlerI
         wrestler = db.get(GameWrestlerDB, intent.wrestler_id)
         if wrestler is not None:
             _lower_morale(wrestler, INTENT_EXPIRE_MORALE_PENALTY)
+            if intent.intent_type in CAREER_TYPES:
+                from game_service import career_asks
+                career_asks.ignored(db, intent, wrestler)
             _history(db, intent, wrestler, "request_ignored", game_date,
                      f"{wrestler.name}'s {_label(intent)} went unanswered")
     if stale:
@@ -361,6 +367,11 @@ _LABELS = {
     "title_shot": "title shot request",
     "feud_proposal": "feud pitch",
     "alliance_proposal": "alliance pitch",
+    "raise_request": "raise request",
+    "release_request": "release request",
+    "time_off": "time off request",
+    "gimmick_change": "gimmick change pitch",
+    "booking_complaint": "booking complaint",
 }
 
 
@@ -419,8 +430,26 @@ def resolve_intent(db: Session, intent: WrestlerIntentDB, decision: str, game_da
     if decision == "deny":
         intent.status = "denied"
         _lower_morale(wrestler, deny_morale_cost(db, wrestler))
+        if intent.intent_type in CAREER_TYPES:
+            from game_service import career_asks
+            career_asks.ignored(db, intent, wrestler)
         _history(db, intent, wrestler, "request_denied", game_date,
                  f"The booker turned down {wrestler.name}'s {_label(intent)}")
+        db.flush()
+        _alert_wrestler(db, intent, decision)
+        return intent
+
+    if intent.intent_type in CAREER_TYPES:
+        from game_service import career_asks
+        # Raises an error, and leaves the ask pending, when it can't be granted now.
+        try:
+            intent.status = career_asks.grant(db, intent, wrestler, game_date)
+        except ValueError:
+            intent.resolved_date = None
+            intent.resolution_note = None
+            raise
+        _history(db, intent, wrestler, "request_granted", game_date,
+                 f"The booker approved {wrestler.name}'s {_label(intent)}")
         db.flush()
         _alert_wrestler(db, intent, decision)
         return intent
@@ -480,6 +509,9 @@ def evaluate_intent(db: Session, intent: WrestlerIntentDB) -> tuple:
     wrestler = db.get(GameWrestlerDB, intent.wrestler_id)
     if wrestler is None:
         return "deny", 0, "Wrestler not found"
+    if intent.intent_type in CAREER_TYPES:
+        from game_service import career_asks
+        return career_asks.evaluate(db, intent, wrestler)
     if intent.source == "player" and intent.intent_type in ("match_request", "challenge"):
         # NPC bookers have always found a spot for a player's match request.
         return "grant", INTENT_GRANT_THRESHOLD, "The booker found a spot on the card"
@@ -620,3 +652,10 @@ def describe(db: Session, intent: WrestlerIntentDB) -> str:
     if intent.status == "expired":
         return f"[BOOKER] {name}'s {_label(intent)} {word}"
     return f"[BOOKER] Booker {word} {name}'s {_label(intent)}"
+
+
+def describe_new(db: Session, intent: WrestlerIntentDB) -> str:
+    """One line for a new request, e.g. "Ace wants a raise request answered"."""
+    wrestler = db.get(GameWrestlerDB, intent.wrestler_id)
+    name = wrestler.name if wrestler else "A wrestler"
+    return f"{name} made a {_label(intent)}"

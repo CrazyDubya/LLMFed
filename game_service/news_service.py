@@ -145,6 +145,11 @@ INTENT_LABELS = {
     "title_shot": "a title shot",
     "feud_proposal": "a program with {target}",
     "alliance_proposal": "to team up with {target}",
+    "raise_request": "a raise",
+    "release_request": "their release",
+    "time_off": "time off",
+    "gimmick_change": "a new gimmick",
+    "booking_complaint": "more TV time",
 }
 
 

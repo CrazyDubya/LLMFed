@@ -34,7 +34,7 @@ PARTS_BY_MOVE = {
     "technical": ("shoulder", "neck"),
 }
 SEVERITIES = ("minor", "moderate", "severe")
-PLANS = ("rest", "rush", "written_off")
+PLANS = ("rest", "rush", "written_off", "time_off")
 
 # Being booked worn down: full risk at 70+ condition, double at 30 or under.
 SAFE_CONDITION = 70
@@ -112,6 +112,8 @@ def injure(wrestler: GameWrestlerDB, game_date: Optional[str], weeks: int, *, ca
 def describe(injury: Optional[dict]) -> Optional[str]:
     if not injury:
         return None
+    if injury.get("plan") == "time_off":
+        return "time off"
     return f"{injury.get('severity', 'an')} {injury.get('body_part', 'injury')} injury".strip()
 
 
@@ -134,6 +136,8 @@ def _check_hurt(wrestler: GameWrestlerDB, today: str) -> dict:
         raise ValueError(f"{wrestler.name} isn't injured.")
     if injury.get("plan") == "written_off":
         raise ValueError(f"{wrestler.name} has been written off TV until they heal.")
+    if injury.get("plan") == "time_off":
+        raise ValueError(f"{wrestler.name} is on time off, not hurt.")
     return injury
 
 
