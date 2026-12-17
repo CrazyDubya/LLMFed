@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 import { useGame } from '../context/GameContext';
+import WrestlerLink from '../components/WrestlerLink';
 
 /** A title's lineage: every reign, the longest, and who held it most. */
 export default function TitlePage() {
@@ -51,7 +52,7 @@ export default function TitlePage() {
             {title.reigns.map((r, i) => (
               <li key={`${r.wrestler_id}-${r.reign_start}-${i}`}
                 className="flex justify-between gap-2 border-b border-gray-800 py-1 text-sm">
-                <span className={r.current ? 'text-amber-300' : 'text-gray-200'}>{r.wrestler}</span>
+                <WrestlerLink id={r.wrestler_id} name={r.wrestler} className={r.current ? 'text-amber-300' : 'text-gray-200'} />
                 <span className="text-gray-400 text-xs">
                   {r.reign_start} to {r.reign_end ?? 'now'}
                   {r.days != null ? ` · ${r.days} days` : ''} · {r.defenses} defenses
