@@ -12,6 +12,7 @@ from typing import Callable, List
 
 from sqlalchemy.orm import Session
 
+from game_service import house_shows
 from models.game_models import (
     GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
     ShowDB, ShowSegmentDB, MatchDB, MatchParticipantDB,
@@ -359,7 +360,7 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
         else:
             if show.venue_cost and show.venue_cost > 0:
                 fed.weekly_revenue -= show.venue_cost
-            if show.region:
+            if show.region and not house_shows.is_house(show):
                 grow_show_market(fed, show.region, show.overall_rating, attendance / (show.capacity or 5000))
 
     # Viewers segment by segment, ending on the TV rating.
@@ -375,13 +376,18 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
         aired = db.query(MatchDB).filter(MatchDB.id.in_([s.match_id for s in match_segments])).all()
         business_office.after_show(db, show, aired)
 
+    # A house show is off TV: it leaves prestige and the TV fans' mood alone.
+    if fed and house_shows.is_house(show):
+        show.audience_impact = house_shows.wrap_up(db, show, fed, segments, attendance)
+
     # Dynamic prestige adjustment based on show performance
-    if fed:
+    if fed and not house_shows.is_house(show):
         vs.update_federation_fanbase(db, fed, show)
 
     # Granular fan-segment tracking (casual/hardcore/family/smark/lapsed):
     # satisfaction, churn, and merch revenue by demographic.
-    if fed and fed.fan_base_snapshot and fed.fan_base_snapshot.get("segments"):
+    if (fed and not house_shows.is_house(show)
+            and fed.fan_base_snapshot and fed.fan_base_snapshot.get("segments")):
         try:
             from game_service import fan_service
             fan_base = fan_service.fan_base_from_json(fed.fan_base_snapshot)
@@ -700,8 +706,9 @@ def _simulate_match_segment(
             )
             show_momentum = min(85, show_momentum + 8)  # Angles are hot
 
-        # Check for storyline triggers from match result
-        sl_svc.check_match_storyline_triggers(db, match, show.game_date)
+        # Check for storyline triggers from match result. Feuds don't end off TV.
+        if not house_shows.is_house(show):
+            sl_svc.check_match_storyline_triggers(db, match, show.game_date)
     except Exception as e:
         # Leave the segment genuinely incomplete rather than inventing a
         # plausible-looking rating — a fabricated number here would silently

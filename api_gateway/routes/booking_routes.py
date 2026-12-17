@@ -246,10 +246,13 @@ def api_get_show_card(
     show = _get_show_or_404(db, show_id)
 
     segments = get_show_card(db, show_id)
+    impact = show.audience_impact or {}
+    house_report = impact if show.show_type == "house_show" and impact.get("house_show") else None
     return ShowCardResponse(
         show=ShowResponse.model_validate(show),
         segments=_serialize_segments(db, show, segments),
         joint=_joint_info(db, show),
+        house_report=house_report,
         **_brand_fields(db, show),
     )
 

@@ -1489,6 +1489,22 @@ export interface ShowSummary {
   quarter_hours?: QuarterHourPoint[] | null;
 }
 
+/** A pairing tried at a house show, and whether it is ready for TV. */
+export interface HousePairing {
+  match_id: string;
+  wrestler_ids: string[];
+  wrestlers: string[];
+  rating: number | null;
+  verdict: string;
+}
+
+/** What a house show told you. Money stays out of it. */
+export interface HouseShowReport {
+  region: string | null;
+  rust_shaken_off: string[];
+  pairings: HousePairing[];
+}
+
 export interface QuarterHourPoint {
   segment_id: string;
   position: number;

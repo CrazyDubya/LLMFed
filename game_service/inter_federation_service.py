@@ -121,10 +121,11 @@ def update_federation_momentum(db: Session, world: WorldDB, events: List[str],
         fed.momentum = max(0, min(100, momentum))
 
 
-def grow_show_market(fed: GameFederationDB, region: str, rating: float, fill_rate: float) -> None:
+def grow_show_market(fed: GameFederationDB, region: str, rating: float, fill_rate: float,
+                     factor: float = 1.0) -> None:
     quality = max(0.0, min(1.0, rating / 5.0))
     fill = max(0.0, min(1.0, fill_rate))
-    growth = round(3.0 * quality * fill, 1)
+    growth = round(3.0 * quality * fill * factor, 1)
     if growth > 0:
         strengths = dict(fed.regional_strength or {})
         strengths[region] = round(max(0, min(100, strengths.get(region, 50) + growth)), 1)

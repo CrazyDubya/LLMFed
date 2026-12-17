@@ -3,11 +3,12 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
 import { backTarget } from '../utils/backTarget';
-import { api, ApiError, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';
+import { api, ApiError, type HouseShowReport, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import ChantMeter from '../components/ChantMeter';
 import PostMatchInterviewPanel from '../components/PostMatchInterviewPanel';
 import QuarterHourChart from '../components/QuarterHourChart';
+import HouseShowReportPanel from '../components/HouseShowReportPanel';
 import { linesBySpot } from '../utils/commentary';
 import { phaseLabel, storySummary, type MatchStory } from '../utils/matchStory';
 import { getErrorMessage } from '../utils/errors';
@@ -82,7 +83,7 @@ export default function ShowViewerPage() {
   const [expandedMatches, setExpandedMatches] = useState<Record<string, 'highlights' | 'full' | null>>({});
   const [commentaryOff, setCommentaryOff] = useState<Record<string, boolean>>({});
   const cardQueryKey = ['show-card', showId];
-  const { data, error, isPending } = useQuery<{ show: Show; segments: Segment[] }>({
+  const { data, error, isPending } = useQuery<{ show: Show; segments: Segment[]; house_report?: HouseShowReport | null }>({
     queryKey: cardQueryKey,
     queryFn: ({ signal }) => api.getShowCard(showId!, signal),
     enabled: !!showId,
@@ -90,7 +91,7 @@ export default function ShowViewerPage() {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  const { show: showData, segments = [] } = data ?? {};
+  const { show: showData, segments = [], house_report: houseReport } = data ?? {};
   const matchIds = [...new Set(segments.flatMap(seg => seg.match_id ? [seg.match_id] : []))];
   const matchQueries = useQueries({
     queries: matchIds.map(matchId => ({
@@ -552,6 +553,7 @@ export default function ShowViewerPage() {
               )}
             </div>
             {showData.quarter_hours && <QuarterHourChart points={showData.quarter_hours} />}
+            {houseReport && <HouseShowReportPanel report={houseReport} />}
           </div>
         )}
 
