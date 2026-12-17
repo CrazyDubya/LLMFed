@@ -41,6 +41,7 @@ import ReignHistory from './promoter-tabs/ReignHistory';
 import AudiencePanel from './promoter-tabs/AudiencePanel';
 import TalentOffersTab from './promoter-tabs/TalentOffersTab';
 import BackstagePanel from '../components/BackstagePanel';
+import IncidentsPanel from '../components/IncidentsPanel';
 import RenewalsPanel from '../components/RenewalsPanel';
 import DealsPanel from '../components/DealsPanel';
 import LockerRoomTab from './promoter-tabs/LockerRoomTab';
@@ -394,6 +395,7 @@ export default function PromoterDashboard() {
           <>
             <RenewalsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <DealsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <IncidentsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <BackstagePanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <PitchInboxPanel worldId={worldId} dayKey={worldData?.current_game_date} />
             <SchoolPanel worldId={worldId} dayKey={worldData?.current_game_date} />

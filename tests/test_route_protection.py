@@ -360,6 +360,13 @@ def _seed(w: World) -> None:
         db.add(invasion)
         db.flush()
         ids["invasion_id"] = invasion.id
+        from models.game_models import BackstageIncidentDB
+        incident = BackstageIncidentDB(world_id=wid, federation_id=fid, kind="fight", wrestler_id=ids["wrestlers"][0],
+                                       other_id=ids["wrestlers"][1], occurred_on=today, summary="Route test.",
+                                       status="open")
+        db.add(incident)
+        db.flush()
+        ids["incident_id"] = incident.id
     ids["bot_token"] = bot["token"]
 
     invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)

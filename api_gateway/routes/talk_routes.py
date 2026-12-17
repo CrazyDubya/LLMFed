@@ -1,4 +1,4 @@
-"""Backstage talks: a promoter's word with one of their wrestlers. Private to that promoter."""
+"""Backstage talks and incidents: a promoter's word with their wrestlers. Private to that promoter."""
 
 from typing import Any, Dict, Literal, Optional
 
@@ -10,9 +10,10 @@ from agent_service.database import get_db_sync
 from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import TokenData, get_current_user
 from game_service import backstage_talk_service as talks
+from game_service import incident_service as incidents
 from game_service import llm_policy
 from game_service.world_service import get_federation, lock_world_for_tick
-from models.game_models import BackstageTalkDB, GameFederationDB, GameWrestlerDB, WorldDB
+from models.game_models import BackstageIncidentDB, BackstageTalkDB, GameFederationDB, GameWrestlerDB, WorldDB
 
 router = APIRouter(prefix="/game", tags=["game-talks"])
 
@@ -24,6 +25,11 @@ class TalkRequest(BaseModel):
     approach: Approach
     words: Optional[str] = Field(default=None, max_length=talks.MAX_WORDS)
     championship_id: Optional[str] = None
+
+
+class IncidentResponse(BaseModel):
+    response: Literal["fine", "suspend", "talk", "storyline"]
+    weeks: int = Field(default=2, ge=incidents.SUSPEND_WEEKS[0], le=incidents.SUSPEND_WEEKS[1])
 
 
 def _federation(db: Session, user: TokenData, federation_id: str) -> GameFederationDB:
@@ -82,3 +88,43 @@ def api_talk(
     db.commit()
     db.refresh(row)
     return talks.serialize(db, row)
+
+
+@router.get("/federations/{federation_id}/incidents")
+def api_list_incidents(
+    federation_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """Trouble in the locker room waiting on the promoter, and how recent trouble was handled. Its promoter only."""
+    federation = _federation(db, current_user, federation_id)
+    world = db.get(WorldDB, federation.world_id)
+    out = incidents.overview(db, federation, world.current_game_date)
+    out["enabled"] = incidents.enabled(world)
+    return out
+
+
+@router.post("/incidents/{incident_id}/respond")
+def api_respond_to_incident(
+    incident_id: str,
+    data: IncidentResponse,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """Handle an incident: a fine, a suspension, a talk, or a storyline."""
+    row = db.get(BackstageIncidentDB, incident_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    _federation(db, current_user, row.federation_id)
+    world = lock_world_for_tick(db, row.world_id)
+    if world is None:
+        raise HTTPException(status_code=404, detail="World not found")
+    db.refresh(row)
+    try:
+        incidents.respond(db, row, data.response, world.current_game_date, weeks=data.weeks)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    db.commit()
+    db.refresh(row)
+    return incidents.serialize(db, row)

@@ -13,12 +13,12 @@ deadline), ``broken`` (the deadline passed), or ``void`` (the wrestler left).
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text
 
 from models.db_models import Base
 from models.ids import new_id
 
-__all__ = ["BackstageTalkDB", "BookerTalkDB"]
+__all__ = ["BackstageIncidentDB", "BackstageTalkDB", "BookerTalkDB"]
 
 
 def _utc_now():
@@ -77,4 +77,30 @@ class BookerTalkDB(Base):
     intent_id = Column(String, ForeignKey("wrestler_intents.id"), nullable=True)
     reply = Column(Text, nullable=True)  # an AI booker's answer
     voiced_by_ai = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, default=_utc_now)
+
+
+class BackstageIncidentDB(Base):
+    """Something that went wrong backstage, waiting on the promoter (game_service.incident_service).
+
+    ``status`` is ``open`` until the promoter handles it (``handled``), a week goes by
+    with nothing done (``ignored``), or someone involved leaves (``void``).
+    """
+    __tablename__ = "backstage_incidents"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
+    kind = Column(String(20), nullable=False)  # fight, no_show, prank, refusal
+    wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)  # at fault
+    other_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)  # the other one, if any
+    occurred_on = Column(String(10), nullable=False)
+    summary = Column(Text, nullable=False)
+    status = Column(String(10), nullable=False, default="open")
+    response = Column(String(20), nullable=True)  # fine, suspend, talk, storyline
+    handled_on = Column(String(10), nullable=True)
+    fine_amount = Column(Float, nullable=True)
+    suspended_until = Column(String(10), nullable=True)
+    storyline_id = Column(String, ForeignKey("storylines.id"), nullable=True)
+    outcome = Column(Text, nullable=True)
     created_at = Column(DateTime, default=_utc_now)
