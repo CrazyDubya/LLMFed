@@ -7,6 +7,7 @@ import { api, ApiError, type MatchCommentary, type ShowSummary, type SlotFormat 
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import ChantMeter from '../components/ChantMeter';
 import PostMatchInterviewPanel from '../components/PostMatchInterviewPanel';
+import QuarterHourChart from '../components/QuarterHourChart';
 import { linesBySpot } from '../utils/commentary';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
@@ -62,7 +63,7 @@ type PlayByPlayState =
 
 type Show = Pick<ShowSummary,
   'name' | 'game_date' | 'venue' | 'show_type' | 'is_completed' | 'is_canceled' |
-  'overall_rating' | 'attendance' | 'gate_revenue' | 'tv_rating' | 'region' | 'venue_cost'
+  'overall_rating' | 'attendance' | 'gate_revenue' | 'tv_rating' | 'region' | 'venue_cost' | 'quarter_hours'
 > & { world_id: string; federation_id?: string };
 
 export default function ShowViewerPage() {
@@ -536,6 +537,7 @@ export default function ShowViewerPage() {
                 </div>
               )}
             </div>
+            {showData.quarter_hours && <QuarterHourChart points={showData.quarter_hours} />}
           </div>
         )}
 

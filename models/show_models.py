@@ -48,6 +48,8 @@ class ShowDB(Base):
     gate_revenue = Column(Float, nullable=True)
     ppv_buys = Column(Integer, nullable=True)
     audience_impact = Column(JSON(none_as_null=True), nullable=True)
+    # Viewers segment by segment on a TV show (game_service.quarter_hours).
+    quarter_hours = Column(JSON(none_as_null=True), nullable=True)
     # Set while the show runs live, segment by segment (game_service.live_show_service)
     live_state = Column(JSON(none_as_null=True), nullable=True)
     # The brand whose weekly show this is (game_service.brand_service). None: the whole roster.

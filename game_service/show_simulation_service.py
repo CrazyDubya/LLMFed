@@ -362,6 +362,13 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
             if show.region:
                 grow_show_market(fed, show.region, show.overall_rating, attendance / (show.capacity or 5000))
 
+    # Viewers segment by segment, ending on the TV rating.
+    try:
+        from game_service import quarter_hours
+        quarter_hours.apply(db, show, segments, events)
+    except Exception as e:
+        logger.warning("Quarter-hour chart failed for show %s: %s", show.id, e)
+
     # A family sponsor walks the moment a hardcore match airs.
     if fed and match_segments:
         from game_service import business_office
