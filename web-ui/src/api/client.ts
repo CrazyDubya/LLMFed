@@ -1755,6 +1755,62 @@ export interface SnapshotRestoreResult {
   seed_mode?: BranchSeedMode;
 }
 
+export type DreamFormat = 'singles' | 'triple_threat' | 'fatal_four_way' | 'tag_team' | 'i_quit'
+  | 'last_man_standing' | 'cage';
+
+export interface DreamSource {
+  world_id: string;
+  name: string;
+  game_date: string;
+  this_world: boolean;
+  source: string;
+  checkpoints: { source: string; snapshot_id: string; name: string; game_date: string }[];
+}
+
+export interface DreamEntrant {
+  key: string;
+  name: string;
+  label: string;
+  source: string;
+  world_id: string;
+  snapshot_id: string | null;
+  wrestler_id: string;
+  as_of: string | null;
+  team: number | null;
+}
+
+export interface DreamMatch {
+  id: string;
+  world_id: string;
+  game_date: string | null;
+  match_type: DreamFormat;
+  label: string;
+  entrants: DreamEntrant[];
+  winner_keys: string[];
+  finish_type: string | null;
+  finish_description: string | null;
+  match_rating: number | null;
+  duration_minutes: number | null;
+  result: string;
+  order: Record<string, unknown> | null;
+  created_at: string | null;
+  spots?: { tick: number; attacker: string; defender: string; move: string; description: string;
+    is_finish: boolean; is_near_fall: boolean; is_finisher: boolean }[];
+}
+
+export interface DreamMatchesView {
+  formats: { key: DreamFormat; label: string; size: number }[];
+  sources: DreamSource[];
+  history: DreamMatch[];
+}
+
+export interface DreamRoster {
+  source: string;
+  label: string;
+  as_of: string | null;
+  wrestlers: { id: string; name: string; gender: string | null; is_active: boolean }[];
+}
+
 /** One of the user's other worlds, for the timeline compare picker. */
 export interface RelatedTimeline {
   world_id: string;
@@ -2508,6 +2564,24 @@ export const api = {
 
   deleteSnapshot: (snapshotId: string) =>
     request<void>(`/snapshots/${encodeURIComponent(snapshotId)}`, { method: 'DELETE' }),
+
+  // Dream matches
+  getDreamMatches: (worldId: string, signal?: AbortSignal) =>
+    request<DreamMatchesView>(`/worlds/${encodeURIComponent(worldId)}/dream-matches`, { signal }),
+
+  getDreamRoster: (worldId: string, source: string, signal?: AbortSignal) =>
+    request<DreamRoster>(
+      `/worlds/${encodeURIComponent(worldId)}/dream-matches/roster?source=${encodeURIComponent(source)}`, { signal }),
+
+  runDreamMatch: (worldId: string, matchType: DreamFormat, entrants: { source: string; wrestler_id: string }[]) =>
+    request<DreamMatch>(`/worlds/${encodeURIComponent(worldId)}/dream-matches`, {
+      method: 'POST',
+      body: JSON.stringify({ match_type: matchType, entrants }),
+    }),
+
+  getDreamMatch: (worldId: string, dreamId: string, signal?: AbortSignal) =>
+    request<DreamMatch>(`/worlds/${encodeURIComponent(worldId)}/dream-matches/${encodeURIComponent(dreamId)}`,
+      { signal }),
 
   // Timeline compare
   listTimelines: (worldId: string, signal?: AbortSignal) =>
