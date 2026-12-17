@@ -302,6 +302,7 @@ def simulate_match_from_db(
         venue_capacity=venue_capacity,
         match_type=match.match_type,
         title_prestige=_title_prestige(db, match),
+        story_stakes=_story_stakes(db, match, participant_states),
     )
     simulator._trust_penalty = trust_penalty
 
@@ -362,6 +363,7 @@ def simulate_match_from_db(
             "is_botch": s.is_botch,
             "botch_severity": s.botch_severity,
             "is_shoot": s.is_shoot,
+            **({"phase": s.phase} if s.phase else {}),
         }
         for s in result.spots
     ]
@@ -373,6 +375,9 @@ def simulate_match_from_db(
             "repeat_count": crowd_read.repeat_count,
         }
         match.notes = notes
+
+    if result.story:
+        match.notes = {**(match.notes or {}), "story": result.story}
 
     # Persist individual match events
     for spot in result.spots:
@@ -526,6 +531,26 @@ def _generate_post_match_angle(
         logger.warning("Post-match angle generation failed: %s", e)
 
     return None
+
+
+def _story_stakes(db, match, participant_states) -> Optional[str]:
+    """What the finish of a singles match is for: ending a feud, or keeping one going."""
+    if len(participant_states) != 2:
+        return None
+    try:
+        from core_engine import match_story
+        from game_service import storyline_service as sl
+        feud = sl._find_storyline_between(db, participant_states[0].wrestler_id,
+                                          participant_states[1].wrestler_id, match.world_id)
+        if feud is None or feud.storyline_type not in sl.BLOWOFF_TYPES:
+            return None
+        is_ppv, is_main, _ = sl._match_stage(db, match)
+        if sl.is_blowoff(feud, is_ppv=is_ppv, is_main_event=is_main, has_stipulation=sl.has_blowoff_stipulation(match)):
+            return match_story.BLOWOFF
+        return match_story.FEUD
+    except Exception as e:
+        logger.debug("Story stakes skipped: %s", e)
+        return None
 
 
 def _title_prestige(db, match):

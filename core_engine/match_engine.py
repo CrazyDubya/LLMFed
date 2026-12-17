@@ -14,7 +14,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any
 
-from core_engine import match_rules
+from core_engine import match_rules, match_story
 
 from core_engine.match_constants import (
     # Momentum thresholds
@@ -55,7 +55,7 @@ from core_engine.match_constants import (
     # Control switch / comeback
     COMEBACK_LOW_HEALTH_THRESHOLD, COMEBACK_LOW_HEALTH_BONUS,
     # Rating (still needed in _build_result for botch penalty)
-    BOTCH_RATING_PENALTY_PER, DANGEROUS_BOTCH_EXTRA_PENALTY, RATING_MIN,
+    BOTCH_RATING_PENALTY_PER, DANGEROUS_BOTCH_EXTRA_PENALTY, RATING_MIN, RATING_MAX,
     # Highlight tier
     HIGHLIGHT_DAMAGE_THRESHOLD,
 )
@@ -129,6 +129,7 @@ class MatchSpot:
     is_botch: bool = False  # Move went wrong
     botch_severity: int = 0  # 0=none, 1=minor (stumble), 2=bad (sloppy), 3=dangerous (injury risk)
     is_shoot: bool = False  # Wrestler went into business for themselves
+    phase: str = ""  # shine, control, hope, comeback or finish (singles only; core_engine.match_story)
 
 
 @dataclass
@@ -161,6 +162,7 @@ class MatchResult:
     shoot_wrestler_id: Optional[str] = None  # Who went into business
     elimination_order: List[str] = field(default_factory=list)  # wrestler_ids, earliest-eliminated first (multi-person matches only)
     crowd_read: Optional[Any] = None  # core_engine.crowd.CrowdRead, when the match ran on a show
+    story: Optional[Dict[str, Any]] = None  # core_engine.match_story read, for singles matches
 
 
 # ---------------------------------------------------------------------------
@@ -183,7 +185,7 @@ class MatchSimulator:
                  stipulation: str = None, managers: List[ManagerContext] = None,
                  rivalry_heat: int = 0, show_momentum: int = 50,
                  venue_capacity: int = None, match_type: str = None,
-                 title_prestige: int = None):
+                 title_prestige: int = None, story_stakes: str = None):
         self.planned_winner_id = planned_winner_id
         self.title_prestige = title_prestige  # the belt's prestige, for title matches
         self.match_type = match_type
@@ -203,6 +205,9 @@ class MatchSimulator:
         self._shoot_wrestler_id = None
         self._trust_penalty = 0.0  # Set by caller from relationship trust_level
         self._teams: Dict[str, Any] = {}
+        self.story_stakes = story_stakes  # "blowoff", "feud" or None (core_engine.match_story)
+        self._story_cast = None
+        self._story_target = None
 
     def simulate(self, participants: List[MatchParticipantState]) -> MatchResult:
         """Run the full match simulation."""
@@ -237,6 +242,9 @@ class MatchSimulator:
 
         attacker_idx = 0
         defender_idx = 1
+        if len(participants) == 2:
+            self._story_cast = match_story.sides(participants, self.planned_winner_id)
+            self._story_target = target_length
 
         while self.tick < target_length + 10:
             self.tick += 1
@@ -282,11 +290,17 @@ class MatchSimulator:
             self.spots.append(finish_spot)
             return self._build_result(finish_spot, winner, loser, participants)
 
+        self._tag_story()
+        draw_rating = self._calculate_rating(participants)
+        story = self._read_story(None, "time_limit_draw")
+        if story is not None:
+            draw_rating = round(min(RATING_MAX, max(RATING_MIN, draw_rating + story.rating_change)), 1)
         return MatchResult(
+            story=story.as_dict() if story is not None else None,
             winner_id=None,
             finish_type="time_limit_draw",
             finish_description="The match ends in a time limit draw!",
-            match_rating=self._calculate_rating(participants),
+            match_rating=draw_rating,
             crowd_heat=self._calculate_heat(),
             duration_ticks=self.tick,
             spots=self.spots,
@@ -807,7 +821,13 @@ class MatchSimulator:
         if defender.health < COMEBACK_LOW_HEALTH_THRESHOLD:
             comeback_chance += COMEBACK_LOW_HEALTH_BONUS
 
-        return random.random() > hold_chance or random.random() < comeback_chance
+        switch = random.random() > hold_chance or random.random() < comeback_chance
+        if self._story_cast is not None:
+            # Lean toward the side the match's story wants on offense right now.
+            lead = match_story.leader(match_story.phase_of(self.tick, self._story_target),
+                                      self._story_cast, self.planned_winner_id)
+            switch = match_story.steer(switch, attacker.wrestler_id, defender.wrestler_id, lead)
+        return switch
 
     def _attempt_finish(self, attacker: MatchParticipantState,
                         defender: MatchParticipantState) -> Optional[MatchSpot]:
@@ -1076,6 +1096,19 @@ class MatchSimulator:
             title_prestige=getattr(self, "title_prestige", None),
         )
 
+    def _tag_story(self) -> None:
+        if self._story_target is None:
+            return
+        for spot in self.spots:
+            if not spot.phase:
+                spot.phase = "finish" if spot.is_finish else match_story.phase_of(spot.tick, self._story_target)
+
+    def _read_story(self, winner_id, finish_type):
+        if self._story_cast is None:
+            return None
+        return match_story.read(self.spots, self._story_cast, winner_id=winner_id, finish_type=finish_type,
+                                interference=self._interference_happened, stakes=self.story_stakes)
+
     def _calculate_heat(self) -> int:
         """Calculate final crowd heat level.  Delegates to match_rating module."""
         from core_engine.match_rating import calculate_heat
@@ -1142,6 +1175,12 @@ class MatchSimulator:
             rating = max(RATING_MIN, rating - botch_penalty)
             rating = round(rating, 1)
 
+        # A match that hits its beats and ends the right way rates higher.
+        self._tag_story()
+        story = self._read_story(finish_spot.attacker_id, finish_spot.finish_type)
+        if story is not None and story.rating_change:
+            rating = round(min(RATING_MAX, max(RATING_MIN, rating + story.rating_change)), 1)
+
         # Keep ALL spots in the result for correct DB persistence.
         # The DB integration layer will persist all events to simulation_log
         # and MatchEventDB. Callers can optionally filter to highlights after.
@@ -1159,6 +1198,7 @@ class MatchSimulator:
             botch_events=botch_events,
             went_into_business=self._shoot_occurred,
             shoot_wrestler_id=self._shoot_wrestler_id,
+            story=story.as_dict() if story is not None else None,
         )
 
         return result
