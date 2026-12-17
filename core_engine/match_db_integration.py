@@ -301,6 +301,7 @@ def simulate_match_from_db(
         show_momentum=show_momentum,
         venue_capacity=venue_capacity,
         match_type=match.match_type,
+        title_prestige=_title_prestige(db, match),
     )
     simulator._trust_penalty = trust_penalty
     result = simulator.simulate(participant_states)
@@ -498,3 +499,12 @@ def _generate_post_match_angle(
         logger.warning("Post-match angle generation failed: %s", e)
 
     return None
+
+
+def _title_prestige(db, match):
+    """The prestige of the belt on the line, if any."""
+    if not (match.is_title_match and match.championship_id):
+        return None
+    from models.game_models import ChampionshipDB
+    title = db.get(ChampionshipDB, match.championship_id)
+    return title.prestige if title is not None else None

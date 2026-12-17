@@ -203,6 +203,12 @@ class WorldTicker:
         # 4. Advance storylines
         self._advance_storylines()
 
+        # 4b. Belts that sit undefended or vacant lose a little prestige each week
+        if get_day_of_week(new_date) == MONDAY:
+            from game_service import title_prestige
+            self._safe_tick("Title prestige", lambda: title_prestige.weekly_drift(
+                self.db, self.world.id, new_date))
+
         # 5. Economy tick
         self._economy_tick()
 

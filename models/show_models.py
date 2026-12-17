@@ -136,6 +136,8 @@ class MatchDB(Base):
     simulation_log = Column(JSON, default=list)  # Tick-by-tick events
     # Booth lines for the highlight spots (game_service.commentary_service)
     commentary = Column(JSON(none_as_null=True), nullable=True)
+    # Match-level notes for screens: how it moved a belt, what the crowd thought.
+    notes = Column(JSON(none_as_null=True), nullable=True)
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
 

@@ -2,7 +2,7 @@
 Pydantic schemas for the game API - request/response models.
 """
 
-from pydantic import AliasPath, BaseModel, Field, ConfigDict
+from pydantic import model_validator, AliasPath, BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime
 
@@ -633,8 +633,16 @@ class ChampionshipResponse(BaseModel):
     current_holder_id: Optional[str]
     defenses: int
     is_active: bool
+    prestige_label: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="after")
+    def _label_prestige(self):
+        if self.prestige_label is None:
+            from game_service.title_prestige import label
+            self.prestige_label = label(self.prestige)
+        return self
 
 
 class ChampionshipReignResponse(BaseModel):
