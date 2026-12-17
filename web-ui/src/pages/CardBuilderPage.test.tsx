@@ -352,6 +352,38 @@ it('books a promo without a target when the speaker changes to the selected targ
   expect(bookPromo).toHaveBeenCalledWith('show', 'b', undefined);
 });
 
+it('books an attack, which needs a target, through the angle route', async () => {
+  const bookAngle = vi.spyOn(api, 'bookAngle').mockResolvedValue({});
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/shows/show/card': { show: { name: 'Test Show' }, segments: [] },
+      '/game/federations/fed/roster': [
+        { id: 'a', name: 'First Wrestler' },
+        { id: 'b', name: 'Second Wrestler' },
+      ],
+      '/game/federations/fed/championships': [],
+    };
+    return Response.json(responses[path] ?? {});
+  }));
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('button', { name: '+ Add Promo Segment' }));
+  fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'attack' } });
+  expect(screen.queryByLabelText('Booked promo turn (NPCs only)')).toBeNull();
+  fireEvent.change(screen.getByLabelText('Attacker'), { target: { value: 'a' } });
+  const book = screen.getByRole('button', { name: 'Book Segment' }) as HTMLButtonElement;
+  expect(book.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('Target'), { target: { value: 'b' } });
+  expect(book.disabled).toBe(false);
+  fireEvent.click(book);
+  await screen.findByRole('button', { name: '+ Add Promo Segment' });
+  expect(bookAngle).toHaveBeenCalledWith('show', 'attack', 'a', 'b');
+});
+
 it('shows the booked speaker and optional target on the current card', async () => {
   const promo = { segment_type: 'promo', description: 'Promo segment', participants: [] };
   const responses: Record<string, unknown> = {

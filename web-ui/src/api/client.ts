@@ -1846,6 +1846,8 @@ const tournamentPath = (worldId: string, fedId: string) =>
   `/worlds/${worldId}/federations/${fedId}/tournaments`;
 
 // Auth
+export type AngleKind = 'backstage' | 'interview' | 'attack';
+
 export const api = {
   register: (data: { email: string; username: string; password: string; display_name?: string }) =>
     request<{ access_token: string; user: User }>('/auth/register', {
@@ -2139,6 +2141,12 @@ export const api = {
     }
     return request<any>(`/shows/${showId}/promos?${params}`, { method: 'POST' });
   },
+
+  bookAngle: (showId: string, kind: AngleKind, wrestlerId: string, targetId?: string) =>
+    request<any>(`/shows/${showId}/angles`, {
+      method: 'POST',
+      body: JSON.stringify({ kind, wrestler_id: wrestlerId, target_wrestler_id: targetId || null }),
+    }),
 
   getMatch: (matchId: string, signal?: AbortSignal) =>
     request<any>(`/matches/${matchId}`, { signal }),

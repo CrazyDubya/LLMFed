@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
-import { api, type JointShowInfo, type ShowSummary, type SlotFormat } from '../api/client';
+import { api, type AngleKind, type JointShowInfo, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import DraftCardPanel from '../components/DraftCardPanel';
 import { getErrorMessage } from '../utils/errors';
@@ -176,6 +176,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [promoWrestler, setPromoWrestler] = useState('');
   const [promoTarget, setPromoTarget] = useState('');
   const [promoTurn, setPromoTurn] = useState('');
+  const [segmentKind, setSegmentKind] = useState<'promo' | AngleKind>('promo');
+  const isAngle = segmentKind !== 'promo' && !promoSlotId;
+  const needsTarget = isAngle && segmentKind !== 'interview';
   const promoTurnOptions = roster.filter(w => w.is_npc && (w.id === promoWrestler || w.id === promoTarget))
     .flatMap(w => (['face', 'heel'] as const)
       .filter(alignment => alignment !== w.alignment)
@@ -761,8 +764,24 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                   {promoSlotId && <p className="text-sm text-purple-300">
                     {promoSlot ? `Fill Promo Slot #${promoSlot.position}` : 'This promo slot is no longer open.'}
                   </p>}
+                  {!promoSlotId && <div>
+                    <label htmlFor="segment-kind" className="text-xs text-gray-400 block mb-1">Segment</label>
+                    <select id="segment-kind"
+                      className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
+                      value={segmentKind}
+                      onChange={e => {
+                        setSegmentKind(e.target.value as 'promo' | AngleKind);
+                        setPromoTurn('');
+                      }}
+                    >
+                      <option value="promo">Promo in the ring</option>
+                      <option value="interview">Backstage interview</option>
+                      <option value="backstage">Backstage confrontation</option>
+                      <option value="attack">Attack</option>
+                    </select>
+                  </div>}
                   <div>
-                    <label htmlFor="segment-speaker" className="text-xs text-gray-400 block mb-1">Speaker</label>
+                    <label htmlFor="segment-speaker" className="text-xs text-gray-400 block mb-1">{segmentKind === 'attack' && isAngle ? 'Attacker' : 'Speaker'}</label>
                     <select id="segment-speaker"
                       className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       value={promoWrestler}
@@ -778,19 +797,19 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                     </select>
                   </div>
                   <div>
-                    <label htmlFor="segment-target" className="text-xs text-gray-400 block mb-1">Target (optional)</label>
+                    <label htmlFor="segment-target" className="text-xs text-gray-400 block mb-1">{needsTarget ? 'Target' : 'Target (optional)'}</label>
                     <select id="segment-target"
                       className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       value={promoTarget}
                       onChange={e => updatePromoCast(promoWrestler, e.target.value)}
                     >
-                      <option value="">No target</option>
+                      <option value="">{needsTarget ? 'Select wrestler...' : 'No target'}</option>
                       {roster.filter(w => w.id !== promoWrestler).map(w => (
                         <option key={w.id} value={w.id}>{w.name}</option>
                       ))}
                     </select>
                   </div>
-                  <div>
+                  {!isAngle && <div>
                     <label htmlFor="promo-turn" className="text-xs text-gray-400 block mb-1">Booked promo turn (NPCs only)</label>
                     <select
                       id="promo-turn"
@@ -804,7 +823,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                         <option key={option.value} value={option.value}>{option.label}</option>
                       ))}
                     </select>
-                  </div>
+                  </div>}
                   <button
                     onClick={async () => {
                       if (bookingInFlight.current || !promoWrestler || removing.current || (promoSlotId && !promoSlot)) return;
@@ -812,7 +831,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       try {
                         setBooking(true);
                         setError('');
-                        if (selectedTurn) {
+                        if (isAngle) {
+                          await api.bookAngle(showId, segmentKind as AngleKind, promoWrestler, promoTarget || undefined);
+                        } else if (selectedTurn) {
                           await api.bookPromo(
                             showId, promoWrestler, promoTarget || undefined, undefined, promoSlotId || undefined, selectedTurn,
                           );
@@ -824,6 +845,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                         setPromoWrestler('');
                         setPromoTarget('');
                         setPromoTurn('');
+                        setSegmentKind('promo');
                         setPromoMode(false);
                         setPromoSlotId(null);
                         await loadData();
@@ -834,10 +856,11 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                         setBooking(false);
                       }
                     }}
-                    disabled={!promoWrestler || booking || removingId !== null || Boolean(promoSlotId && !promoSlot)}
+                    disabled={!promoWrestler || (needsTarget && !promoTarget) || booking || removingId !== null
+                      || Boolean(promoSlotId && !promoSlot)}
                     className="w-full py-2 bg-purple-600 hover:bg-purple-500 disabled:bg-gray-700 disabled:text-gray-500 text-white rounded text-sm"
                   >
-                    Book Promo
+                    {isAngle ? 'Book Segment' : 'Book Promo'}
                   </button>
                 </div>
               )}

@@ -98,6 +98,8 @@ class ShowSegmentDB(Base):
     # On a joint supershow, the guest promotion's segments; empty means the show's own promotion.
     booked_by_federation_id = Column(String, nullable=True)
     slot = Column(JSON(none_as_null=True), nullable=True)
+    # Angle segments (backstage, interview, angle): {kind, wrestler_id, target_wrestler_id}.
+    angle = Column(JSON(none_as_null=True), nullable=True)
     description = Column(Text, nullable=True)  # For non-match/promo segments
     planned_duration_minutes = Column(Integer, default=15)
     actual_duration_minutes = Column(Integer, nullable=True)
