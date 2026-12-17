@@ -9,7 +9,7 @@ from agent_service.database import get_db_sync
 from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
-    StorylineCreate, StorylineAdvance, StorylineResponse,
+    StorylineCreate, StorylineAdvance, StorylineResponse, FeudStoryResponse,
 )
 from models.game_models import (
     GameWrestlerDB, StorylineDB, StorylineParticipantDB, ContractDB,
@@ -55,6 +55,20 @@ def _storyline_response(storyline: StorylineDB, participants: list) -> Storyline
 # ---------------------------------------------------------------------------
 # Storylines
 # ---------------------------------------------------------------------------
+
+@router.get("/storylines/{storyline_id}/story", response_model=FeudStoryResponse)
+def api_storyline_story(
+    storyline_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """A feud told in order: how it started, the matches, promos and angles, and how it ended."""
+    from game_service import feud_story
+    storyline = db.get(StorylineDB, storyline_id)
+    if storyline is None:
+        raise HTTPException(status_code=404, detail="Storyline not found")
+    return feud_story.story(db, storyline)
+
 
 @router.get("/worlds/{world_id}/storylines", response_model=List[StorylineResponse])
 def api_list_storylines(

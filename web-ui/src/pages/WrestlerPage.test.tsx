@@ -67,7 +67,8 @@ it('shows a wrestler\'s record, titles, best matches, rivals and allies', async 
   expect(screen.getByRole('link', { name: 'Brute' }).getAttribute('href')).toBe('/wrestlers/brute');
   expect(screen.getByText('3-0 · rivalry 70')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Cole' }).getAttribute('href')).toBe('/wrestlers/cole');
-  expect(screen.getByText('Bad Blood with Brute')).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Bad Blood' }).getAttribute('href')).toMatch(/^\/feuds\//);
+  expect(screen.getByText(/with Brute/)).toBeTruthy();
 });
 
 it('says so when a wrestler has no matches yet', async () => {

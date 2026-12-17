@@ -139,7 +139,9 @@ export default function WrestlerPage() {
             <ul className="space-y-1 text-sm">
               {page.storylines.map(s => (
                 <li key={s.storyline_id} className="text-gray-200">
-                  {s.name}{s.against.length ? ` with ${s.against.join(' & ')}` : ''}
+                  <Link to={`/feuds/${s.storyline_id}`} className="hover:text-amber-300 underline-offset-2 hover:underline">
+                    {s.name}
+                  </Link>{s.against.length ? ` with ${s.against.join(' & ')}` : ''}
                   <span className="text-xs text-gray-400"> · {s.status}</span>
                 </li>
               ))}

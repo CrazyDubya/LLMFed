@@ -663,6 +663,36 @@ export interface WrestlerPage {
   storylines: { storyline_id: string; name: string; status: string; heat: number | null; against: string[] }[];
 }
 
+export interface FeudBeat {
+  date: string;
+  kind: 'start' | 'promo' | 'angle' | 'turn' | 'match' | 'end' | string;
+  text: string;
+  rating?: number | null;
+  match_id?: string | null;
+  show_id?: string | null;
+}
+
+export interface HypePackage {
+  storyline_id: string;
+  name: string;
+  text: string;
+  source: 'llm' | 'template' | string;
+}
+
+export interface FeudStory {
+  storyline_id: string;
+  name: string;
+  status: string;
+  heat: number;
+  storyline_type: string;
+  start_date: string | null;
+  end_date: string | null;
+  sides: { wrestler_id: string; name: string }[];
+  record: Record<string, number>;
+  beats: FeudBeat[];
+  packages: { show_id: string; show_name: string; date: string; text: string; source: string }[];
+}
+
 export interface RecordBook {
   world_id: string;
   longest_reigns: {
@@ -2456,6 +2486,9 @@ export const api = {
 
   getShowPage: (showId: string, signal?: AbortSignal) =>
     request<ShowPage>(`/shows/${encodeURIComponent(showId)}/page`, { signal }),
+
+  getFeudStory: (storylineId: string, signal?: AbortSignal) =>
+    request<FeudStory>(`/storylines/${encodeURIComponent(storylineId)}/story`, { signal }),
 
   getTitlePage: (championshipId: string, signal?: AbortSignal) =>
     request<TitlePage>(`/championships/${encodeURIComponent(championshipId)}/page`, { signal }),

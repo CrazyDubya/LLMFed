@@ -17,6 +17,7 @@ from models.game_models import (
     GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB,
 )
 from game_service import brand_service, commentary_service, promoter_deal_service
+from game_service import feud_story
 from game_service.world_service import get_venue_markets, lock_world_for_tick, require_federation_owner
 from game_service.show_service import (
     create_show as svc_create_show, book_match as svc_book_match,
@@ -261,6 +262,7 @@ def api_get_show_card(
         segments=_serialize_segments(db, show, segments, can_book=_can_book(db, current_user.user_id, show)),
         joint=_joint_info(db, show),
         house_report=house_report,
+        hype=feud_story.packages_for(db, show) if show.show_type == "ppv" else [],
         **_brand_fields(db, show),
     )
 
