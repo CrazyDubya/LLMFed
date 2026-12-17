@@ -516,6 +516,8 @@ def recover_injury(wrestler: GameWrestlerDB, game_date: str) -> bool:
     if not (wrestler.is_active and wrestler.is_injured and wrestler.injury_return_date
             and wrestler.injury_return_date <= game_date):
         return False
+    from game_service import injuries
+    injuries.on_return(wrestler)
     wrestler.is_injured = False
     wrestler.injury_return_date = None
     wrestler.condition = 70

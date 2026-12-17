@@ -53,10 +53,13 @@ import { useTurnStatus } from '../hooks/useTurnStatus';
 import { useCreativePlan } from '../hooks/useCreativePlan';
 import NotificationBell from '../components/NotificationBell';
 import WrestlerLink from '../components/WrestlerLink';
+import InjuryStatus from '../components/InjuryStatus';
+import type { Injury } from '../api/client';
 
 export interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
   condition: number; is_injured: boolean; is_npc: boolean;
+  injury_return_date?: string | null; injury?: Injury | null;
 }
 
 export type { TabKey } from './promoterScreens';
@@ -287,7 +290,7 @@ export default function PromoterDashboard() {
                         </span>
                       </td>
                       <td className="p-3 text-center">
-                        {w.is_injured ? <span className="text-red-400 text-xs">INJURED</span> : <span className="text-green-400 text-xs">Active</span>}
+                        <InjuryStatus federationId={federationId} wrestler={w} roster={roster} onChanged={loadData} onError={setError} />
                       </td>
                     </tr>
                   );

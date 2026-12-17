@@ -76,6 +76,8 @@ class GameWrestlerDB(Base):
     is_active = Column(Boolean, default=True)
     is_injured = Column(Boolean, default=False)
     injury_return_date = Column(String(10), nullable=True)
+    # body_part, severity, weeks, since, cause, plan (rest/rush/written_off): game_service.injuries
+    injury = Column(JSON(none_as_null=True), nullable=True)
     debut_date = Column(String(10), nullable=True)
     retirement_date = Column(String(10), nullable=True)
     created_at = Column(DateTime, default=_utc_now)

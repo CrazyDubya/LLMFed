@@ -585,6 +585,29 @@ export interface WrestlerPageRecord {
   longest_win_streak: number;
 }
 
+export type InjuryPlan = 'rest' | 'rush' | 'written_off';
+
+export interface Injury {
+  body_part: string | null;
+  severity: 'minor' | 'moderate' | 'severe' | null;
+  weeks?: number | null;
+  since?: string | null;
+  cause?: string | null;
+  plan: InjuryPlan;
+  heals_on?: string;
+  rushed_matches?: number;
+  blamed_id?: string | null;
+}
+
+export interface InjuryPlanResult {
+  wrestler_id: string;
+  is_injured: boolean;
+  injury_return_date: string | null;
+  condition: number;
+  injury: Injury;
+  summary: string | null;
+}
+
 export interface WrestlerPage {
   wrestler_id: string;
   world_id: string;
@@ -1970,6 +1993,11 @@ export const api = {
 
   getRoster: (fedId: string) =>
     request<any[]>(`/federations/${fedId}/roster`),
+
+  setInjuryPlan: (fedId: string, wrestlerId: string, plan: 'rest' | 'rush' | 'write_off', blamedId?: string) =>
+    request<InjuryPlanResult>(`/federations/${fedId}/injuries/${encodeURIComponent(wrestlerId)}`, {
+      method: 'POST', body: JSON.stringify({ plan, blamed_id: blamedId || null }),
+    }),
 
   getScoutingShortlist: (fedId: string) =>
     request<ScoutingProspect[]>(`/federations/${fedId}/scouting-shortlist`),

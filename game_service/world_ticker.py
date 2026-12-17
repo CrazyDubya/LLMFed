@@ -686,9 +686,8 @@ class WorldTicker:
             return
 
         weeks_out = random.randint(2, 26)
-        return_date = advance_game_date(game_date, weeks_out * 7)
-        victim.is_injured = True
-        victim.injury_return_date = return_date
+        from game_service import injuries
+        injuries.injure(victim, game_date, weeks_out, cause="training")
         victim.condition = max(0, victim.condition - random.randint(20, 50))
 
         self._log_event(
@@ -1174,6 +1173,9 @@ class WorldTicker:
 
         from game_service import career_service
         self.events.extend(career_service.tick(self.db, self.world, game_date, self._log_event))
+
+        from game_service import injuries
+        self.events.extend(injuries.tick(self.db, self.world, game_date, self._log_event))
 
         if game_date.endswith("-12-31"):
             self._generate_year_end_summary(game_date)
