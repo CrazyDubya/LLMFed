@@ -1,0 +1,1 @@
+- **Card order in the card builder**: each segment on an upcoming card has up and down buttons to change the running order, shows the minute it starts, and the card shows its total running time. Only the promoter who owns the show can move segments, and only before it runs.
