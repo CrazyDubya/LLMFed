@@ -760,6 +760,10 @@ class ShowSegmentResponse(BaseModel):
     promo_turn_result: Optional[str] = None
     booked_by_federation_id: Optional[str] = None
     angle_kind: Optional[str] = None  # backstage, interview or attack
+    # A surprise debut, return or legend. Hidden (with the cast) from anyone who can't book the show.
+    surprise_type: Optional[str] = None
+    surprise_leaked: Optional[bool] = None
+    surprise_pop: Optional[int] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -769,6 +773,8 @@ class AngleBookingRequest(BaseModel):
     wrestler_id: str
     target_wrestler_id: Optional[str] = None
     description: Optional[str] = Field(default=None, max_length=300)
+    # Keep the lead's name off the card until the show runs: a debut, a return or a legend.
+    surprise: bool = False
 
 
 class MatchResultResponse(BaseModel):

@@ -209,7 +209,7 @@ def api_create_show(
 # ---------------------------------------------------------------------------
 
 def _serialize_segments(
-    db: Session, show: ShowDB, segments: list[ShowSegmentDB],
+    db: Session, show: ShowDB, segments: list[ShowSegmentDB], *, can_book: bool = True,
 ) -> list[ShowSegmentResponse]:
     promo_people = get_card_promo_people(db, show.world_id, segments)
     responses = []
@@ -222,14 +222,22 @@ def _serialize_segments(
             if target:
                 response.promo_target = PromoWrestlerSummary.model_validate(target)
         if segment.angle:
-            _fill_angle_cast(db, segment, response)
+            _fill_angle_cast(db, segment, response, can_book=can_book)
         responses.append(response)
     return responses
 
 
-def _fill_angle_cast(db: Session, segment: ShowSegmentDB, response: ShowSegmentResponse) -> None:
+def _fill_angle_cast(db: Session, segment: ShowSegmentDB, response: ShowSegmentResponse,
+                     *, can_book: bool = True) -> None:
     angle = segment.angle or {}
     response.angle_kind = angle.get("kind")
+    surprise = angle.get("surprise")
+    if surprise:
+        if not surprise.get("revealed") and not can_book:
+            return  # nobody outside the promotion sees who it is before the show
+        response.surprise_type = surprise.get("type")
+        response.surprise_leaked = bool(surprise.get("leaked_by"))
+        response.surprise_pop = surprise.get("pop")
     for key, field in (("wrestler_id", "promo_speaker"), ("target_wrestler_id", "promo_target")):
         wrestler = db.get(GameWrestlerDB, angle[key]) if angle.get(key) else None
         if wrestler is not None:
@@ -250,11 +258,19 @@ def api_get_show_card(
     house_report = impact if show.show_type == "house_show" and impact.get("house_show") else None
     return ShowCardResponse(
         show=ShowResponse.model_validate(show),
-        segments=_serialize_segments(db, show, segments),
+        segments=_serialize_segments(db, show, segments, can_book=_can_book(db, current_user.user_id, show)),
         joint=_joint_info(db, show),
         house_report=house_report,
         **_brand_fields(db, show),
     )
+
+
+def _can_book(db: Session, user_id: str, show: ShowDB) -> bool:
+    try:
+        _booking_side(db, user_id, show)
+        return True
+    except HTTPException:
+        return False
 
 
 def _brand_fields(db: Session, show: ShowDB) -> dict:
@@ -411,10 +427,17 @@ def api_book_angle(
     side = _booking_side(db, current_user.user_id, show)
     joint = _make_room(db, show, side)
     try:
-        seg = svc_book_angle_segment(
-            db, show_id, data.kind, data.wrestler_id, data.target_wrestler_id,
-            description=data.description, booked_by_federation_id=side if joint else None,
-        )
+        if data.surprise:
+            from game_service import surprise_service
+            seg = surprise_service.book(
+                db, show, data.kind, data.wrestler_id, data.target_wrestler_id,
+                booked_by_federation_id=side if joint else None,
+            )
+        else:
+            seg = svc_book_angle_segment(
+                db, show_id, data.kind, data.wrestler_id, data.target_wrestler_id,
+                description=data.description, booked_by_federation_id=side if joint else None,
+            )
         db.commit()
         db.refresh(seg)
         return _serialize_segments(db, show, [seg])[0]

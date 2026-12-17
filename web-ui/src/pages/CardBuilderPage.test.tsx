@@ -381,7 +381,7 @@ it('books an attack, which needs a target, through the angle route', async () =>
   expect(book.disabled).toBe(false);
   fireEvent.click(book);
   await screen.findByRole('button', { name: '+ Add Promo Segment' });
-  expect(bookAngle).toHaveBeenCalledWith('show', 'attack', 'a', 'b');
+  expect(bookAngle).toHaveBeenCalledWith('show', 'attack', 'a', 'b', false);
 });
 
 it('shows the booked speaker and optional target on the current card', async () => {
