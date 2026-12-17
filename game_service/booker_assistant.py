@@ -10,13 +10,18 @@ With the world's AI allowed for ``booker_assistant`` it writes the answer in
 its own words from those facts; otherwise, or if the AI fails, it gives a
 plain summary of the same facts. Either way the facts it used come back with
 the answer, so the promoter can see where it came from.
+
+Besides its own books it can run read-only lookups (see
+``assistant_lookups``): a wrestler named in the question, two wrestlers'
+history against each other, a title, the rival promotions, the fans, and the
+world's record book. Each lookup it ran comes back with the answer as a source.
 """
 
 from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -31,7 +36,9 @@ FEATURE = "booker_assistant"
 MAX_QUESTION = 500
 HISTORY_KEEP = 20
 
-TOPICS = ("ratings", "contenders", "plan", "health", "contracts", "money")
+TOPICS = ("ratings", "contenders", "plan", "health", "contracts", "money", "rivals", "fans", "history")
+# The first six read the promoter's own books; the last three are answered by lookups.
+LOOKUP_TOPICS = ("rivals", "fans", "history")
 _TOPIC_WORDS = {
     "ratings": r"rating|ratings|viewers|attendance|crowd|drop|dropp|down|slump|why .*(show|bad|worse)|stars",
     "contenders": r"title|belt|champion|contender|push|ready|run|who should|next star|main event",
@@ -39,6 +46,9 @@ _TOPIC_WORDS = {
     "health": r"injur|hurt|tired|condition|morale|unhappy|happy|locker room|mood",
     "contracts": r"contract|expir|renew|leaving|free agent|deal end",
     "money": r"money|budget|cash|profit|loss|tv deal|sponsor|ticket|revenue|cost|afford|broke",
+    "rivals": r"rival|competition|competitor|other promotion|promotion war|scoreboard|market share|beating us|winning the week",
+    "fans": r"\bfans?\b|crowd|cheer|\bboo(s|ed|ing)?\b|reject|merch|reaction",
+    "history": r"history|head.to.head|record book|last time|all.time|longest|lineage|reign|faced|met before|\bever\b",
 }
 
 
@@ -46,10 +56,24 @@ def _key(federation_id: str) -> str:
     return f"assistant:{federation_id}"
 
 
-def topics_for(question: str) -> List[str]:
+DEFAULT_TOPICS = ["ratings", "contenders", "plan"]
+
+
+def _named_topics(question: str) -> List[str]:
     text = question.lower()
-    found = [t for t in TOPICS if re.search(_TOPIC_WORDS[t], text)]
-    return found or ["ratings", "contenders", "plan"]
+    return [t for t in TOPICS if re.search(_TOPIC_WORDS[t], text)]
+
+
+def topics_for(question: str) -> List[str]:
+    return _named_topics(question) or list(DEFAULT_TOPICS)
+
+
+def _own_topics(question: str, lookups) -> List[str]:
+    """The promoter's own books to read. A question the lookups answer wholly needs none of them."""
+    own = [t for t in _named_topics(question) if t not in LOOKUP_TOPICS]
+    if own or lookups:
+        return own
+    return list(DEFAULT_TOPICS)
 
 
 # ---------------------------------------------------------------------------
@@ -230,6 +254,10 @@ SYSTEM_PROMPT = (
 )
 
 
+def plain_lookups(lookups: List[Dict[str, Any]]) -> str:
+    return "\n\n".join(f"{b['label']}: " + " ".join(b["lines"]) for b in lookups)
+
+
 def plain_answer(facts: Dict[str, Any]) -> str:
     parts = []
     for topic, block in facts.items():
@@ -241,15 +269,21 @@ def _clean(text: str) -> str:
     return re.sub(r"</?(facts|question)>", "", text, flags=re.I)
 
 
-def ask(db: Session, world: WorldDB, fed: GameFederationDB, question: str) -> Dict[str, Any]:
+def ask(db: Session, world: WorldDB, fed: GameFederationDB, question: str,
+        viewer_user_id: Optional[str] = None) -> Dict[str, Any]:
     question = (question or "").strip()
     if not question:
         raise ValueError("Ask a question.")
     if len(question) > MAX_QUESTION:
         raise ValueError(f"Keep the question under {MAX_QUESTION} characters.")
+    from game_service import assistant_lookups
     topics = topics_for(question)
-    facts = gather(db, world, fed, topics)
-    plain = plain_answer(facts)
+    picks = assistant_lookups.plan(db, world, question, topics)
+    if llm_policy.allowed(FEATURE):
+        picks += assistant_lookups.ai_picks(db, world, question, FEATURE)
+    lookups = assistant_lookups.run(db, world, fed, picks, viewer_user_id)
+    facts = gather(db, world, fed, _own_topics(question, lookups))
+    plain = "\n\n".join(p for p in (plain_lookups(lookups), plain_answer(facts)) if p)
     answer, by_ai = plain, False
     if llm_policy.allowed(FEATURE):
         from game_service.character_agent import _llm_call
@@ -263,7 +297,8 @@ def ask(db: Session, world: WorldDB, fed: GameFederationDB, question: str) -> Di
         "answer": answer,
         "written_by_ai": by_ai,
         "topics": topics,
-        "facts": {t: facts[t]["lines"] for t in topics},
+        "facts": {t: block["lines"] for t, block in facts.items()},
+        "lookups": [{"tool": b["tool"], "label": b["label"], "lines": b["lines"]} for b in lookups],
         "proposal": proposal,
         "game_date": world.current_game_date,
         "asked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),

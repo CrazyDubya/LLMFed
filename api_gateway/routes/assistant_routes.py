@@ -44,7 +44,7 @@ def api_ask_assistant(federation_id: str, data: AssistantQuestion, current_user:
     world, fed = _office(db, current_user, federation_id)
     try:
         with llm_policy.world_scope(db, world):
-            entry = booker_assistant.ask(db, world, fed, data.question)
+            entry = booker_assistant.ask(db, world, fed, data.question, current_user.user_id)
     except ValueError as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e)) from e

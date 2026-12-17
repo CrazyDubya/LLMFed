@@ -52,3 +52,25 @@ it('asks a typed question and clears the history', async () => {
   await waitFor(() => expect(clear).toHaveBeenCalledWith('f'));
   await waitFor(() => expect(screen.queryAllByTestId('assistant-entry')).toHaveLength(0));
 });
+
+it('lists the lookups an answer used as its sources', async () => {
+  vi.spyOn(api, 'getAssistant').mockResolvedValue({ federation_id: 'f', entries: [entry({
+    question: 'Should Ada face Bo?', answer: 'They have never met.', proposal: null, facts: {},
+    lookups: [
+      { tool: 'matchup', label: 'Ada Stone vs Bo Reyes', lines: ['Ada Stone and Bo Reyes have never met.'] },
+      { tool: 'wrestler', label: 'Ada Stone', lines: ['Ada Stone: face, popularity 70.'] },
+    ],
+  })] });
+  render(<MemoryRouter><AssistantPanel federationId="f" /></MemoryRouter>);
+
+  const sources = await screen.findByTestId('assistant-lookups');
+  expect(sources.textContent).toContain('Looked up: Ada Stone vs Bo Reyes, Ada Stone');
+  expect(sources.textContent).toContain('Ada Stone: face, popularity 70.');
+});
+
+it('shows no sources line for an answer without lookups', async () => {
+  vi.spyOn(api, 'getAssistant').mockResolvedValue({ federation_id: 'f', entries: [entry({ proposal: null })] });
+  render(<MemoryRouter><AssistantPanel federationId="f" /></MemoryRouter>);
+  await screen.findByText('You: Plan my next show');
+  expect(screen.queryByTestId('assistant-lookups')).toBeNull();
+});
