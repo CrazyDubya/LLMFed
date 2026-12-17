@@ -8,7 +8,7 @@ from game_service import house_shows, show_service
 from game_service import storyline_service as sl_svc
 from game_service.inter_federation_service import grow_show_market
 from game_service.show_simulation_service import simulate_show
-from models.game_models import Base, GameFederationDB, GameWrestlerDB, MerchSalesDB, ShowDB
+from models.game_models import Base, GameFederationDB, MerchSalesDB, ShowDB
 from tests.test_fan_voice import _quiet, _world
 
 
