@@ -27,7 +27,7 @@ def test_new_topics_are_picked_from_the_question():
     assert "history" not in booker_assistant.topics_for("Should I never push him?")
 
 
-def test_naming_two_wrestlers_looks_up_each_and_their_history(api):
+def test_naming_two_wrestlers_looks_up_each_and_their_history(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
     _staff(sessions, wid, fid)
@@ -44,7 +44,7 @@ def test_naming_two_wrestlers_looks_up_each_and_their_history(api):
     assert any(line.startswith("Morale ") for line in mine["lines"])
 
 
-def test_head_to_head_counts_completed_matches(api):
+def test_head_to_head_counts_completed_matches(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
     _staff(sessions, wid, fid)
@@ -70,7 +70,7 @@ def test_head_to_head_counts_completed_matches(api):
     assert "best 4.0" in matchup["lines"][1]
 
 
-def test_a_rivals_wrestler_shows_only_public_facts(api):
+def test_a_rivals_wrestler_shows_only_public_facts(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
     _staff(sessions, wid, fid)
@@ -83,7 +83,7 @@ def test_a_rivals_wrestler_shows_only_public_facts(api):
     assert "Morale" not in text and "Contract ends" not in text and "merch" not in text
 
 
-def test_rivals_question_reads_the_other_promotions_and_skips_the_books(api):
+def test_rivals_question_reads_the_other_promotions_and_skips_the_books(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
     _staff(sessions, wid, fid)
@@ -99,7 +99,7 @@ def test_rivals_question_reads_the_other_promotions_and_skips_the_books(api):
     assert rival_name in body["answer"]
 
 
-def test_fans_lookup_reads_reviews_and_crowd_reactions(api):
+def test_fans_lookup_reads_reviews_and_crowd_reactions(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
     with sessions.begin() as db:
@@ -121,7 +121,7 @@ def test_fans_lookup_reads_reviews_and_crowd_reactions(api):
     assert "1 hot" in lines and "hometown pop for someone" in lines
 
 
-def test_the_ai_picks_from_the_menu_and_only_real_names_survive(api, monkeypatch):
+def test_the_ai_picks_from_the_menu_and_only_real_names_survive(api, monkeypatch):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
     _staff(sessions, wid, fid)
@@ -152,7 +152,7 @@ def test_the_ai_picks_from_the_menu_and_only_real_names_survive(api, monkeypatch
     assert calls[0] == assistant_lookups.PICK_PROMPT and body["written_by_ai"]
 
 
-def test_parse_picks_drops_unknown_tools_and_names(api):
+def test_parse_picks_drops_unknown_tools_and_names(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
     _staff(sessions, wid, fid)
@@ -166,7 +166,7 @@ def test_parse_picks_drops_unknown_tools_and_names(api):
     assert picks == [("rivals", ()), ("fans", ()), ("matchup", (ids[own[0]], ids[own[1]]))]
 
 
-def test_lookups_stay_capped(api):
+def test_lookups_stay_capped(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
     _staff(sessions, wid, fid)
@@ -175,7 +175,7 @@ def test_lookups_stay_capped(api):
     assert len(body["lookups"]) == assistant_lookups.MAX_LOOKUPS
 
 
-def test_a_question_only_about_a_wrestler_skips_the_books(api):
+def test_a_question_only_about_a_wrestler_skips_the_books(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
     _staff(sessions, wid, fid)
