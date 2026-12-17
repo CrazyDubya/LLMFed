@@ -78,14 +78,17 @@ def market_salary(db: Session, wrestler: GameWrestlerDB) -> float:
     ))
 
 
-def wrestler_ask(db: Session, contract: ContractDB, wrestler: GameWrestlerDB) -> float:
-    """The weekly salary the wrestler asks for to stay."""
+def wrestler_ask(db: Session, contract: ContractDB, wrestler: GameWrestlerDB,
+                 game_date: Optional[str] = None) -> float:
+    """The weekly salary the wrestler asks for to stay. Top merch sellers ask for more."""
+    from game_service import merch_service
     ask = market_salary(db, wrestler)
     morale = wrestler.morale if wrestler.morale is not None else 50
     if morale >= LOYAL_MORALE:
         ask *= 0.95
     elif morale < UNHAPPY_MORALE:
         ask *= 1.10
+    ask *= 1 + merch_service.renewal_bonus(db, contract.federation_id, wrestler.id, game_date)
     current = contract.salary_weekly or MIN_SALARY
     return _round(min(max(ask, current * ASK_FLOOR), current * ASK_CEILING))
 
@@ -176,7 +179,7 @@ def _new_renewal(db: Session, contract: ContractDB, wrestler: GameWrestlerDB, ga
     renewal = ContractRenewalDB(
         world_id=contract.world_id, contract_id=contract.id, wrestler_id=wrestler.id,
         federation_id=contract.federation_id, status="open", current_salary=contract.salary_weekly or MIN_SALARY,
-        ask_salary=wrestler_ask(db, contract, wrestler), length_weeks=DEFAULT_LENGTH_WEEKS,
+        ask_salary=wrestler_ask(db, contract, wrestler, game_date), length_weeks=DEFAULT_LENGTH_WEEKS,
         deadline=contract.end_date, opened_date=game_date,
     )
     db.add(renewal)

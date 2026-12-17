@@ -1177,6 +1177,9 @@ class WorldTicker:
         from game_service import injuries
         self.events.extend(injuries.tick(self.db, self.world, game_date, self._log_event))
 
+        from game_service import merch_service
+        self.events.extend(merch_service.monthly(self.db, self.world, game_date, self._log_event))
+
         if game_date.endswith("-12-31"):
             self._generate_year_end_summary(game_date)
 
