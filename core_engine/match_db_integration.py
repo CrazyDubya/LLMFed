@@ -304,7 +304,26 @@ def simulate_match_from_db(
         title_prestige=_title_prestige(db, match),
     )
     simulator._trust_penalty = trust_penalty
+
+    # The crowd reads the people in front of it before the bell.
+    crowd_read = None
+    try:
+        crowd_read = _read_crowd(db, match, wrestlers_by_id, participants_db, game_date)
+        if crowd_read is not None:
+            for p_state in participant_states:
+                if p_state.wrestler_id in crowd_read.hometown_ids:
+                    p_state.hometown_bonus = True
+    except Exception as e:
+        logger.debug("Crowd read skipped: %s", e)
+
     result = simulator.simulate(participant_states)
+
+    if crowd_read is not None:
+        from core_engine import crowd as crowd_mod
+        result.crowd_heat = max(0, min(100, result.crowd_heat + crowd_read.heat_delta))
+        result.match_rating = round(max(0.0, min(5.0, result.match_rating + crowd_read.rating_delta)), 2)
+        result.crowd_read = crowd_read
+        crowd_mod.apply_rejection(db, crowd_read)
 
     # Apply chemistry bonus from wrestler relationships
     try:
@@ -346,6 +365,14 @@ def simulate_match_from_db(
         }
         for s in result.spots
     ]
+    if crowd_read is not None and (crowd_read.notes or crowd_read.reaction != "mixed"):
+        notes = dict(match.notes or {})
+        notes["crowd"] = {
+            "reaction": crowd_read.reaction, "notes": crowd_read.notes,
+            "heat_change": crowd_read.heat_delta, "rating_change": crowd_read.rating_delta,
+            "repeat_count": crowd_read.repeat_count,
+        }
+        match.notes = notes
 
     # Persist individual match events
     for spot in result.spots:
@@ -508,3 +535,22 @@ def _title_prestige(db, match):
     from models.game_models import ChampionshipDB
     title = db.get(ChampionshipDB, match.championship_id)
     return title.prestige if title is not None else None
+
+
+def _read_crowd(db, match, wrestlers_by_id, participants_db, game_date):
+    """The crowd's read of a match, from the show it is on. None off a show."""
+    from core_engine import crowd as crowd_mod
+    from models.show_models import ShowSegmentDB, ShowDB
+    seg = db.query(ShowSegmentDB).filter(ShowSegmentDB.match_id == match.id).first()
+    if seg is None:
+        return None
+    show = db.get(ShowDB, seg.show_id)
+    last = db.query(ShowSegmentDB.position).filter(
+        ShowSegmentDB.show_id == seg.show_id, ShowSegmentDB.segment_type == "match",
+    ).order_by(ShowSegmentDB.position.desc()).first()
+    people = [wrestlers_by_id[p.wrestler_id] for p in participants_db if p.wrestler_id in wrestlers_by_id]
+    return crowd_mod.read(
+        db, match, people, show,
+        is_main_event=bool(last and last[0] == seg.position),
+        game_date=game_date or (show.game_date if show else None),
+    )

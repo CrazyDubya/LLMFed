@@ -160,6 +160,7 @@ class MatchResult:
     went_into_business: bool = False  # Someone deviated from the planned finish
     shoot_wrestler_id: Optional[str] = None  # Who went into business
     elimination_order: List[str] = field(default_factory=list)  # wrestler_ids, earliest-eliminated first (multi-person matches only)
+    crowd_read: Optional[Any] = None  # core_engine.crowd.CrowdRead, when the match ran on a show
 
 
 # ---------------------------------------------------------------------------

@@ -176,6 +176,8 @@ export default function ShowViewerPage() {
     if (!reaction) return 'text-gray-400';
     if (reaction === 'pop') return 'text-green-400';
     if (reaction === 'heat') return 'text-red-400';
+    if (reaction === 'rejected') return 'text-orange-400';
+    if (reaction === 'silence') return 'text-gray-500';
     return 'text-yellow-400';
   };
 
