@@ -163,6 +163,7 @@ class MatchResult:
     elimination_order: List[str] = field(default_factory=list)  # wrestler_ids, earliest-eliminated first (multi-person matches only)
     crowd_read: Optional[Any] = None  # core_engine.crowd.CrowdRead, when the match ran on a show
     story: Optional[Dict[str, Any]] = None  # core_engine.match_story read, for singles matches
+    order: Optional[Dict[str, Any]] = None  # entries and eliminations (core_engine.big_matches)
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +221,12 @@ class MatchSimulator:
             return self._simulate_handicap(participants)
         if self.match_type in ("six_way", "eight_way") and len(participants) > 2:
             return self._simulate_multi_person(participants, eliminations=False)
+        if self.match_type == "war_games" and len(participants) >= 4:
+            from core_engine import big_matches
+            return big_matches.war_games(self, participants)
+        if self.match_type == "elimination_chamber" and len(participants) >= 3:
+            from core_engine import big_matches
+            return big_matches.elimination_chamber(self, participants)
 
         # Detect tag match: 4+ participants with team assignments
         teams = set(p.team for p in participants if p.team is not None)
@@ -962,10 +969,10 @@ class MatchSimulator:
         return self.match_type in ("i_quit", "last_man_standing")
 
     def _on_planned_side(self, attacker: MatchParticipantState) -> bool:
-        """Whether the attacker is the booked winner, or on the booked winner's side in a handicap match."""
+        """Whether the attacker is the booked winner, or on the booked winner's side in a handicap or War Games match."""
         if not self.planned_winner_id or attacker.wrestler_id == self.planned_winner_id:
             return True
-        if self.match_type != "handicap":
+        if self.match_type not in ("handicap", "war_games"):
             return False
         team = self._teams.get(attacker.wrestler_id)
         return team is not None and team == self._teams.get(self.planned_winner_id)

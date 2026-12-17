@@ -83,6 +83,8 @@ class MatchType(str, enum.Enum):
     SIX_WAY = "six_way"
     EIGHT_WAY = "eight_way"
     MIXED_TAG = "mixed_tag"
+    WAR_GAMES = "war_games"
+    ELIMINATION_CHAMBER = "elimination_chamber"
 
 
 class MatchFinish(str, enum.Enum):

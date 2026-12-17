@@ -508,4 +508,5 @@ def api_get_play_by_play(
         "spots": log,
         "commentary": commentary,
         "story": (match.notes or {}).get("story"),
+        "order": (match.notes or {}).get("order"),
     }

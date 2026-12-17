@@ -26,6 +26,7 @@ from typing import Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from core_engine import match_rules
 from game_service import show_simulation_service as sim
 from game_service.show_service import lock_open_show
 from models.federation_models import GameFederationDB
@@ -213,7 +214,7 @@ def _segment_title(db: Session, seg, names: Dict[str, str]) -> str:
         match = db.get(MatchDB, seg.match_id)
         sides: Dict = {}
         for p in parts:
-            key = p.booked_team if match and match.match_type in ("tag_team", "mixed_tag") and p.booked_team is not None \
+            key = p.booked_team if match and match_rules.wins_as_side(match.match_type) and p.booked_team is not None \
                 else p.wrestler_id
             sides.setdefault(key, []).append(names.get(p.wrestler_id, "Unknown"))
         title = " vs ".join(" & ".join(side) for side in sides.values()) or "Match"

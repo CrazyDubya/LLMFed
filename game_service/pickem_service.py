@@ -13,6 +13,7 @@ from typing import Dict, List, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from core_engine import match_rules
 from models.core_models import PlayerDB, UserDB
 from models.show_models import MatchDB, MatchParticipantDB, PickemPickDB, ShowDB, ShowSegmentDB
 from models.wrestler_models import GameWrestlerDB
@@ -37,7 +38,7 @@ def _competitors(db: Session, match_id: str) -> List[MatchParticipantDB]:
 
 def _sides(match: MatchDB, competitors: List[MatchParticipantDB]) -> List[List[MatchParticipantDB]]:
     """Group a match's competitors into sides: teams in a tag match, one wrestler each otherwise."""
-    if match.match_type in ("tag_team", "mixed_tag") and all(p.booked_team is not None for p in competitors):
+    if match_rules.wins_as_side(match.match_type) and all(p.booked_team is not None for p in competitors):
         teams: Dict[int, List[MatchParticipantDB]] = {}
         for p in competitors:
             teams.setdefault(p.booked_team, []).append(p)
