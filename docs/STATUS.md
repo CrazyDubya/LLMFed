@@ -14,7 +14,7 @@ This is the current source of truth for project status. Older review reports and
 - Provider-backed LLM abstraction for OpenAI, Ollama, Anthropic, Gemini and an offline fake provider, with retries, fallback actions, JSON parsing, a dated price table (`llm_abstraction/pricing.py`) and token-budget tracking.
 - Per-world LLM switch (`off`, `key_moments`, `full`) with a daily spend cap (default $1) and a spend meter; the server switch `LLMFED_USE_LLM` is off by default, so the game runs on templates unless it is turned on.
 - Gameplay added since September: wrestler requests and NPC booker answers (Locker Room), LLM-picked match finishes, creative plans, a commentary booth, fan reviews, fan mail, dirt sheet and social feed, monthly and yearly memories with a career view, seeded worlds with same-seed replay, checkpoints, branches and a timeline compare, and shared worlds with a host, invite codes, ready checks, contested signings, private rival data, a promotion war scoreboard and spectators.
-- CLI commands, demo scripts, a legacy static frontend, and a separate `web-ui/` application.
+- CLI commands, demo scripts, and the `web-ui/` application.
 - Pytest coverage for engine behavior, services, CLI behavior, validation, security, and lifecycle features.
 
 ## Claim adjudication
@@ -36,7 +36,7 @@ This table resolves the recurring claims made by the reviews and proposals. “D
 | Async architecture | **Partial** | Async database and LLM code exist, but legacy synchronous compatibility paths and mixed session/query usage remain. Do not claim a fully async system yet. |
 | Observability | **Partial** | Structured logging, request IDs, in-memory metrics, and OpenTelemetry setup exist; spans go to the console only with `LLMFED_TRACE_CONSOLE` on. External metric and trace export, durable dashboards, and alerting are future work. |
 | Caching | **Partial/optional** | Redis and `fastapi-cache2` are wired as optional startup infrastructure. Cache policy, cache coverage, and degraded-mode monitoring are not fully documented or tested. |
-| Frontends | **`web-ui/` selected as the supported candidate; release verification pending** | `frontend/` is legacy static UI. `web-ui/` is the current React/Vite client with auth and game routes; its production build/deployment and backend API hosting contract still need verification. |
+| Frontend | **`web-ui/` is the repository frontend; release verification pending** | `web-ui/` is the React/Vite client with auth and game routes; its production build/deployment and backend API hosting contract still need verification. |
 | API documentation | **Partially stale** | Generated OpenAPI is current at runtime; several Markdown examples still describe the older unprefixed API surface. |
 | CI/CD and deployment | **CI exists; deployment not established** | `.github/workflows/ci.yml` runs pip-audit, flake8 and the backend tests, and for `web-ui/` npm ci, tests, npm audit, lint and build. On master the web-ui job fails at `npm audit`, so its lint and build steps don't run. No deployment workflow is documented. |
 | Commercial projections | **Unvalidated assumptions** | `COMMERCIAL_VIABILITY.md` is useful for hypotheses, but user counts, pricing, costs, and revenue projections are not measured results. |
@@ -76,7 +76,7 @@ These are confirmed documentation-level concerns or areas requiring verification
 3. **Configuration safety:** The default JWT secret is intentionally suitable only for development. Production deployments must set `ENV=production`, `JWT_SECRET_KEY`, `CORS_ORIGINS`, and `ALLOWED_HOSTS` explicitly.
 4. **Redis is optional at startup:** Cache initialization logs a warning and continues when Redis is unavailable. Production deployments should decide whether that degraded mode is acceptable and monitor it.
 5. **Legacy compatibility paths remain:** The engine and LLM layers still expose singleton-style compatibility accessors. New code should prefer injected dependencies; removing the compatibility paths requires a coordinated migration.
-6. **Two frontend surfaces exist:** `frontend/` is the legacy static UI, while `web-ui/` is the supported candidate and newer Vite/React UI. Its deployment path and API contract still need explicit release verification.
+6. **Frontend release verification:** `web-ui/` is the repository Vite/React frontend; its deployment path and API contract still need explicit release verification.
 7. **Operational completeness:** Deployment configuration, CI enforcement, migrations, metrics export, and end-to-end API/UI verification need a single documented workflow.
 8. **LLM provider behavior:** Local Ollama availability, provider selection, response-shape validation, and cost/budget behavior should be tested in the environments where the application is deployed.
 
@@ -136,8 +136,7 @@ The September snapshot (432 passed, 5 skipped) is superseded.
 - [Architecture](ARCHITECTURE.md): target domain architecture and design direction.
 - [Codebase reference](codebase.md): implementation-oriented reference with known historical drift.
 - [API examples](API_USAGE_EXAMPLES.md): legacy API examples; verify against OpenAPI.
-- [Legacy frontend guide](../frontend/README.md): static UI reference only.
-- [React frontend guide](../web-ui/README.md): supported frontend candidate, build and local proxy notes; production hosting remains to be verified.
+- [React frontend guide](../web-ui/README.md): repository frontend guide, build and local proxy notes; production hosting remains to be verified.
 
 ### Historical or aspirational material
 
