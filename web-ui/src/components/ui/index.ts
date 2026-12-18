@@ -8,3 +8,4 @@ export { Skeleton } from './Skeleton';
 export { CheckboxList, type CheckboxOption, type CheckboxListProps } from './CheckboxList';
 export { cx } from './cx';
 export { ConfirmButton, type ConfirmButtonProps } from './ConfirmButton';
+export { StatusBanner, type StatusBannerProps, type StatusBannerTone, type StatusBannerVariant } from './StatusBanner';

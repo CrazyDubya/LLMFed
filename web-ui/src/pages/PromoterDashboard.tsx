@@ -46,7 +46,7 @@ import RenewalsPanel from '../components/RenewalsPanel';
 import DealsPanel from '../components/DealsPanel';
 import LockerRoomTab from './promoter-tabs/LockerRoomTab';
 import CreativeTab from './promoter-tabs/CreativeTab';
-import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge, Skeleton } from '../components/ui';
+import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge, Skeleton, StatusBanner } from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
 import PromoBattlePanel from '../components/PromoBattlePanel';
 import HistoryPanel from '../components/HistoryPanel';
@@ -205,9 +205,9 @@ export default function PromoterDashboard() {
 
       {error && (
         <div className="max-w-7xl mx-auto px-6 mt-4">
-          <div className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
-            {error} <button onClick={() => setError('')} className="ml-2 text-red-300">dismiss</button>
-          </div>
+          <StatusBanner tone="error" onDismiss={() => setError('')}>
+            {error}
+          </StatusBanner>
         </div>
       )}
       <DayActionReceipt receipt={receipt} onDismiss={dismissReceipt} />

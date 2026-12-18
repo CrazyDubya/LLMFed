@@ -70,7 +70,13 @@ export default function LiveFeed({ events, connected, maxItems = 50 }: LiveFeedP
       </div>
 
       {/* Events list */}
-      <div className="max-h-64 overflow-y-auto">
+      <div
+        role="log"
+        aria-live="polite"
+        aria-relevant="additions text"
+        aria-label="Live feed events"
+        className="max-h-64 overflow-y-auto"
+      >
         {visible.length === 0 ? (
           <div className="px-4 py-6 text-center text-gray-500 text-sm">
             {connected ? 'Waiting for events...' : 'Not connected'}
