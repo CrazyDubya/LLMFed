@@ -86,6 +86,20 @@ class TestCreateStoryline:
         assert sl.name == "The Ultimate Rivalry"
         assert sl.description == "A bitter feud over respect."
 
+    def test_title_chase_normalizes_to_championship_chase_and_uses_championship_names(self, db_session, world_data):
+        from game_service.storyline_service import STORYLINE_NAMES
+        world, fed, wrestlers = world_data
+        sl = create_storyline(
+            db_session, world.id, fed.id,
+            [wrestlers[0].id, wrestlers[1].id],
+            storyline_type="title_chase",
+            description="Pursuing the championship.",
+        )
+        db_session.commit()
+
+        assert sl.storyline_type == "championship_chase"
+        assert sl.name in STORYLINE_NAMES["championship_chase"]
+
 
 class TestStorylineProgression:
     def test_heat_increases(self, db_session, world_data):

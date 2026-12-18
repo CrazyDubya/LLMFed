@@ -46,10 +46,20 @@ def _storyline_response(storyline: StorylineDB, participants: list) -> Storyline
         heat=storyline.heat,
         start_date=storyline.start_date,
         end_date=storyline.end_date,
+        planned_blowoff=storyline.planned_blowoff,
         resolution=storyline.planned_blowoff if storyline.status == "resolved" else None,
         blowoff=(storyline.ai_notes or {}).get("blowoff"),
         participants=participants,
     )
+
+
+def _can_edit_storyline(db: Session, user: TokenData, storyline: StorylineDB) -> bool:
+    """Whether the current user has write access to mutate this storyline."""
+    try:
+        require_world_write_access(db, user, storyline.world_id, storyline.federation_id)
+        return True
+    except HTTPException:
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -67,7 +77,9 @@ def api_storyline_story(
     storyline = db.get(StorylineDB, storyline_id)
     if storyline is None:
         raise HTTPException(status_code=404, detail="Storyline not found")
-    return feud_story.story(db, storyline)
+    payload = feud_story.story(db, storyline)
+    payload["can_edit"] = _can_edit_storyline(db, current_user, storyline)
+    return payload
 
 
 @router.get("/worlds/{world_id}/storylines", response_model=List[StorylineResponse])
@@ -121,7 +133,10 @@ def api_create_storyline(
     db: Session = Depends(get_db_sync),
 ):
     """Promoter creates a storyline between wrestlers."""
-    from game_service.storyline_service import create_storyline as sl_create
+    from game_service.storyline_service import (
+        create_storyline as sl_create,
+        normalize_storyline_type,
+    )
     try:
         world = get_world(db, world_id)
     except ValueError as e:
@@ -137,11 +152,12 @@ def api_create_storyline(
     require_world_write_access(db, current_user, world_id, federation_id)
 
     try:
+        normalized_type = normalize_storyline_type(data.storyline_type, strict=True)
         with llm_policy.world_scope(db, world):
             storyline = sl_create(
                 db, world_id, federation_id,
                 wrestler_ids=data.wrestler_ids,
-                storyline_type=data.storyline_type,
+                storyline_type=normalized_type,
                 name=data.name,
                 description=data.description,
                 game_date=world.current_game_date,
@@ -165,23 +181,40 @@ def api_advance_storyline(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Advance a storyline's status or boost its heat."""
+    """Edit a storyline, advance its status, boost its heat, or resolve it."""
+    from game_service.storyline_service import update_storyline as sl_update
+
     storyline = db.query(StorylineDB).filter_by(id=storyline_id).first()
     if not storyline:
         raise HTTPException(status_code=404, detail="Storyline not found")
     require_world_write_access(db, current_user, storyline.world_id, storyline.federation_id)
 
-    if data.status and data.status in ("brewing", "active", "climax", "resolved"):
-        storyline.status = data.status
-        if data.status == "resolved":
-            world = get_world(db, storyline.world_id)
-            storyline.end_date = world.current_game_date if world else None
-    if data.heat_boost:
-        storyline.heat = max(0, min(100, storyline.heat + data.heat_boost))
+    try:
+        world = get_world(db, storyline.world_id)
+    except ValueError:
+        world = None
 
-    db.commit()
+    try:
+        sl_update(
+            db,
+            storyline,
+            status=data.status,
+            heat_boost=data.heat_boost,
+            name=data.name,
+            description=data.description,
+            storyline_type=data.storyline_type,
+            planned_blowoff=data.planned_blowoff,
+            resolution=data.resolution,
+            participants=data.participants,
+            game_date=world.current_game_date if world else None,
+            tick=world.current_tick if world else 0,
+        )
+        db.commit()
+    except ValueError as e:
+        db.rollback()
+        _handle_value_error(e)
+
     db.refresh(storyline)
-
     parts = db.query(StorylineParticipantDB).filter_by(storyline_id=storyline_id).all()
     names = _wrestler_names(db, [p.wrestler_id for p in parts])
     participants = [

@@ -649,9 +649,20 @@ class StorylineCreate(BaseModel):
     federation_id: Optional[str] = None
 
 
+class StorylineParticipantUpdate(BaseModel):
+    wrestler_id: str
+    role: Optional[str] = None
+
+
 class StorylineAdvance(BaseModel):
     status: Optional[str] = None
     heat_boost: int = 0
+    name: Optional[str] = None
+    description: Optional[str] = None
+    storyline_type: Optional[str] = None
+    planned_blowoff: Optional[str] = None
+    resolution: Optional[str] = None
+    participants: Optional[List[StorylineParticipantUpdate | str]] = None
 
 
 class StorylineResponse(BaseModel):
@@ -665,6 +676,7 @@ class StorylineResponse(BaseModel):
     heat: int
     start_date: Optional[str]
     end_date: Optional[str] = None
+    planned_blowoff: Optional[str] = None
     resolution: Optional[str] = None
     blowoff: Optional[Dict[str, Any]] = None
     participants: List[Dict[str, Any]] = []
@@ -1088,14 +1100,20 @@ class FeudPackage(BaseModel):
 
 class FeudStoryResponse(BaseModel):
     storyline_id: str
+    world_id: Optional[str] = None
     name: str
     status: str
     heat: int
     storyline_type: str
     federation_id: Optional[str] = None
+    description: Optional[str] = None
+    planned_blowoff: Optional[str] = None
+    resolution: Optional[str] = None
     start_date: Optional[str] = None
     end_date: Optional[str] = None
     sides: List[FeudSide]
+    participants: List[Dict[str, Any]] = []
     record: Dict[str, int]  # wins per wrestler id, plus "no_winner"
     beats: List[FeudBeat]
     packages: List[FeudPackage] = []
+    can_edit: bool = False
