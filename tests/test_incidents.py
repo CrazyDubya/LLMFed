@@ -1,9 +1,12 @@
 """Backstage incidents: what happens, how the promoter handles it, and what doing nothing costs."""
 
+from contextlib import contextmanager
+from datetime import date, timedelta
+
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -326,3 +329,159 @@ def test_the_promoter_sees_and_handles_their_own(api):
     assert again.status_code == 409
     assert client.post("/game/incidents/inc/respond", json={"response": "suspend", "weeks": 9},
                        headers=tokens["home"]).status_code == 422
+
+
+@contextmanager
+def _count_queries(session):
+    statements = []
+    engine = session.get_bind()
+
+    def _before(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _before)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "before_cursor_execute", _before)
+
+
+def test_quiet_tick_uses_constant_queries_regardless_of_roster_size(monkeypatch):
+    monkeypatch.setattr(incidents, "BASE_CHANCE", 0.0)
+    monkeypatch.setattr(incidents, "MAX_CHANCE", 0.0)
+
+    def run_week(roster_size):
+        engine, session = _session(seed=77)
+        try:
+            _roster(session, "home", roster_size)
+            _roster(session, "away", roster_size)
+            world = _w(session)
+            start = date.fromisoformat(TODAY)
+            with _count_queries(session) as queries:
+                for offset in range(7):
+                    day = (start + timedelta(days=offset)).isoformat()
+                    incidents.tick(session, world, day, Feed())
+            return len(queries)
+        finally:
+            session.close()
+            engine.dispose()
+
+    small = run_week(5)
+    large = run_week(30)
+    assert small == large
+    assert large <= 45
+
+
+def test_fight_roll_batches_relationship_lookups(monkeypatch):
+    monkeypatch.setattr(incidents, "BASE_CHANCE", 1.0)
+    monkeypatch.setattr(incidents, "MAX_CHANCE", 1.0)
+    monkeypatch.setattr(incidents.random, "choice", lambda seq: "fight" if seq is incidents.KINDS else seq[0])
+
+    def run_fight(roster_size):
+        engine, session = _session(seed=88)
+        try:
+            _roster(session, "home", roster_size, morale=60)
+            for i in range(1, roster_size):
+                first, second = sorted(("home0", f"home{i}"))
+                session.add(WrestlerRelationshipDB(
+                    world_id="w", wrestler1_id=first, wrestler2_id=second,
+                    trust_level=20 + (i % 40), real_relationship="enemies" if i % 4 == 0 else None,
+                ))
+            session.flush()
+            world = _w(session)
+            fed = session.get(GameFederationDB, "home")
+            with _count_queries(session) as queries:
+                row = incidents.roll(session, world, fed, TODAY)
+            assert row is not None and row.kind == "fight" and row.other_id is not None
+            rel_selects = [q for q in queries if "FROM wrestler_relationships" in q]
+            assert len(rel_selects) == 2  # 1 batched lookup in _bad_blood + 1 in _relationship_or_new
+            return len(queries)
+        finally:
+            session.close()
+            engine.dispose()
+
+    small = run_fight(5)
+    large = run_fight(30)
+    assert small <= 7
+    assert large <= 7
+
+
+def test_close_stale_batches_active_roster_checks(db):
+    _roster(db, "home", 6)
+    _roster(db, "away", 6)
+    world = _w(db)
+
+    # Empty open incidents returns early after a single query.
+    with _count_queries(db) as empty_queries:
+        assert incidents._close_stale(db, world, TODAY) == []
+    assert len(empty_queries) == 1
+
+    # Multiple open incidents across federations are checked in one batched query.
+    keep_home = _incident(db, "fight", "home0", "home1", fed="home")
+    void_released = _incident(db, "fight", "home2", "home3", fed="home")
+    void_inactive = _incident(db, "refusal", "away0", "away1", fed="away")
+    keep_away = _incident(db, "no_show", "away2", None, fed="away")
+
+    db.get(ContractDB, "c-home3").status = "released"
+    db.get(GameWrestlerDB, "away1").is_active = False
+    db.flush()
+
+    with _count_queries(db) as queries:
+        closed = incidents._close_stale(db, world, TODAY)
+
+    assert len(queries) == 2
+    assert {row.id for row in closed} == {void_released.id, void_inactive.id}
+    assert void_released.status == "void"
+    assert void_inactive.status == "void"
+    assert keep_home.status == "open"
+    assert keep_away.status == "open"
+
+
+def test_overview_batches_wrestler_and_contract_queries(db):
+    _roster(db, "home", 25, salary=1500)
+    fed = db.get(GameFederationDB, "home")
+
+    # Empty federation emits only the open + recent queries (no empty IN clauses).
+    with _count_queries(db) as empty_queries:
+        empty_out = incidents.overview(db, fed, TODAY)
+    assert empty_out["open"] == [] and empty_out["recent"] == []
+    assert len(empty_queries) == 2
+
+    # Open incident #1: wrestler with two active contracts (first salary should win, matching fine_for).
+    db.add(ContractDB(id="c-home0-second", world_id="w", federation_id="home", wrestler_id="home0",
+                      status="active", salary_weekly=9900, start_date="2026-02-01", end_date="2027-02-01"))
+    open_with_multi = _incident(db, "fight", "home0", "home1", fed="home")
+
+    # Open incident #2: wrestler with no active contract (should fall back to MIN_FINE).
+    db.get(ContractDB, "c-home2").status = "released"
+    open_no_contract = _incident(db, "no_show", "home2", None, fed="home")
+
+    # 20 recent incidents to exercise the full overview window.
+    for i in range(20):
+        db.add(BackstageIncidentDB(
+            id=f"recent-{i}", world_id="w", federation_id="home", kind="fight",
+            wrestler_id=f"home{i % 20}", other_id=f"home{(i + 1) % 20}",
+            occurred_on="2026-03-01", handled_on=f"2026-03-{(i % 20) + 1:02d}",
+            summary=f"Recent {i}", status="handled", response="talk", outcome="Talked.",
+        ))
+    db.commit()
+    db.expire_all()
+    fed = db.get(GameFederationDB, "home")
+
+    with _count_queries(db) as queries:
+        out = incidents.overview(db, fed, TODAY)
+
+    assert len(queries) == 4
+    assert len(out["open"]) == 2
+    assert len(out["recent"]) == 20
+
+    open_by_id = {item["id"]: item for item in out["open"]}
+    assert open_by_id[open_with_multi.id]["fine_preview"] == incidents.fine_for(
+        db, db.get(BackstageIncidentDB, open_with_multi.id)
+    )
+    assert open_by_id[open_no_contract.id]["fine_preview"] == incidents.MIN_FINE
+
+    # Calling serialize() without preloaded maps still works (fallback path for api_respond_to_incident).
+    direct = incidents.serialize(db, db.get(BackstageIncidentDB, open_with_multi.id), TODAY)
+    assert direct == open_by_id[open_with_multi.id]
+
