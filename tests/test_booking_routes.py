@@ -40,7 +40,7 @@ async def booking_client(tmp_path, monkeypatch):
         user = UserDB(username="promoter", email="promoter@example.test", password_hash="unused")
         db.add_all([world, other_world, user])
         db.flush()
-        federation = GameFederationDB(world_id=world.id, name="Booking Federation")
+        federation = GameFederationDB(world_id=world.id, name="Booking Federation", is_npc=False)
         wrestlers = [GameWrestlerDB(world_id=world.id, name=f"Wrestler {i}", condition=70) for i in range(5)]
         outsider = GameWrestlerDB(world_id=other_world.id, name="Outsider")
         db.add_all([federation, *wrestlers, outsider])
@@ -48,7 +48,7 @@ async def booking_client(tmp_path, monkeypatch):
         db.add_all(WrestlerStatsDB(wrestler_id=wrestler.id) for wrestler in wrestlers)
         db.add_all(
             ContractDB(world_id=world.id, federation_id=federation.id, wrestler_id=wrestler.id,
-                       start_date="2026-01-01")
+                       salary_weekly=0.0, start_date="2026-01-01")
             for wrestler in wrestlers
         )
         show = ShowDB(world_id=world.id, federation_id=federation.id, name="Booking Show", game_date="2026-01-05")
