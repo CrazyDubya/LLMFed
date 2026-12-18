@@ -8,7 +8,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +21,34 @@ CHECKPOINTS_REVISION = "f3a8c2d91045"
 CHAINED_HEAD = "a4c7e2f19b83"
 MEMORY_REVISION = "c5d18e2a7f34"
 REPAIR_REVISION = "2ad71a0cb6e4"
+PRE_FK_INDEXES_REVISION = "e3b8f1a6c2d9"
+FK_INDEXES_TABLES = (
+    "show_segments",
+    "matches",
+    "championships",
+    "storylines",
+    "players",
+)
+EXPECTED_FK_INDEXES = {
+    "show_segments": {
+        "ix_show_segments_match_id": ("match_id",),
+        "ix_show_segments_promo_id": ("promo_id",),
+    },
+    "matches": {
+        "ix_matches_championship_id": ("championship_id",),
+        "ix_matches_winner_id": ("winner_id",),
+    },
+    "championships": {
+        "ix_championships_current_holder_id": ("current_holder_id",),
+    },
+    "storylines": {
+        "ix_storylines_federation_id": ("federation_id",),
+    },
+    "players": {
+        "ix_players_federation_id": ("federation_id",),
+        "ix_players_wrestler_id": ("wrestler_id",),
+    },
+}
 
 
 def alembic(db_url, *args):
@@ -282,3 +310,136 @@ def test_upgrade_master_database(tmp_path, revision):
             assert db.execute("SELECT id, win_streak FROM game_wrestlers ORDER BY id").fetchall() == [
                 ("active", 3), ("legacy", 0)
             ]
+
+
+def _table_indexes(db_path: Path, table_name: str) -> dict[str, tuple[str, ...]]:
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        inspector = inspect(engine)
+        return {
+            idx["name"]: tuple(idx["column_names"])
+            for idx in inspector.get_indexes(table_name)
+        }
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("driver", ["sqlite", "sqlite+aiosqlite"])
+def test_foreign_key_indexes_parity_with_models(tmp_path, driver):
+    import models.game_models  # noqa: F401
+    from models.db_models import Base
+
+    migrated_path = tmp_path / "migrated.db"
+    migrated_url = f"{driver}:///{migrated_path}"
+    alembic(migrated_url, "upgrade", "head")
+    assert_at_single_head(migrated_url, migrated_path)
+
+    model_path = tmp_path / "models.db"
+    model_engine = create_engine(f"sqlite:///{model_path}")
+    try:
+        Base.metadata.create_all(model_engine)
+    finally:
+        model_engine.dispose()
+
+    for table in FK_INDEXES_TABLES:
+        migrated_indexes = _table_indexes(migrated_path, table)
+        model_indexes = _table_indexes(model_path, table)
+        assert migrated_indexes == model_indexes, (table, migrated_indexes, model_indexes)
+        for index_name, cols in EXPECTED_FK_INDEXES[table].items():
+            assert migrated_indexes.get(index_name) == cols
+
+
+@pytest.mark.parametrize(
+    "db_url",
+    [
+        "sqlite:///{path}",
+        "postgresql+psycopg2://user:pass@localhost/llmfed",
+    ],
+    ids=["sqlite", "postgresql"],
+)
+def test_offline_foreign_key_indexes_sql(tmp_path, db_url):
+    db_path = tmp_path / "offline-fk.db"
+    url = db_url.format(path=db_path)
+    sql = alembic(url, "upgrade", f"{PRE_FK_INDEXES_REVISION}:head", "--sql")
+
+    for table, indexes in EXPECTED_FK_INDEXES.items():
+        for index_name, (col,) in indexes.items():
+            assert f"CREATE INDEX IF NOT EXISTS {index_name} ON {table} ({col});" in sql
+    assert not db_path.exists()
+
+
+def test_downgrade_foreign_key_indexes_preserves_rows(tmp_path):
+    db_path = tmp_path / "downgrade-fk.db"
+    db_url = f"sqlite:///{db_path}"
+    alembic(db_url, "upgrade", "head")
+
+    with sqlite3.connect(db_path) as db:
+        db.execute("INSERT INTO worlds (id, name) VALUES ('w1', 'World')")
+        db.execute(
+            "INSERT INTO users (id, email, username, password_hash, role) "
+            "VALUES ('u1', 'u1@example.test', 'u1', 'x', 'player')"
+        )
+        db.execute(
+            "INSERT INTO game_federations (id, world_id, name) "
+            "VALUES ('f1', 'w1', 'Fed')"
+        )
+        db.execute(
+            "INSERT INTO game_wrestlers (id, world_id, name) "
+            "VALUES ('wr1', 'w1', 'Wrestler')"
+        )
+        db.execute(
+            "INSERT INTO shows (id, world_id, federation_id, name, game_date) "
+            "VALUES ('sh1', 'w1', 'f1', 'Show', '2026-01-01')"
+        )
+        db.execute(
+            "INSERT INTO championships (id, world_id, federation_id, name, current_holder_id) "
+            "VALUES ('c1', 'w1', 'f1', 'World Title', 'wr1')"
+        )
+        db.execute(
+            "INSERT INTO matches (id, world_id, championship_id, winner_id) "
+            "VALUES ('m1', 'w1', 'c1', 'wr1')"
+        )
+        db.execute(
+            "INSERT INTO promos (id, world_id, wrestler_id, content) "
+            "VALUES ('p1', 'w1', 'wr1', 'Promo')"
+        )
+        db.execute(
+            "INSERT INTO show_segments (id, show_id, position, segment_type, match_id, promo_id) "
+            "VALUES ('s1', 'sh1', 1, 'match', 'm1', 'p1')"
+        )
+        db.execute(
+            "INSERT INTO storylines (id, world_id, federation_id, name) "
+            "VALUES ('sl1', 'w1', 'f1', 'Feud')"
+        )
+        db.execute(
+            "INSERT INTO players (id, user_id, world_id, player_type, federation_id, wrestler_id) "
+            "VALUES ('pl1', 'u1', 'w1', 'promoter', 'f1', 'wr1')"
+        )
+
+    alembic(db_url, "downgrade", PRE_FK_INDEXES_REVISION)
+
+    for table, indexes in EXPECTED_FK_INDEXES.items():
+        remaining = _table_indexes(db_path, table)
+        for index_name in indexes:
+            assert index_name not in remaining
+
+    with sqlite3.connect(db_path) as db:
+        assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [
+            (PRE_FK_INDEXES_REVISION,)
+        ]
+        assert db.execute("SELECT id, match_id, promo_id FROM show_segments").fetchall() == [
+            ("s1", "m1", "p1")
+        ]
+        assert db.execute("SELECT id, championship_id, winner_id FROM matches").fetchall() == [
+            ("m1", "c1", "wr1")
+        ]
+        assert db.execute("SELECT id, current_holder_id FROM championships").fetchall() == [
+            ("c1", "wr1")
+        ]
+        assert db.execute("SELECT id, federation_id FROM storylines").fetchall() == [
+            ("sl1", "f1")
+        ]
+        assert db.execute("SELECT id, federation_id, wrestler_id FROM players").fetchall() == [
+            ("pl1", "f1", "wr1")
+        ]
+
