@@ -27,7 +27,7 @@ from typing import Callable, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from core_engine import match_rules
-from game_service import show_simulation_service as sim
+from game_service import show_simulation_service as sim, show_storytelling
 from game_service.show_service import lock_open_show
 from models.federation_models import GameFederationDB
 from models.show_models import MatchDB, MatchEventDB, MatchParticipantDB, PromoDB, ShowDB
@@ -246,6 +246,7 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
     nxt = sim.next_segment(segments, state) if state and not show.is_completed else None
     audibles = state.get("audibles") or {}
     pending_promos = state.get("pending_promos", {})
+    fan_mix = show_storytelling.fan_mix_for(db, show) if done else None
     rows = []
     for seg in segments:
         ran = seg.id in done
@@ -264,14 +265,18 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
         if seg.match_id:
             row["entrants"] = [{"wrestler_id": p.wrestler_id, "name": names.get(p.wrestler_id, "Unknown")}
                                for p in _competitors(db, seg.match_id)]
-        if ran and seg.match_id:
-            match = db.get(MatchDB, seg.match_id)
-            if match is not None and match.is_completed:
-                row["winner"] = names.get(match.winner_id) if match.winner_id else None
-                row["finish"] = match.finish_description
-                spots = db.query(MatchEventDB).filter(MatchEventDB.match_id == match.id).order_by(
-                    MatchEventDB.heat_change.desc(), MatchEventDB.tick).limit(3).all()
-                row["highlights"] = [e.description for e in sorted(spots, key=lambda e: e.tick)]
+        match = db.get(MatchDB, seg.match_id) if ran and seg.match_id else None
+        winner_name = None
+        if ran and match is not None and match.is_completed:
+            winner_name = names.get(match.winner_id) if match.winner_id else None
+            row["winner"] = winner_name
+            row["finish"] = match.finish_description
+            spots = db.query(MatchEventDB).filter(MatchEventDB.match_id == match.id).order_by(
+                MatchEventDB.heat_change.desc(), MatchEventDB.tick).limit(3).all()
+            row["highlights"] = [e.description for e in sorted(spots, key=lambda e: e.tick)]
+        row.update(show_storytelling.segment_storytelling(
+            seg, match, completed=ran, winner_name=winner_name, fan_mix=fan_mix,
+        ))
         rows.append(row)
     if show.is_completed:
         status = "finished"
@@ -281,6 +286,7 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
         status = "live"
     else:
         status = "not_started"
+    story = show_storytelling.show_storytelling(db, show)
     return {
         "show_id": show.id,
         "name": show.name,
@@ -295,6 +301,7 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
         "run_in_fee": RUN_IN_FEE,
         "change_finish_morale": CHANGE_FINISH_MORALE,
         "reactions": list(REACTIONS),
+        **story,
     }
 
 

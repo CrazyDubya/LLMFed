@@ -68,3 +68,82 @@ it('lets a watcher react', async () => {
   await waitFor(() => expect(react).toHaveBeenCalledWith('w1', 's1', 'g1', 'fire'));
   expect(screen.queryByRole('button', { name: 'Run next segment' })).toBeNull();
 });
+
+it('shows crowd reactions, match stories, cage orders, and chants only on done segments and post-show reports only when finished', async () => {
+  const liveWithStory: LiveShow = {
+    ...base,
+    segments: [
+      {
+        ...base.segments[0],
+        crowd_reaction: 'pop',
+        story: { beats: ['shine', 'comeback'], finish_fit: 'payoff', rating_change: 0.25 },
+        order: {
+          kind: 'war_games',
+          advantage: 0,
+          entries: [
+            { id: 'a', name: 'Ace', minute: 0, team: 0 },
+            { id: 'b', name: 'Bolt', minute: 5, team: 1 },
+          ],
+        },
+        chant: {
+          match_id: 'm1', crowd_heat: 82, rating: 3.4, finish_type: 'pinfall',
+          is_title_match: false, stipulation: null, winner_name: 'Ace',
+        },
+      },
+      {
+        ...base.segments[1],
+        status: 'waiting',
+        crowd_reaction: 'rejected',
+        story: { beats: ['heat'], finish_fit: 'flat', rating_change: -0.2 },
+        order: { kind: 'war_games', entries: [{ id: 'c', name: 'Cole', minute: 0 }] },
+        chant: {
+          match_id: 'm2', crowd_heat: 30, rating: 2.0, finish_type: 'dq',
+          is_title_match: false, stipulation: null, winner_name: 'Cole',
+        },
+      },
+    ],
+    quarter_hours: [
+      {
+        segment_id: 'g1', position: 1, segment_type: 'match', minute: 15,
+        label: 'Ace vs Bolt', viewers: 1400000, delta: 90000, change: 6.8, mark: 'gained_most',
+      },
+    ],
+    house_report: {
+      region: 'Midwest',
+      rust_shaken_off: ['Ace'],
+      pairings: [
+        { match_id: 'm1', wrestler_ids: ['a', 'b'], wrestlers: ['Ace', 'Bolt'], rating: 3.4, verdict: 'solid' },
+      ],
+    },
+  };
+
+  vi.spyOn(api, 'getLiveTonight').mockResolvedValue({
+    shows: [{ show_id: 's1', name: 'Fight Night', game_date: '2026-03-02', status: 'live', yours: true }],
+  });
+  vi.spyOn(api, 'getLiveShow').mockResolvedValue(liveWithStory);
+  vi.spyOn(api, 'runNextSegment').mockResolvedValue({
+    ...liveWithStory,
+    status: 'finished',
+    overall_rating: 3.6,
+    attendance: 4200,
+  });
+
+  render(<LiveShowPanel worldId="w1" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'LIVE · Fight Night' }));
+
+  // Completed segment shows storytelling; waiting segment stays hidden; post-show panels stay hidden while live.
+  expect(await screen.findByText('pop')).toBeTruthy();
+  expect(screen.getByText(/Hit a shine and a comeback/)).toBeTruthy();
+  expect(screen.getByText(/Ace won the advantage\./)).toBeTruthy();
+  expect(screen.getByRole('region', { name: 'Chant meter' })).toBeTruthy();
+  expect(screen.queryByText('rejected')).toBeNull();
+  expect(screen.queryByText(/Cole \(started\)/)).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Viewers by segment' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'House show report' })).toBeNull();
+
+  // Finishing the show reveals post-show quarter-hour chart and house show report.
+  fireEvent.click(screen.getByRole('button', { name: 'Close the show' }));
+  expect(await screen.findByRole('region', { name: 'Viewers by segment' })).toBeTruthy();
+  expect(screen.getByRole('region', { name: 'House show report' })).toBeTruthy();
+});
+

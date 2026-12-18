@@ -7,11 +7,10 @@ import { api, ApiError, type HouseShowReport, type MatchCommentary, type ShowSum
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import ChantMeter from '../components/ChantMeter';
 import PostMatchInterviewPanel from '../components/PostMatchInterviewPanel';
-import QuarterHourChart from '../components/QuarterHourChart';
-import HouseShowReportPanel from '../components/HouseShowReportPanel';
+import { CrowdReactionBadge, MatchStoryNotes, PostShowStorytelling } from '../components/ShowStorytelling';
 import { linesBySpot } from '../utils/commentary';
-import { eliminationLine, entryLine, type MatchOrder } from '../utils/matchOrder';
-import { phaseLabel, storySummary, type MatchStory } from '../utils/matchStory';
+import { type MatchOrder } from '../utils/matchOrder';
+import { phaseLabel, type MatchStory } from '../utils/matchStory';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
@@ -180,15 +179,6 @@ export default function ShowViewerPage() {
     return '*'.repeat(full) + (half ? '1/2' : '') + ` (${rating.toFixed(1)})`;
   };
 
-  const crowdColor = (reaction: string | null) => {
-    if (!reaction) return 'text-gray-400';
-    if (reaction === 'pop') return 'text-green-400';
-    if (reaction === 'heat') return 'text-red-400';
-    if (reaction === 'rejected') return 'text-orange-400';
-    if (reaction === 'silence') return 'text-gray-500';
-    return 'text-yellow-400';
-  };
-
   if (isPending) {
     return (
       <div className="min-h-screen bg-surface flex items-center justify-center text-gray-400">
@@ -295,11 +285,7 @@ export default function ShowViewerPage() {
                   {seg.actual_duration_minutes && (
                     <span className="text-gray-500">{seg.actual_duration_minutes}min</span>
                   )}
-                  {seg.crowd_reaction && (
-                    <span className={crowdColor(seg.crowd_reaction)}>
-                      {seg.crowd_reaction}
-                    </span>
-                  )}
+                  <CrowdReactionBadge reaction={seg.crowd_reaction} />
                 </div>
               </div>
 
@@ -460,22 +446,7 @@ export default function ShowViewerPage() {
                                   ))
                                 }
                               </div>
-                              {entryLine(replay.order) && (
-                                <p className="mt-2 text-sm text-gray-300">
-                                  <span className="font-semibold text-gray-400">Entrances:</span> {entryLine(replay.order)}
-                                </p>
-                              )}
-                              {eliminationLine(replay.order) && (
-                                <p className="mt-2 text-sm text-gray-300">
-                                  <span className="font-semibold text-gray-400">Eliminated:</span>{' '}
-                                  {eliminationLine(replay.order)}
-                                </p>
-                              )}
-                              {storySummary(replay.story) && (
-                                <p className="mt-2 text-sm text-gray-300">
-                                  <span className="font-semibold text-gray-400">Story:</span> {storySummary(replay.story)}
-                                </p>
-                              )}
+                              <MatchStoryNotes story={replay.story} order={replay.order} />
                               {booth?.recap && (
                                 <p className="mt-2 text-sm text-gray-300">
                                   <span className="font-semibold text-gray-400">Recap:</span> {booth.recap}
@@ -566,8 +537,7 @@ export default function ShowViewerPage() {
                 </div>
               )}
             </div>
-            {showData.quarter_hours && <QuarterHourChart points={showData.quarter_hours} />}
-            {houseReport && <HouseShowReportPanel report={houseReport} />}
+            <PostShowStorytelling quarterHours={showData.quarter_hours} houseReport={houseReport} />
           </div>
         )}
 
