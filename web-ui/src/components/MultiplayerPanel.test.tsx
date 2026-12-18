@@ -191,3 +191,14 @@ it('shows a guest the league clock without the controls', async () => {
   expect(line.textContent).toContain('1 day in under a minute');
   expect(screen.queryByRole('checkbox', { name: 'League clock' })).toBeNull();
 });
+
+it('skips GET /turn when turn is provided as a prop and loads invites directly for shared hosts', async () => {
+  const calls = stubApi({
+    'GET /game/worlds/world-1/invites': () => Response.json([invite()]),
+  });
+  render(<MultiplayerPanel worldId="world-1" turn={turn()} />);
+  expect(await screen.findByText('ABCD1234')).toBeDefined();
+  expect(calls.map(c => `${c.method} ${c.path}`)).toEqual([
+    'GET /game/worlds/world-1/invites',
+  ]);
+});

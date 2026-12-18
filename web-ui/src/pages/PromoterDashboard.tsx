@@ -71,25 +71,27 @@ export default function PromoterDashboard() {
   const { worldId, federationId, clearGame } = useGame();
   const navigate = useNavigate();
 
+  const { screen } = useParams<{ screen?: string }>();
+  const tab: TabKey = tabFromSlug(screen) ?? 'warroom';
+  const setTab = (next: TabKey) => navigate(tabPath(next));
+
   const {
     federation, roster, freeAgents, shows, championships, news, scoutingBoard,
     worldData, storylines, stables, managerBonds, managers, talentMarket,
     audience, retryAudience, loadOlderAudience,
     advancing, dayActionPending, scoutingPending, error, setError,
     receipt, dismissReceipt,
-    onTick, onShowCompleted, onReconnect,
-    loadData, advanceDay, signWrestler, dissolveStable, setProspectStar, retryScoutingBoard,
+    onTick, onShowCompleted, onReconnect, onAdvance, setBackgroundAdvancing,
+    loadData, refreshStorylines, refreshStables, refreshRelationships, refreshShows, refreshTalentMarket,
+    advanceDay, signWrestler, dissolveStable, setProspectStar, retryScoutingBoard,
     makeTalentOffer,
-  } = usePromoterData(worldId, federationId);
+  } = usePromoterData(worldId, federationId, tab);
   const prospects = scoutingBoard?.entries;
   const starredIds = new Set(prospects?.map(prospect => prospect.wrestler_id));
   const budget: number = federation?.budget ?? 0;
   const roundedBudgetMagnitude = Math.round(Math.abs(budget));
   const isNegativeBudget = budget < 0 && roundedBudgetMagnitude > 0;
 
-  const { screen } = useParams<{ screen?: string }>();
-  const tab: TabKey = tabFromSlug(screen) ?? 'warroom';
-  const setTab = (next: TabKey) => navigate(tabPath(next));
   // In a shared world only the host (or a ready check) moves the day on.
   const { turn, setTurn } = useTurnStatus(worldId, worldData?.current_game_date);
   const canAdvance = !turn?.shared || turn.can_advance;
@@ -105,6 +107,7 @@ export default function PromoterDashboard() {
   const [formData, setFormData] = useState<any>({});
 
   const { connected: wsConnected, eventLog } = useWorldSocket(worldId, {
+    onMessage: onAdvance,
     onTick,
     onShowCompleted,
     onReconnect,
@@ -173,7 +176,7 @@ export default function PromoterDashboard() {
                 >
                   Next Week
                 </button>
-                <AdvanceJobControl worldId={worldId} events={eventLog} disabled={dayActionPending} />
+                <AdvanceJobControl worldId={worldId} events={eventLog} disabled={dayActionPending} onRunningChange={setBackgroundAdvancing} />
               </>
             )}
             <NotificationBell />
@@ -237,7 +240,7 @@ export default function PromoterDashboard() {
             storylines={storylines}
             stableMemberMap={stableMemberMap}
             managerMap={managerMap}
-            loadData={loadData}
+            loadData={refreshStorylines}
             setError={setError}
             setShowStableForm={setShowStableForm}
             setShowManagerForm={setShowManagerForm}
@@ -414,7 +417,7 @@ export default function PromoterDashboard() {
             budget={budget}
             busy={dayActionPending}
             onSubmit={makeTalentOffer}
-            onRetry={loadData}
+            onRetry={refreshTalentMarket}
           />
         )}
 
@@ -428,7 +431,7 @@ export default function PromoterDashboard() {
             currentDate={worldData?.current_game_date || '2026-01-01'}
             defaultName={`${federation?.short_name || 'My'} Live Event`}
             defaultVenue={`${federation?.home_region || 'Local'} Arena`}
-            refreshShows={loadData} />
+            refreshShows={refreshShows} />
         )}
 
         {/* ========== CHAMPIONSHIPS TAB ========== */}
@@ -528,7 +531,7 @@ export default function PromoterDashboard() {
                       });
                       setShowStorylineForm(false);
                       setFormData({});
-                      await loadData();
+                      await refreshStorylines();
                     } catch (err) { setError(getErrorMessage(err)); }
                   }}
                   className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded text-sm font-medium"
@@ -594,7 +597,7 @@ export default function PromoterDashboard() {
             setShowStableForm={setShowStableForm}
             formData={formData}
             setFormData={setFormData}
-            loadData={loadData}
+            loadData={refreshStables}
             dayActionPending={dayActionPending}
             dissolveStable={dissolveStable}
             setError={setError}
@@ -616,7 +619,7 @@ export default function PromoterDashboard() {
             setShowAssignForm={setShowAssignForm}
             formData={formData}
             setFormData={setFormData}
-            loadData={loadData}
+            loadData={refreshRelationships}
             setError={setError}
           />
         )}
@@ -671,7 +674,7 @@ export default function PromoterDashboard() {
               <PickemPanel worldId={worldId} dayKey={worldData?.current_game_date} />
               <SeasonPanel worldId={worldId} dayKey={worldData?.current_game_date} />
               <HistoryPanel worldId={worldId} />
-              <MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={setTurn} />
+              <MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} turn={turn} onTurnChange={setTurn} />
               <LeaguePanel worldId={worldId} dayKey={worldData?.current_game_date} />
               <BotSeatsPanel worldId={worldId} />
               <RivalsPanel worldId={worldId} dayKey={worldData?.current_game_date} />
