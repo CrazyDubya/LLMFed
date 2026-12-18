@@ -6,8 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_write_access
+from api_gateway.dependencies import can_read_federation, require_world_write_access
 from api_gateway.security import get_current_user, TokenData
+from api_gateway.show_views import show_view
 from models.game_schemas import (
     ShowBookingRequest, ShowResponse, ShowSegmentResponse, ShowCardResponse,
     MatchResultResponse, PromoWrestlerSummary, AngleBookingRequest,
@@ -257,8 +258,9 @@ def api_get_show_card(
     segments = get_show_card(db, show_id)
     impact = show.audience_impact or {}
     house_report = impact if show.show_type == "house_show" and impact.get("house_show") else None
+    show_money = can_read_federation(db, current_user, show.world_id, show.federation_id)
     return ShowCardResponse(
-        show=ShowResponse.model_validate(show),
+        show=show_view(show, show_money),
         segments=_serialize_segments(db, show, segments, can_book=_can_book(db, current_user.user_id, show)),
         joint=_joint_info(db, show),
         house_report=house_report,
