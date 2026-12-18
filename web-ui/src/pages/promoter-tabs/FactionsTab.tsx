@@ -38,12 +38,15 @@ export default function FactionsTab({
       {/* Form Faction Button/Form */}
       <div className="flex justify-end">
         <button
+          type="button"
+          aria-expanded={showStableForm}
+          aria-controls="form-faction-panel"
           onClick={() => { setShowStableForm(!showStableForm); setFormData({}); }}
           className="px-4 py-2 bg-purple-700 hover:bg-purple-600 text-white rounded text-sm"
         >{showStableForm ? 'Cancel' : 'Form Faction'}</button>
       </div>
       {showStableForm && (
-        <div className="bg-panel rounded-lg border border-purple-800/50 p-5">
+        <div id="form-faction-panel" className="bg-panel rounded-lg border border-purple-800/50 p-5">
           <h3 className="text-purple-300 font-semibold mb-4">Form New Faction</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
             <div>
@@ -109,6 +112,7 @@ export default function FactionsTab({
             />
           </div>
           <button
+            type="button"
             disabled={!hasEnoughFoundingMembers}
             onClick={async () => {
               if (!worldId || !formData.name || !formData.leader_id) {
@@ -132,40 +136,50 @@ export default function FactionsTab({
         </div>
       )}
 
-      {stables.map(s => (
-        <div key={s.id} className="bg-panel rounded-lg border border-gray-800 overflow-hidden">
-          <div
-            className="p-4 cursor-pointer hover:bg-gray-800/60 transition-colors"
-            onClick={() => setExpandedStable(expandedStable === s.id ? null : s.id)}
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <h3 className="text-white font-bold text-lg">{s.name}</h3>
-                {s.short_name && <span className="text-xs text-gray-500">({s.short_name})</span>}
-                <AlignmentBadge alignment={s.alignment} />
-              </div>
-              <div className="flex items-center gap-4">
-                <div className="text-right">
-                  <div className="flex items-center gap-3">
-                    <HeatBar value={s.heat} label={`Heat: ${s.heat}`} />
-                    <HeatBar value={s.prestige} label={`Prestige: ${s.prestige}`} />
-                  </div>
-                  <div className="flex items-center gap-2 mt-1">
-                    <span className={`text-xs ${s.cohesion >= 60 ? 'text-green-400' : s.cohesion >= 40 ? 'text-yellow-400' : 'text-red-400'}`}>
-                      Cohesion: {s.cohesion}%
-                    </span>
-                    <span className="text-xs text-gray-500">{(s.members || []).length} members</span>
-                  </div>
+      {stables.map(s => {
+        const isExpanded = expandedStable === s.id;
+        const panelId = `faction-panel-${s.id}`;
+        return (
+          <div key={s.id} className="bg-panel rounded-lg border border-gray-800">
+            <div className="relative p-4 hover:bg-gray-800/60 transition-colors">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <h3 className="text-white font-bold text-lg">
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      aria-controls={panelId}
+                      onClick={() => setExpandedStable(isExpanded ? null : s.id)}
+                      className="text-left cursor-pointer after:absolute after:inset-0"
+                    >
+                      {s.name}
+                    </button>
+                  </h3>
+                  {s.short_name && <span className="text-xs text-gray-500">({s.short_name})</span>}
+                  <AlignmentBadge alignment={s.alignment} />
                 </div>
-                <span className="text-gray-500">{expandedStable === s.id ? '\u25B2' : '\u25BC'}</span>
+                <div className="flex items-center gap-4">
+                  <div className="text-right">
+                    <div className="flex items-center gap-3">
+                      <HeatBar value={s.heat} label={`Heat: ${s.heat}`} />
+                      <HeatBar value={s.prestige} label={`Prestige: ${s.prestige}`} />
+                    </div>
+                    <div className="flex items-center gap-2 mt-1">
+                      <span className={`text-xs ${s.cohesion >= 60 ? 'text-green-400' : s.cohesion >= 40 ? 'text-yellow-400' : 'text-red-400'}`}>
+                        Cohesion: {s.cohesion}%
+                      </span>
+                      <span className="text-xs text-gray-500">{(s.members || []).length} members</span>
+                    </div>
+                  </div>
+                  <span aria-hidden="true" className="text-gray-500">{isExpanded ? '\u25B2' : '\u25BC'}</span>
+                </div>
               </div>
+              {s.catchphrase && <p className="text-sm text-gray-400 italic mt-1">"{s.catchphrase}"</p>}
+              {s.manager_name && <p className="text-xs text-cyan-400 mt-1">Managed by: {s.manager_name}</p>}
             </div>
-            {s.catchphrase && <p className="text-sm text-gray-400 italic mt-1">"{s.catchphrase}"</p>}
-            {s.manager_name && <p className="text-xs text-cyan-400 mt-1">Managed by: {s.manager_name}</p>}
-          </div>
 
-          {expandedStable === s.id && (
-            <div className="border-t border-gray-800 p-4">
+            {isExpanded && (
+              <div id={panelId} className="border-t border-gray-800 p-4">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-gray-400 text-xs">
@@ -209,6 +223,7 @@ export default function FactionsTab({
                   ))}
                 </select>
                 <button
+                  type="button"
                   onClick={async () => {
                     const wid = formData[`add_to_${s.id}`];
                     if (!wid) return;
@@ -229,9 +244,10 @@ export default function FactionsTab({
                 />
               </div>
             </div>
-          )}
-        </div>
-      ))}
+            )}
+          </div>
+        );
+      })}
       {stables.length === 0 && (
         <div className="text-center text-gray-500 py-8">No factions formed yet. Create stables to unlock faction warfare!</div>
       )}
