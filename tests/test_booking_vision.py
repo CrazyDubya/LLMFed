@@ -360,8 +360,10 @@ def calendar_client(db_session, monkeypatch):
 
 def test_public_ppv_calendar_only_shows_upcoming_unlinked_events_with_inked_matches(db_session, calendar_client):
     from game_service.show_service import create_show
+    from models.core_models import WorldSpectatorDB
 
     world = _create_world(db_session)
+    db_session.add(WorldSpectatorDB(world_id=world.id, user_id="owner"))
     fed = _create_fed(db_session, name="Watch Federation")
     outsiders_world = WorldDB(
         id="world2", name="Another World", current_game_date=world.current_game_date,
@@ -405,8 +407,10 @@ def test_public_ppv_calendar_only_shows_upcoming_unlinked_events_with_inked_matc
 
 def test_npc_go_home_ink_persists_and_announces_main_event_and_undercard(db_session, calendar_client):
     from game_service.world_ticker import WorldTicker
+    from models.core_models import WorldSpectatorDB
 
     world = _create_world(db_session, date="2026-01-18")
+    db_session.add(WorldSpectatorDB(world_id=world.id, user_id="owner"))
     fed = _create_fed(db_session, name="NPC Wrestling")
     main = [_create_wrestler(db_session, name=name) for name in ("Ace Iron", "Duke Storm")]
     undercard = [_create_wrestler(db_session, name=name) for name in ("Jane Steel", "Tara Storm")]

@@ -9,10 +9,11 @@ from sqlalchemy.orm import sessionmaker
 
 from agent_service.database import get_db_sync
 from api_gateway.main import app
-from api_gateway.security import get_current_user
+from api_gateway.security import TokenData, get_current_user
 from game_service import fan_voice_service, intent_service, llm_policy, news_service, show_service
 from game_service.show_simulation_service import simulate_show
 from game_service.world_service import create_world
+from models.core_models import WorldSpectatorDB
 from models.game_models import (
     Base,
     ChampionshipDB,
@@ -215,9 +216,10 @@ def news_client(tmp_path, monkeypatch):
             yield session
 
     monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_db)
-    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: "spectator")
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(user_id="spectator"))
     with sessions() as session:
         session.add(WorldDB(id="w", name="News World", current_game_date="2026-01-01"))
+        session.add(WorldSpectatorDB(world_id="w", user_id="spectator"))
         for n, (category, related) in enumerate([
             ("show_results", ["show-1"]),
             ("fan_review", ["show-1", "fed-1"]),
