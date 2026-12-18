@@ -11,7 +11,7 @@ from api_gateway.main import app
 from api_gateway.security import create_access_token
 from core_engine.match_aftermath import process_match_aftermath
 from models.db_models import Base
-from models.game_models import ChampionshipDB, ChampionshipHistoryDB, UserDB
+from models.game_models import ChampionshipDB, ChampionshipHistoryDB, ContractDB, UserDB
 from tests.test_phase3 import (
     _create_completed_match, _create_fed, _create_world, _create_wrestler,
 )
@@ -29,14 +29,30 @@ async def history_client(tmp_path, monkeypatch):
         db.add(UserDB(id="viewer", username="viewer", email="viewer@example.test", password_hash="unused"))
         _create_world(db)
         fed = _create_fed(db)
+        rival_fed = _create_fed(db, name="RivalFed")
         ivy = _create_wrestler(db, name="Ivy Steel")
         nova = _create_wrestler(db, name="Nova Reyes")
+        outsider = _create_wrestler(db, name="Atlas Vance")
+        db.add_all([
+            ContractDB(
+                world_id="world1", wrestler_id=nova.id, federation_id=fed.id,
+                salary_weekly=1000, start_date="2026-01-01", status="active",
+            ),
+            ContractDB(
+                world_id="world1", wrestler_id=outsider.id, federation_id=rival_fed.id,
+                salary_weekly=1000, start_date="2026-01-01", status="active",
+            ),
+        ])
         world = ChampionshipDB(
             id="world-title", world_id="world1", federation_id=fed.id, name="World Championship",
             current_holder_id=ivy.id, current_reign_start="2026-01-01", defenses=0,
         )
+        openweight = ChampionshipDB(
+            id="openweight-title", world_id="world1", federation_id=fed.id, name="Openweight Championship",
+            current_holder_id=outsider.id, current_reign_start="2026-01-01", defenses=2,
+        )
         tv = ChampionshipDB(id="tv-title", world_id="world1", federation_id=fed.id, name="TV Championship")
-        db.add_all([world, tv])
+        db.add_all([world, openweight, tv])
         db.flush()
         db.add(ChampionshipHistoryDB(
             championship_id=world.id, wrestler_id=ivy.id, reign_start="2026-01-01", defenses=0,
@@ -49,7 +65,7 @@ async def history_client(tmp_path, monkeypatch):
             )
             process_match_aftermath(db, match, game_date)
             db.flush()
-        ids = {"ivy": ivy.id, "nova": nova.id}
+        ids = {"fed": fed.id, "ivy": ivy.id, "nova": nova.id, "outsider": outsider.id}
 
     def override_db_sync():
         with sessions() as db:
@@ -104,3 +120,16 @@ def test_unknown_title_is_not_found(history_client):
     response = client.get("/game/championships/missing/history", headers=headers)
     assert response.status_code == 404
     assert response.json()["message"] == "Championship not found"
+
+
+def test_list_championships_includes_holder_name_for_roster_outside_and_vacant(history_client):
+    client, headers, ids = history_client
+    response = client.get(f"/game/federations/{ids['fed']}/championships", headers=headers)
+    assert response.status_code == 200, response.text
+    by_id = {c["id"]: c for c in response.json()}
+    assert by_id["world-title"]["current_holder_id"] == ids["nova"]
+    assert by_id["world-title"]["holder_name"] == "Nova Reyes"
+    assert by_id["openweight-title"]["current_holder_id"] == ids["outsider"]
+    assert by_id["openweight-title"]["holder_name"] == "Atlas Vance"
+    assert by_id["tv-title"]["current_holder_id"] is None
+    assert by_id["tv-title"]["holder_name"] is None

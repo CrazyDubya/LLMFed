@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, type AdvanceJob } from '../api/client';
 import type { WorldEvent } from '../hooks/useWorldSocket';
 import { getErrorMessage } from '../utils/errors';
@@ -8,6 +8,8 @@ interface Props {
   /** The world's live feed, newest first. Progress arrives as `advance` messages. */
   events: WorldEvent[];
   disabled?: boolean;
+  /** Notifies the parent when a background advance job starts or stops running. */
+  onRunningChange?: (running: boolean) => void;
 }
 
 /** Keep whichever copy of the same job is further along. */
@@ -24,10 +26,21 @@ function outcome(job: AdvanceJob): string {
 }
 
 /** Advance to the day before the next PPV, in the background, with a progress bar and Stop. */
-export default function AdvanceJobControl({ worldId, events, disabled }: Props) {
+export default function AdvanceJobControl({ worldId, events, disabled, onRunningChange }: Props) {
   const [job, setJob] = useState<AdvanceJob | null>(null);
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
+  const onRunningChangeRef = useRef(onRunningChange);
+  onRunningChangeRef.current = onRunningChange;
+
+  const isRunning = job?.status === 'running';
+  useEffect(() => {
+    onRunningChangeRef.current?.(isRunning);
+  }, [isRunning]);
+
+  useEffect(() => () => {
+    onRunningChangeRef.current?.(false);
+  }, []);
 
   // Pick up an advance that was already running, say after a reload.
   useEffect(() => {

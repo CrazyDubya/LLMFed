@@ -1652,6 +1652,7 @@ export interface Championship {
   id: string;
   name: string;
   current_holder_id: string | null;
+  holder_name?: string | null;
   prestige: number;
   prestige_label?: string;
   defenses: number;
