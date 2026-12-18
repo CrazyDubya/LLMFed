@@ -1,6 +1,10 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
 import { AlignmentBadge, HeatBar } from '../../components/ui';
+import StorylineResolveForm from '../../components/StorylineResolveForm';
+import { formatStorylineType } from '../../utils/storylines';
 import type { Wrestler, TabKey } from '../PromoterDashboard';
 
 interface WarRoomTabProps {
@@ -27,6 +31,9 @@ export default function WarRoomTab({
   setShowStableForm, setShowManagerForm, setShowStorylineForm, setShowAssignForm,
   setFormData, setTab,
 }: WarRoomTabProps) {
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const [pendingId, setPendingId] = useState<string | null>(null);
+
   return (
     <div className="space-y-6">
       {/* Quick Stats Row */}
@@ -105,61 +112,103 @@ export default function WarRoomTab({
           <h3 className="text-white font-semibold mb-4">Storyline Heat Tracker</h3>
           <div className="space-y-2">
             {storylines.filter(s => s.status !== 'resolved').sort((a: any, b: any) => b.heat - a.heat).map((sl: any) => (
-              <div key={sl.id} className="flex items-center gap-3 p-2 rounded hover:bg-surface/50">
-                <span className={`px-2 py-0.5 rounded text-xs ${
-                  sl.status === 'climax' ? 'bg-red-900/50 text-red-300' :
-                  sl.status === 'active' ? 'bg-green-900/50 text-green-300' :
-                  'bg-yellow-900/50 text-yellow-300'
-                }`}>{sl.status}</span>
-                <span className="text-white text-sm flex-1">{sl.name}</span>
-                <span className={`text-xs px-2 py-0.5 rounded ${
-                  sl.storyline_type === 'faction_war' ? 'bg-purple-900/50 text-purple-300' :
-                  sl.storyline_type === 'power_struggle' ? 'bg-orange-900/50 text-orange-300' :
-                  'bg-gray-700 text-gray-300'
-                }`}>{sl.storyline_type.replace(/_/g, ' ')}</span>
-                <div className="w-24">
-                  <div className="bg-gray-800 rounded-full h-2">
-                    <div className={`h-2 rounded-full ${sl.heat >= 70 ? 'bg-red-500' : sl.heat >= 40 ? 'bg-amber-500' : 'bg-gray-500'}`}
-                      style={{ width: `${sl.heat}%` }} />
+              <div key={sl.id} className="p-2 rounded hover:bg-surface/50">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className={`px-2 py-0.5 rounded text-xs ${
+                    sl.status === 'climax' ? 'bg-red-900/50 text-red-300' :
+                    sl.status === 'active' ? 'bg-green-900/50 text-green-300' :
+                    'bg-yellow-900/50 text-yellow-300'
+                  }`}>{sl.status}</span>
+                  <Link to={`/feuds/${sl.id}`} className="text-white text-sm flex-1 hover:text-amber-300 hover:underline">
+                    {sl.name}
+                  </Link>
+                  <span className={`text-xs px-2 py-0.5 rounded ${
+                    sl.storyline_type === 'faction_war' ? 'bg-purple-900/50 text-purple-300' :
+                    sl.storyline_type === 'power_struggle' ? 'bg-orange-900/50 text-orange-300' :
+                    'bg-gray-700 text-gray-300'
+                  }`}>{formatStorylineType(sl.storyline_type)}</span>
+                  <div className="w-24">
+                    <div className="bg-gray-800 rounded-full h-2">
+                      <div className={`h-2 rounded-full ${sl.heat >= 70 ? 'bg-red-500' : sl.heat >= 40 ? 'bg-amber-500' : 'bg-gray-500'}`}
+                        style={{ width: `${sl.heat}%` }} />
+                    </div>
+                  </div>
+                  <span className="text-xs text-gray-400 w-6">{sl.heat}</span>
+                  <div className="flex gap-1">
+                    {sl.status !== 'climax' && (
+                      <button
+                        type="button"
+                        disabled={pendingId === sl.id}
+                        onClick={async () => {
+                          setPendingId(sl.id);
+                          try {
+                            await api.advanceStoryline(sl.id, { heat_boost: 10 });
+                            await loadData();
+                          } catch (err) { setError(getErrorMessage(err)); }
+                          finally { setPendingId(null); }
+                        }}
+                        className="px-2 py-0.5 text-xs bg-amber-800 hover:bg-amber-700 disabled:bg-gray-700 text-amber-200 rounded"
+                        title="Boost heat +10"
+                      >+Heat</button>
+                    )}
+                    {sl.status === 'brewing' && (
+                      <button
+                        type="button"
+                        disabled={pendingId === sl.id}
+                        onClick={async () => {
+                          setPendingId(sl.id);
+                          try {
+                            await api.advanceStoryline(sl.id, { status: 'active' });
+                            await loadData();
+                          } catch (err) { setError(getErrorMessage(err)); }
+                          finally { setPendingId(null); }
+                        }}
+                        className="px-2 py-0.5 text-xs bg-green-800 hover:bg-green-700 disabled:bg-gray-700 text-green-200 rounded"
+                      >Activate</button>
+                    )}
+                    {sl.status === 'active' && (
+                      <button
+                        type="button"
+                        disabled={pendingId === sl.id}
+                        onClick={async () => {
+                          setPendingId(sl.id);
+                          try {
+                            await api.advanceStoryline(sl.id, { status: 'climax' });
+                            await loadData();
+                          } catch (err) { setError(getErrorMessage(err)); }
+                          finally { setPendingId(null); }
+                        }}
+                        className="px-2 py-0.5 text-xs bg-red-800 hover:bg-red-700 disabled:bg-gray-700 text-red-200 rounded"
+                      >Climax</button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={pendingId === sl.id}
+                      onClick={() => setResolvingId(resolvingId === sl.id ? null : sl.id)}
+                      className="px-2 py-0.5 text-xs bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 text-amber-200 rounded"
+                    >Resolve</button>
                   </div>
                 </div>
-                <span className="text-xs text-gray-400 w-6">{sl.heat}</span>
-                <div className="flex gap-1">
-                  {sl.status !== 'climax' && (
-                    <button
-                      onClick={async () => {
-                        try {
-                          await api.advanceStoryline(sl.id, { heat_boost: 10 });
-                          await loadData();
-                        } catch (err) { setError(getErrorMessage(err)); }
-                      }}
-                      className="px-2 py-0.5 text-xs bg-amber-800 hover:bg-amber-700 text-amber-200 rounded"
-                      title="Boost heat +10"
-                    >+Heat</button>
-                  )}
-                  {sl.status === 'brewing' && (
-                    <button
-                      onClick={async () => {
-                        try {
-                          await api.advanceStoryline(sl.id, { status: 'active' });
-                          await loadData();
-                        } catch (err) { setError(getErrorMessage(err)); }
-                      }}
-                      className="px-2 py-0.5 text-xs bg-green-800 hover:bg-green-700 text-green-200 rounded"
-                    >Activate</button>
-                  )}
-                  {sl.status === 'active' && (
-                    <button
-                      onClick={async () => {
-                        try {
-                          await api.advanceStoryline(sl.id, { status: 'climax' });
-                          await loadData();
-                        } catch (err) { setError(getErrorMessage(err)); }
-                      }}
-                      className="px-2 py-0.5 text-xs bg-red-800 hover:bg-red-700 text-red-200 rounded"
-                    >Climax</button>
-                  )}
-                </div>
+                {resolvingId === sl.id && (
+                  <StorylineResolveForm
+                    storylineName={sl.name}
+                    initialNote={sl.planned_blowoff}
+                    saving={pendingId === sl.id}
+                    onCancel={() => setResolvingId(null)}
+                    onConfirm={async (resolution) => {
+                      setPendingId(sl.id);
+                      try {
+                        await api.advanceStoryline(sl.id, {
+                          status: 'resolved',
+                          ...(resolution ? { resolution } : {}),
+                        });
+                        setResolvingId(null);
+                        await loadData();
+                      } catch (err) { setError(getErrorMessage(err)); }
+                      finally { setPendingId(null); }
+                    }}
+                  />
+                )}
               </div>
             ))}
           </div>

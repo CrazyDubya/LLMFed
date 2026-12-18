@@ -1,11 +1,15 @@
+import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '../api/client';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, type StorylineUpdateRequest } from '../api/client';
 import { recordLine } from '../utils/feud';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
+import { formatStorylineType } from '../utils/storylines';
 import { useGame } from '../context/GameContext';
 import WrestlerLink from '../components/WrestlerLink';
+import StorylineEditForm from '../components/StorylineEditForm';
+import StorylineResolveForm from '../components/StorylineResolveForm';
 
 const KIND_LABEL: Record<string, string> = {
   start: 'Start',
@@ -19,12 +23,50 @@ const KIND_LABEL: Record<string, string> = {
 /** A feud told in order, with its "previously on" packages. */
 export default function FeudPage() {
   const { storylineId } = useParams<{ storylineId: string }>();
-  const back = backTarget(useGame().playerType);
+  const { playerType, federationId } = useGame();
+  const back = backTarget(playerType);
+  const queryClient = useQueryClient();
+
+  const [editing, setEditing] = useState(false);
+  const [resolving, setResolving] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [actionError, setActionError] = useState('');
+
   const { data: story, error, isLoading } = useQuery({
     queryKey: ['feud-story', storylineId],
     queryFn: ({ signal }) => api.getFeudStory(storylineId!, signal),
     enabled: !!storylineId,
   });
+
+  const canEdit =
+    playerType === 'promoter' &&
+    Boolean(story) &&
+    (story!.can_edit !== undefined
+      ? story!.can_edit
+      : Boolean(federationId && story!.federation_id === federationId));
+
+  const rosterFedId = story?.federation_id || federationId;
+  const { data: roster = [] } = useQuery({
+    queryKey: ['federation-roster', rosterFedId],
+    queryFn: () => api.getRoster(rosterFedId!),
+    enabled: editing && canEdit && Boolean(rosterFedId),
+  });
+
+  const mutateStoryline = async (payload: StorylineUpdateRequest) => {
+    if (!storylineId) return;
+    setSaving(true);
+    setActionError('');
+    try {
+      await api.advanceStoryline(storylineId, payload);
+      setEditing(false);
+      setResolving(false);
+      await queryClient.invalidateQueries({ queryKey: ['feud-story', storylineId] });
+    } catch (err) {
+      setActionError(getErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   if (isLoading) return <div className="min-h-screen bg-surface p-6 text-gray-400">Loading the feud…</div>;
   if (error || !story) {
@@ -35,12 +77,25 @@ export default function FeudPage() {
     );
   }
 
+  const participants = story.participants && story.participants.length > 0
+    ? story.participants
+    : story.sides.map((s, idx) => ({
+      wrestler_id: s.wrestler_id,
+      wrestler_name: s.name,
+      role: idx === 0 ? 'protagonist' : idx === 1 ? 'antagonist' : 'ally',
+    }));
+
   return (
     <div className="min-h-screen bg-surface">
       <div className="max-w-3xl mx-auto px-4 py-6 sm:px-6 space-y-4">
         <Link to={back.to} className="text-sm text-gray-400 hover:text-gray-200">{back.label}</Link>
         <header>
-          <h1 className="text-2xl font-bold text-amber-400">{story.name}</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-bold text-amber-400">{story.name}</h1>
+            <span className="px-2 py-0.5 rounded text-xs bg-gray-800 text-gray-300">
+              {formatStorylineType(story.storyline_type)}
+            </span>
+          </div>
           <p className="text-sm text-gray-400">
             {story.sides.map((side, i) => (
               <span key={side.wrestler_id}>
@@ -51,7 +106,97 @@ export default function FeudPage() {
             {' · '}{story.status} · heat {story.heat}
           </p>
           <p className="text-sm text-gray-200 mt-1" data-testid="feud-record">{recordLine(story)}</p>
+          {story.description && (
+            <p className="text-sm text-gray-300 mt-2">{story.description}</p>
+          )}
+          {story.status !== 'resolved' && story.planned_blowoff && (
+            <p className="text-xs text-gray-400 mt-1">Planned blowoff: {story.planned_blowoff}</p>
+          )}
+          {story.status === 'resolved' && (story.resolution || story.end_date) && (
+            <p className="text-sm text-amber-300 mt-2" data-testid="feud-resolution">
+              Ended{story.end_date ? ` ${story.end_date}` : ''}: {story.resolution || 'Resolved'}
+            </p>
+          )}
         </header>
+
+        {canEdit && story.status !== 'resolved' && (
+          <section aria-label="Promoter storyline controls" className="rounded-lg border border-gray-800 bg-panel p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => mutateStoryline({ heat_boost: 10 })}
+                className="px-2.5 py-1 text-xs bg-amber-800 hover:bg-amber-700 disabled:bg-gray-700 text-amber-100 rounded"
+              >+Heat</button>
+              {story.status === 'brewing' && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => mutateStoryline({ status: 'active' })}
+                  className="px-2.5 py-1 text-xs bg-green-800 hover:bg-green-700 disabled:bg-gray-700 text-green-100 rounded"
+                >Activate</button>
+              )}
+              {story.status === 'active' && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => mutateStoryline({ status: 'climax' })}
+                  className="px-2.5 py-1 text-xs bg-red-800 hover:bg-red-700 disabled:bg-gray-700 text-red-100 rounded"
+                >Climax</button>
+              )}
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setEditing(false);
+                  setResolving(prev => !prev);
+                }}
+                className="px-2.5 py-1 text-xs bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 text-amber-200 rounded"
+              >Resolve</button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setResolving(false);
+                  setEditing(prev => !prev);
+                }}
+                className="px-2.5 py-1 text-xs bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 text-gray-100 rounded"
+              >{editing ? 'Close Edit' : 'Edit'}</button>
+            </div>
+            {actionError && (
+              <p role="alert" className="mt-2 text-xs text-red-400">{actionError}</p>
+            )}
+            {resolving && (
+              <StorylineResolveForm
+                storylineName={story.name}
+                initialNote={story.planned_blowoff}
+                saving={saving}
+                onCancel={() => setResolving(false)}
+                onConfirm={async (resolution) => {
+                  await mutateStoryline({
+                    status: 'resolved',
+                    ...(resolution ? { resolution } : {}),
+                  });
+                }}
+              />
+            )}
+            {editing && (
+              <StorylineEditForm
+                initial={{
+                  name: story.name,
+                  storyline_type: story.storyline_type,
+                  description: story.description,
+                  planned_blowoff: story.planned_blowoff,
+                  participants,
+                }}
+                roster={roster}
+                saving={saving}
+                onCancel={() => setEditing(false)}
+                onSave={mutateStoryline}
+              />
+            )}
+          </section>
+        )}
 
         {story.packages.length > 0 && (
           <section aria-label="Previously on" className="space-y-2">
