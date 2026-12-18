@@ -7,7 +7,7 @@ import { api, type Player, type PlayerOptions } from '../api/client';
 import InviteJoin from '../components/InviteJoin';
 import WorldStartPicker, { type WorldStart } from '../components/WorldStartPicker';
 import { HISTORY_CHOICES } from '../utils/history';
-import { EmptyState, Tabs, tabPanelProps } from '../components/ui';
+import { EmptyState, Tabs, cx, inputClass, tabPanelProps } from '../components/ui';
 import { inviteCodeFrom } from '../utils/inviteLink';
 import { getErrorMessage } from '../utils/errors';
 
@@ -42,7 +42,7 @@ function InviteLookup({ purpose }: { purpose: 'join' | 'watch' }) {
             type="text"
             value={text}
             onChange={e => setText(e.target.value)}
-            className="min-w-0 flex-1 p-2.5 bg-surface border border-gray-700 rounded text-white text-sm focus:border-amber-500 focus:outline-none"
+            className={cx(inputClass, 'min-w-0 flex-1 py-2.5 text-sm')}
             placeholder="Paste what the host sent you"
           />
           <button
@@ -208,7 +208,7 @@ export default function GameSetupPage() {
           />
         )}
 
-        <div {...tabPanelProps(current, 'setup')} className="focus:outline-none">
+        <div {...tabPanelProps(current, 'setup')}>
         {current === 'continue' && !hasSomethingToContinue && (
           <EmptyState
             title="Nothing to continue yet"
@@ -363,7 +363,7 @@ export default function GameSetupPage() {
             type="text"
             value={worldName}
             onChange={e => setWorldName(e.target.value)}
-            className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+            className={cx(inputClass, 'py-3')}
             placeholder="Name your wrestling world..."
           />
           <label className="mt-3 flex items-start gap-2 text-sm text-gray-300 cursor-pointer">
@@ -401,7 +401,7 @@ export default function GameSetupPage() {
               id="history-years"
               value={historyYears}
               onChange={e => setHistoryYears(Number(e.target.value))}
-              className="w-full p-2 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+              className={inputClass}
             >
               {HISTORY_CHOICES.map(c => <option key={c.years} value={c.years}>{c.label}</option>)}
             </select>
@@ -457,7 +457,7 @@ export default function GameSetupPage() {
                   type="text"
                   value={fedName}
                   onChange={e => setFedName(e.target.value)}
-                  className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+                  className={cx(inputClass, 'py-3')}
                   placeholder="e.g. Apex Pro Wrestling"
                 />
               </div>
@@ -466,7 +466,7 @@ export default function GameSetupPage() {
                 <textarea id="setup-description"
                   value={fedDesc}
                   onChange={e => setFedDesc(e.target.value)}
-                  className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none h-24 resize-none"
+                  className={cx(inputClass, 'py-3 h-24 resize-none')}
                   placeholder="A new indie promotion focused on..."
                 />
               </div>
@@ -495,7 +495,7 @@ export default function GameSetupPage() {
                   type="text"
                   value={wrestlerName}
                   onChange={e => setWrestlerName(e.target.value)}
-                  className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+                  className={cx(inputClass, 'py-3')}
                   placeholder="e.g. Thunder Rose"
                 />
               </div>
@@ -504,7 +504,7 @@ export default function GameSetupPage() {
                 <textarea id="setup-gimmick-character"
                   value={wrestlerGimmick}
                   onChange={e => setWrestlerGimmick(e.target.value)}
-                  className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none h-20 resize-none"
+                  className={cx(inputClass, 'py-3 h-20 resize-none')}
                   placeholder="A fierce competitor who..."
                 />
               </div>
@@ -514,7 +514,7 @@ export default function GameSetupPage() {
                   <select id="setup-wrestling-style"
                     value={wrestlerStyle}
                     onChange={e => setWrestlerStyle(e.target.value)}
-                    className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+                    className={cx(inputClass, 'py-3')}
                   >
                     <option value="allrounder">All-Rounder</option>
                     <option value="technical">Technical</option>
@@ -529,7 +529,7 @@ export default function GameSetupPage() {
                   <select id="setup-alignment"
                     value={alignment}
                     onChange={e => setAlignment(e.target.value)}
-                    className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+                    className={cx(inputClass, 'py-3')}
                   >
                     <option value="face">Face (Fan Favorite)</option>
                     <option value="heel">Heel (Villain)</option>
@@ -541,7 +541,7 @@ export default function GameSetupPage() {
                   <select id="setup-division"
                     value={division}
                     onChange={e => setDivision(e.target.value as 'male' | 'female' | 'non_binary')}
-                    className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+                    className={cx(inputClass, 'py-3')}
                   >
                     <option value="male">Men's</option>
                     <option value="female">Women's</option>

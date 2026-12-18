@@ -3,7 +3,7 @@ import { cx } from './cx';
 
 /** Shared look for text inputs and selects. */
 export const inputClass =
-  'w-full px-3 py-2 bg-surface border border-gray-700 rounded text-gray-100 placeholder-gray-500 focus:outline-none focus:border-amber-500';
+  'w-full px-3 py-2 bg-surface border border-gray-700 rounded text-gray-100 placeholder-gray-500 focus:border-amber-400';
 
 export interface FieldProps {
   label: ReactNode;

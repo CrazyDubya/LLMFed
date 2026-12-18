@@ -23,7 +23,7 @@ import MultiplayerPanel from '../components/MultiplayerPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import PromoBattlePanel from '../components/PromoBattlePanel';
 import HistoryPanel from '../components/HistoryPanel';
-import { Tabs, tabPanelProps } from '../components/ui';
+import { Tabs, cx, inputClass, tabPanelProps } from '../components/ui';
 import NotificationBell from '../components/NotificationBell';
 
 const goalLabels = new Map([
@@ -233,7 +233,7 @@ export default function WrestlerDashboard() {
           onChange={setTab}
         />
 
-        <div {...tabPanelProps(tab, 'wrestler')} className="focus:outline-none">
+        <div {...tabPanelProps(tab, 'wrestler')}>
         {/* Stats Tab */}
         {tab === 'stats' && stats && (
           <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2">
@@ -315,7 +315,7 @@ export default function WrestlerDashboard() {
               aria-label="Stat to train"
               value={trainingStat}
               onChange={e => setTrainingStat(e.target.value)}
-              className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none mb-4"
+              className={cx(inputClass, 'py-3 mb-4')}
             >
               <optgroup label="In-Ring">
                 <option value="power">Power</option>

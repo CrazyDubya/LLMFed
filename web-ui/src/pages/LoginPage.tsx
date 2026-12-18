@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { getErrorMessage } from '../utils/errors';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { cx, inputClass } from '../components/ui';
 
 /** Only same-site paths, so a crafted link can't send someone elsewhere after sign-in. */
 function returnPath(state: unknown): string {
@@ -68,7 +69,7 @@ export default function LoginPage() {
                 placeholder="Email"
                 value={email}
                 onChange={e => setEmail(e.target.value)}
-                className="w-full p-3 bg-surface border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+                className={cx(inputClass, 'py-3')}
                 required
               />
             )}
@@ -78,7 +79,7 @@ export default function LoginPage() {
                 placeholder="Username"
               value={username}
               onChange={e => setUsername(e.target.value)}
-              className="w-full p-3 bg-surface border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+              className={cx(inputClass, 'py-3')}
               required
             />
             <input
@@ -87,7 +88,7 @@ export default function LoginPage() {
                 placeholder="Password"
               value={password}
               onChange={e => setPassword(e.target.value)}
-              className="w-full p-3 bg-surface border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+              className={cx(inputClass, 'py-3')}
               required
             />
             {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
