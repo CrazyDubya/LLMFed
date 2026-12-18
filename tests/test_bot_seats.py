@@ -171,6 +171,7 @@ def test_bot_runs_its_own_promotion_only(env):
     ("POST", "/game/worlds/{w}/invites"),
     ("GET", "/game/worlds/{w}/invites"),
     ("GET", "/game/auth/me"),
+    ("GET", "/game/analytics/llm-usage"),
     ("POST", "/game/snapshots"),
     ("POST", "/game/snapshots/restore"),
 ])
@@ -180,6 +181,12 @@ def test_bot_is_refused_outside_its_seat(env, method, path):
     token = _bot(call, world_id)["token"]
     response = call(method, path.format(w=world_id), token=token, json={})
     assert response.status_code == 403, (method, path, response.status_code, response.text)
+
+
+def test_bot_read_denylist_blocks_global_llm_usage():
+    assert bots.allowed("GET", "/game/analytics/llm-usage", "w1", "f1") is False
+    assert bots.allowed("GET", "/game/analytics/llm-usage/", "w1", "f1") is False
+    assert bots.allowed("GET", "/game/analytics/world/w1/summary", "w1", "f1") is True
 
 
 def test_bad_tokens_are_refused(env):
