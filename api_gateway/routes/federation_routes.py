@@ -8,7 +8,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import can_read_federation, require_federation_read_access, require_world_write_access
+from api_gateway.dependencies import (
+    can_read_federation, require_federation_read_access, require_world_read_access, require_world_write_access,
+)
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     AudienceCurrent,
@@ -64,6 +66,7 @@ def api_list_federations(
 ):
     """List all federations in a world. Each one's money only for those who can read it:
     its own promoter, or any player in the world for an AI-run federation."""
+    require_world_read_access(db, current_user, world_id, allow_spectator=True)
     feds = get_world_federations(db, world_id)
     return [_federation_view(f, can_read_federation(db, current_user, world_id, f.id)) for f in feds]
 
@@ -79,6 +82,7 @@ def api_get_federation(
         fed = get_federation(db, federation_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    require_world_read_access(db, current_user, fed.world_id, allow_spectator=True)
     return _federation_view(fed, can_read_federation(db, current_user, fed.world_id, fed.id))
 
 
@@ -89,6 +93,11 @@ def api_get_roster(
     db: Session = Depends(get_db_sync),
 ):
     """Get a federation's roster."""
+    try:
+        fed = get_federation(db, federation_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    require_world_read_access(db, current_user, fed.world_id, allow_spectator=True)
     wrestlers = get_roster(db, federation_id)
     return [WrestlerResponse.model_validate(w) for w in wrestlers]
 
@@ -176,6 +185,7 @@ def api_list_free_agents(
     db: Session = Depends(get_db_sync),
 ):
     """List free agent wrestlers in a world."""
+    require_world_read_access(db, current_user, world_id, allow_spectator=True)
     wrestlers = get_free_agents(db, world_id)
     return [WrestlerResponse.model_validate(w) for w in wrestlers]
 
@@ -328,6 +338,11 @@ def api_list_shows(
     db: Session = Depends(get_db_sync),
 ):
     """List federation shows. Booking order puts upcoming, unfinished shows first, soonest first."""
+    try:
+        fed = get_federation(db, federation_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    require_world_read_access(db, current_user, fed.world_id, allow_spectator=True)
     query = db.query(ShowDB).filter(ShowDB.federation_id == federation_id)
     if order == "booking":
         query = query.join(WorldDB, WorldDB.id == ShowDB.world_id)
@@ -364,6 +379,11 @@ def api_list_championships(
     db: Session = Depends(get_db_sync),
 ):
     """List championships for a federation."""
+    try:
+        fed = get_federation(db, federation_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    require_world_read_access(db, current_user, fed.world_id, allow_spectator=True)
     champs = db.query(ChampionshipDB).filter(
         ChampionshipDB.federation_id == federation_id,
         ChampionshipDB.is_active,
@@ -379,8 +399,10 @@ def api_championship_history(
     db: Session = Depends(get_db_sync),
 ):
     """List a championship's reigns, newest first."""
-    if not db.query(ChampionshipDB.id).filter(ChampionshipDB.id == championship_id).first():
+    champ = db.get(ChampionshipDB, championship_id)
+    if champ is None:
         raise HTTPException(status_code=404, detail="Championship not found")
+    require_world_read_access(db, current_user, champ.world_id, allow_spectator=True)
     rows = (
         db.query(ChampionshipHistoryDB, GameWrestlerDB.name)
         .outerjoin(GameWrestlerDB, GameWrestlerDB.id == ChampionshipHistoryDB.wrestler_id)

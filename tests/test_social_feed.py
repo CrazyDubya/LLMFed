@@ -13,7 +13,7 @@ from game_service import news_service
 from models.db_models import Base
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, PlayerDB, SocialMediaPostDB, UserDB, WorldDB,
-    WorldNewsDB, WrestlerIntentDB,
+    WorldNewsDB, WorldSpectatorDB, WrestlerIntentDB,
 )
 
 DATE = "2026-04-05"
@@ -30,7 +30,7 @@ async def world(tmp_path, monkeypatch):
     tokens = {}
     with sessions.begin() as db:
         users = {name: UserDB(username=name, email=f"{name}@example.test", password_hash="unused")
-                 for name in ("worker", "outsider")}
+                 for name in ("worker", "watcher", "outsider")}
         db.add_all([*users.values(), WorldDB(id="w", name="Feed", current_game_date=DATE)])
         db.flush()
         db.add_all([
@@ -52,6 +52,7 @@ async def world(tmp_path, monkeypatch):
             ContractDB(world_id="w", federation_id="home", wrestler_id="mine", start_date="2026-01-01"),
             ContractDB(world_id="w", federation_id="away", wrestler_id="abroad", start_date="2026-01-01"),
             PlayerDB(user_id=users["worker"].id, world_id="w", player_type="wrestler", wrestler_id="mine"),
+            WorldSpectatorDB(world_id="w", user_id=users["watcher"].id),
             WrestlerIntentDB(world_id="w", federation_id="home", wrestler_id="foe", intent_type="title_shot",
                              source="agent", status="denied", created_date="2026-04-01",
                              resolved_date="2026-04-02"),
@@ -125,19 +126,19 @@ def test_one_dirt_sheet_per_week(world):
 
 def test_feed_is_newest_first_and_paged(world):
     client, tokens, _sessions = world
-    first = client.get("/game/worlds/w/social?page_size=2", headers=tokens["outsider"]).json()
+    first = client.get("/game/worlds/w/social?page_size=2", headers=tokens["watcher"]).json()
     assert first["total"] == 5
     assert [p["id"] for p in first["posts"]] == ["p5", "p4"]
-    third = client.get("/game/worlds/w/social?page_size=2&page=3", headers=tokens["outsider"]).json()
+    third = client.get("/game/worlds/w/social?page_size=2&page=3", headers=tokens["watcher"]).json()
     assert [p["id"] for p in third["posts"]] == ["p1"]
-    assert client.get("/game/worlds/w/social?page_size=51", headers=tokens["outsider"]).status_code == 422
+    assert client.get("/game/worlds/w/social?page_size=51", headers=tokens["watcher"]).status_code == 422
 
 
 def test_feed_filters(world):
     client, tokens, _sessions = world
 
     def ids(query):
-        response = client.get(f"/game/worlds/w/social?{query}", headers=tokens["outsider"])
+        response = client.get(f"/game/worlds/w/social?{query}", headers=tokens["watcher"])
         assert response.status_code == 200, response.text
         return [p["id"] for p in response.json()["posts"]]
 
@@ -146,9 +147,9 @@ def test_feed_filters(world):
     assert ids("wrestler_id=mine") == ["p5", "p3"]
     assert ids("post_type=shoot") == ["p2"]
     assert ids("federation_id=home&post_type=worked_shoot") == ["p3"]
-    bad = client.get("/game/worlds/w/social?post_type=leak", headers=tokens["outsider"])
+    bad = client.get("/game/worlds/w/social?post_type=leak", headers=tokens["watcher"])
     assert bad.status_code == 422
-    assert client.get("/game/worlds/nope/social", headers=tokens["outsider"]).status_code == 404
+    assert client.get("/game/worlds/nope/social", headers=tokens["watcher"]).status_code == 404
 
 
 def test_only_your_own_posts_show_engagement(world):
@@ -160,6 +161,7 @@ def test_only_your_own_posts_show_engagement(world):
     assert own["p3"]["target_wrestler_name"] == "Foe"
     assert all(p["engagement"] is None for p in posts if not p["is_own"])
 
-    outsider = client.get("/game/worlds/w/social", headers=tokens["outsider"]).json()["posts"]
-    assert all(p["engagement"] is None and not p["is_own"] for p in outsider)
+    watcher = client.get("/game/worlds/w/social", headers=tokens["watcher"]).json()["posts"]
+    assert all(p["engagement"] is None and not p["is_own"] for p in watcher)
+    assert client.get("/game/worlds/w/social", headers=tokens["outsider"]).status_code == 404
     assert client.get("/game/worlds/w/social").status_code in (401, 403)

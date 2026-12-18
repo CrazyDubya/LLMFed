@@ -25,7 +25,9 @@ from models.entities import (
 from models.db_models import EngineRequestDB, NarrativeLogDB
 from agent_service import crud
 from agent_service.database import get_db, get_db_sync
-from api_gateway.dependencies import get_engine_dependency, require_host_if_shared, require_world_write_access
+from api_gateway.dependencies import (
+    get_engine_dependency, require_host_if_shared, require_world_read_access, require_world_write_access,
+)
 from core_engine.prompt_builder import PromptBuilder
 from api_gateway.logging_config import performance_monitor
 from api_gateway.security import get_current_user, require_role, TokenData
@@ -580,6 +582,7 @@ async def list_world_shows(
     db: Session = Depends(get_db_sync),
 ):
     """List world shows. Opt in to counts for all tabs with `include_counts`."""
+    require_world_read_access(db, current_user, world_id, allow_spectator=True)
     scope_filters = [ShowDB.world_id == world_id]
     if federation_id is not None:
         federation = db.query(GameFederationDB.id).filter_by(id=federation_id, world_id=world_id).first()
@@ -655,6 +658,7 @@ def get_world_ppv_calendar(
     db: Session = Depends(get_db_sync),
 ):
     """List announced PPVs that don't yet have a show."""
+    require_world_read_access(db, current_user, world_id, allow_spectator=True)
     world = db.get(WorldDB, world_id)
     if not world:
         raise HTTPException(status_code=404, detail="World not found")
