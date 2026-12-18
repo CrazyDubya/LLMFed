@@ -180,7 +180,7 @@ def _prompt(storyline: StorylineDB, show: ShowDB, people: List[GameWrestlerDB], 
             "wrestling TV narrator. Don't name real people, companies or events. Plain text, no title.")
 
 
-def write_package(db: Session, storyline: StorylineDB, show: ShowDB) -> Optional[dict]:
+def write_package(db: Session, storyline: StorylineDB, show: ShowDB, *, commit: bool = False) -> Optional[dict]:
     """Write (or return the stored) package for this feud before this show."""
     from game_service import character_agent, llm_policy
 
@@ -206,6 +206,8 @@ def write_package(db: Session, storyline: StorylineDB, show: ShowDB) -> Optional
     notes["packages"] = packages
     storyline.ai_notes = notes
     db.flush()
+    if commit:
+        db.commit()
     return package
 
 
@@ -244,7 +246,7 @@ def packages_for(db: Session, show: ShowDB) -> List[dict]:
     return out
 
 
-def tick(db: Session, world: WorldDB, game_date: str) -> List[str]:
+def tick(db: Session, world: WorldDB, game_date: str, *, commit: bool = False) -> List[str]:
     """Write packages for pay-per-views coming up in the next few days."""
     if not enabled(world):
         return []
@@ -258,7 +260,7 @@ def tick(db: Session, world: WorldDB, game_date: str) -> List[str]:
         for feud in feuds_on_card(db, show):
             if show.id in ((feud.ai_notes or {}).get("packages") or {}):
                 continue
-            if write_package(db, feud, show):
+            if write_package(db, feud, show, commit=commit):
                 fed = db.get(GameFederationDB, show.federation_id)
                 lines.append(f"[HYPE] {fed.short_name or fed.name if fed else ''} {show.name}: "
                              f"'previously on' package for {feud.name} is ready.".replace("  ", " "))

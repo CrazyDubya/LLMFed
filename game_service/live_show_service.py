@@ -74,7 +74,8 @@ def start(db: Session, world: WorldDB, show: ShowDB) -> dict:
     return view(db, show)
 
 
-def step(db: Session, world: WorldDB, show: ShowDB, log_event: Callable) -> dict:
+def step(db: Session, world: WorldDB, show: ShowDB, log_event: Callable, *,
+         release_lock_for_llm: bool = False) -> dict:
     """Run the next segment. After the last one the show's totals are worked out and it's over."""
     _require_open(db, show)
     state = _state(show)
@@ -84,7 +85,10 @@ def step(db: Session, world: WorldDB, show: ShowDB, log_event: Callable) -> dict
     seg = sim.next_segment(segments, state)
     events: List[str] = []
     if seg is not None:
-        seg_events, title_change = sim.run_segment(db, show, world, segments, seg, state, log_event)
+        seg_events, title_change = sim.run_segment(
+            db, show, world, segments, seg, state, log_event,
+            release_lock_for_llm=release_lock_for_llm,
+        )
         events.extend(seg_events)
         if title_change is not None:
             db.flush()
@@ -95,7 +99,10 @@ def step(db: Session, world: WorldDB, show: ShowDB, log_event: Callable) -> dict
         show.live_state = state
     if seg is None or sim.next_segment(segments, state) is None:
         show.live_state = state
-        result = sim.finish_show(db, show, world, segments, state, log_event, [], [])
+        result = sim.finish_show(
+            db, show, world, segments, state, log_event, [], [],
+            release_lock_for_llm=release_lock_for_llm,
+        )
         events.extend(e for e in result.get("events", []) if e not in events)
     db.flush()
     return view(db, show)

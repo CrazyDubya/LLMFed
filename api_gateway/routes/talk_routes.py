@@ -72,7 +72,8 @@ def api_talk(
 ) -> Dict[str, Any]:
     """Hold a backstage talk. The outcome follows the rules; the reply is the wrestler's voice."""
     federation = _federation(db, current_user, federation_id)
-    world = lock_world_for_tick(db, federation.world_id)
+    world_id = federation.world_id
+    world = db.get(WorldDB, world_id)
     if world is None:
         raise HTTPException(status_code=404, detail="World not found")
     wrestler = db.get(GameWrestlerDB, data.wrestler_id)
@@ -80,8 +81,30 @@ def api_talk(
         raise HTTPException(status_code=404, detail="Wrestler not found")
     try:
         with llm_policy.world_scope(db, world):
-            row = talks.talk(db, federation, wrestler, data.approach, world.current_game_date,
-                       words=data.words, championship_id=data.championship_id)
+            plan = talks.prepare_talk(
+                db, federation, wrestler, data.approach, world.current_game_date,
+                words=data.words, championship_id=data.championship_id,
+            )
+            reply, voiced_by_ai = talks._voice(
+                db, wrestler, federation, data.approach, plan.words, plan.key, plan.meaning, plan.fill,
+            )
+            # End the read snapshot before acquiring the write lock so SQLite WAL never
+            # attempts a snapshot-upgrade conflict when another world/request wrote.
+            db.rollback()
+            world = lock_world_for_tick(db, world_id)
+            if world is None:
+                raise HTTPException(status_code=404, detail="World not found")
+            federation = db.get(GameFederationDB, federation_id)
+            if federation is None:
+                raise HTTPException(status_code=404, detail="Federation not found")
+            wrestler = db.get(GameWrestlerDB, data.wrestler_id)
+            if wrestler is None or wrestler.world_id != world.id:
+                raise HTTPException(status_code=404, detail="Wrestler not found")
+            row = talks.commit_talk(
+                db, federation, wrestler, data.approach, world.current_game_date,
+                words=data.words, championship_id=data.championship_id,
+                reply=reply, voiced_by_ai=voiced_by_ai,
+            )
     except ValueError as e:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(e)) from e

@@ -13,7 +13,7 @@ from models.game_models import (
     TagTeamDB, PPVEventDB, ShowSegmentDB,
 )
 from game_service.show_service import lock_show_query
-from game_service.show_simulation_service import simulate_show
+from game_service.show_simulation_service import release_lock_for_llm_scope, simulate_show
 from game_service.tag_team_data import generate_tag_team_name
 from game_service.ticker_query_helpers import (
     get_active_wrestlers, get_npc_federations, get_active_federations,
@@ -30,6 +30,7 @@ from game_service.lifecycle_constants import (
     PUSH_TIER_POPULARITY_EXPECTATIONS,
 )
 from game_service.player_action_handler import PlayerActionHandler
+from game_service.snapshot_service import get_world_lock
 from game_service.world_service import lock_world_for_tick
 from game_service.wrestler_lifecycle_service import recover_injury, vacate_wrestler_titles
 import logging
@@ -137,34 +138,36 @@ class WorldTicker:
         self.events: List[str] = tick_feed.PublicLines(self.feed)
 
     def tick(self, days: int = 1) -> dict:
-        """Advance the world by N game days in one transaction."""
+        """Advance the world by N game days, committing each day separately."""
         results = []
-        if days > 0:
-            world = lock_world_for_tick(self.db, self.world.id)
-            if world is None:
-                raise ValueError("World not found")
-            self.world = world
-        # The world's LLM settings (mode, daily budget) apply to everything
-        # the tick runs; its LLM spend is written to the world's ledger
-        # before the commit below.
-        with llm_policy.world_scope(self.db, self.world):
+        with get_world_lock(self.world.id):
             for _ in range(days):
-                results.append(self._tick_one_day())
-                self.db.flush()
-        if results:
-            llm_tape.prune(self.db, self.world)
-            # A shared world on the league clock waits a full turn from whenever it last moved.
-            from game_service import league_clock
-            league_clock.restart(self.world)
-        summary = {
-            "world_id": self.world.id,
-            "new_game_date": self.world.current_game_date,
-            "new_tick": self.world.current_tick,
-            "days_advanced": days,
-            "day_results": results,
-        }
-        if results:
-            self.db.commit()
+                world = lock_world_for_tick(self.db, self.world.id)
+                if world is None:
+                    raise ValueError("World not found")
+                self.world = world
+                # The world's LLM settings (mode, daily budget) apply to everything
+                # the tick runs; its LLM spend is written to the world's ledger
+                # before each day's commit.
+                with llm_policy.world_scope(self.db, self.world), release_lock_for_llm_scope(True):
+                    results.append(self._tick_one_day())
+                self.db.commit()
+            if results:
+                world = lock_world_for_tick(self.db, self.world.id)
+                if world is not None:
+                    self.world = world
+                llm_tape.prune(self.db, self.world)
+                # A shared world on the league clock waits a full turn from whenever it last moved.
+                from game_service import league_clock
+                league_clock.restart(self.world)
+                self.db.commit()
+            summary = {
+                "world_id": self.world.id,
+                "new_game_date": self.world.current_game_date,
+                "new_tick": self.world.current_tick,
+                "days_advanced": days,
+                "day_results": results,
+            }
         return summary
 
     def _tick_one_day(self) -> dict:
@@ -249,9 +252,12 @@ class WorldTicker:
 
         # 12. Weekly news generation (Sundays)
         self._generate_weekly_news(new_date)
-        # 12b. The press: scoops settle, press conferences open and close, Sunday scoops
+        # 12b. The press: scoops settle, press conferences open and close, Sunday scoops.
+        # Commit deterministic day state before LLM-backed press/hype phases.
+        self.db.commit()
         self._safe_tick("Press", lambda: self._press_tick(new_date))
         self._safe_tick("Surprises", lambda: self._surprise_tick(new_date))
+        self.db.commit()
         self._safe_tick("Hype packages", lambda: self._hype_tick(new_date))
         # 12c. Rival promoters: invasions resolve after their show, grudges cool, sore rivals strike
         self._safe_tick("Rival promoters", lambda: self._rival_tick(new_date))
@@ -260,6 +266,7 @@ class WorldTicker:
         self._wrestler_lifecycle(new_date)
 
         # 13b. Character memory: last month on the 1st, last year on Jan 1
+        self.db.commit()
         self._safe_tick("Character memory", lambda: self._compact_memories(new_date))
 
         # 14. Persona & social media (Group 7)
@@ -430,7 +437,7 @@ class WorldTicker:
 
     def _hype_tick(self, game_date: str):
         from game_service import feud_story
-        self.events.extend(feud_story.tick(self.db, self.world, game_date))
+        self.events.extend(feud_story.tick(self.db, self.world, game_date, commit=True))
 
     def _brand_tick(self, game_date: str):
         from game_service import brand_service
@@ -1422,9 +1429,11 @@ class WorldTicker:
         except Exception as e:
             logger.error("Promo battle expiry failed: %s", e, exc_info=True)
         try:
+            # Release DB write locks before LLM-driven character agency decisions.
+            self.db.commit()
             from game_service.character_agent import tick_character_agency
             agent_events = tick_character_agency(
-                self.db, self.world.id, game_date,
+                self.db, self.world.id, game_date, commit_each=True,
             )
             for evt in agent_events:
                 self.events.append(f"[CHARACTER] {evt}")
