@@ -693,6 +693,9 @@ class ChampionshipResponse(BaseModel):
     is_tag_team: bool
     division: str = "open"
     current_holder_id: Optional[str]
+    current_holder2_id: Optional[str] = None
+    current_holder_team_id: Optional[str] = None
+    current_holder_team_name: Optional[str] = None
     defenses: int
     is_active: bool
     prestige_label: Optional[str] = None
@@ -711,6 +714,10 @@ class ChampionshipReignResponse(BaseModel):
     id: int
     wrestler_id: str
     wrestler_name: Optional[str]
+    wrestler2_id: Optional[str] = None
+    wrestler2_name: Optional[str] = None
+    tag_team_id: Optional[str] = None
+    tag_team_name: Optional[str] = None
     reign_start: str
     reign_end: Optional[str]
     defenses: int

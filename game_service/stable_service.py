@@ -414,7 +414,7 @@ def tick_stable_dynamics(db: Session, stable: StableDB, game_date: str = None, *
         ).all()
         member_ids = {m.wrestler_id for m in members}
         title_share = (
-            sum(1 for t in titles if t.current_holder_id in member_ids) / len(titles) * 100
+            sum(1 for t in titles if any(hid in member_ids for hid in t.holder_ids)) / len(titles) * 100
             if titles else 0
         )
         avg_popularity = sum(w.popularity for w in wrestlers) / len(wrestlers) if wrestlers else 0

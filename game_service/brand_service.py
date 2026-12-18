@@ -99,9 +99,12 @@ def _value(w: GameWrestlerDB) -> float:
 
 
 def _champions(db: Session, federation_id: str) -> Set[str]:
-    return {c.current_holder_id for c in db.query(ChampionshipDB).filter(
+    champs: Set[str] = set()
+    for c in db.query(ChampionshipDB).filter(
         ChampionshipDB.federation_id == federation_id, ChampionshipDB.is_active.is_(True),
-    ) if c.current_holder_id}
+    ):
+        champs.update(c.holder_ids)
+    return champs
 
 
 def _units(db: Session, world_id: str, pool: List[GameWrestlerDB]) -> List[List[GameWrestlerDB]]:
@@ -478,10 +481,14 @@ def titles_follow_champions(db: Session, federation_id: str) -> List[str]:
         ChampionshipDB.federation_id == federation_id, ChampionshipDB.brand_id.isnot(None),
         ChampionshipDB.current_holder_id.isnot(None),
     ):
-        row = rows.get(title.current_holder_id)
-        if row is not None and row.brand_id != title.brand_id:
-            title.brand_id = row.brand_id
-            moved.append(title.id)
+        holder_brands = {
+            rows[hid].brand_id for hid in title.holder_ids if hid in rows
+        }
+        if len(holder_brands) == 1:
+            target_brand = next(iter(holder_brands))
+            if target_brand != title.brand_id:
+                title.brand_id = target_brand
+                moved.append(title.id)
     if moved:
         db.flush()
     return moved
@@ -519,13 +526,15 @@ def set_title_brand(db: Session, world: WorldDB, federation_id: str, championshi
         db.flush()
         return title
     brand = _brand(db, fed, brand_id)
-    if title.current_holder_id:
-        row = _assignments(db, fed.id).get(title.current_holder_id)
-        if row is not None and row.brand_id != brand.id:
-            holder = db.get(GameWrestlerDB, title.current_holder_id)
-            other = db.get(BrandDB, row.brand_id)
-            raise ValueError(f"{holder.name if holder else 'The champion'} works for "
-                             f"{other.name if other else 'another brand'}. A title stays with its champion's brand.")
+    if title.holder_ids:
+        assignments = _assignments(db, fed.id)
+        for hid in title.holder_ids:
+            row = assignments.get(hid)
+            if row is not None and row.brand_id != brand.id:
+                holder = db.get(GameWrestlerDB, hid)
+                other = db.get(BrandDB, row.brand_id)
+                raise ValueError(f"{holder.name if holder else 'The champion'} works for "
+                                 f"{other.name if other else 'another brand'}. A title stays with its champion's brand.")
     booked = db.query(ShowDB.name).join(ShowSegmentDB, ShowSegmentDB.show_id == ShowDB.id).filter(
         ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(False),
         ShowDB.brand_id.isnot(None), ShowDB.brand_id != brand.id,
@@ -615,7 +624,7 @@ def view(db: Session, world: WorldDB, federation_id: str) -> dict:
     if fed_brands:
         out["titles"] = [{
             "id": t.id, "name": t.name, "brand_id": t.brand_id,
-            "holder": names.get(t.current_holder_id) if t.current_holder_id else None,
+            "holder": " & ".join(names[hid] for hid in t.holder_ids if hid in names) or None,
             "holder_brand_id": rows[t.current_holder_id].brand_id if t.current_holder_id in rows else None,
         } for t in db.query(ChampionshipDB).filter(
             ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active.is_(True),

@@ -105,12 +105,24 @@ def _in_open_deals(db: Session, world_id: str, exclude_deal_id: Optional[str] = 
 
 
 def _champions(db: Session, world_id: str, wrestler_ids: Iterable[str]) -> Set[str]:
-    ids = list(wrestler_ids)
+    from sqlalchemy import or_
+    ids = set(wrestler_ids)
     if not ids:
         return set()
-    return {row[0] for row in db.query(ChampionshipDB.current_holder_id).filter(
-        ChampionshipDB.world_id == world_id, ChampionshipDB.current_holder_id.in_(ids),
-    )}
+    champs = db.query(ChampionshipDB.current_holder_id, ChampionshipDB.current_holder2_id).filter(
+        ChampionshipDB.world_id == world_id,
+        or_(
+            ChampionshipDB.current_holder_id.in_(ids),
+            ChampionshipDB.current_holder2_id.in_(ids),
+        ),
+    ).all()
+    found: Set[str] = set()
+    for h1, h2 in champs:
+        if h1 in ids:
+            found.add(h1)
+        if h2 in ids:
+            found.add(h2)
+    return found
 
 
 def _player_run(db: Session, world_id: str, wrestler_ids: Iterable[str]) -> Set[str]:

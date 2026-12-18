@@ -206,31 +206,61 @@ def _handle_title_result(db: Session, match: MatchDB,
     if not winner_id:
         return
 
-    winner = _get_wrestler(db, winner_id)
-    winner_name = winner.name if winner else "Unknown"
+    if champ.is_tag_team:
+        ordered_winner_ids = [winner_id]
+        for wp in winners:
+            if wp.wrestler_id and wp.wrestler_id not in ordered_winner_ids:
+                ordered_winner_ids.append(wp.wrestler_id)
+        winner_ids = ordered_winner_ids[:2]
+    else:
+        winner_ids = [winner_id]
 
-    old_holder_id = champ.current_holder_id
+    winner1_id = winner_ids[0]
+    winner2_id = winner_ids[1] if len(winner_ids) > 1 else None
+    winner_objs = [w for wid in winner_ids if (w := _get_wrestler(db, wid)) is not None]
+
+    matched_team = None
+    if champ.is_tag_team and winner1_id and winner2_id:
+        from game_service.tag_team_service import find_active_team_for_pair
+        matched_team = find_active_team_for_pair(db, match.world_id, winner1_id, winner2_id)
+
+    if winner_objs:
+        pair_label = " & ".join(w.name for w in winner_objs)
+        winner_name = f"{matched_team.name} ({pair_label})" if matched_team else pair_label
+        avg_pop = sum((w.popularity or 50) for w in winner_objs) / len(winner_objs)
+    else:
+        winner_name = "Unknown"
+        avg_pop = 50
+
+    old_holder_ids = [wid for wid in (champ.current_holder_id, champ.current_holder2_id) if wid]
     active_reign = None
-    if old_holder_id:
+    if old_holder_ids:
         active_reign = db.query(ChampionshipHistoryDB).filter(
             ChampionshipHistoryDB.championship_id == champ.id,
-            ChampionshipHistoryDB.wrestler_id == old_holder_id,
             ChampionshipHistoryDB.reign_end.is_(None),
-        ).first()
+        ).order_by(ChampionshipHistoryDB.id.desc()).first()
 
     from game_service import title_prestige
     is_ppv, is_main = _match_stage(db, match)
     rating = match.match_rating or 0.0
 
-    if old_holder_id == winner_id:
+    is_defense = (
+        (set(old_holder_ids) == set(winner_ids) and bool(old_holder_ids))
+        if champ.is_tag_team
+        else (champ.current_holder_id == winner1_id)
+    )
+
+    if is_defense:
         # Successful title defense
         moved = title_prestige.apply(champ, title_prestige.defense_change(
-            rating, (winner.popularity or 50) if winner else 50,
+            rating, avg_pop,
             is_ppv=is_ppv, is_main_event=is_main,
         ))
         if moved:
             _note_prestige(match, champ, moved)
         champ.defenses += 1
+        if champ.is_tag_team and matched_team is not None:
+            champ.current_holder_team_id = matched_team.id
         if active_reign:
             active_reign.defenses = champ.defenses
         db.add(GameNarrativeLogDB(
@@ -238,12 +268,12 @@ def _handle_title_result(db: Session, match: MatchDB,
             game_date=game_date, tick=0,
             event_type="title_defense",
             description=f"{winner_name} successfully defends the {champ.name} ({champ.defenses} defenses)",
-            involved_entities=[winner_id, champ.id],
+            involved_entities=winner_ids + [champ.id],
             importance=7,
         ))
     else:
         # Title change!
-        old_holder = _get_wrestler(db, old_holder_id) if old_holder_id else None
+        old_holders = [w for wid in old_holder_ids if (w := _get_wrestler(db, wid)) is not None]
 
         # End old reign
         if active_reign:
@@ -255,7 +285,7 @@ def _handle_title_result(db: Session, match: MatchDB,
         if active_reign and active_reign.reign_start:
             reign_days = title_prestige.days_between(active_reign.reign_start, game_date)
         moved = title_prestige.apply(champ, title_prestige.change_delta(
-            reign_days, rating, (winner.popularity or 50) if winner else 50,
+            reign_days, rating, avg_pop,
         ))
         if moved:
             _note_prestige(match, champ, moved)
@@ -263,48 +293,53 @@ def _handle_title_result(db: Session, match: MatchDB,
         # Start new reign
         db.add(ChampionshipHistoryDB(
             championship_id=champ.id,
-            wrestler_id=winner_id,
+            wrestler_id=winner1_id,
+            wrestler2_id=winner2_id,
+            tag_team_id=matched_team.id if matched_team else None,
             reign_start=game_date,
             defenses=0,
             how_won=match.finish_type or "pinfall",
         ))
 
-        champ.current_holder_id = winner_id
+        champ.current_holder_id = winner1_id
+        champ.current_holder2_id = winner2_id
+        champ.current_holder_team_id = matched_team.id if matched_team else None
         champ.current_reign_start = game_date
         champ.defenses = 0
 
-        # Title change popularity/morale bonuses
-        if winner:
-            winner.popularity = min(100, winner.popularity + title_prestige.win_popularity(
-                champ.prestige, TITLE_WIN_POP_BONUS))
-            winner.morale = min(100, winner.morale + TITLE_WIN_MORALE_BONUS)
+        # Title change popularity/morale bonuses for all winning partners
+        pop_bonus = title_prestige.win_popularity(champ.prestige, TITLE_WIN_POP_BONUS)
+        for w in winner_objs:
+            w.popularity = min(100, w.popularity + pop_bonus)
+            w.morale = min(100, w.morale + TITLE_WIN_MORALE_BONUS)
 
-        if old_holder:
-            old_holder.popularity = max(0, old_holder.popularity - TITLE_LOSS_POP_PENALTY)
-            old_holder.morale = max(0, old_holder.morale - TITLE_LOSS_MORALE_PENALTY)
+        for old_h in old_holders:
+            old_h.popularity = max(0, old_h.popularity - TITLE_LOSS_POP_PENALTY)
+            old_h.morale = max(0, old_h.morale - TITLE_LOSS_MORALE_PENALTY)
 
-        # History entries
-        db.add(WrestlerHistoryDB(
-            wrestler_id=winner_id, game_date=game_date,
-            event_type="title_win",
-            description=f"Won the {champ.name}",
-            details={"championship_id": champ.id, "finish": match.finish_type},
-        ))
-        if old_holder_id:
+        # History entries for all winning partners and former holders
+        for wid in winner_ids:
             db.add(WrestlerHistoryDB(
-                wrestler_id=old_holder_id, game_date=game_date,
+                wrestler_id=wid, game_date=game_date,
+                event_type="title_win",
+                description=f"Won the {champ.name}",
+                details={"championship_id": champ.id, "finish": match.finish_type},
+            ))
+        for old_hid in old_holder_ids:
+            db.add(WrestlerHistoryDB(
+                wrestler_id=old_hid, game_date=game_date,
                 event_type="title_loss",
                 description=f"Lost the {champ.name} to {winner_name}",
                 details={"championship_id": champ.id},
             ))
 
-        old_name = old_holder.name if old_holder else "the previous champion"
+        old_name = " & ".join(h.name for h in old_holders) if old_holders else "the previous champion"
         title_change = GameNarrativeLogDB(
             world_id=match.world_id,
             game_date=game_date, tick=0,
             event_type="title_change",
             description=f"NEW CHAMPION! {winner_name} defeats {old_name} for the {champ.name}!",
-            involved_entities=[winner_id, champ.id],
+            involved_entities=winner_ids + [champ.id],
             importance=9,
         )
         db.add(title_change)

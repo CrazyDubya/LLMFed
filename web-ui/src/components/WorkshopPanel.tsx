@@ -188,13 +188,20 @@ function WrestlerRow({ wrestler, view, busy, onSave }: {
   );
 }
 
-function TitleRow({ title, view, busy, onSave, onRetire }: {
+function formatWorkshopHolder(title: WorkshopTitle): string {
+  if (!title.holder_name) return ', vacant';
+  const pair = title.holder2_name ? `${title.holder_name} & ${title.holder2_name}` : title.holder_name;
+  return title.holder_team_name ? `, held by ${title.holder_team_name} (${pair})` : `, held by ${pair}`;
+}
+
+function TitleRow({ title, view, busy, onSave, onVacate, onRetire }: {
   title: WorkshopTitle; view: WorkshopView; busy: boolean;
   onSave: (id: string, data: { name: string; division: string; weight_class: string | null }) => Promise<boolean>;
+  onVacate: (id: string) => Promise<void>;
   onRetire: (id: string) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState<'retire' | 'vacate' | null>(null);
   const [name, setName] = useState(title.name);
   const [division, setDivision] = useState(title.division ?? 'open');
   const [weight, setWeight] = useState(title.weight_class ?? '');
@@ -207,19 +214,44 @@ function TitleRow({ title, view, busy, onSave, onRetire }: {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm text-gray-200">
           {title.name}{' '}
+          {title.is_tag_team && (
+            <span className="mr-1 rounded bg-amber-900/40 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-amber-300">
+              Tag
+            </span>
+          )}
           <span className="text-xs text-gray-500">
-            ({title.division ?? 'open'}, prestige {title.prestige}{title.holder_name ? `, held by ${title.holder_name}` : ', vacant'})
+            ({title.division ?? 'open'}, prestige {title.prestige}{formatWorkshopHolder(title)})
           </span>
         </span>
         <span className="flex gap-2">
           {!editing && <button type="button" className={button} onClick={() => setEditing(true)} aria-label={`Edit ${title.name}`}>Edit</button>}
-          {confirming ? (
+          {title.holder_name && (
+            confirming === 'vacate' ? (
+              <>
+                <button
+                  type="button"
+                  className={button}
+                  disabled={busy}
+                  onClick={() => {
+                    setConfirming(null);
+                    void onVacate(title.id);
+                  }}
+                >
+                  Confirm vacate
+                </button>
+                <button type="button" className={button} onClick={() => setConfirming(null)}>Cancel</button>
+              </>
+            ) : (
+              <button type="button" className={button} onClick={() => setConfirming('vacate')} aria-label={`Vacate ${title.name}`}>Vacate</button>
+            )
+          )}
+          {confirming === 'retire' ? (
             <>
               <button type="button" className={button} disabled={busy} onClick={() => onRetire(title.id)}>Retire for good</button>
-              <button type="button" className={button} onClick={() => setConfirming(false)}>Keep it</button>
+              <button type="button" className={button} onClick={() => setConfirming(null)}>Keep it</button>
             </>
           ) : (
-            <button type="button" className={button} onClick={() => setConfirming(true)} aria-label={`Retire ${title.name}`}>Retire</button>
+            <button type="button" className={button} onClick={() => setConfirming('retire')} aria-label={`Retire ${title.name}`}>Retire</button>
           )}
         </span>
       </div>
@@ -265,6 +297,7 @@ export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelPro
   const [notice, setNotice] = useState('');
   const [newTitle, setNewTitle] = useState('');
   const [newDivision, setNewDivision] = useState('open');
+  const [newIsTagTeam, setNewIsTagTeam] = useState(false);
 
   const load = useCallback((signal?: AbortSignal) => {
     api.getWorkshop(federationId, signal)
@@ -308,8 +341,9 @@ export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelPro
   const addTitle = (e: FormEvent) => {
     e.preventDefault();
     void run(async () => {
-      await api.createTitle(federationId, { name: newTitle, division: newDivision });
+      await api.createTitle(federationId, { name: newTitle, division: newDivision, is_tag_team: newIsTagTeam });
       setNewTitle('');
+      setNewIsTagTeam(false);
       load();
     });
   };
@@ -318,6 +352,14 @@ export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelPro
     const result = await api.editTitle(federationId, id, data);
     setView(v => v && ({ ...v, titles: v.titles.map(t => (t.id === id ? result.title : t)) }));
   });
+
+  const vacate = async (id: string) => {
+    await run(async () => {
+      const result = await api.vacateTitle(federationId, id);
+      if (isView(result)) setView(result);
+      setNotice('Title vacated.');
+    });
+  };
 
   const retire = async (id: string) => {
     await run(async () => {
@@ -372,7 +414,7 @@ export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelPro
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="titles-heading">
         <h3 id="titles-heading" className="text-sm font-semibold text-amber-300">Titles ({rules.titles} of {rules.max_titles})</h3>
         <ul className="space-y-2">
-          {view.titles.map(t => <TitleRow key={t.id} title={t} view={view} busy={busy} onSave={saveTitle} onRetire={retire} />)}
+          {view.titles.map(t => <TitleRow key={t.id} title={t} view={view} busy={busy} onSave={saveTitle} onVacate={vacate} onRetire={retire} />)}
         </ul>
         <form onSubmit={addTitle} className="flex flex-wrap items-end gap-2 pt-2">
           <label className="text-xs text-gray-400 flex-1 min-w-[12rem]">New title
@@ -382,6 +424,15 @@ export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelPro
             <select className={field} value={newDivision} onChange={e => setNewDivision(e.target.value)}>
               {rules.title_divisions.map(d => <option key={d} value={d}>{d}</option>)}
             </select>
+          </label>
+          <label className="flex items-center gap-1.5 text-xs text-gray-300 py-1.5 px-1">
+            <input
+              type="checkbox"
+              checked={newIsTagTeam}
+              onChange={e => setNewIsTagTeam(e.target.checked)}
+              className="rounded border-gray-700 bg-surface text-amber-500 focus:ring-amber-500"
+            />
+            Tag team title
           </label>
           <button type="submit" className={primary} disabled={busy || rules.titles >= rules.max_titles || !newTitle.trim()}>
             Create title
