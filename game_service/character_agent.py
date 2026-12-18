@@ -32,19 +32,17 @@ from game_service.character_prompts import (
 logger = logging.getLogger(__name__)
 
 
-# Cache the LLM instance to avoid repeated initialization
+# Compatibility attribute for test fixtures (e.g. tests/conftest.py).
 _llm_instance = None
 
 
 def _get_llm():
-    """Get or create the LLM singleton. Returns None if unavailable."""
-    global _llm_instance
+    """Get the active world-scoped (or default) LLM client. Returns None if unavailable."""
     if _llm_instance is not None:
         return _llm_instance
     try:
         from llm_abstraction.provider import get_llm
-        _llm_instance = get_llm()
-        return _llm_instance
+        return get_llm()
     except Exception as e:
         logger.debug("LLM not available: %s", e)
         return None

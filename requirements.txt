@@ -12,6 +12,7 @@ anthropic
 google-genai
 websockets
 PyJWT>=2.10,<3
+cryptography>=42.0.0
 bcrypt>=4.0.1,<6
 python-multipart
 slowapi

@@ -1888,11 +1888,159 @@ export interface LLMSettingsUpdate {
   overrides?: Record<string, boolean>;
 }
 
+export type LLMAccessMode = 'server_default' | 'managed' | 'byok';
+
+export interface LLMProviderConfig {
+  access_mode: LLMAccessMode;
+  subscription_tier: string | null;
+  tier_label: string | null;
+  provider: string | null;
+  model: string | null;
+  api_base: string | null;
+  has_api_key: boolean;
+  key_hint: string | null;
+  last_test_ok: boolean | null;
+  last_test_latency_ms: number | null;
+  last_test_error: string | null;
+  last_tested_at: string | null;
+}
+
+export interface LLMProviderCatalogItem {
+  id: string;
+  label: string;
+  requires_key: boolean;
+  models: string[];
+}
+
+export interface LLMSubscriptionTier {
+  id: string;
+  label: string;
+  tagline: string;
+  description: string;
+  badge: string;
+  recommended_daily_budget_usd: number;
+  available: boolean;
+}
+
+export interface LLMSettingsResponse {
+  world_id: string;
+  settings: LLMSettings;
+  provider_config: LLMProviderConfig;
+  available_providers: LLMProviderCatalogItem[];
+  subscription_tiers: LLMSubscriptionTier[];
+  modes: LLMMode[];
+  features: string[];
+  key_moment_features: string[];
+  server_enabled: boolean;
+}
+
+export interface LLMProviderUpdate {
+  access_mode: LLMAccessMode;
+  subscription_tier?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  api_base?: string | null;
+  api_key?: string | null;
+  clear_api_key?: boolean;
+}
+
+export interface LLMProviderTestRequest {
+  access_mode?: LLMAccessMode;
+  subscription_tier?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  api_base?: string | null;
+  api_key?: string | null;
+}
+
+export interface LLMProviderTestResponse {
+  ok: boolean;
+  access_mode: LLMAccessMode;
+  provider: string | null;
+  model: string | null;
+  latency_ms: number;
+  detail: string;
+  subscription_tier?: string;
+  tier_label?: string;
+}
+
+export interface WrestlerVoiceStyle {
+  gimmick_name: string;
+  archetype: string;
+  vocabulary: string;
+  cadence: string;
+  promo_tempo: string;
+  speech_patterns: string[];
+  catchphrases: string[];
+}
+
+export interface WrestlerBackstory {
+  origin_story: string;
+  family_situation: string;
+  pre_wrestling_career: string;
+  wrestling_motivation: string;
+  personal_struggles: string[];
+  real_personality: Record<string, unknown>;
+}
+
+export interface CreativeMemoryItem {
+  id: string;
+  tier: number;
+  period_start: string;
+  period_end: string;
+  label: string;
+  summary: string;
+  source: string;
+  created_date: string | null;
+}
+
+export interface WrestlerCreativeDirection {
+  wrestler: {
+    id: string;
+    name: string;
+    alignment: string;
+    popularity: number;
+    finisher_name: string | null;
+  };
+  voice_style: WrestlerVoiceStyle;
+  backstory: WrestlerBackstory;
+  memories: CreativeMemoryItem[];
+  assembled_prompt: string;
+  estimated_tokens: number;
+  options: {
+    vocabularies: string[];
+    cadences: string[];
+    promo_tempos: string[];
+    speech_patterns: string[];
+    family_situations: string[];
+    motivations: string[];
+  };
+}
+
+export interface CommentaryBoothTeam {
+  pbp: { name: string; style: string; bio?: string };
+  color: { name: string; style: string; lean: string; bio?: string };
+}
+
+export interface CommentaryBoothResponse {
+  federation_id: string;
+  federation_name: string;
+  commentary_team: CommentaryBoothTeam;
+  options: {
+    pbp_styles: string[];
+    color_styles: string[];
+    leans: string[];
+  };
+  assembled_prompt: string;
+  estimated_tokens: number;
+}
+
 export interface LLMUsageDay {
   date: string;
   calls: number;
   cost_usd: number;
   by_feature: Record<string, { calls: number; cost_usd: number }>;
+  refused_calls?: number;
   /** Calls to a model the price table doesn't know, charged at its top rate. */
   unpriced_calls?: number;
   unpriced_models?: string[];
@@ -1901,13 +2049,23 @@ export interface LLMUsageDay {
 export interface LLMUsageReport {
   world_id: string;
   settings: LLMSettings;
+  provider_config?: LLMProviderConfig;
   server_enabled: boolean;
-  provider: { available: boolean; provider?: string; reason?: string; detail?: string };
+  provider: {
+    available: boolean;
+    access_mode?: LLMAccessMode;
+    provider?: string;
+    model?: string;
+    tier_label?: string | null;
+    reason?: string;
+    detail?: string;
+  };
   using_templates: boolean;
   today: LLMUsageDay & {
     budget_usd: number | null;
     remaining_usd: number | null;
     budget_reached: boolean;
+    refused_calls?: number;
   };
   history: LLMUsageDay[];
   /** Date the server's LLM price table was last checked (YYYY-MM-DD). */
@@ -2593,14 +2751,87 @@ export const api = {
       { signal },
     ),
 
-  // Per-world LLM settings and spend
-  getLLMUsage: (worldId: string, signal?: AbortSignal) =>
-    request<LLMUsageReport>(`/worlds/${encodeURIComponent(worldId)}/llm-usage`, { signal }),
+  // Per-world LLM settings, BYOK / managed subscription provider, and spend
+  getLLMSettings: (worldId: string, signal?: AbortSignal) =>
+    request<LLMSettingsResponse>(`/worlds/${encodeURIComponent(worldId)}/llm-settings`, { signal }),
+
+  getLLMUsage: (worldId: string, signal?: AbortSignal, days?: number) =>
+    request<LLMUsageReport>(
+      `/worlds/${encodeURIComponent(worldId)}/llm-usage${days ? `?days=${encodeURIComponent(days)}` : ''}`,
+      { signal },
+    ),
 
   updateLLMSettings: (worldId: string, update: LLMSettingsUpdate) =>
     request<{ world_id: string; settings: LLMSettings; server_enabled: boolean }>(
       `/worlds/${encodeURIComponent(worldId)}/llm-settings`,
       { method: 'PUT', body: JSON.stringify(update) },
+    ),
+
+  updateLLMProvider: (worldId: string, update: LLMProviderUpdate) =>
+    request<{ world_id: string; provider_config: LLMProviderConfig }>(
+      `/worlds/${encodeURIComponent(worldId)}/llm-provider`,
+      { method: 'PUT', body: JSON.stringify(update) },
+    ),
+
+  testLLMProvider: (worldId: string, payload: LLMProviderTestRequest = {}) =>
+    request<LLMProviderTestResponse>(
+      `/worlds/${encodeURIComponent(worldId)}/llm-test`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  // AI Creative Direction: wrestler voices, backstories, memories, and commentary booth
+  getWrestlerCreativeDirection: (worldId: string, wrestlerId: string, signal?: AbortSignal) =>
+    request<WrestlerCreativeDirection>(
+      `/worlds/${encodeURIComponent(worldId)}/wrestlers/${encodeURIComponent(wrestlerId)}/creative-direction`,
+      { signal },
+    ),
+
+  updateWrestlerVoiceStyle: (
+    worldId: string,
+    wrestlerId: string,
+    payload: Partial<Pick<WrestlerVoiceStyle, 'vocabulary' | 'cadence' | 'promo_tempo' | 'speech_patterns' | 'catchphrases'>>,
+  ) =>
+    request<WrestlerCreativeDirection>(
+      `/worlds/${encodeURIComponent(worldId)}/wrestlers/${encodeURIComponent(wrestlerId)}/voice-style`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+    ),
+
+  updateWrestlerBackstory: (
+    worldId: string,
+    wrestlerId: string,
+    payload: Partial<Pick<WrestlerBackstory, 'origin_story' | 'family_situation' | 'pre_wrestling_career' | 'wrestling_motivation' | 'personal_struggles'>>,
+  ) =>
+    request<WrestlerCreativeDirection>(
+      `/worlds/${encodeURIComponent(worldId)}/wrestlers/${encodeURIComponent(wrestlerId)}/backstory`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+    ),
+
+  updateWrestlerMemory: (worldId: string, wrestlerId: string, memoryId: string, summary: string) =>
+    request<WrestlerCreativeDirection>(
+      `/worlds/${encodeURIComponent(worldId)}/wrestlers/${encodeURIComponent(wrestlerId)}/memories/${encodeURIComponent(memoryId)}`,
+      { method: 'PUT', body: JSON.stringify({ summary }) },
+    ),
+
+  createWrestlerMemory: (
+    worldId: string,
+    wrestlerId: string,
+    payload: { tier: number; period_start: string; period_end: string; summary: string },
+  ) =>
+    request<WrestlerCreativeDirection>(
+      `/worlds/${encodeURIComponent(worldId)}/wrestlers/${encodeURIComponent(wrestlerId)}/memories`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  getCommentaryBooth: (federationId: string, signal?: AbortSignal) =>
+    request<CommentaryBoothResponse>(
+      `/federations/${encodeURIComponent(federationId)}/commentary-booth`,
+      { signal },
+    ),
+
+  updateCommentaryBooth: (federationId: string, payload: CommentaryBoothTeam) =>
+    request<CommentaryBoothResponse>(
+      `/federations/${encodeURIComponent(federationId)}/commentary-booth`,
+      { method: 'PUT', body: JSON.stringify(payload) },
     ),
 
   // Wrestler requests to the booker (Locker Room)

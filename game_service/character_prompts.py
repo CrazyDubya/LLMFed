@@ -184,15 +184,25 @@ def _build_character_system_prompt(db, wrestler, gimmick) -> str:
 
     # Voice style from gimmick
     if gimmick and gimmick.voice_style:
+        from game_service.creative_direction_service import sanitize_prompt_text
+
         vs = gimmick.voice_style
         if vs.get("vocabulary"):
-            parts.append(f"Your vocabulary is {vs['vocabulary']}.")
+            parts.append(f"Your vocabulary is {sanitize_prompt_text(vs['vocabulary'], 40)}.")
         if vs.get("cadence"):
-            parts.append(f"Your speaking cadence is {vs['cadence']}.")
+            parts.append(f"Your speaking cadence is {sanitize_prompt_text(vs['cadence'], 40)}.")
+        if vs.get("promo_tempo"):
+            parts.append(f"Your promo tempo is {sanitize_prompt_text(vs['promo_tempo'], 40)}.")
         if vs.get("catchphrases"):
-            parts.append(f"Your catchphrases include: {', '.join(vs['catchphrases'][:3])}")
+            clean_phrases = [sanitize_prompt_text(c, 120) for c in vs["catchphrases"][:5] if c]
+            clean_phrases = [c for c in clean_phrases if c]
+            if clean_phrases:
+                parts.append(f"Your catchphrases include: {', '.join(clean_phrases[:3])}")
         if vs.get("speech_patterns"):
-            parts.append(f"Speech patterns: {', '.join(vs['speech_patterns'])}")
+            clean_patterns = [sanitize_prompt_text(p, 40) for p in vs["speech_patterns"][:8] if p]
+            clean_patterns = [p for p in clean_patterns if p]
+            if clean_patterns:
+                parts.append(f"Speech patterns: {', '.join(clean_patterns)}")
 
     # Physical identity
     parts.append(
@@ -264,10 +274,20 @@ def _build_character_system_prompt(db, wrestler, gimmick) -> str:
 
     # Backstory flavor
     if backstory:
+        from game_service.creative_direction_service import sanitize_prompt_text
+
         if backstory.wrestling_motivation:
-            parts.append(f"You got into wrestling because of: {backstory.wrestling_motivation}.")
+            parts.append(
+                f"You got into wrestling because of: {sanitize_prompt_text(backstory.wrestling_motivation, 60)}."
+            )
         if backstory.pre_wrestling_career:
-            parts.append(f"Before wrestling, you were a {backstory.pre_wrestling_career}.")
+            parts.append(
+                f"Before wrestling, you were a {sanitize_prompt_text(backstory.pre_wrestling_career, 100)}."
+            )
+        if backstory.origin_story:
+            clean_origin = sanitize_prompt_text(backstory.origin_story, 400)
+            if clean_origin:
+                parts.append(f"Your origin story: {clean_origin}")
 
     # Stats shape behavior
     if stats:

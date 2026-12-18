@@ -195,3 +195,30 @@ class SnapshotDB(Base):
     data = Column(LargeBinary, nullable=False)
     created_at = Column(DateTime, nullable=False, default=_utc_now, index=True)
 
+
+class WorldLLMProviderDB(Base):
+    """Per-world AI provider configuration (BYOK encrypted key or managed subscription tier)."""
+    __tablename__ = "world_llm_providers"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    # server_default | managed | byok
+    access_mode = Column(String(20), nullable=False, default="server_default")
+    # starter | pro | studio (used when access_mode == "managed")
+    subscription_tier = Column(String(30), nullable=True)
+    # openai | anthropic | gemini | ollama (used when access_mode == "byok")
+    provider = Column(String(30), nullable=True)
+    model = Column(String(100), nullable=True)
+    api_base = Column(String(255), nullable=True)
+    # Fernet-encrypted API key (never returned in API responses)
+    encrypted_api_key = Column(Text, nullable=True)
+    # Display-safe masked hint, e.g. "sk-ant-••••••8f2a"
+    key_hint = Column(String(32), nullable=True)
+    last_test_ok = Column(Boolean, nullable=True)
+    last_test_latency_ms = Column(Integer, nullable=True)
+    last_test_error = Column(String(255), nullable=True)
+    last_tested_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
+    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+
+

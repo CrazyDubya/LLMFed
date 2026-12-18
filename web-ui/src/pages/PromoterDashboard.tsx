@@ -46,6 +46,7 @@ import RenewalsPanel from '../components/RenewalsPanel';
 import DealsPanel from '../components/DealsPanel';
 import LockerRoomTab from './promoter-tabs/LockerRoomTab';
 import CreativeTab from './promoter-tabs/CreativeTab';
+import AIDirectorTab from './promoter-tabs/AIDirectorTab';
 import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge, Skeleton } from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
 import PromoBattlePanel from '../components/PromoBattlePanel';
@@ -649,6 +650,14 @@ export default function PromoterDashboard() {
             onSave={creativePlan.save}
             onRegenerate={creativePlan.regenerate}
             onRetry={creativePlan.reload}
+          />
+        )}
+
+        {tab === 'aidirector' && worldId && (
+          <AIDirectorTab
+            worldId={worldId}
+            federationId={federationId}
+            roster={roster}
           />
         )}
 

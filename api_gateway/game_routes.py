@@ -18,6 +18,7 @@ from api_gateway.routes.snapshot_routes import router as snapshot_router
 from api_gateway.routes.analytics_routes import router as analytics_router
 from api_gateway.routes.tournament_routes import router as tournament_router
 from api_gateway.routes.llm_routes import router as llm_router
+from api_gateway.routes.creative_direction_routes import router as creative_direction_router
 from api_gateway.routes.intent_routes import router as intent_router
 from api_gateway.routes.vision_routes import router as vision_router
 from api_gateway.routes.social_routes import router as social_router
@@ -64,6 +65,7 @@ router.include_router(snapshot_router)
 router.include_router(analytics_router)
 router.include_router(tournament_router)
 router.include_router(llm_router)
+router.include_router(creative_direction_router)
 router.include_router(intent_router)
 router.include_router(vision_router)
 router.include_router(social_router)
