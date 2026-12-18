@@ -349,7 +349,11 @@ it('keeps the completed matchup visible on a 503 and retries its details', async
   renderViewer();
 
   await screen.findByText('Finish of match 2');
-  expect(screen.getByText('Rex Mason vs Kai Storm')).toBeDefined();
+  const rexLink = screen.getByRole('link', { name: 'Rex Mason' });
+  const kaiLink = screen.getByRole('link', { name: 'Kai Storm' });
+  expect(rexLink.getAttribute('href')).toBe('/wrestlers/rex');
+  expect(kaiLink.getAttribute('href')).toBe('/wrestlers/kai');
+  expect(rexLink.closest('p')?.textContent).toBe('Rex Mason vs Kai Storm');
   expect((await screen.findByRole('alert')).textContent).toContain('Could not load match details');
   expect(screen.queryByText('Did not run')).toBeNull();
   expect(screen.queryByText('Awaiting simulation...')).toBeNull();

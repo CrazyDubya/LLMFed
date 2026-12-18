@@ -101,3 +101,26 @@ it('pages results independently of the upcoming booked cards', async () => {
   fireEvent.click(results.getByRole('button', { name: 'Previous' }));
   expect(await results.findByRole('link', { name: result.name })).toBeDefined();
 });
+
+it('opens the watched world record book from WatchPage and returns to Watch', async () => {
+  viewWatch({
+    [`${listing}?status=completed&limit=10&offset=0&include_counts=true`]: { shows: [], counts: { completed: 0 } },
+    [`${listing}?status=upcoming&limit=10&offset=0&include_counts=true&booked_only=true`]: { shows: [], counts: { upcoming: 0 } },
+    [`/game/worlds/${worldId}/records`]: {
+      world_id: worldId,
+      longest_reigns: [],
+      best_matches: [],
+      win_streaks: [{ wrestler_id: 'w-ace', wrestler: 'Ace', streak: 6, active: true }],
+      most_wins: [],
+    },
+  });
+
+  const recordBookLink = await screen.findByRole('link', { name: 'Record Book' });
+  expect(recordBookLink.getAttribute('href')).toBe(`/records?world=${worldId}`);
+  fireEvent.click(recordBookLink);
+
+  expect(await screen.findByRole('heading', { name: 'Record book' })).toBeDefined();
+  expect(screen.getByRole('link', { name: 'Ace' }).getAttribute('href')).toBe('/wrestlers/w-ace');
+  fireEvent.click(screen.getByRole('link', { name: 'Back to Watch' }));
+  expect(await screen.findByRole('heading', { name: 'Spectated World' })).toBeDefined();
+});

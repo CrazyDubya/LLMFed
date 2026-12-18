@@ -5,6 +5,7 @@ import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api, type Tournament, type TournamentBout, type TournamentFormat } from '../api/client';
 import { useGame } from '../context/GameContext';
 import { useWorldSocket } from '../hooks/useWorldSocket';
+import WrestlerLink from '../components/WrestlerLink';
 import { getErrorMessage } from '../utils/errors';
 
 type Scope = { worldId: string; federationId: string };
@@ -212,7 +213,7 @@ function LeagueStandings({ rows }: { rows: NonNullable<Tournament['standings']> 
         <tbody>
           {rows.map(row => (
             <tr key={row.wrestler_id} className="border-t border-gray-800">
-              <th scope="row" className="py-2 text-left font-medium">{row.name}</th>
+              <th scope="row" className="py-2 text-left font-medium"><WrestlerLink id={row.wrestler_id} name={row.name} /></th>
               <td className="px-2 text-right">{row.wins}</td>
               <td className="px-2 text-right">{row.draws}</td>
               <td className="px-2 text-right">{row.losses}</td>

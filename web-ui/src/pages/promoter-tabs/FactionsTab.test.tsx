@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
 import FactionsTab from './FactionsTab';
@@ -67,4 +68,36 @@ it('requires the leader and a distinct additional founding member', async () => 
     leader_id: 'blake',
     founding_member_ids: ['blake', 'atlas'],
   }));
+});
+
+it('links faction member names to their wrestler pages', () => {
+  render(
+    <MemoryRouter>
+      <FactionsTab
+        worldId="world-1"
+        roster={[]}
+        stables={[{
+          id: 'st-1',
+          name: 'The Wolfpack',
+          alignment: 'heel',
+          heat: 70,
+          prestige: 60,
+          cohesion: 80,
+          members: [{ wrestler_id: 'atlas', wrestler_name: 'Atlas Stone', role: 'leader', loyalty: 90, influence: 80 }],
+        }]}
+        stableMemberMap={{}}
+        expandedStable="st-1"
+        setExpandedStable={() => {}}
+        showStableForm={false}
+        setShowStableForm={() => {}}
+        formData={{}}
+        setFormData={() => {}}
+        loadData={async () => {}}
+        dayActionPending={false}
+        dissolveStable={async () => {}}
+        setError={() => {}}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole('link', { name: 'Atlas Stone' }).getAttribute('href')).toBe('/wrestlers/atlas');
 });

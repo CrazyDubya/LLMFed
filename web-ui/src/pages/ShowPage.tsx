@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Fragment, useRef, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import EventPoster from '../components/EventPoster';
+import WrestlerLink from '../components/WrestlerLink';
 import { posterPng } from '../utils/poster';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
@@ -15,8 +16,9 @@ function slug(name: string): string {
 /** One show to share: its poster, the results once it has run, and any title changes. */
 export default function ShowPage() {
   const { showId } = useParams<{ showId: string }>();
+  const [searchParams] = useSearchParams();
   const posterRef = useRef<SVGSVGElement>(null);
-  const back = backTarget(useGame().playerType);
+  const back = backTarget(useGame().playerType, searchParams.get('watch'));
   const [note, setNote] = useState('');
   const { data: page, error, isLoading } = useQuery({
     queryKey: ['show-page', showId],
@@ -92,7 +94,20 @@ export default function ShowPage() {
 
           {page.star_of_the_night && (
             <p className="text-sm text-gray-200">
-              Star of the night: <span className="text-amber-300">{page.star_of_the_night.names.join(' & ')}</span>
+              Star of the night:{' '}
+              {page.star_of_the_night.names.map((name, i) => {
+                const wid = page.star_of_the_night?.wrestler_ids?.[i];
+                return (
+                  <Fragment key={wid ?? `${name}-${i}`}>
+                    {i > 0 && ' & '}
+                    {wid ? (
+                      <WrestlerLink id={wid} name={name} className="text-amber-300" />
+                    ) : (
+                      <span className="text-amber-300">{name}</span>
+                    )}
+                  </Fragment>
+                );
+              })}
               {' '}({page.star_of_the_night.rating.toFixed(1)} stars)
             </p>
           )}
@@ -101,7 +116,12 @@ export default function ShowPage() {
             <ul className="text-sm space-y-1">
               {page.title_changes.map(t => (
                 <li key={t.championship_id} className="text-gray-200">
-                  New champion: <span className="text-amber-300">{t.new_champion}</span>,{' '}
+                  New champion:{' '}
+                  {t.new_champion_id ? (
+                    <WrestlerLink id={t.new_champion_id} name={t.new_champion} className="text-amber-300" />
+                  ) : (
+                    <span className="text-amber-300">{t.new_champion}</span>
+                  )},{' '}
                   <Link to={`/titles/${t.championship_id}`} className="underline hover:text-white">{t.championship}</Link>
                 </li>
               ))}
@@ -121,7 +141,18 @@ export default function ShowPage() {
                   </Link>
                 )}
                 {played && s.winners && s.winners.length > 0 && (
-                  <p className="text-xs text-gray-300">{s.winners.join(' & ')} won.{s.finish ? ` ${s.finish}` : ''}</p>
+                  <p className="text-xs text-gray-300">
+                    {s.winners.map((name, i) => {
+                      const wid = s.winner_ids?.[i];
+                      return (
+                        <Fragment key={wid ?? `${name}-${i}`}>
+                          {i > 0 && ' & '}
+                          {wid ? <WrestlerLink id={wid} name={name} /> : name}
+                        </Fragment>
+                      );
+                    })}
+                    {' '}won.{s.finish ? ` ${s.finish}` : ''}
+                  </p>
                 )}
               </li>
             ))}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useGame } from '../context/GameContext';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
@@ -56,6 +56,8 @@ import { useTurnStatus } from '../hooks/useTurnStatus';
 import { useCreativePlan } from '../hooks/useCreativePlan';
 import NotificationBell from '../components/NotificationBell';
 import WrestlerLink from '../components/WrestlerLink';
+import FeudLink from '../components/FeudLink';
+import DreamMatchDrawer from '../components/DreamMatchDrawer';
 import InjuryStatus from '../components/InjuryStatus';
 import type { Injury } from '../api/client';
 
@@ -70,6 +72,8 @@ export type { TabKey } from './promoterScreens';
 export default function PromoterDashboard() {
   const { worldId, federationId, clearGame } = useGame();
   const navigate = useNavigate();
+  const [dreaming, setDreaming] = useState(false);
+  const closeDream = useCallback(() => setDreaming(false), []);
 
   const {
     federation, roster, freeAgents, shows, championships, news, scoutingBoard,
@@ -188,6 +192,7 @@ export default function PromoterDashboard() {
       tab={tab}
       header={header}
       groupBadge={{ roster: pendingRequests }}
+      onAction={action => { if (action === 'dreammatch') setDreaming(true); }}
       renderLabel={t => (
         <>
           {TAB_LABELS[t]}
@@ -325,7 +330,7 @@ export default function PromoterDashboard() {
                   {prospects.map(({ wrestler_id, wrestler_name, status, signed_federation_name }) => (
                     <li key={wrestler_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
                       <div>
-                        <p className="text-white">{wrestler_name}</p>
+                        <p className="text-white"><WrestlerLink id={wrestler_id} name={wrestler_name} /></p>
                         {status === 'free_agent' ? <p className="text-green-300">Free agent</p> : (
                           <p className="text-amber-300">
                             Unavailable · {status === 'inactive' ? 'Inactive' : `Signed by ${signed_federation_name}`}
@@ -539,7 +544,7 @@ export default function PromoterDashboard() {
             {storylines.map(sl => (
               <div key={sl.id} className="bg-panel rounded-lg border border-gray-800 p-4">
                 <div className="flex items-center justify-between mb-2">
-                  <h3 className="text-white font-medium">{sl.name}</h3>
+                  <h3 className="text-white font-medium"><FeudLink id={sl.id} name={sl.name} /></h3>
                   <div className="flex items-center gap-2">
                     <span className={`px-2 py-0.5 rounded text-xs ${
                       sl.storyline_type === 'faction_war' ? 'bg-purple-900/50 text-purple-300' :
@@ -566,8 +571,12 @@ export default function PromoterDashboard() {
                 {sl.participants && sl.participants.length > 0 && (
                   <div className="mt-2 flex gap-2 flex-wrap">
                     {sl.participants.map((p: any, i: number) => (
-                      <span key={i} className="flex items-center gap-1">
-                        <span className="text-xs text-white">{p.wrestler_name || 'Unknown'}</span>
+                      <span key={p.wrestler_id ?? i} className="flex items-center gap-1">
+                        {p.wrestler_id ? (
+                          <WrestlerLink id={p.wrestler_id} name={p.wrestler_name || 'Unknown'} className="text-xs text-white" />
+                        ) : (
+                          <span className="text-xs text-white">{p.wrestler_name || 'Unknown'}</span>
+                        )}
                         <RoleBadge role={p.role} />
                       </span>
                     ))}
@@ -692,6 +701,7 @@ export default function PromoterDashboard() {
           </div>
         )}
       </div>
+      {dreaming && <DreamMatchDrawer worldId={worldId} onClose={closeDream} />}
     </PromoterShell>
   );
 }
