@@ -77,3 +77,71 @@ it('lets you switch a kind of alert off and says when browser alerts are not ava
   await waitFor(() => expect((offers as HTMLInputElement).checked).toBe(false));
   expect(screen.getByText(/Browser alerts aren't available here/)).toBeDefined();
 });
+
+it('exposes aria-haspopup, moves focus into Alerts on open, and restores focus to the bell on Escape', async () => {
+  vi.spyOn(api, 'getNotifications').mockResolvedValue(inbox());
+  renderBell();
+
+  const bell = await screen.findByRole('button', { name: 'Alerts, 2 new' });
+  expect(bell.getAttribute('aria-haspopup')).toBe('dialog');
+  expect(bell.getAttribute('aria-expanded')).toBe('false');
+
+  bell.focus();
+  fireEvent.click(bell);
+  const dialog = screen.getByRole('dialog', { name: 'Alerts' });
+  expect(dialog.hasAttribute('aria-modal')).toBe(false);
+  expect(bell.getAttribute('aria-expanded')).toBe('true');
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Mark all read' }));
+
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.queryByRole('dialog', { name: 'Alerts' })).toBeNull();
+  expect(document.activeElement).toBe(bell);
+});
+
+it('closes on outside click without stealing focus from the clicked control', async () => {
+  vi.spyOn(api, 'getNotifications').mockResolvedValue(inbox({ unread: 0, items: [] }));
+  render(
+    <MemoryRouter initialEntries={['/promoter']}>
+      <div>
+        <NotificationBell />
+        <button type="button">Other header control</button>
+      </div>
+    </MemoryRouter>,
+  );
+
+  const bell = await screen.findByRole('button', { name: 'Alerts' });
+  const other = screen.getByRole('button', { name: 'Other header control' });
+
+  fireEvent.click(bell);
+  expect(screen.getByRole('dialog', { name: 'Alerts' })).toBeTruthy();
+
+  other.focus();
+  fireEvent.mouseDown(other);
+  expect(screen.queryByRole('dialog', { name: 'Alerts' })).toBeNull();
+  expect(document.activeElement).toBe(other);
+});
+
+it('navigates on a linked alert without forcing focus back to the bell', async () => {
+  vi.spyOn(api, 'getNotifications').mockResolvedValue(inbox());
+  vi.spyOn(api, 'markNotificationsRead').mockResolvedValue({ marked: 1 });
+  render(
+    <MemoryRouter initialEntries={['/promoter']}>
+      <NotificationBell />
+      <Routes>
+        <Route path="/promoter" element={<p>Promoter home</p>} />
+        <Route path="/promoter/talent-offers" element={<p>Talent screen</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+  const bell = await screen.findByRole('button', { name: 'Alerts, 2 new' });
+  fireEvent.click(bell);
+  const alertBtn = screen.getByRole('button', { name: /A rival made Ace an offer/ });
+  alertBtn.focus();
+  fireEvent.click(alertBtn);
+
+  expect(screen.queryByRole('dialog', { name: 'Alerts' })).toBeNull();
+  expect(document.activeElement).not.toBe(bell);
+  expect(await screen.findByText('Talent screen')).toBeDefined();
+});

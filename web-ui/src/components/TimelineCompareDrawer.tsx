@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   api,
   type FederationFinances,
@@ -7,10 +7,12 @@ import {
   type TimelineRecord,
 } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { Dialog } from './ui';
 
 interface TimelineCompareDrawerProps {
   worldId: string;
   onClose: () => void;
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 const record = (r: TimelineRecord) => `${r.wins}-${r.losses}${r.draws ? `-${r.draws}` : ''}`;
@@ -217,7 +219,7 @@ export function ComparisonView({ result }: { result: TimelineComparison }) {
   );
 }
 
-export default function TimelineCompareDrawer({ worldId, onClose }: TimelineCompareDrawerProps) {
+export default function TimelineCompareDrawer({ worldId, onClose, returnFocusRef }: TimelineCompareDrawerProps) {
   const [timelines, setTimelines] = useState<RelatedTimeline[] | null>(null);
   const [otherId, setOtherId] = useState('');
   const [result, setResult] = useState<TimelineComparison | null>(null);
@@ -225,15 +227,6 @@ export default function TimelineCompareDrawer({ worldId, onClose }: TimelineComp
   const [error, setError] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const compareController = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    headingRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -282,9 +275,12 @@ export default function TimelineCompareDrawer({ worldId, onClose }: TimelineComp
         onClick={onClose}
         className="absolute inset-0 bg-black/50 cursor-default"
       />
-      <div
-        role="dialog"
-        aria-modal="true"
+      <Dialog
+        open
+        onClose={onClose}
+        modal
+        initialFocusRef={headingRef}
+        returnFocusRef={returnFocusRef}
         aria-labelledby="timeline-compare-title"
         className="relative w-full max-w-lg h-full overflow-y-auto bg-inset border-l border-gray-800 p-4 space-y-4"
       >
@@ -358,7 +354,7 @@ export default function TimelineCompareDrawer({ worldId, onClose }: TimelineComp
         )}
 
         {result && <ComparisonView result={result} />}
-      </div>
+      </Dialog>
     </div>
   );
 }

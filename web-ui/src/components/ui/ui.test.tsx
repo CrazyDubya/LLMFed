@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { AlignmentBadge, Button, Card, CheckboxList, ConfirmButton, EmptyState, Field, HeatBar, RoleBadge, Skeleton, Tabs, tabPanelProps } from '.';
+import { AlignmentBadge, Button, Card, CheckboxList, ConfirmButton, Dialog, EmptyState, Field, HeatBar, RoleBadge, Skeleton, Tabs, tabPanelProps, useDialogFocus } from '.';
 
 afterEach(cleanup);
 
@@ -164,4 +164,130 @@ it('ConfirmButton asks first, focuses Cancel, and goes ahead only on the second 
   fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]);
   expect(onConfirm).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('group', { name: 'Confirm' })).toBeNull();
+});
+
+it('Dialog traps Tab/Shift+Tab in modal mode, handles dynamic controls, and restores focus on Escape', () => {
+  function ModalHarness() {
+    const [open, setOpen] = useState(false);
+    const [extra, setExtra] = useState(false);
+    const openerRef = useRef<HTMLButtonElement>(null);
+    const headingRef = useRef<HTMLHeadingElement>(null);
+
+    return (
+      <div>
+        <button ref={openerRef} type="button" onClick={() => setOpen(true)}>Open modal</button>
+        <Dialog
+          open={open}
+          onClose={() => setOpen(false)}
+          modal
+          initialFocusRef={headingRef}
+          returnFocusRef={openerRef}
+          aria-labelledby="modal-title"
+        >
+          <h2 id="modal-title" ref={headingRef} tabIndex={-1}>Modal title</h2>
+          <button type="button" onClick={() => setOpen(false)}>Close</button>
+          <button type="button" onClick={() => setExtra(true)}>Add action</button>
+          {extra && <button type="button">Dynamic action</button>}
+        </Dialog>
+      </div>
+    );
+  }
+
+  render(<ModalHarness />);
+  const opener = screen.getByRole('button', { name: 'Open modal' });
+  opener.focus();
+  fireEvent.click(opener);
+
+  const dialog = screen.getByRole('dialog', { name: 'Modal title' });
+  expect(dialog.getAttribute('aria-modal')).toBe('true');
+  expect(document.activeElement).toBe(screen.getByText('Modal title'));
+
+  const closeBtn = screen.getByRole('button', { name: 'Close' });
+  const addBtn = screen.getByRole('button', { name: 'Add action' });
+
+  // Shift+Tab from heading (before first tabbable) wraps to last tabbable
+  fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+  expect(document.activeElement).toBe(addBtn);
+
+  // Tab from last tabbable wraps to first tabbable
+  fireEvent.keyDown(window, { key: 'Tab' });
+  expect(document.activeElement).toBe(closeBtn);
+
+  // Shift+Tab from first tabbable wraps to last tabbable
+  fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+  expect(document.activeElement).toBe(addBtn);
+
+  // Dynamically added control becomes the new last tabbable element
+  fireEvent.click(addBtn);
+  const dynamicBtn = screen.getByRole('button', { name: 'Dynamic action' });
+  closeBtn.focus();
+  fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+  expect(document.activeElement).toBe(dynamicBtn);
+  fireEvent.keyDown(window, { key: 'Tab' });
+  expect(document.activeElement).toBe(closeBtn);
+
+  // Escape closes and restores focus to opener
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(opener);
+});
+
+it('useDialogFocus supports non-modal popovers with Escape focus return and non-stealing outside clicks', () => {
+  function PopoverHarness() {
+    const [open, setOpen] = useState(false);
+    const wrapperRef = useRef<HTMLDivElement>(null);
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    const { dialogRef, dialogProps, suppressNextFocusRestore } = useDialogFocus({
+      open,
+      onClose: () => setOpen(false),
+      modal: false,
+      returnFocusRef: triggerRef,
+      closeOnOutsideClick: true,
+      outsideClickContainerRef: wrapperRef,
+    });
+
+    return (
+      <div>
+        <div ref={wrapperRef}>
+          <button ref={triggerRef} type="button" onClick={() => setOpen(v => !v)}>Toggle</button>
+          {open && (
+            <div ref={dialogRef} {...dialogProps} aria-label="Menu">
+              <button type="button">First item</button>
+              <button type="button" onClick={() => { suppressNextFocusRestore(); setOpen(false); }}>Navigate away</button>
+            </div>
+          )}
+        </div>
+        <button type="button">Outside target</button>
+      </div>
+    );
+  }
+
+  render(<PopoverHarness />);
+  const trigger = screen.getByRole('button', { name: 'Toggle' });
+  const outside = screen.getByRole('button', { name: 'Outside target' });
+
+  // Open moves focus to first tabbable descendant; non-modal omits aria-modal
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole('dialog', { name: 'Menu' });
+  expect(dialog.hasAttribute('aria-modal')).toBe(false);
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'First item' }));
+
+  // Escape closes and restores focus to trigger
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+
+  // Outside click closes without stealing focus back to trigger
+  fireEvent.click(trigger);
+  expect(screen.getByRole('dialog', { name: 'Menu' })).toBeTruthy();
+  outside.focus();
+  fireEvent.mouseDown(outside);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(outside);
+
+  // suppressNextFocusRestore prevents moving focus back to trigger
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('button', { name: 'Navigate away' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).not.toBe(trigger);
 });

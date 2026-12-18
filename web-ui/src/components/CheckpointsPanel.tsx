@@ -29,6 +29,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
   const [seedMode, setSeedMode] = useState<BranchSeedMode>('replay');
   const [seedText, setSeedText] = useState('');
   const actionInFlight = useRef(false);
+  const compareButtonRef = useRef<HTMLButtonElement>(null);
   const [comparing, setComparing] = useState(false);
   const [dreaming, setDreaming] = useState(false);
   const [tape, setTape] = useState<{ worldId: string | null; size: TapeSize | null }>(
@@ -175,6 +176,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
         <div className="flex items-center gap-2">
           <span className="text-xs text-gray-500">{checkpoints.length} saved</span>
           <button
+            ref={compareButtonRef}
             type="button"
             onClick={() => setComparing(true)}
             className="px-2 py-1 border border-gray-700 hover:border-amber-600 text-gray-300 text-xs rounded transition"
@@ -191,7 +193,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
         </div>
       </div>
 
-      {comparing && <TimelineCompareDrawer worldId={worldId} onClose={closeCompare} />}
+      {comparing && <TimelineCompareDrawer worldId={worldId} onClose={closeCompare} returnFocusRef={compareButtonRef} />}
       {dreaming && <DreamMatchDrawer worldId={worldId} onClose={closeDream} />}
 
       {worldSeed !== null && (

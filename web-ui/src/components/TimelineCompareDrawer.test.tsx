@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useRef, useState } from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TimelineComparison } from '../api/client';
@@ -150,4 +151,67 @@ it('shows a plain error when the comparison fails', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
 
   expect((await screen.findByRole('alert')).textContent).toContain('Could not compare: No player in this world');
+});
+
+it('focuses the heading on open, traps Tab/Shift+Tab across loaded controls, and returns focus to opener on close', async () => {
+  stubApi(comparison());
+
+  function Harness() {
+    const [open, setOpen] = useState(false);
+    const openerRef = useRef<HTMLButtonElement>(null);
+    return (
+      <div>
+        <button ref={openerRef} type="button" onClick={() => setOpen(true)}>Compare timelines</button>
+        {open && (
+          <TimelineCompareDrawer
+            worldId="world-1"
+            onClose={() => setOpen(false)}
+            returnFocusRef={openerRef}
+          />
+        )}
+      </div>
+    );
+  }
+
+  render(<Harness />);
+  const opener = screen.getByRole('button', { name: 'Compare timelines' });
+  opener.focus();
+  fireEvent.click(opener);
+
+  const heading = screen.getByRole('heading', { name: 'Compare timelines' });
+  expect(document.activeElement).toBe(heading);
+
+  // Wait for dynamically loaded select and Compare button
+  await screen.findByLabelText('Compare this world with');
+  const closeBtn = screen.getByRole('button', { name: 'Close' });
+  const compareBtn = screen.getByRole('button', { name: 'Compare' });
+
+  // Shift+Tab from heading wraps to last interactive element (Compare)
+  fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+  expect(document.activeElement).toBe(compareBtn);
+
+  // Tab from last interactive element wraps to first (Close)
+  fireEvent.keyDown(window, { key: 'Tab' });
+  expect(document.activeElement).toBe(closeBtn);
+
+  // Shift+Tab from first interactive element wraps to last (Compare)
+  fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+  expect(document.activeElement).toBe(compareBtn);
+
+  // Escape closes and returns focus to opener
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(opener);
+
+  // Reopen and close via Close button -> returns focus to opener
+  fireEvent.click(opener);
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(opener);
+
+  // Reopen and close via backdrop -> returns focus to opener
+  fireEvent.click(opener);
+  fireEvent.click(screen.getByRole('button', { name: 'Close compare' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(opener);
 });
