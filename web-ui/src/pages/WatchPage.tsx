@@ -9,6 +9,7 @@ import LiveShowPanel from '../components/LiveShowPanel';
 import SeasonPanel from '../components/SeasonPanel';
 import HistoryPanel from '../components/HistoryPanel';
 import { getErrorMessage } from '../utils/errors';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 const archivePageSize = 10;
 const archiveButtonClass = 'rounded border border-gray-800 px-3 py-1 text-xs text-gray-300 hover:border-gray-600 disabled:opacity-50';
@@ -92,6 +93,8 @@ export default function WatchPage() {
     queryFn: worldId ? ({ signal }) => api.getWorld(worldId, signal) : skipToken,
     retry: false,
   });
+  const worldName = world.data?.name?.trim();
+  useDocumentTitle(worldName ? `Watch ${worldName}` : 'Watch World');
   const news = useQuery({
     queryKey: ['watchNews', worldId, world.data?.current_game_date],
     queryFn: worldId ? ({ signal }) => api.getNews(worldId, { limit: 15 }, signal) : skipToken,

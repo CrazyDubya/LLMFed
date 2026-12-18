@@ -10,6 +10,7 @@ import { HISTORY_CHOICES } from '../utils/history';
 import { EmptyState, Tabs, tabPanelProps } from '../components/ui';
 import { inviteCodeFrom } from '../utils/inviteLink';
 import { getErrorMessage } from '../utils/errors';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 type SetupSection = 'continue' | 'new' | 'join' | 'watch';
 
@@ -60,6 +61,7 @@ function InviteLookup({ purpose }: { purpose: 'join' | 'watch' }) {
 }
 
 export default function GameSetupPage() {
+  useDocumentTitle('Your Worlds');
   const { user, logout } = useAuth();
   const { savedWorldId, savedWorldIds, setGame } = useGame();
   const navigate = useNavigate();

@@ -58,6 +58,7 @@ import NotificationBell from '../components/NotificationBell';
 import WrestlerLink from '../components/WrestlerLink';
 import InjuryStatus from '../components/InjuryStatus';
 import type { Injury } from '../api/client';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 export interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
@@ -89,6 +90,7 @@ export default function PromoterDashboard() {
 
   const { screen } = useParams<{ screen?: string }>();
   const tab: TabKey = tabFromSlug(screen) ?? 'warroom';
+  useDocumentTitle(TAB_LABELS[tab], federation?.name?.trim() || 'Promoter');
   const setTab = (next: TabKey) => navigate(tabPath(next));
   // In a shared world only the host (or a ready check) moves the day on.
   const { turn, setTurn } = useTurnStatus(worldId, worldData?.current_game_date);

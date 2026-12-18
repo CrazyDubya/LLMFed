@@ -5,6 +5,7 @@ import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 import { useGame } from '../context/GameContext';
 import WrestlerLink from '../components/WrestlerLink';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 /** A title's lineage: every reign, the longest, and who held it most. */
 export default function TitlePage() {
@@ -15,6 +16,7 @@ export default function TitlePage() {
     queryFn: ({ signal }) => api.getTitlePage(championshipId!, signal),
     enabled: !!championshipId,
   });
+  useDocumentTitle(title?.name, 'Championship');
 
   if (isLoading) return <div className="min-h-screen bg-surface p-6 text-gray-400">Loading the title…</div>;
   if (error || !title) {
