@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { api, type WorldNewsArticle } from '../api/client';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../api/client';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 const SHOWN = 5;
 
@@ -12,21 +13,17 @@ export default function FanMailPanel({ worldId, wrestlerId, dayKey }: {
   wrestlerId: string;
   dayKey?: string | null;
 }) {
-  const [mail, setMail] = useState<WorldNewsArticle[] | 'error' | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getNews(worldId, { category: 'fan_mail', entityId: wrestlerId, limit: SHOWN }, controller.signal)
-      .then(articles => { if (!controller.signal.aborted) setMail(articles); })
-      .catch(() => { if (!controller.signal.aborted) setMail('error'); });
-    return () => controller.abort();
-  }, [worldId, wrestlerId, dayKey]);
+  const { data: mail, isPending, isError } = useQuery({
+    queryKey: ['fan-mail', worldId, wrestlerId, dayKey ?? null],
+    queryFn: ({ signal }) => api.getNews(worldId, { category: 'fan_mail', entityId: wrestlerId, limit: SHOWN }, signal),
+    ...DAY_QUERY_OPTIONS,
+  });
 
   return (
     <section aria-labelledby="fan-mail-heading" className="rounded-lg border border-gray-800 bg-panel p-4">
       <h2 id="fan-mail-heading" className="mb-3 text-lg font-semibold text-white">Fan mail</h2>
-      {mail === null && <p role="status" className="text-sm text-gray-400">Checking the mailbag…</p>}
-      {mail === 'error' && <p role="status" className="text-sm text-gray-400">Fan mail is unavailable right now.</p>}
+      {isPending && <p role="status" className="text-sm text-gray-400">Checking the mailbag…</p>}
+      {isError && <p role="status" className="text-sm text-gray-400">Fan mail is unavailable right now.</p>}
       {Array.isArray(mail) && mail.length === 0 && (
         <p className="text-sm text-gray-400">No letters yet. Big matches, title matches and PPVs bring them in.</p>
       )}

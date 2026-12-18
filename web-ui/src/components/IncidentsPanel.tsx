@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, type FederationIncidents, type IncidentResponseKind } from '../api/client';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, type IncidentResponseKind } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { closedLine, responseHint, responseLabel, whoLine } from '../utils/incidents';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 import { Button } from './ui';
 
 const panelClass = 'bg-inset border border-gray-800 rounded-lg p-4';
@@ -13,35 +15,40 @@ interface IncidentsPanelProps {
 
 /** Trouble in the locker room: a fight, a missed show, a prank, a refusal. Yours to handle. */
 export default function IncidentsPanel({ federationId, dayKey }: IncidentsPanelProps) {
-  const [view, setView] = useState<FederationIncidents | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [weeks, setWeeks] = useState<Record<string, number>>({});
   const inFlight = useRef(false);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getFederationIncidents(federationId, controller.signal)
-      .then(v => { setView(v); setError(null); })
-      .catch(err => { if (!controller.signal.aborted) setError(getErrorMessage(err)); });
-    return () => controller.abort();
-  }, [federationId, dayKey]);
+  const queryKey = useMemo(
+    () => ['federation-incidents', federationId, dayKey ?? null] as const,
+    [federationId, dayKey],
+  );
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => api.getFederationIncidents(federationId, signal),
+    ...DAY_QUERY_OPTIONS,
+  });
 
   const respond = useCallback(async (incidentId: string, response: IncidentResponseKind, w?: number) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(`${incidentId}-${response}`);
-    setError(null);
+    setActionError(null);
     try {
       await api.respondToIncident(incidentId, response, w);
-      setView(await api.getFederationIncidents(federationId));
+      queryClient.setQueryData(queryKey, await api.getFederationIncidents(federationId));
     } catch (err) {
-      setError(getErrorMessage(err));
+      setActionError(getErrorMessage(err));
     } finally {
       inFlight.current = false;
       setBusy(null);
     }
-  }, [federationId]);
+  }, [federationId, queryClient, queryKey]);
+
+  const view = query.data ?? null;
+  const error = actionError ?? (query.isError ? getErrorMessage(query.error) : null);
 
   if (!view) return error ? <p role="alert" className="text-xs text-red-400">{error}</p> : null;
   const open = Array.isArray(view.open) ? view.open : [];

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type CareerView } from '../api/client';
 import CareerModePanel from './CareerModePanel';
@@ -43,7 +44,7 @@ const base: CareerView = {
 
 it('stays hidden when the career cannot be read', async () => {
   vi.spyOn(api, 'getCareer').mockRejectedValue(new Error('nope'));
-  const { container } = render(<CareerModePanel worldId="x" wrestlerId="w9" />);
+  const { container } = renderWithQuery(<CareerModePanel worldId="x" wrestlerId="w9" />);
   await waitFor(() => expect(api.getCareer).toHaveBeenCalled());
   expect(container.innerHTML).toBe('');
 });
@@ -52,7 +53,7 @@ it('pitches a character and takes a gig', async () => {
   vi.spyOn(api, 'getCareer').mockResolvedValue(base);
   const pitch = vi.spyOn(api, 'pitchCharacter').mockResolvedValue({ ...base, can_pitch_from: '2027-03-31' });
   const gig = vi.spyOn(api, 'takeSideGig').mockResolvedValue({ ...base, side_earnings: 1500, can_gig_from: '2027-03-08' });
-  render(<CareerModePanel worldId="x" wrestlerId="w9" />);
+  renderWithQuery(<CareerModePanel worldId="x" wrestlerId="w9" />);
   expect(await screen.findByText('Your career moves')).toBeTruthy();
   expect(screen.getByText('Autograph signing: $1,500.')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Character name'), { target: { value: 'Night Shift' } });
@@ -74,7 +75,7 @@ it('works hurt, calls someone out and asks before retiring', async () => {
   const work = vi.spyOn(api, 'workHurt').mockResolvedValue({ ...base, hurt_until: '2027-04-01' });
   const post = vi.spyOn(api, 'postSocial').mockResolvedValue({ ...base, posted_today: true, hurt_until: '2027-04-01' });
   const retire = vi.spyOn(api, 'announceFarewell').mockResolvedValue(base);
-  render(<CareerModePanel worldId="x" wrestlerId="w9" />);
+  renderWithQuery(<CareerModePanel worldId="x" wrestlerId="w9" />);
   fireEvent.click(await screen.findByRole('button', { name: 'Work hurt' }));
   await waitFor(() => expect(work).toHaveBeenCalledWith('x', 'w9', true));
   expect(await screen.findByRole('button', { name: 'Sit out and heal' })).toBeTruthy();

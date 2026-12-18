@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { api, type CareerSoFar as Career } from '../api/client';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 function recordText({ wins, losses, draws }: Career['record']) {
   return draws ? `${wins}-${losses}-${draws}` : `${wins}-${losses}`;
@@ -12,24 +13,24 @@ function recordText({ wins, losses, draws }: Career['record']) {
  * reloads each game day (whenever `dayKey` changes).
  */
 export default function CareerSoFar({ wrestlerId, dayKey }: { wrestlerId: string; dayKey?: string | null }) {
-  const [career, setCareer] = useState<Career | 'error' | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getWrestlerCareer(wrestlerId, controller.signal)
-      .then(data => {
-        if (controller.signal.aborted) return;
-        setCareer(data && Array.isArray(data.years) && Array.isArray(data.months) ? data : 'error');
-      })
-      .catch(() => { if (!controller.signal.aborted) setCareer('error'); });
-    return () => controller.abort();
-  }, [wrestlerId, dayKey]);
+  const { data: career, isPending, isError } = useQuery({
+    queryKey: ['wrestler-career', wrestlerId, dayKey ?? null],
+    queryFn: async ({ signal }) => {
+      const data = await api.getWrestlerCareer(wrestlerId, signal);
+      if (!data || !Array.isArray(data.years) || !Array.isArray(data.months)) {
+        throw new Error('Invalid career response');
+      }
+      return data;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
   return (
     <section aria-labelledby="career-so-far" className="mt-6 border-t border-gray-800 pt-5">
       <h3 id="career-so-far" className="text-white font-medium mb-3">Career so far</h3>
-      {career === null && <p role="status" className="text-sm text-gray-400">Looking back…</p>}
-      {career === 'error' && <p role="status" className="text-sm text-gray-400">Your career history is unavailable right now.</p>}
-      {career !== null && career !== 'error' && (
+      {isPending && <p role="status" className="text-sm text-gray-400">Looking back…</p>}
+      {isError && <p role="status" className="text-sm text-gray-400">Your career history is unavailable right now.</p>}
+      {career && (
         <>
           {career.record.matches > 0 && (
             <p className="mb-3 text-sm text-gray-400">

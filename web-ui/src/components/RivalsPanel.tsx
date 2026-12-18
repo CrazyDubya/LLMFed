@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Rival, type RivalsView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { APPROACH_LABELS, RESPONSE_LABELS, invasionLine, isRivalsView } from '../utils/rivals';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface RivalsPanelProps {
   worldId: string;
@@ -19,7 +21,7 @@ const MOOD_COLOUR: Record<string, string> = {
 
 /** The people who run the AI promotions: what they think of you, talks with them, and invasions. */
 export default function RivalsPanel({ worldId, dayKey }: RivalsPanelProps) {
-  const [view, setView] = useState<RivalsView | null>(null);
+  const queryClient = useQueryClient();
   const [openId, setOpenId] = useState<string | null>(null);
   const [approach, setApproach] = useState('respect');
   const [words, setWords] = useState('');
@@ -28,13 +30,15 @@ export default function RivalsPanel({ worldId, dayKey }: RivalsPanelProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getRivals(worldId, controller.signal)
-      .then(data => { if (!controller.signal.aborted) setView(isRivalsView(data) ? data : null); })
-      .catch(() => { if (!controller.signal.aborted) setView(null); });
-    return () => controller.abort();
-  }, [worldId, dayKey]);
+  const queryKey = ['rivals', worldId, dayKey ?? null] as const;
+  const { data: view = null } = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getRivals(worldId, signal);
+      return isRivalsView(data) ? data : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
   if (!view || view.rivals.length === 0) return null;
 
@@ -44,7 +48,7 @@ export default function RivalsPanel({ worldId, dayKey }: RivalsPanelProps) {
     setError('');
     try {
       const data = await fn();
-      if (isRivalsView(data)) setView(data);
+      if (isRivalsView(data)) queryClient.setQueryData<RivalsView | null>(queryKey, data);
       after?.();
     } catch (e) {
       setError(getErrorMessage(e));

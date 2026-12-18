@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type BusinessOffice } from '../api/client';
 import BusinessOfficePanel from './BusinessOfficePanel';
@@ -25,7 +26,7 @@ it('sets ticket prices and opens TV talks', async () => {
     tv_talks: { status: 'open', network: 'Blacktop TV', offer: 21000, round: 0, counters_left: 2,
       exec_line: '"Fair number."', history: [] },
   }));
-  render(<BusinessOfficePanel federationId="f" />);
+  renderWithQuery(<BusinessOfficePanel federationId="f" />);
 
   expect(await screen.findByText(/You aren't on TV/)).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: 'Cheap' }));
@@ -54,7 +55,7 @@ it('shows the deal, sponsors and last week\'s books', async () => {
       costs: { salaries: 40000, operations: 9000, production: 0 }, net: 23000, notes: ['A note.'] },
   }));
   const sponsor = vi.spyOn(api, 'sponsorMove').mockResolvedValue(office());
-  render(<BusinessOfficePanel federationId="f" />);
+  renderWithQuery(<BusinessOfficePanel federationId="f" />);
 
   expect((await screen.findByTestId('tv-contract')).textContent).toContain('WaveSport pays $22,000 a week');
   expect(screen.getByText('Sunny Valley Cereal: Pulled out after a hardcore match at Carnage.')).toBeDefined();

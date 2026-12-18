@@ -1,7 +1,9 @@
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { api, type DealProposal, type DealStatus, type FederationDeals, type PromoterDeal } from '../api/client';
+import { api, type DealProposal, type DealStatus, type PromoterDeal } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 import { Skeleton } from './ui';
 
 export const DEAL_STATUS_LABELS: Record<DealStatus, string> = {
@@ -66,10 +68,9 @@ export const DEAL_KIND_LABELS: Record<PromoterDeal['kind'], string> = {
  */
 export default function DealsPanel({ federationId, dayKey }: { federationId: string; dayKey?: string | null }) {
   const formId = useId();
-  const [data, setData] = useState<FederationDeals | null>(null);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [partnerId, setPartnerId] = useState('');
+  const [selectedPartnerId, setPartnerId] = useState('');
   const [mode, setMode] = useState<Mode>('lend');
   const [wrestlerId, setWrestlerId] = useState('');
   const [weeks, setWeeks] = useState(4);
@@ -82,29 +83,23 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
   const [guestShare, setGuestShare] = useState(50);
   const [segmentsEach, setSegmentsEach] = useState(4);
 
-  function load(signal?: AbortSignal) {
-    return api.getFederationDeals(federationId, signal)
-      .then(res => {
-        if (signal?.aborted) return;
-        res = { ...res, roster: res.roster ?? [], partners: res.partners ?? [], deals: res.deals ?? [] };
-        setData(res);
-        setError('');
-        setPartnerId(prev => (res.partners.some(p => p.federation_id === prev) ? prev : res.partners[0]?.federation_id ?? ''));
-      })
-      .catch(err => {
-        if (!signal?.aborted) setError(getErrorMessage(err));
-      });
-  }
+  const query = useQuery({
+    queryKey: ['federation-deals', federationId, dayKey ?? null],
+    queryFn: async ({ signal }) => {
+      const res = await api.getFederationDeals(federationId, signal);
+      return { ...res, roster: res.roster ?? [], partners: res.partners ?? [], deals: res.deals ?? [] };
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal);
-    return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [federationId, dayKey]);
+  const data = query.data ?? null;
+  const error = actionError || (query.isError ? getErrorMessage(query.error) : '');
 
   if (data && data.partners.length === 0 && data.deals.length === 0) return null;
 
+  const partnerId = data && data.partners.some(p => p.federation_id === selectedPartnerId)
+    ? selectedPartnerId
+    : (data?.partners[0]?.federation_id ?? '');
   const partner = data?.partners.find(p => p.federation_id === partnerId);
   const pickFrom = mode === 'lend' ? data?.roster ?? [] : partner?.roster ?? [];
   const picked = pickFrom.find(w => w.wrestler_id === wrestlerId);
@@ -120,9 +115,10 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
     setBusy(true);
     try {
       await action();
-      await load();
+      setActionError('');
+      await query.refetch();
     } catch (err) {
-      setError(getErrorMessage(err));
+      setActionError(getErrorMessage(err));
     } finally {
       setBusy(false);
     }
