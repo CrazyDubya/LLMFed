@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useGame } from '../context/GameContext';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
@@ -82,14 +82,17 @@ export default function PromoterDashboard() {
     makeTalentOffer,
   } = usePromoterData(worldId, federationId);
   const prospects = scoutingBoard?.entries;
-  const starredIds = new Set(prospects?.map(prospect => prospect.wrestler_id));
+  const starredIds = useMemo(
+    () => new Set(prospects?.map(prospect => prospect.wrestler_id)),
+    [prospects],
+  );
   const budget: number = federation?.budget ?? 0;
   const roundedBudgetMagnitude = Math.round(Math.abs(budget));
   const isNegativeBudget = budget < 0 && roundedBudgetMagnitude > 0;
 
   const { screen } = useParams<{ screen?: string }>();
   const tab: TabKey = tabFromSlug(screen) ?? 'warroom';
-  const setTab = (next: TabKey) => navigate(tabPath(next));
+  const setTab = useCallback((next: TabKey) => navigate(tabPath(next)), [navigate]);
   // In a shared world only the host (or a ready check) moves the day on.
   const { turn, setTurn } = useTurnStatus(worldId, worldData?.current_game_date);
   const canAdvance = !turn?.shared || turn.can_advance;
@@ -104,7 +107,7 @@ export default function PromoterDashboard() {
   const [showStorylineForm, setShowStorylineForm] = useState(false);
   const [formData, setFormData] = useState<any>({});
 
-  const { connected: wsConnected, eventLog } = useWorldSocket(worldId, {
+  const { connected: wsConnected, eventStore } = useWorldSocket(worldId, {
     onTick,
     onShowCompleted,
     onReconnect,
@@ -116,16 +119,30 @@ export default function PromoterDashboard() {
   };
 
   // Build lookup maps for roster enrichment
-  const stableMemberMap: Record<string, { stableName: string; role: string }> = {};
-  for (const s of stables) {
-    for (const m of (s.members || [])) {
-      stableMemberMap[m.wrestler_id] = { stableName: s.name, role: m.role };
+  const stableMemberMap = useMemo(() => {
+    const map: Record<string, { stableName: string; role: string }> = {};
+    for (const s of stables) {
+      for (const m of (s.members || [])) {
+        map[m.wrestler_id] = { stableName: s.name, role: m.role };
+      }
     }
-  }
-  const managerMap: Record<string, string> = {};
-  for (const b of managerBonds) {
-    managerMap[b.client_wrestler_id] = b.manager_name;
-  }
+    return map;
+  }, [stables]);
+  const managerMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const b of managerBonds) {
+      map[b.client_wrestler_id] = b.manager_name;
+    }
+    return map;
+  }, [managerBonds]);
+  const promoBattleSpeakers = useMemo(
+    () => roster.map(w => ({ id: w.id, name: w.name })),
+    [roster],
+  );
+  const storylineWrestlerOptions = useMemo(
+    () => roster.map(w => ({ value: w.id, label: `${w.name} (${w.alignment})` })),
+    [roster],
+  );
 
   if (screen && !tabFromSlug(screen)) {
     return <Navigate to="/promoter" replace />;
@@ -173,7 +190,7 @@ export default function PromoterDashboard() {
                 >
                   Next Week
                 </button>
-                <AdvanceJobControl worldId={worldId} events={eventLog} disabled={dayActionPending} />
+                <AdvanceJobControl worldId={worldId} eventStore={eventStore} disabled={dayActionPending} />
               </>
             )}
             <NotificationBell />
@@ -402,7 +419,7 @@ export default function PromoterDashboard() {
             <BrandsPanel worldId={worldId} dayKey={worldData?.current_game_date} />
             <PromoBattlePanel
               worldId={worldId}
-              speakers={roster.map(w => ({ id: w.id, name: w.name }))}
+              speakers={promoBattleSpeakers}
               dayKey={worldData?.current_game_date}
             />
           </>
@@ -499,7 +516,7 @@ export default function PromoterDashboard() {
                 <div className="mb-4">
                   <CheckboxList
                     legend="Wrestlers (pick 2 or more)"
-                    options={roster.map(w => ({ value: w.id, label: `${w.name} (${w.alignment})` }))}
+                    options={storylineWrestlerOptions}
                     value={formData.sl_wrestlers || []}
                     onChange={ids => setFormData({ ...formData, sl_wrestlers: ids })}
                     emptyText="Sign some wrestlers first."
@@ -676,7 +693,7 @@ export default function PromoterDashboard() {
               <BotSeatsPanel worldId={worldId} />
               <RivalsPanel worldId={worldId} dayKey={worldData?.current_game_date} />
               <PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} />
-              <LiveFeed events={eventLog} connected={wsConnected} />
+              <LiveFeed eventStore={eventStore} connected={wsConnected} />
             </div>
             <div className="space-y-4">
               <SchedulerControls />
