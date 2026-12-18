@@ -1,6 +1,9 @@
 """Per-world LLM settings and spend: mode, daily budget and usage ledger."""
 
-from typing import Any, Dict, Optional
+from collections import deque
+import threading
+import time
+from typing import Any, Deque, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -11,8 +14,40 @@ from api_gateway.dependencies import require_host_if_shared, require_world_read_
 from api_gateway.security import TokenData, get_current_user
 from game_service import llm_policy
 from game_service.world_service import get_world
+from llm_abstraction.provider import probe_providers
 
 router = APIRouter(prefix="/game", tags=["game-llm"])
+
+LLM_TEST_RATE_LIMIT = 5
+LLM_TEST_RATE_WINDOW_SECONDS = 60.0
+LLM_TEST_TIMEOUT_SECONDS = 5.0
+
+_test_rate_lock = threading.Lock()
+_test_rate_hits: Dict[str, Deque[float]] = {}
+
+
+def _check_llm_test_rate_limit(user_id: str) -> None:
+    """Enforce a per-user sliding-window rate limit on live provider tests."""
+    now = time.monotonic()
+    cutoff = now - LLM_TEST_RATE_WINDOW_SECONDS
+    with _test_rate_lock:
+        hits = _test_rate_hits.setdefault(user_id, deque())
+        while hits and hits[0] <= cutoff:
+            hits.popleft()
+        if len(hits) >= LLM_TEST_RATE_LIMIT:
+            retry_after = max(1, int(LLM_TEST_RATE_WINDOW_SECONDS - (now - hits[0])) + 1)
+            raise HTTPException(
+                status_code=429,
+                detail="Too many connection tests. Please wait before trying again.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        hits.append(now)
+
+
+def reset_llm_test_rate_limit() -> None:
+    """Clear per-user connection-test rate limits (for tests)."""
+    with _test_rate_lock:
+        _test_rate_hits.clear()
 
 
 class LLMSettingsUpdate(BaseModel):
@@ -98,3 +133,22 @@ def api_get_llm_usage(
             status_code=400, detail=f"days must be 1-{llm_policy.USAGE_HISTORY_DAYS}",
         )
     return llm_policy.usage_report(db, world, days=days)
+
+
+@router.post("/worlds/{world_id}/llm-test")
+def api_test_llm_connection(
+    world_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    world = _world_or_404(db, world_id)
+    require_world_write_access(db, current_user, world_id)
+    require_host_if_shared(db, current_user, world_id, "test AI provider connections")
+    _check_llm_test_rate_limit(current_user.user_id)
+
+    result = probe_providers(timeout=LLM_TEST_TIMEOUT_SECONDS)
+    return {
+        "world_id": world.id,
+        "server_enabled": llm_policy.env_enabled(),
+        **result,
+    }

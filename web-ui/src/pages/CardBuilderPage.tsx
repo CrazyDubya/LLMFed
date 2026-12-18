@@ -5,6 +5,7 @@ import { useGame } from '../context/GameContext';
 import { api, type AngleKind, type HypePackage, type JointShowInfo, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import DraftCardPanel from '../components/DraftCardPanel';
+import ProvenanceBadge from '../components/ProvenanceBadge';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
@@ -549,9 +550,12 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             <section aria-label="Previously on" className="mb-3 space-y-2">
               {hype.map(pkg => (
                 <blockquote key={pkg.storyline_id} className="border-l-2 border-amber-500 pl-3 text-sm text-gray-200">
-                  <Link to={`/feuds/${pkg.storyline_id}`} className="block text-xs text-amber-300 hover:underline mb-1">
-                    Previously on {pkg.name}
-                  </Link>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <Link to={`/feuds/${pkg.storyline_id}`} className="text-xs text-amber-300 hover:underline">
+                      Previously on {pkg.name}
+                    </Link>
+                    {pkg.source && <ProvenanceBadge source={pkg.source} />}
+                  </div>
                   {pkg.text}
                 </blockquote>
               ))}
