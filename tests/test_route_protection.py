@@ -95,6 +95,7 @@ SHOWS_FEDERATIONS = {
 # Routes that belong to a wrestler player, so the promoter seeded here is rightly refused too.
 NOT_FOR_A_PROMOTER: Dict[Tuple[str, str], str] = {
     ("GET", "/game/wrestlers/{wrestler_id}/goals"): "A wrestler player's own career goals.",
+    ("GET", "/game/worlds/{world_id}/wrestlers/{wrestler_id}/hub"): "Only the player who is this wrestler; tests/test_wrestler_hub_routes.py covers it.",
     ("GET", "/game/bot/me"): "A bot seat's own view; tests/test_bot_seats.py covers it.",
     ("GET", "/game/worlds/{world_id}/career/{wrestler_id}"): "Only the player who is this wrestler; tests/test_career.py covers it.",
     ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/pitch"): "Only the player who is this wrestler; tests/test_career.py covers it.",
