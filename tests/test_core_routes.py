@@ -215,6 +215,57 @@ class TestHealthRoutes:
         assert resp.status_code == 200
         assert resp.json()["message"] == "Metrics reset successfully"
 
+    def test_system_metrics_and_llm_health_require_auth(self):
+        anon_client = TestClient(app, base_url="http://localhost", raise_server_exceptions=False)
+        assert anon_client.get("/metrics").status_code == 401
+        assert anon_client.get("/health/llm").status_code == 401
+        # Public liveness probes remain accessible without authentication.
+        assert anon_client.get("/health").status_code == 200
+        assert anon_client.get("/").status_code == 200
+
+    def test_system_metrics_and_llm_health_require_admin(self):
+        assert client.get("/metrics").status_code == 403
+        assert client.get("/health/llm").status_code == 403
+
+    def test_system_metrics_and_llm_health_allow_admin(self, as_admin):
+        metrics_resp = client.get("/metrics")
+        assert metrics_resp.status_code == 200
+        metrics_body = metrics_resp.json()
+        assert "timestamp" in metrics_body
+        assert "websocket" in metrics_body
+
+        health_resp = client.get("/health/llm")
+        assert health_resp.status_code == 200
+        health_body = health_resp.json()
+        assert "status" in health_body
+
+    def test_system_metrics_and_llm_health_sanitize_errors(self, as_admin, monkeypatch):
+        from api_gateway.dependencies import get_llm_dependency
+
+        class _ExplodingLLM:
+            provider_name = "test-provider"
+            model = "test-model"
+
+            def get_budget_summary(self):
+                raise RuntimeError("sensitive-internal-budget-error")
+
+            @property
+            def provider(self):
+                raise RuntimeError("sensitive-internal-provider-error")
+
+        monkeypatch.setitem(app.dependency_overrides, get_llm_dependency, lambda: _ExplodingLLM())
+
+        metrics_resp = client.get("/metrics")
+        assert metrics_resp.status_code == 200
+        assert metrics_resp.json()["llm_budget"] == {"error": "unavailable"}
+        assert "sensitive-internal-budget-error" not in metrics_resp.text
+
+        health_resp = client.get("/health/llm")
+        assert health_resp.status_code == 200
+        assert health_resp.json()["status"] == "unavailable"
+        assert health_resp.json()["detail"] == "LLM provider unavailable"
+        assert "sensitive-internal-provider-error" not in health_resp.text
+
 
 # ---------------------------------------------------------------------------
 # Agent CRUD
