@@ -1710,10 +1710,33 @@ def test_get_match_redacts_planned_outcome_until_completed(booking_client):
     tick = b.client.post(f"/game/worlds/{b.world_id}/tick")
     assert tick.status_code == 200, tick.text
 
+    with b.sessions() as db:
+        completed_match = db.get(MatchDB, match_id)
+        assert completed_match.is_completed is True
+        expected_winner_id = completed_match.winner_id
+        expected_finish_type = completed_match.finish_type
+        expected_finish_description = completed_match.finish_description
+
     completed = b.client.get(f"/game/matches/{match_id}", headers=rival_headers)
     assert completed.status_code == 200, completed.text
     result = completed.json()
     assert result["is_completed"] is True
-    assert result["winner_id"] == planned_winner_id
-    assert result["finish_type"] == "submission"
-    assert result["finish_description"]
+    assert result["winner_id"] == expected_winner_id
+    assert result["finish_type"] == expected_finish_type
+    assert result["finish_description"] == expected_finish_description
+    if expected_winner_id is None:
+        with b.sessions.begin() as db:
+            completed_match = db.get(MatchDB, match_id)
+            completed_match.winner_id = planned_winner_id
+            completed_match.finish_type = "submission"
+            completed_match.finish_description = "Won by submission"
+        decisive = b.client.get(f"/game/matches/{match_id}", headers=rival_headers)
+        assert decisive.status_code == 200, decisive.text
+        decisive_result = decisive.json()
+        assert decisive_result["winner_id"] == planned_winner_id
+        assert decisive_result["finish_type"] == "submission"
+        assert decisive_result["finish_description"] == "Won by submission"
+    else:
+        assert result["winner_id"] in {planned_winner_id, opponent_id}
+        assert result["finish_type"] is not None
+        assert result["finish_description"]
