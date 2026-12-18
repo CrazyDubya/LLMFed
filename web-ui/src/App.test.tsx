@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from './App';
 
@@ -226,18 +226,24 @@ it('updates document.title across session checking, retry, setup, login, and pro
 
   resolveInitialSession(Response.json({ message: 'Service unavailable' }, { status: 503 }));
   const retry = await screen.findByRole('button', { name: 'Try again' });
-  expect(document.title).toBe('Session unavailable - LLMFed');
+  await waitFor(() => {
+    expect(document.title).toBe('Session unavailable - LLMFed');
+  });
 
   fireEvent.click(retry);
   expect(await screen.findByRole('heading', { name: 'Your Worlds' })).toBeDefined();
-  expect(document.title).toBe('Your Worlds - LLMFed');
+  await waitFor(() => {
+    expect(document.title).toBe('Your Worlds - LLMFed');
+  });
 });
 
 it('updates document.title on login redirect and register mode toggle', async () => {
   reloadWithStoredSession(vi.fn(async () => new Response(null, { status: 401 })));
 
   expect(await screen.findByRole('button', { name: 'Sign In' })).toBeDefined();
-  expect(document.title).toBe('Sign in - LLMFed');
+  await waitFor(() => {
+    expect(document.title).toBe('Sign in - LLMFed');
+  });
 
   fireEvent.click(screen.getByRole('button', { name: 'Register' }));
   expect(document.title).toBe('Register - LLMFed');
@@ -269,7 +275,9 @@ it('updates document.title across promoter navigation screens', async () => {
 
   render(<App />);
   await screen.findByRole('heading', { name: 'Apex Pro Wrestling' });
-  expect(document.title).toBe('War Room - Apex Pro Wrestling - LLMFed');
+  await waitFor(() => {
+    expect(document.title).toBe('War Room - Apex Pro Wrestling - LLMFed');
+  });
 
   const rosterLinks = screen.getAllByRole('link', { name: /^Roster/ });
   fireEvent.click(rosterLinks[0]);
