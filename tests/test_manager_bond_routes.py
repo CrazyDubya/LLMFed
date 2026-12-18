@@ -12,7 +12,7 @@ from api_gateway.main import app
 from api_gateway.security import create_access_token
 from models.db_models import Base
 from models.game_models import (
-    GameFederationDB, GameWrestlerDB, ManagerClientDB, ManagerDB, PlayerDB, UserDB, WorldDB,
+    ContractDB, GameFederationDB, GameWrestlerDB, ManagerClientDB, ManagerDB, PlayerDB, UserDB, WorldDB,
 )
 
 
@@ -31,11 +31,22 @@ def bond_sessions(tmp_path):
         ])
         db.flush()
         db.add_all([
-            ManagerDB(id="bond-manager", world_id="bond-world", name="The Advocate"),
+            GameFederationDB(id="bond-fed", world_id="bond-world", name="Bond Federation"),
+            ManagerDB(id="bond-manager", world_id="bond-world", federation_id="bond-fed", name="The Advocate"),
             GameWrestlerDB(id="bond-wrestler", world_id="bond-world", name="The Hero"),
             GameWrestlerDB(id="other-wrestler", world_id="other-world", name="The Outsider"),
         ])
-        db.add(PlayerDB(user_id="bond-player", world_id="bond-world", player_type="wrestler", wrestler_id="bond-wrestler"))
+        db.flush()
+        db.add_all([
+            PlayerDB(
+                user_id="bond-player", world_id="bond-world",
+                player_type="promoter", federation_id="bond-fed",
+            ),
+            ContractDB(
+                world_id="bond-world", federation_id="bond-fed",
+                wrestler_id="bond-wrestler", status="active", start_date="2026-01-01",
+            ),
+        ])
     try:
         yield sessions
     finally:
@@ -79,6 +90,7 @@ def test_list_manager_bonds_filters_by_manager_federation(bond_client, bond_sess
         player.player_type = "promoter"
         player.federation_id = "home-fed"
         player.wrestler_id = None
+        db.get(ManagerDB, "bond-manager").federation_id = None
         db.add_all([
             PlayerDB(user_id="rival-user", world_id="bond-world", player_type="promoter", federation_id="rival-fed"),
             ManagerDB(id="home-manager", world_id="bond-world", name="Home Manager", federation_id="home-fed"),
