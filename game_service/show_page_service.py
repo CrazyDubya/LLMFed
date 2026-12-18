@@ -11,6 +11,7 @@ from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import show_storytelling
 from game_service.live_show_service import _competitors, _segment_title
 from models.game_models import (
     ChampionshipDB, ChampionshipHistoryDB, GameFederationDB, GameWrestlerDB, MatchDB, ShowDB,
@@ -56,6 +57,7 @@ def show_page(db: Session, show: ShowDB) -> Dict:
         ChampionshipDB.id.in_([m.championship_id for m in matches.values() if m.championship_id])).all()} \
         if matches else {}
 
+    fan_mix = show_storytelling.fan_mix_for(db, show) if played else None
     rows: List[Dict] = []
     for seg in segments:
         m = matches.get(seg.match_id) if seg.match_id else None
@@ -66,12 +68,17 @@ def show_page(db: Session, show: ShowDB) -> Dict:
             "championship": titles.get(m.championship_id) if m and m.is_title_match else None,
             "names": [names.get(p.wrestler_id, "Unknown") for p in parts.get(m.id, [])] if m else [],
         }
+        winner_name = None
         if played:
             row["rating"] = (m.match_rating if m else seg.rating)
             if m:
                 winners = [names.get(p.wrestler_id, "Unknown") for p in parts.get(m.id, []) if p.is_winner]
                 row["winners"] = winners
                 row["finish"] = m.finish_description
+                winner_name = names.get(m.winner_id) if m.winner_id else (winners[0] if winners else None)
+        row.update(show_storytelling.segment_storytelling(
+            seg, m, completed=played, winner_name=winner_name, fan_mix=fan_mix,
+        ))
         rows.append(row)
 
     match_rows = [r for r in rows if r["type"] == "match"]
@@ -92,6 +99,7 @@ def show_page(db: Session, show: ShowDB) -> Dict:
             best = max(rated, key=lambda r: (r["rating"], -r["position"]))
             star = {"names": best["winners"], "match": best["title"], "rating": best["rating"]}
 
+    story = show_storytelling.show_storytelling(db, show)
     return {
         "show_id": show.id, "world_id": show.world_id, "name": show.name,
         "federation": (fed.name if fed else None), "federation_short": (fed.short_name if fed else None),
@@ -109,6 +117,7 @@ def show_page(db: Session, show: ShowDB) -> Dict:
             "undercard": [r["title"] for r in match_rows[:-1]][:UNDERCARD_ON_POSTER],
             "result": (" & ".join(main["winners"]) + " won") if played and main and main.get("winners") else None,
         },
+        **story,
     }
 
 

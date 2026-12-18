@@ -487,6 +487,17 @@ export interface LiveTonight {
 
 export type LiveReaction = 'cheer' | 'boo' | 'fire' | 'sleep';
 
+export interface MatchChantData {
+  match_id: string;
+  crowd_heat: number;
+  rating: number | null;
+  finish_type: string | null;
+  is_title_match: boolean;
+  stipulation: string | null;
+  winner_name: string | null;
+  fan_mix?: Record<string, number> | null;
+}
+
 export interface LiveSegment {
   segment_id: string;
   position: number;
@@ -495,6 +506,7 @@ export interface LiveSegment {
   status: 'done' | 'next' | 'waiting';
   rating: number | null;
   crowd: string | null;
+  crowd_reaction?: string | null;
   audible: string | null;
   reactions: Partial<Record<LiveReaction, number>>;
   your_reaction: LiveReaction | null;
@@ -502,6 +514,9 @@ export interface LiveSegment {
   winner?: string | null;
   finish?: string | null;
   highlights?: string[];
+  story?: MatchStory | null;
+  order?: MatchOrder | null;
+  chant?: MatchChantData | null;
 }
 
 export interface LiveShow {
@@ -520,6 +535,9 @@ export interface LiveShow {
   reactions: LiveReaction[];
   you_run_it: boolean;
   bench?: { wrestler_id: string; name: string }[];
+  quarter_hours?: QuarterHourPoint[] | null;
+  house_report?: HouseShowReport | null;
+  hype?: HypePackage[];
 }
 
 export interface LiveAudible {
@@ -539,6 +557,10 @@ export interface ShowPageSegment {
   rating?: number | null;
   winners?: string[];
   finish?: string | null;
+  crowd_reaction?: string | null;
+  story?: MatchStory | null;
+  order?: MatchOrder | null;
+  chant?: MatchChantData | null;
 }
 
 export interface PosterData {
@@ -569,6 +591,9 @@ export interface ShowPage {
   title_changes: { championship_id: string; championship: string; new_champion: string }[];
   star_of_the_night: { names: string[]; match: string; rating: number } | null;
   poster: PosterData;
+  quarter_hours?: QuarterHourPoint[] | null;
+  house_report?: HouseShowReport | null;
+  hype?: HypePackage[];
 }
 
 export interface TitlePage {
