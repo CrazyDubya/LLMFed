@@ -1709,6 +1709,88 @@ interface MatchupHistory {
   best_match_rating: number;
 }
 
+export interface WorldAnalyticsSummary {
+  world_id: string;
+  name: string;
+  game_date: string;
+  tick: number;
+  federations: number;
+  wrestlers: number;
+  active_contracts: number;
+  shows_completed: number;
+  total_matches: number;
+  active_storylines: number;
+  error?: string;
+}
+
+export interface FederationHealthAnalytics {
+  federation_id: string;
+  name: string;
+  roster_count: number;
+  balance: number;
+  shows_completed: number;
+  avg_show_rating: number;
+  avg_tv_rating: number;
+  avg_gate_revenue: number;
+  total_gate_revenue: number;
+}
+
+export interface MatchQualityDistribution {
+  total_matches: number;
+  avg_rating?: number;
+  min_rating?: number;
+  max_rating?: number;
+  distribution: Record<string, number>;
+}
+
+export type LeaderboardMetric = 'win_rate' | 'avg_match_rating' | 'total_matches' | 'wins';
+
+export interface LeaderboardEntry {
+  wrestler_id: string;
+  name: string;
+  total_matches: number;
+  wins: number;
+  win_rate: number;
+  avg_match_rating: number;
+}
+
+export interface WrestlerRecentMatch {
+  match_id: string;
+  match_type: string;
+  result: 'win' | 'loss' | 'draw';
+  rating: number | null;
+  crowd_heat: number | null;
+}
+
+export interface WrestlerPerformanceAnalytics {
+  wrestler_id: string;
+  name: string;
+  total_matches: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  win_rate: number;
+  avg_match_rating: number;
+  best_match_rating: number;
+  recent_matches: WrestlerRecentMatch[];
+}
+
+export interface ServerLLMUsageSummary {
+  request_count?: number;
+  total_prompt_tokens?: number;
+  total_completion_tokens?: number;
+  total_tokens?: number;
+  total_cost_usd?: number;
+  lifetime_request_count?: number;
+  lifetime_cost_usd?: number;
+  soft_limit_usd?: number;
+  hard_limit_usd?: number;
+  is_over_soft_limit?: boolean;
+  total_calls?: number;
+  total_cost?: number;
+  error?: string;
+}
+
 interface WorldShowsPage {
   shows: ShowSummary[];
   counts: Record<ShowStatus, number>;
@@ -2423,6 +2505,47 @@ export const api = {
 
   getMatchupHistory: (worldId: string, a: string, b: string, signal?: AbortSignal) =>
     request<MatchupHistory>(`/analytics/world/${worldId}/head-to-head?${new URLSearchParams({ a, b })}`, { signal }),
+
+  getWorldAnalyticsSummary: (worldId: string, signal?: AbortSignal) =>
+    request<WorldAnalyticsSummary>(`/analytics/world/${encodeURIComponent(worldId)}/summary`, { signal }),
+
+  getWrestlerPerformance: (worldId: string, wrestlerId: string, limit?: number, signal?: AbortSignal) => {
+    const query = limit != null ? `?${new URLSearchParams({ limit: String(limit) })}` : '';
+    return request<WrestlerPerformanceAnalytics>(
+      `/analytics/world/${encodeURIComponent(worldId)}/wrestler/${encodeURIComponent(wrestlerId)}${query}`,
+      { signal },
+    );
+  },
+
+  getFederationHealth: (worldId: string, federationId: string, signal?: AbortSignal) =>
+    request<FederationHealthAnalytics>(
+      `/analytics/world/${encodeURIComponent(worldId)}/federation/${encodeURIComponent(federationId)}`,
+      { signal },
+    ),
+
+  getMatchQuality: (worldId: string, federationId?: string | null, signal?: AbortSignal) => {
+    const query = federationId ? `?${new URLSearchParams({ federation_id: federationId })}` : '';
+    return request<MatchQualityDistribution>(
+      `/analytics/world/${encodeURIComponent(worldId)}/match-quality${query}`,
+      { signal },
+    );
+  },
+
+  getServerLLMUsage: (signal?: AbortSignal) =>
+    request<ServerLLMUsageSummary>('/analytics/llm-usage', { signal }),
+
+  getAnalyticsLeaderboard: (
+    worldId: string,
+    metric: LeaderboardMetric = 'win_rate',
+    limit = 10,
+    signal?: AbortSignal,
+  ) => {
+    const params = new URLSearchParams({ metric, limit: String(limit) });
+    return request<LeaderboardEntry[]>(
+      `/analytics/world/${encodeURIComponent(worldId)}/leaderboard?${params}`,
+      { signal },
+    );
+  },
 
   reorderCard: (showId: string, segmentOrder: string[]) =>
     request<any>(`/shows/${encodeURIComponent(showId)}/card/order`, {

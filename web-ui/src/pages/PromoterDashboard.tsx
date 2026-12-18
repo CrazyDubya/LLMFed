@@ -46,6 +46,7 @@ import RenewalsPanel from '../components/RenewalsPanel';
 import DealsPanel from '../components/DealsPanel';
 import LockerRoomTab from './promoter-tabs/LockerRoomTab';
 import CreativeTab from './promoter-tabs/CreativeTab';
+import AnalyticsTab from './promoter-tabs/AnalyticsTab';
 import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge, Skeleton } from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
 import PromoBattlePanel from '../components/PromoBattlePanel';
@@ -659,6 +660,16 @@ export default function PromoterDashboard() {
             busyId={lockerRoom.busyId}
             onResolve={lockerRoom.resolve}
             onRetry={lockerRoom.reload}
+          />
+        )}
+
+        {tab === 'analytics' && (
+          <AnalyticsTab
+            worldId={worldId}
+            federationId={federationId}
+            federationName={federation?.name}
+            dayKey={worldData?.current_game_date}
+            roster={roster}
           />
         )}
 
