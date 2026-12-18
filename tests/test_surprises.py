@@ -263,6 +263,8 @@ def test_surprise_route_books_and_hides_the_name_from_outsiders(booking_client):
 
 def test_surprise_route_explains_who_cannot_be_a_surprise(booking_client):  # noqa: F811
     b = booking_client
+    with b.sessions.begin() as s:
+        s.query(ContractDB).filter_by(wrestler_id=b.roster_ids[0]).delete()
     response = b.client.post(f"/game/shows/{b.show_id}/angles", json={
         "kind": "interview", "wrestler_id": b.roster_ids[0], "surprise": True,
     })

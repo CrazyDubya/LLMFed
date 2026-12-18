@@ -371,6 +371,7 @@ def api_book_match(
             ),
             slot_id=data.slot_id,
             title_federation_id=side,
+            booked_by_federation_id=side,
         )
         if joint:
             seg.booked_by_federation_id = side

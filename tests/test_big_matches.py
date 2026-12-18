@@ -11,7 +11,7 @@ from core_engine.match_engine import MatchParticipantState, MatchSimulator, simu
 from game_service.show_service import book_match, create_show
 from game_service.world_service import create_world
 from models.db_models import Base
-from models.game_models import ChampionshipDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB
+from models.game_models import ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB
 
 
 def _p(wid, team=None):
@@ -115,10 +115,17 @@ def db():
 @pytest.fixture
 def card(db):
     world = create_world(db, "Big Matches", world_config={"intergender": True, "seed": 5})
-    fed = db.query(GameFederationDB).filter_by(world_id=world.id).first()
+    feds = db.query(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.id).all()
+    fed, wrestlers = next(
+        (f, ws) for f in feds
+        if len(ws := db.query(GameWrestlerDB).join(
+            ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
+        ).filter(
+            GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active.is_(True),
+            ContractDB.federation_id == f.id, ContractDB.status == "active",
+        ).order_by(GameWrestlerDB.id).limit(8).all()) == 8
+    )
     show = create_show(db, world.id, fed.id, "Night of Cages", game_date="2026-01-05")
-    wrestlers = db.query(GameWrestlerDB).filter_by(world_id=world.id, is_active=True) \
-        .order_by(GameWrestlerDB.id).limit(8).all()
     return world, fed, show, [w.id for w in wrestlers]
 
 
