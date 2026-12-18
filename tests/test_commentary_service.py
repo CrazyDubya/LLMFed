@@ -346,3 +346,120 @@ def test_match_off_any_card_still_gets_a_booth(db, llm_off):
     data = commentary_service.ensure_commentary(db, match)
     assert data["team"] == commentary_service.make_team(world.id)
     assert data["lines"][0]["line"] == commentary_service.DRAW_LINE
+
+
+def test_colliding_match_ids_run_in_parallel_and_same_match_deduplicates(tmp_path, monkeypatch):
+    import time
+    from sqlalchemy import event
+    from agent_service.database import _configure_sqlite_connection
+    from game_service import character_agent
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'parallel_booth.db'}", connect_args={"check_same_thread": False})
+    event.listen(engine, "connect", _configure_sqlite_connection)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False)
+
+    # Pick two distinct match IDs that would have collided on a 64-stripe lock table.
+    id_a = "match-stripe-a"
+    id_b = next(f"match-stripe-b-{i}" for i in range(1000) if hash(f"match-stripe-b-{i}") % 64 == hash(id_a) % 64)
+
+    with Session() as setup:
+        world = WorldDB(id="w-par", name="Parallel")
+        setup.add(world)
+        spot_log = [{"highlight_tier": 3, "is_finish": True, "move": "Lariat", "move_type": "power"}]
+        setup.add(MatchDB(id=id_a, world_id=world.id, is_completed=True, simulation_log=spot_log))
+        setup.add(MatchDB(id=id_b, world_id=world.id, is_completed=True, simulation_log=spot_log))
+        setup.commit()
+
+    monkeypatch.setenv("LLMFED_USE_LLM", "1")
+    monkeypatch.setattr(llm_policy, "allowed", lambda _feature: True)
+
+    entered_both = threading.Barrier(2, timeout=2.0)
+    call_times = {}
+    calls_lock = threading.Lock()
+    call_count = {"total": 0}
+
+    def slow_llm_call(system_msg, user_msg, fallback="", **_kwargs):
+        with calls_lock:
+            call_count["total"] += 1
+            idx = call_count["total"]
+        call_times[idx] = time.monotonic()
+        entered_both.wait()
+        return "0 | PBP | What a lariat!"
+
+    monkeypatch.setattr(character_agent, "_llm_call", slow_llm_call)
+
+    results = {}
+    errors = []
+
+    def run_match(mid, key):
+        s = Session()
+        try:
+            m = s.get(MatchDB, mid)
+            results[key] = commentary_service.ensure_commentary(s, m, commit=True)
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            s.close()
+
+    t1 = threading.Thread(target=run_match, args=(id_a, "a"))
+    t2 = threading.Thread(target=run_match, args=(id_b, "b"))
+    t1.start()
+    t2.start()
+    t1.join(timeout=5)
+    t2.join(timeout=5)
+
+    assert errors == []
+    assert call_count["total"] == 2
+    assert abs(call_times[2] - call_times[1]) < 0.2
+    assert results["a"]["source"] == "llm"
+    assert results["b"]["source"] == "llm"
+
+    # Now verify single-flight deduplication for the SAME match ID.
+    id_c = "match-single-flight"
+    with Session() as setup:
+        setup.add(MatchDB(
+            id=id_c, world_id="w-par", is_completed=True,
+            simulation_log=[{"highlight_tier": 3, "is_finish": True, "move": "Suplex", "move_type": "power"}],
+        ))
+        setup.commit()
+
+    sf_calls = []
+    started = threading.Event()
+    release = threading.Event()
+
+    def single_flight_llm(system_msg, user_msg, fallback="", **_kwargs):
+        sf_calls.append(1)
+        started.set()
+        release.wait(timeout=2.0)
+        return "0 | PBP | Huge suplex!"
+
+    monkeypatch.setattr(character_agent, "_llm_call", single_flight_llm)
+    sf_results = []
+    sf_errors = []
+
+    def run_same():
+        s = Session()
+        try:
+            sf_results.append(commentary_service.ensure_commentary(s, s.get(MatchDB, id_c), commit=True))
+        except Exception as exc:
+            sf_errors.append(exc)
+        finally:
+            s.close()
+
+    u1 = threading.Thread(target=run_same)
+    u2 = threading.Thread(target=run_same)
+    u1.start()
+    assert started.wait(timeout=2.0)
+    u2.start()
+    time.sleep(0.05)
+    release.set()
+    u1.join(timeout=5)
+    u2.join(timeout=5)
+    engine.dispose()
+
+    assert sf_errors == []
+    assert len(sf_calls) == 1
+    assert len(sf_results) == 2
+    assert sf_results[0] == sf_results[1]
+    assert sf_results[0]["source"] == "llm"

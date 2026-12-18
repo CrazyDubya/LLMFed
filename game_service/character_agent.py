@@ -407,7 +407,8 @@ def generate_match_narrative(winner_name: str, loser_name: str,
 
 # -- Character agency tick ----------------------------------------------------
 
-def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[str]:
+def tick_character_agency(db: Session, world_id: str, game_date: str, *,
+                          commit_each: bool = False) -> List[str]:
     """Daily character agency tick — LLM-driven wrestlers make decisions.
 
     Each wrestler has a small chance per day to take an autonomous action:
@@ -555,5 +556,8 @@ def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[st
             wrestler.condition = min(100, wrestler.condition + 5)
         elif action in ("challenge_someone_above", "issue_open_challenge", "demand_title_shot"):
             wrestler.popularity = min(100, wrestler.popularity + random.randint(1, 2))
+
+        if commit_each:
+            db.commit()
 
     return events

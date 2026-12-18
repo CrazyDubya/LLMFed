@@ -1,11 +1,23 @@
 import os
 import logging
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 logger = logging.getLogger(__name__)
+
+
+def _configure_sqlite_connection(dbapi_connection, _connection_record) -> None:
+    """Enable WAL mode and a 30s busy timeout on SQLite connections."""
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.execute("PRAGMA busy_timeout=30000")
+    finally:
+        cursor.close()
+
 
 # Use aiosqlite for async sqlite
 DEFAULT_URL = "sqlite+aiosqlite:///./llmfed.db"
@@ -23,6 +35,8 @@ engine = create_async_engine(
     echo=os.getenv("SQL_ECHO", "false").lower() == "true",
     # connect_args={"check_same_thread": False} if "sqlite" in DATABASE_URL else {}
 )
+if DATABASE_URL.startswith("sqlite"):
+    event.listen(engine.sync_engine, "connect", _configure_sqlite_connection)
 
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,
@@ -49,6 +63,8 @@ sync_engine = create_engine(
     echo=os.getenv("SQL_ECHO", "false").lower() == "true",
     connect_args=_sync_connect_args,
 )
+if SYNC_DATABASE_URL.startswith("sqlite"):
+    event.listen(sync_engine, "connect", _configure_sqlite_connection)
 SessionLocal = sessionmaker(bind=sync_engine, autoflush=False)
 
 

@@ -68,11 +68,8 @@ PBP_STYLES = ("measured", "excitable", "old-school")
 COLOR_STYLES = ("analytical", "bombastic", "dry")
 LEANS = ("heel", "face")
 
-_LOCKS = tuple(threading.Lock() for _ in range(64))
-
-
-def _lock_for(match_id: str) -> threading.Lock:
-    return _LOCKS[hash(match_id) % len(_LOCKS)]
+_in_flight_guard = threading.Lock()
+_in_flight: Dict[str, threading.Event] = {}
 
 
 # ---------------------------------------------------------------------------
@@ -561,29 +558,62 @@ def ensure_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
                       commit: bool = False) -> Optional[Dict[str, Any]]:
     """The match's commentary, written once and stored.
 
-    Safe to call from several requests at once: a per-match lock keeps one
-    process from writing twice, and the write only lands if no other process
-    got there first. Returns ``None`` for a match that hasn't been wrestled.
+    Safe to call from several requests at once: per-match single-flight
+    coordination keeps one process from calling the LLM twice for the same
+    match while allowing distinct matches to run concurrently, and the write
+    only lands if no other process got there first. Returns ``None`` for a
+    match that hasn't been wrestled.
     """
     if match.commentary:
         return match.commentary
     if not match.is_completed:
         return None
-    with _lock_for(match.id):
-        stored = db.query(MatchDB.commentary).filter(MatchDB.id == match.id).scalar()
-        if stored:
+    match_id = match.id
+    while True:
+        with _in_flight_guard:
+            inflight = _in_flight.get(match_id)
+            if inflight is None:
+                event = threading.Event()
+                _in_flight[match_id] = event
+                owner = True
+            else:
+                event = inflight
+                owner = False
+
+        if not owner:
+            event.wait()
+            if commit:
+                # End any pre-existing read snapshot so SQLite WAL sees the leader's commit.
+                db.rollback()
+            stored = db.query(MatchDB.commentary).filter(MatchDB.id == match_id).scalar()
+            if stored:
+                db.expire(match, ["commentary"])
+                return match.commentary
+            continue
+
+        try:
+            stored = db.query(MatchDB.commentary).filter(MatchDB.id == match_id).scalar()
+            if stored:
+                db.expire(match, ["commentary"])
+                return match.commentary
+            # Run build_commentary (and character_agent._llm_call) with no lock held.
+            data = build_commentary(db, match, show=show, fed=fed, allow_llm=allow_llm)
+            if commit:
+                # Close the read snapshot before acquiring a write transaction in WAL mode.
+                db.rollback()
+            written = db.query(MatchDB).filter(
+                MatchDB.id == match_id, MatchDB.commentary.is_(None),
+            ).update({MatchDB.commentary: data}, synchronize_session=False)
+            if not written:
+                logger.debug("Commentary for match %s was written elsewhere first", match_id)
             db.expire(match, ["commentary"])
+            if commit:
+                db.commit()
             return match.commentary
-        data = build_commentary(db, match, show=show, fed=fed, allow_llm=allow_llm)
-        written = db.query(MatchDB).filter(
-            MatchDB.id == match.id, MatchDB.commentary.is_(None),
-        ).update({MatchDB.commentary: data}, synchronize_session=False)
-        if not written:
-            logger.debug("Commentary for match %s was written elsewhere first", match.id)
-        db.expire(match, ["commentary"])
-        if commit:
-            db.commit()
-        return match.commentary
+        finally:
+            with _in_flight_guard:
+                _in_flight.pop(match_id, None)
+            event.set()
 
 
 def wants_eager_commentary(show: ShowDB, match: MatchDB) -> bool:

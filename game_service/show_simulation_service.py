@@ -97,6 +97,8 @@ def simulate_show(
     show: ShowDB,
     world: WorldDB,
     log_event: Callable,
+    *,
+    release_lock_for_llm: bool = False,
 ) -> dict:
     """Simulate a single show, running each match through the match engine.
 
@@ -135,13 +137,19 @@ def simulate_show(
         seg = next_segment(segments, state)
         if seg is None:
             break
-        seg_events, title_change = run_segment(db, show, world, segments, seg, state, log_event)
+        seg_events, title_change = run_segment(
+            db, show, world, segments, seg, state, log_event,
+            release_lock_for_llm=release_lock_for_llm,
+        )
         events.extend(seg_events)
         if title_change is not None:
             title_changes.append(title_change)
         if state.pop("refresh_card", False):
             segments = card_segments(db, show)
-    return finish_show(db, show, world, segments, state, log_event, title_changes, events)
+    return finish_show(
+        db, show, world, segments, state, log_event, title_changes, events,
+        release_lock_for_llm=release_lock_for_llm,
+    )
 
 
 # ------------------------------------------------------------------
@@ -194,6 +202,7 @@ def _key(value: str) -> str:
 def run_segment(
     db: Session, show: ShowDB, world: WorldDB, segments: List[ShowSegmentDB],
     seg: ShowSegmentDB, state: dict, log_event: Callable,
+    *, release_lock_for_llm: bool = False,
 ):
     """Run one segment and move ``state`` on. Returns the segment's events and any title change."""
     events: List[str] = []
@@ -218,6 +227,7 @@ def run_segment(
                 audible=(state.get("audibles") or {}).get(seg.id),
                 alignment_turns=alignment_turns,
                 before_match=play_pending_promos if pending_promos else None,
+                release_lock_for_llm=release_lock_for_llm,
             )
             if scratched:
                 state["scratched_match_ids"] = [*scratched_match_ids, seg.id]
@@ -234,6 +244,8 @@ def run_segment(
                     events.append(f"Briefcase cash-in at {show.name}!")
                     state["refresh_card"] = True
         elif seg.segment_type == "promo" and not seg.is_completed:
+            if release_lock_for_llm:
+                db.commit()
             promo_rating = _evaluate_promo_segment(db, seg, show)
             ran = set(state["done"]).difference(scratched_match_ids)
             if (show.show_type == "ppv" and (is_live or match_segments)
@@ -272,6 +284,7 @@ def run_segment(
 def finish_show(
     db: Session, show: ShowDB, world: WorldDB, segments: List[ShowSegmentDB], state: dict,
     log_event: Callable, title_changes: List[GameNarrativeLogDB], events: List[str],
+    *, release_lock_for_llm: bool = False,
 ) -> dict:
     """The show's totals once every segment has run: rating, crowd, money, news and fan voice."""
     from game_service import briefcase_service
@@ -305,23 +318,25 @@ def finish_show(
             show.live_state = {**state, "finished": True}
         result = _finish_show(
             db, show, world, segments, list(state["ratings"]), log_event, title_changes, alignment_turns, events,
+            release_lock_for_llm=release_lock_for_llm,
         )
     from game_service import interview_service  # its own random stream, after the show's rolls
     interview_service.ai_after_show(db, world, show, segments, log_event)
+    if release_lock_for_llm:
+        db.commit()
     return result
 
 
-def _finish_show(db, show, world, segments, match_ratings, log_event, title_changes, alignment_turns, events) -> dict:
+def _finish_show(
+    db, show, world, segments, match_ratings, log_event, title_changes, alignment_turns, events,
+    *, release_lock_for_llm: bool = False,
+) -> dict:
     fed = db.query(GameFederationDB).filter(
         GameFederationDB.id == show.federation_id,
         GameFederationDB.world_id == show.world_id,
     ).first()
     prestige_factor = (fed.prestige if fed else 50) / 100
     match_segments = [s for s in segments if s.segment_type == "match" and s.match_id]
-
-    # The booth calls PPV and title matches as they happen; the rest are
-    # called the first time someone watches them.
-    _call_key_matches(db, show, fed, match_segments, world)
 
     # Calculate show overall rating
     show.is_completed = True
@@ -446,13 +461,12 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
     except Exception as e:
         logger.error("News generation failed for show %s: %s", show.id, e, exc_info=True)
 
-    # What the fans thought, and letters for player wrestlers after big matches
+    # Letters for player wrestlers after big matches (deterministic, no LLM)
     try:
         from game_service import fan_voice_service
-        fan_voice_service.write_fan_reviews(db, show, fed)
         fan_voice_service.write_fan_mail(db, show)
     except Exception as e:
-        logger.warning("Fan voice failed for show %s: %s", show.id, e)
+        logger.warning("Fan mail failed for show %s: %s", show.id, e)
 
     log_event(
         "show",
@@ -462,6 +476,24 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
     )
     events.append(f"Show completed: {show.name} ({attendance} attendance, TV: {show.tv_rating})")
     _settle_picks(db, show)
+
+    # Commit deterministic show state before LLM-backed commentary and fan reviews
+    # so SQLite write locks are not held across LLM network I/O.
+    if release_lock_for_llm:
+        db.commit()
+
+    # The booth calls PPV and title matches as they happen; the rest are
+    # called the first time someone watches them.
+    _call_key_matches(db, show, fed, match_segments, world, commit=release_lock_for_llm)
+
+    # What the fans thought (may invoke LLM)
+    try:
+        from game_service import fan_voice_service
+        fan_voice_service.write_fan_reviews(db, show, fed)
+    except Exception as e:
+        logger.warning("Fan voice failed for show %s: %s", show.id, e)
+    if release_lock_for_llm:
+        db.commit()
 
     return {
         "attendance": attendance,
@@ -493,7 +525,7 @@ def _settle_picks(db, show) -> None:
     pickem_service.settle_show(db, show)
 
 
-def _call_key_matches(db, show, fed, match_segments, world) -> None:
+def _call_key_matches(db, show, fed, match_segments, world, *, commit: bool = False) -> None:
     """Write commentary for this show's PPV and title matches. Never fails the show."""
     from game_service import commentary_service
 
@@ -506,7 +538,7 @@ def _call_key_matches(db, show, fed, match_segments, world) -> None:
         if not commentary_service.wants_eager_commentary(show, match):
             continue
         try:
-            commentary_service.ensure_commentary(db, match, show=show, fed=fed)
+            commentary_service.ensure_commentary(db, match, show=show, fed=fed, commit=commit)
         except Exception as e:
             logger.warning("Commentary failed for match %s: %s", match.id, e)
 
@@ -514,7 +546,7 @@ def _call_key_matches(db, show, fed, match_segments, world) -> None:
 def _simulate_match_segment(
     db, seg, show, world, match_segments, total_segments,
     match_ratings, show_momentum, me, sl_svc, aftermath, log_event, tournament_booking=None,
-    *, alignment_turns, before_match=None, audible=None,
+    *, alignment_turns, before_match=None, audible=None, release_lock_for_llm: bool = False,
 ) -> tuple[int, list[str], GameNarrativeLogDB | None, bool]:
     """Return updated momentum, events, any title change, and whether the match was scratched.
 
@@ -664,6 +696,8 @@ def _simulate_match_segment(
         title_change = aftermath.process_match_aftermath(db, match, show.game_date, alignment_turns=alignment_turns)
 
         # Character reactions — LLM-driven wrestlers react to match results
+        if release_lock_for_llm:
+            db.commit()
         if llm_policy.allowed("character_agency"):
             try:
                 from game_service.character_agent import character_react
