@@ -23,7 +23,7 @@ from models.game_schemas import (
 )
 from models.core_models import UserDB, WorldDB, WorldSpectatorDB
 from models.game_models import (
-    PlayerActionDB, GameNarrativeLogDB, WorldNewsDB,
+    GameWrestlerDB, PlayerActionDB, GameNarrativeLogDB, WorldNewsDB,
 )
 from game_service import (
     advance_jobs, away_digest_service, invite_service, llm_policy, promotion_war_service, tick_feed, turn_service,
@@ -34,6 +34,7 @@ from game_service.world_service import (
 )
 from game_service.world_ticker import WorldTicker
 from game_service.player_action_handler import PlayerActionHandler
+from game_service.promo_battle_service import can_speak_for
 from game_service.promo_service import PromoWrestlerNotFoundError, generate_promo as svc_generate_promo
 
 logger = logging.getLogger(__name__)
@@ -751,6 +752,15 @@ def api_generate_promo(
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     require_world_write_access(db, current_user, world_id)
+
+    wrestler = db.query(GameWrestlerDB).filter(
+        GameWrestlerDB.id == data.wrestler_id,
+        GameWrestlerDB.world_id == world_id,
+    ).first()
+    if not wrestler:
+        raise HTTPException(status_code=404, detail="Wrestler not found")
+    if current_user.role != "admin" and not can_speak_for(db, current_user.user_id, wrestler):
+        raise HTTPException(status_code=403, detail="You are not authorized to speak for this wrestler")
 
     try:
         with llm_policy.world_scope(db, world):
