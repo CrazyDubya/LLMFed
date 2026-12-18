@@ -372,6 +372,15 @@ def _seed(w: World) -> None:
         db.add(dream)
         db.flush()
         ids["dream_id"] = dream.id
+        from models.memory_models import WrestlerMemoryDB
+        memory = WrestlerMemoryDB(
+            world_id=wid, wrestler_id=ids["wrestlers"][0], tier=1,
+            period_start=today[:7], period_end=today[:7],
+            summary="Route test memory.", salient={}, source="edited", created_date=today,
+        )
+        db.add(memory)
+        db.flush()
+        ids["memory_id"] = memory.id
     ids["bot_token"] = bot["token"]
 
     invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)
@@ -452,6 +461,10 @@ BODY_OVERRIDES: Dict[Tuple[str, str], Any] = {
     ("POST", "/game/shows/{show_id}/interviews"): lambda ids: {
         "match_id": "route-test", "wrestler_id": "route-test",
         "content": "Route test words long enough for the judge to read."},
+    ("PUT", "/game/worlds/{world_id}/llm-provider"): lambda ids: {"access_mode": "server_default"},
+    ("PUT", "/game/federations/{federation_id}/commentary-booth"): lambda ids: {
+        "pbp": {"name": "Route PBP", "style": "measured"},
+        "color": {"name": "Route Color", "style": "analytical", "lean": "heel"}},
 }
 
 
