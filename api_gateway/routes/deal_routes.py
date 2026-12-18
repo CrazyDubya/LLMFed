@@ -1,6 +1,7 @@
 """Deals between player promoters: loans, trades and joint supershows, each needing both promoters' yes."""
 
-from typing import Any, Callable, Dict, List, Literal, Optional
+from typing import Any, Literal
+from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -23,8 +24,8 @@ class LoanTerms(BaseModel):
 
 
 class TradeTerms(BaseModel):
-    give_wrestler_ids: List[str] = Field(default_factory=list, max_length=deals.MAX_TRADE_EACH)
-    get_wrestler_ids: List[str] = Field(default_factory=list, max_length=deals.MAX_TRADE_EACH)
+    give_wrestler_ids: list[str] = Field(default_factory=list, max_length=deals.MAX_TRADE_EACH)
+    get_wrestler_ids: list[str] = Field(default_factory=list, max_length=deals.MAX_TRADE_EACH)
     cash: float = Field(default=0, ge=-deals.MAX_MONEY, le=deals.MAX_MONEY)
 
 
@@ -38,9 +39,9 @@ class SupershowTerms(BaseModel):
 class DealProposal(BaseModel):
     kind: Literal["loan", "trade", "supershow"]
     partner_federation_id: str
-    loan: Optional[LoanTerms] = None
-    trade: Optional[TradeTerms] = None
-    supershow: Optional[SupershowTerms] = None
+    loan: LoanTerms | None = None
+    trade: TradeTerms | None = None
+    supershow: SupershowTerms | None = None
 
 
 def _logger(db: Session, world: WorldDB) -> Callable:
@@ -80,7 +81,7 @@ def _side(db: Session, user: TokenData, deal: PromoterDealDB) -> str:
     raise HTTPException(status_code=403, detail="Only the two promoters in this deal can see or answer it.")
 
 
-def _done(db: Session, deal: PromoterDealDB, viewer: str) -> Dict[str, Any]:
+def _done(db: Session, deal: PromoterDealDB, viewer: str) -> dict[str, Any]:
     db.commit()
     db.refresh(deal)
     return deals.serialize(db, deal, viewer)
@@ -88,7 +89,7 @@ def _done(db: Session, deal: PromoterDealDB, viewer: str) -> Dict[str, Any]:
 
 @router.get("/federations/{federation_id}/deals")
 def api_deals(federation_id: str, current_user: TokenData = Depends(get_current_user),
-              db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+              db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """A promoter's deals, who they can deal with, and the wrestlers either side could put in."""
     world = _federation_world(db, current_user, federation_id)
     return deals.overview(db, world, federation_id)
@@ -96,7 +97,7 @@ def api_deals(federation_id: str, current_user: TokenData = Depends(get_current_
 
 @router.post("/federations/{federation_id}/deals", status_code=201)
 def api_propose(federation_id: str, data: DealProposal, current_user: TokenData = Depends(get_current_user),
-                db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """Offer a loan, a trade or a joint supershow to another promoter. Nothing happens until they accept."""
     world = _federation_world(db, current_user, federation_id)
     try:
@@ -123,7 +124,7 @@ def api_propose(federation_id: str, data: DealProposal, current_user: TokenData 
 
 @router.post("/deals/{deal_id}/accept")
 def api_accept(deal_id: str, current_user: TokenData = Depends(get_current_user),
-               db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+               db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """The other promoter's yes. The deal happens straight away."""
     deal = _deal(db, deal_id)
     side = _side(db, current_user, deal)
@@ -144,7 +145,7 @@ class HostDecision(BaseModel):
 
 @router.post("/deals/{deal_id}/host")
 def api_host_decide(deal_id: str, data: HostDecision, current_user: TokenData = Depends(get_current_user),
-                    db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                    db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """The host lets a trade or loan through, or vetoes it (league rules with the host veto on)."""
     from game_service import invite_service, league_rules
 
@@ -164,7 +165,7 @@ def api_host_decide(deal_id: str, data: HostDecision, current_user: TokenData = 
 
 @router.post("/deals/{deal_id}/decline")
 def api_decline(deal_id: str, current_user: TokenData = Depends(get_current_user),
-                db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     deal = _deal(db, deal_id)
     side = _side(db, current_user, deal)
     if side != deal.partner_federation_id:
@@ -178,7 +179,7 @@ def api_decline(deal_id: str, current_user: TokenData = Depends(get_current_user
 
 @router.post("/deals/{deal_id}/withdraw")
 def api_withdraw(deal_id: str, current_user: TokenData = Depends(get_current_user),
-                 db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                 db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     deal = _deal(db, deal_id)
     side = _side(db, current_user, deal)
     if side != deal.proposer_federation_id:

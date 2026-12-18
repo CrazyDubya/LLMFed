@@ -25,7 +25,6 @@ from __future__ import annotations
 import logging
 import random
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional
 
 from models.ids import stable_key
 from models.game_models import (
@@ -54,7 +53,7 @@ MAX_REVIEW_LINE_CHARS = 280
 BIG_MATCH_RATING = 4.0
 
 # (archetype, mood) -> lines. {show} is the show's name.
-REVIEW_LINES: Dict[str, Dict[str, tuple]] = {
+REVIEW_LINES: dict[str, dict[str, tuple]] = {
     "casual": {
         "loved": ("Big stars, big moments. {show} was a blast.", "Didn't blink once. Already planning the next one."),
         "liked": ("Good night out. A few names I knew, a few I'll remember.",),
@@ -124,7 +123,7 @@ def _mood(satisfaction_delta: float) -> str:
     return "hated"
 
 
-def _segments(show: ShowDB) -> Dict[str, Dict[str, float]]:
+def _segments(show: ShowDB) -> dict[str, dict[str, float]]:
     impact = show.audience_impact or {}
     segments = impact.get("segments") if isinstance(impact, dict) else None
     if not isinstance(segments, dict):
@@ -132,7 +131,7 @@ def _segments(show: ShowDB) -> Dict[str, Dict[str, float]]:
     return {name: data for name, data in segments.items() if name in ARCHETYPES and isinstance(data, dict)}
 
 
-def template_reviews(show: ShowDB, segments: Dict[str, Dict[str, float]]) -> Dict[str, str]:
+def template_reviews(show: ShowDB, segments: dict[str, dict[str, float]]) -> dict[str, str]:
     """One line per archetype from its satisfaction and population change."""
     rng = random.Random(f"fan-review:{stable_key(show.id)}")
     reviews = {}
@@ -151,7 +150,7 @@ def template_reviews(show: ShowDB, segments: Dict[str, Dict[str, float]]) -> Dic
     return reviews
 
 
-def _llm_reviews(show: ShowDB, segments, templates: Dict[str, str]) -> Dict[str, str]:
+def _llm_reviews(show: ShowDB, segments, templates: dict[str, str]) -> dict[str, str]:
     from game_service import character_agent, llm_policy
 
     if not llm_policy.allowed("fan_review"):
@@ -201,11 +200,11 @@ def _reviews_this_week(db, world_id: str, game_date: str) -> int:
     ).count()
 
 
-def _always_reviewed(show: ShowDB, fed: Optional[GameFederationDB]) -> bool:
+def _always_reviewed(show: ShowDB, fed: GameFederationDB | None) -> bool:
     return show.show_type == "ppv" or bool(fed and not fed.is_npc)
 
 
-def write_fan_reviews(db, show: ShowDB, fed: Optional[GameFederationDB] = None) -> Optional[WorldNewsDB]:
+def write_fan_reviews(db, show: ShowDB, fed: GameFederationDB | None = None) -> WorldNewsDB | None:
     """Add the show's fan reviews to the world news. Returns the article, if any."""
     segments = _segments(show)
     if not segments:
@@ -236,7 +235,7 @@ def _is_big_match(show: ShowDB, match: MatchDB) -> bool:
     )
 
 
-def write_fan_mail(db, show: ShowDB) -> List[WorldNewsDB]:
+def write_fan_mail(db, show: ShowDB) -> list[WorldNewsDB]:
     """Fan mail for player wrestlers who worked a big match on this show."""
     rows = db.query(MatchDB, GameWrestlerDB).join(
         ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id,

@@ -1,6 +1,7 @@
 """Kayfabe press: the writers covering a promoter, their scoops, press conferences and leaks."""
 
-from typing import Any, Callable, Dict, Tuple
+from typing import Any
+from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -17,14 +18,14 @@ router = APIRouter(prefix="/game", tags=["game-press"])
 
 
 class AnswersRequest(BaseModel):
-    answers: Dict[str, str] = Field(default_factory=dict, max_length=10)
+    answers: dict[str, str] = Field(default_factory=dict, max_length=10)
 
 
 class LeakRequest(BaseModel):
     reporter_id: str = Field(min_length=1, max_length=64)
 
 
-def _mine(db: Session, user: TokenData, world_id: str) -> Tuple[WorldDB, str]:
+def _mine(db: Session, user: TokenData, world_id: str) -> tuple[WorldDB, str]:
     """Only a promoter in this world, for their own promotion. Anyone else gets 404."""
     fed = season_service.promoter_federation(db, world_id, user.user_id)
     world = db.get(WorldDB, world_id)
@@ -34,7 +35,7 @@ def _mine(db: Session, user: TokenData, world_id: str) -> Tuple[WorldDB, str]:
     return world, fed
 
 
-def _act(db: Session, world: WorldDB, fed: str, fn: Callable[[], Any]) -> Dict[str, Any]:
+def _act(db: Session, world: WorldDB, fed: str, fn: Callable[[], Any]) -> dict[str, Any]:
     try:
         press.ensure_reporters(db, world)
         fn()
@@ -50,7 +51,7 @@ def _act(db: Session, world: WorldDB, fed: str, fn: Callable[[], Any]) -> Dict[s
 
 @router.get("/worlds/{world_id}/press")
 def api_press(world_id: str, current_user: TokenData = Depends(get_current_user),
-              db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+              db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     if press.ensure_reporters(db, world):
         db.commit()
@@ -60,13 +61,13 @@ def api_press(world_id: str, current_user: TokenData = Depends(get_current_user)
 @router.post("/worlds/{world_id}/press/conferences/{conference_id}/answers")
 def api_answer_press(world_id: str, conference_id: str, body: AnswersRequest,
                      current_user: TokenData = Depends(get_current_user),
-                     db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                     db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     return _act(db, world, fed, lambda: press.answer(db, world, fed, conference_id, body.answers))
 
 
 @router.post("/worlds/{world_id}/press/leaks")
 def api_leak(world_id: str, body: LeakRequest, current_user: TokenData = Depends(get_current_user),
-             db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+             db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     return _act(db, world, fed, lambda: press.leak(db, world, fed, body.reporter_id))

@@ -11,7 +11,7 @@ responsible for persisting narrative log entries via a callback.
 
 import logging
 import random
-from typing import Callable, List
+from collections.abc import Callable
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -62,7 +62,7 @@ def get_day_of_week(date_str: str) -> int:
 # Public API — each function mirrors the old WorldTicker method
 # -----------------------------------------------------------------
 
-def update_federation_momentum(db: Session, world: WorldDB, events: List[str],
+def update_federation_momentum(db: Session, world: WorldDB, events: list[str],
                                log_event: Callable, game_date: str):
     """Daily federation momentum adjustment."""
     feds = db.query(GameFederationDB).filter(
@@ -132,7 +132,7 @@ def grow_show_market(fed: GameFederationDB, region: str, rating: float, fill_rat
         fed.regional_strength = strengths
 
 
-def redistribute_market_share(db: Session, world: WorldDB, events: List[str],
+def redistribute_market_share(db: Session, world: WorldDB, events: list[str],
                               log_event: Callable):
     """Redistribute market share based on momentum and show quality."""
     feds = db.query(GameFederationDB).filter(
@@ -166,7 +166,7 @@ def redistribute_market_share(db: Session, world: WorldDB, events: List[str],
             fed.regional_strength = strengths
 
 
-def generate_talent_offers(db: Session, world: WorldDB, events: List[str],
+def generate_talent_offers(db: Session, world: WorldDB, events: list[str],
                            log_event: Callable, game_date: str):
     """NPC feds make talent offers to rivals' wrestlers."""
     npc_feds = db.query(GameFederationDB).filter(
@@ -333,7 +333,7 @@ def _finish_promoter_offer(db: Session, offer: TalentOfferDB, status: str, outco
 
 
 def process_promoter_offers(
-    db: Session, world: WorldDB, events: List[str], log_event: Callable, game_date: str,
+    db: Session, world: WorldDB, events: list[str], log_event: Callable, game_date: str,
     adapt_departure: Callable,
 ):
     offers = db.query(TalentOfferDB).filter(
@@ -418,7 +418,7 @@ def process_promoter_offers(
 
 def _sign_offered_talent(
     db: Session, world: WorldDB, offer: TalentOfferDB, wrestler: GameWrestlerDB, fed: GameFederationDB | None,
-    events: List[str], log_event: Callable, game_date: str, end_date: str | None = None,
+    events: list[str], log_event: Callable, game_date: str, end_date: str | None = None,
 ):
     db.add(ContractDB(
         world_id=world.id, wrestler_id=wrestler.id, federation_id=offer.federation_id,
@@ -438,7 +438,7 @@ def _sign_offered_talent(
         fed.momentum = min(100, (fed.momentum or 50) + 3)
 
 
-def process_talent_offers(db: Session, world: WorldDB, events: List[str],
+def process_talent_offers(db: Session, world: WorldDB, events: list[str],
                           log_event: Callable, game_date: str):
     """Process pending talent offers -- NPC wrestlers decide."""
     offers = db.query(TalentOfferDB).filter(
@@ -496,7 +496,7 @@ def process_talent_offers(db: Session, world: WorldDB, events: List[str],
             offer.status = "rejected"
 
 
-def adjust_tv_deals(db: Session, world: WorldDB, events: List[str],
+def adjust_tv_deals(db: Session, world: WorldDB, events: list[str],
                     log_event: Callable):
     """Quarterly TV deal adjustments based on performance."""
     # Only adjust on first Sunday of each quarter-ish (every ~13 weeks)

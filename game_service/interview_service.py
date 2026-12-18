@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import random
 from datetime import date, timedelta
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any
+from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
@@ -53,7 +54,7 @@ def _d(value: str) -> date:
     return date.fromisoformat(str(value)[:10])
 
 
-def _competitors(db: Session, match_id: str) -> List[MatchParticipantDB]:
+def _competitors(db: Session, match_id: str) -> list[MatchParticipantDB]:
     return db.query(MatchParticipantDB).filter(
         MatchParticipantDB.match_id == match_id,
         MatchParticipantDB.role == "competitor",
@@ -66,7 +67,7 @@ def _on_roster(db: Session, world_id: str, federation_id: str, wrestler_id: str)
     ).first() is not None
 
 
-def _roster(db: Session, world_id: str, federation_id: str) -> List[GameWrestlerDB]:
+def _roster(db: Session, world_id: str, federation_id: str) -> list[GameWrestlerDB]:
     return db.query(GameWrestlerDB).join(
         ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
     ).filter(
@@ -75,7 +76,7 @@ def _roster(db: Session, world_id: str, federation_id: str) -> List[GameWrestler
     ).order_by(GameWrestlerDB.id).all()
 
 
-def _title_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWrestlerDB) -> Optional[ChampionshipDB]:
+def _title_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWrestlerDB) -> ChampionshipDB | None:
     """The best singles title the wrestler could challenge for: fits their division, held by someone else."""
     titles = db.query(ChampionshipDB).filter(
         ChampionshipDB.world_id == world.id,
@@ -95,7 +96,7 @@ def _title_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWr
     return None
 
 
-def _segment_for(db: Session, show: ShowDB, match_id: str) -> Optional[ShowSegmentDB]:
+def _segment_for(db: Session, show: ShowDB, match_id: str) -> ShowSegmentDB | None:
     return db.query(ShowSegmentDB).filter_by(show_id=show.id, match_id=match_id).first()
 
 
@@ -107,7 +108,7 @@ def _result_line(match: MatchDB, wrestler_id: str) -> str:
 
 # -- What can be interviewed ---------------------------------------------------
 
-def open_matches(db: Session, world: WorldDB, show: ShowDB) -> List[Dict[str, Any]]:
+def open_matches(db: Session, world: WorldDB, show: ShowDB) -> list[dict[str, Any]]:
     """Completed matches on this show and who could speak after each, with any interview already cut."""
     if show.world_id != world.id:
         return []
@@ -148,7 +149,7 @@ def _within_window(world: WorldDB, show: ShowDB) -> bool:
         return True
 
 
-def call_targets(db: Session, world: WorldDB, show: ShowDB, wrestler: GameWrestlerDB) -> List[Dict[str, Any]]:
+def call_targets(db: Session, world: WorldDB, show: ShowDB, wrestler: GameWrestlerDB) -> list[dict[str, Any]]:
     """Who the speaker could call out: same roster, allowed to face them."""
     mixed = divisions.intergender(world)
     return [{"id": w.id, "name": w.name} for w in _roster(db, world.id, show.federation_id)
@@ -158,7 +159,7 @@ def call_targets(db: Session, world: WorldDB, show: ShowDB, wrestler: GameWrestl
 # -- Cutting an interview -----------------------------------------------------
 
 def _check(db: Session, world: WorldDB, show: ShowDB, match: MatchDB, wrestler: GameWrestlerDB,
-           call: str, target: Optional[GameWrestlerDB]) -> None:
+           call: str, target: GameWrestlerDB | None) -> None:
     if show.world_id != world.id or match.world_id != world.id:
         raise ValueError("That match isn't in this world")
     if _segment_for(db, show, match.id) is None:
@@ -202,7 +203,7 @@ def _quality(db: Session, wrestler: GameWrestlerDB, content_score: float) -> flo
 
 
 def _apply_call(db: Session, world: WorldDB, show: ShowDB, interview: PostMatchInterviewDB,
-                wrestler: GameWrestlerDB, target: Optional[GameWrestlerDB], *, source: str,
+                wrestler: GameWrestlerDB, target: GameWrestlerDB | None, *, source: str,
                 log_event: Callable) -> str:
     """Do what the interview asked for, and say what happened in one line."""
     call = interview.call
@@ -256,7 +257,7 @@ def _settle(db: Session, interview: PostMatchInterviewDB, wrestler: GameWrestler
 
 
 def cut(db: Session, world: WorldDB, show: ShowDB, *, match_id: str, wrestler_id: str, content: str,
-        call: str = "none", target_wrestler_id: Optional[str] = None,
+        call: str = "none", target_wrestler_id: str | None = None,
         log_event: Callable) -> PostMatchInterviewDB:
     """A promoter's interview after a match on their own show: judged, then acted on."""
     content = (content or "").strip()
@@ -293,8 +294,8 @@ def cut(db: Session, world: WorldDB, show: ShowDB, *, match_id: str, wrestler_id
 
 # -- AI words -----------------------------------------------------------------
 
-def _template(wrestler: GameWrestlerDB, match: MatchDB, call: str, target: Optional[GameWrestlerDB],
-              title: Optional[ChampionshipDB], pick: random.Random) -> str:
+def _template(wrestler: GameWrestlerDB, match: MatchDB, call: str, target: GameWrestlerDB | None,
+              title: ChampionshipDB | None, pick: random.Random) -> str:
     won = match.winner_id == wrestler.id
     opener = pick.choice([
         "Tonight I proved exactly who I am.",
@@ -318,7 +319,7 @@ def _template(wrestler: GameWrestlerDB, match: MatchDB, call: str, target: Optio
 
 
 def _ai_words(db: Session, world: WorldDB, show: ShowDB, match: MatchDB, wrestler: GameWrestlerDB,
-              call: str, target: Optional[GameWrestlerDB], title: Optional[ChampionshipDB],
+              call: str, target: GameWrestlerDB | None, title: ChampionshipDB | None,
               pick: random.Random, *, use_llm: bool) -> tuple[str, bool]:
     """The interview text: the LLM when allowed (and use_llm), the template otherwise. Returns (text, from_llm)."""
     fallback = _template(wrestler, match, call, target, title, pick)
@@ -349,7 +350,7 @@ def _ai_words(db: Session, world: WorldDB, show: ShowDB, match: MatchDB, wrestle
 
 
 def draft(db: Session, world: WorldDB, show: ShowDB, *, match_id: str, wrestler_id: str,
-          call: str = "none", target_wrestler_id: Optional[str] = None) -> Dict[str, Any]:
+          call: str = "none", target_wrestler_id: str | None = None) -> dict[str, Any]:
     """Words a promoter can edit before cutting the interview. Nothing is saved."""
     match = db.get(MatchDB, match_id)
     wrestler = db.get(GameWrestlerDB, wrestler_id)
@@ -375,8 +376,8 @@ def _ai_rng(world: WorldDB, show: ShowDB) -> random.Random:
     return random.Random(base) if base is not None else random.Random()
 
 
-def ai_after_show(db: Session, world: WorldDB, show: ShowDB, segments: List[ShowSegmentDB],
-                  log_event: Callable) -> Optional[PostMatchInterviewDB]:
+def ai_after_show(db: Session, world: WorldDB, show: ShowDB, segments: list[ShowSegmentDB],
+                  log_event: Callable) -> PostMatchInterviewDB | None:
     """An AI promotion's main-event winner sometimes speaks after the show."""
     fed = db.get(GameFederationDB, show.federation_id)
     if fed is None or not fed.is_npc:
@@ -433,7 +434,7 @@ def ai_after_show(db: Session, world: WorldDB, show: ShowDB, segments: List[Show
 
 # -- Reading -------------------------------------------------------------------
 
-def serialize(db: Session, interview: PostMatchInterviewDB) -> Dict[str, Any]:
+def serialize(db: Session, interview: PostMatchInterviewDB) -> dict[str, Any]:
     wrestler = db.get(GameWrestlerDB, interview.wrestler_id)
     target = db.get(GameWrestlerDB, interview.target_wrestler_id) if interview.target_wrestler_id else None
     title = db.get(ChampionshipDB, interview.championship_id) if interview.championship_id else None
@@ -457,6 +458,6 @@ def serialize(db: Session, interview: PostMatchInterviewDB) -> Dict[str, Any]:
     }
 
 
-def for_show(db: Session, show: ShowDB) -> List[Dict[str, Any]]:
+def for_show(db: Session, show: ShowDB) -> list[dict[str, Any]]:
     rows = db.query(PostMatchInterviewDB).filter_by(show_id=show.id).order_by(PostMatchInterviewDB.created_at).all()
     return [serialize(db, r) for r in rows]

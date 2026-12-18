@@ -23,7 +23,7 @@ import logging
 import random
 import re
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -68,17 +68,17 @@ class Blueprint:
     source: str  # "rules" or "llm"
     start_date: str
     backstory: str
-    federations: List[FedPlan]
-    regions: List[str]
-    styles: List[str]
-    wrestlers: List[WrestlerPlan] = field(default_factory=list)
-    rivalries: List[Rivalry] = field(default_factory=list)
+    federations: list[FedPlan]
+    regions: list[str]
+    styles: list[str]
+    wrestlers: list[WrestlerPlan] = field(default_factory=list)
+    rivalries: list[Rivalry] = field(default_factory=list)
     roster_size: int = 40
     economy_health: int = 75
     industry_popularity: int = 60
-    themes: List[str] = field(default_factory=list)
+    themes: list[str] = field(default_factory=list)
 
-    def summary(self) -> Dict[str, Any]:
+    def summary(self) -> dict[str, Any]:
         """What the world keeps in its config: enough to show where it came from."""
         return {
             "premise": self.premise,
@@ -101,10 +101,10 @@ class Theme:
     styles: tuple = ()
     feds: tuple = ()  # (min, max)
     prestige: tuple = ()  # (low, high)
-    economy: Optional[int] = None
-    popularity: Optional[int] = None
+    economy: int | None = None
+    popularity: int | None = None
     roster: tuple = ()  # (min, max)
-    year: Optional[int] = None
+    year: int | None = None
     first_names: tuple = ()
     last_names: tuple = ()
     fed_names: tuple = ()  # name patterns, "{region}" filled in
@@ -112,7 +112,7 @@ class Theme:
     line: str = ""
 
 
-THEMES: List[Theme] = [
+THEMES: list[Theme] = [
     Theme("territory", ("territory", "territories", "regional", "nwa", "kayfabe era", "southern rassling"),
           regions=("Southeast", "Midwest", "Southwest", "Northeast"), styles=("Old School",),
           feds=(4, 6), prestige=(30, 60), economy=65, popularity=55, year=1985,
@@ -161,17 +161,17 @@ _YEAR = re.compile(r"\b(19[3-9]\d|20\d\d|21\d\d)s?\b")
 _DECADE = re.compile(r"\b'?([3-9]0)s\b")
 
 
-def _clean(premise: Optional[str]) -> str:
+def _clean(premise: str | None) -> str:
     text = " ".join((premise or "").split())
     return text[:PREMISE_MAX]
 
 
-def themes_for(premise: str) -> List[Theme]:
+def themes_for(premise: str) -> list[Theme]:
     text = premise.lower()
     return [t for t in THEMES if any(re.search(rf"\b{re.escape(w)}\b", text) for w in t.words)]
 
 
-def start_year(premise: str, themes: List[Theme]) -> Optional[int]:
+def start_year(premise: str, themes: list[Theme]) -> int | None:
     match = _YEAR.search(premise)
     if match:
         return int(match.group(1))
@@ -190,7 +190,7 @@ def _short(name: str) -> str:
     return (letters or name[:3].upper())[:5]
 
 
-def _merged(themes: List[Theme], attr: str, default):
+def _merged(themes: list[Theme], attr: str, default):
     for theme in themes:
         value = getattr(theme, attr)
         if value:
@@ -203,7 +203,7 @@ def rules_blueprint(premise: str, default_date: str = "2026-01-01") -> Blueprint
     premise = _clean(premise)
     themes = themes_for(premise)
     regions = list(_merged(themes, "regions", REGIONS))
-    styles: List[str] = []
+    styles: list[str] = []
     for theme in themes:
         styles.extend(s for s in theme.styles if s not in styles)
     styles = styles or list(STYLES)
@@ -217,7 +217,7 @@ def rules_blueprint(premise: str, default_date: str = "2026-01-01") -> Blueprint
 
     places = list(_merged(themes, "places", ("Pacific", "Continental", "Royal", "Metro", "Atlantic", "Summit")))
     random.shuffle(places)
-    federations: List[FedPlan] = []
+    federations: list[FedPlan] = []
     used = set()
     for i in range(random.randint(fed_min, fed_max)):
         region = regions[i % len(regions)] if len(regions) > 1 else regions[0]
@@ -239,7 +239,7 @@ def rules_blueprint(premise: str, default_date: str = "2026-01-01") -> Blueprint
 
     first = _merged(themes, "first_names", ())
     last = _merged(themes, "last_names", ())
-    wrestlers: List[WrestlerPlan] = []
+    wrestlers: list[WrestlerPlan] = []
     if first and last:
         names = set()
         while len(wrestlers) < min(MAX_NAMED_WRESTLERS, 8):
@@ -248,7 +248,7 @@ def rules_blueprint(premise: str, default_date: str = "2026-01-01") -> Blueprint
                 names.add(name)
                 wrestlers.append(WrestlerPlan(name=name))
 
-    rivalries: List[Rivalry] = []
+    rivalries: list[Rivalry] = []
     if len(wrestlers) >= 4:
         rivalries = [Rivalry(wrestlers[0].name, wrestlers[1].name, "a grudge older than either title"),
                      Rivalry(wrestlers[2].name, wrestlers[3].name, "one of them took the other's spot")]
@@ -287,7 +287,7 @@ Invent original names; do not use real wrestlers or real companies."""
 _MOOD = {"booming": (90, 85), "steady": (75, 60), "struggling": (45, 40)}
 
 
-def _json_object(text: str) -> Optional[dict]:
+def _json_object(text: str) -> dict | None:
     if not text:
         return None
     start, end = text.find("{"), text.rfind("}")
@@ -304,14 +304,14 @@ def _text(value: Any, limit: int) -> str:
     return " ".join(str(value).split())[:limit] if isinstance(value, (str, int, float)) else ""
 
 
-def merge_llm(raw: Optional[dict], base: Blueprint) -> Optional[Blueprint]:
+def merge_llm(raw: dict | None, base: Blueprint) -> Blueprint | None:
     """The LLM's draft checked field by field; anything unusable comes from ``base``.
 
     Returns None when the draft has no usable federations (then the rules win).
     """
     if not raw:
         return None
-    feds: List[FedPlan] = []
+    feds: list[FedPlan] = []
     names = set()
     for item in raw.get("federations") or []:
         if not isinstance(item, dict):
@@ -335,7 +335,7 @@ def merge_llm(raw: Optional[dict], base: Blueprint) -> Optional[Blueprint]:
     if len(feds) < MIN_FEDS:
         return None
 
-    wrestlers: List[WrestlerPlan] = []
+    wrestlers: list[WrestlerPlan] = []
     seen = set()
     for item in raw.get("wrestlers") or []:
         if not isinstance(item, dict):
@@ -349,7 +349,7 @@ def merge_llm(raw: Optional[dict], base: Blueprint) -> Optional[Blueprint]:
         if len(wrestlers) >= MAX_NAMED_WRESTLERS:
             break
 
-    rivalries: List[Rivalry] = []
+    rivalries: list[Rivalry] = []
     for item in raw.get("rivalries") or []:
         if not isinstance(item, dict):
             continue

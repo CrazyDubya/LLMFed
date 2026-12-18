@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -59,16 +59,16 @@ def _key(federation_id: str) -> str:
 DEFAULT_TOPICS = ["ratings", "contenders", "plan"]
 
 
-def _named_topics(question: str) -> List[str]:
+def _named_topics(question: str) -> list[str]:
     text = question.lower()
     return [t for t in TOPICS if re.search(_TOPIC_WORDS[t], text)]
 
 
-def topics_for(question: str) -> List[str]:
+def topics_for(question: str) -> list[str]:
     return _named_topics(question) or list(DEFAULT_TOPICS)
 
 
-def _own_topics(question: str, lookups) -> List[str]:
+def _own_topics(question: str, lookups) -> list[str]:
     """The promoter's own books to read. A question the lookups answer wholly needs none of them."""
     own = [t for t in _named_topics(question) if t not in LOOKUP_TOPICS]
     if own or lookups:
@@ -80,7 +80,7 @@ def _own_topics(question: str, lookups) -> List[str]:
 # Read-only lookups
 # ---------------------------------------------------------------------------
 
-def _roster(db: Session, fed_id: str) -> List[GameWrestlerDB]:
+def _roster(db: Session, fed_id: str) -> list[GameWrestlerDB]:
     ids = [c.wrestler_id for c in db.query(ContractDB.wrestler_id).filter(
         ContractDB.federation_id == fed_id, ContractDB.status == "active")]
     if not ids:
@@ -88,7 +88,7 @@ def _roster(db: Session, fed_id: str) -> List[GameWrestlerDB]:
     return db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(ids), GameWrestlerDB.is_active.isnot(False)).all()
 
 
-def _ratings(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
+def _ratings(db: Session, fed: GameFederationDB) -> dict[str, Any]:
     shows = (db.query(ShowDB)
              .filter(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(True))
              .order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).limit(6).all())
@@ -119,7 +119,7 @@ def _ratings(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
     return {"lines": lines, "shows": rows}
 
 
-def _contenders(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
+def _contenders(db: Session, fed: GameFederationDB) -> dict[str, Any]:
     roster = _roster(db, fed.id)
     titles = db.query(ChampionshipDB).filter(ChampionshipDB.federation_id == fed.id,
                                              ChampionshipDB.is_active.isnot(False)).all()
@@ -142,7 +142,7 @@ def _contenders(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
     return {"lines": lines, "contenders": contenders}
 
 
-def _plan(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
+def _plan(db: Session, world: WorldDB, fed: GameFederationDB) -> dict[str, Any]:
     from game_service.ppv_calendar_service import get_next_ppv
     lines = []
     ppv = get_next_ppv(db, fed.id, world.current_game_date)
@@ -179,7 +179,7 @@ def _plan(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
     return {"lines": lines, "proposal": proposal}
 
 
-def _health(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
+def _health(db: Session, fed: GameFederationDB) -> dict[str, Any]:
     roster = _roster(db, fed.id)
     lines = []
     hurt = [w for w in roster if w.is_injured]
@@ -197,7 +197,7 @@ def _health(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
     return {"lines": lines}
 
 
-def _contracts(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
+def _contracts(db: Session, world: WorldDB, fed: GameFederationDB) -> dict[str, Any]:
     rows = (db.query(ContractDB, GameWrestlerDB.name).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id)
             .filter(ContractDB.federation_id == fed.id, ContractDB.status == "active",
                     ContractDB.end_date.isnot(None)).order_by(ContractDB.end_date).limit(5).all())
@@ -205,7 +205,7 @@ def _contracts(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, 
     return {"lines": lines or ["No contracts have an end date coming up."]}
 
 
-def _money(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
+def _money(db: Session, world: WorldDB, fed: GameFederationDB) -> dict[str, Any]:
     lines = [f"Bank: ${fed.budget or 0:,.0f}. Last week's costs: ${fed.weekly_expenses or 0:,.0f}."]
     from game_service import business_office
     office = business_office.row(db, fed.id)
@@ -219,8 +219,8 @@ def _money(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]
     return {"lines": lines}
 
 
-def gather(db: Session, world: WorldDB, fed: GameFederationDB, topics: List[str]) -> Dict[str, Any]:
-    facts: Dict[str, Any] = {}
+def gather(db: Session, world: WorldDB, fed: GameFederationDB, topics: list[str]) -> dict[str, Any]:
+    facts: dict[str, Any] = {}
     for topic in topics:
         if topic == "ratings":
             facts[topic] = _ratings(db, fed)
@@ -254,11 +254,11 @@ SYSTEM_PROMPT = (
 )
 
 
-def plain_lookups(lookups: List[Dict[str, Any]]) -> str:
+def plain_lookups(lookups: list[dict[str, Any]]) -> str:
     return "\n\n".join(f"{b['label']}: " + " ".join(b["lines"]) for b in lookups)
 
 
-def plain_answer(facts: Dict[str, Any]) -> str:
+def plain_answer(facts: dict[str, Any]) -> str:
     parts = []
     for topic, block in facts.items():
         parts.append(f"{TITLES[topic]}: " + " ".join(block["lines"]))
@@ -270,7 +270,7 @@ def _clean(text: str) -> str:
 
 
 def ask(db: Session, world: WorldDB, fed: GameFederationDB, question: str,
-        viewer_user_id: Optional[str] = None) -> Dict[str, Any]:
+        viewer_user_id: str | None = None) -> dict[str, Any]:
     question = (question or "").strip()
     if not question:
         raise ValueError("Ask a question.")
@@ -307,7 +307,7 @@ def ask(db: Session, world: WorldDB, fed: GameFederationDB, question: str,
     return entry
 
 
-def _remember(db: Session, world_id: str, fed_id: str, entry: Dict[str, Any]) -> None:
+def _remember(db: Session, world_id: str, fed_id: str, entry: dict[str, Any]) -> None:
     row = db.query(WorldStateDB).filter_by(world_id=world_id, key=_key(fed_id)).first()
     kept = dict(entry)
     if kept.get("proposal"):
@@ -323,7 +323,7 @@ def _remember(db: Session, world_id: str, fed_id: str, entry: Dict[str, Any]) ->
         db.add(WorldStateDB(world_id=world_id, key=_key(fed_id), value={"entries": history}))
 
 
-def history(db: Session, world_id: str, fed_id: str) -> List[Dict[str, Any]]:
+def history(db: Session, world_id: str, fed_id: str) -> list[dict[str, Any]]:
     row = db.query(WorldStateDB).filter_by(world_id=world_id, key=_key(fed_id)).first()
     return list((row.value or {}).get("entries", [])) if row else []
 

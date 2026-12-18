@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import random
 from datetime import date, timedelta
-from typing import Callable, Optional
+from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
@@ -94,7 +94,7 @@ def _roll(world: WorldDB, label: str) -> float:
         return random.random()
 
 
-def wrestler_player(db: Session, world_id: str, user_id: str) -> Optional[PlayerDB]:
+def wrestler_player(db: Session, world_id: str, user_id: str) -> PlayerDB | None:
     return db.query(PlayerDB).filter(
         PlayerDB.world_id == world_id, PlayerDB.user_id == user_id,
         PlayerDB.is_active, PlayerDB.player_type == "wrestler",
@@ -128,13 +128,13 @@ def profile(db: Session, world: WorldDB, wrestler_id: str) -> CareerProfileDB:
     return p
 
 
-def _federation_id(db: Session, wrestler_id: str) -> Optional[str]:
+def _federation_id(db: Session, wrestler_id: str) -> str | None:
     c = db.query(ContractDB).filter(ContractDB.wrestler_id == wrestler_id,
                                     ContractDB.status == "active").first()
     return c.federation_id if c else None
 
 
-def _promoter(db: Session, world_id: str, federation_id: Optional[str]) -> Optional[PlayerDB]:
+def _promoter(db: Session, world_id: str, federation_id: str | None) -> PlayerDB | None:
     if not federation_id:
         return None
     return db.query(PlayerDB).filter(
@@ -144,8 +144,8 @@ def _promoter(db: Session, world_id: str, federation_id: Optional[str]) -> Optio
 
 
 def _move(db: Session, world: WorldDB, w: GameWrestlerDB, kind: str, outcome: str,
-          detail: Optional[dict] = None, status: str = "done",
-          federation_id: Optional[str] = None) -> CareerMoveDB:
+          detail: dict | None = None, status: str = "done",
+          federation_id: str | None = None) -> CareerMoveDB:
     m = CareerMoveDB(world_id=world.id, wrestler_id=w.id, federation_id=federation_id, kind=kind,
                      status=status, detail=detail or {}, outcome=outcome,
                      move_date=world.current_game_date,
@@ -155,7 +155,7 @@ def _move(db: Session, world: WorldDB, w: GameWrestlerDB, kind: str, outcome: st
     return m
 
 
-def _last(db: Session, wrestler_id: str, *kinds: str) -> Optional[CareerMoveDB]:
+def _last(db: Session, wrestler_id: str, *kinds: str) -> CareerMoveDB | None:
     return db.query(CareerMoveDB).filter(
         CareerMoveDB.wrestler_id == wrestler_id, CareerMoveDB.kind.in_(kinds),
     ).order_by(CareerMoveDB.move_date.desc(), CareerMoveDB.created_at.desc()).first()
@@ -165,7 +165,7 @@ def _last(db: Session, wrestler_id: str, *kinds: str) -> Optional[CareerMoveDB]:
 # Character pitch
 # ---------------------------------------------------------------------------
 
-def next_pitch_date(db: Session, wrestler_id: str) -> Optional[str]:
+def next_pitch_date(db: Session, wrestler_id: str) -> str | None:
     last = db.query(CareerMoveDB).filter(
         CareerMoveDB.wrestler_id == wrestler_id, CareerMoveDB.kind == "pitch",
         CareerMoveDB.status != "pending",
@@ -175,13 +175,13 @@ def next_pitch_date(db: Session, wrestler_id: str) -> Optional[str]:
     return _days_after(last.decided_date, PITCH_COOLDOWN_DAYS)
 
 
-def pending_pitch(db: Session, wrestler_id: str) -> Optional[CareerMoveDB]:
+def pending_pitch(db: Session, wrestler_id: str) -> CareerMoveDB | None:
     return db.query(CareerMoveDB).filter(CareerMoveDB.wrestler_id == wrestler_id,
                                          CareerMoveDB.kind == "pitch",
                                          CareerMoveDB.status == "pending").first()
 
 
-def booker_score(world: WorldDB, w: GameWrestlerDB, current: Optional[GimmickHistoryDB]) -> int:
+def booker_score(world: WorldDB, w: GameWrestlerDB, current: GimmickHistoryDB | None) -> int:
     """How keen an AI booker is on a pitch, 0 to 100. They approve at 50 or more."""
     staleness = (current.staleness or 0) if current else 50
     noise = int((_roll(world, f"career-pitch:{stable_key(w.id)}:{world.current_game_date}") - 0.5) * 30)
@@ -268,7 +268,7 @@ def promoter_pitches(db: Session, world_id: str, federation_id: str) -> list[dic
 
 
 def decide_pitch(db: Session, world: WorldDB, federation_id: str, move_id: str, approve: bool,
-                 note: Optional[str], log_event: Callable) -> CareerMoveDB:
+                 note: str | None, log_event: Callable) -> CareerMoveDB:
     m = db.get(CareerMoveDB, move_id)
     if m is None or m.world_id != world.id or m.kind != "pitch" or m.federation_id != federation_id:
         raise ValueError("Pitch not found")
@@ -312,7 +312,7 @@ def set_agent(db: Session, world: WorldDB, wrestler_id: str, style: str) -> Care
     return _move(db, world, w, "agent", outcome, {"agent": style})
 
 
-def counter_terms(db: Session, wrestler_id: str, world: Optional[WorldDB], default_room: float) -> tuple[float, bool, float]:
+def counter_terms(db: Session, wrestler_id: str, world: WorldDB | None, default_room: float) -> tuple[float, bool, float]:
     """For contract talks: (counter room, whether the promotion is put off, agent fee share)."""
     p = db.query(CareerProfileDB).filter(CareerProfileDB.wrestler_id == wrestler_id).first()
     agent = AGENTS.get(p.agent if p else "none", AGENTS["none"])
@@ -372,7 +372,7 @@ def _matches_on(db: Session, wrestler_id: str, game_date: str) -> int:
 # Side gigs and posts
 # ---------------------------------------------------------------------------
 
-def next_gig_date(db: Session, wrestler_id: str) -> Optional[str]:
+def next_gig_date(db: Session, wrestler_id: str) -> str | None:
     last = _last(db, wrestler_id, "gig")
     return _days_after(last.move_date, GIG_COOLDOWN_DAYS) if last else None
 
@@ -417,7 +417,7 @@ def posted_today(db: Session, world: WorldDB, wrestler_id: str) -> bool:
 
 
 def post(db: Session, world: WorldDB, wrestler_id: str, text: str, tone: str,
-         target_id: Optional[str]) -> CareerMoveDB:
+         target_id: str | None) -> CareerMoveDB:
     w = _wrestler(db, world, wrestler_id)
     _active(w)
     body = (text or "").strip()

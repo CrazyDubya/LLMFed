@@ -22,7 +22,7 @@ booked, with any audibles already called.
 from __future__ import annotations
 
 import copy
-from typing import Callable, Dict, List, Optional
+from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
@@ -45,7 +45,7 @@ class LiveShowError(ValueError):
     """A live-show step that can't happen; the message says why."""
 
 
-def _state(show: ShowDB) -> Optional[dict]:
+def _state(show: ShowDB) -> dict | None:
     return copy.deepcopy(show.live_state) if show.live_state else None
 
 
@@ -82,7 +82,7 @@ def step(db: Session, world: WorldDB, show: ShowDB, log_event: Callable) -> dict
         raise LiveShowError("This show isn't live")
     segments = sim.card_segments(db, show)
     seg = sim.next_segment(segments, state)
-    events: List[str] = []
+    events: list[str] = []
     if seg is not None:
         seg_events, title_change = sim.run_segment(db, show, world, segments, seg, state, log_event)
         events.extend(seg_events)
@@ -113,19 +113,19 @@ def _next_match(db: Session, show: ShowDB, state: dict):
     return seg, match
 
 
-def _competitors(db: Session, match_id: str) -> List[MatchParticipantDB]:
+def _competitors(db: Session, match_id: str) -> list[MatchParticipantDB]:
     return db.query(MatchParticipantDB).filter(
         MatchParticipantDB.match_id == match_id, MatchParticipantDB.role == "competitor",
     ).order_by(MatchParticipantDB.id).all()
 
 
-def _name(db: Session, wrestler_id: Optional[str]) -> str:
+def _name(db: Session, wrestler_id: str | None) -> str:
     w = db.get(GameWrestlerDB, wrestler_id) if wrestler_id else None
     return w.name if w else "someone"
 
 
 def call_audible(db: Session, world: WorldDB, show: ShowDB, kind: str,
-                 wrestler_id: Optional[str] = None, for_wrestler_id: Optional[str] = None) -> dict:
+                 wrestler_id: str | None = None, for_wrestler_id: str | None = None) -> dict:
     """Call an audible on the next match. One per match, three per show."""
     _require_open(db, show)
     state = _state(show)
@@ -141,7 +141,7 @@ def call_audible(db: Session, world: WorldDB, show: ShowDB, kind: str,
         raise LiveShowError("You've already called an audible on this match")
     competitors = _competitors(db, match.id)
     in_match = {p.wrestler_id for p in competitors}
-    entry: Dict = {"kind": kind}
+    entry: dict = {"kind": kind}
 
     if kind == "cut_short":
         entry["summary"] = "Kept it short"
@@ -208,11 +208,11 @@ def react(db: Session, show: ShowDB, user_id: str, segment_id: str, reaction: st
     return view(db, show, user_id)
 
 
-def _segment_title(db: Session, seg, names: Dict[str, str]) -> str:
+def _segment_title(db: Session, seg, names: dict[str, str]) -> str:
     if seg.segment_type == "match" and seg.match_id:
         parts = _competitors(db, seg.match_id)
         match = db.get(MatchDB, seg.match_id)
-        sides: Dict = {}
+        sides: dict = {}
         for p in parts:
             key = p.booked_team if match and match_rules.wins_as_side(match.match_type) and p.booked_team is not None \
                 else p.wrestler_id
@@ -228,7 +228,7 @@ def _segment_title(db: Session, seg, names: Dict[str, str]) -> str:
     return (seg.description or seg.segment_type.replace("_", " ")).strip()[:80] or "Segment"
 
 
-def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
+def view(db: Session, show: ShowDB, viewer_id: str | None = None) -> dict:
     """The live night as anyone following it sees it. Planned finishes of unplayed matches stay hidden."""
     state = show.live_state or {}
     segments = sim.card_segments(db, show)
@@ -298,7 +298,7 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
     }
 
 
-def bench(db: Session, show: ShowDB) -> List[dict]:
+def bench(db: Session, show: ShowDB) -> list[dict]:
     """Who on the promotion's roster could run in on the next match: fit, active, and not in it."""
     state = show.live_state or {}
     seg = sim.next_segment(sim.card_segments(db, show), state) if state else None
@@ -318,7 +318,7 @@ def bench(db: Session, show: ShowDB) -> List[dict]:
     return out
 
 
-def tonight(db: Session, world: WorldDB, federation_id: Optional[str]) -> List[dict]:
+def tonight(db: Session, world: WorldDB, federation_id: str | None) -> list[dict]:
     """Shows that are live or could go live now: on or before today and not yet run."""
     q = db.query(ShowDB).filter(
         ShowDB.world_id == world.id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),

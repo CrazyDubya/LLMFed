@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 import random
 from datetime import datetime, timedelta
-from typing import Dict, Iterable, List, Optional
+from collections.abc import Iterable
 
 from sqlalchemy.orm import Session
 
@@ -61,7 +61,7 @@ OPEN_STATUSES = ("pending", "granted")
 SOURCES = ("agent", "player")
 
 # Character agency action -> intent type. Actions not listed are flavor only.
-INTENT_MAP: Dict[str, str] = {
+INTENT_MAP: dict[str, str] = {
     "demand_title_shot": "title_shot",
     "issue_open_challenge": "match_request",
     "demand_stipulation_match": "challenge",
@@ -82,7 +82,7 @@ def _days_before(date: str, days: int) -> str:
     return (_parse(date) - timedelta(days=days)).strftime("%Y-%m-%d")
 
 
-def active_federation_id(db: Session, world_id: str, wrestler_id: str) -> Optional[str]:
+def active_federation_id(db: Session, world_id: str, wrestler_id: str) -> str | None:
     contract = db.query(ContractDB).filter(
         ContractDB.world_id == world_id,
         ContractDB.wrestler_id == wrestler_id,
@@ -91,7 +91,7 @@ def active_federation_id(db: Session, world_id: str, wrestler_id: str) -> Option
     return contract.federation_id if contract else None
 
 
-def roster(db: Session, world_id: str, federation_id: str) -> List[GameWrestlerDB]:
+def roster(db: Session, world_id: str, federation_id: str) -> list[GameWrestlerDB]:
     """Active, uninjured wrestlers under contract with the federation."""
     ids = [c.wrestler_id for c in db.query(ContractDB.wrestler_id).filter(
         ContractDB.world_id == world_id,
@@ -130,13 +130,13 @@ def create_intent(
     intent_type: str,
     game_date: str,
     *,
-    federation_id: Optional[str] = None,
-    target_wrestler_id: Optional[str] = None,
-    championship_id: Optional[str] = None,
-    payload: Optional[dict] = None,
+    federation_id: str | None = None,
+    target_wrestler_id: str | None = None,
+    championship_id: str | None = None,
+    payload: dict | None = None,
     source: str = "agent",
     enforce_caps: bool = True,
-) -> Optional[WrestlerIntentDB]:
+) -> WrestlerIntentDB | None:
     """Record a request. Returns None when a cap or a missing contract blocks it."""
     if intent_type not in INTENT_TYPES:
         raise ValueError(f"Unknown intent type: {intent_type}")
@@ -204,7 +204,7 @@ def _alert_wrestler(db: Session, intent: WrestlerIntentDB, decision: str) -> Non
 # -- Picking targets for agency actions ---------------------------------------
 
 def _top_title_for(db: Session, world_id: str, federation_id: str,
-                   wrestler: GameWrestlerDB) -> Optional[ChampionshipDB]:
+                   wrestler: GameWrestlerDB) -> ChampionshipDB | None:
     titles = db.query(ChampionshipDB).filter(
         ChampionshipDB.world_id == world_id,
         ChampionshipDB.federation_id == federation_id,
@@ -221,14 +221,14 @@ def _top_title_for(db: Session, world_id: str, federation_id: str,
     return None
 
 
-def _pick_above(wrestler: GameWrestlerDB, others: Iterable[GameWrestlerDB]) -> Optional[GameWrestlerDB]:
+def _pick_above(wrestler: GameWrestlerDB, others: Iterable[GameWrestlerDB]) -> GameWrestlerDB | None:
     above = sorted((o for o in others if o.popularity > wrestler.popularity),
                    key=lambda o: (o.popularity, o.id))
     return above[0] if above else None
 
 
 def _pick_near(wrestler: GameWrestlerDB, others: Iterable[GameWrestlerDB], *,
-               same_alignment: bool) -> Optional[GameWrestlerDB]:
+               same_alignment: bool) -> GameWrestlerDB | None:
     pool = [o for o in others if (o.alignment == wrestler.alignment) == same_alignment]
     if not pool:
         return None
@@ -243,9 +243,9 @@ def intent_from_action(
     action: str,
     game_date: str,
     *,
-    rival_id: Optional[str] = None,
+    rival_id: str | None = None,
     reasoning: str = "",
-) -> Optional[WrestlerIntentDB]:
+) -> WrestlerIntentDB | None:
     """Turn an agency action into a request, or None for flavor actions and capped ones."""
     intent_type = INTENT_MAP.get(action)
     if intent_type is None:
@@ -300,7 +300,7 @@ def intent_from_action(
 
 # -- Housekeeping --------------------------------------------------------------
 
-def expire_intents(db: Session, world_id: str, game_date: str) -> List[WrestlerIntentDB]:
+def expire_intents(db: Session, world_id: str, game_date: str) -> list[WrestlerIntentDB]:
     """Mark pending requests older than INTENT_EXPIRY_DAYS as expired."""
     cutoff = _days_before(game_date, INTENT_EXPIRY_DAYS)
     stale = db.query(WrestlerIntentDB).filter(
@@ -325,9 +325,9 @@ def expire_intents(db: Session, world_id: str, game_date: str) -> List[WrestlerI
     return stale
 
 
-def list_intents(db: Session, *, federation_id: Optional[str] = None,
-                 wrestler_id: Optional[str] = None,
-                 statuses: Optional[Iterable[str]] = None) -> List[WrestlerIntentDB]:
+def list_intents(db: Session, *, federation_id: str | None = None,
+                 wrestler_id: str | None = None,
+                 statuses: Iterable[str] | None = None) -> list[WrestlerIntentDB]:
     query = db.query(WrestlerIntentDB)
     if federation_id:
         query = query.filter(WrestlerIntentDB.federation_id == federation_id)
@@ -338,7 +338,7 @@ def list_intents(db: Session, *, federation_id: Optional[str] = None,
     return query.order_by(WrestlerIntentDB.created_date.desc(), WrestlerIntentDB.id).all()
 
 
-def serialize(intent: WrestlerIntentDB, names: Optional[Dict[str, str]] = None) -> dict:
+def serialize(intent: WrestlerIntentDB, names: dict[str, str] | None = None) -> dict:
     names = names or {}
     return {
         "id": intent.id,
@@ -485,7 +485,7 @@ def _start_storyline(db: Session, intent: WrestlerIntentDB, game_date: str) -> N
 
 
 def mark_fulfilled(db: Session, intent: WrestlerIntentDB, game_date: str, *,
-                   show_id: Optional[str] = None, segment_id: Optional[str] = None) -> None:
+                   show_id: str | None = None, segment_id: str | None = None) -> None:
     payload = dict(intent.payload or {})
     if show_id:
         payload["show_id"] = show_id
@@ -552,14 +552,14 @@ def is_player_run(db: Session, federation_id: str) -> bool:
     return bool(fed is not None and fed.is_npc is False)
 
 
-def resolve_npc_intents(db: Session, world_id: str, game_date: str) -> List[WrestlerIntentDB]:
+def resolve_npc_intents(db: Session, world_id: str, game_date: str) -> list[WrestlerIntentDB]:
     """Answer pending requests in NPC-run federations. Player-run ones wait for the promoter."""
     pending = db.query(WrestlerIntentDB).filter(
         WrestlerIntentDB.world_id == world_id,
         WrestlerIntentDB.status == "pending",
     ).order_by(WrestlerIntentDB.created_date, WrestlerIntentDB.id).all()
     resolved = []
-    player_run: Dict[str, bool] = {}
+    player_run: dict[str, bool] = {}
     for intent in pending:
         fed_id = intent.federation_id
         if fed_id not in player_run:
@@ -576,7 +576,7 @@ def resolve_npc_intents(db: Session, world_id: str, game_date: str) -> List[Wres
     return resolved
 
 
-def granted_match_intents(db: Session, federation_id: str) -> List[WrestlerIntentDB]:
+def granted_match_intents(db: Session, federation_id: str) -> list[WrestlerIntentDB]:
     """Granted match, challenge and title-shot requests waiting for a show, oldest first.
 
     Player requests come before agent ones.
@@ -594,7 +594,7 @@ def granted_match_intents(db: Session, federation_id: str) -> List[WrestlerInten
 LEGACY_KEY = "pending_match_requests"
 
 
-def migrate_legacy_requests(db: Session, world) -> List[WrestlerIntentDB]:
+def migrate_legacy_requests(db: Session, world) -> list[WrestlerIntentDB]:
     """Turn the old world_config["pending_match_requests"] list into granted intents.
 
     Kept for one release so worlds saved before intents existed don't lose a

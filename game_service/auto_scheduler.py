@@ -9,7 +9,6 @@ then broadcasts results to connected WebSocket clients.
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Dict, Optional
 
 from sqlalchemy.orm import Session
 
@@ -23,12 +22,12 @@ class AutoScheduler:
     """Background scheduler that auto-ticks game worlds."""
 
     def __init__(self):
-        self._task: Optional[asyncio.Task] = None
+        self._task: asyncio.Task | None = None
         self._running = False
         self._interval_seconds: float = 60.0  # default: 1 game-day per 60 real seconds
         self._paused_worlds: set[str] = set()
         self._tick_count: int = 0
-        self._last_tick_at: Optional[str] = None
+        self._last_tick_at: str | None = None
         self._errors: list[str] = []
 
     @property
@@ -111,12 +110,12 @@ class AutoScheduler:
         for world_id, result in results.items():
             await websocket_hub.publish_tick(world_id, result, auto=True)
 
-    def _tick_worlds_sync(self) -> Dict[str, dict]:
+    def _tick_worlds_sync(self) -> dict[str, dict]:
         """Synchronous DB work: tick each world and return results."""
         from game_service.world_ticker import WorldTicker
 
         db: Session = SessionLocal()
-        results: Dict[str, dict] = {}
+        results: dict[str, dict] = {}
         try:
             worlds = db.query(WorldDB).filter(WorldDB.is_active).all()
             from game_service import advance_jobs, league_clock, turn_service
@@ -154,7 +153,7 @@ class AutoScheduler:
             db.close()
         return results
 
-    def _run_league_deadline(self, db: Session, world: WorldDB) -> Optional[dict]:
+    def _run_league_deadline(self, db: Session, world: WorldDB) -> dict | None:
         from game_service import league_clock
 
         try:

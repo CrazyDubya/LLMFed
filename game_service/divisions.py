@@ -16,7 +16,7 @@ changes for them.
 
 from __future__ import annotations
 
-from typing import Iterable, List, Optional, Sequence
+from collections.abc import Iterable, Sequence
 
 MALE, FEMALE, NON_BINARY = "male", "female", "non_binary"
 GENDERS = (MALE, FEMALE, NON_BINARY)
@@ -123,15 +123,15 @@ def check_mixed_tag(wrestlers: Sequence) -> None:
             )
 
 
-def first_opponent(wrestler, candidates: Iterable, mixed: bool) -> Optional[object]:
+def first_opponent(wrestler, candidates: Iterable, mixed: bool) -> object | None:
     return next((c for c in candidates if can_face(wrestler, c, mixed)), None)
 
 
-def compatible(wrestler, candidates: Iterable, mixed: bool) -> List:
+def compatible(wrestler, candidates: Iterable, mixed: bool) -> list:
     return [c for c in candidates if can_face(wrestler, c, mixed)]
 
 
-def largest_group(wrestlers: Sequence, mixed: bool) -> List:
+def largest_group(wrestlers: Sequence, mixed: bool) -> list:
     """The biggest set of wrestlers who may all share one match (order kept)."""
     if mixed:
         return list(wrestlers)

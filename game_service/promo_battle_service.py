@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -48,7 +47,7 @@ class Side:
     human: bool  # a player in this world speaks for this wrestler
 
 
-def _player(db: Session, world_id: str, user_id: str) -> Optional[PlayerDB]:
+def _player(db: Session, world_id: str, user_id: str) -> PlayerDB | None:
     return db.query(PlayerDB).filter(
         PlayerDB.world_id == world_id, PlayerDB.user_id == user_id, PlayerDB.is_active,
     ).first()
@@ -63,7 +62,7 @@ def _wrestler(db: Session, world_id: str, wrestler_id: str) -> GameWrestlerDB:
     return w
 
 
-def speakers_for(db: Session, wrestler: GameWrestlerDB) -> List[PlayerDB]:
+def speakers_for(db: Session, wrestler: GameWrestlerDB) -> list[PlayerDB]:
     """Players who may speak for a wrestler: their own player, or their promoter."""
     players = db.query(PlayerDB).filter(
         PlayerDB.world_id == wrestler.world_id, PlayerDB.is_active,
@@ -82,7 +81,7 @@ def can_speak_for(db: Session, user_id: str, wrestler: GameWrestlerDB) -> bool:
     return any(p.user_id == user_id for p in speakers_for(db, wrestler))
 
 
-def _verdict_text(winner: Optional[GameWrestlerDB], a: GameWrestlerDB, b: GameWrestlerDB,
+def _verdict_text(winner: GameWrestlerDB | None, a: GameWrestlerDB, b: GameWrestlerDB,
                   a_reason: str, b_reason: str) -> str:
     if winner is None:
         return f"Too close to call. {a.name}: {a_reason} {b.name}: {b_reason}"
@@ -91,7 +90,7 @@ def _verdict_text(winner: Optional[GameWrestlerDB], a: GameWrestlerDB, b: GameWr
     return f"{winner.name} won the exchange with {loser.name}. {win_reason}"
 
 
-def _shared_story_heat(db: Session, a_id: str, b_id: str) -> List[str]:
+def _shared_story_heat(db: Session, a_id: str, b_id: str) -> list[str]:
     names = []
     for story in promo_judge.contested_storylines(db, a_id, b_id):
         story.heat = min(100, (story.heat or 0) + STORY_HEAT)
@@ -117,9 +116,9 @@ def _claim(db: Session, battle: PromoBattleDB, status: str) -> bool:
     return claimed == 1
 
 
-def _apply(db: Session, battle: PromoBattleDB, winner: Optional[GameWrestlerDB],
-           loser: Optional[GameWrestlerDB]) -> Dict:
-    effects: Dict = {"sways_matches": SWAYS_MATCHES}
+def _apply(db: Session, battle: PromoBattleDB, winner: GameWrestlerDB | None,
+           loser: GameWrestlerDB | None) -> dict:
+    effects: dict = {"sways_matches": SWAYS_MATCHES}
     if winner is not None and loser is not None:
         winner.popularity = max(0, min(100, (winner.popularity or 0) + WIN_POPULARITY))
         winner.morale = max(0, min(100, _morale(winner) + WIN_MORALE))
@@ -232,7 +231,7 @@ def respond(db: Session, world: WorldDB, user_id: str, battle_id: str, content: 
     return _settle(db, battle)
 
 
-def expire_battles(db: Session, world: WorldDB) -> List[PromoBattleDB]:
+def expire_battles(db: Session, world: WorldDB) -> list[PromoBattleDB]:
     """Battles nobody answered in time go to the challenger."""
     tick = world.current_tick or 0
     stale = db.query(PromoBattleDB).filter(
@@ -262,8 +261,8 @@ def get_battle(db: Session, world_id: str, battle_id: str) -> PromoBattleDB:
     return battle
 
 
-def list_battles(db: Session, world_id: str, wrestler_id: Optional[str] = None,
-                 limit: int = 30) -> List[PromoBattleDB]:
+def list_battles(db: Session, world_id: str, wrestler_id: str | None = None,
+                 limit: int = 30) -> list[PromoBattleDB]:
     q = db.query(PromoBattleDB).filter(PromoBattleDB.world_id == world_id)
     if wrestler_id:
         q = q.filter((PromoBattleDB.challenger_wrestler_id == wrestler_id)
@@ -271,11 +270,11 @@ def list_battles(db: Session, world_id: str, wrestler_id: Optional[str] = None,
     return q.order_by(PromoBattleDB.created_at.desc()).limit(limit).all()
 
 
-def describe(db: Session, battle: PromoBattleDB, user_id: Optional[str] = None) -> Dict:
+def describe(db: Session, battle: PromoBattleDB, user_id: str | None = None) -> dict:
     a = db.get(GameWrestlerDB, battle.challenger_wrestler_id)
     b = db.get(GameWrestlerDB, battle.opponent_wrestler_id)
 
-    def promo_out(p: Optional[PromoDB]) -> Optional[Dict]:
+    def promo_out(p: PromoDB | None) -> dict | None:
         if p is None:
             return None
         return {"id": p.id, "content": p.content, "quality": p.quality_rating,

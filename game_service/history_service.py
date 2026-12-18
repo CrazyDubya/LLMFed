@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import random
 from datetime import date, timedelta
-from typing import Optional
 
 from sqlalchemy.orm import Session
 
@@ -42,10 +41,10 @@ FEUD_REASONS = ("over the {title}", "after a betrayal", "over who runs the locke
 class _Career:
     """One wrestler's place in the past: when they worked and how big they were."""
 
-    def __init__(self, wrestler: GameWrestlerDB, federation_id: Optional[str], first: int, last: int, star: int):
+    def __init__(self, wrestler: GameWrestlerDB, federation_id: str | None, first: int, last: int, star: int):
         self.wrestler, self.federation_id, self.first, self.last, self.star = (
             wrestler, federation_id, first, last, star)
-        self.retire_date: Optional[str] = wrestler.retirement_date
+        self.retire_date: str | None = wrestler.retirement_date
 
     def working_in(self, year: int) -> bool:
         return self.first <= year <= self.last
@@ -101,7 +100,7 @@ def _today_careers(db: Session, world: WorldDB, today_year: int) -> list[_Career
     return out
 
 
-def _pick(pool: list[_Career], exclude: Optional[_Career]) -> Optional[_Career]:
+def _pick(pool: list[_Career], exclude: _Career | None) -> _Career | None:
     choices = [c for c in pool if c is not exclude]
     if not choices:
         return None
@@ -112,7 +111,7 @@ def _lineage(db: Session, title: ChampionshipDB, careers: list[_Career], start: 
              world_start: str) -> list[dict]:
     """Every reign of one title from ``start`` to today, the last one still running if it can."""
     reigns: list[dict] = []
-    holder: Optional[_Career] = None
+    holder: _Career | None = None
     for year in range(start, today_year):
         home = [c for c in careers if c.working_in(year) and c.federation_id == title.federation_id]
         pool = home or [c for c in careers if c.working_in(year)]

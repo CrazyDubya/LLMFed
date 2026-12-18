@@ -22,7 +22,7 @@ opener from the digest itself; otherwise a template does.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
@@ -71,18 +71,18 @@ def mark_seen_for(db: Session, world_id: str, tick: int, user_id: str) -> None:
         _mark(player, tick)
 
 
-def _names(db: Session, ids) -> Dict[str, str]:
+def _names(db: Session, ids) -> dict[str, str]:
     ids = {i for i in ids if i}
     if not ids:
         return {}
     return dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(GameWrestlerDB.id.in_(ids)).all())
 
 
-def _money(amount: Optional[float]) -> str:
+def _money(amount: float | None) -> str:
     return f"${amount:,.0f}" if amount is not None else "an unknown sum"
 
 
-def _show_lines(db: Session, world_id: str, federation_id: str, since: str, until: str) -> List[str]:
+def _show_lines(db: Session, world_id: str, federation_id: str, since: str, until: str) -> list[str]:
     shows = db.query(ShowDB).filter(
         ShowDB.world_id == world_id, ShowDB.federation_id == federation_id,
         ShowDB.is_completed.is_(True), ShowDB.game_date > since, ShowDB.game_date <= until,
@@ -98,7 +98,7 @@ def _show_lines(db: Session, world_id: str, federation_id: str, since: str, unti
     return lines
 
 
-def _match_lines(db: Session, world_id: str, wrestler_id: str, since: str, until: str) -> List[str]:
+def _match_lines(db: Session, world_id: str, wrestler_id: str, since: str, until: str) -> list[str]:
     rows = db.query(MatchDB, ShowDB, MatchParticipantDB).options(selectinload(MatchDB.participants)).join(
         ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id,
     ).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).join(
@@ -108,7 +108,7 @@ def _match_lines(db: Session, world_id: str, wrestler_id: str, since: str, until
         MatchParticipantDB.wrestler_id == wrestler_id, MatchParticipantDB.role == "competitor",
         ShowDB.game_date > since, ShowDB.game_date <= until,
     ).order_by(ShowDB.game_date, MatchDB.id).all()
-    opponents: Dict[str, List[str]] = {}
+    opponents: dict[str, list[str]] = {}
     for match, _show, participant in rows:
         opponents[match.id] = [
             other.wrestler_id for other in match.participants
@@ -130,7 +130,7 @@ def _match_lines(db: Session, world_id: str, wrestler_id: str, since: str, until
     return lines
 
 
-def _lost_lines(db: Session, world_id: str, federation_id: str, since: str, until: str) -> List[str]:
+def _lost_lines(db: Session, world_id: str, federation_id: str, since: str, until: str) -> list[str]:
     renewals = db.query(ContractRenewalDB).filter(
         ContractRenewalDB.world_id == world_id, ContractRenewalDB.federation_id == federation_id,
         ContractRenewalDB.status.in_(("walked", "lapsed")),
@@ -158,7 +158,7 @@ def _lost_lines(db: Session, world_id: str, federation_id: str, since: str, unti
     return lines
 
 
-def _waiting_lines(db: Session, world_id: str, player: PlayerDB, today: str) -> List[str]:
+def _waiting_lines(db: Session, world_id: str, player: PlayerDB, today: str) -> list[str]:
     lines = []
     if player.federation_id:
         fed_id = player.federation_id
@@ -197,7 +197,7 @@ def _waiting_lines(db: Session, world_id: str, player: PlayerDB, today: str) -> 
     return lines
 
 
-def _rival_lines(db: Session, world_id: str, mine: set, since_tick: int, until_tick: int) -> List[str]:
+def _rival_lines(db: Session, world_id: str, mine: set, since_tick: int, until_tick: int) -> list[str]:
     logs = db.query(GameNarrativeLogDB).filter(
         GameNarrativeLogDB.world_id == world_id,
         GameNarrativeLogDB.tick > since_tick, GameNarrativeLogDB.tick <= until_tick,
@@ -223,11 +223,11 @@ def _mine(db: Session, world_id: str, player: PlayerDB) -> set:
     return ids
 
 
-def _capped(lines: List[str]) -> Dict[str, Any]:
+def _capped(lines: list[str]) -> dict[str, Any]:
     return {"lines": lines[:MAX_LINES], "more": max(0, len(lines) - MAX_LINES)}
 
 
-def _template_opener(days: int, sections: Dict[str, Dict[str, Any]], promoter: bool) -> str:
+def _template_opener(days: int, sections: dict[str, dict[str, Any]], promoter: bool) -> str:
     def count(key):
         return len(sections[key]["lines"]) + sections[key]["more"]
 
@@ -247,7 +247,7 @@ def _template_opener(days: int, sections: Dict[str, Dict[str, Any]], promoter: b
     return opener + " " + " and ".join(bits).capitalize() + "."
 
 
-def _ai_opener(days: int, sections: Dict[str, Dict[str, Any]], fallback: str) -> tuple[str, bool]:
+def _ai_opener(days: int, sections: dict[str, dict[str, Any]], fallback: str) -> tuple[str, bool]:
     from game_service.character_agent import _llm_call
 
     if not llm_policy.allowed(FEATURE):
@@ -268,7 +268,7 @@ def _ai_opener(days: int, sections: Dict[str, Dict[str, Any]], fallback: str) ->
     return text, text != fallback
 
 
-def build(db: Session, world: WorldDB, player: PlayerDB) -> Dict[str, Any]:
+def build(db: Session, world: WorldDB, player: PlayerDB) -> dict[str, Any]:
     """The digest since the player's last-seen tick. Changes nothing but its own cache."""
     if player.last_seen_tick is None or player.last_seen_tick > (world.current_tick or 0):
         # First look, or the world was rewound past it: they are caught up as of now.
@@ -278,7 +278,7 @@ def build(db: Session, world: WorldDB, player: PlayerDB) -> Dict[str, Any]:
     days = max(0, until_tick - since_tick)
     today = world.current_game_date
     since = _date_minus(today, days)
-    digest: Dict[str, Any] = {
+    digest: dict[str, Any] = {
         "world_id": world.id, "days_away": days, "since_date": since, "until_date": today,
         "since_tick": since_tick, "until_tick": until_tick,
     }

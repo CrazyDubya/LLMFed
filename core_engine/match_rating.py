@@ -7,7 +7,6 @@ match context.
 """
 
 import random
-from typing import Optional
 
 from core_engine.match_constants import (
     VARIETY_BONUS_PER_TYPE, VARIETY_BONUS_CAP,
@@ -28,12 +27,12 @@ def calculate_rating(
     is_title_match: bool,
     rivalry_heat: int,
     interference_happened: bool,
-    stipulation: Optional[str],
+    stipulation: str | None,
     show_momentum: int,
     tick: int,
     participants,
-    venue_capacity: Optional[int] = None,
-    title_prestige: Optional[int] = None,
+    venue_capacity: int | None = None,
+    title_prestige: int | None = None,
 ) -> float:
     """Calculate match star rating (0.0 - 5.0).
 

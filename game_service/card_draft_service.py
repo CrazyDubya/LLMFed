@@ -15,7 +15,6 @@ booked.
 from __future__ import annotations
 
 import random
-from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -61,13 +60,13 @@ def _require_draftable(db: Session, show: ShowDB) -> None:
         raise DraftError("Draft my card works on an empty card. Remove what's booked first.")
 
 
-def _ppv_for(db: Session, show: ShowDB) -> Optional[PPVEventDB]:
+def _ppv_for(db: Session, show: ShowDB) -> PPVEventDB | None:
     if show.show_type != "ppv":
         return None
     return db.query(PPVEventDB).filter(PPVEventDB.show_id == show.id).first()
 
 
-def _feuds(db: Session, federation_id: str) -> List[tuple]:
+def _feuds(db: Session, federation_id: str) -> list[tuple]:
     """(storyline, set of wrestler ids) for active and climax storylines."""
     rows = db.query(StorylineDB).filter(
         StorylineDB.federation_id == federation_id,
@@ -82,7 +81,7 @@ def _feuds(db: Session, federation_id: str) -> List[tuple]:
     return out
 
 
-def _left_out(db: Session, federation_id: str) -> List[dict]:
+def _left_out(db: Session, federation_id: str) -> list[dict]:
     """Signed wrestlers the booker can't use: injured ones."""
     rows = db.query(GameWrestlerDB).join(
         ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
@@ -95,8 +94,8 @@ def _left_out(db: Session, federation_id: str) -> List[dict]:
     return [{"id": w.id, "name": w.name, "why": "Injured"} for w in rows]
 
 
-def _reason(item: dict, names: Dict[str, str], feuds: List[tuple], request: Optional[WrestlerIntentDB],
-            next_ppv: Optional[PPVEventDB], championship: Optional[ChampionshipDB],
+def _reason(item: dict, names: dict[str, str], feuds: list[tuple], request: WrestlerIntentDB | None,
+            next_ppv: PPVEventDB | None, championship: ChampionshipDB | None,
             is_main_event: bool) -> str:
     if item["kind"] == "promo":
         return f"{names.get(item['wrestler_id'], 'A wrestler')} talks to the crowd between matches."
@@ -127,7 +126,7 @@ def _reason(item: dict, names: Dict[str, str], feuds: List[tuple], request: Opti
     return "Fills the card by push and popularity."
 
 
-def _read_segment(db: Session, seg: ShowSegmentDB) -> Optional[dict]:
+def _read_segment(db: Session, seg: ShowSegmentDB) -> dict | None:
     if seg.segment_type == "match" and seg.match_id:
         match = db.query(MatchDB).filter(MatchDB.id == seg.match_id).first()
         if match is None:
@@ -165,8 +164,8 @@ def draft(db: Session, show: ShowDB) -> dict:
 
     state = random.getstate()
     savepoint = db.begin_nested()
-    items: List[dict] = []
-    fulfilled: Dict[str, str] = {}
+    items: list[dict] = []
+    fulfilled: dict[str, str] = {}
     try:
         with llm_policy.offline():
             show_service.npc_book_card(db, show, ppv_event=ppv)
@@ -236,7 +235,7 @@ def draft(db: Session, show: ShowDB) -> dict:
     }
 
 
-def book(db: Session, show: ShowDB, segments: List[dict]) -> List[ShowSegmentDB]:
+def book(db: Session, show: ShowDB, segments: list[dict]) -> list[ShowSegmentDB]:
     """Book a confirmed draft in order. Raises DraftError (nothing booked) on any problem."""
     _require_draftable(db, show)
     if not segments:

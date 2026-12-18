@@ -1,6 +1,6 @@
 """While you were away: a player's digest of the days they missed."""
 
-from typing import Any, Dict, List
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -16,7 +16,7 @@ router = APIRouter(prefix="/game", tags=["game-digest"])
 
 
 class DigestSection(BaseModel):
-    lines: List[str]
+    lines: list[str]
     more: int
 
 
@@ -29,7 +29,7 @@ class AwayDigestResponse(BaseModel):
     until_tick: int
     opener: str
     written_by_ai: bool
-    sections: Dict[str, DigestSection]
+    sections: dict[str, DigestSection]
 
 
 def _player_and_world(db: Session, user: TokenData, world_id: str) -> tuple[PlayerDB, WorldDB]:
@@ -46,7 +46,7 @@ def api_get_digest(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """What changed for you since you last caught up. Only your own records and public lines."""
     player, world = _player_and_world(db, current_user, world_id)
     digest = away_digest_service.build(db, world, player)

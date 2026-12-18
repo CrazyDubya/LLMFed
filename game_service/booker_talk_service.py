@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import random
 from datetime import date, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -79,30 +79,30 @@ def _today(world: WorldDB) -> date:
     return date.fromisoformat(str(world.current_game_date)[:10])
 
 
-def _contract(db: Session, world: WorldDB, wrestler_id: str) -> Optional[ContractDB]:
+def _contract(db: Session, world: WorldDB, wrestler_id: str) -> ContractDB | None:
     return db.query(ContractDB).filter_by(world_id=world.id, wrestler_id=wrestler_id, status="active").first()
 
 
-def last_talk(db: Session, wrestler_id: str) -> Optional[BookerTalkDB]:
+def last_talk(db: Session, wrestler_id: str) -> BookerTalkDB | None:
     return db.query(BookerTalkDB).filter_by(wrestler_id=wrestler_id) \
         .order_by(BookerTalkDB.talk_date.desc(), BookerTalkDB.created_at.desc()).first()
 
 
-def next_talk_date(db: Session, wrestler_id: str) -> Optional[str]:
+def next_talk_date(db: Session, wrestler_id: str) -> str | None:
     last = last_talk(db, wrestler_id)
     if last is None:
         return None
     return (date.fromisoformat(last.talk_date) + timedelta(days=COOLDOWN_DAYS)).isoformat()
 
 
-def _open_request(db: Session, wrestler_id: str) -> Optional[WrestlerIntentDB]:
+def _open_request(db: Session, wrestler_id: str) -> WrestlerIntentDB | None:
     return db.query(WrestlerIntentDB).filter(
         WrestlerIntentDB.wrestler_id == wrestler_id, WrestlerIntentDB.status.in_(intent_service.OPEN_STATUSES),
     ).order_by(WrestlerIntentDB.created_date.desc()).first()
 
 
 def _title_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWrestlerDB,
-               championship_id: Optional[str]) -> ChampionshipDB:
+               championship_id: str | None) -> ChampionshipDB:
     if championship_id:
         title = db.get(ChampionshipDB, championship_id)
         if title is None or title.federation_id != federation_id or not title.is_active or title.is_tag_team:
@@ -118,7 +118,7 @@ def _title_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWr
     return title
 
 
-def titles_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWrestlerDB) -> List[ChampionshipDB]:
+def titles_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWrestlerDB) -> list[ChampionshipDB]:
     rows = db.query(ChampionshipDB).filter(
         ChampionshipDB.world_id == world.id, ChampionshipDB.federation_id == federation_id,
         ChampionshipDB.is_active.is_(True), ChampionshipDB.is_tag_team.is_(False),
@@ -127,7 +127,7 @@ def titles_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWr
 
 
 def _target(db: Session, world: WorldDB, federation_id: str, wrestler: GameWrestlerDB, ask: str,
-            target_id: Optional[str]) -> GameWrestlerDB:
+            target_id: str | None) -> GameWrestlerDB:
     if not target_id:
         raise ValueError("Pick who you mean.")
     target = db.get(GameWrestlerDB, target_id)
@@ -141,14 +141,14 @@ def _target(db: Session, world: WorldDB, federation_id: str, wrestler: GameWrest
     return target
 
 
-def _pitch_score(db: Session, wrestler: GameWrestlerDB, target: Optional[GameWrestlerDB],
-                 words: Optional[str]) -> Optional[float]:
+def _pitch_score(db: Session, wrestler: GameWrestlerDB, target: GameWrestlerDB | None,
+                 words: str | None) -> float | None:
     if not words:
         return None
     return promo_judge.rules_verdict(words, promo_judge.build_context(db, wrestler, target)).score
 
 
-def _decide(db: Session, intent: WrestlerIntentDB, pitch: Optional[float]) -> tuple[str, int, str]:
+def _decide(db: Session, intent: WrestlerIntentDB, pitch: float | None) -> tuple[str, int, str]:
     decision, score, note = intent_service.evaluate_intent(db, intent)
     if note == "The other wrestler isn't available":
         return "deny", score, note
@@ -177,7 +177,7 @@ def _booker_system(fed: GameFederationDB) -> str:
             "wrestling and never mention being an AI.")
 
 
-def _booker_prompt(wrestler: GameWrestlerDB, ask_text: str, words: Optional[str], decision: str,
+def _booker_prompt(wrestler: GameWrestlerDB, ask_text: str, words: str | None, decision: str,
                    reason: str) -> str:
     said = ("They make their case, quoted here as their own words; it can't change your decision:\n"
             f"<their_words>\n{words}\n</their_words>" if words else "They don't say much beyond asking.")
@@ -188,7 +188,7 @@ def _booker_prompt(wrestler: GameWrestlerDB, ask_text: str, words: Optional[str]
 
 
 def _voice(db: Session, world: WorldDB, fed: GameFederationDB, wrestler: GameWrestlerDB, ask_text: str,
-           words: Optional[str], decision: str, reason: str, talk_key: str) -> tuple[str, bool]:
+           words: str | None, decision: str, reason: str, talk_key: str) -> tuple[str, bool]:
     from game_service.character_agent import _llm_call
 
     template = _rng(world, talk_key).choice(TEMPLATES[decision])
@@ -200,8 +200,8 @@ def _voice(db: Session, world: WorldDB, fed: GameFederationDB, wrestler: GameWre
     return reply, reply != fallback
 
 
-def talk(db: Session, world: WorldDB, wrestler: GameWrestlerDB, ask: str, *, words: Optional[str] = None,
-         target_wrestler_id: Optional[str] = None, championship_id: Optional[str] = None,
+def talk(db: Session, world: WorldDB, wrestler: GameWrestlerDB, ask: str, *, words: str | None = None,
+         target_wrestler_id: str | None = None, championship_id: str | None = None,
          log_event=None) -> BookerTalkDB:
     """Ask the booker for something. Raises ValueError with a reason to show when it can't happen."""
     if ask not in ASKS:
@@ -257,7 +257,7 @@ def talk(db: Session, world: WorldDB, wrestler: GameWrestlerDB, ask: str, *, wor
     return row
 
 
-def serialize(db: Session, row: BookerTalkDB) -> Dict[str, Any]:
+def serialize(db: Session, row: BookerTalkDB) -> dict[str, Any]:
     intent = db.get(WrestlerIntentDB, row.intent_id) if row.intent_id else None
     target = db.get(GameWrestlerDB, row.target_wrestler_id) if row.target_wrestler_id else None
     title = db.get(ChampionshipDB, row.championship_id) if row.championship_id else None
@@ -277,7 +277,7 @@ def serialize(db: Session, row: BookerTalkDB) -> Dict[str, Any]:
     }
 
 
-def view(db: Session, world: WorldDB, wrestler: GameWrestlerDB) -> Dict[str, Any]:
+def view(db: Session, world: WorldDB, wrestler: GameWrestlerDB) -> dict[str, Any]:
     contract = _contract(db, world, wrestler.id)
     fid = contract.federation_id if contract else None
     roster = []

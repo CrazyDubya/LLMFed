@@ -4,7 +4,6 @@ World management service - creating worlds, players, and managing game state.
 
 import logging
 import random
-from typing import Optional
 from datetime import datetime, timedelta
 from sqlalchemy import update
 from sqlalchemy.orm import Session
@@ -387,7 +386,7 @@ def _stage_world(db: Session, name: str, description: str = None,
     return world
 
 
-def _blueprint_for(db: Session, world: WorldDB, premise: Optional[str]):
+def _blueprint_for(db: Session, world: WorldDB, premise: str | None):
     """The world's plan from its premise, or None for a classic random world."""
     from game_service import llm_policy, world_blueprint
 

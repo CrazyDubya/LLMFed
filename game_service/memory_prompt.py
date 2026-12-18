@@ -21,7 +21,6 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -63,8 +62,8 @@ class _Bout:
     won: bool
     draw: bool
     title: bool
-    opponents: List[str]
-    winners: List[str] = field(default_factory=list)  # the opponents who won, when you lost
+    opponents: list[str]
+    winners: list[str] = field(default_factory=list)  # the opponents who won, when you lost
 
 
 @dataclass
@@ -77,8 +76,8 @@ class _HeadToHead:
 
 @dataclass
 class _Record:
-    bouts: List[_Bout] = field(default_factory=list)
-    h2h: Dict[str, _HeadToHead] = field(default_factory=dict)
+    bouts: list[_Bout] = field(default_factory=list)
+    h2h: dict[str, _HeadToHead] = field(default_factory=dict)
 
 
 def _record(db: Session, wrestler_id: str) -> _Record:
@@ -97,7 +96,7 @@ def _record(db: Session, wrestler_id: str) -> _Record:
         .order_by(ShowDB.game_date, MatchDB.id, MatchParticipantDB.id)
         .all()
     )
-    grouped: Dict[str, dict] = {}
+    grouped: dict[str, dict] = {}
     for match_id, is_title, finish, day, wid, team, is_winner in rows:
         m = grouped.setdefault(match_id, {"day": day, "title": bool(is_title),
                                           "finish": (finish or "").lower(), "parts": []})
@@ -137,7 +136,7 @@ def _h2h_text(h: _HeadToHead) -> str:
 # Sections
 # ---------------------------------------------------------------------------
 
-def _defining_moments(db: Session, wrestler_id: str) -> List[str]:
+def _defining_moments(db: Session, wrestler_id: str) -> list[str]:
     highlights = (
         db.query(CareerHighlightDB)
         .filter(CareerHighlightDB.wrestler_id == wrestler_id, CareerHighlightDB.significance >= 7)
@@ -151,11 +150,11 @@ def _defining_moments(db: Session, wrestler_id: str) -> List[str]:
     ]
 
 
-def _relationship_words(rel: Optional[WrestlerRelationshipDB]) -> Tuple[List[str], int]:
+def _relationship_words(rel: WrestlerRelationshipDB | None) -> tuple[list[str], int]:
     """Plain words for a relationship, and how much it matters (higher first)."""
     if rel is None:
         return [], 0
-    words: List[str] = []
+    words: list[str] = []
     heat = rel.rivalry_heat or 0
     trust = rel.trust_level if rel.trust_level is not None else 50
     if heat > 60:
@@ -182,12 +181,12 @@ def _relationship_words(rel: Optional[WrestlerRelationshipDB]) -> Tuple[List[str
     return words, weight
 
 
-def _people(db: Session, wrestler_id: str, record: _Record) -> List[str]:
+def _people(db: Session, wrestler_id: str, record: _Record) -> list[str]:
     rels = db.query(WrestlerRelationshipDB).filter(
         (WrestlerRelationshipDB.wrestler1_id == wrestler_id)
         | (WrestlerRelationshipDB.wrestler2_id == wrestler_id),
     ).all()
-    by_other: Dict[str, WrestlerRelationshipDB] = {}
+    by_other: dict[str, WrestlerRelationshipDB] = {}
     for rel in rels:
         other = rel.wrestler2_id if rel.wrestler1_id == wrestler_id else rel.wrestler1_id
         by_other[other] = rel
@@ -217,12 +216,12 @@ def _people(db: Session, wrestler_id: str, record: _Record) -> List[str]:
     return lines
 
 
-def _years(db: Session, wrestler_id: str) -> List[str]:
+def _years(db: Session, wrestler_id: str) -> list[str]:
     rows = memory_service.memories_for(db, wrestler_id, tier=MEMORY_TIER_YEAR, limit=MAX_YEARS)
     return [f"- {memory_service.period_label(r.tier, r.period_start)}: {r.summary}" for r in rows]
 
 
-def _last_month(db: Session, wrestler_id: str) -> Tuple[Optional[str], List[str]]:
+def _last_month(db: Session, wrestler_id: str) -> tuple[str | None, list[str]]:
     rows = memory_service.memories_for(db, wrestler_id, tier=MEMORY_TIER_MONTH, limit=1)
     if not rows:
         return None, []
@@ -230,7 +229,7 @@ def _last_month(db: Session, wrestler_id: str) -> Tuple[Optional[str], List[str]
     return memory_service.period_label(row.tier, row.period_start), [f"- {row.summary}"]
 
 
-def _history_line(evt: WrestlerHistoryDB) -> Optional[str]:
+def _history_line(evt: WrestlerHistoryDB) -> str | None:
     details = evt.details or {}
     kind = evt.event_type
     if kind == "betrayal_victim":
@@ -259,7 +258,7 @@ def _history_line(evt: WrestlerHistoryDB) -> Optional[str]:
     return None
 
 
-def _bout_line(bout: _Bout, names: Dict[str, str]) -> str:
+def _bout_line(bout: _Bout, names: dict[str, str]) -> str:
     who = " and ".join(names.get(o, "someone") for o in bout.opponents) or "someone"
     title = " in a title match" if bout.title else ""
     if bout.draw:
@@ -275,7 +274,7 @@ def _bout_line(bout: _Bout, names: Dict[str, str]) -> str:
     return f"{bout.day}: you lost to {who}{title}."
 
 
-def _recent(db: Session, wrestler_id: str, record: _Record, today: Optional[str]) -> List[str]:
+def _recent(db: Session, wrestler_id: str, record: _Record, today: str | None) -> list[str]:
     """The last four weeks in full: matches and history, oldest first."""
     since = None
     if today:
@@ -286,7 +285,7 @@ def _recent(db: Session, wrestler_id: str, record: _Record, today: Optional[str]
         q = q.filter(WrestlerHistoryDB.game_date > since)
     history = q.order_by(WrestlerHistoryDB.game_date.desc(), WrestlerHistoryDB.id.desc()).limit(15).all()
 
-    dated: List[Tuple[str, int, str]] = []
+    dated: list[tuple[str, int, str]] = []
     for evt in history:
         line = _history_line(evt)
         if line:
@@ -307,12 +306,12 @@ def _recent(db: Session, wrestler_id: str, record: _Record, today: Optional[str]
 # Assembly
 # ---------------------------------------------------------------------------
 
-def _today(db: Session, wrestler: GameWrestlerDB) -> Optional[str]:
+def _today(db: Session, wrestler: GameWrestlerDB) -> str | None:
     world = db.query(WorldDB.current_game_date).filter(WorldDB.id == wrestler.world_id).first()
     return world[0] if world and world[0] else None
 
 
-def memory_parts(db: Session, wrestler: GameWrestlerDB, budget: int = TOKEN_BUDGET) -> List[str]:
+def memory_parts(db: Session, wrestler: GameWrestlerDB, budget: int = TOKEN_BUDGET) -> list[str]:
     """The memory section of the character prompt, as prompt parts, within ``budget`` tokens."""
     wrestler_id = wrestler.id
     record = _record(db, wrestler_id)
@@ -334,8 +333,8 @@ def memory_parts(db: Session, wrestler: GameWrestlerDB, budget: int = TOKEN_BUDG
     }
     order = ("moments", "people", "years", "month", "recent")
 
-    def render() -> List[str]:
-        out: List[str] = []
+    def render() -> list[str]:
+        out: list[str] = []
         for key in order:
             if sections[key]:
                 out.append(headings[key])
@@ -358,7 +357,7 @@ def memory_parts(db: Session, wrestler: GameWrestlerDB, budget: int = TOKEN_BUDG
     return render()
 
 
-def career_record(db: Session, wrestler_id: str) -> Dict[str, int]:
+def career_record(db: Session, wrestler_id: str) -> dict[str, int]:
     """All-time wins, losses and draws in completed matches on a show."""
     record = _record(db, wrestler_id)
     out = {"wins": 0, "losses": 0, "draws": 0, "matches": len(record.bouts)}

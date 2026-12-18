@@ -1,6 +1,7 @@
 """Contract renewals: a promoter's talks with wrestlers whose deals are ending, and a wrestler's own talks."""
 
-from typing import Any, Callable, Dict, Optional
+from typing import Any
+from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -20,7 +21,7 @@ router = APIRouter(prefix="/game", tags=["game-renewals"])
 
 class RenewalOffer(BaseModel):
     salary_weekly: float = Field(ge=renewals.MIN_SALARY, le=1_000_000)
-    length_weeks: Optional[int] = Field(default=None, ge=renewals.MIN_LENGTH_WEEKS, le=renewals.MAX_LENGTH_WEEKS)
+    length_weeks: int | None = Field(default=None, ge=renewals.MIN_LENGTH_WEEKS, le=renewals.MAX_LENGTH_WEEKS)
 
 
 class RenewalCounter(BaseModel):
@@ -50,7 +51,7 @@ def _require_wrestler_player(db: Session, user: TokenData, renewal: ContractRene
         raise HTTPException(status_code=403, detail="Only this wrestler's player can answer.")
 
 
-def _act(db: Session, renewal: ContractRenewalDB, move: Callable, *args) -> Dict[str, Any]:
+def _act(db: Session, renewal: ContractRenewalDB, move: Callable, *args) -> dict[str, Any]:
     world = db.get(WorldDB, renewal.world_id)
     try:
         with llm_policy.world_scope(db, world):
@@ -67,7 +68,7 @@ def api_list_renewals(
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Contract talks at a federation, open ones first. Its promoter only."""
     try:
         federation = get_federation(db, federation_id)
@@ -90,7 +91,7 @@ def api_wrestler_renewal(
     wrestler_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """A wrestler's latest contract talks: for that wrestler's player only."""
     wrestler = db.get(GameWrestlerDB, wrestler_id)
     if wrestler is None:
@@ -108,7 +109,7 @@ def api_wrestler_renewal(
 
 @router.post("/renewals/{renewal_id}/offer")
 def api_offer(renewal_id: str, data: RenewalOffer, current_user: TokenData = Depends(get_current_user),
-              db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+              db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """The promoter offers a weekly salary and a length."""
     renewal = _renewal(db, renewal_id)
     require_world_write_access(db, current_user, renewal.world_id, renewal.federation_id)
@@ -117,7 +118,7 @@ def api_offer(renewal_id: str, data: RenewalOffer, current_user: TokenData = Dep
 
 @router.post("/renewals/{renewal_id}/accept-counter")
 def api_accept_counter(renewal_id: str, current_user: TokenData = Depends(get_current_user),
-                       db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                       db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     renewal = _renewal(db, renewal_id)
     require_world_write_access(db, current_user, renewal.world_id, renewal.federation_id)
     return _act(db, renewal, renewals.promoter_accept_counter)
@@ -125,7 +126,7 @@ def api_accept_counter(renewal_id: str, current_user: TokenData = Depends(get_cu
 
 @router.post("/renewals/{renewal_id}/release")
 def api_release(renewal_id: str, current_user: TokenData = Depends(get_current_user),
-                db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """The promoter lets the wrestler go when the deal ends."""
     renewal = _renewal(db, renewal_id)
     require_world_write_access(db, current_user, renewal.world_id, renewal.federation_id)
@@ -134,7 +135,7 @@ def api_release(renewal_id: str, current_user: TokenData = Depends(get_current_u
 
 @router.post("/renewals/{renewal_id}/accept")
 def api_accept(renewal_id: str, current_user: TokenData = Depends(get_current_user),
-               db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+               db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     renewal = _renewal(db, renewal_id)
     _require_wrestler_player(db, current_user, renewal)
     return _act(db, renewal, renewals.wrestler_accept)
@@ -142,7 +143,7 @@ def api_accept(renewal_id: str, current_user: TokenData = Depends(get_current_us
 
 @router.post("/renewals/{renewal_id}/counter")
 def api_counter(renewal_id: str, data: RenewalCounter, current_user: TokenData = Depends(get_current_user),
-                db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     renewal = _renewal(db, renewal_id)
     _require_wrestler_player(db, current_user, renewal)
     return _act(db, renewal, renewals.wrestler_counter, data.salary_weekly)
@@ -150,7 +151,7 @@ def api_counter(renewal_id: str, data: RenewalCounter, current_user: TokenData =
 
 @router.post("/renewals/{renewal_id}/walk")
 def api_walk(renewal_id: str, current_user: TokenData = Depends(get_current_user),
-             db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+             db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """The wrestler turns down a new deal and leaves when the current one ends."""
     renewal = _renewal(db, renewal_id)
     _require_wrestler_player(db, current_user, renewal)

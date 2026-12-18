@@ -21,7 +21,6 @@ remaining budget, preventing runaway inflation.
 
 import logging
 import random
-from typing import Optional
 
 from sqlalchemy.orm import Session
 
@@ -42,7 +41,7 @@ def calculate_salary(
     win_rate: float = 0.5,
     experience_weeks: int = 0,
     morale: int = 50,
-    federation_budget: Optional[float] = None,
+    federation_budget: float | None = None,
     noise: bool = True,
 ) -> int:
     """Compute a weekly salary based on multiple wrestler attributes.
@@ -94,7 +93,7 @@ def calculate_salary(
 def calculate_salary_from_db(
     db: Session,
     wrestler_id: str,
-    federation_id: Optional[str] = None,
+    federation_id: str | None = None,
 ) -> int:
     """Convenience: look up wrestler stats from DB and compute salary."""
     from models.game_models import GameWrestlerDB, WrestlerStatsDB, GameFederationDB

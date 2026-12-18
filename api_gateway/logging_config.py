@@ -8,7 +8,7 @@ import logging
 import time
 import json
 import uuid
-from typing import Any, Dict
+from typing import Any
 from datetime import datetime, timezone
 from fastapi import Request
 import sys
@@ -198,7 +198,7 @@ class PerformanceMonitor:
     _EVICT_FRACTION = 0.25  # Remove 25% of oldest entries when cap is hit
 
     def __init__(self):
-        self.metrics: Dict[str, Dict[str, Any]] = {}
+        self.metrics: dict[str, dict[str, Any]] = {}
         self._cap_warned = False
 
     def _evict_oldest(self):
@@ -239,7 +239,7 @@ class PerformanceMonitor:
         if status_code >= 400:
             metrics["error_count"] += 1
 
-    def get_metrics(self) -> Dict[str, Dict[str, Any]]:
+    def get_metrics(self) -> dict[str, dict[str, Any]]:
         """Get current performance metrics."""
         result = {}
         for endpoint, metrics in self.metrics.items():

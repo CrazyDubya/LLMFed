@@ -1,6 +1,6 @@
 """Wrestler career mode: a wrestler player's own career moves, and the promoter's pitch inbox."""
 
-from typing import Any, Dict, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -29,7 +29,7 @@ class PitchRequest(BaseModel):
 
 class PitchDecision(BaseModel):
     approve: bool
-    note: Optional[str] = Field(default=None, max_length=300)
+    note: str | None = Field(default=None, max_length=300)
 
 
 class AgentRequest(BaseModel):
@@ -43,14 +43,14 @@ class GigRequest(BaseModel):
 class PostRequest(BaseModel):
     text: str = Field(min_length=1, max_length=280)
     tone: str = Field(min_length=1, max_length=10)
-    target_wrestler_id: Optional[str] = Field(default=None, max_length=64)
+    target_wrestler_id: str | None = Field(default=None, max_length=64)
 
 
 class BookerTalkRequest(BaseModel):
     ask: str = Field(min_length=1, max_length=20)
-    words: Optional[str] = Field(default=None, max_length=booker_talks.MAX_CHARS)
-    target_wrestler_id: Optional[str] = Field(default=None, max_length=64)
-    championship_id: Optional[str] = Field(default=None, max_length=64)
+    words: str | None = Field(default=None, max_length=booker_talks.MAX_CHARS)
+    target_wrestler_id: str | None = Field(default=None, max_length=64)
+    championship_id: str | None = Field(default=None, max_length=64)
 
 
 class FarewellRequest(BaseModel):
@@ -77,7 +77,7 @@ def _fail(db: Session, e: ValueError) -> HTTPException:
     return HTTPException(status_code=404 if "not found" in text.lower() else 409, detail=text)
 
 
-def _done(db: Session, world: WorldDB, wrestler_id: str) -> Dict[str, Any]:
+def _done(db: Session, world: WorldDB, wrestler_id: str) -> dict[str, Any]:
     db.commit()
     result = career.view(db, world, wrestler_id)
     db.rollback()
@@ -89,7 +89,7 @@ def api_pitches(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     fed = season_service.promoter_federation(db, world_id, current_user.user_id)
     if not fed:
         raise HTTPException(status_code=404, detail="World not found")
@@ -104,7 +104,7 @@ def api_decide_pitch(
     body: PitchDecision,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     fed = season_service.promoter_federation(db, world_id, current_user.user_id)
     world = db.get(WorldDB, world_id)
     if not fed or world is None:
@@ -124,7 +124,7 @@ def api_career(
     wrestler_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     world = _own(db, current_user, world_id, wrestler_id)
     try:
         result = career.view(db, world, wrestler_id)
@@ -138,7 +138,7 @@ def api_career(
 def api_pitch(
     world_id: str, wrestler_id: str, body: PitchRequest,
     current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     world = _own(db, current_user, world_id, wrestler_id)
     try:
         career.pitch(db, world, wrestler_id, body.gimmick_name, body.archetype, body.alignment, body.pitch,
@@ -152,7 +152,7 @@ def api_pitch(
 def api_agent(
     world_id: str, wrestler_id: str, body: AgentRequest,
     current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     world = _own(db, current_user, world_id, wrestler_id)
     try:
         career.set_agent(db, world, wrestler_id, body.agent)
@@ -165,7 +165,7 @@ def api_agent(
 def api_work_hurt(
     world_id: str, wrestler_id: str,
     current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     world = _own(db, current_user, world_id, wrestler_id)
     try:
         career.work_hurt(db, world, wrestler_id)
@@ -178,7 +178,7 @@ def api_work_hurt(
 def api_sit_out(
     world_id: str, wrestler_id: str,
     current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     world = _own(db, current_user, world_id, wrestler_id)
     try:
         career.sit_out(db, world, wrestler_id)
@@ -191,7 +191,7 @@ def api_sit_out(
 def api_gig(
     world_id: str, wrestler_id: str, body: GigRequest,
     current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     world = _own(db, current_user, world_id, wrestler_id)
     try:
         career.side_gig(db, world, wrestler_id, body.gig)
@@ -204,7 +204,7 @@ def api_gig(
 def api_post(
     world_id: str, wrestler_id: str, body: PostRequest,
     current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     world = _own(db, current_user, world_id, wrestler_id)
     try:
         career.post(db, world, wrestler_id, body.text, body.tone, body.target_wrestler_id)
@@ -217,7 +217,7 @@ def api_post(
 def api_farewell(
     world_id: str, wrestler_id: str, body: FarewellRequest,
     current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     world = _own(db, current_user, world_id, wrestler_id)
     try:
         career.farewell(db, world, wrestler_id, body.shows, narrative_logger(db, world))
@@ -230,7 +230,7 @@ def api_farewell(
 def api_booker_talks(
     world_id: str, wrestler_id: str,
     current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """What you can ask your booker, who you could name, and your recent talks with their answers."""
     world = _own(db, current_user, world_id, wrestler_id)
     return booker_talks.view(db, world, db.get(GameWrestlerDB, wrestler_id))
@@ -240,7 +240,7 @@ def api_booker_talks(
 def api_talk_to_booker(
     world_id: str, wrestler_id: str, body: BookerTalkRequest,
     current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Ask your booker for a match, a title shot, a feud or an alliance, in your own words."""
     world = _own(db, current_user, world_id, wrestler_id)
     wrestler = db.get(GameWrestlerDB, wrestler_id)
@@ -259,7 +259,7 @@ def api_talk_to_booker(
 def api_play_match_view(
     world_id: str, wrestler_id: str,
     current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Your next booked match: the calls you've made and the next beat to call."""
     world = _own(db, current_user, world_id, wrestler_id)
     return play_match.view(db, world, wrestler_id)
@@ -269,7 +269,7 @@ def api_play_match_view(
 def api_play_match_call(
     world_id: str, wrestler_id: str, body: MatchCallRequest,
     current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Make the next call in your next match. A call can't be taken back."""
     world = _own(db, current_user, world_id, wrestler_id)
     try:

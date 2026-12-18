@@ -10,7 +10,6 @@ Error handling contract:
 """
 import logging
 import uuid
-from typing import List, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import SQLAlchemyError
@@ -34,7 +33,7 @@ _FEDERATION_UPDATE_FIELDS = frozenset({"name", "description", "tier"})
 # --- Agent CRUD ---
 
 
-async def get_agent_by_id(db: AsyncSession, agent_id: str) -> Optional[AgentDB]:
+async def get_agent_by_id(db: AsyncSession, agent_id: str) -> AgentDB | None:
     """Fetches an agent by its ID from the database."""
     if not agent_id:
         raise ValueError("agent_id must be a non-empty string")
@@ -76,7 +75,7 @@ async def create_agent(db: AsyncSession, agent_data: AgentCreateData) -> AgentDB
         raise
 
 
-async def get_agents(db: AsyncSession, skip: int = 0, limit: int = 100) -> List[AgentDB]:
+async def get_agents(db: AsyncSession, skip: int = 0, limit: int = 100) -> list[AgentDB]:
     """Fetches multiple agents with pagination."""
     try:
         result = await db.execute(select(AgentDB).offset(skip).limit(limit))
@@ -86,7 +85,7 @@ async def get_agents(db: AsyncSession, skip: int = 0, limit: int = 100) -> List[
         return []
 
 
-async def update_agent(db: AsyncSession, agent_id: str, update_data: AgentUpdateData) -> Optional[AgentDB]:
+async def update_agent(db: AsyncSession, agent_id: str, update_data: AgentUpdateData) -> AgentDB | None:
     """Updates an agent in the database with provided data.
 
     Only fields in _AGENT_UPDATE_FIELDS are applied (Rule 9).
@@ -137,7 +136,7 @@ async def delete_agent(db: AsyncSession, agent_id: str) -> bool:
         raise
 
 
-async def get_agents_by_federation_id(db: AsyncSession, federation_id: str) -> List[AgentDB]:
+async def get_agents_by_federation_id(db: AsyncSession, federation_id: str) -> list[AgentDB]:
     """Fetches all agents belonging to a specific federation."""
     try:
         result = await db.execute(select(AgentDB).filter(AgentDB.federation_id == federation_id))
@@ -150,7 +149,7 @@ async def get_agents_by_federation_id(db: AsyncSession, federation_id: str) -> L
 # --- Federation CRUD ---
 
 
-async def get_federation_by_id(db: AsyncSession, federation_id: str) -> Optional[FederationDB]:
+async def get_federation_by_id(db: AsyncSession, federation_id: str) -> FederationDB | None:
     """Fetches a federation by its ID from the database."""
     if not federation_id:
         raise ValueError("federation_id must be a non-empty string")
@@ -184,7 +183,7 @@ async def create_federation(db: AsyncSession, fed_data: FederationCreateData) ->
         raise
 
 
-async def get_federations(db: AsyncSession, skip: int = 0, limit: int = 100) -> List[FederationDB]:
+async def get_federations(db: AsyncSession, skip: int = 0, limit: int = 100) -> list[FederationDB]:
     """Fetches all federations with pagination."""
     try:
         result = await db.execute(select(FederationDB).offset(skip).limit(limit))
@@ -196,7 +195,7 @@ async def get_federations(db: AsyncSession, skip: int = 0, limit: int = 100) -> 
 
 async def update_federation(
     db: AsyncSession, federation_id: str, update_data: FederationUpdateData,
-) -> Optional[FederationDB]:
+) -> FederationDB | None:
     """Updates a federation in the database.
 
     Only fields in _FEDERATION_UPDATE_FIELDS are applied (Rule 9).

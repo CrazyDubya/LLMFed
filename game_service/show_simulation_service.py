@@ -8,7 +8,7 @@ promo evaluation, card psychology, viewership, and news generation.
 import threading
 import logging
 import random
-from typing import Callable, List
+from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
@@ -129,8 +129,8 @@ def simulate_show(
         return _cancel_show(db, show, log_event, "nothing booked", [])
 
     state = dict(show.live_state) if show.live_state else fresh_state()
-    title_changes: List[GameNarrativeLogDB] = []
-    events: List[str] = []
+    title_changes: list[GameNarrativeLogDB] = []
+    events: list[str] = []
     while True:
         seg = next_segment(segments, state)
         if seg is None:
@@ -167,7 +167,7 @@ def fresh_state() -> dict:
     }
 
 
-def card_segments(db: Session, show: ShowDB) -> List[ShowSegmentDB]:
+def card_segments(db: Session, show: ShowDB) -> list[ShowSegmentDB]:
     """The show's booked segments in running order (open card slots aren't segments yet)."""
     return db.query(ShowSegmentDB).filter(
         ShowSegmentDB.show_id == show.id,
@@ -175,7 +175,7 @@ def card_segments(db: Session, show: ShowDB) -> List[ShowSegmentDB]:
     ).order_by(ShowSegmentDB.position).all()
 
 
-def next_segment(segments: List[ShowSegmentDB], state: dict):
+def next_segment(segments: list[ShowSegmentDB], state: dict):
     done = set(state.get("done", []))
     return next((s for s in segments if s.id not in done), None)
 
@@ -192,11 +192,11 @@ def _key(value: str) -> str:
 
 
 def run_segment(
-    db: Session, show: ShowDB, world: WorldDB, segments: List[ShowSegmentDB],
+    db: Session, show: ShowDB, world: WorldDB, segments: list[ShowSegmentDB],
     seg: ShowSegmentDB, state: dict, log_event: Callable,
 ):
     """Run one segment and move ``state`` on. Returns the segment's events and any title change."""
-    events: List[str] = []
+    events: list[str] = []
     title_change = None
     alignment_turns: list[GameNarrativeLogDB] = []
     pending_promos = state.get("pending_promos", {})
@@ -270,8 +270,8 @@ def run_segment(
 
 
 def finish_show(
-    db: Session, show: ShowDB, world: WorldDB, segments: List[ShowSegmentDB], state: dict,
-    log_event: Callable, title_changes: List[GameNarrativeLogDB], events: List[str],
+    db: Session, show: ShowDB, world: WorldDB, segments: list[ShowSegmentDB], state: dict,
+    log_event: Callable, title_changes: list[GameNarrativeLogDB], events: list[str],
 ) -> dict:
     """The show's totals once every segment has run: rating, crowd, money, news and fan voice."""
     from game_service import briefcase_service
@@ -522,7 +522,7 @@ def _simulate_match_segment(
     ``cut_short`` keeps it brief (rating held between 2.0 and 3.5, and a cold match can't
     cool the crowd); ``run_in`` has a wrestler interfere for one side.
     """
-    events: List[str] = []
+    events: list[str] = []
     match = db.query(MatchDB).filter(
         MatchDB.id == seg.match_id, MatchDB.world_id == world.id,
     ).first()
@@ -734,7 +734,7 @@ def _simulate_match_segment(
 
 
 def _settle_pending_promos(
-    db: Session, show: ShowDB, segments: List[ShowSegmentDB], state: dict,
+    db: Session, show: ShowDB, segments: list[ShowSegmentDB], state: dict,
     alignment_turns: list[GameNarrativeLogDB],
 ) -> None:
     pending_promos = state.pop("pending_promos", {})

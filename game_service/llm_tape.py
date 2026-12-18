@@ -31,7 +31,7 @@ import json
 import re
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterator, List, Optional, Tuple
+from collections.abc import Callable, Iterator
 
 from sqlalchemy import func
 
@@ -50,15 +50,15 @@ class _Day:
     world_id: str
     seed: int
     tick: int
-    recorded: Dict[Tuple[str, int], Optional[str]]
-    counts: Dict[str, int] = field(default_factory=dict)
+    recorded: dict[tuple[str, int], str | None]
+    counts: dict[str, int] = field(default_factory=dict)
 
-    def next_slot(self, key: str) -> Tuple[str, int]:
+    def next_slot(self, key: str) -> tuple[str, int]:
         n = self.counts.get(key, 0)
         self.counts[key] = n + 1
         return key, n
 
-    def record(self, slot: Tuple[str, int], feature: str, content: Optional[str]) -> None:
+    def record(self, slot: tuple[str, int], feature: str, content: str | None) -> None:
         key, n = slot
         self.db.add(LLMTapeDB(
             world_id=self.world_id, seed=self.seed, tick=self.tick,
@@ -66,10 +66,10 @@ class _Day:
         ))
 
 
-_day: contextvars.ContextVar[Optional[_Day]] = contextvars.ContextVar("llmfed_llm_tape_day", default=None)
+_day: contextvars.ContextVar[_Day | None] = contextvars.ContextVar("llmfed_llm_tape_day", default=None)
 
 
-def chain(world) -> List[str]:
+def chain(world) -> list[str]:
     """The worlds whose record ``world`` reads: itself, then its parents, nearest first."""
     lineage = (getattr(world, "world_config", None) or {}).get("lineage")
     path = lineage.get("path") if isinstance(lineage, dict) else None
@@ -81,9 +81,9 @@ def chain(world) -> List[str]:
     return worlds
 
 
-def _load(db, worlds: List[str], seed: int, tick: int) -> Dict[Tuple[str, int], Optional[str]]:
+def _load(db, worlds: list[str], seed: int, tick: int) -> dict[tuple[str, int], str | None]:
     rank = {wid: i for i, wid in enumerate(worlds)}
-    best: Dict[Tuple[str, int], Tuple[int, Optional[str]]] = {}
+    best: dict[tuple[str, int], tuple[int, str | None]] = {}
     rows = db.query(
         LLMTapeDB.world_id, LLMTapeDB.prompt_key, LLMTapeDB.occurrence, LLMTapeDB.content,
     ).filter(
@@ -97,7 +97,7 @@ def _load(db, worlds: List[str], seed: int, tick: int) -> Dict[Tuple[str, int], 
 
 
 @contextmanager
-def day(db, world, seed: Optional[int], tick: int) -> Iterator[None]:
+def day(db, world, seed: int | None, tick: int) -> Iterator[None]:
     """Tape the LLM's part of one game day. Does nothing for an unseeded world."""
     if seed is None:
         yield
@@ -120,7 +120,7 @@ def _normalize(text: str, world_id: str) -> str:
     return _UUID.sub(swap, text or "")
 
 
-def prompt_key(feature: str, system: Optional[str], user: str, world_id: str) -> str:
+def prompt_key(feature: str, system: str | None, user: str, world_id: str) -> str:
     """The slot for one prompt: the same in a world and its replay branches."""
     payload = json.dumps([feature, _normalize(system or "", world_id), _normalize(user, world_id)])
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -140,8 +140,8 @@ def allow(feature: str, within_budget: Callable[[], bool]) -> bool:
     return ok
 
 
-def reply(feature: str, system: Optional[str], user: str, call: Callable[[], Optional[str]],
-          within_budget: Callable[[], bool]) -> Optional[str]:
+def reply(feature: str, system: str | None, user: str, call: Callable[[], str | None],
+          within_budget: Callable[[], bool]) -> str | None:
     """The LLM's reply to a prompt: as recorded, or from ``call`` and recorded.
 
     ``call`` returns the usable reply text, or None when the caller should use
@@ -171,7 +171,7 @@ def prune(db, world) -> int:
     ).delete(synchronize_session=False)
 
 
-def size(db, world_id: str) -> Dict[str, int]:
+def size(db, world_id: str) -> dict[str, int]:
     """How much of the record ``world_id`` keeps: replies, budget answers and bytes of text."""
     rows, chars = db.query(
         func.count(LLMTapeDB.id), func.coalesce(func.sum(func.length(LLMTapeDB.content)), 0),

@@ -9,7 +9,7 @@ main entry point used by world_ticker) and ``_generate_post_match_angle``.
 from game_service.divisions import PRONOUNS
 import random
 import logging
-from typing import Optional, Dict, Any
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -66,7 +66,7 @@ def simulate_match_from_db(
     match: MatchDB,
     game_date: str = None,
     *,
-    ringside_managers: Optional[RingsideManagers] = None,
+    ringside_managers: RingsideManagers | None = None,
 ):
     """Load match data from DB, simulate, and persist results.
 
@@ -448,7 +448,7 @@ def simulate_match_from_db(
 def _generate_post_match_angle(
     db: Session, match: MatchDB, result,
     participants,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """Check if a post-match angle occurs — faction attacks, saves, etc."""
     from core_engine.match_engine import POST_MATCH_ATTACK, POST_MATCH_SAVE
 
@@ -534,7 +534,7 @@ def _generate_post_match_angle(
     return None
 
 
-def _story_stakes(db, match, participant_states) -> Optional[str]:
+def _story_stakes(db, match, participant_states) -> str | None:
     """What the finish of a singles match is for: ending a feud, or keeping one going."""
     if len(participant_states) != 2:
         return None

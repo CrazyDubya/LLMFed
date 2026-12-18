@@ -6,7 +6,6 @@ Extracted from wrestler_lifecycle_service.py.
 
 import logging
 import random
-from typing import List
 
 from sqlalchemy.orm import Session
 
@@ -28,7 +27,7 @@ from game_service.lifecycle_constants import (
 logger = logging.getLogger(__name__)
 
 
-def _active_roster_ids(db: Session, federation_id: str) -> List[str]:
+def _active_roster_ids(db: Session, federation_id: str) -> list[str]:
     """Return wrestler IDs with active contracts in a federation."""
     contracts = db.query(ContractDB).filter(
         ContractDB.federation_id == federation_id,

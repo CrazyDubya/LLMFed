@@ -1,6 +1,6 @@
 """Guided first month: a new promoter's goals, the coach line on Home and nudges."""
 
-from typing import Any, Dict, Tuple
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -15,7 +15,7 @@ from models.game_models import WorldDB
 router = APIRouter(prefix="/game", tags=["game-first-month"])
 
 
-def _mine(db: Session, user: TokenData, world_id: str) -> Tuple[WorldDB, str]:
+def _mine(db: Session, user: TokenData, world_id: str) -> tuple[WorldDB, str]:
     """Only a promoter in this world, for their own promotion. Anyone else gets 404."""
     fed = season_service.promoter_federation(db, world_id, user.user_id)
     world = db.get(WorldDB, world_id)
@@ -27,7 +27,7 @@ def _mine(db: Session, user: TokenData, world_id: str) -> Tuple[WorldDB, str]:
 
 @router.get("/worlds/{world_id}/first-month")
 def api_first_month(world_id: str, current_user: TokenData = Depends(get_current_user),
-                    db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                    db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     if first_month.ensure(db, world, fed):
         db.commit()
@@ -36,7 +36,7 @@ def api_first_month(world_id: str, current_user: TokenData = Depends(get_current
 
 @router.post("/worlds/{world_id}/first-month/dismiss")
 def api_dismiss_first_month(world_id: str, current_user: TokenData = Depends(get_current_user),
-                            db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                            db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     first_month.ensure(db, world, fed)
     try:

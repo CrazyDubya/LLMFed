@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -37,7 +37,7 @@ class Scenario:
     bankrupt_loses: bool = False
 
 
-SCENARIOS: List[Scenario] = [
+SCENARIOS: list[Scenario] = [
     Scenario(
         id="profit_year", title="Turn a profit in a year",
         pitch="You've bought a struggling small-town promotion with $25,000 left in the bank.",
@@ -78,23 +78,23 @@ SCENARIOS: List[Scenario] = [
 _BY_ID = {s.id: s for s in SCENARIOS}
 
 
-def get(scenario_id: Optional[str]) -> Optional[Scenario]:
+def get(scenario_id: str | None) -> Scenario | None:
     return _BY_ID.get(scenario_id or "")
 
 
-def catalog() -> List[Dict[str, Any]]:
+def catalog() -> list[dict[str, Any]]:
     return [{
         "id": s.id, "title": s.title, "pitch": s.pitch, "goal": s.goal, "weeks": s.weeks,
         "start_budget": s.start_budget, "start_prestige": s.start_prestige,
     } for s in SCENARIOS]
 
 
-def _state(world: WorldDB) -> Optional[Dict[str, Any]]:
+def _state(world: WorldDB) -> dict[str, Any] | None:
     value = (world.world_config or {}).get(CONFIG_KEY)
     return dict(value) if isinstance(value, dict) else None
 
 
-def _save(world: WorldDB, state: Dict[str, Any]) -> None:
+def _save(world: WorldDB, state: dict[str, Any]) -> None:
     config = dict(world.world_config or {})
     config[CONFIG_KEY] = state
     world.world_config = config
@@ -167,7 +167,7 @@ def _value(db: Session, world: WorldDB, fed: GameFederationDB, kind: str) -> flo
     raise ValueError(f"Unknown goal: {kind}")
 
 
-def _met(state: Dict[str, Any], current: float) -> bool:
+def _met(state: dict[str, Any], current: float) -> bool:
     kind, target = state["kind"], float(state["target"])
     if kind == "prestige_rank":
         return current <= target
@@ -177,7 +177,7 @@ def _met(state: Dict[str, Any], current: float) -> bool:
     return current >= target
 
 
-def _fraction(state: Dict[str, Any], current: float) -> float:
+def _fraction(state: dict[str, Any], current: float) -> float:
     kind, target = state["kind"], float(state["target"])
     if kind == "prestige_rank":
         return 1.0 if current <= target else max(0.0, 1.0 - (current - target) / 5)
@@ -192,7 +192,7 @@ def _fraction(state: Dict[str, Any], current: float) -> float:
     return max(0.0, min(1.0, (current - baseline) / (target - baseline)))
 
 
-def progress(db: Session, world: WorldDB) -> Optional[Dict[str, Any]]:
+def progress(db: Session, world: WorldDB) -> dict[str, Any] | None:
     """Where the scenario stands, or None if the world has none."""
     state = _state(world)
     if not state:
@@ -213,7 +213,7 @@ def progress(db: Session, world: WorldDB) -> Optional[Dict[str, Any]]:
     }
 
 
-def check(db: Session, world: WorldDB, today: str) -> Optional[str]:
+def check(db: Session, world: WorldDB, today: str) -> str | None:
     """Settle the scenario if today decides it. Returns a line for the day's feed, or None."""
     state = _state(world)
     if not state or state.get("status") != ACTIVE or not state.get("federation_id"):

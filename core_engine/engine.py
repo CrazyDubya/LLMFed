@@ -11,7 +11,7 @@ import threading
 import uuid
 import logging
 from dataclasses import dataclass, field
-from typing import Any, List, Dict, Optional
+from typing import Any
 from pydantic import BaseModel, ValidationError
 from models.entities import (
     VALID_ROLES,
@@ -49,7 +49,7 @@ class AppliedAction:
     """A validated and processed action within a tick."""
     action_id: str
     description: str = "No-op"
-    effects: Dict[str, Any] = field(default_factory=dict)
+    effects: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -59,8 +59,8 @@ class TickResult:
     time_index: int
     agent_id: str
     role: str
-    applied_actions: List[AppliedAction]
-    state_snapshot: Dict[str, Any]
+    applied_actions: list[AppliedAction]
+    state_snapshot: dict[str, Any]
 
 
 @dataclass
@@ -70,7 +70,7 @@ class GameState:
     heat: int = 0
     momentum: int = 0
 
-    def snapshot(self) -> Dict[str, Any]:
+    def snapshot(self) -> dict[str, Any]:
         return {
             "current_tick": self.current_tick,
             "heat": self.heat,
@@ -172,7 +172,7 @@ class Engine:
         self.scheduler = TickScheduler()
         self.dispatcher = LLMDispatcher()
         self.llm_client = get_llm()
-        self.promoter_hints: Dict[str, Any] = {}
+        self.promoter_hints: dict[str, Any] = {}
         # Serializes run_ticks: the engine is a shared, process-wide
         # singleton (see get_engine/engine_instance below), and its
         # scheduler/game state/promoter hints are mutated in place across
@@ -181,7 +181,7 @@ class Engine:
         # interleave and hand out non-contiguous or duplicate tick numbers.
         self._tick_lock = asyncio.Lock()
 
-    def set_hints(self, hints: Dict[str, Any]) -> None:
+    def set_hints(self, hints: dict[str, Any]) -> None:
         """Store promoter hints for use in prompt building."""
         self.promoter_hints = hints
 
@@ -189,7 +189,7 @@ class Engine:
     # Public API
     # ------------------------------------------------------------------
 
-    async def run_ticks(self, n: int = 1) -> List[TickResult]:
+    async def run_ticks(self, n: int = 1) -> list[TickResult]:
         """Advance the simulation by *n* ticks.
 
         Raises ValueError if n < 1 or n > MAX_TICKS_PER_CALL (Rule 2, 7).
@@ -202,7 +202,7 @@ class Engine:
         async with self._tick_lock:
             return await self._run_ticks_locked(n)
 
-    async def _run_ticks_locked(self, n: int) -> List[TickResult]:
+    async def _run_ticks_locked(self, n: int) -> list[TickResult]:
         async with AsyncSessionLocal() as db:
             try:
                 with llm_policy.legacy_scope():
@@ -211,8 +211,8 @@ class Engine:
                 await db.rollback()
                 raise
 
-    async def _run_ticks_in_scope(self, db, n: int) -> List[TickResult]:
-        results: List[TickResult] = []
+    async def _run_ticks_in_scope(self, db, n: int) -> list[TickResult]:
+        results: list[TickResult] = []
         for _ in range(n):
             tick_results = await self._process_one_tick(db)
             if tick_results is None:
@@ -237,7 +237,7 @@ class Engine:
     # Private: one tick
     # ------------------------------------------------------------------
 
-    async def _process_one_tick(self, db) -> Optional[List[TickResult]]:
+    async def _process_one_tick(self, db) -> list[TickResult] | None:
         """Process a single tick across all roles.
 
         All DB writes within a tick are staged (``db.add``) and committed
@@ -253,7 +253,7 @@ class Engine:
         if not agents:
             agents = [_DefaultAgent()]
 
-        results: List[TickResult] = []
+        results: list[TickResult] = []
         for role in self.ROLE_ORDER:
             role_agents = [a for a in agents if getattr(a, "role", "participant") == role]
             for agent_db in role_agents:
@@ -273,7 +273,7 @@ class Engine:
     # Private: one agent in one role
     # ------------------------------------------------------------------
 
-    async def _process_agent(self, db, agent_db, role: str, tick_id: str, tick_index: int) -> Optional[TickResult]:
+    async def _process_agent(self, db, agent_db, role: str, tick_id: str, tick_index: int) -> TickResult | None:
         """Process a single agent for a single role in a tick.
 
         Returns TickResult, or None if a finisher ended the match.

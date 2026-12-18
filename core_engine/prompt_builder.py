@@ -1,5 +1,5 @@
 import json
-from typing import Any, Dict
+from typing import Any
 from jinja2 import Environment, BaseLoader
 
 from models.entities import (
@@ -41,7 +41,7 @@ You MUST respond strictly in the following JSON schema:
 class PromptBuilder:
     """Builds prompts for LLM interactions using Jinja2 templates."""
 
-    _SCHEMA_MAP: Dict[str, type] = {
+    _SCHEMA_MAP: dict[str, type] = {
         "participant": AgentActionResponse,
         "referee": RefereeCallResponse,
         "crowd": CrowdReactionResponse,
@@ -54,7 +54,7 @@ class PromptBuilder:
     _jinja_env.filters['tojson'] = lambda obj, indent=None: json.dumps(obj, indent=indent)
 
     @classmethod
-    def build_prompt(cls, context: EventContext, hints: Dict[str, Any]) -> Dict[str, Any]:
+    def build_prompt(cls, context: EventContext, hints: dict[str, Any]) -> dict[str, Any]:
         """Construct a structured prompt payload with its rendered text."""
         if context.role not in VALID_ROLES:
             raise ValueError(f"Unknown role '{context.role}', expected one of {VALID_ROLES}")
@@ -90,7 +90,7 @@ class PromptBuilder:
         }
 
     @classmethod
-    def build_prompt_dict(cls, context: EventContext, hints: Dict[str, Any]) -> Dict[str, Any]:
+    def build_prompt_dict(cls, context: EventContext, hints: dict[str, Any]) -> dict[str, Any]:
         """Legacy method to maintain compatibility with dict-based LLM routing."""
         if context.role not in VALID_ROLES:
             raise ValueError(f"Unknown role '{context.role}', expected one of {VALID_ROLES}")

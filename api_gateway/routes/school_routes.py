@@ -1,6 +1,7 @@
 """Developmental: a promoter's wrestling school, scouting trips and call-ups."""
 
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any
+from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -23,10 +24,10 @@ class ScoutRequest(BaseModel):
 
 
 class CoachRequest(BaseModel):
-    wrestler_id: Optional[str] = Field(default=None, max_length=64)
+    wrestler_id: str | None = Field(default=None, max_length=64)
 
 
-def _mine(db: Session, user: TokenData, world_id: str) -> Tuple[WorldDB, str]:
+def _mine(db: Session, user: TokenData, world_id: str) -> tuple[WorldDB, str]:
     """Only a promoter in this world, for their own promotion. Anyone else gets 404."""
     fed = season_service.promoter_federation(db, world_id, user.user_id)
     world = db.get(WorldDB, world_id)
@@ -36,7 +37,7 @@ def _mine(db: Session, user: TokenData, world_id: str) -> Tuple[WorldDB, str]:
     return world, fed
 
 
-def _act(db: Session, world: WorldDB, fed: str, fn: Callable[[], Any]) -> Dict[str, Any]:
+def _act(db: Session, world: WorldDB, fed: str, fn: Callable[[], Any]) -> dict[str, Any]:
     try:
         fn()
     except ValueError as e:
@@ -51,55 +52,55 @@ def _act(db: Session, world: WorldDB, fed: str, fn: Callable[[], Any]) -> Dict[s
 
 @router.get("/worlds/{world_id}/school")
 def api_school(world_id: str, current_user: TokenData = Depends(get_current_user),
-               db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+               db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     return school.view(db, world, fed)
 
 
 @router.post("/worlds/{world_id}/school")
 def api_open_school(world_id: str, current_user: TokenData = Depends(get_current_user),
-                    db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                    db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     return _act(db, world, fed, lambda: school.open_school(db, world, fed, narrative_logger(db, world)))
 
 
 @router.put("/worlds/{world_id}/school/level")
 def api_upgrade_school(world_id: str, current_user: TokenData = Depends(get_current_user),
-                       db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                       db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     return _act(db, world, fed, lambda: school.upgrade(db, world, fed))
 
 
 @router.put("/worlds/{world_id}/school/coach")
 def api_school_coach(world_id: str, body: CoachRequest, current_user: TokenData = Depends(get_current_user),
-                     db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                     db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     return _act(db, world, fed, lambda: school.set_coach(db, world, fed, body.wrestler_id))
 
 
 @router.post("/worlds/{world_id}/school/scouting")
 def api_scout(world_id: str, body: ScoutRequest, current_user: TokenData = Depends(get_current_user),
-              db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+              db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     return _act(db, world, fed, lambda: school.scout(db, world, fed, body.region, body.depth))
 
 
 @router.post("/worlds/{world_id}/school/trainees/{trainee_id}/enroll")
 def api_enroll(world_id: str, trainee_id: str, current_user: TokenData = Depends(get_current_user),
-               db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+               db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     return _act(db, world, fed, lambda: school.enroll(db, world, fed, trainee_id, narrative_logger(db, world)))
 
 
 @router.post("/worlds/{world_id}/school/trainees/{trainee_id}/call-up")
 def api_call_up(world_id: str, trainee_id: str, current_user: TokenData = Depends(get_current_user),
-                db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     return _act(db, world, fed, lambda: school.call_up(db, world, fed, trainee_id, narrative_logger(db, world)))
 
 
 @router.delete("/worlds/{world_id}/school/trainees/{trainee_id}")
 def api_release(world_id: str, trainee_id: str, current_user: TokenData = Depends(get_current_user),
-                db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     return _act(db, world, fed, lambda: school.release(db, world, fed, trainee_id))

@@ -11,11 +11,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-_task: Optional[asyncio.Task] = None
+_task: asyncio.Task | None = None
 
 
 def _poll_seconds() -> float:

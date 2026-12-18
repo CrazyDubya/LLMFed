@@ -1,6 +1,6 @@
 """Pick'em: call match winners on upcoming shows and see the world's leaderboard."""
 
-from typing import Any, Dict
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
@@ -40,7 +40,7 @@ def api_pickem_home(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Shows open for picks and the world's leaderboard."""
     _world(db, current_user, world_id)
     board = pickem.leaderboard(db, world_id, current_user.user_id)
@@ -55,7 +55,7 @@ def api_pickem_card(
     show_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     _world(db, current_user, world_id)
     try:
         result = pickem.card(db, world_id, show_id, current_user.user_id)
@@ -73,7 +73,7 @@ def api_make_pick(
     data: PickRequest,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Call the winner of one match, or change your call, until the show runs."""
     _world(db, current_user, world_id)
     try:

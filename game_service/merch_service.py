@@ -13,7 +13,7 @@ get a morale lift, and a top seller asks for more at renewal.
 from __future__ import annotations
 
 from datetime import date, timedelta
-from typing import Callable, Iterable, Optional
+from collections.abc import Callable, Iterable
 
 from sqlalchemy.orm import Session
 
@@ -51,7 +51,7 @@ def _months_back(game_date: str, count: int) -> list[str]:
     return out
 
 
-def _fresh(db: Session, wrestler: GameWrestlerDB, game_date: Optional[str]) -> bool:
+def _fresh(db: Session, wrestler: GameWrestlerDB, game_date: str | None) -> bool:
     """Repackaged in the last few months. A wrestler's first gimmick doesn't count."""
     if not game_date or not (wrestler.gimmick_changes or 0):
         return False
@@ -157,7 +157,7 @@ def sellers(db: Session, federation_id: str, months: list[str]) -> list[dict]:
     return ranked
 
 
-def seller_rank(db: Session, federation_id: str, wrestler_id: str, game_date: str) -> Optional[int]:
+def seller_rank(db: Session, federation_id: str, wrestler_id: str, game_date: str) -> int | None:
     """Where this wrestler ranks in their promotion's merch over the last few months."""
     for t in sellers(db, federation_id, _months_back(game_date, RENEWAL_WINDOW_MONTHS)):
         if t["wrestler_id"] == wrestler_id:
@@ -165,7 +165,7 @@ def seller_rank(db: Session, federation_id: str, wrestler_id: str, game_date: st
     return None
 
 
-def renewal_bonus(db: Session, federation_id: str, wrestler_id: str, game_date: Optional[str]) -> float:
+def renewal_bonus(db: Session, federation_id: str, wrestler_id: str, game_date: str | None) -> float:
     """How much more a top seller asks for at renewal (0.10 is ten percent)."""
     if not game_date:
         return 0.0

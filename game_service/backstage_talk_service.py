@@ -31,7 +31,7 @@ federation's promoter.
 from __future__ import annotations
 
 import random
-from typing import Callable, Dict, List, Optional
+from collections.abc import Callable
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -82,7 +82,7 @@ OUTCOME_LABELS = {
 }
 GRIEVANCE_LABELS = {"pay": "pay", "bookings": "not being booked", "losing": "losing"}
 
-TEMPLATES: Dict[str, List[str]] = {
+TEMPLATES: dict[str, list[str]] = {
     "pleased": [
         "Means a lot coming from you. Keep putting me out there and I'll keep delivering.",
         "Good to hear. I'll keep tearing the house down every time you send me through that curtain.",
@@ -130,13 +130,13 @@ def _money(amount: float) -> str:
     return f"${amount:,.0f}"
 
 
-def _active_contract(db: Session, federation_id: str, wrestler_id: str) -> Optional[ContractDB]:
+def _active_contract(db: Session, federation_id: str, wrestler_id: str) -> ContractDB | None:
     return db.query(ContractDB).filter_by(
         federation_id=federation_id, wrestler_id=wrestler_id, status="active",
     ).order_by(ContractDB.start_date.desc()).first()
 
 
-def _recent_matches(db: Session, federation_id: str, wrestler_id: str, since: str, until: str) -> List[MatchParticipantDB]:
+def _recent_matches(db: Session, federation_id: str, wrestler_id: str, since: str, until: str) -> list[MatchParticipantDB]:
     return db.query(MatchParticipantDB).join(
         MatchDB, MatchDB.id == MatchParticipantDB.match_id,
     ).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(
@@ -151,7 +151,7 @@ def _recent_matches(db: Session, federation_id: str, wrestler_id: str, since: st
     ).all()
 
 
-def grievance(db: Session, federation_id: str, wrestler: GameWrestlerDB, game_date: str) -> Optional[str]:
+def grievance(db: Session, federation_id: str, wrestler: GameWrestlerDB, game_date: str) -> str | None:
     """What's bothering the wrestler most, if anything: pay, bookings or losing."""
     contract = _active_contract(db, federation_id, wrestler.id)
     if contract is not None and (contract.salary_weekly or 0) < UNDERPAID_SHARE * renewals.market_salary(db, wrestler):
@@ -175,19 +175,19 @@ def _broke_a_promise_lately(db: Session, federation_id: str, wrestler_id: str, g
     ).first() is not None
 
 
-def open_promise(db: Session, federation_id: str, wrestler_id: str) -> Optional[BackstageTalkDB]:
+def open_promise(db: Session, federation_id: str, wrestler_id: str) -> BackstageTalkDB | None:
     return db.query(BackstageTalkDB).filter_by(
         federation_id=federation_id, wrestler_id=wrestler_id, promise_status="open",
     ).first()
 
 
-def last_talk(db: Session, federation_id: str, wrestler_id: str) -> Optional[BackstageTalkDB]:
+def last_talk(db: Session, federation_id: str, wrestler_id: str) -> BackstageTalkDB | None:
     return db.query(BackstageTalkDB).filter_by(
         federation_id=federation_id, wrestler_id=wrestler_id,
     ).order_by(BackstageTalkDB.talk_date.desc(), BackstageTalkDB.created_at.desc()).first()
 
 
-def next_talk_date(db: Session, federation_id: str, wrestler_id: str) -> Optional[str]:
+def next_talk_date(db: Session, federation_id: str, wrestler_id: str) -> str | None:
     last = last_talk(db, federation_id, wrestler_id)
     return advance_game_date(last.talk_date, COOLDOWN_DAYS) if last else None
 
@@ -198,7 +198,7 @@ def _set_morale(wrestler: GameWrestlerDB, change: int) -> int:
     return wrestler.morale - before
 
 
-def _title(db: Session, federation_id: str, wrestler: GameWrestlerDB, championship_id: Optional[str]) -> ChampionshipDB:
+def _title(db: Session, federation_id: str, wrestler: GameWrestlerDB, championship_id: str | None) -> ChampionshipDB:
     title = db.get(ChampionshipDB, championship_id) if championship_id else None
     if title is None or title.federation_id != federation_id or not title.is_active:
         raise ValueError("Pick one of your federation's active titles.")
@@ -209,7 +209,7 @@ def _title(db: Session, federation_id: str, wrestler: GameWrestlerDB, championsh
     return title
 
 
-def _reply_prompt(wrestler: GameWrestlerDB, fed: GameFederationDB, approach: str, words: Optional[str],
+def _reply_prompt(wrestler: GameWrestlerDB, fed: GameFederationDB, approach: str, words: str | None,
                   meaning: str) -> str:
     said = f'They say: "{words}"' if words else "They don't say much beyond that."
     return (
@@ -221,8 +221,8 @@ def _reply_prompt(wrestler: GameWrestlerDB, fed: GameFederationDB, approach: str
     )
 
 
-def _voice(db: Session, wrestler: GameWrestlerDB, fed: GameFederationDB, approach: str, words: Optional[str],
-           key: str, meaning: str, fill: Dict[str, str]) -> tuple[str, bool]:
+def _voice(db: Session, wrestler: GameWrestlerDB, fed: GameFederationDB, approach: str, words: str | None,
+           key: str, meaning: str, fill: dict[str, str]) -> tuple[str, bool]:
     from game_service.character_agent import _llm_call
     from game_service.character_prompts import build_character_system_prompt
 
@@ -238,7 +238,7 @@ def _voice(db: Session, wrestler: GameWrestlerDB, fed: GameFederationDB, approac
 
 
 def talk(db: Session, fed: GameFederationDB, wrestler: GameWrestlerDB, approach: str, game_date: str, *,
-         words: Optional[str] = None, championship_id: Optional[str] = None) -> BackstageTalkDB:
+         words: str | None = None, championship_id: str | None = None) -> BackstageTalkDB:
     """Hold one talk. Raises ValueError (with a reason to show) when it can't happen."""
     if approach not in APPROACHES:
         raise ValueError(f"Unknown approach: {approach}.")
@@ -373,7 +373,7 @@ def serialize(db: Session, row: BackstageTalkDB) -> dict:
     }
 
 
-def roster(db: Session, fed: GameFederationDB) -> List[dict]:
+def roster(db: Session, fed: GameFederationDB) -> list[dict]:
     """Who the promoter can talk to, with each wrestler's morale, next talk date and open promise."""
     rows = db.query(ContractDB, GameWrestlerDB).join(
         GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id,
@@ -398,7 +398,7 @@ def roster(db: Session, fed: GameFederationDB) -> List[dict]:
     return out
 
 
-def titles(db: Session, fed: GameFederationDB) -> List[dict]:
+def titles(db: Session, fed: GameFederationDB) -> list[dict]:
     rows = db.query(ChampionshipDB).filter_by(federation_id=fed.id, is_active=True, is_tag_team=False).order_by(
         ChampionshipDB.prestige.desc(), ChampionshipDB.name).all()
     return [{"id": t.id, "name": t.name, "holder_id": t.current_holder_id} for t in rows]

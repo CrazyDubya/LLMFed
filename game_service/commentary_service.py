@@ -31,7 +31,7 @@ import logging
 import random
 import threading
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from game_service import divisions
 from models.ids import stable_key
@@ -79,7 +79,7 @@ def _lock_for(match_id: str) -> threading.Lock:
 # The announce team
 # ---------------------------------------------------------------------------
 
-def make_team(seed_key: str) -> Dict[str, Dict[str, str]]:
+def make_team(seed_key: str) -> dict[str, dict[str, str]]:
     """A booth drawn from its own generator, so the world's RNG is untouched."""
     rng = random.Random(f"commentary:{stable_key(seed_key)}")
     first = rng.sample(FIRST_NAMES, 2)
@@ -104,14 +104,14 @@ def _valid_team(team: Any) -> bool:
         return False
 
 
-def team_for_federation(fed: GameFederationDB) -> Dict[str, Dict[str, str]]:
+def team_for_federation(fed: GameFederationDB) -> dict[str, dict[str, str]]:
     """The federation's booth, made and stored the first time it's needed."""
     if not _valid_team(fed.commentary_team):
         fed.commentary_team = make_team(fed.id)
     return fed.commentary_team
 
 
-def match_show(db, match: MatchDB) -> Tuple[Optional[ShowDB], Optional[GameFederationDB]]:
+def match_show(db, match: MatchDB) -> tuple[ShowDB | None, GameFederationDB | None]:
     """The show a match was on, and its federation, if the match is on a card."""
     show = db.query(ShowDB).join(
         ShowSegmentDB, ShowSegmentDB.show_id == ShowDB.id,
@@ -131,31 +131,31 @@ def match_show(db, match: MatchDB) -> Tuple[Optional[ShowDB], Optional[GameFeder
 
 @dataclass
 class _Context:
-    names: Dict[str, str]
-    alignments: Dict[str, str]
-    competitors: List[str]
-    winner_id: Optional[str]
-    finish_type: Optional[str]
-    title_name: Optional[str] = None
-    title_outcome: Optional[str] = None  # "new" | "retained"
-    storyline: Optional[str] = None
-    last_met: Optional[str] = None
-    show_name: Optional[str] = None
+    names: dict[str, str]
+    alignments: dict[str, str]
+    competitors: list[str]
+    winner_id: str | None
+    finish_type: str | None
+    title_name: str | None = None
+    title_outcome: str | None = None  # "new" | "retained"
+    storyline: str | None = None
+    last_met: str | None = None
+    show_name: str | None = None
     is_ppv: bool = False
-    duration: Optional[int] = None
-    extra: Dict[str, Any] = field(default_factory=dict)
-    pronouns: Dict[str, str] = field(default_factory=dict)
+    duration: int | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+    pronouns: dict[str, str] = field(default_factory=dict)
 
-    def name(self, wrestler_id: Optional[str]) -> str:
+    def name(self, wrestler_id: str | None) -> str:
         return self.names.get(wrestler_id or "", "the challenger")
 
     @property
-    def loser_id(self) -> Optional[str]:
+    def loser_id(self) -> str | None:
         others = [c for c in self.competitors if c != self.winner_id]
         return others[0] if self.winner_id and others else None
 
 
-def _competitors(db, match: MatchDB) -> List[GameWrestlerDB]:
+def _competitors(db, match: MatchDB) -> list[GameWrestlerDB]:
     return db.query(GameWrestlerDB).join(
         MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id,
     ).filter(
@@ -164,7 +164,7 @@ def _competitors(db, match: MatchDB) -> List[GameWrestlerDB]:
     ).order_by(MatchParticipantDB.id).all()
 
 
-def _shared_storyline(db, match: MatchDB, a: str, b: str) -> Optional[StorylineDB]:
+def _shared_storyline(db, match: MatchDB, a: str, b: str) -> StorylineDB | None:
     a_ids = {row[0] for row in db.query(StorylineParticipantDB.storyline_id).filter(
         StorylineParticipantDB.wrestler_id == a)}
     b_ids = {row[0] for row in db.query(StorylineParticipantDB.storyline_id).filter(
@@ -179,7 +179,7 @@ def _shared_storyline(db, match: MatchDB, a: str, b: str) -> Optional[StorylineD
     ).order_by(StorylineDB.heat.desc()).first()
 
 
-def _last_meeting(db, match: MatchDB, a: str, b: str) -> Optional[MatchDB]:
+def _last_meeting(db, match: MatchDB, a: str, b: str) -> MatchDB | None:
     a_matches = db.query(MatchParticipantDB.match_id).filter(
         MatchParticipantDB.wrestler_id == a, MatchParticipantDB.role == "competitor")
     b_matches = db.query(MatchParticipantDB.match_id).filter(
@@ -196,7 +196,7 @@ def _last_meeting(db, match: MatchDB, a: str, b: str) -> Optional[MatchDB]:
     return query.order_by(MatchDB.created_at.desc()).first()
 
 
-def build_context(db, match: MatchDB, show: Optional[ShowDB] = None) -> _Context:
+def build_context(db, match: MatchDB, show: ShowDB | None = None) -> _Context:
     wrestlers = _competitors(db, match)
     ctx = _Context(
         names={w.id: w.name for w in wrestlers},
@@ -237,7 +237,7 @@ def build_context(db, match: MatchDB, show: Optional[ShowDB] = None) -> _Context
 # Which spots get called
 # ---------------------------------------------------------------------------
 
-def highlight_indices(log: List[Dict[str, Any]], limit: int = MAX_SPOTS) -> List[int]:
+def highlight_indices(log: list[dict[str, Any]], limit: int = MAX_SPOTS) -> list[int]:
     """Positions of the spots the booth calls: every tier 3, then tier 2 spread out."""
     tiers = [(i, int((spot or {}).get("highlight_tier", 1) or 1)) for i, spot in enumerate(log)]
     top = [i for i, tier in tiers if tier >= 3]
@@ -254,7 +254,7 @@ def highlight_indices(log: List[Dict[str, Any]], limit: int = MAX_SPOTS) -> List
     return sorted(set(top) | set(middle))
 
 
-def finish_index(log: List[Dict[str, Any]]) -> Optional[int]:
+def finish_index(log: list[dict[str, Any]]) -> int | None:
     """The spot the match ended on: the one marked as the finish, else the last.
 
     Count-outs and disqualifications can end a match without a spot marked
@@ -266,7 +266,7 @@ def finish_index(log: List[Dict[str, Any]]) -> Optional[int]:
     return len(log) - 1 if log else None
 
 
-def called_spots(log: List[Dict[str, Any]], limit: int = MAX_SPOTS) -> List[int]:
+def called_spots(log: list[dict[str, Any]], limit: int = MAX_SPOTS) -> list[int]:
     """The highlight spots plus the finish, still at most ``limit``."""
     indices = highlight_indices(log, limit)
     end = finish_index(log)
@@ -323,18 +323,18 @@ COLOR_SHOOT = "That wasn't in anybody's plan. That looked real."
 COLOR_CROWD = ("Listen to this crowd!", "This building is alive tonight!")
 
 
-def _speaker(team: Dict[str, Dict[str, str]], role: str) -> str:
+def _speaker(team: dict[str, dict[str, str]], role: str) -> str:
     return team[role]["name"]
 
 
-def _line(team, role: str, text: str, spot_index: Optional[int] = None) -> Dict[str, Any]:
+def _line(team, role: str, text: str, spot_index: int | None = None) -> dict[str, Any]:
     entry = {"speaker": role, "name": _speaker(team, role), "line": text}
     if spot_index is not None:
         entry = {"spot_index": spot_index, **entry}
     return entry
 
 
-def _pbp_text(spot: Dict[str, Any], ctx: _Context, rng: random.Random) -> str:
+def _pbp_text(spot: dict[str, Any], ctx: _Context, rng: random.Random) -> str:
     a, d = ctx.name(spot.get("attacker")), ctx.name(spot.get("defender"))
     move = spot.get("move") or "big move"
     if spot.get("is_finish"):
@@ -357,7 +357,7 @@ def _pbp_text(spot: Dict[str, Any], ctx: _Context, rng: random.Random) -> str:
     return rng.choice(templates).format(a=a, d=d, move=move)
 
 
-def _color_text(spot: Dict[str, Any], ctx: _Context, team, rng: random.Random) -> Optional[str]:
+def _color_text(spot: dict[str, Any], ctx: _Context, team, rng: random.Random) -> str | None:
     a, d = ctx.name(spot.get("attacker")), ctx.name(spot.get("defender"))
     if spot.get("is_shoot"):
         return COLOR_SHOOT
@@ -380,7 +380,7 @@ def _color_text(spot: Dict[str, Any], ctx: _Context, team, rng: random.Random) -
     return None
 
 
-def _template_spot_lines(index: int, spot, ctx: _Context, team, rng) -> List[Dict[str, Any]]:
+def _template_spot_lines(index: int, spot, ctx: _Context, team, rng) -> list[dict[str, Any]]:
     lines = [_line(team, "pbp", _pbp_text(spot, ctx, rng), index)]
     color = _color_text(spot, ctx, team, rng)
     if color:
@@ -388,7 +388,7 @@ def _template_spot_lines(index: int, spot, ctx: _Context, team, rng) -> List[Dic
     return lines
 
 
-def _intro(ctx: _Context, team) -> List[Dict[str, Any]]:
+def _intro(ctx: _Context, team) -> list[dict[str, Any]]:
     names = [ctx.name(c) for c in ctx.competitors]
     if len(names) >= 2:
         matchup = f"{', '.join(names[:-1])} and {names[-1]}"
@@ -432,7 +432,7 @@ SYSTEM_PROMPT = (
 )
 
 
-def _llm_prompt(log, indices: List[int], ctx: _Context, team) -> str:
+def _llm_prompt(log, indices: list[int], ctx: _Context, team) -> str:
     pbp, color = team["pbp"], team["color"]
     lines = [
         f"PBP: {pbp['name']} ({pbp['style']}). COLOR: {color['name']} "
@@ -468,12 +468,12 @@ def _llm_prompt(log, indices: List[int], ctx: _Context, team) -> str:
     return "\n".join(lines)
 
 
-def parse_llm_lines(text: str, indices: List[int], team) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+def parse_llm_lines(text: str, indices: list[int], team) -> tuple[list[dict[str, Any]], str | None]:
     """Keep only well-formed lines for spots we asked about; at most two per spot."""
     allowed = set(indices)
-    kept: List[Dict[str, Any]] = []
-    per_spot: Dict[int, int] = {}
-    recap: Optional[str] = None
+    kept: list[dict[str, Any]] = []
+    per_spot: dict[int, int] = {}
+    recap: str | None = None
     for raw in (text or "").splitlines():
         raw = raw.strip()
         if not raw:
@@ -506,8 +506,8 @@ def parse_llm_lines(text: str, indices: List[int], team) -> Tuple[List[Dict[str,
 # Putting it together
 # ---------------------------------------------------------------------------
 
-def build_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
-                     fed: Optional[GameFederationDB] = None, allow_llm: bool = True) -> Dict[str, Any]:
+def build_commentary(db, match: MatchDB, *, show: ShowDB | None = None,
+                     fed: GameFederationDB | None = None, allow_llm: bool = True) -> dict[str, Any]:
     """Write the booth's lines for a completed match. Stores nothing by itself."""
     from game_service import character_agent, llm_policy
 
@@ -522,7 +522,7 @@ def build_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
         log[end]["is_finish"] = True
     rng = random.Random(f"commentary-lines:{stable_key(match.id)}")
 
-    template: Dict[int, List[Dict[str, Any]]] = {
+    template: dict[int, list[dict[str, Any]]] = {
         i: _template_spot_lines(i, log[i], ctx, team, rng) for i in indices
     }
     source = "template"
@@ -556,9 +556,9 @@ def build_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
     }
 
 
-def ensure_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
-                      fed: Optional[GameFederationDB] = None, allow_llm: bool = True,
-                      commit: bool = False) -> Optional[Dict[str, Any]]:
+def ensure_commentary(db, match: MatchDB, *, show: ShowDB | None = None,
+                      fed: GameFederationDB | None = None, allow_llm: bool = True,
+                      commit: bool = False) -> dict[str, Any] | None:
     """The match's commentary, written once and stored.
 
     Safe to call from several requests at once: a per-match lock keeps one

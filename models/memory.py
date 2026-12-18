@@ -15,7 +15,6 @@ A wrestler's compacted months (tier 1) and years (tier 2) live in
 from __future__ import annotations
 
 from enum import IntEnum
-from typing import Dict
 
 
 class ArchiveTier(IntEnum):
@@ -28,7 +27,7 @@ class ArchiveTier(IntEnum):
 
 
 # Time windows for each tier (approximate)
-TIER_WINDOWS: Dict[int, str] = {
+TIER_WINDOWS: dict[int, str] = {
     0: "4 weeks",
     1: "1 year",
     2: "10 years",

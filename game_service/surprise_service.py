@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import random
 from datetime import date
-from typing import Callable, List, Optional, Tuple
+from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
@@ -55,7 +55,7 @@ POPULARITY_PER_POP = 1 / 5
 LEGEND_FEE_PER_POPULARITY = 100.0
 
 
-def _roll(world: Optional[WorldDB], label: str) -> float:
+def _roll(world: WorldDB | None, label: str) -> float:
     """A draw from the world seed that leaves the shared random stream alone."""
     seed = rng.world_seed(world) if world is not None else None
     if seed is None:  # unseeded worlds still differ from one another
@@ -63,21 +63,21 @@ def _roll(world: Optional[WorldDB], label: str) -> float:
     return random.Random(rng.derive(seed or 0, label)).random()
 
 
-def _days(start: str, end: str) -> Optional[int]:
+def _days(start: str, end: str) -> int | None:
     try:
         return (date.fromisoformat(end) - date.fromisoformat(start)).days
     except (TypeError, ValueError):
         return None
 
 
-def _contract(db: Session, wrestler_id: str, federation_id: str) -> Optional[ContractDB]:
+def _contract(db: Session, wrestler_id: str, federation_id: str) -> ContractDB | None:
     return db.query(ContractDB).filter(
         ContractDB.wrestler_id == wrestler_id, ContractDB.federation_id == federation_id,
         ContractDB.status == "active",
     ).order_by(ContractDB.start_date.desc()).first()
 
 
-def kind_for(db: Session, wrestler: GameWrestlerDB, federation_id: str, game_date: str) -> Optional[str]:
+def kind_for(db: Session, wrestler: GameWrestlerDB, federation_id: str, game_date: str) -> str | None:
     """Which surprise this wrestler can be for this promotion on this date, or None."""
     if wrestler.retirement_date:
         return "legend"
@@ -104,12 +104,12 @@ def why_not(db: Session, wrestler: GameWrestlerDB, federation_id: str, game_date
             f"{RETURN_DAYS}+ days, or a retired legend.")
 
 
-def surprise_of(seg: ShowSegmentDB) -> Optional[dict]:
+def surprise_of(seg: ShowSegmentDB) -> dict | None:
     return (seg.angle or {}).get("surprise")
 
 
-def book(db: Session, show: ShowDB, kind: str, wrestler_id: str, target_wrestler_id: Optional[str] = None,
-         *, position: Optional[int] = None, booked_by_federation_id: Optional[str] = None) -> ShowSegmentDB:
+def book(db: Session, show: ShowDB, kind: str, wrestler_id: str, target_wrestler_id: str | None = None,
+         *, position: int | None = None, booked_by_federation_id: str | None = None) -> ShowSegmentDB:
     """Put a surprise on an upcoming card, as an angle led by the surprise wrestler."""
     from game_service import show_service
 
@@ -142,7 +142,7 @@ def _attach(seg: ShowSegmentDB, surprise: str, wrestler_id: str, federation_id: 
     }}
 
 
-def planned(db: Session, world_id: str) -> List[ShowSegmentDB]:
+def planned(db: Session, world_id: str) -> list[ShowSegmentDB]:
     """Surprise segments on cards that haven't run yet."""
     rows = db.query(ShowSegmentDB).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).filter(
         ShowDB.world_id == world_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
@@ -153,7 +153,7 @@ def planned(db: Session, world_id: str) -> List[ShowSegmentDB]:
 
 # -- leaks ------------------------------------------------------------------------
 
-def leak_chance(db: Session, world_id: str, federation_id: str) -> Tuple[float, Optional[object]]:
+def leak_chance(db: Session, world_id: str, federation_id: str) -> tuple[float, object | None]:
     """Today's chance the press runs this promotion's surprise, and the writer most likely to."""
     from game_service import press_service
     writers = press_service.reporters(db, world_id)
@@ -162,7 +162,7 @@ def leak_chance(db: Session, world_id: str, federation_id: str) -> Tuple[float, 
     return LEAK_BASE + LEAK_PER_SOURCE * sources, best
 
 
-def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> List[str]:
+def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> list[str]:
     """Each day, the press may find out about a planned surprise."""
     from game_service import press_service
     lines = []
@@ -239,7 +239,7 @@ def prepare(db: Session, seg: ShowSegmentDB, show: ShowDB) -> None:
 
 
 def reveal(db: Session, seg: ShowSegmentDB, show: ShowDB, rating: float,
-           log_event: Callable) -> Tuple[float, int, List[str]]:
+           log_event: Callable) -> tuple[float, int, list[str]]:
     """After the angle runs: the pop. Returns (new rating, momentum change, lines)."""
     info = dict(surprise_of(seg) or {})
     if not info or info.get("revealed"):
@@ -284,7 +284,7 @@ def public_view(seg: ShowSegmentDB) -> bool:
 NPC_CHANCE = 0.25
 
 
-def npc_pick(db: Session, show: ShowDB, used: set) -> Optional[Tuple[GameWrestlerDB, Optional[GameWrestlerDB], str]]:
+def npc_pick(db: Session, show: ShowDB, used: set) -> tuple[GameWrestlerDB, GameWrestlerDB | None, str] | None:
     """A debut or return the AI booker could spring tonight, who they'd go after, and which it is. Two reads."""
     rows = db.query(GameWrestlerDB, ContractDB.start_date).join(
         ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
@@ -306,7 +306,7 @@ def npc_pick(db: Session, show: ShowDB, used: set) -> Optional[Tuple[GameWrestle
     return None
 
 
-def npc_surprise(db: Session, show: ShowDB, used: set, position: int) -> Optional[ShowSegmentDB]:
+def npc_surprise(db: Session, show: ShowDB, used: set, position: int) -> ShowSegmentDB | None:
     if _roll(db.get(WorldDB, show.world_id), f"npc-surprise:{stable_key(show.id)}") >= NPC_CHANCE:
         return None
     pick = npc_pick(db, show, used)

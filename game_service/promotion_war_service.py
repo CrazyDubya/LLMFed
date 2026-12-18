@@ -14,7 +14,6 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime, timedelta
 from itertools import combinations
-from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -33,11 +32,11 @@ def week_start(game_date: str) -> str:
     return (day - timedelta(days=day.weekday())).strftime("%Y-%m-%d")
 
 
-def _avg(values: List[float]) -> Optional[float]:
+def _avg(values: list[float]) -> float | None:
     return round(sum(values) / len(values), 2) if values else None
 
 
-def scoreboard(db: Session, world: WorldDB, viewer_user_id: Optional[str], weeks: int = DEFAULT_WEEKS) -> dict:
+def scoreboard(db: Session, world: WorldDB, viewer_user_id: str | None, weeks: int = DEFAULT_WEEKS) -> dict:
     today = world.current_game_date
     first_week = (_date(week_start(today)) - timedelta(weeks=weeks - 1)).strftime("%Y-%m-%d")
 
@@ -59,10 +58,10 @@ def scoreboard(db: Session, world: WorldDB, viewer_user_id: Optional[str], weeks
         ShowDB.game_date <= today,
     ).order_by(ShowDB.game_date, ShowDB.id).all()
 
-    ratings: Dict[str, List[float]] = defaultdict(list)
-    tv: Dict[str, List[float]] = defaultdict(list)
-    best: Dict[str, ShowDB] = {}
-    by_week: Dict[str, Dict[str, List[float]]] = defaultdict(lambda: defaultdict(list))
+    ratings: dict[str, list[float]] = defaultdict(list)
+    tv: dict[str, list[float]] = defaultdict(list)
+    best: dict[str, ShowDB] = {}
+    by_week: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
     for show in shows:
         if show.overall_rating is None:
             continue
@@ -74,7 +73,7 @@ def scoreboard(db: Session, world: WorldDB, viewer_user_id: Optional[str], weeks
         by_week[week_start(show.game_date)][show.federation_id].append(show.overall_rating)
 
     names = {fed.id: fed.short_name or fed.name for fed in feds}
-    weeks_won: Dict[str, int] = defaultdict(int)
+    weeks_won: dict[str, int] = defaultdict(int)
     week_rows = []
     for start in sorted(by_week, reverse=True):
         averages = {fed_id: _avg(values) for fed_id, values in by_week[start].items() if fed_id in names}

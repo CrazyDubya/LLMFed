@@ -10,7 +10,7 @@ import logging
 import math
 import random
 from datetime import datetime
-from typing import Callable
+from collections.abc import Callable
 
 from pydantic import ValidationError
 from sqlalchemy.orm import Session

@@ -1,6 +1,6 @@
 """Seasons: the year's calendar, award voting, challenges and the trophy case."""
 
-from typing import Any, Dict, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
@@ -50,10 +50,10 @@ def _own_federation(db: Session, user: TokenData, world_id: str) -> str:
 @router.get("/worlds/{world_id}/season")
 def api_season(
     world_id: str,
-    year: Optional[int] = Query(default=None, ge=1, le=9999),
+    year: int | None = Query(default=None, ge=1, le=9999),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     world = _world(db, current_user, world_id)
     fed = season.promoter_federation(db, world_id, current_user.user_id)
     result = season.view(db, world, current_user.user_id, fed, year)
@@ -68,7 +68,7 @@ def api_vote(
     body: VoteRequest,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     world = _world(db, current_user, world_id)
     try:
         season.vote(db, world, current_user.user_id, award_id, body.nominee_id)
@@ -87,7 +87,7 @@ def api_pick_challenge(
     body: ChallengeRequest,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     world = _world(db, current_user, world_id)
     fed = _own_federation(db, current_user, world_id)
     try:

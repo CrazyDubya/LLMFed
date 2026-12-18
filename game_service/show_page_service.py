@@ -7,7 +7,6 @@ that hasn't run shows its card and poster, never its planned finishes.
 from __future__ import annotations
 
 from datetime import date
-from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -20,14 +19,14 @@ from models.game_models import (
 UNDERCARD_ON_POSTER = 5
 
 
-def _names(db: Session, ids) -> Dict[str, str]:
+def _names(db: Session, ids) -> dict[str, str]:
     ids = {i for i in ids if i}
     if not ids:
         return {}
     return {w.id: w.name for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(ids)).all()}
 
 
-def _days(start: Optional[str], end: Optional[str]) -> Optional[int]:
+def _days(start: str | None, end: str | None) -> int | None:
     try:
         return (date.fromisoformat(end) - date.fromisoformat(start)).days if start and end else None
     except ValueError:
@@ -42,7 +41,7 @@ def _status(show: ShowDB) -> str:
     return "upcoming"
 
 
-def show_page(db: Session, show: ShowDB) -> Dict:
+def show_page(db: Session, show: ShowDB) -> dict:
     fed = db.get(GameFederationDB, show.federation_id)
     status = _status(show)
     played = status == "completed"
@@ -56,7 +55,7 @@ def show_page(db: Session, show: ShowDB) -> Dict:
         ChampionshipDB.id.in_([m.championship_id for m in matches.values() if m.championship_id])).all()} \
         if matches else {}
 
-    rows: List[Dict] = []
+    rows: list[dict] = []
     for seg in segments:
         m = matches.get(seg.match_id) if seg.match_id else None
         row = {
@@ -76,7 +75,7 @@ def show_page(db: Session, show: ShowDB) -> Dict:
 
     match_rows = [r for r in rows if r["type"] == "match"]
     main = match_rows[-1] if match_rows else None
-    title_changes: List[Dict] = []
+    title_changes: list[dict] = []
     star = None
     if played:
         reigns = (db.query(ChampionshipHistoryDB, ChampionshipDB)
@@ -112,13 +111,13 @@ def show_page(db: Session, show: ShowDB) -> Dict:
     }
 
 
-def title_page(db: Session, championship: ChampionshipDB, today: Optional[str]) -> Dict:
+def title_page(db: Session, championship: ChampionshipDB, today: str | None) -> dict:
     fed = db.get(GameFederationDB, championship.federation_id)
     reigns = (db.query(ChampionshipHistoryDB).filter(ChampionshipHistoryDB.championship_id == championship.id)
               .order_by(ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc()).all())
     names = _names(db, [r.wrestler_id for r in reigns] + [championship.current_holder_id])
     rows = []
-    counts: Dict[str, int] = {}
+    counts: dict[str, int] = {}
     for r in reigns:
         counts[r.wrestler_id] = counts.get(r.wrestler_id, 0) + 1
         rows.append({

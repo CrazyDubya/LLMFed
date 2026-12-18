@@ -25,7 +25,7 @@ import calendar
 import logging
 from collections import defaultdict
 from datetime import date, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -68,16 +68,16 @@ SYSTEM_PROMPT = (
 # Periods
 # ---------------------------------------------------------------------------
 
-def month_bounds(year: int, month: int) -> Tuple[str, str]:
+def month_bounds(year: int, month: int) -> tuple[str, str]:
     last = calendar.monthrange(year, month)[1]
     return f"{year:04d}-{month:02d}-01", f"{year:04d}-{month:02d}-{last:02d}"
 
 
-def year_bounds(year: int) -> Tuple[str, str]:
+def year_bounds(year: int) -> tuple[str, str]:
     return f"{year:04d}-01-01", f"{year:04d}-12-31"
 
 
-def previous_month(game_date: str) -> Tuple[int, int]:
+def previous_month(game_date: str) -> tuple[int, int]:
     first = date.fromisoformat(game_date[:8] + "01")
     prev = first - timedelta(days=1)
     return prev.year, prev.month
@@ -94,7 +94,7 @@ def period_label(tier: int, period_start: str) -> str:
 # Facts
 # ---------------------------------------------------------------------------
 
-def _empty_facts() -> Dict[str, Any]:
+def _empty_facts() -> dict[str, Any]:
     return {
         "record": {"wins": 0, "losses": 0, "draws": 0},
         "matches": 0,
@@ -108,14 +108,14 @@ def _empty_facts() -> Dict[str, Any]:
     }
 
 
-def gather_facts(db: Session, world_id: str, start: str, end: str, tier: int) -> Dict[str, Dict[str, Any]]:
+def gather_facts(db: Session, world_id: str, start: str, end: str, tier: int) -> dict[str, dict[str, Any]]:
     """Everything worth remembering in ``[start, end]``, per wrestler id.
 
     Only wrestlers with at least one fact appear. The result is built in a
     fixed order, so the same record always gives the same facts.
     """
-    facts: Dict[str, Dict[str, Any]] = defaultdict(_empty_facts)
-    names: Dict[str, str] = {
+    facts: dict[str, dict[str, Any]] = defaultdict(_empty_facts)
+    names: dict[str, str] = {
         w.id: w.name
         for w in db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(GameWrestlerDB.world_id == world_id)
     }
@@ -126,7 +126,7 @@ def gather_facts(db: Session, world_id: str, start: str, end: str, tier: int) ->
     _gather_log(db, world_id, start, end, facts, names, NOTABLE_IMPORTANCE[tier])
     _gather_history(db, start, end, facts, names)
 
-    out: Dict[str, Dict[str, Any]] = {}
+    out: dict[str, dict[str, Any]] = {}
     for wid in sorted(facts):
         if wid not in names:
             continue
@@ -180,7 +180,7 @@ def _gather_matches(db, world_id, start, end, facts, names, reigns) -> None:
         .order_by(ShowDB.game_date, MatchDB.id, MatchParticipantDB.id)
         .all()
     )
-    by_match: Dict[str, Tuple[MatchDB, str, List[MatchParticipantDB]]] = {}
+    by_match: dict[str, tuple[MatchDB, str, list[MatchParticipantDB]]] = {}
     for match, part, day in rows:
         by_match.setdefault(match.id, (match, day, []))[2].append(part)
 
@@ -293,7 +293,7 @@ def _clip(text: str, limit: int) -> str:
 # Template summaries
 # ---------------------------------------------------------------------------
 
-def _record_text(record: Dict[str, int]) -> str:
+def _record_text(record: dict[str, int]) -> str:
     text = f"{record['wins']}-{record['losses']}"
     draws = record.get("draws") or 0
     if draws:
@@ -305,10 +305,10 @@ def _times(n: int) -> str:
     return {1: "once", 2: "twice"}.get(n, f"{n} times")
 
 
-def template_summary(facts: Dict[str, Any], tier: int, period_start: str) -> str:
+def template_summary(facts: dict[str, Any], tier: int, period_start: str) -> str:
     """A short second-person summary built only from ``facts``."""
     label = period_label(tier, period_start)
-    sentences: List[str] = []
+    sentences: list[str] = []
     if facts["matches"]:
         noun = "match" if facts["matches"] == 1 else "matches"
         sentences.append(f"In {label} you went {_record_text(facts['record'])} in {facts['matches']} {noun}.")
@@ -345,7 +345,7 @@ def template_summary(facts: Dict[str, Any], tier: int, period_start: str) -> str
     return _clip(summary, MAX_SUMMARY_CHARS)
 
 
-def salient_from(facts: Dict[str, Any]) -> Dict[str, Any]:
+def salient_from(facts: dict[str, Any]) -> dict[str, Any]:
     keep = ("record", "matches", "opponents", "titles_won", "titles_lost",
             "title_defenses", "best_match", "notable", "goals")
     return {k: facts[k] for k in keep}
@@ -355,7 +355,7 @@ def salient_from(facts: Dict[str, Any]) -> Dict[str, Any]:
 # LLM summaries
 # ---------------------------------------------------------------------------
 
-def _facts_lines(facts: Dict[str, Any]) -> List[str]:
+def _facts_lines(facts: dict[str, Any]) -> list[str]:
     lines = [f"record {_record_text(facts['record'])} in {facts['matches']} matches"]
     for t in facts["titles_won"]:
         lines.append(f"won the {t['name']} on {t['date']}")
@@ -374,7 +374,7 @@ def _facts_lines(facts: Dict[str, Any]) -> List[str]:
     return lines
 
 
-def _llm_prompt(batch: List[Tuple[str, Dict[str, Any]]], tier: int, period_start: str) -> str:
+def _llm_prompt(batch: list[tuple[str, dict[str, Any]]], tier: int, period_start: str) -> str:
     label = period_label(tier, period_start)
     out = [f"Period: {label}.", ""]
     for n, (_wid, facts) in enumerate(batch, 1):
@@ -385,9 +385,9 @@ def _llm_prompt(batch: List[Tuple[str, Dict[str, Any]]], tier: int, period_start
     return "\n".join(out)
 
 
-def parse_llm_summaries(text: str, count: int) -> Dict[int, str]:
+def parse_llm_summaries(text: str, count: int) -> dict[int, str]:
     """``{index: summary}`` for every usable ``N | text`` line in a reply."""
-    found: Dict[int, str] = {}
+    found: dict[int, str] = {}
     for raw in (text or "").splitlines():
         if "|" not in raw:
             continue
@@ -402,10 +402,10 @@ def parse_llm_summaries(text: str, count: int) -> Dict[int, str]:
     return found
 
 
-def _llm_summaries(entries: List[Tuple[str, Dict[str, Any]]], tier: int, period_start: str) -> Dict[str, str]:
+def _llm_summaries(entries: list[tuple[str, dict[str, Any]]], tier: int, period_start: str) -> dict[str, str]:
     from game_service import character_agent, llm_policy
 
-    out: Dict[str, str] = {}
+    out: dict[str, str] = {}
     for i in range(0, len(entries), LLM_BATCH):
         if not llm_policy.allowed("memory"):
             break
@@ -424,7 +424,7 @@ def _llm_summaries(entries: List[Tuple[str, Dict[str, Any]]], tier: int, period_
 # ---------------------------------------------------------------------------
 
 def _compact(db: Session, world_id: str, tier: int, start: str, end: str, today: str,
-             allow_llm: bool = True) -> List[WrestlerMemoryDB]:
+             allow_llm: bool = True) -> list[WrestlerMemoryDB]:
     done = {
         wid for (wid,) in db.query(WrestlerMemoryDB.wrestler_id).filter(
             WrestlerMemoryDB.world_id == world_id,
@@ -460,13 +460,13 @@ def _compact(db: Session, world_id: str, tier: int, start: str, end: str, today:
 
 
 def compact_month(db: Session, world_id: str, year: int, month: int, today: str,
-                  allow_llm: bool = True) -> List[WrestlerMemoryDB]:
+                  allow_llm: bool = True) -> list[WrestlerMemoryDB]:
     start, end = month_bounds(year, month)
     return _compact(db, world_id, MEMORY_TIER_MONTH, start, end, today, allow_llm)
 
 
 def compact_year(db: Session, world_id: str, year: int, today: str,
-                 allow_llm: bool = True) -> List[WrestlerMemoryDB]:
+                 allow_llm: bool = True) -> list[WrestlerMemoryDB]:
     start, end = year_bounds(year)
     return _compact(db, world_id, MEMORY_TIER_YEAR, start, end, today, allow_llm)
 
@@ -475,7 +475,7 @@ def compact_year(db: Session, world_id: str, year: int, today: str,
 # A federation's year in review
 # ---------------------------------------------------------------------------
 
-def federation_year_facts(db: Session, federation: GameFederationDB, start: str, end: str) -> Dict[str, Any]:
+def federation_year_facts(db: Session, federation: GameFederationDB, start: str, end: str) -> dict[str, Any]:
     """Shows, ratings, title changes, the biggest winner and best match for one federation's year."""
     shows = (
         db.query(ShowDB)
@@ -506,9 +506,9 @@ def federation_year_facts(db: Session, federation: GameFederationDB, start: str,
         .order_by(MatchDB.id, MatchParticipantDB.id)
         .all()
     )
-    wins: Dict[str, int] = defaultdict(int)
-    best_match: Optional[Tuple[float, str]] = None
-    match_people: Dict[str, List[str]] = defaultdict(list)
+    wins: dict[str, int] = defaultdict(int)
+    best_match: tuple[float, str] | None = None
+    match_people: dict[str, list[str]] = defaultdict(list)
     for match_id, rating, wid, is_winner in rows:
         match_people[match_id].append(wid)
         if is_winner:
@@ -535,7 +535,7 @@ def federation_year_facts(db: Session, federation: GameFederationDB, start: str,
     }
 
 
-def federation_year_summary(facts: Dict[str, Any], year: int) -> str:
+def federation_year_summary(facts: dict[str, Any], year: int) -> str:
     fed = facts["federation"]
     if not facts["shows"]:
         return f"In {year} {fed} didn't run a show."
@@ -557,7 +557,7 @@ def federation_year_summary(facts: Dict[str, Any], year: int) -> str:
     return _clip(" ".join(sentences), MAX_SUMMARY_CHARS)
 
 
-def compact_federation_year(db: Session, world_id: str, year: int, today: str) -> List[WrestlerMemoryDB]:
+def compact_federation_year(db: Session, world_id: str, year: int, today: str) -> list[WrestlerMemoryDB]:
     """One year-in-review row per active federation, once."""
     start, end = year_bounds(year)
     done = {
@@ -603,7 +603,7 @@ def federation_history(db: Session, federation_id: str, years: int = 2) -> str:
     return " ".join(r.summary for r in rows)
 
 
-def compact_due(db: Session, world_id: str, game_date: str) -> Dict[str, int]:
+def compact_due(db: Session, world_id: str, game_date: str) -> dict[str, int]:
     """On the 1st, remember last month; on January 1, last year too."""
     counts = {"months": 0, "years": 0, "federations": 0}
     if not game_date.endswith("-01"):
@@ -620,8 +620,8 @@ def compact_due(db: Session, world_id: str, game_date: str) -> Dict[str, int]:
 # Reading
 # ---------------------------------------------------------------------------
 
-def memories_for(db: Session, wrestler_id: str, tier: Optional[int] = None,
-                 limit: Optional[int] = None) -> List[WrestlerMemoryDB]:
+def memories_for(db: Session, wrestler_id: str, tier: int | None = None,
+                 limit: int | None = None) -> list[WrestlerMemoryDB]:
     """A wrestler's memories, newest period first."""
     q = db.query(WrestlerMemoryDB).filter(WrestlerMemoryDB.wrestler_id == wrestler_id)
     if tier is not None:
@@ -632,7 +632,7 @@ def memories_for(db: Session, wrestler_id: str, tier: Optional[int] = None,
     return q.all()
 
 
-def serialize(memory: WrestlerMemoryDB) -> Dict[str, Any]:
+def serialize(memory: WrestlerMemoryDB) -> dict[str, Any]:
     return {
         "id": memory.id,
         "tier": memory.tier,

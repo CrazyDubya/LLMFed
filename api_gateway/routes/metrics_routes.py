@@ -9,7 +9,7 @@ Endpoints:
 
 import logging
 import time
-from typing import Any, Dict
+from typing import Any
 
 from fastapi import APIRouter, Depends
 from api_gateway.dependencies import get_llm_dependency
@@ -24,9 +24,9 @@ router = APIRouter(tags=["monitoring"])
 # -------------------------------------------------------------------------
 
 @router.get("/metrics", summary="System metrics snapshot")
-async def get_metrics(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[str, Any]:
+async def get_metrics(llm: LLMAbstraction = Depends(get_llm_dependency)) -> dict[str, Any]:
     """Return a snapshot of runtime metrics for monitoring/alerting."""
-    metrics: Dict[str, Any] = {"timestamp": time.time()}
+    metrics: dict[str, Any] = {"timestamp": time.time()}
 
     # LLM budget
     try:
@@ -69,12 +69,12 @@ async def get_metrics(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict
 # -------------------------------------------------------------------------
 
 @router.get("/health/llm", summary="LLM provider health probe")
-async def llm_health(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[str, Any]:
+async def llm_health(llm: LLMAbstraction = Depends(get_llm_dependency)) -> dict[str, Any]:
     """Probe the active LLM provider and return status + latency.
 
     Useful for load-balancer health checks and operator dashboards.
     """
-    result: Dict[str, Any] = {"status": "unknown", "provider": None}
+    result: dict[str, Any] = {"status": "unknown", "provider": None}
     try:
         if llm is None:
             raise ValueError("LLM provider not configured")
@@ -106,7 +106,7 @@ async def llm_health(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[
 # -------------------------------------------------------------------------
 
 @router.get("/match-profiles", summary="List match simulation profiles")
-def list_match_profiles() -> Dict[str, Any]:
+def list_match_profiles() -> dict[str, Any]:
     """Return available match simulation profiles and the active one."""
     from core_engine.match_config import list_profiles, get_match_config
 

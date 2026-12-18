@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from typing import Literal, Optional
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -25,7 +25,7 @@ router = APIRouter(prefix="/game", tags=["game-advance"])
 
 class AdvanceRequest(BaseModel):
     days: int = Field(default=1, ge=1, le=advance_jobs.MAX_DAYS)
-    until: Optional[Literal["next_ppv"]] = None
+    until: Literal["next_ppv"] | None = None
 
 
 class AdvanceJobResponse(BaseModel):
@@ -35,15 +35,15 @@ class AdvanceJobResponse(BaseModel):
     status: Literal["running", "done", "stopped", "failed"]
     days_total: int
     days_done: int
-    until: Optional[str] = None
-    ppv_name: Optional[str] = None
+    until: str | None = None
+    ppv_name: str | None = None
     start_date: str
     target_date: str
     game_date: str
     stop_requested: bool
-    error: Optional[str] = None
+    error: str | None = None
     started_at: str
-    finished_at: Optional[str] = None
+    finished_at: str | None = None
 
 
 # Running jobs, held so the event loop doesn't drop them.
@@ -160,7 +160,7 @@ async def api_start_advance(
     return job.to_dict()
 
 
-@router.get("/worlds/{world_id}/advance", response_model=Optional[AdvanceJobResponse])
+@router.get("/worlds/{world_id}/advance", response_model=AdvanceJobResponse | None)
 def api_get_advance(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),

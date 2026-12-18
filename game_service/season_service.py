@@ -15,7 +15,7 @@ missed.
 from __future__ import annotations
 
 import hashlib
-from typing import Callable, Dict, List, Optional, Tuple
+from collections.abc import Callable
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -33,7 +33,7 @@ BLOC_POINTS = (5, 4, 3, 2, 1)  # a bloc's ballot: 15 points across its top five
 MAX_CHALLENGES = 3
 RISING_STAR_MAX_AGE = 27
 
-CATEGORIES: List[Tuple[str, str]] = [
+CATEGORIES: list[tuple[str, str]] = [
     ("wrestler", "Wrestler of the Year"),
     ("match", "Match of the Year"),
     ("feud", "Feud of the Year"),
@@ -43,7 +43,7 @@ CATEGORIES: List[Tuple[str, str]] = [
 ]
 CATEGORY_NAMES = dict(CATEGORIES)
 
-CHALLENGES: Dict[str, Dict] = {
+CHALLENGES: dict[str, dict] = {
     "four_star_show": {"title": "Run a 4-star show", "target": 1,
                        "detail": "Any of your shows rated 4 stars or better."},
     "sellout": {"title": "Sell out a show", "target": 1,
@@ -65,11 +65,11 @@ class SeasonError(ValueError):
     pass
 
 
-def year_of(date: Optional[str]) -> int:
+def year_of(date: str | None) -> int:
     return int((date or "2000-01-01")[:4])
 
 
-def _bounds(year: int, upto: Optional[str] = None) -> Tuple[str, str]:
+def _bounds(year: int, upto: str | None = None) -> tuple[str, str]:
     return f"{year}-01-01", upto or f"{year}-12-31"
 
 
@@ -78,18 +78,18 @@ def _noise(world: WorldDB, label: str) -> float:
     from game_service import rng
     seed = rng.world_seed(world)
     base = str(seed) if seed is not None else stable_key(world.id)
-    digest = hashlib.sha256(f"{base}:{label}".encode("utf-8")).digest()
+    digest = hashlib.sha256(f"{base}:{label}".encode()).digest()
     return int.from_bytes(digest[:4], "big") / 0xFFFFFFFF
 
 
-def _names(db: Session, ids) -> Dict[str, str]:
+def _names(db: Session, ids) -> dict[str, str]:
     ids = {i for i in ids if i}
     if not ids:
         return {}
     return {w.id: w.name for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(ids)).all()}
 
 
-def _fed_names(db: Session, world_id: str) -> Dict[str, str]:
+def _fed_names(db: Session, world_id: str) -> dict[str, str]:
     return {f.id: (f.short_name or f.name) for f in
             db.query(GameFederationDB).filter(GameFederationDB.world_id == world_id).all()}
 
@@ -103,7 +103,7 @@ def _match_rows(db: Session, world_id: str, start: str, end: str):
             .all())
 
 
-def _wins(db: Session, world_id: str, start: str, end: str) -> Dict[str, int]:
+def _wins(db: Session, world_id: str, start: str, end: str) -> dict[str, int]:
     rows = (db.query(MatchParticipantDB.wrestler_id, func.count(MatchParticipantDB.id))
             .join(MatchDB, MatchDB.id == MatchParticipantDB.match_id)
             .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
@@ -118,13 +118,13 @@ def _wins(db: Session, world_id: str, start: str, end: str) -> Dict[str, int]:
 # Nominees: each comes with a writers' score and a fans' score
 # ---------------------------------------------------------------------------
 
-Candidate = Dict  # {"id", "label", "detail", "writers", "fans"}
+Candidate = dict  # {"id", "label", "detail", "writers", "fans"}
 
 
 def _wrestler_candidates(db: Session, world: WorldDB, start: str, end: str,
-                         max_age: Optional[int] = None) -> List[Candidate]:
+                         max_age: int | None = None) -> list[Candidate]:
     wins = _wins(db, world.id, start, end)
-    ratings: Dict[str, List[float]] = {}
+    ratings: dict[str, list[float]] = {}
     for match, _show in _match_rows(db, world.id, start, end):
         for p in db.query(MatchParticipantDB).filter(MatchParticipantDB.match_id == match.id).all():
             ratings.setdefault(p.wrestler_id, []).append(match.match_rating)
@@ -147,10 +147,10 @@ def _wrestler_candidates(db: Session, world: WorldDB, start: str, end: str,
     return out
 
 
-def _match_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[Candidate]:
+def _match_candidates(db: Session, world: WorldDB, start: str, end: str) -> list[Candidate]:
     rows = _match_rows(db, world.id, start, end)
     ids = set()
-    parts: Dict[str, List[str]] = {}
+    parts: dict[str, list[str]] = {}
     for match, _show in rows:
         pids = [p.wrestler_id for p in db.query(MatchParticipantDB)
                 .filter(MatchParticipantDB.match_id == match.id).order_by(MatchParticipantDB.id).all()]
@@ -170,7 +170,7 @@ def _match_candidates(db: Session, world: WorldDB, start: str, end: str) -> List
     return out
 
 
-def _feud_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[Candidate]:
+def _feud_candidates(db: Session, world: WorldDB, start: str, end: str) -> list[Candidate]:
     stories = db.query(StorylineDB).filter(StorylineDB.world_id == world.id).all()
     out = []
     for s in stories:
@@ -189,7 +189,7 @@ def _feud_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[
     return out
 
 
-def _show_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[Candidate]:
+def _show_candidates(db: Session, world: WorldDB, start: str, end: str) -> list[Candidate]:
     shows = db.query(ShowDB).filter(
         ShowDB.world_id == world.id, ShowDB.is_completed, ShowDB.overall_rating.isnot(None),
         ShowDB.game_date >= start, ShowDB.game_date <= end,
@@ -203,7 +203,7 @@ def _show_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[
     } for s in shows]
 
 
-def _promotion_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[Candidate]:
+def _promotion_candidates(db: Session, world: WorldDB, start: str, end: str) -> list[Candidate]:
     out = []
     for f in db.query(GameFederationDB).filter(GameFederationDB.world_id == world.id,
                                                GameFederationDB.is_active).all():
@@ -220,7 +220,7 @@ def _promotion_candidates(db: Session, world: WorldDB, start: str, end: str) -> 
     return out
 
 
-def _candidates(db: Session, world: WorldDB, category: str, start: str, end: str) -> List[Candidate]:
+def _candidates(db: Session, world: WorldDB, category: str, start: str, end: str) -> list[Candidate]:
     if category == "wrestler":
         return _wrestler_candidates(db, world, start, end)
     if category == "rising_star":
@@ -236,7 +236,7 @@ def _candidates(db: Session, world: WorldDB, category: str, start: str, end: str
     return []
 
 
-def nominate(db: Session, world: WorldDB, game_date: str) -> List[SeasonAwardDB]:
+def nominate(db: Session, world: WorldDB, game_date: str) -> list[SeasonAwardDB]:
     """Name each award's nominees for the year from what has happened so far. Idempotent."""
     year = year_of(game_date)
     start, end = _bounds(year, game_date)
@@ -261,12 +261,12 @@ def nominate(db: Session, world: WorldDB, game_date: str) -> List[SeasonAwardDB]
     return made
 
 
-def _bloc(scores: Dict[str, float]) -> Dict[str, int]:
+def _bloc(scores: dict[str, float]) -> dict[str, int]:
     ranked = sorted(scores, key=lambda k: (-scores[k], stable_key(k)))
     return {k: BLOC_POINTS[i] if i < len(BLOC_POINTS) else 0 for i, k in enumerate(ranked)}
 
 
-def tally(db: Session, world: WorldDB, award: SeasonAwardDB) -> Dict[str, Dict[str, float]]:
+def tally(db: Session, world: WorldDB, award: SeasonAwardDB) -> dict[str, dict[str, float]]:
     """The three blocs' points for each nominee."""
     noms = award.nominees or []
     ids = [n["id"] for n in noms]
@@ -287,7 +287,7 @@ def tally(db: Session, world: WorldDB, award: SeasonAwardDB) -> Dict[str, Dict[s
     return out
 
 
-def announce(db: Session, world: WorldDB, game_date: str) -> List[SeasonAwardDB]:
+def announce(db: Session, world: WorldDB, game_date: str) -> list[SeasonAwardDB]:
     """Decide every award still open for the year. Names nominees first if Dec 1 was missed."""
     year = year_of(game_date)
     nominate(db, world, game_date)
@@ -307,7 +307,7 @@ def announce(db: Session, world: WorldDB, game_date: str) -> List[SeasonAwardDB]
     return done
 
 
-def award_lines(awards: List[SeasonAwardDB]) -> List[str]:
+def award_lines(awards: list[SeasonAwardDB]) -> list[str]:
     order = {c: i for i, (c, _n) in enumerate(CATEGORIES)}
     lines = []
     for a in sorted(awards, key=lambda a: order.get(a.category, 99)):
@@ -339,7 +339,7 @@ def vote(db: Session, world: WorldDB, user_id: str, award_id: str, nominee_id: s
 # Challenges
 # ---------------------------------------------------------------------------
 
-def _roster(db: Session, federation_id: str) -> List[str]:
+def _roster(db: Session, federation_id: str) -> list[str]:
     return [c.wrestler_id for c in db.query(ContractDB).filter(
         ContractDB.federation_id == federation_id, ContractDB.status == "active").all()]
 
@@ -420,7 +420,7 @@ def drop_challenge(db: Session, world: WorldDB, federation_id: str, challenge_id
 
 
 def check_challenges(db: Session, world: WorldDB, game_date: str,
-                     log_event: Optional[Callable] = None) -> List[SeasonChallengeDB]:
+                     log_event: Callable | None = None) -> list[SeasonChallengeDB]:
     """Update open challenges; met ones become trophies, and on Dec 31 the rest are missed."""
     finished = []
     feds = {}
@@ -449,7 +449,7 @@ def check_challenges(db: Session, world: WorldDB, game_date: str,
 # What a person sees
 # ---------------------------------------------------------------------------
 
-def _calendar(db: Session, world: WorldDB, year: int, federation_id: Optional[str]) -> List[Dict]:
+def _calendar(db: Session, world: WorldDB, year: int, federation_id: str | None) -> list[dict]:
     beats = [
         (f"{year}-01-01", "New year: wrestlers age a year and PPV calendars roll over"),
         (f"{year}-04-01", "Hall of Fame induction"),
@@ -473,7 +473,7 @@ def _calendar(db: Session, world: WorldDB, year: int, federation_id: Optional[st
     return out
 
 
-def _award_view(db: Session, world: WorldDB, award: SeasonAwardDB, user_id: Optional[str]) -> Dict:
+def _award_view(db: Session, world: WorldDB, award: SeasonAwardDB, user_id: str | None) -> dict:
     mine = None
     if user_id:
         v = db.query(SeasonAwardVoteDB).filter_by(award_id=award.id, user_id=user_id).first()
@@ -489,7 +489,7 @@ def _award_view(db: Session, world: WorldDB, award: SeasonAwardDB, user_id: Opti
     }
 
 
-def _recap(db: Session, world: WorldDB, year: int) -> Dict:
+def _recap(db: Session, world: WorldDB, year: int) -> dict:
     start, end = _bounds(year)
     shows = db.query(ShowDB).filter(ShowDB.world_id == world.id, ShowDB.is_completed,
                                     ShowDB.game_date >= start, ShowDB.game_date <= end).all()
@@ -513,8 +513,8 @@ def _recap(db: Session, world: WorldDB, year: int) -> Dict:
     }
 
 
-def view(db: Session, world: WorldDB, user_id: Optional[str], federation_id: Optional[str],
-         year: Optional[int] = None) -> Dict:
+def view(db: Session, world: WorldDB, user_id: str | None, federation_id: str | None,
+         year: int | None = None) -> dict:
     today = world.current_game_date
     current = year_of(today)
     year = year or current
@@ -523,7 +523,7 @@ def view(db: Session, world: WorldDB, user_id: Optional[str], federation_id: Opt
     awards.sort(key=lambda a: order.get(a.category, 99))
 
     challenges = None
-    trophies: List[Dict] = []
+    trophies: list[dict] = []
     if federation_id:
         fed = db.get(GameFederationDB, federation_id)
         mine = db.query(SeasonChallengeDB).filter_by(world_id=world.id, federation_id=federation_id).all()
@@ -571,7 +571,7 @@ def view(db: Session, world: WorldDB, user_id: Optional[str], federation_id: Opt
     }
 
 
-def promoter_federation(db: Session, world_id: str, user_id: str) -> Optional[str]:
+def promoter_federation(db: Session, world_id: str, user_id: str) -> str | None:
     p = db.query(PlayerDB).filter(PlayerDB.world_id == world_id, PlayerDB.user_id == user_id,
                                   PlayerDB.is_active, PlayerDB.player_type == "promoter").first()
     return p.federation_id if p else None

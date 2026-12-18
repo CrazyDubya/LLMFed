@@ -1,6 +1,6 @@
 """The booker's assistant: a promoter's questions about their own promotion, answered from the world's records."""
 
-from typing import Any, Dict
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -31,7 +31,7 @@ def _office(db: Session, user: TokenData, federation_id: str) -> tuple[WorldDB, 
 
 @router.get("/federations/{federation_id}/assistant")
 def api_assistant_history(federation_id: str, current_user: TokenData = Depends(get_current_user),
-                          db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                          db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """The promoter's recent questions and answers. Its promoter only."""
     world, fed = _office(db, current_user, federation_id)
     return {"federation_id": fed.id, "entries": booker_assistant.history(db, world.id, fed.id)}
@@ -39,7 +39,7 @@ def api_assistant_history(federation_id: str, current_user: TokenData = Depends(
 
 @router.post("/federations/{federation_id}/assistant")
 def api_ask_assistant(federation_id: str, data: AssistantQuestion, current_user: TokenData = Depends(get_current_user),
-                      db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                      db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """Ask a question. The assistant reads the world's records and books nothing."""
     world, fed = _office(db, current_user, federation_id)
     try:
@@ -54,7 +54,7 @@ def api_ask_assistant(federation_id: str, data: AssistantQuestion, current_user:
 
 @router.delete("/federations/{federation_id}/assistant")
 def api_clear_assistant(federation_id: str, current_user: TokenData = Depends(get_current_user),
-                        db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                        db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _office(db, current_user, federation_id)
     booker_assistant.clear(db, world.id, fed.id)
     db.commit()

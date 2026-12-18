@@ -10,7 +10,7 @@ in the world.
 from __future__ import annotations
 
 import random
-from typing import Iterable, Optional, Set
+from collections.abc import Iterable
 
 from game_service.divisions import FEMALE, MALE, NON_BINARY
 
@@ -61,7 +61,7 @@ def given_names(gender: str) -> tuple:
     return MALE_NAMES
 
 
-def pick(gender: str = MALE, taken: Optional[Set[str]] = None, rnd: random.Random = None) -> str:
+def pick(gender: str = MALE, taken: set[str] | None = None, rnd: random.Random = None) -> str:
     """A fresh ring name for a wrestler of ``gender``, not already in ``taken`` (which it updates)."""
     r = rnd or random
     taken = taken if taken is not None else set()
@@ -85,7 +85,7 @@ def pick(gender: str = MALE, taken: Optional[Set[str]] = None, rnd: random.Rando
     return f"{base} {n}"
 
 
-def taken_in_world(db, world_id: str) -> Set[str]:
+def taken_in_world(db, world_id: str) -> set[str]:
     from models.game_models import GameWrestlerDB
     return {n for (n,) in db.query(GameWrestlerDB.name).filter(GameWrestlerDB.world_id == world_id).all()}
 

@@ -1,6 +1,6 @@
 """Per-world LLM settings and spend: mode, daily budget and usage ledger."""
 
-from typing import Any, Dict, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -18,12 +18,12 @@ router = APIRouter(prefix="/game", tags=["game-llm"])
 class LLMSettingsUpdate(BaseModel):
     """Fields left out keep their current value."""
 
-    mode: Optional[str] = Field(default=None, description="off, key_moments or full")
-    daily_budget_usd: Optional[float] = Field(default=None, ge=0)
+    mode: str | None = Field(default=None, description="off, key_moments or full")
+    daily_budget_usd: float | None = Field(default=None, ge=0)
     clear_daily_budget: bool = Field(
         default=False, description="Remove the daily cap (daily_budget_usd is ignored)",
     )
-    overrides: Optional[Dict[str, bool]] = None
+    overrides: dict[str, bool] | None = None
 
 
 def _world_or_404(db: Session, world_id: str):
@@ -38,7 +38,7 @@ def api_get_llm_settings(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     require_world_read_access(db, current_user, world_id)
     world = _world_or_404(db, world_id)
     return {
@@ -57,7 +57,7 @@ def api_update_llm_settings(
     data: LLMSettingsUpdate,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     world = _world_or_404(db, world_id)
     require_world_write_access(db, current_user, world_id)
     require_host_if_shared(db, current_user, world_id, "change AI settings")
@@ -90,7 +90,7 @@ def api_get_llm_usage(
     days: int = 7,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     require_world_read_access(db, current_user, world_id)
     world = _world_or_404(db, world_id)
     if days < 1 or days > llm_policy.USAGE_HISTORY_DAYS:

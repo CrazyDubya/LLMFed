@@ -11,7 +11,7 @@ async retry helper to avoid blocking the loop during waits.
 
 import asyncio
 import logging
-from typing import List, Optional, Any, Dict
+from typing import Any
 
 from llm_abstraction.provider import (
     LLMAbstraction,
@@ -36,7 +36,7 @@ class AsyncLLM:
 
     def __init__(
         self,
-        llm: Optional[LLMAbstraction] = None,
+        llm: LLMAbstraction | None = None,
         cache_max_size: int = 256,
         cache_ttl: float = 300.0,
         enable_cache: bool = True,
@@ -52,9 +52,9 @@ class AsyncLLM:
     async def generate(
         self,
         prompt: str,
-        system_message: Optional[str] = None,
+        system_message: str | None = None,
         temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
         use_cache: bool = True,
         **kwargs,
     ) -> LLMResponse:
@@ -102,9 +102,9 @@ class AsyncLLM:
 
     async def generate_with_messages(
         self,
-        messages: List[LLMMessage],
+        messages: list[LLMMessage],
         temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
         use_cache: bool = True,
         **kwargs,
     ) -> LLMResponse:
@@ -145,13 +145,13 @@ class AsyncLLM:
 
     async def generate_batch(
         self,
-        prompts: List[str],
-        system_message: Optional[str] = None,
+        prompts: list[str],
+        system_message: str | None = None,
         temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
         max_concurrent: int = 5,
         **kwargs,
-    ) -> List[LLMResponse]:
+    ) -> list[LLMResponse]:
         """Generate responses for multiple prompts concurrently.
 
         Uses a semaphore to cap concurrency at *max_concurrent*.
@@ -170,7 +170,7 @@ class AsyncLLM:
 
         return await asyncio.gather(*[_bounded_generate(p) for p in prompts])
 
-    def cache_stats(self) -> Dict[str, Any]:
+    def cache_stats(self) -> dict[str, Any]:
         """Return cache statistics."""
         if self._cache is None:
             return {"enabled": False}
@@ -183,6 +183,6 @@ class AsyncLLM:
         if self._cache is not None:
             self._cache.clear()
 
-    def get_budget_summary(self) -> Dict[str, Any]:
+    def get_budget_summary(self) -> dict[str, Any]:
         """Proxy to the underlying LLM's budget tracker."""
         return self._llm.get_budget_summary()

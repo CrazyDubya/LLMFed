@@ -16,7 +16,7 @@ Fan Archetypes:
 import logging
 import random
 from dataclasses import dataclass, field
-from typing import Dict, Any, List
+from typing import Any
 from enum import Enum
 
 logger = logging.getLogger(__name__)
@@ -97,15 +97,15 @@ class FanSegment:
     loyalty: float = 50.0  # 0-100, how resistant to churning
     buzz: float = 0.0  # 0-100, social media excitement
     merch_spend_per_capita: float = 10.0  # Base $ per fan per show
-    favorite_wrestlers: List[str] = field(default_factory=list)
-    disliked_wrestlers: List[str] = field(default_factory=list)
+    favorite_wrestlers: list[str] = field(default_factory=list)
+    disliked_wrestlers: list[str] = field(default_factory=list)
 
     @property
     def effective_population(self) -> float:
         """Population weighted by satisfaction (unhappy fans don't attend)."""
         return self.population * (self.satisfaction / 100)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "archetype": self.archetype.value,
             "population": self.population,
@@ -121,7 +121,7 @@ class FanSegment:
 class FanBase:
     """Complete fan base for a federation."""
     federation_id: str
-    segments: Dict[FanArchetype, FanSegment] = field(default_factory=dict)
+    segments: dict[FanArchetype, FanSegment] = field(default_factory=dict)
     total_merch_revenue: float = 0.0
     shows_processed: int = 0
 
@@ -142,7 +142,7 @@ class FanBase:
             s.satisfaction * s.population for s in self.segments.values()
         ) / total_pop
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "federation_id": self.federation_id,
             "total_population": self.total_population,
@@ -193,8 +193,8 @@ def create_initial_fan_base(
 
 def process_show_impact(
     fan_base: FanBase,
-    show_metrics: Dict[str, Any],
-) -> Dict[str, Any]:
+    show_metrics: dict[str, Any],
+) -> dict[str, Any]:
     """Update fan sentiment based on a completed show's metrics.
 
     show_metrics should include:
@@ -275,7 +275,7 @@ def process_show_impact(
     }
 
 
-def fan_base_to_json(fan_base: FanBase) -> Dict[str, Any]:
+def fan_base_to_json(fan_base: FanBase) -> dict[str, Any]:
     """Serialize a FanBase to a JSON-safe dict for DB storage."""
     return {
         "federation_id": fan_base.federation_id,
@@ -296,7 +296,7 @@ def fan_base_to_json(fan_base: FanBase) -> Dict[str, Any]:
     }
 
 
-def fan_base_from_json(data: Dict[str, Any]) -> FanBase:
+def fan_base_from_json(data: dict[str, Any]) -> FanBase:
     """Reconstruct a FanBase from a dict produced by fan_base_to_json."""
     fan_base = FanBase(
         federation_id=data["federation_id"],
@@ -323,7 +323,7 @@ def predict_attendance(
     venue_capacity: int,
     show_type: str = "weekly",
     card_star_power: float = 50.0,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Predict attendance for an upcoming show based on fan sentiment."""
     base = fan_base.total_effective
 

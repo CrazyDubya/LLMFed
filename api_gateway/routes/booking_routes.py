@@ -1,7 +1,6 @@
 """Booking routes: show creation, card edits, match details and play-by-play."""
 
 import logging
-from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
@@ -90,7 +89,7 @@ def _make_room(db: Session, show: ShowDB, side: str) -> bool:
     return True
 
 
-def _joint_info(db: Session, show: ShowDB) -> Optional[JointShowInfo]:
+def _joint_info(db: Session, show: ShowDB) -> JointShowInfo | None:
     deal = promoter_deal_service.joint_deal(db, show.id)
     if deal is None:
         return None
@@ -389,11 +388,11 @@ def api_book_match(
 def api_book_promo(
     show_id: str,
     wrestler_id: str,
-    target_wrestler_id: Optional[str] = None,
+    target_wrestler_id: str | None = None,
     promo_type: str = "in_ring",
-    slot_id: Optional[str] = None,
-    turn_wrestler_id: Optional[str] = None,
-    turn_alignment: Optional[str] = None,
+    slot_id: str | None = None,
+    turn_wrestler_id: str | None = None,
+    turn_alignment: str | None = None,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):

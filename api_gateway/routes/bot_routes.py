@@ -1,6 +1,6 @@
 """Bot seats: the host lets an outside AI agent play a promoter seat, and the agent's own view."""
 
-from typing import Any, Dict, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -17,7 +17,7 @@ router = APIRouter(prefix="/game", tags=["game-bots"])
 
 class BotCreate(BaseModel):
     name: str = Field(min_length=1, max_length=bots.NAME_MAX)
-    federation_name: Optional[str] = Field(default=None, max_length=100)
+    federation_name: str | None = Field(default=None, max_length=100)
 
 
 class BotSettings(BaseModel):
@@ -33,7 +33,7 @@ def _hosted(db: Session, user: TokenData, world_id: str) -> WorldDB:
     return world
 
 
-def _connect(world_id: str) -> Dict[str, Any]:
+def _connect(world_id: str) -> dict[str, Any]:
     return {
         "header": "X-Bot-Token",
         "state_path": "/game/bot/me",
@@ -48,7 +48,7 @@ def api_list_bots(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """The world's bot seats. Its host only."""
     world = _hosted(db, current_user, world_id)
     rows = db.query(BotSeatDB).filter(BotSeatDB.world_id == world_id).order_by(BotSeatDB.created_at).all()
@@ -65,7 +65,7 @@ def api_create_bot(
     data: BotCreate,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Add a bot seat with its own promotion. The token comes back once and is never shown again."""
     world = _hosted(db, current_user, world_id)
     try:
@@ -83,7 +83,7 @@ def api_rotate_bot_token(
     bot_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Issue a new token for a bot seat; the old one stops working at once."""
     _hosted(db, current_user, world_id)
     try:
@@ -102,7 +102,7 @@ def api_remove_bot(
     bot_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Remove a bot: its token stops working and its promotion goes back to being AI-run."""
     _hosted(db, current_user, world_id)
     try:
@@ -119,7 +119,7 @@ def api_bot_settings(
     data: BotSettings,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Whether bots' moves may use this world's AI storytelling budget (off unless the host turns it on)."""
     world = _hosted(db, current_user, world_id)
     bots.set_uses_world_ai(world, data.uses_world_ai)
@@ -131,7 +131,7 @@ def api_bot_settings(
 def api_bot_me(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """A bot seat's own view: its world, promotion, roster, shows, titles and what waits on it."""
     if current_user.bot_world_id is None:
         raise HTTPException(status_code=403, detail="Only a bot seat has this view")

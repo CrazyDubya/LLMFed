@@ -7,7 +7,7 @@ match quality trends, storyline heat, and head-to-head comparisons.
 
 import logging
 import math
-from typing import Dict, Any, List, Optional
+from typing import Any
 
 from sqlalchemy import Integer, case, cast, func
 from sqlalchemy.orm import Session
@@ -20,7 +20,7 @@ def wrestler_performance(
     world_id: str,
     wrestler_id: str,
     limit: int = 50,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """Get a wrestler's performance over time (recent matches, win rate, ratings)."""
     from models.show_models import MatchDB, MatchParticipantDB
     from models.game_models import GameWrestlerDB
@@ -88,7 +88,7 @@ def federation_health(
     db: Session,
     world_id: str,
     federation_id: str,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """Get federation health metrics: roster size, show quality, finances."""
     from models.game_models import GameFederationDB, ContractDB
     from models.show_models import ShowDB
@@ -135,8 +135,8 @@ def federation_health(
 def match_quality_distribution(
     db: Session,
     world_id: str,
-    federation_id: Optional[str] = None,
-) -> Dict[str, Any]:
+    federation_id: str | None = None,
+) -> dict[str, Any]:
     """Match rating distribution (star rating histogram)."""
     from models.show_models import MatchDB, ShowDB, ShowSegmentDB
 
@@ -198,7 +198,7 @@ def head_to_head(
     world_id: str,
     wrestler_a_id: str,
     wrestler_b_id: str,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Head-to-head comparison between two wrestlers."""
     from models.show_models import MatchDB, MatchParticipantDB
 
@@ -241,7 +241,7 @@ def head_to_head(
     }
 
 
-def llm_usage_summary() -> Dict[str, Any]:
+def llm_usage_summary() -> dict[str, Any]:
     """Return LLM cost/usage summary from the LLM abstraction budget tracker.
 
     This gives operators visibility into API costs and call volumes.
@@ -260,7 +260,7 @@ def top_performers(
     world_id: str,
     metric: str = "win_rate",
     limit: int = 10,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Return top-N wrestlers by a chosen metric (win_rate, avg_rating, matches)."""
     from models.show_models import MatchDB, MatchParticipantDB
     from models.game_models import GameWrestlerDB
@@ -311,7 +311,7 @@ def top_performers(
 def world_summary(
     db: Session,
     world_id: str,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """High-level summary stats for a world."""
     from models.game_models import (
         WorldDB, GameFederationDB, GameWrestlerDB, ContractDB,

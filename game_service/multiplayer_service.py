@@ -9,7 +9,7 @@ better offer, never what it was.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Dict, Iterable, List, Optional, Sequence
+from collections.abc import Iterable, Sequence
 
 from sqlalchemy.orm import Session
 
@@ -20,12 +20,12 @@ OUTBID = "Another promotion made a better offer."
 _EPOCH = datetime.min
 
 
-def offer_rank(salary: Optional[float], prestige: Optional[int], asked_at: Optional[datetime], tiebreak: str) -> tuple:
+def offer_rank(salary: float | None, prestige: int | None, asked_at: datetime | None, tiebreak: str) -> tuple:
     """Sort key that puts the winning offer first: pay, then prestige, then time."""
     return (-(salary or 0.0), -(prestige or 0), asked_at or _EPOCH, tiebreak or "")
 
 
-def _prestige(db: Session, world_id: str, federation_ids: Iterable[Optional[str]]) -> Dict[str, int]:
+def _prestige(db: Session, world_id: str, federation_ids: Iterable[str | None]) -> dict[str, int]:
     ids = {fed_id for fed_id in federation_ids if fed_id}
     if not ids:
         return {}
@@ -42,14 +42,14 @@ def _signing_salary(action) -> float:
         return 0.0
 
 
-def signing_target(action) -> Optional[str]:
+def signing_target(action) -> str | None:
     """The wrestler a queued action tries to sign, if it is a signing."""
     if action.action_type != "sign_wrestler":
         return None
     return (action.action_data or {}).get("wrestler_id")
 
 
-def order_actions(db: Session, world_id: str, actions: Sequence) -> List:
+def order_actions(db: Session, world_id: str, actions: Sequence) -> list:
     """Put a day's queued player actions in the order they should run.
 
     Actions run in the order they were asked for, except that signings of the
@@ -57,7 +57,7 @@ def order_actions(db: Session, world_id: str, actions: Sequence) -> List:
     and the others then find the wrestler taken.
     """
     ordered = sorted(actions, key=lambda a: (a.submitted_at or _EPOCH, a.id or ""))
-    groups: Dict[str, List[int]] = {}
+    groups: dict[str, list[int]] = {}
     for index, action in enumerate(ordered):
         wrestler_id = signing_target(action)
         if wrestler_id:
@@ -77,13 +77,13 @@ def order_actions(db: Session, world_id: str, actions: Sequence) -> List:
     return ordered
 
 
-def rank_offers(db: Session, world_id: str, offers: Sequence) -> List:
+def rank_offers(db: Session, world_id: str, offers: Sequence) -> list:
     """Talent offers grouped by wrestler, each group best offer first.
 
     Groups keep the order in which their wrestler first appears.
     """
     prestige = _prestige(db, world_id, (offer.federation_id for offer in offers))
-    first_seen: Dict[str, int] = {}
+    first_seen: dict[str, int] = {}
     for index, offer in enumerate(offers):
         first_seen.setdefault(offer.wrestler_id, index)
     return sorted(offers, key=lambda o: (first_seen[o.wrestler_id], offer_rank(

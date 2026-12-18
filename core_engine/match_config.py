@@ -44,7 +44,7 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 
 import core_engine.match_constants as _defaults
 
@@ -56,8 +56,8 @@ _CONFIG_PATH = os.getenv(
 )
 
 # Loaded profiles cache (populated on first access)
-_profiles: Optional[Dict[str, Dict[str, Any]]] = None
-_active_profile_name: Optional[str] = None
+_profiles: dict[str, dict[str, Any]] | None = None
+_active_profile_name: str | None = None
 
 
 def _load_profiles() -> None:
@@ -86,7 +86,7 @@ class MatchConfig:
     """Read-only namespace that overlays profile overrides on top of
     :mod:`core_engine.match_constants` defaults."""
 
-    def __init__(self, overrides: Dict[str, Any]):
+    def __init__(self, overrides: dict[str, Any]):
         self._overrides = overrides
 
     def __getattr__(self, name: str) -> Any:
@@ -99,7 +99,7 @@ class MatchConfig:
             raise AttributeError(f"Unknown match constant: {name}")
         return val
 
-    def as_dict(self) -> Dict[str, Any]:
+    def as_dict(self) -> dict[str, Any]:
         """Return all constants (defaults merged with profile overrides)."""
         result = {
             k: v for k, v in vars(_defaults).items()
@@ -113,7 +113,7 @@ class MatchConfig:
 _DEFAULT_CONFIG = MatchConfig({})
 
 
-def get_match_config(profile_name: Optional[str] = None) -> MatchConfig:
+def get_match_config(profile_name: str | None = None) -> MatchConfig:
     """Return a :class:`MatchConfig` for the given profile.
 
     * ``None`` → active profile from the config file (or bare defaults).
@@ -129,7 +129,7 @@ def get_match_config(profile_name: Optional[str] = None) -> MatchConfig:
     return MatchConfig(_profiles[name])
 
 
-def list_profiles() -> Dict[str, Dict[str, Any]]:
+def list_profiles() -> dict[str, dict[str, Any]]:
     """Return all available profile names and their overrides."""
     if _profiles is None:
         _load_profiles()

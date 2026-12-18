@@ -36,7 +36,6 @@ import logging
 import random
 import zlib
 from datetime import datetime, timedelta, timezone
-from typing import List
 from sqlalchemy.orm import Session
 
 def _llm_generate(prompt: str, fallback: str, system_msg: str = None,
@@ -134,7 +133,7 @@ class WorldTicker:
         if not self.world:
             raise ValueError(f"World {world_id} not found")
         self.feed: list = []
-        self.events: List[str] = tick_feed.PublicLines(self.feed)
+        self.events: list[str] = tick_feed.PublicLines(self.feed)
 
     def tick(self, days: int = 1) -> dict:
         """Advance the world by N game days in one transaction."""

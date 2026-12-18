@@ -8,7 +8,6 @@ Goals: goal_service.py | Politics: politics_service.py | Data: lifecycle_constan
 import logging
 import random
 from datetime import datetime, timedelta
-from typing import List, Optional, Tuple
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -37,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 # -- Shared helpers ----------------------------------------------------------
 
-def _get_wrestler_stats(db: Session, wrestler_id: str) -> Optional[WrestlerStatsDB]:
+def _get_wrestler_stats(db: Session, wrestler_id: str) -> WrestlerStatsDB | None:
     """Fetch a wrestler's stats row (returns None if missing)."""
     return db.query(WrestlerStatsDB).filter(
         WrestlerStatsDB.wrestler_id == wrestler_id
@@ -127,7 +126,7 @@ def calculate_retirement_pressure(wrestler: GameWrestlerDB) -> int:
 
 def retire_wrestler(
     db: Session, wrestler: GameWrestlerDB, game_date: str,
-) -> Tuple[List[ContractDB], List[ChampionshipDB]]:
+) -> tuple[list[ContractDB], list[ChampionshipDB]]:
     """Retire a wrestler, ending their active contracts and vacating their titles.
 
     Returns the terminated contracts and the vacated championships.
@@ -215,7 +214,7 @@ def update_public_perception(wrestler: GameWrestlerDB) -> str:
 
 def assign_mentor(db: Session, federation: GameFederationDB,
                   protege: GameWrestlerDB, mentor: GameWrestlerDB,
-                  game_date: str) -> Optional[MentorshipDB]:
+                  game_date: str) -> MentorshipDB | None:
     """Assign a veteran mentor to a young wrestler."""
     mentor_stats = _get_wrestler_stats(db, mentor.id)
     if not mentor_stats or (mentor_stats.psychology or 0) < LC.MENTOR_MIN_PSYCHOLOGY:

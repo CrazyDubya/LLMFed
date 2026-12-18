@@ -1,6 +1,7 @@
 """Create and edit wrestlers and titles, and export or import a roster as JSON. Owner only."""
 
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any
+from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -21,45 +22,45 @@ class NewWrestler(BaseModel):
     alignment: str = Field(default="face", max_length=10)
     weight_class: str = Field(default="heavyweight", max_length=20)
     age: int = Field(default=24, ge=18, le=50)
-    hometown: Optional[str] = Field(default=None, max_length=roster.TEXT_LIMITS["hometown"])
-    gimmick: Optional[str] = Field(default=None, max_length=roster.TEXT_LIMITS["gimmick"])
-    catchphrase: Optional[str] = Field(default=None, max_length=roster.TEXT_LIMITS["catchphrase"])
-    entrance_music: Optional[str] = Field(default=None, max_length=roster.TEXT_LIMITS["entrance_music"])
-    finisher_name: Optional[str] = Field(default=None, max_length=roster.TEXT_LIMITS["finisher_name"])
+    hometown: str | None = Field(default=None, max_length=roster.TEXT_LIMITS["hometown"])
+    gimmick: str | None = Field(default=None, max_length=roster.TEXT_LIMITS["gimmick"])
+    catchphrase: str | None = Field(default=None, max_length=roster.TEXT_LIMITS["catchphrase"])
+    entrance_music: str | None = Field(default=None, max_length=roster.TEXT_LIMITS["entrance_music"])
+    finisher_name: str | None = Field(default=None, max_length=roster.TEXT_LIMITS["finisher_name"])
     finisher_type: str = Field(default="power", max_length=12)
-    stats: Dict[str, int] = Field(default_factory=dict)
+    stats: dict[str, int] = Field(default_factory=dict)
 
 
 class WrestlerEdit(BaseModel):
-    name: Optional[str] = Field(default=None, max_length=roster.TEXT_LIMITS["name"])
-    hometown: Optional[str] = Field(default=None, max_length=roster.TEXT_LIMITS["hometown"])
-    gimmick: Optional[str] = Field(default=None, max_length=roster.TEXT_LIMITS["gimmick"])
-    catchphrase: Optional[str] = Field(default=None, max_length=roster.TEXT_LIMITS["catchphrase"])
-    entrance_music: Optional[str] = Field(default=None, max_length=roster.TEXT_LIMITS["entrance_music"])
-    finisher_name: Optional[str] = Field(default=None, max_length=roster.TEXT_LIMITS["finisher_name"])
-    finisher_type: Optional[str] = Field(default=None, max_length=12)
+    name: str | None = Field(default=None, max_length=roster.TEXT_LIMITS["name"])
+    hometown: str | None = Field(default=None, max_length=roster.TEXT_LIMITS["hometown"])
+    gimmick: str | None = Field(default=None, max_length=roster.TEXT_LIMITS["gimmick"])
+    catchphrase: str | None = Field(default=None, max_length=roster.TEXT_LIMITS["catchphrase"])
+    entrance_music: str | None = Field(default=None, max_length=roster.TEXT_LIMITS["entrance_music"])
+    finisher_name: str | None = Field(default=None, max_length=roster.TEXT_LIMITS["finisher_name"])
+    finisher_type: str | None = Field(default=None, max_length=12)
 
 
 class NewTitle(BaseModel):
     name: str = Field(min_length=1, max_length=roster.TEXT_LIMITS["name"])
     division: str = Field(default="open", max_length=10)
-    weight_class: Optional[str] = Field(default=None, max_length=20)
+    weight_class: str | None = Field(default=None, max_length=20)
     is_tag_team: bool = False
 
 
 class TitleEdit(BaseModel):
-    name: Optional[str] = Field(default=None, max_length=roster.TEXT_LIMITS["name"])
-    division: Optional[str] = Field(default=None, max_length=10)
-    weight_class: Optional[str] = Field(default=None, max_length=20)
+    name: str | None = Field(default=None, max_length=roster.TEXT_LIMITS["name"])
+    division: str | None = Field(default=None, max_length=10)
+    weight_class: str | None = Field(default=None, max_length=20)
 
 
 class RosterFile(BaseModel):
     format: str = Field(max_length=40)
     version: int
-    promotion: Optional[str] = Field(default=None, max_length=120)
-    exported_on: Optional[str] = Field(default=None, max_length=40)
-    wrestlers: List[Dict[str, Any]] = Field(default_factory=list, max_length=roster.IMPORT_MAX_WRESTLERS)
-    titles: List[Dict[str, Any]] = Field(default_factory=list, max_length=roster.IMPORT_MAX_TITLES)
+    promotion: str | None = Field(default=None, max_length=120)
+    exported_on: str | None = Field(default=None, max_length=40)
+    wrestlers: list[dict[str, Any]] = Field(default_factory=list, max_length=roster.IMPORT_MAX_WRESTLERS)
+    titles: list[dict[str, Any]] = Field(default_factory=list, max_length=roster.IMPORT_MAX_TITLES)
 
 
 def _fed(db: Session, user: TokenData, federation_id: str) -> tuple[WorldDB, GameFederationDB]:
@@ -90,13 +91,13 @@ def _run(db: Session, fn: Callable[[], Any]) -> Any:
     return result
 
 
-def _set(model: BaseModel) -> Dict[str, Any]:
+def _set(model: BaseModel) -> dict[str, Any]:
     return model.model_dump(exclude_unset=True)
 
 
 @router.get("/federations/{federation_id}/workshop")
 def api_workshop(federation_id: str, current_user: TokenData = Depends(get_current_user),
-                 db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                 db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """The create rules, your roster's editable details and your titles."""
     world, fed = _fed(db, current_user, federation_id)
     return roster.workshop(db, world, fed)
@@ -104,7 +105,7 @@ def api_workshop(federation_id: str, current_user: TokenData = Depends(get_curre
 
 @router.post("/federations/{federation_id}/wrestlers")
 def api_create_wrestler(federation_id: str, data: NewWrestler, current_user: TokenData = Depends(get_current_user),
-                        db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                        db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """Create a wrestler within the stat budget; they join your roster on a one-year starter deal."""
     world, fed = _fed(db, current_user, federation_id)
     w = _run(db, lambda: roster.create_wrestler(db, world, fed, data.model_dump()))
@@ -116,7 +117,7 @@ def api_create_wrestler(federation_id: str, data: NewWrestler, current_user: Tok
 @router.patch("/federations/{federation_id}/wrestlers/{wrestler_id}")
 def api_edit_wrestler(federation_id: str, wrestler_id: str, data: WrestlerEdit,
                       current_user: TokenData = Depends(get_current_user),
-                      db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                      db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """Change a wrestler's name, gimmick, catchphrase, hometown, music or finisher."""
     world, fed = _fed(db, current_user, federation_id)
     wrestler = db.get(GameWrestlerDB, wrestler_id)
@@ -128,7 +129,7 @@ def api_edit_wrestler(federation_id: str, wrestler_id: str, data: WrestlerEdit,
 
 @router.post("/federations/{federation_id}/championships")
 def api_create_title(federation_id: str, data: NewTitle, current_user: TokenData = Depends(get_current_user),
-                     db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                     db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """Create a title. It starts vacant with low prestige."""
     world, fed = _fed(db, current_user, federation_id)
     t = _run(db, lambda: roster.create_title(db, world, fed, data.model_dump()))
@@ -138,7 +139,7 @@ def api_create_title(federation_id: str, data: NewTitle, current_user: TokenData
 @router.patch("/federations/{federation_id}/championships/{championship_id}")
 def api_edit_title(federation_id: str, championship_id: str, data: TitleEdit,
                    current_user: TokenData = Depends(get_current_user),
-                   db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                   db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """Rename a title or change its division or weight class."""
     world, fed = _fed(db, current_user, federation_id)
     title = db.get(ChampionshipDB, championship_id)
@@ -148,7 +149,7 @@ def api_edit_title(federation_id: str, championship_id: str, data: TitleEdit,
 
 @router.post("/federations/{federation_id}/championships/{championship_id}/retire")
 def api_retire_title(federation_id: str, championship_id: str, current_user: TokenData = Depends(get_current_user),
-                     db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                     db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """Retire a title. Refused while it is on an upcoming card."""
     world, fed = _fed(db, current_user, federation_id)
     title = db.get(ChampionshipDB, championship_id)
@@ -158,7 +159,7 @@ def api_retire_title(federation_id: str, championship_id: str, current_user: Tok
 
 @router.get("/federations/{federation_id}/roster/export")
 def api_export_roster(federation_id: str, current_user: TokenData = Depends(get_current_user),
-                      db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                      db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """Your roster and titles as a JSON file another world can import."""
     world, fed = _fed(db, current_user, federation_id)
     return roster.export(db, world, fed)
@@ -166,7 +167,7 @@ def api_export_roster(federation_id: str, current_user: TokenData = Depends(get_
 
 @router.post("/federations/{federation_id}/roster/import")
 def api_import_roster(federation_id: str, data: RosterFile, current_user: TokenData = Depends(get_current_user),
-                      db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                      db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """Add a roster file's wrestlers and titles. Names already in this world are skipped."""
     world, fed = _fed(db, current_user, federation_id)
     report = _run(db, lambda: roster.import_roster(db, world, fed, data.model_dump()))

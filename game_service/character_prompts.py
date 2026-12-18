@@ -7,7 +7,6 @@ focused on control flow while making prompt iteration easy.
 """
 
 import logging
-from typing import List
 
 from sqlalchemy.orm import Session
 
@@ -317,7 +316,7 @@ def _build_character_system_prompt(db, wrestler, gimmick) -> str:
 # ---------------------------------------------------------------------------
 
 def build_decide_prompt(wrestler_name: str, situation: str,
-                        options: List[str] = None) -> str:
+                        options: list[str] = None) -> str:
     """Build the user prompt for character_decide()."""
     options_str = ""
     if options:
@@ -406,7 +405,7 @@ def build_booker_finish_prompt(wrestler1_name: str, wrestler2_name: str,
 
 def build_match_narrative_prompt(winner_name: str, loser_name: str,
                                  finish_type: str, finish_description: str,
-                                 rating: float, key_spots: List[str],
+                                 rating: float, key_spots: list[str],
                                  stipulation: str = "",
                                  is_title_match: bool = False,
                                  pronoun_note: str = "") -> str:
