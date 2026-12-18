@@ -459,7 +459,12 @@ def api_get_match(
 ):
     """Get match result details."""
     match = _get_match_or_404(db, match_id)
-    return MatchResultResponse.model_validate(match)
+    result = MatchResultResponse.model_validate(match)
+    if not match.is_completed:
+        return result.model_copy(
+            update={"winner_id": None, "finish_type": None, "finish_description": None}
+        )
+    return result
 
 
 # ---------------------------------------------------------------------------

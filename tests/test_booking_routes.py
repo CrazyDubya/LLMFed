@@ -1668,3 +1668,52 @@ def test_spectator_can_page_booked_cards_without_empty_slots_or_other_worlds(boo
     card = b.client.get(f"/game/shows/{b.show_id}/card", headers=headers)
     assert card.status_code == 200, card.text
     assert card.json()["segments"][0]["segment_type"] == "match"
+
+
+def test_get_match_redacts_planned_outcome_until_completed(booking_client):
+    b = booking_client
+    planned_winner_id, opponent_id = b.wrestler_ids
+    with b.sessions.begin() as db:
+        rival = UserDB(username="rival", email="rival@example.test", password_hash="unused")
+        db.add(rival)
+        db.flush()
+        rival_headers = {"Authorization": f"Bearer {create_access_token({'sub': rival.id})}"}
+
+    booked = b.client.post(f"/game/shows/{b.show_id}/matches", json={
+        "participant_ids": [planned_winner_id, opponent_id],
+        "match_type": "singles",
+        "stipulation": "No DQ",
+        "planned_winner_id": planned_winner_id,
+        "planned_finish": "submission",
+    })
+    assert booked.status_code == 201, booked.text
+    match_id = booked.json()["match_id"]
+
+    for headers in (rival_headers, {}):
+        response = b.client.get(f"/game/matches/{match_id}", headers=headers)
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["is_completed"] is False
+        assert data["winner_id"] is None
+        assert data["finish_type"] is None
+        assert data["finish_description"] is None
+        assert data["match_type"] == "singles"
+        assert data["stipulation"] == "No DQ"
+        assert [p["wrestler_id"] for p in data["participants"]] == [planned_winner_id, opponent_id]
+
+    with b.sessions() as db:
+        match = db.get(MatchDB, match_id)
+        assert match.is_completed is False
+        assert match.winner_id == planned_winner_id
+        assert match.finish_type == "submission"
+
+    tick = b.client.post(f"/game/worlds/{b.world_id}/tick")
+    assert tick.status_code == 200, tick.text
+
+    completed = b.client.get(f"/game/matches/{match_id}", headers=rival_headers)
+    assert completed.status_code == 200, completed.text
+    result = completed.json()
+    assert result["is_completed"] is True
+    assert result["winner_id"] == planned_winner_id
+    assert result["finish_type"] == "submission"
+    assert result["finish_description"]
