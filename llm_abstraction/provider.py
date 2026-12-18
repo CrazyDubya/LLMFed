@@ -203,35 +203,6 @@ def _retry_with_backoff(
     raise last_exc  # type: ignore[misc]
 
 
-async def _async_retry_with_backoff(
-    fn,
-    max_retries: int = 3,
-    base_delay: float = 1.0,
-    max_delay: float = 30.0,
-    retryable_exceptions: tuple = (Exception,),
-):
-    """Call async *fn* with exponential backoff using ``asyncio.sleep``
-    so the event loop is never blocked."""
-    import asyncio
-
-    last_exc = None
-    for attempt in range(max_retries + 1):
-        try:
-            return await fn()
-        except retryable_exceptions as e:
-            last_exc = e
-            if isinstance(_classify_llm_error(e), LLMPermanentError):
-                break  # auth/config errors: retrying cannot help
-            if attempt == max_retries:
-                break
-            delay = min(base_delay * (2**attempt), max_delay)
-            logger.warning(
-                "Async retry %d/%d after %.1fs: %s", attempt + 1, max_retries, delay, e
-            )
-            await asyncio.sleep(delay)
-    raise last_exc  # type: ignore[misc]
-
-
 # ---------------------------------------------------------------------------
 # Provider base
 # ---------------------------------------------------------------------------
