@@ -77,6 +77,25 @@ export interface WrestlerIntent {
   resolution_note: string | null;
 }
 
+export interface ManagerPromoResult {
+  content: string;
+  manager_name: string;
+  client_name: string;
+  target_name: string | null;
+  promo_type: string;
+  quality_rating: number;
+  heat_generated: number;
+  archetype: string;
+}
+
+export interface StableUpdateData {
+  name?: string;
+  short_name?: string;
+  alignment?: 'face' | 'heel' | 'tweener';
+  catchphrase?: string;
+  group_finisher_name?: string;
+}
+
 export interface FederationIntents {
   federation_id: string;
   pending_count: number;
@@ -2503,8 +2522,15 @@ export const api = {
   getWrestlerManager: (wrestlerId: string) =>
     request<any>(`/wrestlers/${wrestlerId}/manager`),
 
-  generateManagerPromo: (managerId: string, clientId: string, targetId?: string) =>
-    request<any>(`/managers/${managerId}/promo?client_wrestler_id=${clientId}${targetId ? `&target_wrestler_id=${targetId}` : ''}`),
+  generateManagerPromo: (managerId: string, clientId: string, targetId?: string, promoType?: string) => {
+    const params = new URLSearchParams({ client_wrestler_id: clientId });
+    if (targetId) params.set('target_wrestler_id', targetId);
+    if (promoType) params.set('promo_type', promoType);
+    return request<ManagerPromoResult>(
+      `/managers/${encodeURIComponent(managerId)}/promo?${params}`,
+      { method: 'POST' },
+    );
+  },
 
   // Stables / Factions
   listStables: (worldId: string, federationId?: string) =>
@@ -2528,7 +2554,21 @@ export const api = {
     }),
 
   removeStableMember: (stableId: string, wrestlerId: string) =>
-    request<void>(`/stables/${stableId}/members/${wrestlerId}`, { method: 'DELETE' }),
+    request<void>(
+      `/stables/${encodeURIComponent(stableId)}/members/${encodeURIComponent(wrestlerId)}`,
+      { method: 'DELETE' },
+    ),
+
+  updateStableMemberRole: (stableId: string, wrestlerId: string, newRole: string) =>
+    request<{ wrestler_id: string; role: string }>(
+      `/stables/${encodeURIComponent(stableId)}/members/${encodeURIComponent(wrestlerId)}/role`,
+      { method: 'PATCH', body: JSON.stringify({ new_role: newRole }) },
+    ),
+
+  updateStable: (stableId: string, data: StableUpdateData) =>
+    request<any>(`/stables/${encodeURIComponent(stableId)}`, {
+      method: 'PATCH', body: JSON.stringify(data),
+    }),
 
   getWrestlerStable: (wrestlerId: string) =>
     request<any>(`/wrestlers/${wrestlerId}/stable`),
