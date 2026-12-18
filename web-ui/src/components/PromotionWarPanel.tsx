@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
-import { api, type PromotionWar } from '../api/client';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface PromotionWarPanelProps {
   worldId: string;
@@ -14,22 +15,14 @@ function formatRating(value: number | null | undefined): string {
 
 /** Market share, show ratings and weeks won for every promotion in the world. */
 export default function PromotionWarPanel({ worldId, dayKey }: PromotionWarPanelProps) {
-  const [war, setWar] = useState<PromotionWar | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const query = useQuery({
+    queryKey: ['promotion-war', worldId, dayKey ?? null],
+    queryFn: ({ signal }) => api.getPromotionWar(worldId, signal),
+    ...DAY_QUERY_OPTIONS,
+  });
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getPromotionWar(worldId, controller.signal)
-      .then(next => {
-        if (controller.signal.aborted) return;
-        setWar(next);
-        setError(null);
-      })
-      .catch(err => {
-        if (!controller.signal.aborted) setError(`Could not load the promotion war: ${getErrorMessage(err)}`);
-      });
-    return () => controller.abort();
-  }, [worldId, dayKey]);
+  const war = query.data ?? null;
+  const error = query.isError ? `Could not load the promotion war: ${getErrorMessage(query.error)}` : null;
 
   const promotions = Array.isArray(war?.promotions) ? war.promotions : [];
   const headToHead = Array.isArray(war?.head_to_head) ? war.head_to_head : [];

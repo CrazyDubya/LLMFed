@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type PressView } from '../api/client';
 import PressPanel from './PressPanel';
@@ -40,7 +41,7 @@ it('answers the press conference with the choices you pick', async () => {
     conferences: [{ ...base.conferences[0], status: 'answered', effects: ['Ace: morale +5, popularity +1'] }],
   };
   const answer = vi.spyOn(api, 'answerPress').mockResolvedValue(done);
-  render(<PressPanel worldId="w" />);
+  renderWithQuery(<PressPanel worldId="w" />);
   fireEvent.click(await screen.findByLabelText("They're the future of this company"));
   fireEvent.click(screen.getByRole('button', { name: 'Give your answers' }));
   await waitFor(() => expect(answer).toHaveBeenCalledWith('w', 'c1', { main: 'put_over' }));
@@ -53,7 +54,7 @@ it('leaks only to writers who take your call, once a week', async () => {
   const leak = vi.spyOn(api, 'leakToPress').mockResolvedValue({
     ...base, leak: { available: false, next_date: '2026-04-12' },
   });
-  render(<PressPanel worldId="w" />);
+  renderWithQuery(<PressPanel worldId="w" />);
   const buttons = await screen.findAllByRole('button', { name: 'Leak a story' });
   expect(buttons).toHaveLength(1);
   fireEvent.click(buttons[0]);
@@ -64,7 +65,7 @@ it('leaks only to writers who take your call, once a week', async () => {
 
 it('shows scoops without saying whether they are true yet', async () => {
   vi.spyOn(api, 'getPress').mockResolvedValue(base);
-  render(<PressPanel worldId="w" />);
+  renderWithQuery(<PressPanel worldId="w" />);
   expect(await screen.findByText('Money is tight at NWF')).toBeTruthy();
   expect(screen.getByText(/unconfirmed · you denied it/)).toBeTruthy();
 });
@@ -72,7 +73,7 @@ it('shows scoops without saying whether they are true yet', async () => {
 it('shows an error from the server', async () => {
   vi.spyOn(api, 'getPress').mockResolvedValue(base);
   vi.spyOn(api, 'answerPress').mockRejectedValue(new Error('That press conference is over'));
-  render(<PressPanel worldId="w" />);
+  renderWithQuery(<PressPanel worldId="w" />);
   fireEvent.click(await screen.findByRole('button', { name: 'Give your answers' }));
   expect((await screen.findByRole('alert')).textContent).toContain('over');
 });

@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, type LeagueRules, type LeagueView } from '../api/client';
+import { useCallback, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, type LeagueRules } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { hostDealLine, money, rulesLines } from '../utils/league';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 import { Button } from './ui';
 
 const panelClass = 'bg-inset border border-gray-800 rounded-lg p-4';
@@ -26,34 +28,36 @@ function draftOf(rules: LeagueRules): Draft {
 
 /** League rules in a shared world: the cap, roster limits, the trade deadline, the host veto and the deals log. */
 export default function LeaguePanel({ worldId, dayKey }: LeaguePanelProps) {
-  const [league, setLeague] = useState<LeagueView | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState<Draft | null>(null);
   const inFlight = useRef(false);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getLeague(worldId, controller.signal)
-      .then(view => { setLeague(view); setError(null); })
-      .catch(err => { if (!controller.signal.aborted) setError(getErrorMessage(err)); });
-    return () => controller.abort();
-  }, [worldId, dayKey]);
+  const queryKey = ['league', worldId, dayKey ?? null] as const;
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => api.getLeague(worldId, signal),
+    ...DAY_QUERY_OPTIONS,
+  });
 
   const run = useCallback(async (key: string, action: () => Promise<void>) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(key);
-    setError(null);
+    setActionError(null);
     try {
       await action();
     } catch (err) {
-      setError(getErrorMessage(err));
+      setActionError(getErrorMessage(err));
     } finally {
       inFlight.current = false;
       setBusy(null);
     }
   }, []);
+
+  const league = query.data ?? null;
+  const error = actionError ?? (query.isError ? getErrorMessage(query.error) : null);
 
   if (!league?.shared) {
     return error ? <p role="alert" className="text-xs text-red-400">{error}</p> : null;
@@ -69,12 +73,12 @@ export default function LeaguePanel({ worldId, dayKey }: LeaguePanelProps) {
       deadline: editing.deadline.trim() || null,
       host_veto: editing.veto,
     });
-    setLeague(view);
+    queryClient.setQueryData(queryKey, view);
     setEditing(null);
   });
   const decide = (dealId: string, approve: boolean) => run(`${approve ? 'ok' : 'veto'}-${dealId}`, async () => {
     await api.hostDecideDeal(dealId, approve);
-    setLeague(await api.getLeague(worldId));
+    queryClient.setQueryData(queryKey, await api.getLeague(worldId));
   });
 
   return (

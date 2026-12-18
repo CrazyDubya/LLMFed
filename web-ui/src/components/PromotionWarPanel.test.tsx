@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, screen, within } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PromotionWar, WarPromotion } from '../api/client';
 import PromotionWarPanel from './PromotionWarPanel';
@@ -43,7 +44,7 @@ it('lists each promotion with its share, rating and weeks won, and the head to h
       : Response.json({ message: 'unexpected' }, { status: 500 })
   )));
   localStorage.setItem('token', 'test-token');
-  render(<PromotionWarPanel worldId="world-1" />);
+  renderWithQuery(<PromotionWarPanel worldId="world-1" />);
 
   const rows = await screen.findAllByRole('row');
   expect(rows.slice(1).map(r => within(r).getAllByRole('cell').map(c => c.textContent))).toEqual([
@@ -57,6 +58,6 @@ it('lists each promotion with its share, rating and weeks won, and the head to h
 
 it('says when the standings could not be read', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ message: 'World not found' }, { status: 404 })));
-  render(<PromotionWarPanel worldId="world-1" />);
+  renderWithQuery(<PromotionWarPanel worldId="world-1" />);
   expect((await screen.findByRole('alert')).textContent).toBe('Could not load the promotion war: World not found');
 });

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type PlayMatchView } from '../api/client';
 import PlayMatchPanel from './PlayMatchPanel';
@@ -20,7 +21,7 @@ const first: PlayMatchView = {
 
 it('shows nothing without a booked match', async () => {
   vi.spyOn(api, 'getPlayMatch').mockResolvedValue({ match: null });
-  const { container } = render(<PlayMatchPanel worldId="w" wrestlerId="s" />);
+  const { container } = renderWithQuery(<PlayMatchPanel worldId="w" wrestlerId="s" />);
   await waitFor(() => expect(api.getPlayMatch).toHaveBeenCalled());
   expect(container.textContent).toBe('');
 });
@@ -35,7 +36,7 @@ it('makes a call and shows how it went', async () => {
       { key: 'sell', label: 'Sell it', chance: 55 }] },
   };
   const call = vi.spyOn(api, 'callMatchBeat').mockResolvedValue(after);
-  render(<PlayMatchPanel worldId="w" wrestlerId="s" />);
+  renderWithQuery(<PlayMatchPanel worldId="w" wrestlerId="s" />);
   expect(await screen.findByText(/vs Bolt at Friday Fight/)).toBeTruthy();
   expect(screen.getByRole('button', { name: /Feel them out · safe/ })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /Lock up and out-wrestle them · 62% to work/ }));
@@ -46,6 +47,6 @@ it('makes a call and shows how it went', async () => {
 
 it('sums up a fully called match', async () => {
   vi.spyOn(api, 'getPlayMatch').mockResolvedValue({ ...first, next: null, done: true, momentum: 9, stars: 0.2 });
-  render(<PlayMatchPanel worldId="w" wrestlerId="s" />);
+  renderWithQuery(<PlayMatchPanel worldId="w" wrestlerId="s" />);
   expect(await screen.findByText(/You go in with \+9 momentum/)).toBeTruthy();
 });

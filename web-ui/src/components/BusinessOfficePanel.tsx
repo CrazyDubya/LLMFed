@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   api, type BusinessOffice, type BusinessSponsor, type ProductionLevel, type TicketLevel,
 } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface BusinessOfficePanelProps {
   federationId: string;
@@ -31,19 +33,20 @@ const LINE_LABELS: Record<string, string> = {
 
 /** Ticket prices, production, the TV deal and sponsors: the money levers a promoter can pull. */
 export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOfficePanelProps) {
-  const [office, setOffice] = useState<BusinessOffice | null>(null);
-  const [loadError, setLoadError] = useState('');
+  const queryClient = useQueryClient();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [ask, setAsk] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getBusinessOffice(federationId, controller.signal)
-      .then(data => { if (!controller.signal.aborted) { setOffice(data); setLoadError(''); } })
-      .catch(e => { if (!controller.signal.aborted) setLoadError(getErrorMessage(e)); });
-    return () => controller.abort();
-  }, [federationId, dayKey]);
+  const queryKey = ['business-office', federationId, dayKey ?? null] as const;
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => api.getBusinessOffice(federationId, signal),
+    ...DAY_QUERY_OPTIONS,
+  });
+
+  const office = query.data ?? null;
+  const loadError = query.isError ? getErrorMessage(query.error) : '';
 
   if (loadError) return <p role="alert" className="text-sm text-red-400">{loadError}</p>;
   if (!office) return <p className="text-sm text-gray-500">Opening the books…</p>;
@@ -53,7 +56,7 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
     setBusy(true);
     setError('');
     try {
-      setOffice(await fn());
+      queryClient.setQueryData(queryKey, await fn());
       setAsk('');
     } catch (e) {
       setError(getErrorMessage(e));

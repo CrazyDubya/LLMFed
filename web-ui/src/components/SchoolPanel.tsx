@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type SchoolProspect, type SchoolView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { isSchoolView, money } from '../utils/school';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface SchoolPanelProps {
   worldId: string;
@@ -31,18 +33,20 @@ const button = 'px-2 py-0.5 rounded border border-gray-700 text-[11px] text-gray
 
 /** Your wrestling school: scout the indies, train prospects, call up the ones who are ready. */
 export default function SchoolPanel({ worldId, dayKey }: SchoolPanelProps) {
-  const [view, setView] = useState<SchoolView | null>(null);
+  const queryClient = useQueryClient();
   const [region, setRegion] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getSchool(worldId, controller.signal)
-      .then(data => { if (!controller.signal.aborted) setView(isSchoolView(data) ? data : null); })
-      .catch(() => { if (!controller.signal.aborted) setView(null); });
-    return () => controller.abort();
-  }, [worldId, dayKey]);
+  const queryKey = ['school', worldId, dayKey ?? null] as const;
+  const { data: view = null } = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getSchool(worldId, signal);
+      return isSchoolView(data) ? data : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
   if (!view) return null;
 
@@ -52,7 +56,7 @@ export default function SchoolPanel({ worldId, dayKey }: SchoolPanelProps) {
     setError('');
     try {
       const data = await fn();
-      if (isSchoolView(data)) setView(data);
+      if (isSchoolView(data)) queryClient.setQueryData<SchoolView | null>(queryKey, data);
     } catch (e) {
       setError(getErrorMessage(e));
     } finally {

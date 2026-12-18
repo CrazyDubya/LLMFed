@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TurnStatus, WorldInvite } from '../api/client';
 import MultiplayerPanel from './MultiplayerPanel';
@@ -52,7 +53,7 @@ function stubApi(routes: Record<string, Handler>) {
 
 it('shows nothing in a world that is not shared', async () => {
   const calls = stubApi({ 'GET /game/worlds/world-1/turn': () => Response.json(turn({ shared: false })) });
-  const { container } = render(<MultiplayerPanel worldId="world-1" />);
+  const { container } = renderWithQuery(<MultiplayerPanel worldId="world-1" />);
   await vi.waitFor(() => expect(calls.length).toBe(1));
   expect(container.innerHTML).toBe('');
 });
@@ -66,7 +67,7 @@ it('lets the host switch to a ready check, make a watch invite and cancel an inv
     'POST /game/worlds/world-1/invites': () => Response.json(invite({ id: 'inv-2', code: 'WATCH999', role: 'watch' })),
     'DELETE /game/worlds/world-1/invites/inv-1': () => Response.json(invite({ state: 'revoked' })),
   });
-  render(<MultiplayerPanel worldId="world-1" onTurnChange={onTurnChange} />);
+  renderWithQuery(<MultiplayerPanel worldId="world-1" onTurnChange={onTurnChange} />);
 
   expect(await screen.findByText('ABCD1234')).toBeDefined();
   expect(screen.getByText('You host')).toBeDefined();
@@ -107,7 +108,7 @@ it('lets a guest mark ready for several days and take it back', async () => {
     }),
     'DELETE /game/worlds/world-1/ready': () => Response.json(guest),
   });
-  render(<MultiplayerPanel worldId="world-1" onTurnChange={onTurnChange} />);
+  renderWithQuery(<MultiplayerPanel worldId="world-1" onTurnChange={onTurnChange} />);
 
   expect(await screen.findByText('Guest')).toBeDefined();
   expect(screen.queryByRole('button', { name: 'New invite' })).toBeNull();
@@ -132,7 +133,7 @@ it('says when the last ready mark moved the day on', async () => {
     'GET /game/worlds/world-1/turn': () => Response.json(ready),
     'POST /game/worlds/world-1/ready': () => Response.json({ advanced: true, tick: {}, turn: ready }),
   });
-  render(<MultiplayerPanel worldId="world-1" />);
+  renderWithQuery(<MultiplayerPanel worldId="world-1" />);
   fireEvent.click(await screen.findByRole('button', { name: "I'm ready" }));
   expect(await screen.findByText('Everyone was ready, so the day moved on.')).toBeDefined();
 });
@@ -144,7 +145,7 @@ it('shows the server message when a ready mark is refused', async () => {
       { message: 'This world advances on the host.' }, { status: 409 },
     ),
   });
-  render(<MultiplayerPanel worldId="world-1" />);
+  renderWithQuery(<MultiplayerPanel worldId="world-1" />);
   fireEvent.click(await screen.findByRole('button', { name: "I'm ready" }));
   expect((await screen.findByRole('alert')).textContent).toBe('This world advances on the host.');
 });
@@ -156,7 +157,7 @@ it('copies an open invite as a join link', async () => {
   });
   const writeText = vi.fn(async () => {});
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-  render(<MultiplayerPanel worldId="world-1" />);
+  renderWithQuery(<MultiplayerPanel worldId="world-1" />);
 
   fireEvent.click(await screen.findByRole('button', { name: 'Copy link for invite ABCD1234' }));
   await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/join/ABCD1234`));
@@ -170,7 +171,7 @@ it('lets the host turn on the league clock and shows every player when the world
     'GET /game/worlds/world-1/invites': () => Response.json([]),
     'PUT /game/worlds/world-1/league-clock': () => Response.json(turn({ league_clock: clock })),
   });
-  render(<MultiplayerPanel worldId="world-1" />);
+  renderWithQuery(<MultiplayerPanel worldId="world-1" />);
   const box = await screen.findByRole('checkbox', { name: 'League clock' });
   expect(screen.getByRole('combobox', { name: 'League clock pace' })).toHaveProperty('disabled', true);
   fireEvent.click(box);
@@ -186,7 +187,7 @@ it('shows a guest the league clock without the controls', async () => {
       league_clock: { on: true, every_hours: 12, days: 1, next_at: null, seconds_left: 30 },
     })),
   });
-  render(<MultiplayerPanel worldId="world-1" />);
+  renderWithQuery(<MultiplayerPanel worldId="world-1" />);
   const line = await screen.findByTestId('league-clock-line');
   expect(line.textContent).toContain('1 day in under a minute');
   expect(screen.queryByRole('checkbox', { name: 'League clock' })).toBeNull();

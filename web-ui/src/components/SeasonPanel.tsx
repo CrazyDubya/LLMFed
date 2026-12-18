@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type SeasonAward, type SeasonView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface SeasonPanelProps {
   worldId: string;
@@ -45,21 +47,19 @@ function Award({ award, busy, onVote }: { award: SeasonAward; busy: boolean; onV
 
 /** The year: what's coming, the awards to vote on, your challenges and the trophy case. */
 export default function SeasonPanel({ worldId, dayKey }: SeasonPanelProps) {
-  const [season, setSeason] = useState<SeasonView | null>(null);
+  const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getSeason(worldId, controller.signal)
-      .then(data => {
-        if (!controller.signal.aborted) setSeason(isSeason(data) ? data : null);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setSeason(null);
-      });
-    return () => controller.abort();
-  }, [worldId, dayKey]);
+  const queryKey = ['season', worldId, dayKey ?? null] as const;
+  const { data: season = null } = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getSeason(worldId, signal);
+      return isSeason(data) ? data : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
   if (!season) return null;
 
@@ -69,7 +69,8 @@ export default function SeasonPanel({ worldId, dayKey }: SeasonPanelProps) {
     setError('');
     try {
       const next = await fn();
-      setSeason(next && isSeason(next) ? next : await api.getSeason(worldId));
+      const updated = next && isSeason(next) ? next : await api.getSeason(worldId);
+      queryClient.setQueryData<SeasonView | null>(queryKey, isSeason(updated) ? updated : null);
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { api, type FederationDeals, type PromoterDeal } from '../api/client';
@@ -35,7 +36,7 @@ const data: FederationDeals = {
 
 it('shows nothing in a world without another human promoter', async () => {
   const load = vi.spyOn(api, 'getFederationDeals').mockResolvedValue({ ...data, partners: [], deals: [] });
-  const { container } = render(<DealsPanel federationId="home" />);
+  const { container } = renderWithQuery(<DealsPanel federationId="home" />);
   await waitFor(() => expect(load).toHaveBeenCalled());
   await waitFor(() => expect(container.innerHTML).toBe(''));
 });
@@ -43,7 +44,7 @@ it('shows nothing in a world without another human promoter', async () => {
 it('describes a loan offered to you and accepts it', async () => {
   vi.spyOn(api, 'getFederationDeals').mockResolvedValue(data);
   const answer = vi.spyOn(api, 'answerDeal').mockResolvedValue({ ...loan, status: 'active' });
-  render(<DealsPanel federationId="home" />);
+  renderWithQuery(<DealsPanel federationId="home" />);
   expect(await screen.findByText('Loan from AWAY')).toBeDefined();
   expect(screen.getByText('Ace on loan to AWAY for 3 weeks. AWAY pays their $4,000/week salary plus a $5,000 fee.'))
     .toBeDefined();
@@ -67,7 +68,7 @@ it('describes a trade from either side', () => {
 it('asks to borrow a wrestler within their contract', async () => {
   vi.spyOn(api, 'getFederationDeals').mockResolvedValue({ ...data, deals: [] });
   const propose = vi.spyOn(api, 'proposeDeal').mockResolvedValue(loan);
-  render(<DealsPanel federationId="home" />);
+  renderWithQuery(<DealsPanel federationId="home" />);
   fireEvent.click(await screen.findByLabelText('Borrow one of theirs'));
   fireEvent.change(screen.getByLabelText('Wrestler'), { target: { value: 'bo' } });
   expect(screen.getByText('Their contract allows 4 weeks at most.')).toBeDefined();
@@ -82,7 +83,7 @@ it('asks to borrow a wrestler within their contract', async () => {
 it('offers a trade with cash from the other side', async () => {
   vi.spyOn(api, 'getFederationDeals').mockResolvedValue({ ...data, deals: [] });
   const propose = vi.spyOn(api, 'proposeDeal').mockResolvedValue(loan);
-  render(<DealsPanel federationId="home" />);
+  renderWithQuery(<DealsPanel federationId="home" />);
   fireEvent.click(await screen.findByLabelText('Trade'));
   fireEvent.click(screen.getByLabelText(/^Ace until/));
   fireEvent.click(screen.getByLabelText(/^Bo until/));
@@ -107,7 +108,7 @@ const supershow: PromoterDeal = {
 
 it('describes a joint supershow and links the guest to their half of the card', async () => {
   vi.spyOn(api, 'getFederationDeals').mockResolvedValue({ ...data, deals: [supershow] });
-  render(<MemoryRouter><DealsPanel federationId="home" /></MemoryRouter>);
+  renderWithQuery(<MemoryRouter><DealsPanel federationId="home" /></MemoryRouter>);
   expect(await screen.findByText('Joint supershow from AWAY')).toBeDefined();
   expect(screen.getByText(
     'Joint supershow: Big Night on 2026-04-10, AWAY hosts. Each side books 3 segments, and you get 40% of the gate.',
@@ -126,7 +127,7 @@ it('invites another promoter to co-promote one of your shows', async () => {
     ...data, deals: [], shows: [{ show_id: 'big', name: 'Big Night', game_date: '2026-04-10', segments_booked: 0 }],
   });
   const propose = vi.spyOn(api, 'proposeDeal').mockResolvedValue(supershow);
-  render(<DealsPanel federationId="home" />);
+  renderWithQuery(<DealsPanel federationId="home" />);
   fireEvent.click(await screen.findByLabelText('Joint supershow'));
   const send = screen.getByRole('button', { name: 'Send offer' }) as HTMLButtonElement;
   expect(send.disabled).toBe(true);

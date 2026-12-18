@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { LeagueView } from '../api/client';
 import LeaguePanel from './LeaguePanel';
@@ -41,7 +42,7 @@ function stubFetch(responses: unknown[]) {
 it('shows the rules, your payroll, and deals waiting on the host', async () => {
   const calls = stubFetch([view(), { id: 'deal-1', status: 'vetoed', outcome: 'The host vetoed it.' },
     view({ awaiting_host: [] })]);
-  render(<LeaguePanel worldId="world-1" />);
+  renderWithQuery(<LeaguePanel worldId="world-1" />);
   expect(await screen.findByText('Salary cap $60,000 a week.')).toBeTruthy();
   expect(screen.getByText(/35,000 a week, \$25,000 under the cap/)).toBeTruthy();
   expect(screen.getByText('6 wrestlers')).toBeTruthy();
@@ -54,7 +55,7 @@ it('shows the rules, your payroll, and deals waiting on the host', async () => {
 
 it('lets the host change the rules', async () => {
   const calls = stubFetch([view(), view({ rules: { ...view().rules, salary_cap: null } })]);
-  render(<LeaguePanel worldId="world-1" />);
+  renderWithQuery(<LeaguePanel worldId="world-1" />);
   fireEvent.click(await screen.findByRole('button', { name: 'Change' }));
   fireEvent.change(screen.getByLabelText('Salary cap'), { target: { value: '' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save rules' }));
@@ -65,6 +66,6 @@ it('lets the host change the rules', async () => {
 
 it('shows nothing in a solo world', async () => {
   stubFetch([view({ shared: false })]);
-  const { container } = render(<LeaguePanel worldId="world-1" />);
+  const { container } = renderWithQuery(<LeaguePanel worldId="world-1" />);
   await waitFor(() => expect(container.innerHTML).toBe(''));
 });

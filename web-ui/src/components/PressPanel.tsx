@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type PressConference, type PressView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { isPressView, scoopNote } from '../utils/press';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface PressPanelProps {
   worldId: string;
@@ -17,18 +19,20 @@ const MOOD_COLOUR: Record<string, string> = {
 
 /** The writers who cover your promotion, the press conference after a big show, their scoops, and leaks. */
 export default function PressPanel({ worldId, dayKey }: PressPanelProps) {
-  const [view, setView] = useState<PressView | null>(null);
+  const queryClient = useQueryClient();
   const [picks, setPicks] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getPress(worldId, controller.signal)
-      .then(data => { if (!controller.signal.aborted) setView(isPressView(data) ? data : null); })
-      .catch(() => { if (!controller.signal.aborted) setView(null); });
-    return () => controller.abort();
-  }, [worldId, dayKey]);
+  const queryKey = ['press', worldId, dayKey ?? null] as const;
+  const { data: view = null } = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getPress(worldId, signal);
+      return isPressView(data) ? data : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
   if (!view) return null;
 
@@ -38,7 +42,7 @@ export default function PressPanel({ worldId, dayKey }: PressPanelProps) {
     setError('');
     try {
       const data = await fn();
-      if (isPressView(data)) setView(data);
+      if (isPressView(data)) queryClient.setQueryData<PressView | null>(queryKey, data);
       setPicks({});
     } catch (e) {
       setError(getErrorMessage(e));

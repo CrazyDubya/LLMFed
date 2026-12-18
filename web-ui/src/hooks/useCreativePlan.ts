@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type FederationVision, type VisionUpdateInput } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 /**
  * The promoter's creative plan (booking vision).
@@ -11,41 +13,41 @@ export function useCreativePlan(
   dayKey: string | null | undefined,
   enabled = true,
 ) {
-  const [data, setData] = useState<FederationVision | null>(null);
-  const [error, setError] = useState('');
+  const queryClient = useQueryClient();
+  const [actionError, setActionError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [version, setVersion] = useState(0);
 
-  useEffect(() => {
-    if (!federationId || !enabled) return;
-    const controller = new AbortController();
-    api.getFederationVision(federationId, controller.signal)
-      .then(next => {
-        if (controller.signal.aborted) return;
-        setData(next);
-        setError('');
-      })
-      .catch(err => {
-        if (!controller.signal.aborted) setError(getErrorMessage(err));
-      });
-    return () => controller.abort();
-  }, [federationId, dayKey, enabled, version]);
+  const queryKey = useMemo(
+    () => ['federation-vision', federationId ?? null, dayKey ?? null] as const,
+    [federationId, dayKey],
+  );
 
-  const reload = useCallback(() => setVersion(v => v + 1), []);
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => api.getFederationVision(federationId as string, signal),
+    enabled: Boolean(federationId) && enabled,
+    ...DAY_QUERY_OPTIONS,
+  });
+
+  const reload = useCallback(() => {
+    setActionError('');
+    void query.refetch();
+  }, [query]);
 
   const run = useCallback(async (call: () => Promise<FederationVision>): Promise<boolean> => {
     setSaving(true);
     try {
-      setData(await call());
-      setError('');
+      const next = await call();
+      queryClient.setQueryData(queryKey, next);
+      setActionError('');
       return true;
     } catch (err) {
-      setError(getErrorMessage(err));
+      setActionError(getErrorMessage(err));
       return false;
     } finally {
       setSaving(false);
     }
-  }, []);
+  }, [queryClient, queryKey]);
 
   const save = useCallback((changes: VisionUpdateInput) => {
     if (!federationId) return Promise.resolve(false);
@@ -56,6 +58,9 @@ export function useCreativePlan(
     if (!federationId) return Promise.resolve(false);
     return run(() => api.regenerateFederationVision(federationId));
   }, [federationId, run]);
+
+  const data = query.data ?? null;
+  const error = actionError || (query.isError ? getErrorMessage(query.error) : '');
 
   return { data, error, saving, reload, save, regenerate };
 }

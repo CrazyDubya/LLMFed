@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type BrandPlan, type BrandsView, type BrandWrestler } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { DAY_NAMES, isBrandsView } from '../utils/brands';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface BrandsPanelProps {
   worldId: string;
@@ -19,19 +21,21 @@ const STARTER: BrandPlan[] = [
 
 /** Split your roster into brands with their own weekly shows, and run the yearly draft. */
 export default function BrandsPanel({ worldId, dayKey }: BrandsPanelProps) {
-  const [view, setView] = useState<BrandsView | null>(null);
+  const queryClient = useQueryClient();
   const [plan, setPlan] = useState<BrandPlan[]>(STARTER);
   const [tradeFrom, setTradeFrom] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getBrands(worldId, controller.signal)
-      .then(data => { if (!controller.signal.aborted) setView(isBrandsView(data) ? data : null); })
-      .catch(() => { if (!controller.signal.aborted) setView(null); });
-    return () => controller.abort();
-  }, [worldId, dayKey]);
+  const queryKey = ['brands', worldId, dayKey ?? null] as const;
+  const { data: view = null } = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getBrands(worldId, signal);
+      return isBrandsView(data) ? data : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
   if (!view) return null;
 
@@ -41,7 +45,7 @@ export default function BrandsPanel({ worldId, dayKey }: BrandsPanelProps) {
     setError('');
     try {
       const data = await fn();
-      if (isBrandsView(data)) setView(data);
+      if (isBrandsView(data)) queryClient.setQueryData<BrandsView | null>(queryKey, data);
     } catch (e) {
       setError(getErrorMessage(e));
     } finally {

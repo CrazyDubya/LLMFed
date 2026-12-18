@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
-import { api, type WrestlerIntent } from '../api/client';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import {
   INTENT_STATUS_CLASSES,
   INTENT_STATUS_LABELS,
   describeIntent,
 } from '../utils/intents';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 import { Skeleton } from './ui';
 
 const SHOWN = 8;
@@ -26,10 +28,18 @@ export default function MyRequestsPanel({ worldId, wrestlerId, dayKey }: {
   wrestlerId: string;
   dayKey?: string | null;
 }) {
-  const [intents, setIntents] = useState<WrestlerIntent[] | null>(null);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<{ kind: AskKind; day: string | null | undefined } | null>(null);
+
+  const query = useQuery({
+    queryKey: ['wrestler-intents', wrestlerId, dayKey ?? null],
+    queryFn: async ({ signal }) => (await api.getWrestlerIntents(wrestlerId, signal))?.intents ?? null,
+    ...DAY_QUERY_OPTIONS,
+  });
+
+  const intents = query.data ?? null;
+  const error = actionError || (query.isError ? getErrorMessage(query.error) : '');
   const sentToday = sent !== null && sent.day === dayKey;
   const hasOpen = (intents ?? []).some(i => i.status === 'pending' || i.status === 'granted');
 
@@ -38,28 +48,13 @@ export default function MyRequestsPanel({ worldId, wrestlerId, dayKey }: {
     try {
       await api.submitAction(worldId, kind, { wrestler_id: wrestlerId });
       setSent({ kind, day: dayKey });
-      setError('');
+      setActionError('');
     } catch (err) {
-      setError(getErrorMessage(err));
+      setActionError(getErrorMessage(err));
     } finally {
       setSending(false);
     }
   }
-
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getWrestlerIntents(wrestlerId, controller.signal)
-      .then(res => {
-        if (!controller.signal.aborted) {
-          setIntents(res.intents);
-          setError('');
-        }
-      })
-      .catch(err => {
-        if (!controller.signal.aborted) setError(getErrorMessage(err));
-      });
-    return () => controller.abort();
-  }, [wrestlerId, dayKey]);
 
   return (
     <section aria-label="My requests" className="bg-panel rounded-lg border border-gray-800 p-4">

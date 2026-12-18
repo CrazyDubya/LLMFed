@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type FirstMonthView } from '../api/client';
 import FirstMonthPanel from './FirstMonthPanel';
@@ -26,7 +27,7 @@ const active: FirstMonthView = {
 it('shows the coach line, the goals and the nudges, and opens screens', async () => {
   vi.spyOn(api, 'getFirstMonth').mockResolvedValue(active);
   const onOpen = vi.fn();
-  render(<FirstMonthPanel worldId="w" onOpen={onOpen} />);
+  renderWithQuery(<FirstMonthPanel worldId="w" onOpen={onOpen} />);
   expect((await screen.findByRole('status')).textContent).toContain("Ace's deal ends");
   expect(screen.getByText('Day 3 of 30 · 1 of 2 goals done')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Go to Talent Offers' }));
@@ -42,7 +43,7 @@ it('shows the coach line, the goals and the nudges, and opens screens', async ()
 it('hides itself when dismissed or over', async () => {
   vi.spyOn(api, 'getFirstMonth').mockResolvedValue(active);
   const dismiss = vi.spyOn(api, 'dismissFirstMonth').mockResolvedValue({ ...active, status: 'dismissed' });
-  render(<FirstMonthPanel worldId="w" onOpen={vi.fn()} />);
+  renderWithQuery(<FirstMonthPanel worldId="w" onOpen={vi.fn()} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Hide this' }));
   await waitFor(() => expect(dismiss).toHaveBeenCalledWith('w'));
   await waitFor(() => expect(screen.queryByText('Your first month')).toBeNull());
@@ -50,7 +51,7 @@ it('hides itself when dismissed or over', async () => {
 
 it('shows nothing once the month is done', async () => {
   const get = vi.spyOn(api, 'getFirstMonth').mockResolvedValue({ status: 'done' });
-  const { container } = render(<FirstMonthPanel worldId="w" onOpen={vi.fn()} />);
+  const { container } = renderWithQuery(<FirstMonthPanel worldId="w" onOpen={vi.fn()} />);
   await waitFor(() => expect(get).toHaveBeenCalled());
   expect(container.textContent).toBe('');
 });

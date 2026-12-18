@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ContractRenewal } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 import { RENEWAL_STATUS_LABELS, money } from './RenewalsPanel';
 
 /**
@@ -9,30 +11,27 @@ import { RENEWAL_STATUS_LABELS, money } from './RenewalsPanel';
  * `dayKey` changes.
  */
 export default function ContractTalksPanel({ wrestlerId, dayKey }: { wrestlerId: string; dayKey?: string | null }) {
-  const [renewal, setRenewal] = useState<ContractRenewal | null>(null);
+  const queryClient = useQueryClient();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [counter, setCounter] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getWrestlerRenewal(wrestlerId, controller.signal)
-      .then(res => {
-        if (!controller.signal.aborted) {
-          setRenewal(res.renewal);
-          setError('');
-        }
-      })
-      // A failed load shows nothing: the panel only matters while talks are on,
-      // and the dashboard already reports when the wrestler's data can't load.
-      .catch(() => {});
-    return () => controller.abort();
-  }, [wrestlerId, dayKey]);
+  const queryKey = ['wrestler-renewal', wrestlerId, dayKey ?? null] as const;
+  // A failed load shows nothing: the panel only matters while talks are on,
+  // and the dashboard already reports when the wrestler's data can't load.
+  const { data: renewal = null } = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const res = await api.getWrestlerRenewal(wrestlerId, signal);
+      return res.renewal ?? null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
   async function act(run: () => Promise<ContractRenewal>) {
     setBusy(true);
     try {
-      setRenewal(await run());
+      queryClient.setQueryData<ContractRenewal | null>(queryKey, await run());
       setError('');
     } catch (err) {
       setError(getErrorMessage(err));

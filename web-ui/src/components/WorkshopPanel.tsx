@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   api, type ImportReport, type NewWrestlerRequest, type RosterFile, type WorkshopTitle, type WorkshopView,
   type WorkshopWrestler,
 } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface WorkshopPanelProps {
   federationId: string;
@@ -259,34 +261,42 @@ function reportLine(report: ImportReport): string {
 
 /** Create and edit wrestlers and titles, and move the roster between worlds as a JSON file. */
 export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelProps) {
-  const [view, setView] = useState<WorkshopView | null>(null);
+  const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
   const [newTitle, setNewTitle] = useState('');
   const [newDivision, setNewDivision] = useState('open');
 
-  const load = useCallback((signal?: AbortSignal) => {
-    api.getWorkshop(federationId, signal)
-      .then(data => { if (!signal?.aborted && isView(data)) setView(data); })
-      .catch(e => { if (!signal?.aborted) setError(getErrorMessage(e)); });
-  }, [federationId]);
+  const queryKey = ['workshop', federationId, dayKey ?? null] as const;
+  const query = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getWorkshop(federationId, signal);
+      return isView(data) ? data : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
-  useEffect(() => {
-    const controller = new AbortController();
-    load(controller.signal);
-    return () => controller.abort();
-  }, [load, dayKey]);
+  const view = query.data ?? null;
+  const error = actionError || (query.isError ? getErrorMessage(query.error) : '');
+
+  const setView = (next: WorkshopView | ((prev: WorkshopView | null) => WorkshopView | null)) => {
+    queryClient.setQueryData<WorkshopView | null>(queryKey, prev => {
+      const current = prev ?? null;
+      return typeof next === 'function' ? next(current) : next;
+    });
+  };
 
   const run = async (fn: () => Promise<void>): Promise<boolean> => {
     setBusy(true);
-    setError('');
+    setActionError('');
     setNotice('');
     try {
       await fn();
       return true;
     } catch (e) {
-      setError(getErrorMessage(e));
+      setActionError(getErrorMessage(e));
       return false;
     } finally {
       setBusy(false);
@@ -310,7 +320,7 @@ export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelPro
     void run(async () => {
       await api.createTitle(federationId, { name: newTitle, division: newDivision });
       setNewTitle('');
-      load();
+      await query.refetch();
     });
   };
 

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type SeasonView } from '../api/client';
 import SeasonPanel from './SeasonPanel';
@@ -37,7 +38,7 @@ const base: SeasonView = {
 
 it('stays hidden when the season cannot be read', async () => {
   vi.spyOn(api, 'getSeason').mockResolvedValue([] as unknown as SeasonView);
-  const { container } = render(<SeasonPanel worldId="w1" />);
+  const { container } = renderWithQuery(<SeasonPanel worldId="w1" />);
   await waitFor(() => expect(api.getSeason).toHaveBeenCalled());
   expect(container.innerHTML).toBe('');
 });
@@ -48,7 +49,7 @@ it('votes, picks a challenge and shows the trophy case', async () => {
     ...base, awards: [{ ...base.awards[0], your_vote: 'm2' }],
   });
   const pick = vi.spyOn(api, 'pickChallenge').mockResolvedValue(base);
-  render(<SeasonPanel worldId="w1" />);
+  renderWithQuery(<SeasonPanel worldId="w1" />);
   expect(await screen.findByText('The 2027 season')).toBeTruthy();
   expect(screen.getByText('2026: Run a 4-star show')).toBeTruthy();
   expect(screen.getByText('4 of 10')).toBeTruthy();
@@ -65,7 +66,7 @@ it('shows winners once the awards are announced and no challenges for a watcher'
     awards: [{ ...base.awards[0], status: 'awarded', voting_open: false, winner_id: 'm1', winner_label: 'Ace vs Bolt',
       tally: { m1: { writers: 5, fans: 5, people: 0, votes: 0, total: 10 } } }],
   });
-  render(<SeasonPanel worldId="w1" />);
+  renderWithQuery(<SeasonPanel worldId="w1" />);
   expect(await screen.findByText('Ace vs Bolt')).toBeTruthy();
   expect(screen.queryByText(/Your challenges/)).toBeNull();
   expect(screen.queryByRole('group', { name: 'Vote for Match of the Year' })).toBeNull();

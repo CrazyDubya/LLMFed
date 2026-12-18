@@ -1,6 +1,8 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { api, type BattlePromo, type PromoBattle, type PromoBattleList } from '../api/client';
+import { useQuery } from '@tanstack/react-query';
+import { api, type BattlePromo, type PromoBattle } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 import { Skeleton } from './ui';
 
 const field = 'mt-1 w-full rounded bg-surface border border-gray-700 p-1 text-white';
@@ -85,31 +87,22 @@ export default function PromoBattlePanel({ worldId, speakers, dayKey }: {
   speakers: Speaker[];
   dayKey?: string | null;
 }) {
-  const [data, setData] = useState<PromoBattleList | null>(null);
   const [rivals, setRivals] = useState<Speaker[]>([]);
   const [error, setError] = useState('');
-  const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [speakerId, setSpeakerId] = useState('');
   const [rivalId, setRivalId] = useState('');
   const [content, setContent] = useState('');
-  const [version, setVersion] = useState(0);
   const id = useId();
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.listPromoBattles(worldId, undefined, controller.signal)
-      .then(res => {
-        if (!controller.signal.aborted) {
-          setData(res);
-          setLoadFailed(false);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setLoadFailed(true);
-      });
-    return () => controller.abort();
-  }, [worldId, dayKey, version]);
+  const battlesQuery = useQuery({
+    queryKey: ['promo-battles', worldId, dayKey ?? null],
+    queryFn: ({ signal }) => api.listPromoBattles(worldId, undefined, signal),
+    ...DAY_QUERY_OPTIONS,
+  });
+
+  const data = battlesQuery.data ?? null;
+  const loadFailed = battlesQuery.isError;
 
   useEffect(() => {
     let live = true;
@@ -135,7 +128,8 @@ export default function PromoBattlePanel({ worldId, speakers, dayKey }: {
         challenger_wrestler_id: speaker, opponent_wrestler_id: rivalId, content: content.trim(),
       });
       setContent('');
-      setVersion(v => v + 1);
+      setError('');
+      await battlesQuery.refetch();
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -147,7 +141,8 @@ export default function PromoBattlePanel({ worldId, speakers, dayKey }: {
     setBusy(true);
     try {
       await api.answerPromoBattle(worldId, battleId, text);
-      setVersion(v => v + 1);
+      setError('');
+      await battlesQuery.refetch();
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {

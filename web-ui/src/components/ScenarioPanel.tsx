@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { api, type ScenarioProgress } from '../api/client';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface ScenarioPanelProps {
   worldId: string;
@@ -17,21 +18,15 @@ function shown(p: ScenarioProgress): string {
 
 /** The world's scenario goal: how close the host's promotion is and how long is left. */
 export default function ScenarioPanel({ worldId, dayKey }: ScenarioPanelProps) {
-  const [progress, setProgress] = useState<ScenarioProgress | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getWorldScenario(worldId, controller.signal)
-      .then(data => {
-        if (controller.signal.aborted) return;
-        const found = data && typeof data === 'object' && !Array.isArray(data) ? data.scenario : null;
-        setProgress(found && typeof found === 'object' && found.id ? found : null);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setProgress(null);
-      });
-    return () => controller.abort();
-  }, [worldId, dayKey]);
+  const { data: progress = null } = useQuery({
+    queryKey: ['world-scenario', worldId, dayKey ?? null],
+    queryFn: async ({ signal }) => {
+      const data = await api.getWorldScenario(worldId, signal);
+      const found = data && typeof data === 'object' && !Array.isArray(data) ? data.scenario : null;
+      return found && typeof found === 'object' && found.id ? found : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
   if (!progress) return null;
   const pct = Math.round((progress.fraction || 0) * 100);
