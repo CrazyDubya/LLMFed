@@ -14,11 +14,14 @@ free; there is no email here.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
+import socket
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from urllib.parse import urlparse
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -209,10 +212,112 @@ def push_ready() -> bool:
     return bool(vapid_public_key() and _vapid_private_key() and _sender() is not None)
 
 
-def subscribe(db: Session, user_id: str, endpoint: str, p256dh: str, auth: str) -> PushSubscriptionDB:
-    endpoint = (endpoint or "").strip()
-    if not endpoint.startswith("https://"):
+# Known browser Web Push service host suffixes for optional allowlist mode
+# (enabled when LLMFED_PUSH_ALLOWED_HOST_SUFFIXES is set).
+DEFAULT_PUSH_HOST_SUFFIXES: Tuple[str, ...] = (
+    "fcm.googleapis.com",
+    "push.services.mozilla.com",
+    "push.apple.com",
+    "notify.windows.com",
+)
+
+
+def _allowed_push_host_suffixes() -> Tuple[str, ...]:
+    raw = (os.getenv("LLMFED_PUSH_ALLOWED_HOST_SUFFIXES") or "").strip()
+    if not raw:
+        return ()
+    if raw.lower() == "default":
+        return DEFAULT_PUSH_HOST_SUFFIXES
+    suffixes = []
+    for part in raw.split(","):
+        cleaned = part.strip().lower().lstrip(".").rstrip(".")
+        if cleaned:
+            suffixes.append(cleaned)
+    return tuple(suffixes)
+
+
+def _host_matches_suffixes(hostname: str, suffixes: Tuple[str, ...]) -> bool:
+    return any(hostname == suffix or hostname.endswith(f".{suffix}") for suffix in suffixes)
+
+
+def _is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return (
+        ip.is_global
+        and not ip.is_private
+        and not ip.is_loopback
+        and not ip.is_link_local
+        and not ip.is_multicast
+        and not ip.is_reserved
+        and not ip.is_unspecified
+    )
+
+
+def validate_push_endpoint(endpoint: str) -> str:
+    """Validate that a Web Push endpoint is a public HTTPS URL on port 443.
+
+    Raises ``ValueError`` for non-HTTPS, malformed, credential-bearing, non-443,
+    unresolvable, or non-public destinations to prevent SSRF.
+    """
+    cleaned = (endpoint or "").strip()
+    if not cleaned or any(ch.isspace() or ord(ch) < 0x20 for ch in cleaned):
+        raise ValueError("A push endpoint must be a valid https address")
+
+    parsed = urlparse(cleaned)
+    if parsed.scheme != "https":
         raise ValueError("A push endpoint must be an https address")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("A push endpoint must not include embedded credentials")
+
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("A push endpoint has an invalid port") from exc
+    if port is not None and port != 443:
+        raise ValueError("A push endpoint must use port 443")
+
+    hostname = (parsed.hostname or "").rstrip(".").lower()
+    if not hostname:
+        raise ValueError("A push endpoint must include a host")
+
+    suffixes = _allowed_push_host_suffixes()
+    if suffixes and not _host_matches_suffixes(hostname, suffixes):
+        raise ValueError("Push endpoint host is not on the allowed push provider list")
+
+    try:
+        literal_ip = ipaddress.ip_address(hostname)
+    except ValueError:
+        literal_ip = None
+
+    if literal_ip is not None:
+        if not _is_public_ip(literal_ip):
+            raise ValueError("Push endpoint must resolve to a public IP address")
+        return cleaned
+
+    try:
+        addrinfos = socket.getaddrinfo(hostname, port or 443, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError("Push endpoint host could not be resolved") from exc
+
+    if not addrinfos:
+        raise ValueError("Push endpoint host could not be resolved")
+
+    for info in addrinfos:
+        sockaddr = info[4]
+        addr_str = sockaddr[0] if sockaddr else ""
+        try:
+            resolved_ip = ipaddress.ip_address(addr_str)
+        except ValueError as exc:
+            raise ValueError("Push endpoint resolved to an invalid IP address") from exc
+        if not _is_public_ip(resolved_ip):
+            raise ValueError("Push endpoint must resolve to a public IP address")
+
+    return cleaned
+
+
+def subscribe(db: Session, user_id: str, endpoint: str, p256dh: str, auth: str) -> PushSubscriptionDB:
+    endpoint = validate_push_endpoint(endpoint)
     if not p256dh or not auth:
         raise ValueError("A push subscription needs its p256dh and auth keys")
     row = db.query(PushSubscriptionDB).filter_by(endpoint=endpoint).first()
@@ -271,6 +376,7 @@ def deliver_pending(db: Session, now: Optional[datetime] = None) -> Dict[str, in
         reached = False
         for sub in subs:
             try:
+                validate_push_endpoint(sub.endpoint)
                 send(
                     subscription_info={"endpoint": sub.endpoint, "keys": {"p256dh": sub.p256dh, "auth": sub.auth}},
                     data=_payload(row),
@@ -279,6 +385,8 @@ def deliver_pending(db: Session, now: Optional[datetime] = None) -> Dict[str, in
                     ttl=3600,
                 )
                 reached = True
+            except ValueError as exc:
+                logger.warning("Blocked push to unsafe endpoint: %s", exc)
             except Exception as exc:
                 if _status_code(exc) in (404, 410):  # the browser dropped this subscription
                     db.delete(sub)
