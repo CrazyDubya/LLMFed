@@ -20,7 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool
 
 from agent_service.database import get_db_sync
 from api_gateway.main import app
@@ -160,8 +160,13 @@ class World:
 
 
 @pytest.fixture(scope="module")
-def world():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+def world(tmp_path_factory):
+    db_path = tmp_path_factory.mktemp("route_protection") / "game.db"
+    engine = create_engine(
+        f"sqlite:///{db_path}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+        poolclass=NullPool,
+    )
     Base.metadata.create_all(engine)
     sessions = sessionmaker(bind=engine, autoflush=False)
     with sessions.begin() as db:
@@ -372,6 +377,15 @@ def _seed(w: World) -> None:
         db.add(dream)
         db.flush()
         ids["dream_id"] = dream.id
+        from models.memory_models import WrestlerMemoryDB
+        memory = WrestlerMemoryDB(
+            world_id=wid, wrestler_id=ids["wrestlers"][0], tier=1,
+            period_start=today[:7], period_end=today[:7],
+            summary="Route test memory.", salient={}, source="edited", created_date=today,
+        )
+        db.add(memory)
+        db.flush()
+        ids["memory_id"] = memory.id
     ids["bot_token"] = bot["token"]
 
     invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)
@@ -452,6 +466,10 @@ BODY_OVERRIDES: Dict[Tuple[str, str], Any] = {
     ("POST", "/game/shows/{show_id}/interviews"): lambda ids: {
         "match_id": "route-test", "wrestler_id": "route-test",
         "content": "Route test words long enough for the judge to read."},
+    ("PUT", "/game/worlds/{world_id}/llm-provider"): lambda ids: {"access_mode": "server_default"},
+    ("PUT", "/game/federations/{federation_id}/commentary-booth"): lambda ids: {
+        "pbp": {"name": "Route PBP", "style": "measured"},
+        "color": {"name": "Route Color", "style": "analytical", "lean": "heel"}},
 }
 
 

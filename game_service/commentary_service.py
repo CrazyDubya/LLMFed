@@ -434,9 +434,11 @@ SYSTEM_PROMPT = (
 
 def _llm_prompt(log, indices: List[int], ctx: _Context, team) -> str:
     pbp, color = team["pbp"], team["color"]
+    pbp_bio = f" — {pbp['bio']}" if pbp.get("bio") else ""
+    color_bio = f" — {color['bio']}" if color.get("bio") else ""
     lines = [
-        f"PBP: {pbp['name']} ({pbp['style']}). COLOR: {color['name']} "
-        f"({color['style']}, sides with the {color['lean']}s).",
+        f"PBP: {pbp['name']} ({pbp['style']}{pbp_bio}). COLOR: {color['name']} "
+        f"({color['style']}, sides with the {color['lean']}s{color_bio}).",
         "Wrestlers: " + ", ".join(
             f"{ctx.name(c)} ({ctx.alignments.get(c, 'face')}"
             + (f", {ctx.pronouns[c]}" if ctx.pronouns.get(c) else "") + ")"

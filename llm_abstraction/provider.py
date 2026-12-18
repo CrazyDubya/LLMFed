@@ -8,13 +8,17 @@ retry logic, circuit breaking, streaming, and cost tracking.
 """
 
 from abc import ABC, abstractmethod
-from typing import Dict, List, Optional, Any, Iterator
+from contextlib import contextmanager
+import contextvars
+from typing import Dict, List, Optional, Any, Iterator, Tuple
 from dataclasses import dataclass, field
 import asyncio
 import json
 import logging
 import os
 import time
+
+from llm_abstraction.secrets import fingerprint_secret, redact_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +46,7 @@ class LLMCircuitOpenError(LLMTransientError):
 
 def _classify_llm_error(exc: Exception) -> LLMError:
     """Wrap a provider SDK exception into the appropriate LLMError subclass."""
-    msg = str(exc)
+    msg = redact_secrets(str(exc))
     exc_type = type(exc).__name__
 
     def _wrap(err: LLMError) -> LLMError:
@@ -289,8 +293,34 @@ class LLMProviderBase(ABC):
         )
 
     @abstractmethod
-    def validate_config(self) -> bool:
-        """Validate that the provider is properly configured."""
+    def validate_config(self, live: bool = False) -> bool:
+        """Validate that the provider is properly configured.
+
+        When ``live=True``, performs a live network check against the provider's
+        endpoint (without generating tokens) to verify credentials and connectivity.
+        """
+
+    def test_connection(self) -> Dict[str, Any]:
+        """Run a live connection check and return ``{ok, latency_ms, detail}``."""
+        t0 = time.monotonic()
+        api_key = getattr(self, "api_key", None)
+        try:
+            ok = self.validate_config(live=True)
+            latency_ms = int(round((time.monotonic() - t0) * 1000))
+            if ok:
+                return {"ok": True, "latency_ms": latency_ms, "detail": f"Connected in {latency_ms} ms"}
+            return {
+                "ok": False,
+                "latency_ms": latency_ms,
+                "detail": "Provider rejected credentials or endpoint was unreachable.",
+            }
+        except Exception as exc:
+            latency_ms = int(round((time.monotonic() - t0) * 1000))
+            return {
+                "ok": False,
+                "latency_ms": latency_ms,
+                "detail": redact_secrets(str(exc), (api_key,)),
+            }
 
     def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
         """The most this call could cost, in USD, before it is sent.
@@ -328,8 +358,24 @@ class OpenAIProvider(LLMProviderBase):
         return worst_case_cost(self.model, estimate_prompt_tokens(messages),
                                max_tokens or GUARD_DEFAULT_OUTPUT_TOKENS)
 
-    def validate_config(self) -> bool:
-        return self.api_key is not None
+    def validate_config(self, live: bool = False) -> bool:
+        if not self.api_key or not str(self.api_key).strip():
+            return False
+        if not live:
+            return True
+        try:
+            import httpx
+
+            base = (self.api_base or "https://api.openai.com/v1").rstrip("/")
+            resp = httpx.get(
+                f"{base}/models",
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                timeout=5.0,
+            )
+            return resp.status_code == 200
+        except Exception as exc:
+            logger.debug("OpenAI live validation failed: %s", redact_secrets(str(exc), (self.api_key,)))
+            return False
 
     def generate(
         self,
@@ -443,11 +489,12 @@ class OllamaProvider(LLMProviderBase):
             "OLLAMA_API_BASE", "http://127.0.0.1:11434"
         )
 
-    def validate_config(self) -> bool:
+    def validate_config(self, live: bool = False) -> bool:
         try:
             import httpx
 
-            response = httpx.get(f"{self.api_base}/api/tags", timeout=2.0)
+            base = (self.api_base or "http://127.0.0.1:11434").rstrip("/")
+            response = httpx.get(f"{base}/api/tags", timeout=5.0 if live else 2.0)
             return response.status_code == 200
         except Exception:
             return False
@@ -547,8 +594,27 @@ class AnthropicProvider(LLMProviderBase):
         setting = str(kwargs.get("prompt_cache") or os.getenv("ANTHROPIC_PROMPT_CACHE") or "on")
         self.prompt_cache = setting.strip().lower() not in ("off", "0", "false", "no")
 
-    def validate_config(self) -> bool:
-        return self.api_key is not None
+    def validate_config(self, live: bool = False) -> bool:
+        if not self.api_key or not str(self.api_key).strip():
+            return False
+        if not live:
+            return True
+        try:
+            import httpx
+
+            base = (self.config.get("api_base") or "https://api.anthropic.com").rstrip("/")
+            resp = httpx.get(
+                f"{base}/v1/models",
+                headers={
+                    "x-api-key": self.api_key,
+                    "anthropic-version": "2023-06-01",
+                },
+                timeout=5.0,
+            )
+            return resp.status_code == 200
+        except Exception as exc:
+            logger.debug("Anthropic live validation failed: %s", redact_secrets(str(exc), (self.api_key,)))
+            return False
 
     def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
         # The request below sends max_tokens or 1024, so that is the output cap.
@@ -709,8 +775,26 @@ class GeminiProvider(LLMProviderBase):
         super().__init__(model, **kwargs)
         self.api_key = api_key or os.getenv("GOOGLE_API_KEY")
 
-    def validate_config(self) -> bool:
-        return self.api_key is not None
+    def validate_config(self, live: bool = False) -> bool:
+        if not self.api_key or not str(self.api_key).strip():
+            return False
+        if not live:
+            return True
+        try:
+            import httpx
+
+            base = (
+                self.config.get("api_base") or "https://generativelanguage.googleapis.com"
+            ).rstrip("/")
+            resp = httpx.get(
+                f"{base}/v1beta/models",
+                headers={"x-goog-api-key": self.api_key},
+                timeout=5.0,
+            )
+            return resp.status_code == 200
+        except Exception as exc:
+            logger.debug("Gemini live validation failed: %s", redact_secrets(str(exc), (self.api_key,)))
+            return False
 
     def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
         return worst_case_cost(self.model, estimate_prompt_tokens(messages),
@@ -829,7 +913,7 @@ class FakeProvider(LLMProviderBase):
         # Tests flip this to act like a paid model the price table can't price.
         self.price_known: bool = True
 
-    def validate_config(self) -> bool:
+    def validate_config(self, live: bool = False) -> bool:
         return True
 
     def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
@@ -1079,10 +1163,11 @@ class LLMAbstraction:
         # reads its own setting (OPENAI_MODEL, ANTHROPIC_MODEL, GEMINI_MODEL,
         # OLLAMA_MODEL), see llm_abstraction.pricing.MODEL_SETTINGS.
         self._model_override = model
+        default_fallbacks = ["ollama", "openai", "anthropic", "gemini"]
+        self.fallback_providers = fallback_providers or default_fallbacks
         self.model = model or default_model(
-            provider if provider != "auto" else (fallback_providers or ["ollama", "openai"])[0]
+            provider if provider != "auto" else self.fallback_providers[0]
         )
-        self.fallback_providers = fallback_providers or ["ollama", "openai"]
         self.config = kwargs
         self.budget = TokenBudget()
         self._provider_instance = None
@@ -1269,35 +1354,101 @@ class LLMAbstraction:
 
 
 # ---------------------------------------------------------------------------
-# Singleton (thread-safe with double-checked locking)
+# World-scoped provider resolver (thread-safe, keyed by world + provider + model)
 # ---------------------------------------------------------------------------
 
-
 _default_llm: Optional[LLMAbstraction] = None
-_default_llm_lock = threading.Lock()
+_llm_cache: Dict[Tuple[Optional[str], str, Optional[str], str], LLMAbstraction] = {}
+_llm_cache_lock = threading.Lock()
+
+# Bound per-request / per-world-scope by game_service.llm_policy.world_scope.
+_world_llm_binding: contextvars.ContextVar[Optional[Dict[str, Any]]] = contextvars.ContextVar(
+    "llmfed_world_llm_binding", default=None
+)
 
 
-def get_llm() -> LLMAbstraction:
-    """Get the default LLM instance (created once, reused).
+@contextmanager
+def world_llm_context(
+    world_id: Optional[str],
+    provider: Optional[str] = None,
+    model: Optional[str] = None,
+    **kwargs: Any,
+) -> Iterator[None]:
+    """Bind a world's resolved provider config for all :func:`get_llm` calls in this scope."""
+    binding: Dict[str, Any] = {
+        "world_id": world_id,
+        "provider": provider,
+        "model": model,
+        "kwargs": kwargs,
+    }
+    token = _world_llm_binding.set(binding)
+    try:
+        yield
+    finally:
+        _world_llm_binding.reset(token)
 
-    ``LLMFED_LLM_PROVIDER`` picks a provider by name (for example ``fake``
-    for offline runs); unset means ``auto``.
 
-    Thread-safe: uses double-checked locking to avoid creating
-    duplicate instances under concurrent access.
+def get_llm(
+    world_id: Optional[str] = None,
+    provider: Optional[str] = None,
+    model: Optional[str] = None,
+    **kwargs: Any,
+) -> LLMAbstraction:
+    """Resolve an :class:`LLMAbstraction` instance for a world, provider, and model.
+
+    When called with no overrides inside :func:`world_llm_context`, automatically
+    uses the active world's bound provider, model, and credentials. Falls back to
+    the server default (``LLMFED_LLM_PROVIDER`` or ``auto``) when no world
+    override exists.
+
+    Instances are cached by ``(world_id, provider, model, config_fingerprint)`` so
+    concurrent worlds using different BYOK keys or managed tiers never leak across
+    world boundaries.
     """
-    global _default_llm
-    if _default_llm is None:
-        with _default_llm_lock:
-            if _default_llm is None:
-                _default_llm = LLMAbstraction(
-                    provider=os.getenv("LLMFED_LLM_PROVIDER", "auto") or "auto"
-                )
-    return _default_llm
+    binding = _world_llm_binding.get()
+    if world_id is None and provider is None and model is None and not kwargs:
+        if binding:
+            world_id = binding.get("world_id")
+            provider = binding.get("provider")
+            model = binding.get("model")
+            kwargs = dict(binding.get("kwargs") or {})
+        elif _default_llm is not None:
+            return _default_llm
+
+    effective_provider = (
+        provider or os.getenv("LLMFED_LLM_PROVIDER", "auto") or "auto"
+    ).strip().lower()
+    effective_model = model.strip() if isinstance(model, str) and model.strip() else None
+    config_fp = (
+        f"{fingerprint_secret(kwargs.get('api_key'))}:"
+        f"{kwargs.get('api_base') or ''}"
+    )
+    cache_key = (world_id, effective_provider, effective_model, config_fp)
+
+    cached = _llm_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    with _llm_cache_lock:
+        cached = _llm_cache.get(cache_key)
+        if cached is None:
+            cached = LLMAbstraction(
+                provider=effective_provider,
+                model=effective_model,
+                **kwargs,
+            )
+            _llm_cache[cache_key] = cached
+        return cached
+
+
+def invalidate_world_llm(world_id: str) -> None:
+    """Evict all cached LLM instances for ``world_id`` (call after provider/key updates)."""
+    with _llm_cache_lock:
+        for key in [k for k in _llm_cache if k[0] == world_id]:
+            _llm_cache.pop(key, None)
 
 
 def reset_llm() -> None:
-    """Reset the singleton (useful for testing)."""
-    global _default_llm
-    with _default_llm_lock:
-        _default_llm = None
+    """Reset all cached LLM instances (useful for testing)."""
+    with _llm_cache_lock:
+        _llm_cache.clear()

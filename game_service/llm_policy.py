@@ -170,6 +170,8 @@ class _Scope:
     budget_hit: bool = False
     # Whether moves an outside AI promoter (a bot seat) makes may use this world's AI.
     bots_allowed: bool = False
+    # True when this world has its own BYOK key or an active managed subscription tier.
+    has_world_provider: bool = False
 
     @property
     def spent_today(self) -> float:
@@ -235,9 +237,11 @@ def allowed(feature: str) -> bool:
     Call this right before each LLM call. When it returns True inside a
     world scope, the next recorded call is attributed to ``feature``.
     """
-    if not env_enabled() or _offline.get():
+    if _offline.get():
         return False
     scope = _current.get()
+    if not env_enabled() and not (scope is not None and scope.has_world_provider):
+        return False
     if _bot_request.get() and (scope is None or not scope.bots_allowed):
         return False
     if scope is None:
@@ -394,7 +398,7 @@ def _flush(db, scope: _Scope) -> None:
 
 @contextmanager
 def world_scope(db, world) -> Iterator[None]:
-    """Apply ``world``'s LLM settings to everything run inside the block.
+    """Apply ``world``'s LLM settings and provider to everything run inside the block.
 
     Spend recorded inside the block is written to the world's ledger on the
     session when the block exits; the caller commits as usual. Nesting a
@@ -407,11 +411,35 @@ def world_scope(db, world) -> Iterator[None]:
     date = _today()
     usage = _load_usage(db, world.id)
     spent = float((usage.get(date) or {}).get("cost_usd", 0.0))
-    scope = _Scope(world_id=world.id, settings=get_settings(world), date=date, spent_before=spent,
-                   bots_allowed=bool((getattr(world, "world_config", None) or {}).get("bots_use_world_ai")))
+    resolved = resolve_world_provider(db, world.id)
+    has_world_provider = bool(resolved and resolved.get("ready"))
+    scope = _Scope(
+        world_id=world.id,
+        settings=get_settings(world),
+        date=date,
+        spent_before=spent,
+        bots_allowed=bool((getattr(world, "world_config", None) or {}).get("bots_use_world_ai")),
+        has_world_provider=has_world_provider,
+    )
     token = _current.set(scope)
     try:
-        yield
+        if has_world_provider and resolved:
+            from llm_abstraction.provider import world_llm_context
+
+            extra: Dict[str, Any] = {}
+            if resolved.get("api_key"):
+                extra["api_key"] = resolved["api_key"]
+            if resolved.get("api_base"):
+                extra["api_base"] = resolved["api_base"]
+            with world_llm_context(
+                world.id,
+                provider=resolved.get("provider"),
+                model=resolved.get("model"),
+                **extra,
+            ):
+                yield
+        else:
+            yield
     finally:
         _current.reset(token)
         try:
@@ -489,8 +517,209 @@ def _prices_checked() -> Optional[str]:
     return PRICES_CHECKED
 
 
-def provider_status() -> Dict[str, Any]:
+# ---------------------------------------------------------------------------
+# Per-world BYOK & managed subscription provider configuration
+# ---------------------------------------------------------------------------
+
+ACCESS_MODES = ("server_default", "managed", "byok")
+BYOK_PROVIDERS = ("anthropic", "openai", "gemini", "ollama")
+
+PROVIDER_CATALOG: Dict[str, Dict[str, Any]] = {
+    "anthropic": {
+        "id": "anthropic",
+        "label": "Anthropic",
+        "requires_key": True,
+        "models": [
+            "claude-sonnet-4-6",
+            "claude-opus-4-6",
+            "claude-haiku-4-5",
+            "claude-sonnet-4",
+            "claude-opus-4",
+        ],
+    },
+    "openai": {
+        "id": "openai",
+        "label": "OpenAI",
+        "requires_key": True,
+        "models": [
+            "gpt-5.4-mini",
+            "gpt-5.4",
+            "gpt-4.1-mini",
+            "gpt-4o",
+            "gpt-4o-mini",
+        ],
+    },
+    "gemini": {
+        "id": "gemini",
+        "label": "Google Gemini",
+        "requires_key": True,
+        "models": [
+            "gemini-2.5-flash",
+            "gemini-2.5-pro",
+            "gemini-2.5-flash-lite",
+            "gemini-2.0-flash",
+        ],
+    },
+    "ollama": {
+        "id": "ollama",
+        "label": "Local (Ollama)",
+        "requires_key": False,
+        "models": [
+            "llama3.1",
+            "qwen2.5",
+            "gemma3",
+            "long-gemma",
+        ],
+    },
+}
+
+
+def get_provider_row(db, world_id: str):
+    """Fetch the ``WorldLLMProviderDB`` row for ``world_id``, or None."""
+    if db is None:
+        return None
+    from models.core_models import WorldLLMProviderDB
+
+    try:
+        return db.query(WorldLLMProviderDB).filter(
+            WorldLLMProviderDB.world_id == world_id
+        ).first()
+    except Exception:
+        return None
+
+
+def serialize_provider_config(row) -> Dict[str, Any]:
+    """Return display-safe provider metadata. Never exposes raw API keys."""
+    from llm_abstraction.subscriptions import resolve_tier
+
+    if row is None:
+        return {
+            "access_mode": "server_default",
+            "subscription_tier": None,
+            "tier_label": None,
+            "provider": None,
+            "model": None,
+            "api_base": None,
+            "has_api_key": False,
+            "key_hint": None,
+            "last_test_ok": None,
+            "last_test_latency_ms": None,
+            "last_test_error": None,
+            "last_tested_at": None,
+        }
+    tier_info = resolve_tier(row.subscription_tier) if row.subscription_tier else None
+    return {
+        "access_mode": row.access_mode or "server_default",
+        "subscription_tier": row.subscription_tier,
+        "tier_label": tier_info["label"] if tier_info else None,
+        "provider": row.provider,
+        "model": row.model,
+        "api_base": row.api_base,
+        "has_api_key": bool(row.encrypted_api_key),
+        "key_hint": row.key_hint,
+        "last_test_ok": row.last_test_ok,
+        "last_test_latency_ms": row.last_test_latency_ms,
+        "last_test_error": row.last_test_error,
+        "last_tested_at": row.last_tested_at.isoformat() if row.last_tested_at else None,
+    }
+
+
+def resolve_world_provider(db, world_id: str) -> Optional[Dict[str, Any]]:
+    """Resolve decrypted runtime provider config for a world (internal use only)."""
+    row = get_provider_row(db, world_id)
+    if row is None or (row.access_mode or "server_default") == "server_default":
+        return None
+
+    mode = row.access_mode
+    if mode == "managed":
+        from llm_abstraction.subscriptions import resolve_tier
+
+        tier = resolve_tier(row.subscription_tier or "")
+        if tier is None:
+            return {"access_mode": "managed", "ready": False, "reason": "unknown_tier"}
+        return {
+            "access_mode": "managed",
+            "subscription_tier": tier["id"],
+            "tier_label": tier["label"],
+            "provider": tier["provider"],
+            "model": tier["model"],
+            "api_key": None,
+            "api_base": None,
+            "ready": bool(tier["available"]),
+        }
+
+    if mode == "byok":
+        provider = (row.provider or "").strip().lower()
+        if provider not in BYOK_PROVIDERS:
+            return {"access_mode": "byok", "ready": False, "reason": "invalid_provider"}
+        api_key = None
+        if row.encrypted_api_key:
+            from llm_abstraction.secrets import decrypt_secret
+
+            try:
+                api_key = decrypt_secret(row.encrypted_api_key)
+            except ValueError:
+                return {"access_mode": "byok", "provider": provider, "ready": False, "reason": "decrypt_error"}
+        requires_key = PROVIDER_CATALOG[provider]["requires_key"]
+        ready = (not requires_key) or bool(api_key)
+        return {
+            "access_mode": "byok",
+            "provider": provider,
+            "model": row.model or None,
+            "api_key": api_key,
+            "api_base": row.api_base or None,
+            "ready": ready,
+        }
+
+    return None
+
+
+def provider_status(db=None, world=None) -> Dict[str, Any]:
     """Whether an LLM provider can be reached right now, without spending."""
+    if db is not None and world is not None:
+        resolved = resolve_world_provider(db, world.id)
+        if resolved is not None:
+            mode = resolved.get("access_mode")
+            if not resolved.get("ready"):
+                return {
+                    "available": False,
+                    "access_mode": mode,
+                    "reason": resolved.get("reason") or (
+                        "tier_unavailable" if mode == "managed" else "missing_key"
+                    ),
+                }
+            try:
+                from llm_abstraction.provider import get_llm
+
+                extra: Dict[str, Any] = {}
+                if resolved.get("api_key"):
+                    extra["api_key"] = resolved["api_key"]
+                if resolved.get("api_base"):
+                    extra["api_base"] = resolved["api_base"]
+                client = get_llm(
+                    world_id=world.id,
+                    provider=resolved.get("provider"),
+                    model=resolved.get("model"),
+                    **extra,
+                )
+                prov = client.provider
+                return {
+                    "available": True,
+                    "access_mode": mode,
+                    "provider": type(prov).__name__,
+                    "model": client.model,
+                    "tier_label": resolved.get("tier_label"),
+                }
+            except Exception as exc:
+                from llm_abstraction.secrets import redact_secrets
+
+                return {
+                    "available": False,
+                    "access_mode": mode,
+                    "reason": "no_provider",
+                    "detail": redact_secrets(str(exc), (resolved.get("api_key"),)),
+                }
+
     if not env_enabled():
         return {"available": False, "reason": "disabled_on_server"}
     try:
@@ -514,11 +743,13 @@ def usage_report(db, world, days: int = 7) -> Dict[str, Any]:
     # little for another call, so the day is on templates.
     stopped_short = int(today_entry.get("refused_calls", 0)) > 0
     reached = budget is not None and (spent >= budget or stopped_short)
-    status = provider_status()
+    status = provider_status(db=db, world=world)
+    provider_row = get_provider_row(db, world.id)
     active = settings["mode"] != "off" and status["available"]
     return {
         "world_id": world.id,
         "settings": settings,
+        "provider_config": serialize_provider_config(provider_row),
         "server_enabled": env_enabled(),
         "provider": status,
         # True when the world wants the LLM but will get templates instead.

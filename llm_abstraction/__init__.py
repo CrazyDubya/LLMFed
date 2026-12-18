@@ -17,7 +17,9 @@ from .provider import (
     TokenBudget,
     estimate_cost,
     get_llm,
+    invalidate_world_llm,
     reset_llm,
+    world_llm_context,
     # Error taxonomy
     LLMError,
     LLMTransientError,
@@ -51,7 +53,9 @@ __all__ = [
     "LLMResponseCache",
     # Async
     "AsyncLLM",
-    # Singleton
+    # Singleton / world-scoped resolver
     "get_llm",
+    "invalidate_world_llm",
     "reset_llm",
+    "world_llm_context",
 ]
