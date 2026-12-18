@@ -80,8 +80,14 @@ it('lists related worlds first and shows how the two timelines differ', async ()
   expect(within(view).queryByText('Tag Titles')).toBeNull();
   expect(within(view).getByText('1 other titles have the same champion.')).toBeTruthy();
   expect(within(view).getByText('Big Dragon vs Lord Hart')).toBeTruthy();
-  expect(within(view).getByText('3-0')).toBeTruthy();
-  expect(within(view).getByText('1-2')).toBeTruthy();
+  const recordsTable = within(view).getByRole('table', { name: 'Records that differ since the split' });
+  const recordCols = within(recordsTable).getAllByRole('columnheader');
+  expect(recordCols.map(h => h.textContent)).toEqual(['Wrestler', 'Main Timeline', 'New Seed']);
+  expect(recordCols.every(h => h.getAttribute('scope') === 'col')).toBe(true);
+  const dragonHeader = within(recordsTable).getByRole('rowheader', { name: 'Big Dragon' });
+  expect(dragonHeader.getAttribute('scope')).toBe('row');
+  expect(within(recordsTable).getByRole('cell', { name: '3-0' })).toBeTruthy();
+  expect(within(recordsTable).getByRole('cell', { name: '1-2' })).toBeTruthy();
   expect(within(view).getByText('$120,000 · momentum 55 · 31.3% share')).toBeTruthy();
   expect(within(view).getByText('2026-01-15: Lord Hart won the World Title')).toBeTruthy();
 });

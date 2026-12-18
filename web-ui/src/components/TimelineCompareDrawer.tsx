@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   api,
   type FederationFinances,
@@ -7,6 +7,7 @@ import {
   type TimelineRecord,
 } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { ColHeader, DataTable, RowHeader, TableBody, TableCell, TableHead } from './ui';
 
 interface TimelineCompareDrawerProps {
   worldId: string;
@@ -22,10 +23,10 @@ function finances(f: FederationFinances | null) {
   return `${money(f.budget)} · momentum ${Math.round(f.momentum)} · ${f.market_share.toFixed(1)}% share`;
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, headingId, children }: { title: string; headingId?: string; children: React.ReactNode }) {
   return (
     <section className="space-y-1.5">
-      <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-400">{title}</h4>
+      <h4 id={headingId} className="text-xs font-semibold uppercase tracking-wide text-gray-400">{title}</h4>
       {children}
     </section>
   );
@@ -47,6 +48,7 @@ function SideBySide({ a, b, labels }: { a: React.ReactNode; b: React.ReactNode; 
 }
 
 export function ComparisonView({ result }: { result: TimelineComparison }) {
+  const recordsHeadingId = useId();
   const [copied, setCopied] = useState<'idle' | 'done' | 'failed'>('idle');
   const labels: [string, string] = [result.world_a.name, result.world_b.name];
   const first = result.first_divergence;
@@ -146,25 +148,25 @@ export function ComparisonView({ result }: { result: TimelineComparison }) {
       </Section>
 
       {result.records.length > 0 && (
-        <Section title="Records that differ since the split">
-          <table className="w-full text-sm">
-            <thead>
+        <Section title="Records that differ since the split" headingId={recordsHeadingId}>
+          <DataTable aria-labelledby={recordsHeadingId} className="text-sm">
+            <TableHead>
               <tr className="text-xs text-gray-500 text-left">
-                <th className="font-normal">Wrestler</th>
-                <th className="font-normal text-amber-300 truncate">{labels[0]}</th>
-                <th className="font-normal text-sky-300 truncate">{labels[1]}</th>
+                <ColHeader className="font-normal">Wrestler</ColHeader>
+                <ColHeader className="font-normal text-amber-300 truncate">{labels[0]}</ColHeader>
+                <ColHeader className="font-normal text-sky-300 truncate">{labels[1]}</ColHeader>
               </tr>
-            </thead>
-            <tbody>
+            </TableHead>
+            <TableBody>
               {result.records.map(r => (
                 <tr key={r.name} className="text-gray-300">
-                  <td className="truncate pr-2">{r.name}</td>
-                  <td>{record(r.a)}</td>
-                  <td>{record(r.b)}</td>
+                  <RowHeader className="truncate pr-2">{r.name}</RowHeader>
+                  <TableCell>{record(r.a)}</TableCell>
+                  <TableCell>{record(r.b)}</TableCell>
                 </tr>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </DataTable>
         </Section>
       )}
 
