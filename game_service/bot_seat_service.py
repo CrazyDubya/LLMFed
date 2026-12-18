@@ -211,7 +211,9 @@ def _write_patterns(world_id: str, federation_id: str) -> List[tuple[set, re.Pat
     return [(methods, re.compile(pattern + r"/?")) for methods, pattern in rules]
 
 
-_READ_DENIED = re.compile(r"/game/(auth|snapshots|bots/manage)(/.*)?|/game/worlds/[^/]+/(bots|invites)(/.*)?")
+_READ_DENIED = re.compile(
+    r"/game/(auth|snapshots|bots/manage|analytics/llm-usage)(/.*)?|/game/worlds/[^/]+/(bots|invites)(/.*)?"
+)
 
 
 def allowed(method: str, path: str, world_id: str, federation_id: Optional[str]) -> bool:
