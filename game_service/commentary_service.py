@@ -599,8 +599,12 @@ def ensure_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
             # Run build_commentary (and character_agent._llm_call) with no lock held.
             data = build_commentary(db, match, show=show, fed=fed, allow_llm=allow_llm)
             if commit:
-                # Close the read snapshot before acquiring a write transaction in WAL mode.
+                # Preserve newly staged records (e.g. llm_tape entries from build_commentary)
+                # while closing the read snapshot before acquiring a write transaction in WAL mode.
+                pending_new = list(db.new)
                 db.rollback()
+                if pending_new:
+                    db.add_all(pending_new)
             written = db.query(MatchDB).filter(
                 MatchDB.id == match_id, MatchDB.commentary.is_(None),
             ).update({MatchDB.commentary: data}, synchronize_session=False)

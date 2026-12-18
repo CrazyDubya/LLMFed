@@ -13,7 +13,7 @@ from models.game_models import (
     TagTeamDB, PPVEventDB, ShowSegmentDB,
 )
 from game_service.show_service import lock_show_query
-from game_service.show_simulation_service import simulate_show
+from game_service.show_simulation_service import release_lock_for_llm_scope, simulate_show
 from game_service.tag_team_data import generate_tag_team_name
 from game_service.ticker_query_helpers import (
     get_active_wrestlers, get_npc_federations, get_active_federations,
@@ -149,7 +149,7 @@ class WorldTicker:
                 # The world's LLM settings (mode, daily budget) apply to everything
                 # the tick runs; its LLM spend is written to the world's ledger
                 # before each day's commit.
-                with llm_policy.world_scope(self.db, self.world):
+                with llm_policy.world_scope(self.db, self.world), release_lock_for_llm_scope(True):
                     results.append(self._tick_one_day())
                 self.db.commit()
             if results:
@@ -575,9 +575,7 @@ class WorldTicker:
         shows = lock_show_query(pending).order_by(ShowDB.game_date, ShowDB.id).all()
 
         for show in shows:
-            result = simulate_show(
-                self.db, show, self.world, self._log_event, release_lock_for_llm=True,
-            )
+            result = simulate_show(self.db, show, self.world, self._log_event)
             self.events.extend(result.get("events", []))
 
     # ------------------------------------------------------------------

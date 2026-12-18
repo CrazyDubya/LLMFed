@@ -5,10 +5,12 @@ Contains all logic for simulating a single show: match simulation,
 promo evaluation, card psychology, viewership, and news generation.
 """
 
+from contextlib import contextmanager
+import contextvars
 import threading
 import logging
 import random
-from typing import Callable, List
+from typing import Callable, Iterator, List
 
 from sqlalchemy.orm import Session
 
@@ -36,6 +38,19 @@ logger = logging.getLogger(__name__)
 
 _service_registry: dict = {}
 _service_lock = threading.Lock()
+_release_lock_for_llm_var: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "llmfed_release_lock_for_llm", default=False,
+)
+
+
+@contextmanager
+def release_lock_for_llm_scope(enabled: bool = True) -> Iterator[None]:
+    """Enable releasing DB write locks before LLM calls within this execution scope."""
+    token = _release_lock_for_llm_var.set(enabled)
+    try:
+        yield
+    finally:
+        _release_lock_for_llm_var.reset(token)
 
 _SERVICE_LOADERS = {
     "match_engine": lambda: __import__("core_engine.match_engine", fromlist=["match_engine"]),
@@ -123,6 +138,7 @@ def simulate_show(
     -------
     dict with ``attendance``, ``overall_rating``, ``events`` list.
     """
+    release_lock_for_llm = release_lock_for_llm or _release_lock_for_llm_var.get()
     if not _get_show_service().lock_open_show(db, show.id):
         return {"attendance": show.attendance, "overall_rating": show.overall_rating, "events": []}
 
@@ -205,6 +221,7 @@ def run_segment(
     *, release_lock_for_llm: bool = False,
 ):
     """Run one segment and move ``state`` on. Returns the segment's events and any title change."""
+    release_lock_for_llm = release_lock_for_llm or _release_lock_for_llm_var.get()
     events: List[str] = []
     title_change = None
     alignment_turns: list[GameNarrativeLogDB] = []
@@ -287,6 +304,7 @@ def finish_show(
     *, release_lock_for_llm: bool = False,
 ) -> dict:
     """The show's totals once every segment has run: rating, crowd, money, news and fan voice."""
+    release_lock_for_llm = release_lock_for_llm or _release_lock_for_llm_var.get()
     from game_service import briefcase_service
     state.pop("refresh_card", None)
     briefcase_service.after_show(db, show)
