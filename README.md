@@ -329,7 +329,7 @@ python -m pytest tests/ --cov=. --cov-report=html
 
 ## 🗺️ Roadmap and current status
 
-`web-ui/` is the supported frontend candidate; `frontend/` is retained as a legacy static UI. The production hosting and backend-origin contract still need verification.
+`web-ui/` is the repository frontend. The production hosting and backend-origin contract still need verification.
 
 For the consolidated list of verified limitations, release blockers, and active priorities, see [docs/STATUS.md](docs/STATUS.md). Long-term product ideas are collected in [docs/ENHANCEMENT_PROPOSAL.md](docs/ENHANCEMENT_PROPOSAL.md); that document is not the active sprint plan.
 
