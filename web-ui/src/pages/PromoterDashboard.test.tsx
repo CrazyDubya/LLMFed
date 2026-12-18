@@ -1239,3 +1239,76 @@ it('keeps the shared-world panels on the World screen instead of under every scr
   // A solo world keeps the day buttons on every screen.
   expect(screen.getByRole('button', { name: 'Next Day' })).toBeTruthy();
 });
+
+it('opens the Analytics screen at /promoter/analytics, highlights it in the sidebar, and refreshes when advancing a day', async () => {
+  let currentDate = '2026-06-14';
+  let currentTick = 165;
+  const fetchMock = vi.fn(async (path: string) => {
+    if (path === '/game/auth/me') return Response.json({ id: 'analytics-user', username: 'promoter' });
+    if (path === '/game/federations/analytics-fed') return Response.json({ name: 'Ironclad Pro Wrestling', budget: 482500, prestige: 74 });
+    if (path === '/game/worlds/analytics-world') return Response.json({ id: 'analytics-world', name: 'Ironclad Universe', current_game_date: currentDate, current_tick: currentTick });
+    if (path === '/game/worlds/analytics-world/tick?days=1') {
+      currentDate = '2026-06-15';
+      currentTick = 166;
+      return Response.json({ current_tick: currentTick, current_game_date: currentDate });
+    }
+    if (path === '/game/analytics/world/analytics-world/summary') {
+      return Response.json({
+        world_id: 'analytics-world',
+        name: 'Ironclad Universe',
+        game_date: currentDate,
+        tick: currentTick,
+        federations: 4,
+        wrestlers: 68,
+        active_contracts: 54,
+        shows_completed: 42,
+        total_matches: 218,
+        active_storylines: 9,
+      });
+    }
+    if (path === '/game/analytics/world/analytics-world/federation/analytics-fed') {
+      return Response.json({
+        federation_id: 'analytics-fed',
+        name: 'Ironclad Pro Wrestling',
+        roster_count: 18,
+        balance: 482500,
+        shows_completed: 14,
+        avg_show_rating: 4.12,
+        avg_tv_rating: 3.85,
+        avg_gate_revenue: 42800,
+        total_gate_revenue: 599200,
+      });
+    }
+    if (path.startsWith('/game/analytics/world/analytics-world/match-quality')) {
+      return Response.json({ total_matches: 10, avg_rating: 4.0, min_rating: 3.0, max_rating: 4.5, distribution: { '4.0': 10 } });
+    }
+    if (path.startsWith('/game/analytics/world/analytics-world/leaderboard')) {
+      return Response.json([]);
+    }
+    if (path === '/game/analytics/llm-usage') {
+      return Response.json({ request_count: 5, lifetime_request_count: 5, lifetime_cost_usd: 0.05, hard_limit_usd: 5.0 });
+    }
+    return Response.json(path.endsWith('/audience') ? { current: null, shows: [] } : []);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('1024px'),
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  Object.entries({ token: 'test-token', worldId: 'analytics-world', federationId: 'analytics-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter/analytics');
+  render(<App />);
+
+  await screen.findByRole('heading', { name: 'Analytics' });
+  const nav = within(screen.getByRole('navigation', { name: 'Promoter screens' }));
+  expect(nav.getByRole('link', { name: 'Analytics' }).getAttribute('aria-current')).toBe('page');
+  expect(await screen.findByText('2026-06-14 (Tick 165)')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Next Day' }));
+  expect(await screen.findByText('2026-06-15 (Tick 166)')).toBeTruthy();
+});
+
