@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type BookerAsk, type BookerTalkView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import ProvenanceBadge from './ProvenanceBadge';
 
 interface BookerTalkPanelProps {
   worldId: string;
@@ -123,7 +124,10 @@ export default function BookerTalkPanel({ worldId, wrestlerId, dayKey }: BookerT
               </p>
               {t.words && <p className="text-xs text-gray-300">You said: &ldquo;{t.words}&rdquo;</p>}
               {t.reply ? (
-                <p className="text-xs text-white">{t.booker ?? 'The booker'}: &ldquo;{t.reply}&rdquo;</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs text-white">{t.booker ?? 'The booker'}: &ldquo;{t.reply}&rdquo;</p>
+                  <ProvenanceBadge writtenByAi={t.voiced_by_ai} />
+                </div>
               ) : !t.answered && (
                 <p className="text-xs text-gray-500">{t.booker_is_player ? 'Your promoter will answer.' : 'No answer yet.'}</p>
               )}

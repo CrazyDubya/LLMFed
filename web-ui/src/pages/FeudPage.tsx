@@ -5,6 +5,7 @@ import { recordLine } from '../utils/feud';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 import { useGame } from '../context/GameContext';
+import ProvenanceBadge from '../components/ProvenanceBadge';
 import WrestlerLink from '../components/WrestlerLink';
 
 const KIND_LABEL: Record<string, string> = {
@@ -57,7 +58,12 @@ export default function FeudPage() {
           <section aria-label="Previously on" className="space-y-2">
             {story.packages.map(pkg => (
               <blockquote key={pkg.show_id} className="border-l-2 border-amber-500 pl-3 text-sm text-gray-200">
-                <p className="text-xs text-gray-400 mb-1">Before {pkg.show_name} ({pkg.date})</p>
+                <div className="flex flex-wrap items-center gap-2 mb-1">
+                  <p className="text-xs text-gray-400">Before {pkg.show_name} ({pkg.date})</p>
+                  {(pkg.source === 'llm' || pkg.source === 'template') && (
+                    <ProvenanceBadge source={pkg.source} />
+                  )}
+                </div>
                 {pkg.text}
               </blockquote>
             ))}
