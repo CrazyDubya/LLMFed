@@ -2875,58 +2875,58 @@ export const api = {
 
   // Booker's assistant
   getWorkshop: (federationId: string, signal?: AbortSignal) =>
-    request<WorkshopView>(`/game/federations/${encodeURIComponent(federationId)}/workshop`, { signal }),
+    request<WorkshopView>(`/federations/${encodeURIComponent(federationId)}/workshop`, { signal }),
 
   createWrestler: (federationId: string, data: NewWrestlerRequest) =>
     request<WorkshopView & { wrestler: WorkshopWrestler }>(
-      `/game/federations/${encodeURIComponent(federationId)}/wrestlers`,
+      `/federations/${encodeURIComponent(federationId)}/wrestlers`,
       { method: 'POST', body: JSON.stringify(data) }),
 
   editWrestler: (federationId: string, wrestlerId: string, data: WrestlerEditRequest) =>
     request<{ wrestler: WorkshopWrestler }>(
-      `/game/federations/${encodeURIComponent(federationId)}/wrestlers/${encodeURIComponent(wrestlerId)}`,
+      `/federations/${encodeURIComponent(federationId)}/wrestlers/${encodeURIComponent(wrestlerId)}`,
       { method: 'PATCH', body: JSON.stringify(data) }),
 
   createTitle: (federationId: string, data: TitleRequest) =>
-    request<{ title: WorkshopTitle }>(`/game/federations/${encodeURIComponent(federationId)}/championships`,
+    request<{ title: WorkshopTitle }>(`/federations/${encodeURIComponent(federationId)}/championships`,
       { method: 'POST', body: JSON.stringify(data) }),
 
   editTitle: (federationId: string, titleId: string, data: TitleRequest) =>
     request<{ title: WorkshopTitle }>(
-      `/game/federations/${encodeURIComponent(federationId)}/championships/${encodeURIComponent(titleId)}`,
+      `/federations/${encodeURIComponent(federationId)}/championships/${encodeURIComponent(titleId)}`,
       { method: 'PATCH', body: JSON.stringify(data) }),
 
   retireTitle: (federationId: string, titleId: string) =>
     request<WorkshopView>(
-      `/game/federations/${encodeURIComponent(federationId)}/championships/${encodeURIComponent(titleId)}/retire`,
+      `/federations/${encodeURIComponent(federationId)}/championships/${encodeURIComponent(titleId)}/retire`,
       { method: 'POST' }),
 
   exportRoster: (federationId: string) =>
-    request<RosterFile>(`/game/federations/${encodeURIComponent(federationId)}/roster/export`),
+    request<RosterFile>(`/federations/${encodeURIComponent(federationId)}/roster/export`),
 
   importRoster: (federationId: string, file: RosterFile) =>
     request<WorkshopView & { report: ImportReport }>(
-      `/game/federations/${encodeURIComponent(federationId)}/roster/import`,
+      `/federations/${encodeURIComponent(federationId)}/roster/import`,
       { method: 'POST', body: JSON.stringify(file) }),
 
   getBriefcase: (federationId: string, signal?: AbortSignal) =>
-    request<BriefcaseView>(`/game/federations/${encodeURIComponent(federationId)}/briefcase`, { signal }),
+    request<BriefcaseView>(`/federations/${encodeURIComponent(federationId)}/briefcase`, { signal }),
 
   cashInBriefcase: (federationId: string, showId: string) =>
-    request<BriefcaseView>(`/game/federations/${encodeURIComponent(federationId)}/briefcase/cash-in`,
+    request<BriefcaseView>(`/federations/${encodeURIComponent(federationId)}/briefcase/cash-in`,
       { method: 'POST', body: JSON.stringify({ show_id: showId }) }),
 
   getInterviews: (showId: string, signal?: AbortSignal) =>
-    request<InterviewView>(`/game/shows/${encodeURIComponent(showId)}/interviews`, { signal }),
+    request<InterviewView>(`/shows/${encodeURIComponent(showId)}/interviews`, { signal }),
 
   draftInterview: (showId: string, body: InterviewRequest) =>
     request<{ content: string; written_by: 'ai' | 'template' }>(
-      `/game/shows/${encodeURIComponent(showId)}/interviews/draft`,
+      `/shows/${encodeURIComponent(showId)}/interviews/draft`,
       { method: 'POST', body: JSON.stringify(body) }),
 
   cutInterview: (showId: string, body: InterviewRequest & { content: string }) =>
     request<InterviewView & { interview: PostMatchInterview }>(
-      `/game/shows/${encodeURIComponent(showId)}/interviews`,
+      `/shows/${encodeURIComponent(showId)}/interviews`,
       { method: 'POST', body: JSON.stringify(body) }),
 
   getAssistant: (fedId: string, signal?: AbortSignal) =>
