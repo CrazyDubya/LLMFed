@@ -7,7 +7,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from api_gateway.security import create_access_token
-from game_service import angle_service, surprise_service
+from game_service import angle_service, rng, surprise_service
 from models.db_models import Base
 from models.game_models import (
     ContractDB, GameFederationDB, GameNarrativeLogDB, GameWrestlerDB, ShowDB, ShowSegmentDB, UserDB,
@@ -192,8 +192,8 @@ def test_leak_rolls_are_repeatable_and_leave_random_alone(db):
     random.seed(5)
     surprise_service.tick(db, world, "2026-03-02", lambda *a, **k: None)
     assert random.random() == expected
-    first = surprise_service._roll(world, "surprise-leak:x:2026-03-02")
-    assert surprise_service._roll(world, "surprise-leak:x:2026-03-02") == first
+    first = rng.isolated_roll(world, "surprise-leak:x:2026-03-02", unseeded_fallback="derive")
+    assert rng.isolated_roll(world, "surprise-leak:x:2026-03-02", unseeded_fallback="derive") == first
 
 
 def test_ai_booker_can_spring_a_return(db):

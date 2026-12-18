@@ -17,13 +17,13 @@ branch makes the same calls.
 
 from __future__ import annotations
 
-import random
-from datetime import date, timedelta
 from typing import Callable, Optional
 
 from sqlalchemy.orm import Session
 
 from game_service import rng
+from game_service.dates import days_after
+from game_service.formatting import format_usd
 from game_service.persona_service import ARCHETYPE_VOICE_STYLES, ARCHETYPES, get_active_gimmick
 from models.game_models import (
     CareerMoveDB, CareerProfileDB, ChampionshipHistoryDB, ContractDB, GameFederationDB,
@@ -79,19 +79,6 @@ HURT_CONDITION_CAP = 60
 
 def _clamp(value: int, low: int = 0, high: int = 100) -> int:
     return max(low, min(high, value))
-
-
-def _days_after(game_date: str, days: int) -> str:
-    return (date.fromisoformat(game_date) + timedelta(days=days)).isoformat()
-
-
-def _money(amount: float) -> str:
-    return f"${amount:,.0f}"
-
-
-def _roll(world: WorldDB, label: str) -> float:
-    with rng.seeded(rng.world_seed(world), label, world.id):
-        return random.random()
 
 
 def wrestler_player(db: Session, world_id: str, user_id: str) -> Optional[PlayerDB]:
@@ -172,7 +159,7 @@ def next_pitch_date(db: Session, wrestler_id: str) -> Optional[str]:
     ).order_by(CareerMoveDB.decided_date.desc()).first()
     if last is None or not last.decided_date:
         return None
-    return _days_after(last.decided_date, PITCH_COOLDOWN_DAYS)
+    return days_after(last.decided_date, PITCH_COOLDOWN_DAYS)
 
 
 def pending_pitch(db: Session, wrestler_id: str) -> Optional[CareerMoveDB]:
@@ -184,7 +171,7 @@ def pending_pitch(db: Session, wrestler_id: str) -> Optional[CareerMoveDB]:
 def booker_score(world: WorldDB, w: GameWrestlerDB, current: Optional[GimmickHistoryDB]) -> int:
     """How keen an AI booker is on a pitch, 0 to 100. They approve at 50 or more."""
     staleness = (current.staleness or 0) if current else 50
-    noise = int((_roll(world, f"career-pitch:{stable_key(w.id)}:{world.current_game_date}") - 0.5) * 30)
+    noise = int((rng.roll(world, f"career-pitch:{stable_key(w.id)}:{world.current_game_date}") - 0.5) * 30)
     score = 50 + staleness // 2 - 10 * (w.gimmick_changes or 0) + ((w.morale or 50) - 50) // 2 + noise
     return _clamp(score)
 
@@ -321,12 +308,12 @@ def counter_terms(db: Session, wrestler_id: str, world: Optional[WorldDB], defau
     put_off = False
     if agent["put_off"] and world is not None:
         label = f"career-agent:{stable_key(wrestler_id)}:{world.current_game_date}"
-        put_off = _roll(world, label) < agent["put_off"]
+        put_off = rng.roll(world, label) < agent["put_off"]
     return max(default_room, agent["room"]), put_off, agent["fee"]
 
 
 def agent_fee_line(fee: float, salary: float) -> str:
-    return f" Your agent takes {_money(salary * fee)} a week." if fee else ""
+    return f" Your agent takes {format_usd(salary * fee)} a week." if fee else ""
 
 
 # ---------------------------------------------------------------------------
@@ -374,7 +361,7 @@ def _matches_on(db: Session, wrestler_id: str, game_date: str) -> int:
 
 def next_gig_date(db: Session, wrestler_id: str) -> Optional[str]:
     last = _last(db, wrestler_id, "gig")
-    return _days_after(last.move_date, GIG_COOLDOWN_DAYS) if last else None
+    return days_after(last.move_date, GIG_COOLDOWN_DAYS) if last else None
 
 
 def side_gig(db: Session, world: WorldDB, wrestler_id: str, kind: str) -> CareerMoveDB:
@@ -392,8 +379,8 @@ def side_gig(db: Session, world: WorldDB, wrestler_id: str, kind: str) -> Career
         raise ValueError(f"Nobody calls for a {gig['title'].lower()} below popularity {gig['min_popularity']}.")
     p = profile(db, world, w.id)
     money, pop = gig["money"], gig["popularity"]
-    outcome = f"{gig['title']}: {_money(money)}"
-    if kind == "podcast" and _roll(world, f"career-gig:{stable_key(w.id)}:{world.current_game_date}") < PODCAST_RISK:
+    outcome = f"{gig['title']}: {format_usd(money)}"
+    if kind == "podcast" and rng.roll(world, f"career-gig:{stable_key(w.id)}:{world.current_game_date}") < PODCAST_RISK:
         pop = -2
         w.morale = _clamp((w.morale or 50) - 3)
         outcome += ", but you said too much and the clip is everywhere"
@@ -436,7 +423,7 @@ def post(db: Session, world: WorldDB, wrestler_id: str, text: str, tone: str,
             raise ValueError("Wrestler not found")
     stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == w.id).first()
     talk = ((stats.charisma or 50) + (stats.mic_skill or 50)) // 2 if stats else 50
-    roll = _roll(world, f"career-post:{stable_key(w.id)}:{world.current_game_date}")
+    roll = rng.roll(world, f"career-post:{stable_key(w.id)}:{world.current_game_date}")
     engagement = _clamp(talk // 2 + (w.popularity or 50) // 3 + int(roll * 25))
     controversy = _clamp(35 + int(roll * 30)) if tone == "callout" else 0
     viral = engagement >= 80
@@ -521,10 +508,10 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> li
                 p.hurt_matches = (p.hurt_matches or 0) + matches
                 w.popularity = _clamp((w.popularity or 50) + 1)
                 risk = HURT_BASE_RISK + HURT_RISK_STEP * (p.hurt_matches - 1)
-                if _roll(world, f"career-hurt:{stable_key(w.id)}:{game_date}") < risk:
-                    extra = 14 + int(_roll(world, f"career-hurt-weeks:{stable_key(w.id)}:{game_date}") * 29)
+                if rng.roll(world, f"career-hurt:{stable_key(w.id)}:{game_date}") < risk:
+                    extra = 14 + int(rng.roll(world, f"career-hurt-weeks:{stable_key(w.id)}:{game_date}") * 29)
                     w.is_injured = True
-                    w.injury_return_date = _days_after(p.hurt_until, extra)
+                    w.injury_return_date = days_after(p.hurt_until, extra)
                     p.hurt_until, p.hurt_matches = None, 0
                     log_event("injury", f"{w.name} made the injury worse working hurt. Out until "
                               f"{w.injury_return_date}.", [w.id], importance=6)

@@ -22,12 +22,13 @@ opener from the digest itself; otherwise a template does.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
 from game_service import league_clock, llm_policy
+from game_service.formatting import format_usd
 from models.core_models import PlayerDB, WorldDB
 from models.federation_models import ContractRenewalDB, GameFederationDB, TalentOfferDB
 from models.wrestler_models import ContractDB, GameWrestlerDB
@@ -76,10 +77,6 @@ def _names(db: Session, ids) -> Dict[str, str]:
     if not ids:
         return {}
     return dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(GameWrestlerDB.id.in_(ids)).all())
-
-
-def _money(amount: Optional[float]) -> str:
-    return f"${amount:,.0f}" if amount is not None else "an unknown sum"
 
 
 def _show_lines(db: Session, world_id: str, federation_id: str, since: str, until: str) -> List[str]:
@@ -154,7 +151,10 @@ def _lost_lines(db: Session, world_id: str, federation_id: str, since: str, unti
     for offer in offers:
         name = names.get(offer.wrestler_id, "a wrestler")
         how = "turned down" if offer.status == "rejected" else "ran out on"
-        lines.append(f"Your offer to {name} ({_money(offer.salary_offered)} a week): they {how} it.")
+        lines.append(
+            f"Your offer to {name} ({format_usd(offer.salary_offered, none_text='an unknown sum')} a week): "
+            f"they {how} it."
+        )
     return lines
 
 
@@ -193,7 +193,9 @@ def _waiting_lines(db: Session, world_id: str, player: PlayerDB, today: str) -> 
         ).order_by(TalentOfferDB.offered_date, TalentOfferDB.id).all()
         for offer, fed_name in offers:
             until = f", open until {offer.expires_date}" if offer.expires_date else ""
-            lines.append(f"{fed_name} offered you {_money(offer.salary_offered)} a week{until}.")
+            lines.append(
+                f"{fed_name} offered you {format_usd(offer.salary_offered, none_text='an unknown sum')} a week{until}."
+            )
     return lines
 
 

@@ -29,6 +29,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from game_service.formatting import format_usd
 from models.game_models import ContractDB, GameFederationDB, GameNarrativeLogDB, PlayerDB, WorldDB
 
 SETTING = "league_rules"
@@ -136,10 +137,6 @@ def standing(db: Session, federation_id: str) -> Tuple[int, float]:
     return int(count or 0), float(payroll or 0.0)
 
 
-def _money(amount: float) -> str:
-    return f"${amount:,.0f}"
-
-
 def _fed_name(db: Session, federation_id: str) -> str:
     fed = db.get(GameFederationDB, federation_id)
     return (fed.short_name or fed.name) if fed else "That promotion"
@@ -162,8 +159,8 @@ def check(db: Session, world: Optional[WorldDB], federation_id: Optional[str], *
             f"{r['roster_min']}.")
     if add_salary > 0 and r["salary_cap"] is not None and payroll + add_salary > r["salary_cap"] + 0.005:
         raise LeagueRuleError(
-            f"League rules: {name}'s payroll would be {_money(payroll + add_salary)} a week, over the "
-            f"{_money(r['salary_cap'])} cap.")
+            f"League rules: {name}'s payroll would be {format_usd(payroll + add_salary)} a week, over the "
+            f"{format_usd(r['salary_cap'])} cap.")
 
 
 def _month_day(game_date: str) -> Optional[str]:

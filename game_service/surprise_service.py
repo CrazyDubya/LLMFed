@@ -24,13 +24,12 @@ debut or return gains popularity from it.
 
 from __future__ import annotations
 
-import random
-from datetime import date
 from typing import Callable, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
 from game_service import rng
+from game_service.dates import safe_days_between
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, ShowDB, ShowSegmentDB, WorldDB,
 )
@@ -55,21 +54,6 @@ POPULARITY_PER_POP = 1 / 5
 LEGEND_FEE_PER_POPULARITY = 100.0
 
 
-def _roll(world: Optional[WorldDB], label: str) -> float:
-    """A draw from the world seed that leaves the shared random stream alone."""
-    seed = rng.world_seed(world) if world is not None else None
-    if seed is None:  # unseeded worlds still differ from one another
-        label = f"{label}:{world.id if world is not None else ''}"
-    return random.Random(rng.derive(seed or 0, label)).random()
-
-
-def _days(start: str, end: str) -> Optional[int]:
-    try:
-        return (date.fromisoformat(end) - date.fromisoformat(start)).days
-    except (TypeError, ValueError):
-        return None
-
-
 def _contract(db: Session, wrestler_id: str, federation_id: str) -> Optional[ContractDB]:
     return db.query(ContractDB).filter(
         ContractDB.wrestler_id == wrestler_id, ContractDB.federation_id == federation_id,
@@ -89,7 +73,7 @@ def kind_for(db: Session, wrestler: GameWrestlerDB, federation_id: str, game_dat
     last = wrestler.last_booked_date
     if last is None or (contract.start_date and last < contract.start_date):
         return "debut"
-    away = _days(last, game_date)
+    away = safe_days_between(last, game_date)
     if away is not None and away >= RETURN_DAYS:
         return "return"
     return None
@@ -121,7 +105,7 @@ def book(db: Session, show: ShowDB, kind: str, wrestler_id: str, target_wrestler
     if surprise is None:
         raise ValueError(why_not(db, wrestler, federation_id, show.game_date))
     world = db.get(WorldDB, show.world_id)
-    lead = _days(world.current_game_date, show.game_date) if world else None
+    lead = safe_days_between(world.current_game_date, show.game_date) if world else None
     if lead is not None and lead > MAX_LEAD_DAYS:
         raise ValueError(f"Book a surprise at most {MAX_LEAD_DAYS} days ahead; secrets don't keep longer.")
     if any((surprise_of(s) or {}).get("wrestler_id") == wrestler_id for s in planned(db, show.world_id)):
@@ -174,7 +158,11 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> Li
         if show is None or show.game_date < game_date:
             continue
         chance, writer = leak_chance(db, world.id, info["federation_id"])
-        if _roll(world, f"surprise-leak:{stable_key(seg.id)}:{game_date}") >= chance:
+        if rng.isolated_roll(
+            world,
+            f"surprise-leak:{stable_key(seg.id)}:{game_date}",
+            unseeded_fallback="derive",
+        ) >= chance:
             continue
         wrestler = db.get(GameWrestlerDB, info["wrestler_id"])
         fed = db.get(GameFederationDB, info["federation_id"])
@@ -234,7 +222,7 @@ def prepare(db: Session, seg: ShowSegmentDB, show: ShowDB) -> None:
                    "interview": f" and calls out {target.name}"}.get(kind, "")
     seg.description = opener
     if info["type"] == "return" and wrestler.last_booked_date:
-        info = {**info, "away_days": _days(wrestler.last_booked_date, show.game_date)}
+        info = {**info, "away_days": safe_days_between(wrestler.last_booked_date, show.game_date)}
         seg.angle = {**seg.angle, "surprise": info}
 
 
@@ -297,7 +285,7 @@ def npc_pick(db: Session, show: ShowDB, used: set) -> Optional[Tuple[GameWrestle
         if wrestler.id in used or wrestler.id in taken or (wrestler.popularity or 0) < 50:
             continue
         last = wrestler.last_booked_date
-        away = _days(last, show.game_date) if last else None
+        away = safe_days_between(last, show.game_date) if last else None
         fresh = last is None or (signed and last < signed)
         if not fresh and (away is None or away < RETURN_DAYS):
             continue
@@ -307,7 +295,11 @@ def npc_pick(db: Session, show: ShowDB, used: set) -> Optional[Tuple[GameWrestle
 
 
 def npc_surprise(db: Session, show: ShowDB, used: set, position: int) -> Optional[ShowSegmentDB]:
-    if _roll(db.get(WorldDB, show.world_id), f"npc-surprise:{stable_key(show.id)}") >= NPC_CHANCE:
+    if rng.isolated_roll(
+        db.get(WorldDB, show.world_id),
+        f"npc-surprise:{stable_key(show.id)}",
+        unseeded_fallback="derive",
+    ) >= NPC_CHANCE:
         return None
     pick = npc_pick(db, show, used)
     if pick is None:
