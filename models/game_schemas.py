@@ -811,6 +811,13 @@ class ShowSegmentResponse(BaseModel):
     surprise_type: Optional[str] = None
     surprise_leaked: Optional[bool] = None
     surprise_pop: Optional[int] = None
+    # Match booking details (populated for match segments so the card builder can edit in place).
+    match_type: Optional[str] = None
+    stipulation: Optional[str] = None
+    is_title_match: Optional[bool] = None
+    championship_id: Optional[str] = None
+    planned_winner_id: Optional[str] = None
+    planned_finish: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -822,6 +829,28 @@ class AngleBookingRequest(BaseModel):
     description: Optional[str] = Field(default=None, max_length=300)
     # Keep the lead's name off the card until the show runs: a debut, a return or a legend.
     surprise: bool = False
+
+
+class SegmentUpdateRequest(BaseModel):
+    """In-place update payload for an uncompleted match, promo, or angle segment."""
+    # Match fields
+    participant_ids: Optional[List[str]] = Field(default=None, min_length=2)
+    match_type: Optional[MatchType] = None
+    stipulation: Optional[str] = Field(default=None, max_length=100)
+    is_title_match: Optional[bool] = None
+    championship_id: Optional[str] = None
+    planned_winner_id: Optional[str] = None
+    planned_finish: Optional[str] = Field(default=None, max_length=30)
+    # Promo / Angle fields
+    wrestler_id: Optional[str] = None
+    target_wrestler_id: Optional[str] = None
+    promo_type: Optional[str] = Field(default=None, pattern=r"^(in_ring|backstage|interview)$")
+    turn_wrestler_id: Optional[str] = None
+    turn_alignment: Optional[Literal["face", "heel"]] = None
+    angle_kind: Optional[Literal["backstage", "interview", "attack"]] = None
+    surprise: Optional[bool] = None
+    description: Optional[str] = Field(default=None, max_length=300)
+    planned_duration_minutes: Optional[int] = Field(default=None, ge=1, le=60)
 
 
 class MatchResultResponse(BaseModel):

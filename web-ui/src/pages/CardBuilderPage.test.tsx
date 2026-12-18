@@ -703,3 +703,187 @@ it('lets the guest of a joint supershow book and remove only their own half', as
   fireEvent.click(screen.getByRole('button', { name: 'Remove Atlas vs Blaze' }));
   await waitFor(() => expect(removeSegment).toHaveBeenCalledTimes(1));
 });
+
+it('edits a booked match in place via PATCH and supports canceling edit mode cleanly', async () => {
+  vi.stubGlobal('WebSocket', class { close() {} });
+  const initialMatch = {
+    id: 'seg-m1',
+    position: 1,
+    segment_type: 'match',
+    match_id: 'm1',
+    planned_duration_minutes: 15,
+    is_completed: false,
+    participants: [
+      { wrestler_id: 'a', name: 'Atlas', role: 'competitor', team: null },
+      { wrestler_id: 'b', name: 'Blaze', role: 'competitor', team: null },
+    ],
+    match_type: 'singles',
+    stipulation: 'No DQ',
+    is_title_match: false,
+    championship_id: null,
+    planned_winner_id: 'a',
+    planned_finish: 'pinfall',
+  };
+  let currentSegments = [initialMatch];
+  const patchCalls: Array<{ path: string; body: any }> = [];
+
+  const fetchMock = vi.fn(async (...[path, options]: [string, RequestInit?]) => {
+    if (path === '/game/shows/show/card') {
+      return Response.json({
+        show: { name: 'Weekly', world_id: 'world', federation_id: 'fed', is_completed: false, is_canceled: false },
+        segments: currentSegments,
+      });
+    }
+    if (options?.method === 'PATCH' && path.startsWith('/game/shows/show/segments/')) {
+      const body = JSON.parse(String(options.body));
+      patchCalls.push({ path, body });
+      currentSegments = [{
+        ...initialMatch,
+        stipulation: body.stipulation,
+        planned_winner_id: body.planned_winner_id,
+        planned_finish: body.planned_finish,
+      }];
+      return Response.json(currentSegments[0]);
+    }
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/federations/fed/roster': [
+        { id: 'a', name: 'Atlas', popularity: 80, alignment: 'face', is_npc: true, condition: 90, is_injured: false },
+        { id: 'b', name: 'Blaze', popularity: 75, alignment: 'heel', is_npc: true, condition: 90, is_injured: false },
+        { id: 'c', name: 'Crane', popularity: 70, alignment: 'face', is_npc: true, condition: 90, is_injured: false },
+      ],
+      '/game/federations/fed/championships': [],
+    };
+    return Response.json(responses[path] ?? {});
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  const editBtn = await screen.findByRole('button', { name: 'Edit Atlas vs Blaze' });
+  fireEvent.click(editBtn);
+
+  expect(screen.getByRole('heading', { name: 'Edit Match #1' })).toBeDefined();
+  const stipInput = screen.getByLabelText<HTMLInputElement>('Stipulation (optional)');
+  expect(stipInput.value).toBe('No DQ');
+
+  // Cancel resets the form cleanly
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel editing match' }));
+  expect(screen.getByRole('heading', { name: 'Book a Match' })).toBeDefined();
+  expect(stipInput.value).toBe('');
+
+  // Re-open edit, update stipulation and finish, and save
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Atlas vs Blaze' }));
+  fireEvent.change(stipInput, { target: { value: 'Steel Cage' } });
+  fireEvent.change(screen.getByLabelText('Planned Finish'), { target: { value: 'submission' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save Match Changes (2 wrestlers)' }));
+
+  await waitFor(() => expect(patchCalls).toHaveLength(1));
+  expect(patchCalls[0]).toEqual({
+    path: '/game/shows/show/segments/seg-m1',
+    body: expect.objectContaining({
+      participant_ids: ['a', 'b'],
+      match_type: 'singles',
+      stipulation: 'Steel Cage',
+      planned_winner_id: 'a',
+      planned_finish: 'submission',
+    }),
+  });
+  await screen.findByRole('heading', { name: 'Book a Match' });
+});
+
+it('edits a booked promo and angle in place via PATCH', async () => {
+  vi.stubGlobal('WebSocket', class { close() {} });
+  const segments = [
+    {
+      id: 'seg-p1',
+      position: 1,
+      segment_type: 'promo',
+      match_id: null,
+      description: 'Promo segment',
+      planned_duration_minutes: 10,
+      is_completed: false,
+      participants: [],
+      promo_speaker: { wrestler_id: 'a', name: 'Atlas' },
+      promo_target: null,
+    },
+    {
+      id: 'seg-a1',
+      position: 2,
+      segment_type: 'backstage',
+      match_id: null,
+      description: 'Backstage: Atlas confronts Blaze',
+      planned_duration_minutes: 7,
+      is_completed: false,
+      participants: [],
+      angle_kind: 'backstage',
+      promo_speaker: { wrestler_id: 'a', name: 'Atlas' },
+      promo_target: { wrestler_id: 'b', name: 'Blaze' },
+      surprise_type: null,
+    },
+  ];
+  const patchCalls: Array<{ path: string; body: any }> = [];
+
+  const fetchMock = vi.fn(async (...[path, options]: [string, RequestInit?]) => {
+    if (path === '/game/shows/show/card') {
+      return Response.json({
+        show: { name: 'Weekly', world_id: 'world', federation_id: 'fed', is_completed: false, is_canceled: false },
+        segments,
+      });
+    }
+    if (options?.method === 'PATCH' && path.startsWith('/game/shows/show/segments/')) {
+      patchCalls.push({ path, body: JSON.parse(String(options.body)) });
+      return Response.json(segments[0]);
+    }
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/federations/fed/roster': [
+        { id: 'a', name: 'Atlas', popularity: 80, alignment: 'face', is_npc: true, condition: 90, is_injured: false },
+        { id: 'b', name: 'Blaze', popularity: 75, alignment: 'heel', is_npc: true, condition: 90, is_injured: false },
+        { id: 'c', name: 'Crane', popularity: 70, alignment: 'face', is_npc: true, condition: 90, is_injured: false },
+      ],
+      '/game/federations/fed/championships': [],
+    };
+    return Response.json(responses[path] ?? {});
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  // Edit promo
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Atlas' }));
+  expect(screen.getByText('Edit Promo #1')).toBeDefined();
+  fireEvent.change(screen.getByLabelText('Target (optional)'), { target: { value: 'c' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+  await waitFor(() => expect(patchCalls).toHaveLength(1));
+  expect(patchCalls[0]).toEqual({
+    path: '/game/shows/show/segments/seg-p1',
+    body: {
+      wrestler_id: 'a',
+      target_wrestler_id: 'c',
+      turn_wrestler_id: null,
+      turn_alignment: null,
+    },
+  });
+
+  // Edit angle
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Backstage: Atlas confronts Blaze' }));
+  expect(screen.getByText('Edit Angle #2')).toBeDefined();
+  fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'attack' } });
+  fireEvent.change(screen.getByLabelText('Target'), { target: { value: 'c' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+  await waitFor(() => expect(patchCalls).toHaveLength(2));
+  expect(patchCalls[1]).toEqual({
+    path: '/game/shows/show/segments/seg-a1',
+    body: {
+      angle_kind: 'attack',
+      wrestler_id: 'a',
+      target_wrestler_id: 'c',
+      surprise: false,
+    },
+  });
+});

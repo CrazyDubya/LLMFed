@@ -91,19 +91,20 @@ def _briefcase_match_booked(db: Session, federation_id: str, exclude_match_id: O
     return any(is_briefcase_match(m) and m.id != exclude_match_id for m in rows)
 
 
-def can_contest(db: Session, federation_id: str, today: str) -> Optional[str]:
+def can_contest(db: Session, federation_id: str, today: str, exclude_match_id: Optional[str] = None) -> Optional[str]:
     """Why this promotion can't put a briefcase on the line now, or None if it can."""
     if active(db, federation_id) is not None:
         return "Your promotion already has a briefcase out; it has to be cashed in or run out first"
     if _won_this_year(db, federation_id, today):
         return "A briefcase has already been won this year"
-    if _briefcase_match_booked(db, federation_id):
+    if _briefcase_match_booked(db, federation_id, exclude_match_id=exclude_match_id):
         return "A briefcase match is already booked"
     return None
 
 
 def check_booking(db: Session, show: ShowDB, match_type: str, stipulation: Optional[str],
-                  wrestler_count: int, is_title_match: bool) -> None:
+                  wrestler_count: int, is_title_match: bool,
+                  exclude_match_id: Optional[str] = None) -> None:
     """Raise ValueError when a booked match would put a briefcase on the line it can't."""
     text = (stipulation or "").strip().lower()
     if text == CASH_IN_STIPULATION.lower():
@@ -117,7 +118,10 @@ def check_booking(db: Session, show: ShowDB, match_type: str, stipulation: Optio
     if wrestler_count < MIN_LADDER_SIZE:
         raise ValueError(f"A briefcase ladder match needs at least {MIN_LADDER_SIZE} wrestlers")
     world = db.get(WorldDB, show.world_id)
-    reason = can_contest(db, show.federation_id, show.game_date or (world.current_game_date if world else ""))
+    reason = can_contest(
+        db, show.federation_id, show.game_date or (world.current_game_date if world else ""),
+        exclude_match_id=exclude_match_id,
+    )
     if reason:
         raise ValueError(reason)
 

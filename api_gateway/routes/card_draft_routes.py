@@ -19,8 +19,8 @@ router = APIRouter(prefix="/game", tags=["game-card-draft"])
 
 
 class DraftSegment(BaseModel):
-    kind: Literal["match", "promo"]
-    participant_ids: List[str] = Field(default_factory=list, max_length=8)
+    kind: Literal["match", "promo", "angle"]
+    participant_ids: List[str] = Field(default_factory=list, max_length=10)
     match_type: Optional[str] = Field(default=None, max_length=30)
     stipulation: Optional[str] = Field(default=None, max_length=100)
     is_title_match: bool = False
@@ -29,6 +29,9 @@ class DraftSegment(BaseModel):
     planned_finish: Optional[str] = Field(default=None, max_length=30)
     request_id: Optional[str] = None
     wrestler_id: Optional[str] = None
+    angle_kind: Optional[Literal["backstage", "interview", "attack"]] = None
+    target_wrestler_id: Optional[str] = None
+    surprise: bool = False
 
 
 class BookDraftRequest(BaseModel):
@@ -74,6 +77,13 @@ def api_book_draft(
             raise HTTPException(status_code=422, detail="A promo needs a wrestler")
         if item.kind == "match" and len(item.participant_ids) < 2:
             raise HTTPException(status_code=422, detail="A match needs at least two wrestlers")
+        if item.kind == "angle":
+            if not item.wrestler_id:
+                raise HTTPException(status_code=422, detail="An angle needs a wrestler")
+            if not item.angle_kind:
+                raise HTTPException(status_code=422, detail="An angle needs an angle_kind")
+            if item.angle_kind in ("backstage", "attack") and not item.target_wrestler_id:
+                raise HTTPException(status_code=422, detail="A backstage confrontation or attack needs a target wrestler")
     joint = promoter_deal_service.joint_deal(db, show.id)
     if joint is not None:
         each = (joint.terms or {}).get("segments_each") or promoter_deal_service.DEFAULT_SEGMENTS_EACH

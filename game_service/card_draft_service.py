@@ -19,8 +19,8 @@ from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import intent_service, llm_policy
-from game_service import show_service
+from game_service import angle_service, intent_service, llm_policy
+from game_service import show_service, surprise_service
 from game_service.ppv_calendar_service import get_next_ppv
 from models.game_models import (
     ChampionshipDB,
@@ -100,6 +100,39 @@ def _reason(item: dict, names: Dict[str, str], feuds: List[tuple], request: Opti
             is_main_event: bool) -> str:
     if item["kind"] == "promo":
         return f"{names.get(item['wrestler_id'], 'A wrestler')} talks to the crowd between matches."
+    if item["kind"] == "angle":
+        lead = names.get(item["wrestler_id"], "A wrestler")
+        target = names.get(item["target_wrestler_id"]) if item.get("target_wrestler_id") else None
+        if item.get("surprise"):
+            surprise_type = item.get("surprise_type")
+            if surprise_type == "debut":
+                opener = f"Secret debut: {lead} arrives"
+            elif surprise_type == "return":
+                opener = f"Secret return: {lead} returns"
+            elif surprise_type == "legend":
+                opener = f"Surprise legend: {lead} appears for one night"
+            else:
+                opener = f"Surprise appearance by {lead}"
+            if target:
+                opener += f" and targets {target}"
+            return opener + "."
+        angle_ids = {wid for wid in (item.get("wrestler_id"), item.get("target_wrestler_id")) if wid}
+        feud = next((sl for sl, members in feuds if len(angle_ids & members) >= 2), None)
+        if feud is not None:
+            text = f"Feud angle: {feud.name}"
+            if feud.status == "climax":
+                text += ", at its climax"
+            if next_ppv is not None:
+                text += f". Builds to {next_ppv.name}"
+            return text + "."
+        kind = item.get("angle_kind") or "interview"
+        if kind == "attack" and target:
+            return f"{lead} attacks {target} to heat up the show."
+        if kind == "backstage" and target:
+            return f"{lead} confronts {target} backstage."
+        if target:
+            return f"{lead} calls out {target} in a backstage interview."
+        return f"{lead} speaks in a backstage interview."
     ids = set(item["participant_ids"])
     if request is not None:
         who = names.get(request.wrestler_id, "A wrestler")
@@ -152,6 +185,22 @@ def _read_segment(db: Session, seg: ShowSegmentDB) -> Optional[dict]:
         if promo is None:
             return None
         return {"kind": "promo", "segment_id": seg.id, "position": seg.position, "wrestler_id": promo.wrestler_id}
+    if seg.segment_type in angle_service.ANGLE_SEGMENT_TYPES and seg.angle:
+        angle = seg.angle or {}
+        wrestler_id = angle.get("wrestler_id")
+        if not wrestler_id:
+            return None
+        surprise_info = angle.get("surprise")
+        return {
+            "kind": "angle",
+            "segment_id": seg.id,
+            "position": seg.position,
+            "angle_kind": angle.get("kind") or angle_service.KIND_FOR_SEGMENT.get(seg.segment_type, "interview"),
+            "wrestler_id": wrestler_id,
+            "target_wrestler_id": angle.get("target_wrestler_id"),
+            "surprise": bool(surprise_info),
+            "surprise_type": surprise_info.get("type") if isinstance(surprise_info, dict) else None,
+        }
     return None
 
 
@@ -188,7 +237,8 @@ def draft(db: Session, show: ShowDB) -> dict:
         random.setstate(state)
 
     ids = {wid for it in items for wid in it.get("participant_ids", [])}
-    ids |= {it["wrestler_id"] for it in items if it["kind"] == "promo"}
+    ids |= {it["wrestler_id"] for it in items if it.get("wrestler_id")}
+    ids |= {it["target_wrestler_id"] for it in items if it.get("target_wrestler_id")}
     wrestlers = {w.id: w for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(ids))} if ids else {}
     names = {wid: w.name for wid, w in wrestlers.items()}
     champ_ids = {it.get("championship_id") for it in items if it.get("championship_id")}
@@ -225,6 +275,16 @@ def draft(db: Session, show: ShowDB) -> dict:
                 "planned_finish": it["planned_finish"],
                 "request_id": request_id,
             })
+        elif it["kind"] == "angle":
+            entry.update({
+                "angle_kind": it["angle_kind"],
+                "wrestler_id": it["wrestler_id"],
+                "wrestler_name": names.get(it["wrestler_id"], "Unknown"),
+                "target_wrestler_id": it["target_wrestler_id"],
+                "target_wrestler_name": names.get(it["target_wrestler_id"]) if it["target_wrestler_id"] else None,
+                "surprise": it["surprise"],
+                "surprise_type": it["surprise_type"],
+            })
         else:
             entry.update({"wrestler_id": it["wrestler_id"], "wrestler_name": names.get(it["wrestler_id"], "Unknown")})
         out.append(entry)
@@ -244,6 +304,7 @@ def book(db: Session, show: ShowDB, segments: List[dict]) -> List[ShowSegmentDB]
     if len(segments) > MAX_DRAFT_SEGMENTS:
         raise DraftError("That card has too many segments.")
     booked = []
+    savepoint = db.begin_nested()
     try:
         for item in segments:
             if item["kind"] == "promo":
@@ -252,6 +313,16 @@ def book(db: Session, show: ShowDB, segments: List[dict]) -> List[ShowSegmentDB]
                     description=f"{_name(db, item['wrestler_id'])} addresses the crowd",
                     wrestler_id=item["wrestler_id"], world_id=show.world_id, game_date=show.game_date,
                 )
+            elif item["kind"] == "angle":
+                angle_kind = item.get("angle_kind") or "interview"
+                if item.get("surprise"):
+                    seg = surprise_service.book(
+                        db, show, angle_kind, item["wrestler_id"], item.get("target_wrestler_id"),
+                    )
+                else:
+                    seg = show_service.book_angle_segment(
+                        db, show.id, angle_kind, item["wrestler_id"], item.get("target_wrestler_id"),
+                    )
             else:
                 seg = show_service.book_match(
                     db, show.id, show.world_id,
@@ -265,9 +336,12 @@ def book(db: Session, show: ShowDB, segments: List[dict]) -> List[ShowSegmentDB]
                 )
                 _fulfil_request(db, show, item, seg)
             booked.append(seg)
+        savepoint.commit()
     except DraftError:
+        savepoint.rollback()
         raise
     except ValueError as exc:
+        savepoint.rollback()
         raise DraftError(str(exc)) from exc
     return booked
 
