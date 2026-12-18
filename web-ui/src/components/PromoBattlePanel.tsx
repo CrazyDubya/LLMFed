@@ -80,10 +80,11 @@ function BattleCard({ battle, onAnswer, busy }: {
  * words. An AI-run rival answers straight away; a rival someone else plays has
  * a week to write back. A win moves heat, morale and popularity, not matches.
  */
-export default function PromoBattlePanel({ worldId, speakers, dayKey }: {
+export default function PromoBattlePanel({ worldId, speakers, dayKey, embedded = false }: {
   worldId: string;
   speakers: Speaker[];
   dayKey?: string | null;
+  embedded?: boolean;
 }) {
   const [data, setData] = useState<PromoBattleList | null>(null);
   const [rivals, setRivals] = useState<Speaker[]>([]);
@@ -156,9 +157,12 @@ export default function PromoBattlePanel({ worldId, speakers, dayKey }: {
   }
 
   return (
-    <section aria-label="Promo battles" className="bg-panel rounded-lg border border-gray-800 p-4 mb-4">
-      <h2 className="font-semibold text-white">Promo battles</h2>
-      <p className="mt-1 text-xs text-gray-500">
+    <section
+      aria-label="Promo battles"
+      className={embedded ? '' : 'bg-panel rounded-lg border border-gray-800 p-4 mb-4'}
+    >
+      {!embedded && <h2 className="font-semibold text-white">Promo battles</h2>}
+      <p className={embedded ? 'text-xs text-gray-500' : 'mt-1 text-xs text-gray-500'}>
         Call out a rival in your own words. The judge reads what you say: name your rival, sound like your
         character, tie in the story. An AI-run rival answers at once; a player has {data?.answer_days ?? 7} days.
       </p>

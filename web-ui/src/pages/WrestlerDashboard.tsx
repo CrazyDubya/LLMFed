@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef } from 'react';
 import { useGame } from '../context/GameContext';
 import { useNavigate } from 'react-router-dom';
-import { api, type World, type WrestlerGoal } from '../api/client';
+import { api, type CareerHubResponse, type World, type WrestlerGoal } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket, type WorldEvent } from '../hooks/useWorldSocket';
 import { useWrestlerRefresh } from '../hooks/useWrestlerRefresh';
@@ -9,10 +9,12 @@ import { useDayActionReceipt } from '../hooks/useDayActionReceipt';
 import AwayDigestPanel from '../components/AwayDigestPanel';
 import DayActionReceipt from '../components/DayActionReceipt';
 import LiveFeed from '../components/LiveFeed';
+import CareerDossierPanel from '../components/CareerDossierPanel';
+import UpcomingSchedulePanel from '../components/UpcomingSchedulePanel';
+import PromoStudioPanel from '../components/PromoStudioPanel';
 import CareerSoFar from '../components/CareerSoFar';
 import CareerModePanel from '../components/CareerModePanel';
 import BookerTalkPanel from '../components/BookerTalkPanel';
-import PlayMatchPanel from '../components/PlayMatchPanel';
 import FanMailPanel from '../components/FanMailPanel';
 import MyRequestsPanel from '../components/MyRequestsPanel';
 import ContractTalksPanel from '../components/ContractTalksPanel';
@@ -21,27 +23,9 @@ import CheckpointsPanel from '../components/CheckpointsPanel';
 import LLMPanel from '../components/LLMPanel';
 import MultiplayerPanel from '../components/MultiplayerPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
-import PromoBattlePanel from '../components/PromoBattlePanel';
 import HistoryPanel from '../components/HistoryPanel';
 import { Tabs, tabPanelProps } from '../components/ui';
 import NotificationBell from '../components/NotificationBell';
-
-const goalLabels = new Map([
-  ['main_event_ppv', 'Main event a PPV'],
-  ['have_5_star_match', 'Have a 5-star match'],
-  ['5_star_match', 'Have a 5-star match'],
-  ['win_first_title', 'Win my first title'],
-  ['win_title', 'Win a title'],
-  ['build_legacy', 'Build my legacy'],
-  ['cement_legacy', 'Cement my legacy'],
-  ['become_top_draw', 'Become a top draw'],
-  ['make_it_to_main_event', 'Make it to the main event'],
-  ['defeat_rival', 'Defeat my rival'],
-  ['headline_biggest_show', 'Headline the biggest show'],
-  ['mentor_next_generation', 'Mentor the next generation'],
-  ['retirement_match', 'Have a retirement match'],
-  ['win_title_at_crown_jewel', 'Win a title at Crown Jewel'],
-]);
 
 type WrestlerTab = 'stats' | 'train' | 'career' | 'world';
 const WRESTLER_TABS: ReadonlyArray<{ key: WrestlerTab; label: string }> = [
@@ -51,8 +35,8 @@ const WRESTLER_TABS: ReadonlyArray<{ key: WrestlerTab; label: string }> = [
   { key: 'world', label: 'World' },
 ];
 
-function goalLabel(type: string) {
-  return goalLabels.get(type) ?? type.replaceAll('_', ' ').replace(/^./, char => char.toUpperCase());
+function isCareerHub(value: unknown): value is CareerHubResponse {
+  return !!value && typeof value === 'object' && 'wrestler_id' in (value as CareerHubResponse);
 }
 
 type CareerGoals = { wrestlerId: string; goals: WrestlerGoal[] | null };
@@ -63,6 +47,7 @@ export default function WrestlerDashboard() {
 
   const [wrestler, setWrestler] = useState<any>(null);
   const [career, setCareer] = useState<any>(null);
+  const [careerHub, setCareerHub] = useState<CareerHubResponse | null>(null);
   const [careerGoals, setCareerGoals] = useState<CareerGoals | null>(null);
   const latestGoalsRequest = useRef(0);
   const [stats, setStats] = useState<any>(null);
@@ -94,9 +79,10 @@ export default function WrestlerDashboard() {
       api.listFederations(worldId),
       api.getWrestlerStable(wrestlerId).catch(() => null),
       api.getWrestlerManager(wrestlerId).catch(() => null),
+      api.getWrestlerHub(worldId, wrestlerId).catch(() => null),
       loadGoals(wrestlerId),
     ] as const;
-    const [wd, wData, narr, feds, stbl, mgr] = await Promise.all(requests).catch(async err => {
+    const [wd, wData, narr, feds, stbl, mgr, hubData] = await Promise.all(requests).catch(async err => {
       await Promise.allSettled(requests);
       throw err;
     });
@@ -104,6 +90,7 @@ export default function WrestlerDashboard() {
       setWorldData(wd);
       setWrestler(wData.wrestler);
       setCareer(wData);
+      setCareerHub(isCareerHub(hubData) ? hubData : null);
       setStats(wData.stats);
       setNarrative(narr);
       setFederations(feds);
@@ -351,56 +338,49 @@ export default function WrestlerDashboard() {
 
         {/* Career Tab */}
         {tab === 'career' && (
-          <div className="bg-panel rounded-lg border border-gray-800 p-6">
-            <h3 className="text-white font-medium mb-4">Career Overview</h3>
-            <div className="grid grid-cols-3 gap-4 mb-6">
-              <div className="bg-surface rounded p-4 text-center">
-                <div className="text-2xl text-amber-400 font-bold">{wrestler?.popularity || 0}</div>
-                <div className="text-xs text-gray-400">Popularity</div>
-              </div>
-              <div className="bg-surface rounded p-4 text-center">
-                <div className="text-2xl text-blue-400 font-bold">{wrestler?.morale || 0}</div>
-                <div className="text-xs text-gray-400">Morale</div>
-              </div>
-              <div className="bg-surface rounded p-4 text-center">
-                <div className="text-2xl text-green-400 font-bold">{wrestler?.experience_years || 0}</div>
-                <div className="text-xs text-gray-400">Years Active</div>
-              </div>
-            </div>
-            <div className="space-y-2 text-sm">
-              <p className="text-gray-400">Contract: <span className="text-gray-300">{career?.current_federation ? 'Signed' : 'Free Agent'}</span></p>
-              <p className="text-gray-400">Championships: <span className="text-gray-300">{career?.current_championships?.length || 0}</span></p>
-            </div>
-            <section aria-labelledby="career-goals" className="mt-6 border-t border-gray-800 pt-5">
-              <h3 id="career-goals" className="text-white font-medium mb-3">Career goals</h3>
-              {goals === undefined ? (
-                <p className="text-sm text-gray-400">Loading career goals…</p>
-              ) : goals === null ? (
-                <div className="flex flex-wrap items-center gap-3 text-sm">
-                  <p role="alert" className="text-gray-400">Could not load career goals.</p>
-                  <button type="button" className="text-amber-400 underline" onClick={() => {
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              <div className="lg:col-span-4">
+                <CareerDossierPanel
+                  wrestlerId={wrestlerId}
+                  wrestler={wrestler}
+                  career={career}
+                  hub={careerHub}
+                  goals={goals}
+                  onRetryGoals={() => {
                     setCareerGoals(null);
                     void loadGoals(wrestlerId);
-                  }}>Retry</button>
-                </div>
-              ) : goals.length === 0 ? (
-                <p className="text-sm text-gray-400">No active career goals.</p>
-              ) : (
-                <ul className="grid gap-2">
-                  {goals.map(goal => (
-                    <li key={goal.id} className="flex justify-between gap-3 rounded bg-surface px-4 py-3 text-sm">
-                      <span className="text-gray-300">{goalLabel(goal.goal_type)}</span>
-                      <span className="font-semibold tabular-nums text-amber-400">{goal.progress}%</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-            <CareerSoFar wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
-            <HistoryPanel worldId={worldId} />
-            <CareerModePanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
-            <PlayMatchPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
-            <BookerTalkPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
+                  }}
+                />
+              </div>
+              <div className="lg:col-span-8 flex flex-col gap-4">
+                <UpcomingSchedulePanel
+                  worldId={worldId}
+                  wrestlerId={wrestlerId}
+                  dayKey={worldData?.current_game_date}
+                  federationName={careerHub?.federation?.name ?? null}
+                  shows={careerHub?.upcoming_shows ?? []}
+                  isSigned={Boolean(careerHub?.contract || careerHub?.federation || career?.current_federation)}
+                  onActionSubmitted={(action, label) => trackAction(action, label)}
+                />
+                <PromoStudioPanel
+                  worldId={worldId}
+                  wrestlerId={wrestlerId}
+                  wrestlerName={wrestler?.name ?? 'You'}
+                  dayKey={worldData?.current_game_date}
+                  storylines={careerHub?.active_storylines ?? []}
+                  recentPromos={careerHub?.recent_promos ?? []}
+                  onActionSubmitted={(action, label) => trackAction(action, label)}
+                />
+              </div>
+            </div>
+
+            <div className="bg-panel rounded-lg border border-gray-800 p-6">
+              <CareerSoFar wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
+              <HistoryPanel worldId={worldId} />
+              <CareerModePanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
+              <BookerTalkPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
+            </div>
           </div>
         )}
 
@@ -446,11 +426,6 @@ export default function WrestlerDashboard() {
             <ContractTalksPanel wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
             <MyRequestsPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
             <FanMailPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
-            <PromoBattlePanel
-              worldId={worldId}
-              speakers={[{ id: wrestlerId, name: wrestler?.name ?? 'You' }]}
-              dayKey={worldData?.current_game_date}
-            />
             <LiveFeed events={eventLog} connected={wsConnected} />
           </div>
           <div className="space-y-4">
