@@ -10,6 +10,7 @@ from agent_service.database import get_db, get_db_sync
 from api_gateway.main import app
 from api_gateway.security import create_access_token
 from core_engine.match_aftermath import process_match_aftermath
+from models.core_models import WorldSpectatorDB
 from models.db_models import Base
 from models.game_models import ChampionshipDB, ChampionshipHistoryDB, UserDB
 from tests.test_phase3 import (
@@ -28,6 +29,7 @@ async def history_client(tmp_path, monkeypatch):
     with sessions.begin() as db:
         db.add(UserDB(id="viewer", username="viewer", email="viewer@example.test", password_hash="unused"))
         _create_world(db)
+        db.add(WorldSpectatorDB(world_id="world1", user_id="viewer"))
         fed = _create_fed(db)
         ivy = _create_wrestler(db, name="Ivy Steel")
         nova = _create_wrestler(db, name="Nova Reyes")

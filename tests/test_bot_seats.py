@@ -280,13 +280,34 @@ def test_people_are_unaffected(monkeypatch):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("method,path,ok", [
+    ("GET", "/game/bot/me", True),
     ("GET", "/game/worlds/W", True),
     ("GET", "/game/worlds/W/free-agents", True),
+    ("GET", "/game/worlds/W/wrestlers", True),
+    ("GET", "/game/worlds/W/promo-battles", True),
+    ("GET", "/game/shows/S/card", True),
+    ("GET", "/worlds/W/shows", True),
+    ("GET", "/game/analytics/world/W/summary", True),
+    ("GET", "/game/federations/F/roster", True),
+    ("GET", "/game/worlds/OTHER", False),
+    ("GET", "/game/worlds/OTHER/federations", False),
+    ("GET", "/game/worlds/OTHER/wrestlers", False),
+    ("GET", "/worlds/OTHER/shows", False),
+    ("GET", "/game/analytics/world/OTHER/summary", False),
+    ("GET", "/game/analytics/llm-usage", False),
+    ("GET", "/game/federations/OTHER/roster", False),
+    ("GET", "/game/federations/OTHER/shows", False),
     ("GET", "/game/worlds/W/bots", False),
     ("GET", "/game/worlds/W/invites", False),
+    ("GET", "/game/worlds/W/spectators", False),
+    ("GET", "/game/worlds/W/llm-settings", False),
+    ("GET", "/game/worlds/W/llm-usage", False),
     ("GET", "/game/auth/me", False),
     ("GET", "/game/snapshots/S", False),
     ("GET", "/api/agents", False),
+    ("HEAD", "/game/worlds/W", True),
+    ("HEAD", "/game/worlds/OTHER", False),
+    ("HEAD", "/game/analytics/llm-usage", False),
     ("POST", "/game/federations/F/shows", True),
     ("POST", "/game/federations/OTHER/shows", False),
     ("POST", "/game/shows/S/matches", True),
@@ -304,6 +325,104 @@ def test_people_are_unaffected(monkeypatch):
 ])
 def test_token_scope(method, path, ok):
     assert bots.allowed(method, path, "W", "F") is ok
+
+
+def test_bot_cannot_read_other_worlds_foreign_entities_or_global_llm_usage(env):
+    call, sessions = env
+    world_a = _world(call)
+    world_b = _world(call)
+    made = _bot(call, world_a)
+    bot_token = made["token"]
+    fed_a = made["bot"]["federation_id"]
+
+    # Create a show in world_a (by bot) and in world_b (by host) to test show card isolation.
+    show_payload = {"name": "Card Night", "show_type": "weekly", "game_date": "2099-02-01"}
+    show_a = call("POST", f"/game/federations/{fed_a}/shows", token=bot_token, json=show_payload)
+    assert show_a.status_code in (200, 201), show_a.text
+    show_a_id = show_a.json()["id"]
+
+    fed_b = _host_federation(sessions, world_b)
+    show_b = call("POST", f"/game/federations/{fed_b}/shows", who="host", json=show_payload)
+    assert show_b.status_code in (200, 201), show_b.text
+    show_b_id = show_b.json()["id"]
+
+    wrestlers_a = call("GET", f"/game/worlds/{world_a}/wrestlers", token=bot_token)
+    assert wrestlers_a.status_code == 200, wrestlers_a.text
+    wrestler_a_id = wrestlers_a.json()[0]["id"]
+
+    wrestlers_b = call("GET", f"/game/worlds/{world_b}/wrestlers", who="host")
+    assert wrestlers_b.status_code == 200, wrestlers_b.text
+    wrestler_b_id = wrestlers_b.json()[0]["id"]
+
+    # Legitimate reads for the bot's own world and MCP flows succeed with 200.
+    for path in [
+        "/game/bot/me",
+        f"/game/worlds/{world_a}",
+        f"/game/worlds/{world_a}/federations",
+        f"/game/worlds/{world_a}/wrestlers",
+        f"/game/worlds/{world_a}/free-agents",
+        f"/game/worlds/{world_a}/promo-battles",
+        f"/game/analytics/world/{world_a}/summary",
+        f"/worlds/{world_a}/shows",
+        f"/game/shows/{show_a_id}/card",
+        f"/game/wrestlers/{wrestler_a_id}",
+        f"/game/federations/{fed_a}",
+        f"/game/federations/{fed_a}/roster",
+        f"/game/federations/{fed_a}/shows",
+    ]:
+        resp = call("GET", path, token=bot_token)
+        assert resp.status_code == 200, (path, resp.status_code, resp.text)
+
+    # Cross-world paths and server-wide endpoints are refused at the bot auth gate (403).
+    for path in [
+        f"/game/worlds/{world_b}",
+        f"/game/worlds/{world_b}/federations",
+        f"/game/worlds/{world_b}/wrestlers",
+        f"/game/worlds/{world_b}/free-agents",
+        f"/game/worlds/{world_b}/narrative",
+        f"/game/worlds/{world_b}/news",
+        f"/game/worlds/{world_b}/social",
+        f"/game/analytics/world/{world_b}/summary",
+        f"/worlds/{world_b}/shows",
+        f"/worlds/{world_b}/ppv-calendar",
+        "/game/analytics/llm-usage",
+        f"/game/federations/{fed_b}",
+        f"/game/federations/{fed_b}/roster",
+        f"/game/federations/{fed_b}/shows",
+    ]:
+        resp = call("GET", path, token=bot_token)
+        assert resp.status_code == 403, (path, resp.status_code, resp.text)
+
+    # Foreign entity IDs without world_id in the URL are refused by route world-read guards (404).
+    for path in [
+        f"/game/shows/{show_b_id}/card",
+        f"/game/wrestlers/{wrestler_b_id}",
+        f"/game/wrestlers/{wrestler_b_id}/manager",
+        f"/game/wrestlers/{wrestler_b_id}/stable",
+    ]:
+        resp = call("GET", path, token=bot_token)
+        assert resp.status_code == 404, (path, resp.status_code, resp.text)
+
+    # Non-member human players also get 404 on foreign world/entity reads, and 403 on global LLM usage.
+    for path in [
+        f"/game/worlds/{world_b}",
+        f"/game/worlds/{world_b}/federations",
+        f"/game/worlds/{world_b}/wrestlers",
+        f"/game/analytics/world/{world_b}/summary",
+        f"/worlds/{world_b}/shows",
+        f"/game/federations/{fed_b}",
+        f"/game/federations/{fed_b}/roster",
+        f"/game/federations/{fed_b}/shows",
+        f"/game/shows/{show_b_id}/card",
+        f"/game/wrestlers/{wrestler_b_id}",
+    ]:
+        resp = call("GET", path, who="guest")
+        assert resp.status_code == 404, (path, resp.status_code, resp.text)
+
+    assert call("GET", "/game/analytics/llm-usage", who="host").status_code == 403
+    with sessions.begin() as db:
+        db.add(UserDB(id="admin", username="admin", email="admin@example.test", password_hash="unused", role="admin"))
+    assert call("GET", "/game/analytics/llm-usage", who="admin").status_code == 200
 
 
 def test_no_federation_means_no_writes():

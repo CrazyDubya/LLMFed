@@ -211,16 +211,42 @@ def _write_patterns(world_id: str, federation_id: str) -> List[tuple[set, re.Pat
     return [(methods, re.compile(pattern + r"/?")) for methods, pattern in rules]
 
 
-_READ_DENIED = re.compile(r"/game/(auth|snapshots|bots/manage)(/.*)?|/game/worlds/[^/]+/(bots|invites)(/.*)?")
+def _read_patterns(world_id: str, federation_id: Optional[str]) -> List[re.Pattern]:
+    w = re.escape(world_id)
+    rules = [
+        r"/game/bot/me",
+        rf"/game/worlds/{w}",
+        rf"/game/worlds/{w}/(actions|actions/{_ID}|brands|digest|dream-matches|dream-matches/roster"
+        rf"|dream-matches/{_ID}|federations|first-month|free-agents|history|league|live|live/{_ID}"
+        rf"|manager-bonds|managers|my-player|narrative|news|pickem|pickem/shows/{_ID}|press"
+        rf"|promo-battles|promo-battles/{_ID}|promotion-war|records|rivals|scenario|school|season"
+        rf"|social|stables|storylines|timelines|turn|wrestlers)",
+        rf"/worlds/{w}/(shows|ppv-calendar)",
+        rf"/game/analytics/world/{w}/(summary|wrestler/{_ID}|match-quality|head-to-head|leaderboard)",
+        rf"/game/shows/{_ID}/(card|interviews)",
+        rf"/game/wrestlers/{_ID}(/(career|intents|manager|page|renewal|stable))?",
+        rf"/game/matches/{_ID}(/play-by-play)?",
+        rf"/game/championships/{_ID}/history",
+    ]
+    if federation_id:
+        f = re.escape(federation_id)
+        rules.extend([
+            rf"/game/federations/{f}",
+            rf"/game/federations/{f}/(assistant|briefcase|business|championships|deals|identity"
+            rf"|incidents|intents|merch|renewals|roster|roster/export|scouting-shortlist"
+            rf"|show-presets|shows|talks|venues|vision|workshop)",
+            rf"/game/worlds/{w}/federations/{f}/(audience|audience/current|talent-offers"
+            rf"|tournaments|tournaments/{_ID})",
+            rf"/game/analytics/world/{w}/federation/{f}",
+        ])
+    return [re.compile(pattern + r"/?") for pattern in rules]
 
 
 def allowed(method: str, path: str, world_id: str, federation_id: Optional[str]) -> bool:
     """Whether a bot seat's token may make this request."""
     method = method.upper()
     if method in ("GET", "HEAD"):
-        if _READ_DENIED.fullmatch(path):
-            return False
-        return path.startswith("/game/") or path.startswith("/worlds/")
+        return any(pattern.fullmatch(path) for pattern in _read_patterns(world_id, federation_id))
     if not federation_id:
         return False
     return any(method in methods and pattern.fullmatch(path)

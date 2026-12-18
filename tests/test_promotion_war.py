@@ -9,7 +9,7 @@ from sqlalchemy.pool import StaticPool
 from agent_service.database import get_db_sync
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
-from models.core_models import PlayerDB, UserDB, WorldDB
+from models.core_models import PlayerDB, UserDB, WorldDB, WorldSpectatorDB
 from models.db_models import Base
 from models.game_models import GameFederationDB, ShowDB
 
@@ -97,7 +97,10 @@ def test_weeks_and_head_to_head(world):
 
 
 def test_a_shorter_window_and_anyone_signed_in_can_watch(world):
-    as_user, _ = world
+    as_user, sessions = world
+    assert as_user(FAN).get("/game/worlds/w/promotion-war", params={"weeks": 1}).status_code == 404
+    with sessions.begin() as db:
+        db.add(WorldSpectatorDB(world_id="w", user_id=FAN))
     board = as_user(FAN).get("/game/worlds/w/promotion-war", params={"weeks": 1}).json()
     assert [w["week_of"] for w in board["recent_weeks"]] == ["2026-03-09"]
     assert not any(p["is_yours"] for p in board["promotions"])
