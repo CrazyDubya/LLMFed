@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
 from api_gateway.dependencies import require_world_read_access, require_world_write_access
+from api_gateway.routes._common import rollback_value_error
 from api_gateway.security import TokenData, get_current_user
 from game_service import llm_policy
 from game_service import promo_battle_service as battles
@@ -34,12 +35,6 @@ def _world(db: Session, world_id: str) -> WorldDB:
     if world is None:
         raise HTTPException(status_code=404, detail="World not found")
     return world
-
-
-def _fail(db: Session, e: ValueError) -> HTTPException:
-    db.rollback()
-    text = str(e)
-    return HTTPException(status_code=404 if "not found" in text.lower() else 409, detail=text)
 
 
 @router.get("/worlds/{world_id}/promo-battles")
@@ -72,7 +67,7 @@ def api_get_battle(
     try:
         battle = battles.get_battle(db, world_id, battle_id)
     except ValueError as e:
-        raise _fail(db, e) from e
+        raise rollback_value_error(db, e) from e
     return battles.describe(db, battle, current_user.user_id)
 
 
@@ -93,7 +88,7 @@ def api_start_battle(
                 data.opponent_wrestler_id, data.content, data.promo_type,
             )
     except ValueError as e:
-        raise _fail(db, e) from e
+        raise rollback_value_error(db, e) from e
     db.commit()
     db.refresh(battle)
     return battles.describe(db, battle, current_user.user_id)
@@ -114,7 +109,7 @@ def api_answer_battle(
         with llm_policy.world_scope(db, world):
             battle = battles.respond(db, world, current_user.user_id, battle_id, data.content)
     except ValueError as e:
-        raise _fail(db, e) from e
+        raise rollback_value_error(db, e) from e
     db.commit()
     db.refresh(battle)
     return battles.describe(db, battle, current_user.user_id)

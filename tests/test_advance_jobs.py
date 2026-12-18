@@ -3,13 +3,15 @@
 import threading
 
 import pytest
+from fastapi import Depends
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
 
 from agent_service.database import get_db_sync
 from api_gateway import websocket_hub
+from api_gateway.dependencies import get_world_and_player_dep
 from api_gateway.main import app
 from api_gateway.routes import advance_routes
 from api_gateway.security import TokenData, get_current_user
@@ -365,7 +367,6 @@ def test_to_next_ppv_waits_for_inflight_tick_instead_of_overshooting_ppv(api, mo
     start_entered = threading.Event()
     allow_tick_finish = threading.Event()
     real_tick = WorldTicker.tick
-    real_world_and_player = advance_routes._world_and_player
     first_call = {"done": False}
 
     def slow_first_tick(self, days=1):
@@ -375,13 +376,17 @@ def test_to_next_ppv_waits_for_inflight_tick_instead_of_overshooting_ppv(api, mo
             assert allow_tick_finish.wait(10)
         return real_tick(self, days)
 
-    def track_start_entry(db, wid, user):
-        result = real_world_and_player(db, wid, user)
+    def track_start_entry(
+        world_id: str,
+        current_user: TokenData = Depends(get_current_user),
+        db: Session = Depends(get_db_sync),
+    ):
+        result = get_world_and_player_dep(world_id, current_user=current_user, db=db)
         start_entered.set()
         return result
 
     monkeypatch.setattr(WorldTicker, "tick", slow_first_tick)
-    monkeypatch.setattr(advance_routes, "_world_and_player", track_start_entry)
+    monkeypatch.setitem(app.dependency_overrides, get_world_and_player_dep, track_start_entry)
 
     tick_res = {}
 

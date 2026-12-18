@@ -7,10 +7,11 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_write_access
+from api_gateway.dependencies import require_owned_federation_dep, require_world_write_access
 from api_gateway.security import TokenData, get_current_user
 from game_service import creative_plan_service
 from game_service.world_service import get_federation
+from models.game_models import GameFederationDB
 
 router = APIRouter(prefix="/game", tags=["game-creative-plan"])
 
@@ -22,15 +23,6 @@ class VisionUpdate(BaseModel):
     trajectories: Optional[Dict[str, Optional[Dict[str, Any]]]] = None
     title_pipelines: Optional[Dict[str, Dict[str, Any]]] = None
     planned_storylines: Optional[List[Dict[str, Any]]] = None
-
-
-def _owned_federation(db: Session, user: TokenData, federation_id: str):
-    try:
-        federation = get_federation(db, federation_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    require_world_write_access(db, user, federation.world_id, federation_id)
-    return federation
 
 
 def _plan(db: Session, federation) -> Dict[str, Any]:
@@ -46,12 +38,10 @@ def _plan(db: Session, federation) -> Dict[str, Any]:
 
 @router.get("/federations/{federation_id}/vision")
 def api_get_vision(
-    federation_id: str,
-    current_user: TokenData = Depends(get_current_user),
+    federation: GameFederationDB = Depends(require_owned_federation_dep),
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
     """The federation's creative plan. Its promoter only."""
-    federation = _owned_federation(db, current_user, federation_id)
     if not federation.is_npc:
         creative_plan_service.sync_player_vision(
             db, federation, creative_plan_service.current_date(db, federation.world_id))
@@ -62,13 +52,11 @@ def api_get_vision(
 
 @router.put("/federations/{federation_id}/vision")
 def api_update_vision(
-    federation_id: str,
     data: VisionUpdate,
-    current_user: TokenData = Depends(get_current_user),
+    federation: GameFederationDB = Depends(require_owned_federation_dep),
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
     """Edit sections of the plan. Moving a wrestler between tiers changes how cards are scored."""
-    federation = _owned_federation(db, current_user, federation_id)
     today = creative_plan_service.current_date(db, federation.world_id)
     vision = creative_plan_service.get_vision(db, federation.id)
     if vision is None:
@@ -87,12 +75,10 @@ def api_update_vision(
 
 @router.post("/federations/{federation_id}/vision/regenerate")
 def api_regenerate_vision(
-    federation_id: str,
-    current_user: TokenData = Depends(get_current_user),
+    federation: GameFederationDB = Depends(require_owned_federation_dep),
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
     """Throw away the plan and draft a new suggestion from the current roster."""
-    federation = _owned_federation(db, current_user, federation_id)
     today = creative_plan_service.current_date(db, federation.world_id)
     vision = creative_plan_service.draft_vision(db, federation, today, reason="Plan redrafted by the promoter")
     plan = creative_plan_service.serialize(db, federation, vision, today)

@@ -7,7 +7,7 @@ from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_write_access
+from api_gateway.dependencies import get_world_and_player_dep, require_world_write_access
 from api_gateway import websocket_hub
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
@@ -21,7 +21,7 @@ from models.game_schemas import (
     LeagueRulesUpdate, LeagueView,
     WatchRequest, SpectatorResponse, WatchedWorld, InvitePreview,
 )
-from models.core_models import UserDB, WorldDB, WorldSpectatorDB
+from models.core_models import PlayerDB, UserDB, WorldDB, WorldSpectatorDB
 from models.game_models import (
     PlayerActionDB, GameNarrativeLogDB, WorldNewsDB,
 )
@@ -495,20 +495,6 @@ def _run_tick(db: Session, world_id: str, days: int, user: TokenData) -> tuple[d
 # Turns: who advances the day in a shared world
 # ---------------------------------------------------------------------------
 
-def _world_player(db: Session, user: TokenData, world_id: str):
-    try:
-        world = get_world(db, world_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="World not found")
-    try:
-        player = get_player_for_user(db, user.user_id, world_id)
-    except ValueError:
-        if user.role != "admin":
-            raise HTTPException(status_code=404, detail="No player in this world")
-        player = None
-    return world, player
-
-
 @router.get("/worlds/{world_id}/promotion-war", response_model=PromotionWarResponse)
 def api_promotion_war(
     world_id: str,
@@ -526,24 +512,24 @@ def api_promotion_war(
 
 @router.get("/worlds/{world_id}/turn", response_model=TurnStatus)
 def api_get_turn(
-    world_id: str,
+    world_player: tuple[WorldDB, PlayerDB | None] = Depends(get_world_and_player_dep),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
     """Who advances the day here, and who is ready. Players in the world only."""
-    world, player = _world_player(db, current_user, world_id)
+    world, player = world_player
     return turn_service.status(db, world, player, current_user.role == "admin")
 
 
 @router.put("/worlds/{world_id}/turn", response_model=TurnStatus)
 def api_set_turn_mode(
-    world_id: str,
     data: TurnSettings,
+    world_player: tuple[WorldDB, PlayerDB | None] = Depends(get_world_and_player_dep),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
     """Choose host-only advancing or a ready check. The host of a shared world only."""
-    world, player = _world_player(db, current_user, world_id)
+    world, player = world_player
     if not turn_service.is_shared(world):
         raise HTTPException(status_code=400, detail="Only a multiplayer world has turns to set.")
     if current_user.role != "admin" and not invite_service.is_host(world, current_user.user_id):
@@ -555,8 +541,8 @@ def api_set_turn_mode(
 
 @router.put("/worlds/{world_id}/league-clock", response_model=TurnStatus)
 def api_set_league_clock(
-    world_id: str,
     data: LeagueClockSettings,
+    world_player: tuple[WorldDB, PlayerDB | None] = Depends(get_world_and_player_dep),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
@@ -565,7 +551,7 @@ def api_set_league_clock(
     The host of a shared world only."""
     from game_service import league_clock
 
-    world, player = _world_player(db, current_user, world_id)
+    world, player = world_player
     if not turn_service.is_shared(world):
         raise HTTPException(status_code=400, detail="The league clock is for multiplayer worlds.")
     if current_user.role != "admin" and not invite_service.is_host(world, current_user.user_id):
@@ -587,27 +573,27 @@ def _league_view(db: Session, world, player, user: TokenData) -> dict:
 
 @router.get("/worlds/{world_id}/league", response_model=LeagueView)
 def api_get_league(
-    world_id: str,
+    world_player: tuple[WorldDB, PlayerDB | None] = Depends(get_world_and_player_dep),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
     """League rules, where each player promotion stands (your payroll only), the signings and
     deals log, and for the host the trades and loans waiting on them. Players in the world only."""
-    world, player = _world_player(db, current_user, world_id)
+    world, player = world_player
     return _league_view(db, world, player, current_user)
 
 
 @router.put("/worlds/{world_id}/league", response_model=LeagueView)
 def api_set_league_rules(
-    world_id: str,
     data: LeagueRulesUpdate,
+    world_player: tuple[WorldDB, PlayerDB | None] = Depends(get_world_and_player_dep),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
     """Change the league rules: salary cap, roster limits, trade deadline, host veto. The host only."""
     from game_service import league_rules
 
-    world, player = _world_player(db, current_user, world_id)
+    world, player = world_player
     if not turn_service.is_shared(world):
         raise HTTPException(status_code=400, detail="League rules are for multiplayer worlds.")
     if current_user.role != "admin" and not invite_service.is_host(world, current_user.user_id):
@@ -624,23 +610,31 @@ def api_set_league_rules(
 async def api_mark_ready(
     world_id: str,
     data: ReadyRequest = ReadyRequest(),
+    world_player: tuple[WorldDB, PlayerDB | None] = Depends(get_world_and_player_dep),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
     """Say you're ready for the day to move on. When everyone is, the world advances
     by the fewest days anyone asked for."""
-    result, response = await run_in_threadpool(_mark_ready, db, world_id, data.days, current_user)
+    world, player = world_player
+    result, response = await run_in_threadpool(_mark_ready, db, world, player, data.days, current_user)
     if result is not None:
         await websocket_hub.publish_tick(world_id, result, auto=False)
     return response
 
 
-def _mark_ready(db: Session, world_id: str, days: int, user: TokenData) -> tuple[dict | None, ReadyResult]:
+def _mark_ready(
+    db: Session,
+    world: WorldDB,
+    player: PlayerDB | None,
+    days: int,
+    user: TokenData,
+) -> tuple[dict | None, ReadyResult]:
     from game_service.snapshot_service import get_world_lock
 
-    world, player = _world_player(db, user, world_id)
     if player is None:
         raise HTTPException(status_code=404, detail="No player in this world")
+    world_id = world.id
     if advance_jobs.is_busy(world_id):
         raise HTTPException(status_code=409, detail=BUSY)
     # One lock around the vote and the tick, so the last two votes can't both advance the day.
@@ -669,13 +663,14 @@ def _mark_ready(db: Session, world_id: str, days: int, user: TokenData) -> tuple
 @router.delete("/worlds/{world_id}/ready", response_model=TurnStatus)
 def api_unmark_ready(
     world_id: str,
+    world_player: tuple[WorldDB, PlayerDB | None] = Depends(get_world_and_player_dep),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
     """Take back your ready mark before everyone else is ready."""
     from game_service.snapshot_service import get_world_lock
 
-    world, player = _world_player(db, current_user, world_id)
+    world, player = world_player
     if player is None:
         raise HTTPException(status_code=404, detail="No player in this world")
     with get_world_lock(world_id):

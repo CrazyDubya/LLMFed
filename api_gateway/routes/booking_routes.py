@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_write_access
+from api_gateway.dependencies import require_owned_federation_dep, require_world_write_access
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     ShowBookingRequest, ShowResponse, ShowSegmentResponse, ShowCardResponse,
@@ -110,14 +110,6 @@ def _joint_info(db: Session, show: ShowDB) -> Optional[JointShowInfo]:
 # Show creation
 # ---------------------------------------------------------------------------
 
-def _require_booking_federation(db: Session, user: TokenData, federation_id: str) -> GameFederationDB:
-    fed = db.get(GameFederationDB, federation_id)
-    if fed is None:
-        raise HTTPException(status_code=404, detail="Federation not found")
-    require_world_write_access(db, user, fed.world_id, federation_id)
-    return fed
-
-
 def _federation_presets(db: Session, federation: GameFederationDB):
     return db.query(ShowPresetDB).filter(
         ShowPresetDB.world_id == federation.world_id, ShowPresetDB.federation_id == federation.id,
@@ -126,11 +118,9 @@ def _federation_presets(db: Session, federation: GameFederationDB):
 
 @router.get("/federations/{federation_id}/venues", response_model=list[VenueMarketResponse])
 def api_list_venue_markets(
-    federation_id: str,
-    current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    fed: GameFederationDB = Depends(require_owned_federation_dep),
 ):
-    return get_venue_markets(_require_booking_federation(db, current_user, federation_id))
+    return get_venue_markets(fed)
 
 
 def _get_preset_or_404(db: Session, federation: GameFederationDB, preset_id: str) -> ShowPresetDB:
@@ -142,11 +132,9 @@ def _get_preset_or_404(db: Session, federation: GameFederationDB, preset_id: str
 
 @router.get("/federations/{federation_id}/show-presets", response_model=list[ShowPresetResponse])
 def api_list_show_presets(
-    federation_id: str,
-    current_user: TokenData = Depends(get_current_user),
+    fed: GameFederationDB = Depends(require_owned_federation_dep),
     db: Session = Depends(get_db_sync),
 ):
-    fed = _require_booking_federation(db, current_user, federation_id)
     return _federation_presets(db, fed).order_by(ShowPresetDB.name, ShowPresetDB.id).all()
 
 
@@ -165,12 +153,10 @@ def api_save_show_preset(
 
 @router.delete("/federations/{federation_id}/show-presets/{preset_id}", status_code=204)
 def api_delete_show_preset(
-    federation_id: str,
     preset_id: str,
-    current_user: TokenData = Depends(get_current_user),
+    fed: GameFederationDB = Depends(require_owned_federation_dep),
     db: Session = Depends(get_db_sync),
 ):
-    fed = _require_booking_federation(db, current_user, federation_id)
     db.delete(_get_preset_or_404(db, fed, preset_id))
     db.commit()
 
@@ -179,11 +165,10 @@ def api_delete_show_preset(
 def api_create_show(
     federation_id: str,
     data: ShowBookingRequest,
-    current_user: TokenData = Depends(get_current_user),
+    fed: GameFederationDB = Depends(require_owned_federation_dep),
     db: Session = Depends(get_db_sync),
 ):
     """Create a new show for a federation (promoter action)."""
-    fed = _require_booking_federation(db, current_user, federation_id)
     if data.show_type == "ppv":
         lock_world_for_tick(db, fed.world_id)
     preset = _get_preset_or_404(db, fed, data.preset_id) if data.preset_id is not None else None

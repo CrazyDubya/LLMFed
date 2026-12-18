@@ -1,19 +1,16 @@
 """Rival promoters: the people behind the AI promotions, talks with them, and invasions."""
 
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_write_access
-from api_gateway.security import TokenData, get_current_user
+from api_gateway.dependencies import require_promoter_world_dep
+from api_gateway.routes._common import run_route_action
 from game_service import llm_policy
 from game_service import rival_service as rivals
-from game_service import season_service
-from game_service.snapshot_service import get_world_lock
-from game_service.world_service import lock_world_for_tick
 from models.game_models import WorldDB
 
 router = APIRouter(prefix="/game", tags=["game-rivals"])
@@ -33,70 +30,78 @@ class ResponseRequest(BaseModel):
     response: str = Field(min_length=1, max_length=20)
 
 
-def _mine(db: Session, user: TokenData, world_id: str) -> Tuple[WorldDB, str]:
-    """Only a promoter in this world, for their own promotion. Anyone else gets 404."""
-    fed = season_service.promoter_federation(db, world_id, user.user_id)
-    world = db.get(WorldDB, world_id)
-    if not fed or world is None:
-        raise HTTPException(status_code=404, detail="World not found")
-    require_world_write_access(db, user, world_id, fed)
-    return world, fed
-
-
-def _act(db: Session, world: WorldDB, fed: str, fn: Callable[[], Any]) -> Dict[str, Any]:
-    with get_world_lock(world.id):
-        try:
-            # Share the tick's database lock, including across server workers.
-            world = lock_world_for_tick(db, world.id)
-            if world is None:
-                raise ValueError("World not found")
-            with llm_policy.world_scope(db, world):
-                rivals.ensure_rivals(db, world)
-                fn()
-        except ValueError as e:
-            db.rollback()
-            text = str(e)
-            raise HTTPException(status_code=404 if "not found" in text.lower() else 409, detail=text)
-        db.commit()
-        result = rivals.view(db, world, fed)
-        db.rollback()
-        return result
-
-
 @router.get("/worlds/{world_id}/rivals")
-def api_rivals(world_id: str, current_user: TokenData = Depends(get_current_user),
+def api_rivals(world_fed: Tuple[WorldDB, str] = Depends(require_promoter_world_dep),
                db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    world, fed = _mine(db, current_user, world_id)
+    world, fed = world_fed
     if rivals.ensure_rivals(db, world):
         db.commit()
     return rivals.view(db, world, fed)
 
 
 @router.post("/worlds/{world_id}/rivals/{rival_id}/talks")
-def api_rival_talk(world_id: str, rival_id: str, body: TalkRequest,
-                   current_user: TokenData = Depends(get_current_user),
+def api_rival_talk(rival_id: str, body: TalkRequest,
+                   world_fed: Tuple[WorldDB, str] = Depends(require_promoter_world_dep),
                    db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    world, fed = _mine(db, current_user, world_id)
-    return _act(db, world, fed, lambda: rivals.talk(db, world, fed, rival_id, body.approach, body.words))
+    world, fed = world_fed
+
+    def _action():
+        with llm_policy.world_scope(db, world):
+            rivals.ensure_rivals(db, world)
+            rivals.talk(db, world, fed, rival_id, body.approach, body.words)
+
+    return run_route_action(
+        db, _action, view=lambda: rivals.view(db, world, fed),
+        lock_world_id=world.id, rollback_after_view=True,
+    )
 
 
 @router.post("/worlds/{world_id}/rivals/invasions")
-def api_plan_invasion(world_id: str, body: InvasionRequest, current_user: TokenData = Depends(get_current_user),
+def api_plan_invasion(body: InvasionRequest,
+                      world_fed: Tuple[WorldDB, str] = Depends(require_promoter_world_dep),
                       db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    world, fed = _mine(db, current_user, world_id)
-    return _act(db, world, fed, lambda: rivals.plan_invasion(db, world, fed, body.show_id, body.wrestler_ids))
+    world, fed = world_fed
+
+    def _action():
+        with llm_policy.world_scope(db, world):
+            rivals.ensure_rivals(db, world)
+            rivals.plan_invasion(db, world, fed, body.show_id, body.wrestler_ids)
+
+    return run_route_action(
+        db, _action, view=lambda: rivals.view(db, world, fed),
+        lock_world_id=world.id, rollback_after_view=True,
+    )
 
 
 @router.post("/worlds/{world_id}/rivals/invasions/{invasion_id}/call-off")
-def api_call_off_invasion(world_id: str, invasion_id: str, current_user: TokenData = Depends(get_current_user),
+def api_call_off_invasion(invasion_id: str,
+                          world_fed: Tuple[WorldDB, str] = Depends(require_promoter_world_dep),
                           db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    world, fed = _mine(db, current_user, world_id)
-    return _act(db, world, fed, lambda: rivals.call_off(db, world, fed, invasion_id))
+    world, fed = world_fed
+
+    def _action():
+        with llm_policy.world_scope(db, world):
+            rivals.ensure_rivals(db, world)
+            rivals.call_off(db, world, fed, invasion_id)
+
+    return run_route_action(
+        db, _action, view=lambda: rivals.view(db, world, fed),
+        lock_world_id=world.id, rollback_after_view=True,
+    )
 
 
 @router.post("/worlds/{world_id}/rivals/invasions/{invasion_id}/response")
-def api_answer_invasion(world_id: str, invasion_id: str, body: ResponseRequest,
-                        current_user: TokenData = Depends(get_current_user),
+def api_answer_invasion(invasion_id: str, body: ResponseRequest,
+                        world_fed: Tuple[WorldDB, str] = Depends(require_promoter_world_dep),
                         db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    world, fed = _mine(db, current_user, world_id)
-    return _act(db, world, fed, lambda: rivals.respond(db, world, fed, invasion_id, body.response))
+    world, fed = world_fed
+
+    def _action():
+        with llm_policy.world_scope(db, world):
+            rivals.ensure_rivals(db, world)
+            rivals.respond(db, world, fed, invasion_id, body.response)
+
+    return run_route_action(
+        db, _action, view=lambda: rivals.view(db, world, fed),
+        lock_world_id=world.id, rollback_after_view=True,
+    )
