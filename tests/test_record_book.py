@@ -1,13 +1,13 @@
+from tests.conftest import make_test_async_engine
+from sqlalchemy.pool import NullPool
 """Stats, records and wrestler pages."""
 
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.orm import sessionmaker
-
-from agent_service.database import get_db, get_db_sync
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import create_access_token
 from game_service import record_book
@@ -19,18 +19,19 @@ from models.game_models import (
 
 
 @pytest.fixture
-def db():
-    engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
-    session = sessionmaker(bind=engine)()
+async def db():
+    engine = make_test_async_engine()
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    session = async_sessionmaker(bind=engine, expire_on_commit=False)()
     try:
         yield session
     finally:
-        session.close()
-        engine.dispose()
+        await session.close()
+        await engine.dispose()
 
 
-def _seed(db):
+async def _seed(db):
     """Ace beats Brute three times, then loses to Cole; Brute and Cole wrestle once more."""
     db.add(WorldDB(id="w", name="W", current_game_date="2026-06-01"))
     db.add(GameFederationDB(id="f", world_id="w", name="Fed", short_name="F", is_npc=True))
@@ -38,7 +39,7 @@ def _seed(db):
               for n in ("Ace", "Brute", "Cole", "Manager")}
     db.add_all(people.values())
     db.add(ContractDB(world_id="w", federation_id="f", wrestler_id="ace", start_date="2026-01-01"))
-    db.flush()
+    await db.flush()
     bouts = [  # date, winner, loser, rating
         ("2026-02-01", "ace", "brute", 3.0),
         ("2026-02-08", "ace", "brute", 4.5),
@@ -51,7 +52,7 @@ def _seed(db):
                       is_completed=True)
         match = MatchDB(id=f"m{i}", world_id="w", winner_id=winner, match_rating=rating, is_completed=True)
         db.add_all([show, match])
-        db.flush()
+        await db.flush()
         db.add(ShowSegmentDB(show_id=show.id, match_id=match.id, position=1, segment_type="match"))
         db.add_all([MatchParticipantDB(match_id=match.id, wrestler_id=winner, role="competitor", is_winner=True),
                     MatchParticipantDB(match_id=match.id, wrestler_id=loser, role="competitor", is_winner=False)])
@@ -59,7 +60,7 @@ def _seed(db):
             db.add(MatchParticipantDB(match_id=match.id, wrestler_id="manager", role="manager", is_winner=False))
     title = ChampionshipDB(id="t", world_id="w", federation_id="f", name="World Title", current_holder_id="cole")
     db.add(title)
-    db.flush()
+    await db.flush()
     db.add_all([
         ChampionshipHistoryDB(championship_id="t", wrestler_id="ace", reign_start="2026-01-01",
                               reign_end="2026-02-22", defenses=3),
@@ -76,16 +77,16 @@ def _seed(db):
     feud = StorylineDB(id="sl", world_id="w", federation_id="f", name="Bad Blood", storyline_type="feud",
                        status="resolved", heat=40)
     db.add(feud)
-    db.flush()
+    await db.flush()
     db.add_all([StorylineParticipantDB(storyline_id="sl", wrestler_id="ace", role="protagonist"),
                 StorylineParticipantDB(storyline_id="sl", wrestler_id="brute", role="antagonist")])
-    db.flush()
+    await db.flush()
     return people
 
 
-def test_a_wrestler_page_has_their_record_and_streaks(db):
-    people = _seed(db)
-    page = record_book.wrestler_page(db, people["Ace"], "2026-06-01")
+async def test_a_wrestler_page_has_their_record_and_streaks(db):
+    people = await _seed(db)
+    page = await record_book.wrestler_page(db, people["Ace"], "2026-06-01")
     assert page["federation"] == "Fed" and page["hometown"] == "Reno"
     rec = page["record"]
     assert (rec["matches"], rec["wins"], rec["losses"], rec["draws"]) == (4, 3, 1, 0)
@@ -94,9 +95,9 @@ def test_a_wrestler_page_has_their_record_and_streaks(db):
     assert rec["longest_win_streak"] == 3
 
 
-def test_a_wrestler_page_has_titles_best_matches_rivals_and_allies(db):
-    people = _seed(db)
-    page = record_book.wrestler_page(db, people["Ace"], "2026-06-01")
+async def test_a_wrestler_page_has_titles_best_matches_rivals_and_allies(db):
+    people = await _seed(db)
+    page = await record_book.wrestler_page(db, people["Ace"], "2026-06-01")
     assert page["titles"] == [{"championship_id": "t", "title": "World Title", "reign_start": "2026-01-01",
                                "reign_end": "2026-02-22", "days": 52, "defenses": 3, "current": False}]
     best = page["best_matches"]
@@ -110,27 +111,27 @@ def test_a_wrestler_page_has_titles_best_matches_rivals_and_allies(db):
     assert page["storylines"][0]["against"] == ["Brute"]
 
 
-def test_a_wrestler_page_leaves_out_anything_backstage(db):
-    people = _seed(db)
-    text = repr(record_book.wrestler_page(db, people["Ace"], "2026-06-01"))
+async def test_a_wrestler_page_leaves_out_anything_backstage(db):
+    people = await _seed(db)
+    text = repr(await record_book.wrestler_page(db, people["Ace"], "2026-06-01"))
     for word in ("enemies", "romantic", "salary", "morale", "merchandise"):
         assert word not in text
 
 
-def test_a_new_wrestler_has_an_empty_page(db):
-    people = _seed(db)
+async def test_a_new_wrestler_has_an_empty_page(db):
+    people = await _seed(db)
     db.add(GameWrestlerDB(id="new", world_id="w", name="Rookie"))
-    db.flush()
-    page = record_book.wrestler_page(db, db.get(GameWrestlerDB, "new"), "2026-06-01")
+    await db.flush()
+    page = await record_book.wrestler_page(db, await db.get(GameWrestlerDB, "new"), "2026-06-01")
     assert page["record"]["matches"] == 0 and page["record"]["avg_rating"] is None
     assert page["record"]["current_streak"] == {"kind": None, "count": 0}
     assert page["titles"] == page["best_matches"] == page["rivals"] == []
     assert people  # seeded world untouched
 
 
-def test_the_record_book(db):
-    _seed(db)
-    book = record_book.record_book(db, "w", "2026-06-01")
+async def test_the_record_book(db):
+    await _seed(db)
+    book = await record_book.record_book(db, "w", "2026-06-01")
     assert [(r["wrestler"], r["days"], r["current"]) for r in book["longest_reigns"]] == [
         ("Cole", 99, True), ("Ace", 52, False)]
     assert [m["rating"] for m in book["best_matches"]] == [4.75, 4.5, 3.5, 3.0, 2.0]
@@ -140,10 +141,10 @@ def test_the_record_book(db):
     assert book["most_wins"][0] == {"wrestler_id": "ace", "wrestler": "Ace", "wins": 3, "matches": 4}
 
 
-def test_an_empty_world_has_an_empty_record_book(db):
+async def test_an_empty_world_has_an_empty_record_book(db):
     db.add(WorldDB(id="e", name="Empty"))
-    db.flush()
-    book = record_book.record_book(db, "e", None)
+    await db.flush()
+    book = await record_book.record_book(db, "e", None)
     assert book == {"world_id": "e", "longest_reigns": [], "best_matches": [], "win_streaks": [], "most_wins": []}
 
 
@@ -152,25 +153,25 @@ def test_an_empty_world_has_an_empty_record_book(db):
 @pytest_asyncio.fixture
 async def api(tmp_path, monkeypatch):
     db_path = tmp_path / "records.db"
-    engine = create_engine(f"sqlite:///{db_path}")
-    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
-    sessions = sessionmaker(bind=engine)
-    Base.metadata.create_all(engine)
-    with sessions() as db:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    sessions = async_sessionmaker(bind=engine, expire_on_commit=False)
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    async with sessions() as db:
         for uid in ("u-host", "u-out"):
             db.add(UserDB(id=uid, username=uid, email=f"{uid}@example.test", password_hash="x"))
-        db.commit()
+        await db.commit()
     tokens = {n: {"Authorization": f"Bearer {create_access_token({'sub': f'u-{n}'})}"} for n in ("host", "out")}
 
-    def override_db_sync():
-        with sessions() as db:
+    async def override_db_sync():
+        async with sessions() as db:
             yield db
 
     async def override_db():
-        async with async_sessionmaker(bind=auth_engine)() as db:
+        async with async_sessionmaker(bind=auth_engine, expire_on_commit=False)() as db:
             yield db
 
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_db_sync)
     monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
     client = TestClient(app, base_url="http://localhost", raise_server_exceptions=False)
     try:
@@ -178,18 +179,18 @@ async def api(tmp_path, monkeypatch):
     finally:
         client.close()
         await auth_engine.dispose()
-        engine.dispose()
+        await engine.dispose()
 
 
-def test_players_read_pages_and_outsiders_get_nothing(api):
+async def test_players_read_pages_and_outsiders_get_nothing(api):
     client, tokens, sessions = api
     r = client.post("/game/new-game", headers=tokens["host"], json={
         "world": {"name": "Records", "world_config": {"seed": 4}, "history_years": 10},
         "player": {"player_type": "promoter", "federation_name": "Night Fight"}})
     assert r.status_code == 201, r.text
     wid = r.json()["world_id"]
-    with sessions() as db:
-        wrestler_id = db.query(GameWrestlerDB).filter_by(world_id=wid).first().id
+    async with sessions() as db:
+        wrestler_id = (await db.scalars(select(GameWrestlerDB).filter_by(world_id=wid))).first().id
 
     book = client.get(f"/game/worlds/{wid}/records", headers=tokens["host"])
     assert book.status_code == 200 and book.json()["longest_reigns"]

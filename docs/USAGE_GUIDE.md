@@ -286,10 +286,10 @@ for result in results:
 ### Database Queries
 
 ```python
-from agent_service.database import SessionLocal
+from agent_service.database import AsyncSessionLocal
 from models.db_models import AgentDB, FederationDB
 
-db = SessionLocal()
+db = AsyncSessionLocal()
 try:
     # Get all agents in a federation
     agents = db.query(AgentDB).filter(AgentDB.federation_id == federation_id).all()

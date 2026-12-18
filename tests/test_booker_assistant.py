@@ -1,12 +1,13 @@
 """The booker's assistant: answers from the world's own records, books nothing."""
 
+from tests.conftest import make_test_async_engine
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from agent_service.database import get_db_sync
+
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
 from game_service import booker_assistant, llm_policy
@@ -18,22 +19,23 @@ OWNER, RIVAL = "owner", "rival"
 
 
 @pytest.fixture
-def api(monkeypatch):
+async def api(monkeypatch):
     monkeypatch.setenv("LLMFED_LEAGUE_CLOCK", "off")
     monkeypatch.setenv("LLMFED_USE_LLM", "false")
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    sessions = sessionmaker(bind=engine, autoflush=False)
-    with sessions.begin() as db:
+    engine = make_test_async_engine()
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    async with sessions.begin() as db:
         for uid in (OWNER, RIVAL):
             db.add(UserDB(id=uid, username=uid, email=f"{uid}@example.test", password_hash="unused"))
 
-    def get_db():
-        with sessions() as db:
+    async def _override_get_db():
+        async with sessions() as db:
             yield db
 
     who = {"id": OWNER}
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, get_db)
+    monkeypatch.setitem(app.dependency_overrides, get_db, _override_get_db)
     monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(user_id=who["id"]))
     try:
         with TestClient(app, base_url="http://localhost", raise_server_exceptions=False) as client:
@@ -42,7 +44,7 @@ def api(monkeypatch):
                 return client
             yield as_user, sessions
     finally:
-        engine.dispose()
+        await engine.dispose()
 
 
 def _world(as_user, user=OWNER, seed=5):
@@ -57,12 +59,10 @@ def _world(as_user, user=OWNER, seed=5):
 URL = "/game/federations/{}/assistant"
 
 
-def _staff(sessions, wid, fid, n=10):
+async def _staff(sessions, wid, fid, n=10):
     """A new promotion starts empty: move ten contracted wrestlers over from the AI promotions."""
-    with sessions.begin() as db:
-        contracts = (db.query(ContractDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id)
-                     .filter(GameWrestlerDB.world_id == wid, ContractDB.status == "active",
-                             ContractDB.federation_id != fid).order_by(ContractDB.id).limit(n).all())
+    async with sessions.begin() as db:
+        contracts = (list((await db.scalars(select(ContractDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id).where(GameWrestlerDB.world_id == wid, ContractDB.status == "active", ContractDB.federation_id != fid).order_by(ContractDB.id).limit(n))).all()))
         for c in contracts:
             c.federation_id = fid
 
@@ -71,10 +71,10 @@ def _ask(as_user, fid, question, user=OWNER):
     return as_user(user).post(URL.format(fid), json={"question": question})
 
 
-def test_the_assistant_answers_its_own_promoter_only(api):
+async def test_the_assistant_answers_its_own_promoter_only(api):
     as_user, sessions = api
     wid, fid = _world(as_user)
-    _staff(sessions, wid, fid)
+    await _staff(sessions, wid, fid)
     _world(as_user, RIVAL, seed=6)
 
     assert _ask(as_user, fid, "Who is ready for a title run?", RIVAL).status_code == 403
@@ -104,10 +104,10 @@ def test_questions_pick_their_topics():
     assert booker_assistant.topics_for("hello") == ["ratings", "contenders", "plan"]
 
 
-def test_a_planned_card_is_proposed_and_nothing_is_booked(api):
+async def test_a_planned_card_is_proposed_and_nothing_is_booked(api):
     as_user, sessions = api
     wid, fid = _world(as_user)
-    _staff(sessions, wid, fid)
+    await _staff(sessions, wid, fid)
     show = as_user(OWNER).post(f"/game/federations/{fid}/shows", json={"name": "Assist Night", "game_date": "2099-01-05"})
     assert show.status_code == 201, show.text
     show_id = show.json()["id"]
@@ -116,14 +116,14 @@ def test_a_planned_card_is_proposed_and_nothing_is_booked(api):
     proposal = body["proposal"]
     assert proposal and proposal["show_id"] == show_id and proposal["segments"]
     assert "Draft my card has a" in body["answer"]
-    with sessions() as db:
-        assert db.query(ShowSegmentDB).filter_by(show_id=show_id).count() == 0
+    async with sessions() as db:
+        assert (await db.scalar(select(func.count()).select_from(ShowSegmentDB).filter_by(show_id=show_id)) or 0) == 0
 
 
-def test_ratings_answer_reads_recent_shows(api):
+async def test_ratings_answer_reads_recent_shows(api):
     as_user, sessions = api
     wid, fid = _world(as_user)
-    with sessions.begin() as db:
+    async with sessions.begin() as db:
         for i, rating in enumerate((3.5, 3.4, 2.1)):
             db.add(ShowDB(world_id=wid, federation_id=fid, name=f"Week {i}", show_type="weekly",
                           game_date=f"2099-01-0{i + 1}", is_completed=True, overall_rating=rating))

@@ -1,3 +1,4 @@
+from sqlalchemy.pool import NullPool
 """HTTP authorization tests for the auto-scheduler controls."""
 
 from unittest.mock import AsyncMock
@@ -5,11 +6,9 @@ from unittest.mock import AsyncMock
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.orm import sessionmaker
 
-from agent_service.database import get_db, get_db_sync
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import create_access_token
 from game_service import auto_scheduler
@@ -20,12 +19,13 @@ from models.game_models import PlayerDB, UserDB, WorldDB
 @pytest_asyncio.fixture
 async def scheduler_client(tmp_path, monkeypatch):
     db_path = tmp_path / "scheduler.db"
-    engine = create_engine(f"sqlite:///{db_path}")
-    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
-    sessions = sessionmaker(bind=engine)
-    auth_sessions = async_sessionmaker(bind=auth_engine)
-    Base.metadata.create_all(engine)
-    with sessions.begin() as db:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    sessions = async_sessionmaker(bind=engine, expire_on_commit=False)
+    auth_sessions = async_sessionmaker(bind=auth_engine, expire_on_commit=False)
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    async with sessions.begin() as db:
         headers = {}
         for username, role in (("member", "player"), ("outsider", "player"), ("admin", "admin")):
             db.add(UserDB(
@@ -34,21 +34,20 @@ async def scheduler_client(tmp_path, monkeypatch):
             ))
             headers[username] = {"Authorization": f"Bearer {create_access_token({'sub': username})}"}
         db.add_all([WorldDB(id="target", name="Target"), WorldDB(id="other", name="Other")])
-        db.flush()
+        await db.flush()
         db.add_all([
             PlayerDB(user_id="member", world_id="target", player_type="promoter"),
             PlayerDB(user_id="outsider", world_id="other", player_type="promoter"),
         ])
 
-    def override_db_sync():
-        with sessions() as db:
+    async def override_db_sync():
+        async with sessions() as db:
             yield db
 
     async def override_db():
         async with auth_sessions() as db:
             yield db
 
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_db_sync)
     monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
     scheduler = auto_scheduler.AutoScheduler()
     monkeypatch.setattr(scheduler, "_tick_all_worlds", AsyncMock())
@@ -59,7 +58,7 @@ async def scheduler_client(tmp_path, monkeypatch):
         finally:
             client.portal.call(scheduler.stop)
     await auth_engine.dispose()
-    engine.dispose()
+    await engine.dispose()
 
 
 @pytest.mark.parametrize("action", ["start", "stop", "interval"])

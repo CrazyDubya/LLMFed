@@ -5,13 +5,14 @@ Covers: backstory generation, gimmick creation/evolution, life events,
 social media posts, persona-aware promos, kayfabe collision detection.
 """
 
+from sqlalchemy.ext.asyncio import create_async_engine
 import pytest
 import random
 from unittest.mock import MagicMock
 
 # We test with in-memory SQLite
-from sqlalchemy import create_engine, event
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import event, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from models.db_models import Base
 from models.game_models import (
@@ -22,18 +23,19 @@ from models.game_models import (
 
 
 @pytest.fixture
-def db_session():
+async def db_session():
     """Create a fresh in-memory database for each test."""
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    Session = sessionmaker(bind=engine)
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    Session = async_sessionmaker(bind=engine, expire_on_commit=False)
     session = Session()
     yield session
-    session.close()
+    await session.close()
 
 
 @pytest.fixture
-def world(db_session):
+async def world(db_session):
     """Create a test world."""
     w = WorldDB(
         id="world1",
@@ -42,12 +44,12 @@ def world(db_session):
         current_tick=1,
     )
     db_session.add(w)
-    db_session.flush()
+    await db_session.flush()
     return w
 
 
 @pytest.fixture
-def federation(db_session, world):
+async def federation(db_session, world):
     """Create a test federation."""
     fed = GameFederationDB(
         id="fed1",
@@ -59,12 +61,12 @@ def federation(db_session, world):
         social_media_policy="guided",
     )
     db_session.add(fed)
-    db_session.flush()
+    await db_session.flush()
     return fed
 
 
 @pytest.fixture
-def wrestler(db_session, world):
+async def wrestler(db_session, world):
     """Create a test wrestler."""
     w = GameWrestlerDB(
         id="w1",
@@ -92,12 +94,12 @@ def wrestler(db_session, world):
         charisma=65, mic_skill=55, psychology=50, selling=45,
     )
     db_session.add(stats)
-    db_session.flush()
+    await db_session.flush()
     return w
 
 
 @pytest.fixture
-def wrestler2(db_session, world):
+async def wrestler2(db_session, world):
     """Create a second test wrestler."""
     w = GameWrestlerDB(
         id="w2",
@@ -121,7 +123,7 @@ def wrestler2(db_session, world):
         charisma=70, mic_skill=75, psychology=65, selling=60,
     )
     db_session.add(stats)
-    db_session.flush()
+    await db_session.flush()
     return w
 
 
@@ -130,9 +132,9 @@ def wrestler2(db_session, world):
 # ===================================================================
 
 class TestBackstoryGeneration:
-    def test_generate_backstory(self, db_session, wrestler):
+    async def test_generate_backstory(self, db_session, wrestler):
         from game_service.persona_service import generate_backstory
-        backstory = generate_backstory(db_session, wrestler)
+        backstory = await generate_backstory(db_session, wrestler)
 
         assert backstory is not None
         assert backstory.wrestler_id == wrestler.id
@@ -149,14 +151,12 @@ class TestBackstoryGeneration:
         assert "ambition" in backstory.real_personality
         assert 0 <= backstory.personal_life_stability <= 100
 
-    def test_backstory_persists(self, db_session, wrestler):
+    async def test_backstory_persists(self, db_session, wrestler):
         from game_service.persona_service import generate_backstory
-        generate_backstory(db_session, wrestler)
-        db_session.flush()
+        await generate_backstory(db_session, wrestler)
+        await db_session.flush()
 
-        loaded = db_session.query(WrestlerBackstoryDB).filter(
-            WrestlerBackstoryDB.wrestler_id == wrestler.id,
-        ).first()
+        loaded = (await db_session.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == wrestler.id))).first()
         assert loaded is not None
         assert loaded.origin_story is not None
 
@@ -166,9 +166,9 @@ class TestBackstoryGeneration:
 # ===================================================================
 
 class TestGimmickGeneration:
-    def test_generate_initial_gimmick(self, db_session, wrestler):
+    async def test_generate_initial_gimmick(self, db_session, wrestler):
         from game_service.persona_service import generate_initial_gimmick
-        gimmick = generate_initial_gimmick(db_session, wrestler, "2026-03-01")
+        gimmick = await generate_initial_gimmick(db_session, wrestler, "2026-03-01")
 
         assert gimmick is not None
         assert gimmick.wrestler_id == wrestler.id
@@ -182,37 +182,37 @@ class TestGimmickGeneration:
         assert gimmick.depth_score > 0
         assert gimmick.voice_style is not None
 
-    def test_gimmick_staleness_increases(self, db_session, wrestler):
+    async def test_gimmick_staleness_increases(self, db_session, wrestler):
         from game_service.persona_service import (
             generate_initial_gimmick, tick_gimmick_staleness,
         )
-        gimmick = generate_initial_gimmick(db_session, wrestler, "2026-03-01")
+        gimmick = await generate_initial_gimmick(db_session, wrestler, "2026-03-01")
         initial_staleness = gimmick.staleness
 
-        tick_gimmick_staleness(db_session, wrestler, "2026-03-08")
+        await tick_gimmick_staleness(db_session, wrestler, "2026-03-08")
         assert gimmick.staleness >= initial_staleness
 
-    def test_repackaging_pressure(self, db_session, wrestler):
+    async def test_repackaging_pressure(self, db_session, wrestler):
         from game_service.persona_service import (
             generate_initial_gimmick, check_repackaging_pressure,
         )
-        gimmick = generate_initial_gimmick(db_session, wrestler, "2026-03-01")
+        gimmick = await generate_initial_gimmick(db_session, wrestler, "2026-03-01")
         gimmick.staleness = 80
         gimmick.effectiveness = 20
         gimmick.fan_investment = 10
 
-        pressure = check_repackaging_pressure(db_session, wrestler)
+        pressure = await check_repackaging_pressure(db_session, wrestler)
         assert pressure["pressure"] >= 60
         assert pressure["reason"] != "none"
 
-    def test_execute_gimmick_change(self, db_session, wrestler):
+    async def test_execute_gimmick_change(self, db_session, wrestler):
         from game_service.persona_service import (
             generate_initial_gimmick, execute_gimmick_change,
         )
-        old_gimmick = generate_initial_gimmick(db_session, wrestler, "2026-03-01")
+        old_gimmick = await generate_initial_gimmick(db_session, wrestler, "2026-03-01")
         old_archetype = old_gimmick.archetype
 
-        new_gimmick = execute_gimmick_change(
+        new_gimmick = await execute_gimmick_change(
             db_session, wrestler, "2026-06-01", "stale_gimmick",
         )
 
@@ -223,15 +223,15 @@ class TestGimmickGeneration:
         assert new_gimmick.staleness == 0
         assert wrestler.gimmick_changes >= 1
 
-    def test_evolve_gimmick_depth(self, db_session, wrestler):
+    async def test_evolve_gimmick_depth(self, db_session, wrestler):
         from game_service.persona_service import (
             generate_initial_gimmick, evolve_gimmick,
         )
-        gimmick = generate_initial_gimmick(db_session, wrestler, "2026-03-01")
+        gimmick = await generate_initial_gimmick(db_session, wrestler, "2026-03-01")
         initial_depth = gimmick.depth_score
 
         wrestler.last_booked_date = "2026-03-08"
-        evolve_gimmick(db_session, wrestler, "2026-03-08")
+        await evolve_gimmick(db_session, wrestler, "2026-03-08")
         assert gimmick.depth_score >= initial_depth
 
 
@@ -240,21 +240,21 @@ class TestGimmickGeneration:
 # ===================================================================
 
 class TestLifeEvents:
-    def test_generate_life_event_low_probability(self, db_session, wrestler, world):
+    async def test_generate_life_event_low_probability(self, db_session, wrestler, world):
         from game_service.persona_service import generate_backstory, generate_life_event
-        generate_backstory(db_session, wrestler)
+        await generate_backstory(db_session, wrestler)
 
         # With 3% chance, most calls return None
         results = [
-            generate_life_event(db_session, wrestler.id, world.id, "2026-03-01")
+            await generate_life_event(db_session, wrestler.id, world.id, "2026-03-01")
             for _ in range(20)
         ]
         none_count = sum(1 for r in results if r is None)
         assert none_count > 10  # Most should be None
 
-    def test_generate_life_event_forced(self, db_session, wrestler, world):
+    async def test_generate_life_event_forced(self, db_session, wrestler, world):
         from game_service.persona_service import generate_backstory
-        generate_backstory(db_session, wrestler)
+        await generate_backstory(db_session, wrestler)
 
         # Directly seed a life event
         event = LifeEventDB(
@@ -270,19 +270,17 @@ class TestLifeEvents:
             storyline_potential=False,
         )
         db_session.add(event)
-        db_session.flush()
+        await db_session.flush()
 
-        loaded = db_session.query(LifeEventDB).filter(
-            LifeEventDB.wrestler_id == wrestler.id,
-        ).first()
+        loaded = (await db_session.scalars(select(LifeEventDB).where(LifeEventDB.wrestler_id == wrestler.id))).first()
         assert loaded is not None
         assert loaded.event_type == "marriage"
 
-    def test_process_life_event_effects(self, db_session, wrestler, world):
+    async def test_process_life_event_effects(self, db_session, wrestler, world):
         from game_service.persona_service import (
             generate_backstory, process_life_event_effects,
         )
-        generate_backstory(db_session, wrestler)
+        await generate_backstory(db_session, wrestler)
         initial_morale = wrestler.morale
 
         event = LifeEventDB(
@@ -297,9 +295,9 @@ class TestLifeEvents:
             is_active=True,
         )
         db_session.add(event)
-        db_session.flush()
+        await db_session.flush()
 
-        process_life_event_effects(db_session, event)
+        await process_life_event_effects(db_session, event)
         assert wrestler.morale < initial_morale
 
 
@@ -308,9 +306,9 @@ class TestLifeEvents:
 # ===================================================================
 
 class TestSocialMedia:
-    def test_generate_social_post(self, db_session, wrestler, world):
+    async def test_generate_social_post(self, db_session, wrestler, world):
         from game_service.social_media_service import generate_social_post
-        post = generate_social_post(db_session, wrestler.id, world.id, "2026-03-01")
+        post = await generate_social_post(db_session, wrestler.id, world.id, "2026-03-01")
 
         assert post is not None
         assert post.wrestler_id == wrestler.id
@@ -320,9 +318,9 @@ class TestSocialMedia:
         assert post.platform in ["twitter", "instagram", "tiktok", "youtube"]
         assert 0 <= post.engagement_score <= 100
 
-    def test_feud_exchange(self, db_session, wrestler, wrestler2, world):
+    async def test_feud_exchange(self, db_session, wrestler, wrestler2, world):
         from game_service.social_media_service import generate_feud_exchange
-        posts = generate_feud_exchange(
+        posts = await generate_feud_exchange(
             db_session, wrestler.id, wrestler2.id, world.id, "2026-03-01",
         )
 
@@ -352,12 +350,12 @@ class TestSocialMedia:
 # ===================================================================
 
 class TestPersonaPromos:
-    def test_promo_with_gimmick(self, db_session, wrestler, world):
+    async def test_promo_with_gimmick(self, db_session, wrestler, world):
         from game_service.persona_service import generate_initial_gimmick
         from game_service.promo_service import generate_promo
 
-        generate_initial_gimmick(db_session, wrestler, "2026-03-01")
-        promo = generate_promo(
+        await generate_initial_gimmick(db_session, wrestler, "2026-03-01")
+        promo = await generate_promo(
             db_session, world.id, wrestler.id,
             game_date="2026-03-01",
         )
@@ -367,10 +365,10 @@ class TestPersonaPromos:
         assert len(promo.content) > 10
         assert promo.quality_rating >= 0.5
 
-    def test_promo_falls_back_without_gimmick(self, db_session, wrestler, world):
+    async def test_promo_falls_back_without_gimmick(self, db_session, wrestler, world):
         from game_service.promo_service import generate_promo
         # No gimmick data — should use legacy templates
-        promo = generate_promo(
+        promo = await generate_promo(
             db_session, world.id, wrestler.id,
             game_date="2026-03-01",
         )
@@ -378,12 +376,12 @@ class TestPersonaPromos:
         assert promo is not None
         assert promo.content is not None
 
-    def test_promo_with_target(self, db_session, wrestler, wrestler2, world):
+    async def test_promo_with_target(self, db_session, wrestler, wrestler2, world):
         from game_service.persona_service import generate_initial_gimmick
         from game_service.promo_service import generate_promo
 
-        generate_initial_gimmick(db_session, wrestler, "2026-03-01")
-        promo = generate_promo(
+        await generate_initial_gimmick(db_session, wrestler, "2026-03-01")
+        promo = await generate_promo(
             db_session, world.id, wrestler.id,
             target_wrestler_id=wrestler2.id,
             game_date="2026-03-01",
@@ -392,11 +390,11 @@ class TestPersonaPromos:
         assert promo is not None
         assert promo.target_wrestler_id == wrestler2.id
 
-    def test_promo_quality_improved_by_gimmick_depth(self, db_session, wrestler, world):
+    async def test_promo_quality_improved_by_gimmick_depth(self, db_session, wrestler, world):
         from game_service.persona_service import generate_initial_gimmick
         from game_service.promo_service import generate_promo
 
-        gimmick = generate_initial_gimmick(db_session, wrestler, "2026-03-01")
+        gimmick = await generate_initial_gimmick(db_session, wrestler, "2026-03-01")
         gimmick.depth_score = 90
         gimmick.effectiveness = 85
 
@@ -404,7 +402,7 @@ class TestPersonaPromos:
         random.seed(42)
         qualities = []
         for _ in range(20):
-            promo = generate_promo(
+            promo = await generate_promo(
                 db_session, world.id, wrestler.id,
                 game_date="2026-03-01",
             )
@@ -419,12 +417,12 @@ class TestPersonaPromos:
 # ===================================================================
 
 class TestCollisionDetection:
-    def test_world_collisions_match_point_reads_in_order(self, db_session, world, wrestler, wrestler2):
+    async def test_world_collisions_match_point_reads_in_order(self, db_session, world, wrestler, wrestler2):
         from game_service.persona_service import detect_collision_events, detect_world_collision_events
 
         inactive = GameWrestlerDB(world_id=world.id, name="Retired wrestler", is_active=False)
         db_session.add(inactive)
-        db_session.flush()
+        await db_session.flush()
         # Insert the second-endpoint relation first so a naive grouping can reorder the rolls.
         db_session.add_all([
             WrestlerRelationshipDB(
@@ -436,37 +434,37 @@ class TestCollisionDetection:
                 real_relationship="enemies", kayfabe_alignment="tag_partners",
             ),
         ])
-        db_session.flush()
+        await db_session.flush()
 
         expected = [
             (w, collision)
             for w in [wrestler, wrestler2]
-            for collision in detect_collision_events(db_session, w, "2026-03-06")
+            for collision in await detect_collision_events(db_session, w, "2026-03-06")
         ]
         assert len(expected) == 3
-        assert list(detect_world_collision_events(db_session, world.id)) == expected
+        assert list(await detect_world_collision_events(db_session, world.id)) == expected
 
-    def test_world_collision_reads_do_not_scale_with_roster_size(self, db_session, world):
+    async def test_world_collision_reads_do_not_scale_with_roster_size(self, db_session, world):
         from game_service.persona_service import detect_world_collision_events
 
         db_session.add_all(
             GameWrestlerDB(world_id=world.id, name=f"Wrestler {i}") for i in range(30)
         )
-        db_session.flush()
+        await db_session.flush()
         statements = []
 
         @event.listens_for(db_session.get_bind(), "before_cursor_execute")
         def count_sql(*_):
             statements.append(1)
 
-        assert not list(detect_world_collision_events(db_session, world.id))
+        assert not list(await detect_world_collision_events(db_session, world.id))
         assert len(statements) == 4
 
-    def test_crisis_during_push(self, db_session, wrestler, world):
+    async def test_crisis_during_push(self, db_session, wrestler, world):
         from game_service.persona_service import (
             generate_backstory, detect_collision_events,
         )
-        generate_backstory(db_session, wrestler)
+        await generate_backstory(db_session, wrestler)
         wrestler.popularity = 80
 
         event = LifeEventDB(
@@ -476,13 +474,13 @@ class TestCollisionDetection:
             is_active=True, morale_impact=-25, performance_impact=-10,
         )
         db_session.add(event)
-        db_session.flush()
+        await db_session.flush()
 
-        collisions = detect_collision_events(db_session, wrestler, "2026-03-01")
+        collisions = await detect_collision_events(db_session, wrestler, "2026-03-01")
         types = [c["type"] for c in collisions]
         assert "crisis_during_push" in types
 
-    def test_friends_as_rivals(self, db_session, wrestler, wrestler2, world):
+    async def test_friends_as_rivals(self, db_session, wrestler, wrestler2, world):
         from game_service.persona_service import detect_collision_events
 
         rel = WrestlerRelationshipDB(
@@ -493,26 +491,26 @@ class TestCollisionDetection:
             kayfabe_alignment="rivals",
         )
         db_session.add(rel)
-        db_session.flush()
+        await db_session.flush()
 
-        collisions = detect_collision_events(db_session, wrestler, "2026-03-01")
+        collisions = await detect_collision_events(db_session, wrestler, "2026-03-01")
         types = [c["type"] for c in collisions]
         assert "friends_as_rivals" in types
 
-    def test_facade_cracking(self, db_session, wrestler, world):
+    async def test_facade_cracking(self, db_session, wrestler, world):
         from game_service.persona_service import (
             generate_backstory, detect_collision_events,
         )
-        backstory = generate_backstory(db_session, wrestler)
+        backstory = await generate_backstory(db_session, wrestler)
         backstory.personal_life_stability = 20
         wrestler.kayfabe_commitment = 85
 
-        collisions = detect_collision_events(db_session, wrestler, "2026-03-01")
+        collisions = await detect_collision_events(db_session, wrestler, "2026-03-01")
         types = [c["type"] for c in collisions]
         assert "facade_cracking" in types
 
 
-def test_friday_persona_sees_lazy_backstories_and_new_events(db_session, world, wrestler, wrestler2, monkeypatch):
+async def test_friday_persona_sees_lazy_backstories_and_new_events(db_session, world, wrestler, wrestler2, monkeypatch):
     from game_service import persona_service
     from game_service.world_ticker import WorldTicker
 
@@ -520,7 +518,7 @@ def test_friday_persona_sees_lazy_backstories_and_new_events(db_session, world, 
     friday = "2026-03-06"
     wrestler.popularity = 80
     wrestler.morale = 0
-    persona_service.generate_initial_gimmick(db_session, wrestler, "2026-03-01")
+    await persona_service.generate_initial_gimmick(db_session, wrestler, "2026-03-01")
     earlier_event = LifeEventDB(
         world_id=world.id, wrestler_id=wrestler.id, game_date="2026-03-01",
         event_type="personal_achievement", description="A career milestone",
@@ -528,10 +526,10 @@ def test_friday_persona_sees_lazy_backstories_and_new_events(db_session, world, 
     )
     other_world = WorldDB(name="Other world")
     db_session.add_all([earlier_event, other_world])
-    db_session.flush()
+    await db_session.flush()
     outsider = GameWrestlerDB(world_id=other_world.id, name="Other-world wrestler")
     db_session.add(outsider)
-    db_session.flush()
+    await db_session.flush()
 
     # Force a severe event on the wrestler who already has a gimmick.
     monkeypatch.setattr(random, "random", lambda: 0.0)
@@ -548,10 +546,10 @@ def test_friday_persona_sees_lazy_backstories_and_new_events(db_session, world, 
 
     monkeypatch.setattr(persona_service, "generate_backstory", record_backstory)
     ticker = WorldTicker(db_session, world.id)
-    ticker._persona_tick(friday)
-    db_session.flush()
+    await ticker._persona_tick(friday)
+    await db_session.flush()
 
-    backstories = {row.wrestler_id: row for row in db_session.query(WrestlerBackstoryDB)}
+    backstories = {row.wrestler_id: row for row in await db_session.scalars(select(WrestlerBackstoryDB))}
     assert list(initial_stability) == [wrestler.id, wrestler2.id]
     assert set(backstories) == {wrestler.id, wrestler2.id}
     assert backstories[wrestler.id].personal_life_stability == initial_stability[wrestler.id] + 2 - 9
@@ -559,9 +557,9 @@ def test_friday_persona_sees_lazy_backstories_and_new_events(db_session, world, 
     assert backstories[wrestler2.id].personal_life_stability == initial_stability[wrestler2.id]
     assert earlier_event.is_active is False
     assert wrestler.morale == 0  # The earlier boost is applied before (not after) the new hit.
-    assert db_session.query(LifeEventDB).filter_by(is_active=True).one().wrestler_id == wrestler.id
-    assert db_session.query(GimmickHistoryDB).filter_by(wrestler_id=wrestler2.id).one().start_date == friday
-    collision = db_session.query(GameNarrativeLogDB).filter_by(event_type="persona_collision").one()
+    assert (await db_session.scalars(select(LifeEventDB).filter_by(is_active=True))).one().wrestler_id == wrestler.id
+    assert (await db_session.scalars(select(GimmickHistoryDB).filter_by(wrestler_id=wrestler2.id))).one().start_date == friday
+    collision = (await db_session.scalars(select(GameNarrativeLogDB).filter_by(event_type="persona_collision"))).one()
     assert collision.involved_entities == [wrestler.id]
     assert collision.description in ticker.events
 
@@ -571,28 +569,23 @@ def test_friday_persona_sees_lazy_backstories_and_new_events(db_session, world, 
 # ===================================================================
 
 class TestMigration:
-    def test_migrate_existing_wrestlers(self, db_session, wrestler, world):
+    async def test_migrate_existing_wrestlers(self, db_session, wrestler, world):
         from game_service.persona_service import migrate_existing_wrestlers
 
-        count = migrate_existing_wrestlers(db_session, world.id)
+        count = await migrate_existing_wrestlers(db_session, world.id)
         assert count >= 1
 
-        backstory = db_session.query(WrestlerBackstoryDB).filter(
-            WrestlerBackstoryDB.wrestler_id == wrestler.id,
-        ).first()
+        backstory = (await db_session.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == wrestler.id))).first()
         assert backstory is not None
 
-        gimmick = db_session.query(GimmickHistoryDB).filter(
-            GimmickHistoryDB.wrestler_id == wrestler.id,
-            GimmickHistoryDB.is_active,
-        ).first()
+        gimmick = (await db_session.scalars(select(GimmickHistoryDB).where(GimmickHistoryDB.wrestler_id == wrestler.id, GimmickHistoryDB.is_active))).first()
         assert gimmick is not None
 
-    def test_migrate_is_idempotent(self, db_session, wrestler, world):
+    async def test_migrate_is_idempotent(self, db_session, wrestler, world):
         from game_service.persona_service import migrate_existing_wrestlers
 
-        migrate_existing_wrestlers(db_session, world.id)
-        count2 = migrate_existing_wrestlers(db_session, world.id)
+        await migrate_existing_wrestlers(db_session, world.id)
+        count2 = await migrate_existing_wrestlers(db_session, world.id)
         assert count2 == 0  # Already migrated
 
 
@@ -601,10 +594,10 @@ class TestMigration:
 # ===================================================================
 
 class TestKayfabeSpectrum:
-    def test_create_storyline_with_kayfabe_level(self, db_session, world, federation, wrestler, wrestler2):
+    async def test_create_storyline_with_kayfabe_level(self, db_session, world, federation, wrestler, wrestler2):
         from game_service.storyline_service import create_storyline
 
-        sl = create_storyline(
+        sl = await create_storyline(
             db_session, world.id, federation.id,
             [wrestler.id, wrestler2.id],
             storyline_type="feud",
@@ -613,10 +606,10 @@ class TestKayfabeSpectrum:
         )
         assert sl.kayfabe_level == 30
 
-    def test_default_kayfabe_level(self, db_session, world, federation, wrestler, wrestler2):
+    async def test_default_kayfabe_level(self, db_session, world, federation, wrestler, wrestler2):
         from game_service.storyline_service import create_storyline
 
-        sl = create_storyline(
+        sl = await create_storyline(
             db_session, world.id, federation.id,
             [wrestler.id, wrestler2.id],
             game_date="2026-03-01",

@@ -1,13 +1,13 @@
+from tests.conftest import make_test_async_engine
+from sqlalchemy.pool import NullPool
 """Brands: split a promotion into weekly shows with their own rosters, and hold a yearly draft."""
 
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.orm import sessionmaker
-
-from agent_service.database import get_db, get_db_sync
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import create_access_token
 from game_service import brand_service as brands
@@ -27,120 +27,121 @@ def _log(*_args, **_kwargs):
     return None
 
 
-def _seed(db, seed=41, roster=12):
-    world = create_world(db, "Brands", world_config={"seed": seed, "intergender": True})
-    fed = db.query(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.id).first()
+async def _seed(db, seed=41, roster=12):
+    world = await create_world(db, "Brands", world_config={"seed": seed, "intergender": True})
+    fed = (await db.scalars(select(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.id))).first()
     fed.is_npc, fed.budget = False, 300000
-    signed = len(brands._signed(db, fed.id))
-    for w in get_free_agents(db, world.id)[:max(0, roster - signed)]:
+    signed = len(await brands._signed(db, fed.id))
+    for w in (await get_free_agents(db, world.id))[:max(0, roster - signed)]:
         db.add(ContractDB(world_id=world.id, wrestler_id=w.id, federation_id=fed.id, status="active",
                           start_date=world.current_game_date))
     for uid in ("u-boss", "u-out"):
         db.add(UserDB(id=uid, username=uid, email=f"{uid}@example.test", password_hash="x"))
-    db.flush()
+    await db.flush()
     db.add(PlayerDB(user_id="u-boss", world_id=world.id, player_type="promoter", federation_id=fed.id))
-    db.flush()
+    await db.flush()
     return world, fed
 
 
 @pytest.fixture
-def db():
-    engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
-    session = sessionmaker(bind=engine)()
+async def db():
+    engine = make_test_async_engine()
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    session = async_sessionmaker(bind=engine, expire_on_commit=False)()
     try:
         yield session
     finally:
-        session.close()
-        engine.dispose()
+        await session.close()
+        await engine.dispose()
 
 
-def _rows(db, fed):
-    return {r.wrestler_id: r for r in db.query(BrandRosterDB).filter_by(federation_id=fed.id)}
+async def _rows(db, fed):
+    return {r.wrestler_id: r for r in await db.scalars(select(BrandRosterDB).filter_by(federation_id=fed.id))}
 
 
-def test_split_checks_the_plan_and_deals_out_the_roster(db):
-    world, fed = _seed(db)
+async def test_split_checks_the_plan_and_deals_out_the_roster(db):
+    world, fed = await _seed(db)
     with pytest.raises(ValueError, match="two or three"):
-        brands.split(db, world, fed.id, PLAN[:1], _log)
+        await brands.split(db, world, fed.id, PLAN[:1], _log)
     with pytest.raises(ValueError, match="own show day"):
-        brands.split(db, world, fed.id, [PLAN[0], {**PLAN[1], "show_day": 0}], _log)
+        await brands.split(db, world, fed.id, [PLAN[0], {**PLAN[1], "show_day": 0}], _log)
     with pytest.raises(ValueError, match="share a name"):
-        brands.split(db, world, fed.id, [PLAN[0], {**PLAN[1], "name": "red"}], _log)
+        await brands.split(db, world, fed.id, [PLAN[0], {**PLAN[1], "name": "red"}], _log)
 
-    roster = brands._signed(db, fed.id)
+    roster = await brands._signed(db, fed.id)
     a, b = roster[0], roster[1]
     db.add(TagTeamDB(world_id=world.id, name="Team", wrestler1_id=a.id, wrestler2_id=b.id))
-    db.flush()
-    made = brands.split(db, world, fed.id, PLAN, _log)
+    await db.flush()
+    made = await brands.split(db, world, fed.id, PLAN, _log)
     assert [m.name for m in made] == ["Red", "Blue"]
-    rows = _rows(db, fed)
+    rows = await _rows(db, fed)
     assert set(rows) == {w.id for w in roster}
     counts = [sum(1 for r in rows.values() if r.brand_id == m.id) for m in made]
     assert abs(counts[0] - counts[1]) <= 2 and min(counts) >= brands.MIN_PER_BRAND
     assert rows[a.id].brand_id == rows[b.id].brand_id  # a tag team goes together
     with pytest.raises(ValueError, match="already split"):
-        brands.split(db, world, fed.id, PLAN, _log)
+        await brands.split(db, world, fed.id, PLAN, _log)
 
 
-def test_a_small_roster_cannot_split(db):
-    world, fed = _seed(db, roster=0)
-    for c in db.query(ContractDB).filter_by(federation_id=fed.id).all()[3:]:
+async def test_a_small_roster_cannot_split(db):
+    world, fed = await _seed(db, roster=0)
+    for c in list((await db.scalars(select(ContractDB).filter_by(federation_id=fed.id))).all())[3:]:
         c.status = "released"
-    db.flush()
+    await db.flush()
     with pytest.raises(ValueError, match="need at least 8"):
-        brands.split(db, world, fed.id, PLAN, _log)
-    assert brands.view(db, world, fed.id)["can_split"] is False
+        await brands.split(db, world, fed.id, PLAN, _log)
+    assert (await brands.view(db, world, fed.id))["can_split"] is False
 
 
-def test_a_brand_show_books_only_its_own_roster(db):
-    world, fed = _seed(db)
-    red, blue = brands.split(db, world, fed.id, PLAN, _log)
-    rows = _rows(db, fed)
+async def test_a_brand_show_books_only_its_own_roster(db):
+    world, fed = await _seed(db)
+    red, blue = await brands.split(db, world, fed.id, PLAN, _log)
+    rows = await _rows(db, fed)
     reds = [w for w, r in rows.items() if r.brand_id == red.id]
     blues = [w for w, r in rows.items() if r.brand_id == blue.id]
-    show = show_service.create_show(db, world.id, fed.id, "Monday Mayhem", game_date=world.current_game_date,
+    show = await show_service.create_show(db, world.id, fed.id, "Monday Mayhem", game_date=world.current_game_date,
                                     brand_id=red.id)
     with pytest.raises(ValueError, match="works for Blue"):
-        show_service.book_match(db, show.id, world.id, [reds[0], blues[0]])
+        await show_service.book_match(db, show.id, world.id, [reds[0], blues[0]])
     with pytest.raises(ValueError, match="works for Blue"):
-        show_service.book_promo_segment(db, show.id, wrestler_id=blues[0], world_id=world.id)
-    show_service.book_match(db, show.id, world.id, reds[:2])
+        await show_service.book_promo_segment(db, show.id, wrestler_id=blues[0], world_id=world.id)
+    await show_service.book_match(db, show.id, world.id, reds[:2])
 
     # A new signing has no brand yet and can work either show.
     newcomer, stats = _generate_npc_wrestler(world.id)
     db.add(newcomer)
-    db.flush()
+    await db.flush()
     stats.wrestler_id = newcomer.id
     db.add(stats)
     db.add(ContractDB(world_id=world.id, wrestler_id=newcomer.id, federation_id=fed.id, status="active",
                       start_date=world.current_game_date))
-    db.flush()
-    assert newcomer.id in brands.show_roster_ids(db, show)
-    show_service.book_match(db, show.id, world.id, [newcomer.id, reds[2]])
+    await db.flush()
+    assert newcomer.id in await brands.show_roster_ids(db, show)
+    await show_service.book_match(db, show.id, world.id, [newcomer.id, reds[2]])
 
     # A show with no brand, like a PPV, uses everyone.
-    ppv = show_service.create_show(db, world.id, fed.id, "Supershow", "ppv", game_date=world.current_game_date)
-    assert brands.show_roster_ids(db, ppv) is None
-    show_service.book_match(db, ppv.id, world.id, [reds[0], blues[0]])
+    ppv = await show_service.create_show(db, world.id, fed.id, "Supershow", "ppv", game_date=world.current_game_date)
+    assert await brands.show_roster_ids(db, ppv) is None
+    await show_service.book_match(db, ppv.id, world.id, [reds[0], blues[0]])
 
 
-def test_the_ai_booker_and_draft_my_card_stay_on_brand(db):
-    world, fed = _seed(db)
-    red, _blue = brands.split(db, world, fed.id, PLAN, _log)
-    allowed = {w for w, r in _rows(db, fed).items() if r.brand_id == red.id}
-    show = show_service.create_show(db, world.id, fed.id, "Monday Mayhem", game_date=world.current_game_date,
+async def test_the_ai_booker_and_draft_my_card_stay_on_brand(db):
+    world, fed = await _seed(db)
+    red, _blue = await brands.split(db, world, fed.id, PLAN, _log)
+    allowed = {w for w, r in (await _rows(db, fed)).items() if r.brand_id == red.id}
+    show = await show_service.create_show(db, world.id, fed.id, "Monday Mayhem", game_date=world.current_game_date,
                                     brand_id=red.id)
-    show_service.npc_book_card(db, show)
-    db.flush()
+    await show_service.npc_book_card(db, show)
+    await db.flush()
     used = {p.wrestler_id for seg in show.segments if seg.match for p in seg.match.participants}
     assert used and used <= allowed
 
 
-def test_moves_trades_and_protection_wait_for_draft_week(db):
-    world, fed = _seed(db)
-    red, blue = brands.split(db, world, fed.id, PLAN, _log)
-    rows = _rows(db, fed)
+async def test_moves_trades_and_protection_wait_for_draft_week(db):
+    world, fed = await _seed(db)
+    red, blue = await brands.split(db, world, fed.id, PLAN, _log)
+    rows = await _rows(db, fed)
     r0 = next(w for w, r in rows.items() if r.brand_id == red.id)
     b0 = next(w for w, r in rows.items() if r.brand_id == blue.id)
     for call in (lambda: brands.assign(db, world, fed.id, r0, blue.id),
@@ -151,101 +152,101 @@ def test_moves_trades_and_protection_wait_for_draft_week(db):
 
     db.add(BrandDraftDB(world_id=world.id, federation_id=fed.id, year=2026, status="open",
                         opened_date=world.current_game_date, draft_date="2026-04-15", picks=[], trades=[]))
-    db.flush()
-    brands.trade(db, world, fed.id, r0, b0)
-    rows = _rows(db, fed)
+    await db.flush()
+    await brands.trade(db, world, fed.id, r0, b0)
+    rows = await _rows(db, fed)
     assert rows[r0].brand_id == blue.id and rows[b0].brand_id == red.id
-    brands.assign(db, world, fed.id, r0, red.id)
-    assert _rows(db, fed)[r0].brand_id == red.id
-    reds = [w for w, r in _rows(db, fed).items() if r.brand_id == red.id]
+    await brands.assign(db, world, fed.id, r0, red.id)
+    assert (await _rows(db, fed))[r0].brand_id == red.id
+    reds = [w for w, r in (await _rows(db, fed)).items() if r.brand_id == red.id]
     for wid in reds[:brands.PROTECT_PER_BRAND]:
-        brands.protect(db, world, fed.id, wid, True)
+        await brands.protect(db, world, fed.id, wid, True)
     with pytest.raises(ValueError, match="can protect 3"):
-        brands.protect(db, world, fed.id, reds[brands.PROTECT_PER_BRAND], True)
-    assert len(brands.open_draft(db, fed.id).trades) == 2
+        await brands.protect(db, world, fed.id, reds[brands.PROTECT_PER_BRAND], True)
+    assert len((await brands.open_draft(db, fed.id)).trades) == 2
 
 
-def _draft_year(seed=41):
-    engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
-    db = sessionmaker(bind=engine)()
+async def _draft_year(seed=41):
+    engine = make_test_async_engine()
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    db = async_sessionmaker(bind=engine, expire_on_commit=False)()
     try:
-        world, fed = _seed(db, seed=seed)
+        world, fed = await _seed(db, seed=seed)
         world.current_game_date = "2026-02-01"
         lines = []
 
         def _log(event_type, text, *_args):
             lines.append((event_type, text))
-        red, blue = brands.split(db, world, fed.id, PLAN, _log)
-        star = next(w for w, r in _rows(db, fed).items() if r.brand_id == blue.id)
+        red, blue = await brands.split(db, world, fed.id, PLAN, _log)
+        star = next(w for w, r in (await _rows(db, fed)).items() if r.brand_id == blue.id)
         for day in ("2026-04-07", "2026-04-08"):
-            brands.tick(db, world, day, _log)
-        assert brands.open_draft(db, fed.id) is not None
-        brands.protect(db, world, fed.id, star, True)
+            await brands.tick(db, world, day, _log)
+        assert await brands.open_draft(db, fed.id) is not None
+        await brands.protect(db, world, fed.id, star, True)
         for day in ("2026-04-09", "2026-04-15"):
-            brands.tick(db, world, day, _log)
-        draft = db.query(BrandDraftDB).filter_by(federation_id=fed.id, year=2026).one()
-        rows = _rows(db, fed)
+            await brands.tick(db, world, day, _log)
+        draft = (await db.scalars(select(BrandDraftDB).filter_by(federation_id=fed.id, year=2026))).one()
+        rows = await _rows(db, fed)
         result = {
             "status": draft.status, "picks": [(p["brand_id"] == red.id, stable_key(p["wrestler_id"])) for p in draft.picks],
             "star_kept": rows[star].brand_id == blue.id and rows[star].how == "kept",
-            "everyone": set(rows) == {w.id for w in brands._signed(db, fed.id)},
+            "everyone": set(rows) == {w.id for w in await brands._signed(db, fed.id)},
             "logged": [t for t, _ in lines],
-            "after": brands.view(db, world, fed.id)["last_draft"]["total"],
+            "after": (await brands.view(db, world, fed.id))["last_draft"]["total"],
         }
         return result
     finally:
-        db.close()
-        engine.dispose()
+        await db.close()
+        await engine.dispose()
 
 
-def test_draft_week_then_the_draft():
-    first = _draft_year()
+async def test_draft_week_then_the_draft():
+    first = await _draft_year()
     assert first["status"] == "done"
     assert first["star_kept"] and first["everyone"]
     assert first["after"] == len(first["picks"]) and first["picks"]
     assert first["logged"] == ["brands"] * 3  # the split, draft week, the draft
-    assert first == _draft_year()  # same seed, same draft
+    assert first == await _draft_year()  # same seed, same draft
 
 
-def test_a_late_split_skips_this_years_draft(db):
-    world, fed = _seed(db)
+async def test_a_late_split_skips_this_years_draft(db):
+    world, fed = await _seed(db)
     world.current_game_date = "2026-04-01"
-    brands.split(db, world, fed.id, PLAN, _log)
-    brands.tick(db, world, "2026-04-08", _log)
-    assert brands.open_draft(db, fed.id) is None
+    await brands.split(db, world, fed.id, PLAN, _log)
+    await brands.tick(db, world, "2026-04-08", _log)
+    assert await brands.open_draft(db, fed.id) is None
 
 
-def test_leavers_lose_their_brand_and_unify_ends_the_split(db):
-    world, fed = _seed(db)
-    red, _blue = brands.split(db, world, fed.id, PLAN, _log)
-    leaver = next(iter(_rows(db, fed)))
-    db.query(ContractDB).filter_by(federation_id=fed.id, wrestler_id=leaver).one().status = "released"
-    db.flush()
-    brands.sync(db, fed.id)
-    assert leaver not in _rows(db, fed)
-    upcoming = show_service.create_show(db, world.id, fed.id, "Later", game_date="2026-12-01", brand_id=red.id)
-    brands.unify(db, world, fed.id, _log)
-    assert brands.brands(db, fed.id) == [] and _rows(db, fed) == {}
-    assert db.get(ShowDB, upcoming.id).brand_id is None
+async def test_leavers_lose_their_brand_and_unify_ends_the_split(db):
+    world, fed = await _seed(db)
+    red, _blue = await brands.split(db, world, fed.id, PLAN, _log)
+    leaver = next(iter(await _rows(db, fed)))
+    (await db.scalars(select(ContractDB).filter_by(federation_id=fed.id, wrestler_id=leaver))).one().status = "released"
+    await db.flush()
+    await brands.sync(db, fed.id)
+    assert leaver not in await _rows(db, fed)
+    upcoming = await show_service.create_show(db, world.id, fed.id, "Later", game_date="2026-12-01", brand_id=red.id)
+    await brands.unify(db, world, fed.id, _log)
+    assert await brands.brands(db, fed.id) == [] and await _rows(db, fed) == {}
+    assert (await db.get(ShowDB, upcoming.id)).brand_id is None
 
 
-def test_a_big_ai_promotion_splits_and_airs_a_show_per_brand(db, monkeypatch):
+async def test_a_big_ai_promotion_splits_and_airs_a_show_per_brand(db, monkeypatch):
     from game_service.world_ticker import WorldTicker
 
-    world, fed = _seed(db, roster=brands.NPC_SPLIT_ROSTER)
-    monkeypatch.setattr(brands, "NPC_SPLIT_ROSTER", min(brands.NPC_SPLIT_ROSTER, len(brands._signed(db, fed.id))))
+    world, fed = await _seed(db, roster=brands.NPC_SPLIT_ROSTER)
+    monkeypatch.setattr(brands, "NPC_SPLIT_ROSTER", min(brands.NPC_SPLIT_ROSTER, len(await brands._signed(db, fed.id))))
     fed.is_npc = True
-    db.query(PlayerDB).delete()
+    (await db.execute(delete(PlayerDB))).rowcount
     world.current_game_date = "2026-04-07"
-    db.flush()
+    await db.flush()
     ticker = WorldTicker(db, world.id)
     for _ in range(8):
-        ticker.tick()
-    made = brands.brands(db, fed.id)
+        await ticker.tick()
+    made = await brands.brands(db, fed.id)
     assert len(made) == 2
-    shows = db.query(ShowDB).filter(ShowDB.federation_id == fed.id, ShowDB.show_type == "weekly",
-                                    ShowDB.game_date > "2026-04-07").all()
+    shows = list((await db.scalars(select(ShowDB).where(ShowDB.federation_id == fed.id, ShowDB.show_type == "weekly", ShowDB.game_date > "2026-04-07"))).all())
     assert {s.brand_id for s in shows} == {b.id for b in made}
     by_id = {b.id: b for b in made}
     for s in shows:  # each brand airs on its own day, under its own show name
@@ -258,25 +259,25 @@ def test_a_big_ai_promotion_splits_and_airs_a_show_per_brand(db, monkeypatch):
 @pytest_asyncio.fixture
 async def api(tmp_path, monkeypatch):
     db_path = tmp_path / "brands.db"
-    engine = create_engine(f"sqlite:///{db_path}")
-    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
-    sessions = sessionmaker(bind=engine)
-    Base.metadata.create_all(engine)
-    with sessions() as db:
-        world, fed = _seed(db)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    sessions = async_sessionmaker(bind=engine, expire_on_commit=False)
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    async with sessions() as db:
+        world, fed = await _seed(db)
         wid, fid = world.id, fed.id
-        db.commit()
+        await db.commit()
     tokens = {n: {"Authorization": f"Bearer {create_access_token({'sub': f'u-{n}'})}"} for n in ("boss", "out")}
 
-    def override_db_sync():
-        with sessions() as db:
+    async def override_db_sync():
+        async with sessions() as db:
             yield db
 
     async def override_db():
-        async with async_sessionmaker(bind=auth_engine)() as db:
+        async with async_sessionmaker(bind=auth_engine, expire_on_commit=False)() as db:
             yield db
 
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_db_sync)
     monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
     client = TestClient(app, base_url="http://localhost", raise_server_exceptions=False)
     try:
@@ -284,7 +285,7 @@ async def api(tmp_path, monkeypatch):
     finally:
         client.close()
         await auth_engine.dispose()
-        engine.dispose()
+        await engine.dispose()
 
 
 def test_routes_round_trip(api):

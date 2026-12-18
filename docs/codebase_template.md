@@ -98,15 +98,15 @@ This document provides an overview of the codebase structure, components, and fu
 
 ### `/Users/pup/LLMFed/agent_service/database.py`
 
-*   **Purpose:** SQLAlchemy database setup; provides `SessionLocal` and `init_db` for SQLite backend.
-*   **Key Functions:** `init_db`, `SessionLocal`
+*   **Purpose:** SQLAlchemy database setup; provides `AsyncSessionLocal` and `init_db` for SQLite backend.
+*   **Key Functions:** `init_db`, `AsyncSessionLocal`
 *   **Dependencies:** `sqlalchemy`
 
 ### `/Users/pup/LLMFed/agent_service/crud.py`
 
 *   **Purpose:** CRUD operations for agents and federations in the database.
 *   **Key Functions:** `create_agent`, `get_agents`, `get_agent_by_id`, `update_agent`, `delete_agent`
-*   **Dependencies:** `models.db_models`, `database.SessionLocal`
+*   **Dependencies:** `models.db_models`, `database.AsyncSessionLocal`
 
 ### `/Users/pup/LLMFed/models/db_models.py`
 

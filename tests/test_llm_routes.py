@@ -1,12 +1,11 @@
+from sqlalchemy.pool import NullPool
 """HTTP tests for per-world LLM settings and usage."""
 
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.orm import sessionmaker
 
-from agent_service.database import get_db, get_db_sync
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import create_access_token
 from models.core_models import WorldStateDB
@@ -17,32 +16,32 @@ from models.game_models import GameWrestlerDB, PlayerDB, UserDB, WorldDB
 @pytest_asyncio.fixture
 async def llm_client(tmp_path, monkeypatch):
     db_path = tmp_path / "llm.db"
-    engine = create_engine(f"sqlite:///{db_path}")
-    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
-    sessions = sessionmaker(bind=engine)
-    auth_sessions = async_sessionmaker(bind=auth_engine)
-    Base.metadata.create_all(engine)
-    with sessions.begin() as db:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    sessions = async_sessionmaker(bind=engine, expire_on_commit=False)
+    auth_sessions = async_sessionmaker(bind=auth_engine, expire_on_commit=False)
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    async with sessions.begin() as db:
         member = UserDB(username="member", email="member@example.test", password_hash="unused")
         outsider = UserDB(username="outsider", email="outsider@example.test", password_hash="unused")
         db.add_all([member, outsider, WorldDB(id="llm-world", name="LLM World",
                                               world_config={"difficulty": "hard"})])
-        db.flush()
+        await db.flush()
         db.add(GameWrestlerDB(id="llm-wrestler", world_id="llm-world", name="The Voice"))
         db.add(PlayerDB(user_id=member.id, world_id="llm-world", player_type="wrestler",
                         wrestler_id="llm-wrestler"))
         member_token = create_access_token({"sub": member.id})
         outsider_token = create_access_token({"sub": outsider.id})
 
-    def override_db_sync():
-        with sessions() as db:
+    async def override_db_sync():
+        async with sessions() as db:
             yield db
 
     async def override_db():
         async with auth_sessions() as db:
             yield db
 
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_db_sync)
     monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
     monkeypatch.delenv("LLMFED_USE_LLM", raising=False)
     client = TestClient(app, base_url="http://localhost", raise_server_exceptions=False)
@@ -54,7 +53,7 @@ async def llm_client(tmp_path, monkeypatch):
     finally:
         client.close()
         await auth_engine.dispose()
-        engine.dispose()
+        await engine.dispose()
 
 
 URL = "/game/worlds/llm-world/llm-settings"
@@ -76,7 +75,7 @@ def test_settings_need_auth_and_a_real_world(llm_client):
     assert missing.status_code == 404
 
 
-def test_member_can_update_and_partial_updates_keep_fields(llm_client):
+async def test_member_can_update_and_partial_updates_keep_fields(llm_client):
     response = llm_client.put(URL, headers=llm_client.member, json={
         "mode": "key_moments", "daily_budget_usd": 2.5, "overrides": {"social": True},
     })
@@ -89,8 +88,8 @@ def test_member_can_update_and_partial_updates_keep_fields(llm_client):
     response = llm_client.put(URL, headers=llm_client.member, json={"clear_daily_budget": True})
     assert response.json()["settings"]["daily_budget_usd"] is None
 
-    with llm_client.sessions() as db:
-        config = db.get(WorldDB, "llm-world").world_config
+    async with llm_client.sessions() as db:
+        config = (await db.get(WorldDB, "llm-world")).world_config
         assert config["difficulty"] == "hard"
         assert config["llm"]["mode"] == "full"
 
@@ -109,8 +108,8 @@ def test_update_rejects_bad_input(llm_client):
     assert negative.status_code == 422
 
 
-def test_usage_report(llm_client):
-    with llm_client.sessions.begin() as db:
+async def test_usage_report(llm_client):
+    async with llm_client.sessions.begin() as db:
         db.add(WorldStateDB(world_id="llm-world", key="llm_usage", value={
             "2026-01-02": {"calls": 2, "cost_usd": 0.4, "by_feature": {}},
             "2026-01-01": {"calls": 1, "cost_usd": 0.1, "by_feature": {}},

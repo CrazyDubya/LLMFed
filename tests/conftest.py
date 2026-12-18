@@ -15,17 +15,33 @@ data. This only takes effect if DATABASE_URL isn't already set (CI sets
 its own), and the file is removed again at the end of the session.
 """
 
+import atexit
 import os
 import pathlib
+import tempfile
 
 _TEST_DB_PATH = pathlib.Path(__file__).parent / ".test_agent_service.db"
 os.environ.setdefault("DATABASE_URL", f"sqlite+aiosqlite:///{_TEST_DB_PATH}")
 
 import pytest
 import pytest_asyncio
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 
 from agent_service.database import engine as agent_db_engine
 from models.db_models import Base as AgentBase
+
+
+def make_test_async_engine():
+    """Create a temp-file SQLite async engine with NullPool safe across event loops."""
+    fd, path = tempfile.mkstemp(prefix="llmfed_test_", suffix=".db")
+    os.close(fd)
+    atexit.register(lambda p=path: pathlib.Path(p).unlink(missing_ok=True))
+    return create_async_engine(
+        f"sqlite+aiosqlite:///{path}",
+        connect_args={"timeout": 30},
+        poolclass=NullPool,
+    )
 
 
 @pytest_asyncio.fixture(scope="session", loop_scope="session", autouse=True)

@@ -1,13 +1,13 @@
+from tests.conftest import make_test_async_engine
+from sqlalchemy.pool import NullPool
 """Backstage incidents: what happens, how the promoter handles it, and what doing nothing costs."""
 
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.orm import sessionmaker
-
-from agent_service.database import get_db, get_db_sync
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import create_access_token
 from game_service import incident_service as incidents
@@ -30,50 +30,51 @@ class Feed:
         self.lines.append((text, kwargs))
 
 
-def _world(db, seed=None):
+async def _world(db, seed=None):
     config = {"seed": seed} if seed is not None else {}
     db.add(WorldDB(id="w", name="Locker Room", current_game_date=TODAY, world_config=config))
     for fid, npc in (("home", False), ("away", False), ("ai", True)):
         db.add(GameFederationDB(id=fid, world_id="w", name=fid.title(), short_name=fid.upper(), is_npc=npc,
                                 budget=100_000))
-    db.flush()
+    await db.flush()
     for user, fid in (("u-home", "home"), ("u-away", "away")):
         db.add(UserDB(id=user, username=user, email=f"{user}@example.test", password_hash="x"))
-        db.flush()
+        await db.flush()
         db.add(PlayerDB(user_id=user, world_id="w", player_type="promoter", federation_id=fid))
-    db.flush()
+    await db.flush()
 
 
-def _wrestler(db, wid, fed, *, morale=75, years=8, salary=2000):
+async def _wrestler(db, wid, fed, *, morale=75, years=8, salary=2000):
     db.add(GameWrestlerDB(id=wid, world_id="w", name=wid.title(), morale=morale, experience_years=years,
                           career_phase="rookie" if years <= 1 else "prime"))
-    db.flush()
+    await db.flush()
     db.add(ContractDB(id=f"c-{wid}", world_id="w", federation_id=fed, wrestler_id=wid, status="active",
                       salary_weekly=salary, start_date="2026-01-01", end_date="2027-01-01"))
-    db.flush()
+    await db.flush()
 
 
-def _roster(db, fed, n, **kw):
+async def _roster(db, fed, n, **kw):
     for i in range(n):
-        _wrestler(db, f"{fed}{i}", fed, **kw)
+        await _wrestler(db, f"{fed}{i}", fed, **kw)
 
 
-def _session(seed=None):
-    engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
-    session = sessionmaker(bind=engine)()
-    _world(session, seed)
+async def _session(seed=None):
+    engine = make_test_async_engine()
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    session = async_sessionmaker(bind=engine, expire_on_commit=False)()
+    await _world(session, seed)
     return engine, session
 
 
 @pytest.fixture
-def db():
-    engine, session = _session()
+async def db():
+    engine, session = await _session()
     try:
         yield session
     finally:
-        session.close()
-        engine.dispose()
+        await session.close()
+        await engine.dispose()
 
 
 @pytest.fixture
@@ -83,119 +84,119 @@ def always(monkeypatch):
     monkeypatch.setattr(incidents, "MAX_CHANCE", 1.0)
 
 
-def _w(db):
-    return db.get(WorldDB, "w")
+async def _w(db):
+    return await db.get(WorldDB, "w")
 
 
-def _incident(db, kind="fight", a="home0", b="home1", fed="home", on=TODAY):
+async def _incident(db, kind="fight", a="home0", b="home1", fed="home", on=TODAY):
     row = BackstageIncidentDB(world_id="w", federation_id=fed, kind=kind, wrestler_id=a,
                               other_id=b if kind != "no_show" else None, occurred_on=on,
                               summary=f"{a} {kind} {b}.", status="open")
     db.add(row)
-    db.flush()
+    await db.flush()
     return row
 
 
-def test_only_promotions_a_person_runs_have_incidents(db, always):
-    _roster(db, "home", 4)
-    _roster(db, "away", 4)
-    _roster(db, "ai", 4)
+async def test_only_promotions_a_person_runs_have_incidents(db, always):
+    await _roster(db, "home", 4)
+    await _roster(db, "away", 4)
+    await _roster(db, "ai", 4)
     feed = Feed()
-    new = incidents.tick(db, _w(db), TODAY, feed)
+    new = await incidents.tick(db, await _w(db), TODAY, feed)
     assert {i.federation_id for i in new} == {"home", "away"}
     assert all(line[1]["federation_ids"] in (["home"], ["away"]) for line in feed.lines)
     assert all(line[0].startswith("[LOCKER ROOM]") for line in feed.lines)
 
 
-def test_the_setting_turns_them_off(db, always):
-    _roster(db, "home", 4)
-    _w(db).world_config = {incidents.SETTING: False}
-    assert incidents.tick(db, _w(db), TODAY, Feed()) == []
+async def test_the_setting_turns_them_off(db, always):
+    await _roster(db, "home", 4)
+    (await _w(db)).world_config = {incidents.SETTING: False}
+    assert await incidents.tick(db, await _w(db), TODAY, Feed()) == []
 
 
-def test_unhappy_rooms_have_more_trouble(db):
-    _roster(db, "home", 4, morale=80)
-    happy = incidents.daily_chance(incidents._roster(db, "home"))
-    for w in incidents._roster(db, "home"):
+async def test_unhappy_rooms_have_more_trouble(db):
+    await _roster(db, "home", 4, morale=80)
+    happy = incidents.daily_chance(await incidents._roster(db, "home"))
+    for w in await incidents._roster(db, "home"):
         w.morale = 20
-    assert incidents.daily_chance(incidents._roster(db, "home")) > happy
-    assert incidents.daily_chance(incidents._roster(db, "home")) <= incidents.MAX_CHANCE
+    assert incidents.daily_chance(await incidents._roster(db, "home")) > happy
+    assert incidents.daily_chance(await incidents._roster(db, "home")) <= incidents.MAX_CHANCE
 
 
-def test_no_more_than_two_open_at_once(db, always):
-    _roster(db, "home", 8)
+async def test_no_more_than_two_open_at_once(db, always):
+    await _roster(db, "home", 8)
     for day in ("2026-04-01", "2026-04-02", "2026-04-03", "2026-04-04"):
-        incidents.tick(db, _w(db), day, Feed())
-    assert len(incidents.open_incidents(db, "home")) == incidents.MAX_OPEN
+        await incidents.tick(db, await _w(db), day, Feed())
+    assert len(await incidents.open_incidents(db, "home")) == incidents.MAX_OPEN
 
 
-def test_seeded_worlds_have_the_same_trouble(always):
-    def run():
-        engine, session = _session(seed=1234)
+async def test_seeded_worlds_have_the_same_trouble(always):
+    async def run():
+        engine, session = await _session(seed=1234)
         try:
-            _roster(session, "home", 6)
-            _wrestler(session, "rookie", "home", years=0)
+            await _roster(session, "home", 6)
+            await _wrestler(session, "rookie", "home", years=0)
             out = []
             for day in ("2026-04-01", "2026-04-02", "2026-04-03", "2026-04-04", "2026-04-05"):
-                for row in incidents.tick(session, session.get(WorldDB, "w"), day, Feed()):
+                for row in await incidents.tick(session, await session.get(WorldDB, "w"), day, Feed()):
                     out.append((day, row.kind, row.wrestler_id, row.other_id, row.summary))
                     row.status = "handled"  # keep the room open for more
             return out
         finally:
-            session.close()
-            engine.dispose()
+            await session.close()
+            await engine.dispose()
 
-    first = run()
+    first = await run()
     assert first
-    assert run() == first
+    assert await run() == first
 
 
-def test_a_fight_costs_trust_and_morale(db, always, monkeypatch):
-    _roster(db, "home", 2, morale=60)
+async def test_a_fight_costs_trust_and_morale(db, always, monkeypatch):
+    await _roster(db, "home", 2, morale=60)
     monkeypatch.setattr(incidents.random, "choice", lambda seq: "fight" if seq is incidents.KINDS else seq[0])
-    row = incidents.roll(db, _w(db), db.get(GameFederationDB, "home"), TODAY)
+    row = await incidents.roll(db, await _w(db), await db.get(GameFederationDB, "home"), TODAY)
     assert row.kind == "fight" and row.other_id
-    rel = db.query(WrestlerRelationshipDB).one()
+    rel = (await db.scalars(select(WrestlerRelationshipDB))).one()
     assert rel.trust_level == 50 - incidents.FIGHT_TRUST_HIT
     assert rel.real_relationship == "enemies"
-    assert db.get(GameWrestlerDB, row.wrestler_id).morale == 57
+    assert (await db.get(GameWrestlerDB, row.wrestler_id)).morale == 57
 
 
-def test_pranks_land_on_rookies(db, always, monkeypatch):
-    _roster(db, "home", 3)
-    _wrestler(db, "kid", "home", years=0)
+async def test_pranks_land_on_rookies(db, always, monkeypatch):
+    await _roster(db, "home", 3)
+    await _wrestler(db, "kid", "home", years=0)
     monkeypatch.setattr(incidents.random, "choice", lambda seq: "prank" if seq is incidents.KINDS else seq[0])
-    row = incidents.roll(db, _w(db), db.get(GameFederationDB, "home"), TODAY)
+    row = await incidents.roll(db, await _w(db), await db.get(GameFederationDB, "home"), TODAY)
     assert row.kind == "prank"
     assert row.other_id == "kid"
     assert row.wrestler_id != "kid"
-    assert db.get(GameWrestlerDB, "kid").morale == 70
+    assert (await db.get(GameWrestlerDB, "kid")).morale == 70
 
 
-def test_a_fine_is_a_weeks_pay(db):
-    _roster(db, "home", 2, salary=3200)
-    row = _incident(db)
-    budget = db.get(GameFederationDB, "home").budget
-    incidents.respond(db, row, "fine", TODAY)
+async def test_a_fine_is_a_weeks_pay(db):
+    await _roster(db, "home", 2, salary=3200)
+    row = await _incident(db)
+    budget = (await db.get(GameFederationDB, "home")).budget
+    await incidents.respond(db, row, "fine", TODAY)
     assert row.status == "handled" and row.response == "fine"
     assert row.fine_amount == 3200
-    assert db.get(GameFederationDB, "home").budget == budget + 3200
-    assert db.get(GameWrestlerDB, "home0").morale == 69
-    assert db.get(GameWrestlerDB, "home1").morale == 78
+    assert (await db.get(GameFederationDB, "home")).budget == budget + 3200
+    assert (await db.get(GameWrestlerDB, "home0")).morale == 69
+    assert (await db.get(GameWrestlerDB, "home1")).morale == 78
 
 
-def test_a_small_salary_still_pays_the_minimum_fine(db):
-    _roster(db, "home", 2, salary=200)
-    row = _incident(db, "no_show")
-    incidents.respond(db, row, "fine", TODAY)
+async def test_a_small_salary_still_pays_the_minimum_fine(db):
+    await _roster(db, "home", 2, salary=200)
+    row = await _incident(db, "no_show")
+    await incidents.respond(db, row, "fine", TODAY)
     assert row.fine_amount == incidents.MIN_FINE
 
 
-def test_a_suspension_sits_them_out_and_they_come_back_rested(db):
-    _roster(db, "home", 2)
-    row = _incident(db)
-    incidents.respond(db, row, "suspend", TODAY, weeks=3)
-    a = db.get(GameWrestlerDB, "home0")
+async def test_a_suspension_sits_them_out_and_they_come_back_rested(db):
+    await _roster(db, "home", 2)
+    row = await _incident(db)
+    await incidents.respond(db, row, "suspend", TODAY, weeks=3)
+    a = await db.get(GameWrestlerDB, "home0")
     assert a.is_injured and a.injury["plan"] == "suspended"
     assert a.injury_return_date == "2026-04-22" == row.suspended_until
     assert injuries.describe(a.injury) == "suspension"
@@ -206,94 +207,94 @@ def test_a_suspension_sits_them_out_and_they_come_back_rested(db):
     assert not a.is_injured and a.injury is None and a.condition == 100
 
 
-def test_suspensions_run_one_to_four_weeks(db):
-    _roster(db, "home", 2)
-    row = _incident(db)
+async def test_suspensions_run_one_to_four_weeks(db):
+    await _roster(db, "home", 2)
+    row = await _incident(db)
     with pytest.raises(incidents.IncidentError):
-        incidents.respond(db, row, "suspend", TODAY, weeks=6)
+        await incidents.respond(db, row, "suspend", TODAY, weeks=6)
     assert row.status == "open"
 
 
-def test_a_storyline_takes_it_to_tv(db):
-    _roster(db, "home", 2)
-    row = _incident(db)
-    incidents.respond(db, row, "storyline", TODAY)
-    story = db.get(StorylineDB, row.storyline_id)
+async def test_a_storyline_takes_it_to_tv(db):
+    await _roster(db, "home", 2)
+    row = await _incident(db)
+    await incidents.respond(db, row, "storyline", TODAY)
+    story = await db.get(StorylineDB, row.storyline_id)
     assert story is not None and story.storyline_type == "feud"
     assert "Bad Blood" in story.name
-    rel = db.query(WrestlerRelationshipDB).one()
+    rel = (await db.scalars(select(WrestlerRelationshipDB))).one()
     assert rel.rivalry_heat == incidents.STORYLINE_HEAT
 
 
-def test_a_missed_show_cant_be_a_storyline(db):
-    _roster(db, "home", 2)
-    row = _incident(db, "no_show")
+async def test_a_missed_show_cant_be_a_storyline(db):
+    await _roster(db, "home", 2)
+    row = await _incident(db, "no_show")
     assert "storyline" not in incidents.allowed(row)
     with pytest.raises(incidents.IncidentError, match="storyline"):
-        incidents.respond(db, row, "storyline", TODAY)
+        await incidents.respond(db, row, "storyline", TODAY)
 
 
-def test_handled_once(db):
-    _roster(db, "home", 2)
-    row = _incident(db)
-    incidents.respond(db, row, "talk", TODAY)
+async def test_handled_once(db):
+    await _roster(db, "home", 2)
+    row = await _incident(db)
+    await incidents.respond(db, row, "talk", TODAY)
     with pytest.raises(incidents.IncidentError, match="already"):
-        incidents.respond(db, row, "fine", TODAY)
+        await incidents.respond(db, row, "fine", TODAY)
 
 
-def test_a_refusal_keeps_them_apart_until_its_settled(db):
-    _roster(db, "home", 3)
-    row = _incident(db, "refusal")
+async def test_a_refusal_keeps_them_apart_until_its_settled(db):
+    await _roster(db, "home", 3)
+    row = await _incident(db, "refusal")
     with pytest.raises(incidents.IncidentError, match="refuses to work with"):
-        incidents.check_booking(db, "home", ["home0", "home2", "home1"])
-    incidents.check_booking(db, "home", ["home0", "home2"])
-    incidents.respond(db, row, "talk", TODAY)
-    incidents.check_booking(db, "home", ["home0", "home1"])
+        await incidents.check_booking(db, "home", ["home0", "home2", "home1"])
+    await incidents.check_booking(db, "home", ["home0", "home2"])
+    await incidents.respond(db, row, "talk", TODAY)
+    await incidents.check_booking(db, "home", ["home0", "home1"])
 
 
-def test_left_a_week_it_is_ignored_and_the_room_notices(db):
-    _roster(db, "home", 3)
-    row = _incident(db, on="2026-03-20")
+async def test_left_a_week_it_is_ignored_and_the_room_notices(db):
+    await _roster(db, "home", 3)
+    row = await _incident(db, on="2026-03-20")
     feed = Feed()
-    incidents.tick(db, _w(db), TODAY, feed)
+    await incidents.tick(db, await _w(db), TODAY, feed)
     assert row.status == "ignored"
-    assert db.get(GameWrestlerDB, "home0").morale == 77
-    assert db.get(GameWrestlerDB, "home1").morale == 72
-    assert db.get(GameWrestlerDB, "home2").morale == 74
+    assert (await db.get(GameWrestlerDB, "home0")).morale == 77
+    assert (await db.get(GameWrestlerDB, "home1")).morale == 72
+    assert (await db.get(GameWrestlerDB, "home2")).morale == 74
     assert any("nothing done" in line[0] for line in feed.lines)
 
 
-def test_someone_leaving_drops_it(db):
-    _roster(db, "home", 3)
-    row = _incident(db)
-    db.get(ContractDB, "c-home1").status = "released"
-    incidents.tick(db, _w(db), TODAY, Feed())
+async def test_someone_leaving_drops_it(db):
+    await _roster(db, "home", 3)
+    row = await _incident(db)
+    (await db.get(ContractDB, "c-home1")).status = "released"
+    await incidents.tick(db, await _w(db), TODAY, Feed())
     assert row.status == "void"
 
 
 @pytest_asyncio.fixture
 async def api(tmp_path, monkeypatch):
     db_path = tmp_path / "incidents.db"
-    engine = create_engine(f"sqlite:///{db_path}")
-    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
-    sessions = sessionmaker(bind=engine)
-    Base.metadata.create_all(engine)
-    with sessions.begin() as db:
-        _world(db)
-        _roster(db, "home", 3)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    sessions = async_sessionmaker(bind=engine, expire_on_commit=False)
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    async with sessions.begin() as db:
+        await _world(db)
+        await _roster(db, "home", 3)
         db.add(BackstageIncidentDB(id="inc", world_id="w", federation_id="home", kind="fight", wrestler_id="home0",
                                    other_id="home1", occurred_on=TODAY, summary="A fight.", status="open"))
     tokens = {n: {"Authorization": f"Bearer {create_access_token({'sub': f'u-{n}'})}"} for n in ("home", "away")}
 
-    def override_db_sync():
-        with sessions() as db:
+    async def override_db_sync():
+        async with sessions() as db:
             yield db
 
     async def override_db():
-        async with async_sessionmaker(bind=auth_engine)() as db:
+        async with async_sessionmaker(bind=auth_engine, expire_on_commit=False)() as db:
             yield db
 
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_db_sync)
     monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
     client = TestClient(app, base_url="http://localhost", raise_server_exceptions=False)
     try:
@@ -301,7 +302,7 @@ async def api(tmp_path, monkeypatch):
     finally:
         client.close()
         await auth_engine.dispose()
-        engine.dispose()
+        await engine.dispose()
 
 
 def test_the_promoter_sees_and_handles_their_own(api):

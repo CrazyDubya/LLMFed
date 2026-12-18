@@ -1,11 +1,12 @@
 """The commentary booth: announce teams, highlight spots, template and LLM lines."""
 
+from sqlalchemy.ext.asyncio import create_async_engine
 import random
 import threading
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from game_service import commentary_service, intent_service, llm_policy, show_service
 from game_service.show_simulation_service import simulate_show
@@ -26,15 +27,16 @@ def _quiet(*_args, **_kwargs):
 
 
 @pytest.fixture
-def db():
-    engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
-    session = sessionmaker(bind=engine)()
+async def db():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    session = async_sessionmaker(bind=engine, expire_on_commit=False)()
     try:
         yield session
     finally:
-        session.close()
-        engine.dispose()
+        await session.close()
+        await engine.dispose()
 
 
 @pytest.fixture
@@ -50,35 +52,35 @@ def llm_on(monkeypatch, fake_llm):
     return fake_llm
 
 
-def _setup(db):
-    world = create_world(db, "Booth", world_config={"seed": 5, "intergender": True})
-    db.commit()
-    for fed in db.query(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.id):
-        title = db.query(ChampionshipDB).filter_by(federation_id=fed.id, is_active=True, is_tag_team=False).first()
-        roster = intent_service.roster(db, world.id, fed.id)
+async def _setup(db):
+    world = await create_world(db, "Booth", world_config={"seed": 5, "intergender": True})
+    await db.commit()
+    for fed in await db.scalars(select(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.id)):
+        title = (await db.scalars(select(ChampionshipDB).filter_by(federation_id=fed.id, is_active=True, is_tag_team=False))).first()
+        roster = await intent_service.roster(db, world.id, fed.id)
         if title and len(roster) >= 4:
             return world, fed, title, roster
     pytest.skip("generated world has no federation with a singles title and four wrestlers")
 
 
-def _play(db, world, fed, pair, *, show_type="weekly", title=None, winner=None, name="Weekly TV"):
-    show = show_service.create_show(db, world.id, fed.id, name, show_type=show_type,
+async def _play(db, world, fed, pair, *, show_type="weekly", title=None, winner=None, name="Weekly TV"):
+    show = await show_service.create_show(db, world.id, fed.id, name, show_type=show_type,
                                     game_date=world.current_game_date)
-    seg = show_service.book_match(
+    seg = await show_service.book_match(
         db, show.id, world.id, [w.id for w in pair],
         is_title_match=title is not None, championship_id=title.id if title else None,
         planned_winner_id=(winner or pair[0]).id,
     )
-    db.flush()
-    simulate_show(db, show, world, _quiet)
-    db.flush()
-    return show, db.get(MatchDB, seg.match_id)
+    await db.flush()
+    await simulate_show(db, show, world, _quiet)
+    await db.flush()
+    return show, await db.get(MatchDB, seg.match_id)
 
 
-def _scripted(db, world, fed, pair, name="Weekly TV"):
+async def _scripted(db, world, fed, pair, name="Weekly TV"):
     """A played weekly match whose spots are fixed, so every test sees the same four."""
     a, b = pair
-    _show, match = _play(db, world, fed, pair, name=name)
+    _show, match = await _play(db, world, fed, pair, name=name)
     match.simulation_log = [
         {"tick": 1, "attacker": a.id, "defender": b.id, "move": "Lariat", "move_type": "power",
          "damage": 12, "highlight_tier": 2},
@@ -90,7 +92,7 @@ def _scripted(db, world, fed, pair, name="Weekly TV"):
          "is_finish": True, "highlight_tier": 3},
     ]
     match.winner_id, match.finish_type, match.is_completed = a.id, "pinfall", True
-    db.flush()
+    await db.flush()
     return match
 
 
@@ -142,11 +144,11 @@ def test_highlights_cap_tier_three_from_the_end():
 
 # -- Template commentary -------------------------------------------------------------
 
-def test_a_title_match_is_called_as_the_show_runs(db, llm_off):
-    world, fed, title, roster = _setup(db)
+async def test_a_title_match_is_called_as_the_show_runs(db, llm_off):
+    world, fed, title, roster = await _setup(db)
     challenger, champion = roster[0], roster[1]
     title.current_holder_id = champion.id
-    show, match = _play(db, world, fed, [challenger, champion], title=title, winner=challenger)
+    show, match = await _play(db, world, fed, [challenger, champion], title=title, winner=challenger)
 
     data = match.commentary
     assert data["source"] == "template"
@@ -160,53 +162,53 @@ def test_a_title_match_is_called_as_the_show_runs(db, llm_off):
     end = commentary_service.finish_index(match.simulation_log)
     finish = [line["line"] for line in data["lines"] if line["spot_index"] == end]
     if match.winner_id:
-        assert finish and db.get(type(challenger), match.winner_id).name in finish[0]
+        assert finish and (await db.get(type(challenger), match.winner_id)).name in finish[0]
     else:
         assert finish[0] == commentary_service.DRAW_LINE
-    held = db.get(ChampionshipDB, title.id).current_holder_id
+    held = (await db.get(ChampionshipDB, title.id)).current_holder_id
     if held == match.winner_id and match.winner_id == challenger.id:
         assert f"NEW {title.name} champion" in finish[0]
         assert "new" in data["recap"].lower()
 
 
-def test_weekly_non_title_matches_wait_until_someone_watches(db, llm_off):
-    world, fed, _title, roster = _setup(db)
-    match = _scripted(db, world, fed, roster[2:4])
+async def test_weekly_non_title_matches_wait_until_someone_watches(db, llm_off):
+    world, fed, _title, roster = await _setup(db)
+    match = await _scripted(db, world, fed, roster[2:4])
     assert match.commentary is None
 
-    data = commentary_service.ensure_commentary(db, match)
+    data = await commentary_service.ensure_commentary(db, match)
     assert data["source"] == "template" and data["lines"]
     assert match.commentary == data
 
 
-def test_storyline_and_last_meeting_set_up_the_call(db, llm_off):
-    world, fed, _title, roster = _setup(db)
+async def test_storyline_and_last_meeting_set_up_the_call(db, llm_off):
+    world, fed, _title, roster = await _setup(db)
     a, b = roster[2], roster[3]
-    _scripted(db, world, fed, [a, b], name="Week One")
+    await _scripted(db, world, fed, [a, b], name="Week One")
     story = StorylineDB(world_id=world.id, federation_id=fed.id, name="Bad Blood", status="active", heat=70)
     db.add(story)
-    db.flush()
+    await db.flush()
     db.add_all([StorylineParticipantDB(storyline_id=story.id, wrestler_id=w.id) for w in (a, b)])
-    db.flush()
-    match = _scripted(db, world, fed, [b, a], name="Week Two")
+    await db.flush()
+    match = await _scripted(db, world, fed, [b, a], name="Week Two")
 
-    intro = " ".join(line["line"] for line in commentary_service.ensure_commentary(db, match)["intro"])
+    intro = " ".join(line["line"] for line in (await commentary_service.ensure_commentary(db, match))["intro"])
     assert "Bad Blood" in intro
     assert f"Last time these two met, {a.name} beat {b.name}." in intro
 
 
-def test_a_ppv_calls_every_match(db, llm_off):
-    world, fed, _title, roster = _setup(db)
-    _show, match = _play(db, world, fed, roster[2:4], show_type="ppv", name="Big One")
+async def test_a_ppv_calls_every_match(db, llm_off):
+    world, fed, _title, roster = await _setup(db)
+    _show, match = await _play(db, world, fed, roster[2:4], show_type="ppv", name="Big One")
     assert match.commentary and match.commentary["lines"]
 
 
-def test_unplayed_match_has_no_commentary(db, llm_off):
-    world, fed, _title, roster = _setup(db)
-    show = show_service.create_show(db, world.id, fed.id, "Later", game_date=world.current_game_date)
-    seg = show_service.book_match(db, show.id, world.id, [w.id for w in roster[:2]])
-    db.flush()
-    assert commentary_service.ensure_commentary(db, db.get(MatchDB, seg.match_id)) is None
+async def test_unplayed_match_has_no_commentary(db, llm_off):
+    world, fed, _title, roster = await _setup(db)
+    show = await show_service.create_show(db, world.id, fed.id, "Later", game_date=world.current_game_date)
+    seg = await show_service.book_match(db, show.id, world.id, [w.id for w in roster[:2]])
+    await db.flush()
+    assert await commentary_service.ensure_commentary(db, await db.get(MatchDB, seg.match_id)) is None
 
 
 # -- The LLM path ---------------------------------------------------------------------
@@ -230,9 +232,9 @@ def test_parser_drops_unknown_spots_speakers_and_extra_lines():
     assert recap == "What a night."
 
 
-def test_llm_writes_the_call_and_template_fills_any_gap(db, llm_on):
-    world, fed, _title, roster = _setup(db)
-    match = _scripted(db, world, fed, roster[2:4])
+async def test_llm_writes_the_call_and_template_fills_any_gap(db, llm_on):
+    world, fed, _title, roster = await _setup(db)
+    match = await _scripted(db, world, fed, roster[2:4])
     llm_on.switch_on()
     picked = commentary_service.called_spots(match.simulation_log)
     assert picked == [0, 1, 2, 3]
@@ -243,8 +245,8 @@ def test_llm_writes_the_call_and_template_fills_any_gap(db, llm_on):
         "RECAP: A solid outing from both.",
     ]))
     llm_policy.set_settings(world, {"mode": "key_moments"})
-    with llm_policy.world_scope(db, world):
-        data = commentary_service.ensure_commentary(db, match)
+    async with llm_policy.world_scope(db, world):
+        data = await commentary_service.ensure_commentary(db, match)
 
     assert data["source"] == "llm"
     assert data["recap"] == "A solid outing from both."
@@ -254,54 +256,55 @@ def test_llm_writes_the_call_and_template_fills_any_gap(db, llm_on):
     assert len(llm_on.calls) == 1
     prompt = llm_on.calls[0][-1].content
     assert roster[2].name in prompt and f"{picked[-1]}:" in prompt
-    assert llm_policy.usage_report(db, world)["today"]["by_feature"]["commentary"]["calls"] == 1
+    assert (await llm_policy.usage_report(db, world))["today"]["by_feature"]["commentary"]["calls"] == 1
 
 
-def test_world_with_the_llm_off_gets_templates_and_spends_nothing(db, llm_on):
-    world, fed, _title, roster = _setup(db)
-    match = _scripted(db, world, fed, roster[2:4])
+async def test_world_with_the_llm_off_gets_templates_and_spends_nothing(db, llm_on):
+    world, fed, _title, roster = await _setup(db)
+    match = await _scripted(db, world, fed, roster[2:4])
     llm_on.switch_on()
     llm_policy.set_settings(world, {"mode": "off"})
-    with llm_policy.world_scope(db, world):
-        data = commentary_service.ensure_commentary(db, match)
+    async with llm_policy.world_scope(db, world):
+        data = await commentary_service.ensure_commentary(db, match)
     assert data["source"] == "template"
     assert llm_on.calls == []
 
 
-def test_unusable_reply_falls_back_to_templates(db, llm_on):
-    world, fed, _title, roster = _setup(db)
-    match = _scripted(db, world, fed, roster[2:4])
+async def test_unusable_reply_falls_back_to_templates(db, llm_on):
+    world, fed, _title, roster = await _setup(db)
+    match = await _scripted(db, world, fed, roster[2:4])
     llm_on.switch_on()
     llm_on.queue("I'd rather not call this one.")
     llm_policy.set_settings(world, {"mode": "key_moments"})
-    with llm_policy.world_scope(db, world):
-        data = commentary_service.ensure_commentary(db, match)
+    async with llm_policy.world_scope(db, world):
+        data = await commentary_service.ensure_commentary(db, match)
     assert data["source"] == "template" and data["lines"]
 
 
-def test_commentary_is_written_once_and_kept(db, llm_on):
-    world, fed, _title, roster = _setup(db)
-    match = _scripted(db, world, fed, roster[2:4])
+async def test_commentary_is_written_once_and_kept(db, llm_on):
+    world, fed, _title, roster = await _setup(db)
+    match = await _scripted(db, world, fed, roster[2:4])
     llm_on.switch_on()
     llm_policy.set_settings(world, {"mode": "key_moments"})
     llm_on.queue(f"{commentary_service.called_spots(match.simulation_log)[0]} | PBP | First call.")
-    with llm_policy.world_scope(db, world):
-        first = commentary_service.ensure_commentary(db, match)
-        second = commentary_service.ensure_commentary(db, match)
+    async with llm_policy.world_scope(db, world):
+        first = await commentary_service.ensure_commentary(db, match)
+        second = await commentary_service.ensure_commentary(db, match)
     assert first == second
     assert len(llm_on.calls) == 1
 
 
-def test_simultaneous_viewers_write_one_call(tmp_path, llm_off, monkeypatch):
-    engine = create_engine(f"sqlite:///{tmp_path / 'booth.db'}", connect_args={"check_same_thread": False})
-    Base.metadata.create_all(engine)
-    Session = sessionmaker(bind=engine)
+async def test_simultaneous_viewers_write_one_call(tmp_path, llm_off, monkeypatch):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'booth.db'}", connect_args={"check_same_thread": False})
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    Session = async_sessionmaker(bind=engine, expire_on_commit=False)
     setup = Session()
-    world, fed, _title, roster = _setup(setup)
-    match = _scripted(setup, world, fed, roster[2:4])
-    setup.commit()
+    world, fed, _title, roster = await _setup(setup)
+    match = await _scripted(setup, world, fed, roster[2:4])
+    await setup.commit()
     match_id = match.id
-    setup.close()
+    await setup.close()
 
     builds = []
     real_build = commentary_service.build_commentary
@@ -313,36 +316,36 @@ def test_simultaneous_viewers_write_one_call(tmp_path, llm_off, monkeypatch):
     monkeypatch.setattr(commentary_service, "build_commentary", counting_build)
     results, errors = [], []
 
-    def view():
+    async def view():
         session = Session()
         try:
-            results.append(commentary_service.ensure_commentary(
-                session, session.get(MatchDB, match_id), commit=True))
+            results.append(await commentary_service.ensure_commentary(
+                session, await session.get(MatchDB, match_id), commit=True))
         except Exception as exc:  # pragma: no cover - surfaced by the assert below
             errors.append(exc)
         finally:
-            session.close()
+            await session.close()
 
     threads = [threading.Thread(target=view) for _ in range(4)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
-    engine.dispose()
+    await engine.dispose()
 
     assert errors == []
     assert len(builds) == 1
     assert all(r == results[0] for r in results)
 
 
-def test_match_off_any_card_still_gets_a_booth(db, llm_off):
+async def test_match_off_any_card_still_gets_a_booth(db, llm_off):
     world = WorldDB(id="w-loose", name="Loose")
     db.add(world)
     match = MatchDB(world_id=world.id, is_completed=True, simulation_log=[
         {"highlight_tier": 3, "is_finish": True, "move": "Piledriver", "move_type": "power"},
     ])
     db.add(match)
-    db.flush()
-    data = commentary_service.ensure_commentary(db, match)
+    await db.flush()
+    data = await commentary_service.ensure_commentary(db, match)
     assert data["team"] == commentary_service.make_team(world.id)
     assert data["lines"][0]["line"] == commentary_service.DRAW_LINE

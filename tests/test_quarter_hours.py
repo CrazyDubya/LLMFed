@@ -3,8 +3,7 @@
 import uuid
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from game_service import quarter_hours
 from models.db_models import Base
@@ -15,28 +14,29 @@ from models.game_schemas import ShowResponse
 
 
 @pytest.fixture
-def db():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(bind=engine)
-    session = sessionmaker(bind=engine)()
+async def db():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    session = async_sessionmaker(bind=engine, expire_on_commit=False)()
     yield session
-    session.close()
+    await session.close()
 
 
-def _show(db, ratings, *, tv_rating=2.0, reactions=None, popularity=50, show_type="weekly"):
+async def _show(db, ratings, *, tv_rating=2.0, reactions=None, popularity=50, show_type="weekly"):
     db.add(WorldDB(id="w1", name="W", current_game_date="2026-03-01"))
     db.add(GameFederationDB(id="f1", world_id="w1", name="Fed", short_name="FED"))
     show = ShowDB(world_id="w1", federation_id="f1", name="Mayhem", show_type=show_type,
                   game_date="2026-03-01", tv_rating=tv_rating, is_completed=True)
     db.add(show)
-    db.flush()
+    await db.flush()
     segments, people = [], []
     for i, rating in enumerate(ratings):
         a = GameWrestlerDB(id=str(uuid.uuid4())[:8], world_id="w1", name=f"A{i}", popularity=popularity)
         b = GameWrestlerDB(id=str(uuid.uuid4())[:8], world_id="w1", name=f"B{i}", popularity=popularity)
         match = MatchDB(world_id="w1", is_completed=True, match_rating=rating)
         db.add_all([a, b, match])
-        db.flush()
+        await db.flush()
         db.add_all([MatchParticipantDB(match_id=match.id, wrestler_id=a.id, role="competitor"),
                     MatchParticipantDB(match_id=match.id, wrestler_id=b.id, role="competitor")])
         seg = ShowSegmentDB(show_id=show.id, position=i + 1, segment_type="match", match_id=match.id,
@@ -45,14 +45,14 @@ def _show(db, ratings, *, tv_rating=2.0, reactions=None, popularity=50, show_typ
         db.add(seg)
         segments.append(seg)
         people.append((a, b))
-    db.flush()
+    await db.flush()
     return show, segments, people
 
 
-def test_chart_ends_on_the_tv_rating_and_marks_best_and_worst(db):
-    show, segments, people = _show(db, [3.0, 1.5, 4.5], reactions={1: "silence", 2: "pop"})
+async def test_chart_ends_on_the_tv_rating_and_marks_best_and_worst(db):
+    show, segments, people = await _show(db, [3.0, 1.5, 4.5], reactions={1: "silence", 2: "pop"})
     events = []
-    quarter_hours.apply(db, show, segments, events)
+    await quarter_hours.apply(db, show, segments, events)
     rows = show.quarter_hours
     assert [r["label"] for r in rows] == ["A0 vs B0", "A1 vs B1", "A2 vs B2"]
     assert rows[-1]["viewers"] == 2_000_000
@@ -66,14 +66,14 @@ def test_chart_ends_on_the_tv_rating_and_marks_best_and_worst(db):
     ShowResponse.model_validate(show)  # the chart fits the response
 
 
-def test_no_chart_without_a_tv_rating(db):
-    show, segments, _ = _show(db, [3.0, 3.5], tv_rating=None, show_type="ppv")
-    quarter_hours.apply(db, show, segments, [])
+async def test_no_chart_without_a_tv_rating(db):
+    show, segments, _ = await _show(db, [3.0, 3.5], tv_rating=None, show_type="ppv")
+    await quarter_hours.apply(db, show, segments, [])
     assert show.quarter_hours is None
 
 
-def test_stars_hold_an_audience_that_unknowns_lose(db):
-    show, segments, _ = _show(db, [3.0])
+async def test_stars_hold_an_audience_that_unknowns_lose(db):
+    show, segments, _ = await _show(db, [3.0])
     seg = segments[0]
     assert quarter_hours.swing(seg, 85, 1, 3) > quarter_hours.swing(seg, 20, 1, 3)
     seg.rating = 5.0
@@ -81,9 +81,9 @@ def test_stars_hold_an_audience_that_unknowns_lose(db):
     assert quarter_hours.swing(seg, 95, 2, 3) == quarter_hours.MAX_SWING
 
 
-def test_a_small_swing_leaves_popularity_alone(db):
-    show, segments, people = _show(db, [3.0, 3.0])
-    quarter_hours.apply(db, show, segments, [])
+async def test_a_small_swing_leaves_popularity_alone(db):
+    show, segments, people = await _show(db, [3.0, 3.0])
+    await quarter_hours.apply(db, show, segments, [])
     marked = [r for r in show.quarter_hours if r.get("mark")]
     assert marked  # the main event still gains a little
     assert all(abs(r["change"]) < quarter_hours.MIN_SWING_FOR_NUDGE or r["mark"] for r in show.quarter_hours)

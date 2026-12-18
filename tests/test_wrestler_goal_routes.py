@@ -1,13 +1,12 @@
+from sqlalchemy.pool import NullPool
 """HTTP tests for private wrestler career goals."""
 
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.orm import sessionmaker
 
-from agent_service.database import get_db, get_db_sync
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import create_access_token
 from models.db_models import Base
@@ -17,24 +16,25 @@ from models.game_models import GameWrestlerDB, PlayerDB, UserDB, WorldDB, Wrestl
 @pytest_asyncio.fixture
 async def career_client(tmp_path, monkeypatch, request):
     db_path = tmp_path / "career.db"
-    engine = create_engine(f"sqlite:///{db_path}")
-    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
-    sessions = sessionmaker(bind=engine, autoflush=False)
-    auth_sessions = async_sessionmaker(bind=auth_engine)
-    Base.metadata.create_all(engine)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    sessions = async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    auth_sessions = async_sessionmaker(bind=auth_engine, expire_on_commit=False)
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
     popularity, morale = getattr(request, "param", (30, 75))
-    with sessions.begin() as db:
+    async with sessions.begin() as db:
         db.add_all([
             WorldDB(id="world", name="Career World", current_game_date="2026-06-17"),
             UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused"),
             UserDB(id="rival", username="rival", email="rival@example.test", password_hash="unused"),
         ])
-        db.flush()
+        await db.flush()
         db.add_all([
             GameWrestlerDB(id="summit", world_id="world", name="Alex Summit", popularity=popularity, morale=morale),
             GameWrestlerDB(id="rivers", world_id="world", name="Jordan Rivers"),
         ])
-        db.flush()
+        await db.flush()
         db.add_all([
             PlayerDB(user_id="owner", world_id="world", player_type="wrestler", wrestler_id="summit"),
             PlayerDB(user_id="rival", world_id="world", player_type="wrestler", wrestler_id="rivers"),
@@ -45,21 +45,21 @@ async def career_client(tmp_path, monkeypatch, request):
         else:
             db.add(WrestlerGoalDB(id=1, wrestler_id="summit", goal_type="prove_myself", progress=20, frustration=19))
 
-    def override_sync_db():
-        with sessions() as db:
+    async def override_sync_db():
+        async with sessions() as db:
             yield db
 
     async def override_auth_db():
         async with auth_sessions() as db:
             yield db
 
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_sync_db)
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_sync_db)
     monkeypatch.setitem(app.dependency_overrides, get_db, override_auth_db)
     try:
         with TestClient(app, base_url="http://localhost", headers=_auth("owner")) as client:
             yield client
     finally:
-        engine.dispose()
+        await engine.dispose()
         await auth_engine.dispose()
 
 

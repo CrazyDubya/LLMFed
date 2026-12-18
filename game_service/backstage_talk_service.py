@@ -295,7 +295,7 @@ async def _kept(db: AsyncSession, row: BackstageTalkDB, game_date: str) -> bool:
 
 
 async def _emit_private(private_event: Callable, *args, **kwargs) -> None:
-    res = await _emit_private(private_event, *args, **kwargs)
+    res = private_event(*args, **kwargs)
     if inspect.isawaitable(res):
         await res
 

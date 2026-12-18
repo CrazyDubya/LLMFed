@@ -1,8 +1,9 @@
 """Agency reuses its roster and loads gimmicks only when an actor acts."""
+from sqlalchemy.ext.asyncio import create_async_engine
 from datetime import datetime, timedelta
 
 import pytest
-from sqlalchemy import create_engine, event
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from game_service import character_agent as agency
@@ -12,20 +13,21 @@ from models.game_models import GameWrestlerDB, GimmickHistoryDB
 
 
 @pytest.fixture
-def db():
-    engine = create_engine('sqlite:///:memory:')
-    Base.metadata.create_all(engine)
-    with Session(engine, autoflush=False) as session:
+async def db():
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    async with Session(engine, autoflush=False) as session:
         yield session
-    engine.dispose()
+    await engine.dispose()
 
 
 @pytest.mark.parametrize('count,acts', [(0, True), (1, True), (12, True), (12, False)])
-def test_agency_select_budget(db, monkeypatch, count, acts):
+async def test_agency_select_budget(db, monkeypatch, count, acts):
     db.add_all([GameWrestlerDB(id=f'w{i}', world_id='world', name=f'Actor {i}',
                                popularity=60, is_active=True, is_injured=False)
                 for i in range(count)])
-    db.flush()
+    await db.flush()
     monkeypatch.delenv('LLMFED_USE_LLM', raising=False)
     monkeypatch.setattr(agency.random, 'random', lambda: 0 if acts else 1)
     monkeypatch.setattr(agency.random, 'choice', lambda choices: choices[0])
@@ -37,7 +39,7 @@ def test_agency_select_budget(db, monkeypatch, count, acts):
 
     event.listen(db.bind, 'before_cursor_execute', record)
     try:
-        events = agency.tick_character_agency(db, 'world', '2026-01-01')
+        events = await agency.tick_character_agency(db, 'world', '2026-01-01')
     finally:
         event.remove(db.bind, 'before_cursor_execute', record)
     assert len(events) == (count if acts else 0)
@@ -46,7 +48,7 @@ def test_agency_select_budget(db, monkeypatch, count, acts):
 
 
 @pytest.mark.parametrize('earlier_id,seconds', [('z-earlier', 1), ('a-earlier', 0)])
-def test_agency_gimmick_order_and_fallback(db, monkeypatch, earlier_id, seconds):
+async def test_agency_gimmick_order_and_fallback(db, monkeypatch, earlier_id, seconds):
     db.add(GameWrestlerDB(id='actor', world_id='world', name='Actor', popularity=60,
                           is_active=True, is_injured=False))
     timestamp = datetime(2026, 1, 1)
@@ -59,7 +61,7 @@ def test_agency_gimmick_order_and_fallback(db, monkeypatch, earlier_id, seconds)
                          archetype='monster_heel', created_at=timestamp - timedelta(days=1),
                          is_active=False),
     ])
-    db.flush()
+    await db.flush()
     monkeypatch.setattr(agency.random, 'random', lambda: 0)
     monkeypatch.setattr(agency.random, 'choice', lambda choices: choices[0])
     monkeypatch.setenv('LLMFED_USE_LLM', '1')
@@ -78,7 +80,7 @@ def test_agency_gimmick_order_and_fallback(db, monkeypatch, earlier_id, seconds)
     monkeypatch.setattr(agency, '_get_llm', lambda: BrokenLLM())
     event.listen(db.bind, 'before_cursor_execute', record)
     try:
-        events = agency.tick_character_agency(db, 'world', '2026-01-01')
+        events = await agency.tick_character_agency(db, 'world', '2026-01-01')
     finally:
         event.remove(db.bind, 'before_cursor_execute', record)
     expected = agency.FALLBACK_DECISIONS['underdog_face'][0].replace('_', ' ')
@@ -89,7 +91,7 @@ def test_agency_gimmick_order_and_fallback(db, monkeypatch, earlier_id, seconds)
     assert len(selects) == 1
 
 
-def test_public_decide_missing_wrestler(db):
-    assert agency.character_decide(db, 'missing', '') == {
+async def test_public_decide_missing_wrestler(db):
+    assert await agency.character_decide(db, 'missing', '') == {
         'action': 'noop', 'reasoning': 'Wrestler not found',
     }

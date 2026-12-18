@@ -253,7 +253,7 @@ async def _close_stale(db: AsyncSession, world: WorldDB, game_date: str) -> List
 
 
 async def _emit_private(private_event: Callable, *args, **kwargs) -> None:
-    res = await _emit_private(private_event, *args, **kwargs)
+    res = private_event(*args, **kwargs)
     if inspect.isawaitable(res):
         await res
 

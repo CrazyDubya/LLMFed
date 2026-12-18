@@ -1,14 +1,16 @@
 """Day advances as background jobs: start, progress, stop, and the locks around them."""
 
+from sqlalchemy.ext.asyncio import create_async_engine
 import threading
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
 from sqlalchemy.pool import NullPool
 
-from agent_service.database import get_db_sync
+from agent_service.database import get_db
 from api_gateway import websocket_hub
 from api_gateway.main import app
 from api_gateway.routes import advance_routes
@@ -46,22 +48,23 @@ def sent(monkeypatch):
 
 
 @pytest.fixture
-def api(monkeypatch, sent, tmp_path):
+async def api(monkeypatch, sent, tmp_path):
     # A file database with a connection per session: the job's days run beside the requests.
-    engine = create_engine(f"sqlite:///{tmp_path / 'game.db'}",
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'game.db'}",
                            connect_args={"check_same_thread": False, "timeout": 30}, poolclass=NullPool)
-    Base.metadata.create_all(engine)
-    sessions = sessionmaker(bind=engine, autoflush=False)
-    with sessions.begin() as db:
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    async with sessions.begin() as db:
         for uid in (HOST, GUEST, OUTSIDER):
             db.add(UserDB(id=uid, username=uid, email=f"{uid}@example.test", password_hash="unused"))
 
-    def get_db():
-        with sessions() as db:
+    async def _override_get_db():
+        async with sessions() as db:
             yield db
 
     who = {"id": HOST}
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, get_db)
+    monkeypatch.setitem(app.dependency_overrides, get_db, _override_get_db)
     monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(user_id=who["id"]))
     try:
         with TestClient(app, base_url="http://localhost", raise_server_exceptions=False) as client:
@@ -70,7 +73,7 @@ def api(monkeypatch, sent, tmp_path):
                 return client
             yield as_user, sessions
     finally:
-        engine.dispose()
+        await engine.dispose()
 
 
 def _solo_world(as_user):
@@ -96,9 +99,9 @@ def _shared_world(as_user):
     return world_id
 
 
-def _world(sessions, world_id):
-    with sessions() as db:
-        world = db.get(WorldDB, world_id)
+async def _world(sessions, world_id):
+    async with sessions() as db:
+        world = await db.get(WorldDB, world_id)
         return world.current_tick, world.current_game_date
 
 
@@ -125,10 +128,10 @@ def held_days(monkeypatch):
     return release, started
 
 
-def test_an_advance_runs_in_the_background_one_day_at_a_time(api, sent):
+async def test_an_advance_runs_in_the_background_one_day_at_a_time(api, sent):
     as_user, sessions = api
     world_id = _solo_world(as_user)
-    tick, _ = _world(sessions, world_id)
+    tick, _ = await _world(sessions, world_id)
 
     response = as_user(HOST).post(f"/game/worlds/{world_id}/advance", json={"days": 3})
     assert response.status_code == 202, response.text
@@ -136,7 +139,7 @@ def test_an_advance_runs_in_the_background_one_day_at_a_time(api, sent):
 
     job = _wait(world_id)
     assert job.status == "done" and job.days_done == 3
-    new_tick, new_date = _world(sessions, world_id)
+    new_tick, new_date = await _world(sessions, world_id)
     assert new_tick == tick + 3 and job.game_date == new_date == job.target_date
 
     status = as_user(HOST).get(f"/game/worlds/{world_id}/advance").json()
@@ -177,11 +180,11 @@ def test_a_ready_vote_waits_while_the_world_advances(api, held_days):
     assert as_user(GUEST).post(f"/game/worlds/{world_id}/ready", json={"days": 1}).status_code == 200
 
 
-def test_stopping_keeps_the_days_already_done(api, held_days, sent):
+async def test_stopping_keeps_the_days_already_done(api, held_days, sent):
     as_user, sessions = api
     release, started = held_days
     world_id = _solo_world(as_user)
-    tick, _ = _world(sessions, world_id)
+    tick, _ = await _world(sessions, world_id)
     assert as_user(HOST).post(f"/game/worlds/{world_id}/advance", json={"days": 5}).status_code == 202
     assert started.wait(10)
 
@@ -191,7 +194,7 @@ def test_stopping_keeps_the_days_already_done(api, held_days, sent):
 
     job = _wait(world_id)
     assert job.status == "stopped" and job.days_done == 1
-    assert _world(sessions, world_id)[0] == tick + 1
+    assert (await _world(sessions, world_id))[0] == tick + 1
     assert sent[-1] == ("advance", "stopped", 1)
     assert as_user(HOST).post(f"/game/worlds/{world_id}/advance/stop").status_code == 409
 
@@ -216,14 +219,14 @@ def test_only_the_host_advances_a_shared_world_and_players_see_progress(api, hel
     assert _wait(world_id).status == "stopped"
 
 
-def test_advance_to_the_next_ppv_stops_the_day_before_it(api):
+async def test_advance_to_the_next_ppv_stops_the_day_before_it(api):
     as_user, sessions = api
     world_id = _solo_world(as_user)
-    with sessions.begin() as db:
-        player = db.query(PlayerDB).filter_by(world_id=world_id, user_id=HOST).one()
+    async with sessions.begin() as db:
+        player = (await db.scalars(select(PlayerDB).filter_by(world_id=world_id, user_id=HOST))).one()
         db.add(PPVEventDB(world_id=world_id, federation_id=player.federation_id,
                           name="Summer Siege", scheduled_date="2026-01-06"))
-    assert _world(sessions, world_id)[1] == "2026-01-01"
+    assert (await _world(sessions, world_id))[1] == "2026-01-01"
 
     response = as_user(HOST).post(f"/game/worlds/{world_id}/advance", json={"until": "next_ppv"})
     assert response.status_code == 202, response.text
@@ -231,23 +234,23 @@ def test_advance_to_the_next_ppv_stops_the_day_before_it(api):
     assert body["ppv_name"] == "Summer Siege" and body["days_total"] == 4 and body["target_date"] == "2026-01-05"
 
     assert _wait(world_id).status == "done"
-    assert _world(sessions, world_id)[1] == "2026-01-05"
+    assert (await _world(sessions, world_id))[1] == "2026-01-05"
     # The PPV is tomorrow, so its card is still open and the next advance would be one day.
     again = as_user(HOST).post(f"/game/worlds/{world_id}/advance", json={"until": "next_ppv"})
     assert again.status_code == 400 and "Summer Siege is tomorrow" in again.text
 
 
 @pytest.mark.parametrize("method", ["PATCH", "DELETE"])
-def test_next_ppv_advance_blocks_announcement_changes(api, held_days, method):
+async def test_next_ppv_advance_blocks_announcement_changes(api, held_days, method):
     as_user, sessions = api
     release, started = held_days
     world_id = _solo_world(as_user)
-    with sessions.begin() as db:
-        player = db.query(PlayerDB).filter_by(world_id=world_id, user_id=HOST).one()
+    async with sessions.begin() as db:
+        player = (await db.scalars(select(PlayerDB).filter_by(world_id=world_id, user_id=HOST))).one()
         event = PPVEventDB(world_id=world_id, federation_id=player.federation_id,
                            name="Summer Siege", scheduled_date="2026-01-06")
         db.add(event)
-        db.flush()
+        await db.flush()
         event_id = event.id
         path = f"/worlds/{world_id}/federations/{player.federation_id}/ppv-calendar/{event_id}"
 
@@ -262,8 +265,8 @@ def test_next_ppv_advance_blocks_announcement_changes(api, held_days, method):
     finally:
         release.release(advance.json()["days_total"])
     assert _wait(world_id).status == "done"
-    with sessions() as db:
-        event = db.get(PPVEventDB, event_id)
+    async with sessions() as db:
+        event = await db.get(PPVEventDB, event_id)
         assert event is not None and event.scheduled_date == "2026-01-06" and event.show_id is None
     assert (response.status_code, response.json()["message"]) == (
         409, "The world is already advancing. Wait for it to finish, or stop it.",
@@ -274,23 +277,23 @@ def test_next_ppv_advance_blocks_announcement_changes(api, held_days, method):
     assert after.status_code == (200 if method == "PATCH" else 204), after.text
 
 
-def test_advance_to_the_next_ppv_needs_one_coming_up(api):
+async def test_advance_to_the_next_ppv_needs_one_coming_up(api):
     as_user, sessions = api
     world_id = _solo_world(as_user)
     response = as_user(HOST).post(f"/game/worlds/{world_id}/advance", json={"until": "next_ppv"})
     assert response.status_code == 400 and "no PPV coming up" in response.text
-    with sessions.begin() as db:
-        player = db.query(PlayerDB).filter_by(world_id=world_id, user_id=HOST).one()
+    async with sessions.begin() as db:
+        player = (await db.scalars(select(PlayerDB).filter_by(world_id=world_id, user_id=HOST))).one()
         db.add(PPVEventDB(world_id=world_id, federation_id=player.federation_id,
                           name="Far Off", scheduled_date="2026-06-01"))
     response = as_user(HOST).post(f"/game/worlds/{world_id}/advance", json={"until": "next_ppv"})
     assert response.status_code == 400 and "more than 60 days away" in response.text
 
 
-def test_a_failed_day_keeps_the_days_before_it(api, monkeypatch, sent):
+async def test_a_failed_day_keeps_the_days_before_it(api, monkeypatch, sent):
     as_user, sessions = api
     world_id = _solo_world(as_user)
-    tick, _ = _world(sessions, world_id)
+    tick, _ = await _world(sessions, world_id)
     real = advance_routes._advance_one_day
     calls = {"n": 0}
 
@@ -307,7 +310,7 @@ def test_a_failed_day_keeps_the_days_before_it(api, monkeypatch, sent):
     assert job.status == "failed" and job.days_done == 1
     assert job.error == "The advance stopped on day 2. The days before it were kept."
     assert "boom" not in job.error
-    assert _world(sessions, world_id)[0] == tick + 1
+    assert (await _world(sessions, world_id))[0] == tick + 1
     assert sent[-1] == ("advance", "failed", 1)
     # The world is free again.
     assert as_user(HOST).post(f"/game/worlds/{world_id}/tick").status_code == 200
@@ -320,46 +323,46 @@ def test_days_out_of_range_are_refused(api):
     assert as_user(HOST).post(f"/game/worlds/{world_id}/advance", json={"days": 31}).status_code == 422
 
 
-def test_the_auto_scheduler_leaves_an_advancing_world_alone(api, monkeypatch):
+async def test_the_auto_scheduler_leaves_an_advancing_world_alone(api, monkeypatch):
     from game_service import auto_scheduler as auto_scheduler_module
 
     as_user, sessions = api
     world_id = _solo_world(as_user)
-    tick, _ = _world(sessions, world_id)
-    monkeypatch.setattr(auto_scheduler_module, "SessionLocal", sessions)
+    tick, _ = await _world(sessions, world_id)
+    monkeypatch.setattr(auto_scheduler_module, "AsyncSessionLocal", sessions)
     scheduler = auto_scheduler_module.AutoScheduler()
 
     advance_jobs.start(world_id, HOST, 1, "2026-01-01")
     assert world_id not in scheduler._tick_worlds_sync()
-    assert _world(sessions, world_id)[0] == tick
+    assert (await _world(sessions, world_id))[0] == tick
     advance_jobs.current(world_id).finish(advance_jobs.DONE)
     assert world_id in scheduler._tick_worlds_sync()
 
 
-def _add_ppv(sessions, world_id, name="Summer Siege", scheduled_date="2026-01-06"):
-    with sessions.begin() as db:
-        player = db.query(PlayerDB).filter_by(world_id=world_id, user_id=HOST).one()
+async def _add_ppv(sessions, world_id, name="Summer Siege", scheduled_date="2026-01-06"):
+    async with sessions.begin() as db:
+        player = (await db.scalars(select(PlayerDB).filter_by(world_id=world_id, user_id=HOST))).one()
         ppv = PPVEventDB(world_id=world_id, federation_id=player.federation_id,
                          name=name, scheduled_date=scheduled_date)
         db.add(ppv)
-        db.flush()
+        await db.flush()
         return ppv.id
 
 
-def _ppv_completed(sessions, ppv_id):
-    with sessions() as db:
-        return db.get(PPVEventDB, ppv_id).is_completed
+async def _ppv_completed(sessions, ppv_id):
+    async with sessions() as db:
+        return (await db.get(PPVEventDB, ppv_id)).is_completed
 
 
-def test_to_next_ppv_waits_for_inflight_tick_instead_of_overshooting_ppv(api, monkeypatch):
+async def test_to_next_ppv_waits_for_inflight_tick_instead_of_overshooting_ppv(api, monkeypatch):
     """If an inline tick holds the world lock while To next PPV starts, the advance must
     re-read the post-tick date under the lock so it never runs past the day before the PPV."""
     from game_service.world_ticker import WorldTicker
 
     as_user, sessions = api
     world_id = _solo_world(as_user)
-    ppv_id = _add_ppv(sessions, world_id, scheduled_date="2026-01-06")
-    assert _world(sessions, world_id)[1] == "2026-01-01"
+    ppv_id = await _add_ppv(sessions, world_id, scheduled_date="2026-01-06")
+    assert (await _world(sessions, world_id))[1] == "2026-01-01"
 
     tick_in_lock = threading.Event()
     start_entered = threading.Event()
@@ -413,11 +416,11 @@ def test_to_next_ppv_waits_for_inflight_tick_instead_of_overshooting_ppv(api, mo
     assert job.start_date == "2026-01-02"
     assert job.days_total == 3
     assert job.target_date == "2026-01-05"
-    assert _world(sessions, world_id)[1] == "2026-01-05"
-    assert _ppv_completed(sessions, ppv_id) is False
+    assert (await _world(sessions, world_id))[1] == "2026-01-05"
+    assert await _ppv_completed(sessions, ppv_id) is False
 
 
-def test_inline_tick_rechecks_busy_under_world_lock(api, held_days, monkeypatch):
+async def test_inline_tick_rechecks_busy_under_world_lock(api, held_days, monkeypatch):
     """If an inline tick passed its pre-lock busy check before an advance claimed the world,
     it must recheck under the world lock and return 409 instead of shifting the PPV target."""
     from api_gateway.routes import world_routes
@@ -425,7 +428,7 @@ def test_inline_tick_rechecks_busy_under_world_lock(api, held_days, monkeypatch)
     as_user, sessions = api
     release, started = held_days
     world_id = _solo_world(as_user)
-    ppv_id = _add_ppv(sessions, world_id, scheduled_date="2026-01-06")
+    ppv_id = await _add_ppv(sessions, world_id, scheduled_date="2026-01-06")
 
     real_may_advance = world_routes.turn_service.may_advance
     injected = {"done": False}
@@ -448,11 +451,11 @@ def test_inline_tick_rechecks_busy_under_world_lock(api, held_days, monkeypatch)
 
     assert tick_resp.status_code == 409, tick_resp.text
     assert job.status == "done"
-    assert _world(sessions, world_id)[1] == "2026-01-05"
-    assert _ppv_completed(sessions, ppv_id) is False
+    assert (await _world(sessions, world_id))[1] == "2026-01-05"
+    assert await _ppv_completed(sessions, ppv_id) is False
 
 
-def test_auto_scheduler_rechecks_busy_under_world_lock(api, monkeypatch):
+async def test_auto_scheduler_rechecks_busy_under_world_lock(api, monkeypatch):
     """If an advance claims the world after AutoScheduler's pre-lock check, the scheduler
     must recheck under the world lock and skip ticking."""
     from game_service import auto_scheduler as auto_scheduler_module
@@ -460,8 +463,8 @@ def test_auto_scheduler_rechecks_busy_under_world_lock(api, monkeypatch):
 
     as_user, sessions = api
     world_id = _solo_world(as_user)
-    tick, _ = _world(sessions, world_id)
-    monkeypatch.setattr(auto_scheduler_module, "SessionLocal", sessions)
+    tick, _ = await _world(sessions, world_id)
+    monkeypatch.setattr(auto_scheduler_module, "AsyncSessionLocal", sessions)
     scheduler = auto_scheduler_module.AutoScheduler()
 
     real_is_shared = turn_service.is_shared
@@ -475,17 +478,17 @@ def test_auto_scheduler_rechecks_busy_under_world_lock(api, monkeypatch):
 
     results = scheduler._tick_worlds_sync()
     assert world_id not in results
-    assert _world(sessions, world_id)[0] == tick
+    assert (await _world(sessions, world_id))[0] == tick
 
 
-def test_ready_vote_rechecks_busy_under_world_lock(api, monkeypatch):
+async def test_ready_vote_rechecks_busy_under_world_lock(api, monkeypatch):
     """If an advance claims the world after _mark_ready's pre-lock check, _mark_ready
     must recheck under the world lock and return 409 without recording a vote or ticking."""
     as_user, sessions = api
     world_id = _shared_world(as_user)
     assert as_user(HOST).put(f"/game/worlds/{world_id}/turn", json={"tick_mode": "ready"}).status_code == 200
     assert as_user(HOST).post(f"/game/worlds/{world_id}/ready", json={"days": 1}).status_code == 200
-    tick, _ = _world(sessions, world_id)
+    tick, _ = await _world(sessions, world_id)
 
     real_is_busy = advance_jobs.is_busy
     calls = {"n": 0}
@@ -501,4 +504,4 @@ def test_ready_vote_rechecks_busy_under_world_lock(api, monkeypatch):
 
     resp = as_user(GUEST).post(f"/game/worlds/{world_id}/ready", json={"days": 1})
     assert resp.status_code == 409, resp.text
-    assert _world(sessions, world_id)[0] == tick
+    assert (await _world(sessions, world_id))[0] == tick

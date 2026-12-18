@@ -1,3 +1,4 @@
+from sqlalchemy.pool import NullPool
 """Bot seats: an outside AI agent plays a promoter seat with a token the host hands out."""
 
 import contextvars
@@ -8,11 +9,9 @@ import sys
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.orm import sessionmaker
-
-from agent_service.database import get_db, get_db_sync
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import create_access_token
 from game_service import bot_seat_service as bots
@@ -27,24 +26,24 @@ import llmfed_mcp  # noqa: E402
 @pytest_asyncio.fixture
 async def env(tmp_path, monkeypatch):
     db_path = tmp_path / "bots.db"
-    engine = create_engine(f"sqlite:///{db_path}")
-    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
-    sessions = sessionmaker(bind=engine, autoflush=False)
-    auth_sessions = async_sessionmaker(bind=auth_engine)
-    Base.metadata.create_all(engine)
-    with sessions.begin() as db:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    sessions = async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    auth_sessions = async_sessionmaker(bind=auth_engine, expire_on_commit=False)
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    async with sessions.begin() as db:
         for uid in ("host", "guest"):
             db.add(UserDB(id=uid, username=uid, email=f"{uid}@example.test", password_hash="unused"))
 
-    def override_db_sync():
-        with sessions() as db:
+    async def override_db_sync():
+        async with sessions() as db:
             yield db
 
     async def override_db():
         async with auth_sessions() as db:
             yield db
 
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_db_sync)
     monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
     client = TestClient(app, base_url="http://localhost", raise_server_exceptions=False)
 
@@ -61,7 +60,7 @@ async def env(tmp_path, monkeypatch):
     finally:
         client.close()
         await auth_engine.dispose()
-        engine.dispose()
+        await engine.dispose()
 
 
 def _world(call, multiplayer=False, max_players=1):
@@ -79,16 +78,16 @@ def _bot(call, world_id, name="Robo"):
     return response.json()
 
 
-def _host_federation(sessions, world_id):
-    with sessions() as db:
-        bot_feds = {s.player_id for s in db.query(BotSeatDB).all()}
+async def _host_federation(sessions, world_id):
+    async with sessions() as db:
+        bot_feds = {s.player_id for s in list((await db.scalars(select(BotSeatDB))).all())}
         from models.game_models import PlayerDB
-        player = db.query(PlayerDB).filter(PlayerDB.world_id == world_id, PlayerDB.user_id == "host").one()
+        player = (await db.scalars(select(PlayerDB).where(PlayerDB.world_id == world_id, PlayerDB.user_id == "host"))).one()
         assert player.id not in bot_feds
         return player.federation_id
 
 
-def test_host_adds_a_bot_and_sees_its_token_once(env):
+async def test_host_adds_a_bot_and_sees_its_token_once(env):
     call, sessions = env
     world_id = _world(call)
     made = _bot(call, world_id)
@@ -101,11 +100,11 @@ def test_host_adds_a_bot_and_sees_its_token_once(env):
     assert listed["uses_world_ai"] is False
     assert [b["name"] for b in listed["bots"]] == ["Robo"]
     assert token not in json.dumps(listed)  # only the hint, never the token again
-    with sessions() as db:
-        seat = db.query(BotSeatDB).one()
+    async with sessions() as db:
+        seat = (await db.scalars(select(BotSeatDB))).one()
         assert seat.token_hash != token and seat.token_hash == bots.hash_token(token)
-        assert db.get(GameFederationDB, made["bot"]["federation_id"]).is_npc is False
-        assert db.get(WorldDB, world_id).max_players == 2  # a solo world grows a seat for the bot
+        assert (await db.get(GameFederationDB, made["bot"]["federation_id"])).is_npc is False
+        assert (await db.get(WorldDB, world_id)).max_players == 2  # a solo world grows a seat for the bot
 
 
 def test_only_the_host_manages_bots(env):
@@ -149,7 +148,7 @@ def test_bot_reads_its_own_state(env):
     assert call("GET", f"/game/worlds/{world_id}", token=made["token"]).status_code == 200
 
 
-def test_bot_runs_its_own_promotion_only(env):
+async def test_bot_runs_its_own_promotion_only(env):
     call, sessions = env
     world_id = _world(call)
     made = _bot(call, world_id)
@@ -157,7 +156,7 @@ def test_bot_runs_its_own_promotion_only(env):
     show = {"name": "Bot Night", "show_type": "weekly", "game_date": "2099-01-01"}
     mine = call("POST", f"/game/federations/{fed}/shows", token=token, json=show)
     assert mine.status_code in (200, 201), mine.text
-    host_fed = _host_federation(sessions, world_id)
+    host_fed = await _host_federation(sessions, world_id)
     assert call("POST", f"/game/federations/{host_fed}/shows", token=token, json=show).status_code == 403
 
 
@@ -200,14 +199,14 @@ def test_rotating_a_token_retires_the_old_one(env):
     assert call("GET", "/game/bot/me", token=rotated.json()["token"]).status_code == 200
 
 
-def test_removing_a_bot_hands_its_promotion_back(env):
+async def test_removing_a_bot_hands_its_promotion_back(env):
     call, sessions = env
     world_id = _world(call)
     made = _bot(call, world_id)
     assert call("DELETE", f"/game/worlds/{world_id}/bots/{made['bot']['id']}", who="host").status_code == 200
     assert call("GET", "/game/bot/me", token=made["token"]).status_code == 401
-    with sessions() as db:
-        assert db.get(GameFederationDB, made["bot"]["federation_id"]).is_npc is True
+    async with sessions() as db:
+        assert (await db.get(GameFederationDB, made["bot"]["federation_id"])).is_npc is True
     assert call("POST", f"/game/worlds/{world_id}/bots/{made['bot']['id']}/token", who="host").status_code == 409
 
 
@@ -246,9 +245,9 @@ class _World:
 def _allowed_as_bot(world, monkeypatch, wrap_as_world=False):
     monkeypatch.setattr(llm_policy, "_load_usage", lambda db, world_id: {})
 
-    def run():
+    async def run():
         llm_policy.mark_bot_request()
-        with llm_policy.world_scope(None, world):
+        async with llm_policy.world_scope(None, world):
             if wrap_as_world:
                 with llm_policy.as_world():
                     return llm_policy.allowed("promo_judge")
@@ -268,10 +267,10 @@ def test_the_day_advancing_is_the_worlds_even_in_a_bot_request(monkeypatch):
     assert _allowed_as_bot(_World(bots_use_ai=False), monkeypatch, wrap_as_world=True) is True
 
 
-def test_people_are_unaffected(monkeypatch):
+async def test_people_are_unaffected(monkeypatch):
     monkeypatch.setenv("LLMFED_USE_LLM", "1")
     monkeypatch.setattr(llm_policy, "_load_usage", lambda db, world_id: {})
-    with llm_policy.world_scope(None, _World(bots_use_ai=False)):
+    async with llm_policy.world_scope(None, _World(bots_use_ai=False)):
         assert llm_policy.allowed("promo_judge") is True
 
 

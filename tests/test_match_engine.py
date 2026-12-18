@@ -1,8 +1,9 @@
 """Tests for the match simulation engine."""
 
+from sqlalchemy.ext.asyncio import create_async_engine
 import pytest
-from sqlalchemy import create_engine, event
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import event, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from models.db_models import Base
 from models.game_models import (
@@ -17,13 +18,14 @@ from game_service.world_service import create_world
 
 
 @pytest.fixture
-def db_session():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(bind=engine)
-    Session = sessionmaker(bind=engine)
+async def db_session():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    Session = async_sessionmaker(bind=engine, expire_on_commit=False)
     session = Session()
     yield session
-    session.close()
+    await session.close()
 
 
 def _make_participant(name, wrestler_id="w1", style="allrounder", **overrides):
@@ -218,28 +220,28 @@ class TestSimulateMatchFromDB:
         ("count_out", "count-out"),
         ("disqualification", "disqualification"),
     ])
-    def test_booked_finish_is_simulated_and_persisted(
+    async def test_booked_finish_is_simulated_and_persisted(
         self, db_session, monkeypatch, planned_finish, finish_text
     ):
-        world = create_world(db_session, "Booked finish", world_config={"intergender": True})
-        fed = db_session.query(GameFederationDB).filter_by(world_id=world.id).first()
-        show = create_show(db_session, world.id, fed.id, "Booked finish")
-        wrestlers = db_session.query(GameWrestlerDB).filter_by(world_id=world.id).limit(2).all()
+        world = await create_world(db_session, "Booked finish", world_config={"intergender": True})
+        fed = (await db_session.scalars(select(GameFederationDB).filter_by(world_id=world.id))).first()
+        show = await create_show(db_session, world.id, fed.id, "Booked finish")
+        wrestlers = list((await db_session.scalars(select(GameWrestlerDB).filter_by(world_id=world.id).limit(2))).all())
         winner_id, loser_id = [wrestler.id for wrestler in wrestlers]
-        segment = book_match(
+        segment = await book_match(
             db_session, show.id, world.id, [winner_id, loser_id],
             planned_winner_id=winner_id, planned_finish=planned_finish,
         )
-        db_session.commit()
-        match = db_session.get(MatchDB, segment.match_id)
+        await db_session.commit()
+        match = await db_session.get(MatchDB, segment.match_id)
         assert match.finish_type == planned_finish
 
         monkeypatch.setenv("LLMFED_USE_LLM", "false")
         monkeypatch.setattr(MatchSimulator, "_should_switch_control", lambda *args: False)
         monkeypatch.setattr("core_engine.match_engine.random.random", lambda: 0.0)
-        result = simulate_match_from_db(db_session, match)
-        db_session.commit()
-        db_session.refresh(match)
+        result = await simulate_match_from_db(db_session, match)
+        await db_session.commit()
+        await db_session.refresh(match)
 
         assert result.finish_type == match.finish_type == planned_finish
         assert result.winner_id == match.winner_id == winner_id
@@ -253,16 +255,14 @@ class TestSimulateMatchFromDB:
 
     @pytest.mark.parametrize("participant_count", [2, 4])
     @pytest.mark.parametrize("populated", [False, True])
-    def test_participant_inputs_are_batched(
+    async def test_participant_inputs_are_batched(
         self, db_session, monkeypatch, participant_count, populated
     ):
-        world = create_world(db_session, "Batch inputs")
-        wrestlers = db_session.query(GameWrestlerDB).filter_by(
-            world_id=world.id
-        ).limit(participant_count).all()
+        world = await create_world(db_session, "Batch inputs")
+        wrestlers = list((await db_session.scalars(select(GameWrestlerDB).filter_by(world_id=world.id).limit(participant_count))).all())
         match = MatchDB(world_id=world.id, match_type="singles")
         db_session.add(match)
-        db_session.flush()
+        await db_session.flush()
         for index, wrestler in enumerate(wrestlers):
             wrestler.morale = 0 if index == 0 else 65
             db_session.add(MatchParticipantDB(
@@ -280,7 +280,7 @@ class TestSimulateMatchFromDB:
             db_session.add(WrestlerBackstoryDB(
                 wrestler_id=wrestlers[1].id, real_personality={"ambition": 80},
             ))
-        db_session.flush()
+        await db_session.flush()
         captured = []
 
         def simulate(self, participants):
@@ -297,7 +297,7 @@ class TestSimulateMatchFromDB:
                 queries.append(statement)
         event.listen(db_session.bind, "before_cursor_execute", count_inputs)
         try:
-            simulate_match_from_db(db_session, match)
+            await simulate_match_from_db(db_session, match)
         finally:
             event.remove(db_session.bind, "before_cursor_execute", count_inputs)
         assert len(queries) == 2
@@ -311,17 +311,17 @@ class TestSimulateMatchFromDB:
             else:
                 assert "ego" not in state.stats
 
-    def test_optional_participant_input_failure_still_simulates(self, db_session, monkeypatch):
-        world = create_world(db_session, "Optional inputs")
-        wrestlers = db_session.query(GameWrestlerDB).filter_by(world_id=world.id).limit(2).all()
+    async def test_optional_participant_input_failure_still_simulates(self, db_session, monkeypatch):
+        world = await create_world(db_session, "Optional inputs")
+        wrestlers = list((await db_session.scalars(select(GameWrestlerDB).filter_by(world_id=world.id).limit(2))).all())
         match = MatchDB(world_id=world.id, match_type="singles")
         db_session.add(match)
-        db_session.flush()
+        await db_session.flush()
         for wrestler in wrestlers:
             db_session.add(MatchParticipantDB(
                 match_id=match.id, wrestler_id=wrestler.id, role="competitor",
             ))
-        db_session.flush()
+        await db_session.flush()
         captured = []
 
         def simulate(self, participants):
@@ -334,19 +334,17 @@ class TestSimulateMatchFromDB:
                 raise RuntimeError("Optional inputs unavailable")
         event.listen(db_session.bind, "before_cursor_execute", fail_inputs)
         try:
-            simulate_match_from_db(db_session, match)
+            await simulate_match_from_db(db_session, match)
         finally:
             event.remove(db_session.bind, "before_cursor_execute", fail_inputs)
         assert len(captured) == 2
         assert match.is_completed
 
-    def test_simulates_and_persists(self, db_session):
-        world = create_world(db_session, "Match Test World")
+    async def test_simulates_and_persists(self, db_session):
+        world = await create_world(db_session, "Match Test World")
 
         # Get two wrestlers
-        wrestlers = db_session.query(GameWrestlerDB).filter(
-            GameWrestlerDB.world_id == world.id
-        ).limit(2).all()
+        wrestlers = list((await db_session.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id).limit(2))).all())
         assert len(wrestlers) == 2
 
         # Create a match
@@ -357,7 +355,7 @@ class TestSimulateMatchFromDB:
             finish_type="pinfall",
         )
         db_session.add(match)
-        db_session.flush()
+        await db_session.flush()
 
         # Add participants
         for w in wrestlers:
@@ -366,11 +364,11 @@ class TestSimulateMatchFromDB:
                 wrestler_id=w.id,
                 role="competitor",
             ))
-        db_session.commit()
+        await db_session.commit()
 
         # Simulate
-        result = simulate_match_from_db(db_session, match)
-        db_session.commit()
+        result = await simulate_match_from_db(db_session, match)
+        await db_session.commit()
 
         assert result.duration_ticks > 0
         assert match.is_completed is True
@@ -378,19 +376,15 @@ class TestSimulateMatchFromDB:
         assert match.match_rating > 0
 
         # Match events were persisted
-        events = db_session.query(MatchEventDB).filter(
-            MatchEventDB.match_id == match.id
-        ).all()
+        events = list((await db_session.scalars(select(MatchEventDB).where(MatchEventDB.match_id == match.id))).all())
         assert len(events) > 0
 
         # Simulation log stored
         assert len(match.simulation_log) > 0
 
-    def test_title_match_flag(self, db_session):
-        world = create_world(db_session, "Title Match World")
-        wrestlers = db_session.query(GameWrestlerDB).filter(
-            GameWrestlerDB.world_id == world.id
-        ).limit(2).all()
+    async def test_title_match_flag(self, db_session):
+        world = await create_world(db_session, "Title Match World")
+        wrestlers = list((await db_session.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id).limit(2))).all())
 
         match = MatchDB(
             world_id=world.id,
@@ -399,50 +393,48 @@ class TestSimulateMatchFromDB:
             winner_id=wrestlers[0].id,
         )
         db_session.add(match)
-        db_session.flush()
+        await db_session.flush()
 
         for w in wrestlers:
             db_session.add(MatchParticipantDB(
                 match_id=match.id, wrestler_id=w.id, role="competitor",
             ))
-        db_session.commit()
+        await db_session.commit()
 
-        result = simulate_match_from_db(db_session, match)
-        db_session.commit()
+        result = await simulate_match_from_db(db_session, match)
+        await db_session.commit()
 
         assert match.is_completed is True
         assert result.match_rating > 0
 
-    def test_wrestler_condition_affected(self, db_session):
-        world = create_world(db_session, "Condition World")
-        wrestlers = db_session.query(GameWrestlerDB).filter(
-            GameWrestlerDB.world_id == world.id
-        ).limit(2).all()
+    async def test_wrestler_condition_affected(self, db_session):
+        world = await create_world(db_session, "Condition World")
+        wrestlers = list((await db_session.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id).limit(2))).all())
 
         # Set both to full condition
         for w in wrestlers:
             w.condition = 100
-        db_session.commit()
+        await db_session.commit()
 
         match = MatchDB(
             world_id=world.id, match_type="singles",
             winner_id=wrestlers[0].id,
         )
         db_session.add(match)
-        db_session.flush()
+        await db_session.flush()
 
         for w in wrestlers:
             db_session.add(MatchParticipantDB(
                 match_id=match.id, wrestler_id=w.id, role="competitor",
             ))
-        db_session.commit()
+        await db_session.commit()
 
-        simulate_match_from_db(db_session, match)
-        db_session.commit()
+        await simulate_match_from_db(db_session, match)
+        await db_session.commit()
 
         # At least one wrestler should have lost some condition
-        db_session.refresh(wrestlers[0])
-        db_session.refresh(wrestlers[1])
+        await db_session.refresh(wrestlers[0])
+        await db_session.refresh(wrestlers[1])
         assert wrestlers[0].condition < 100 or wrestlers[1].condition < 100
 
 
@@ -608,20 +600,16 @@ class TestShowMomentum:
 # ---------------------------------------------------------------------------
 
 class TestPostMatchAngle:
-    def test_post_match_angle_with_heel_stable(self, db_session):
+    async def test_post_match_angle_with_heel_stable(self, db_session):
         """A heel stable winner should sometimes generate a faction beatdown."""
         from models.game_models import StableDB, StableMemberDB
         from core_engine.match_engine import _generate_post_match_angle
 
-        world = create_world(db_session, "Angle Test World")
-        wrestlers = db_session.query(GameWrestlerDB).filter(
-            GameWrestlerDB.world_id == world.id
-        ).limit(3).all()
+        world = await create_world(db_session, "Angle Test World")
+        wrestlers = list((await db_session.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id).limit(3))).all())
         assert len(wrestlers) >= 3
 
-        fed = db_session.query(GameFederationDB).filter(
-            GameFederationDB.world_id == world.id
-        ).first()
+        fed = (await db_session.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id))).first()
 
         # Create a heel stable with wrestler 0 as leader and wrestler 2 as enforcer
         stable = StableDB(
@@ -629,14 +617,14 @@ class TestPostMatchAngle:
             name="Evil Corp", alignment="heel", is_active=True,
         )
         db_session.add(stable)
-        db_session.flush()
+        await db_session.flush()
 
         for i, role in [(0, "leader"), (2, "enforcer")]:
             db_session.add(StableMemberDB(
                 stable_id=stable.id, wrestler_id=wrestlers[i].id,
                 role=role, is_active=True,
             ))
-        db_session.commit()
+        await db_session.commit()
 
         # Build a match result where wrestler 0 (heel stable leader) won vs wrestler 1
         match = MatchDB(
@@ -644,7 +632,7 @@ class TestPostMatchAngle:
             winner_id=wrestlers[0].id,
         )
         db_session.add(match)
-        db_session.flush()
+        await db_session.flush()
 
         result = MatchResult(
             winner_id=wrestlers[0].id,
@@ -659,25 +647,23 @@ class TestPostMatchAngle:
 
         angles = 0
         for _ in range(100):
-            angle = _generate_post_match_angle(db_session, match, result, participant_states)
+            angle = await _generate_post_match_angle(db_session, match, result, participant_states)
             if angle is not None:
                 assert angle["type"] == "faction_beatdown"
                 assert angle["stable_name"] == "Evil Corp"
                 angles += 1
         assert angles > 0, "No post-match angles generated in 100 trials"
 
-    def test_no_angle_without_stable(self, db_session):
+    async def test_no_angle_without_stable(self, db_session):
         """Without stables, no post-match angles."""
         from core_engine.match_engine import _generate_post_match_angle
 
-        world = create_world(db_session, "No Angle World")
-        wrestlers = db_session.query(GameWrestlerDB).filter(
-            GameWrestlerDB.world_id == world.id
-        ).limit(2).all()
+        world = await create_world(db_session, "No Angle World")
+        wrestlers = list((await db_session.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id).limit(2))).all())
 
         match = MatchDB(world_id=world.id, match_type="singles", winner_id=wrestlers[0].id)
         db_session.add(match)
-        db_session.flush()
+        await db_session.flush()
 
         result = MatchResult(winner_id=wrestlers[0].id)
         participant_states = [
@@ -685,5 +671,5 @@ class TestPostMatchAngle:
         ]
 
         for _ in range(50):
-            angle = _generate_post_match_angle(db_session, match, result, participant_states)
+            angle = await _generate_post_match_angle(db_session, match, result, participant_states)
             assert angle is None, "Got angle without any stables"

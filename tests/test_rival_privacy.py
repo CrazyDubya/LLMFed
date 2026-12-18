@@ -1,13 +1,14 @@
 """In a shared world, a rival promoter can't read another promotion's private plans."""
 
+from tests.conftest import make_test_async_engine
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
 from unittest.mock import AsyncMock
 
-from agent_service.database import get_db_sync
+from agent_service.database import get_db
 from api_gateway import websocket_hub
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
@@ -21,20 +22,21 @@ HOST, GUEST, ADMIN = "host", "guest", "admin"
 
 
 @pytest.fixture
-def world(monkeypatch):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    sessions = sessionmaker(bind=engine, autoflush=False)
-    with sessions.begin() as db:
+async def world(monkeypatch):
+    engine = make_test_async_engine()
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    async with sessions.begin() as db:
         for uid in (HOST, GUEST, ADMIN):
             db.add(UserDB(id=uid, username=uid, email=f"{uid}@example.test", password_hash="unused"))
 
-    def get_db():
-        with sessions() as db:
+    async def _override_get_db():
+        async with sessions() as db:
             yield db
 
     who = {"id": HOST}
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, get_db)
+    monkeypatch.setitem(app.dependency_overrides, get_db, _override_get_db)
     monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(
         user_id=who["id"], role="admin" if who["id"] == ADMIN else "user",
     ))
@@ -56,12 +58,12 @@ def world(monkeypatch):
                 "invite_code": code,
             })
             assert response.status_code == 201, response.text
-            with sessions() as db:
-                feds = {p.user_id: p.federation_id for p in db.query(PlayerDB).filter_by(world_id=world_id)}
-                feds["npc"] = db.query(GameFederationDB.id).filter_by(world_id=world_id, is_npc=True).first()[0]
+            async with sessions() as db:
+                feds = {p.user_id: p.federation_id for p in await db.scalars(select(PlayerDB).filter_by(world_id=world_id))}
+                feds["npc"] = (await db.execute(select(GameFederationDB.id).filter_by(world_id=world_id, is_npc=True))).first()[0]
             yield as_user, sessions, world_id, feds
     finally:
-        engine.dispose()
+        await engine.dispose()
 
 
 def _private_reads(world_id, fed_id):
@@ -108,23 +110,23 @@ def test_a_rivals_money_is_left_out(world):
     assert as_user(GUEST).get(f"/game/federations/{feds[HOST]}/identity").status_code == 200
 
 
-def _queue_guest_signing(sessions, world_id, feds):
-    with sessions.begin() as db:
-        signed = {c.wrestler_id for c in db.query(ContractDB).filter_by(world_id=world_id, status="active")}
-        wrestler = next(w for w in db.query(GameWrestlerDB).filter_by(world_id=world_id) if w.id not in signed)
-        guest = db.query(PlayerDB).filter_by(world_id=world_id, user_id=GUEST).one()
+async def _queue_guest_signing(sessions, world_id, feds):
+    async with sessions.begin() as db:
+        signed = {c.wrestler_id for c in await db.scalars(select(ContractDB).filter_by(world_id=world_id, status="active"))}
+        wrestler = next(w for w in await db.scalars(select(GameWrestlerDB).filter_by(world_id=world_id)) if w.id not in signed)
+        guest = (await db.scalars(select(PlayerDB).filter_by(world_id=world_id, user_id=GUEST))).one()
         db.add(PlayerActionDB(
             world_id=world_id, player_id=guest.id, action_type="sign_wrestler",
             action_data={"wrestler_id": wrestler.id, "federation_id": feds[GUEST], "salary_weekly": 1500},
         ))
 
 
-def test_the_live_feed_keeps_a_rivals_own_moves_to_them(world):
+async def test_the_live_feed_keeps_a_rivals_own_moves_to_them(world):
     as_user, sessions, world_id, feds = world
-    _queue_guest_signing(sessions, world_id, feds)
-    with sessions() as db:
-        day = WorldTicker(db, world_id).tick(1)["day_results"][-1]
-        db.commit()
+    await _queue_guest_signing(sessions, world_id, feds)
+    async with sessions() as db:
+        day = (await WorldTicker(db, world_id).tick(1))["day_results"][-1]
+        await db.commit()
 
     line = "Processed action: sign_wrestler"
     assert line not in day["events"]

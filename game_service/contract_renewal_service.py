@@ -210,7 +210,7 @@ async def open_early(db: AsyncSession, contract: ContractDB, wrestler: GameWrest
 
 
 async def _emit_private(private_event: Callable, *args, **kwargs) -> None:
-    res = await _emit_private(private_event, *args, **kwargs)
+    res = private_event(*args, **kwargs)
     if inspect.isawaitable(res):
         await res
 

@@ -5,14 +5,12 @@ from models.core_models import WorldDB
 from models.game_models import ChampionshipDB, ContractDB, GameWrestlerDB, ShowDB, WorldNewsDB
 from models.show_models import MatchDB, MatchParticipantDB, ShowSegmentDB
 from tests.test_booker_assistant import OWNER, _ask, _staff, _world, api  # noqa: F401 (fixture)
+from sqlalchemy import select
 
 
-def _own_and_rival(sessions, wid, fid):
-    with sessions() as db:
-        rows = (db.query(GameWrestlerDB, ContractDB.federation_id)
-                .join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id)
-                .filter(GameWrestlerDB.world_id == wid, ContractDB.status == "active")
-                .order_by(GameWrestlerDB.name).all())
+async def _own_and_rival(sessions, wid, fid):
+    async with sessions() as db:
+        rows = (list((await db.execute(select(GameWrestlerDB, ContractDB.federation_id).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(GameWrestlerDB.world_id == wid, ContractDB.status == "active").order_by(GameWrestlerDB.name))).all()))
         own = [w.name for w, f in rows if f == fid]
         rival = [(w.name, f) for w, f in rows if f != fid]
         return own, rival
@@ -27,11 +25,11 @@ def test_new_topics_are_picked_from_the_question():
     assert "history" not in booker_assistant.topics_for("Should I never push him?")
 
 
-def test_naming_two_wrestlers_looks_up_each_and_their_history(api):  # noqa: F811
+async def test_naming_two_wrestlers_looks_up_each_and_their_history(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
     _staff(sessions, wid, fid)
-    own, _ = _own_and_rival(sessions, wid, fid)
+    own, _ = await _own_and_rival(sessions, wid, fid)
     a, b = own[0], own[1]
 
     body = _ask(as_user, fid, f"Should {a} face {b} at the PPV?").json()
@@ -44,23 +42,23 @@ def test_naming_two_wrestlers_looks_up_each_and_their_history(api):  # noqa: F81
     assert any(line.startswith("Morale ") for line in mine["lines"])
 
 
-def test_head_to_head_counts_completed_matches(api):  # noqa: F811
+async def test_head_to_head_counts_completed_matches(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
     _staff(sessions, wid, fid)
-    own, _ = _own_and_rival(sessions, wid, fid)
-    with sessions.begin() as db:
-        a = db.query(GameWrestlerDB).filter_by(world_id=wid, name=own[0]).one()
-        b = db.query(GameWrestlerDB).filter_by(world_id=wid, name=own[1]).one()
+    own, _ = await _own_and_rival(sessions, wid, fid)
+    async with sessions.begin() as db:
+        a = (await db.scalars(select(GameWrestlerDB).filter_by(world_id=wid, name=own[0]))).one()
+        b = (await db.scalars(select(GameWrestlerDB).filter_by(world_id=wid, name=own[1]))).one()
         show = ShowDB(world_id=wid, federation_id=fid, name="Old Night", show_type="weekly",
                       game_date="2000-01-01", is_completed=True)
         db.add(show)
-        db.flush()
+        await db.flush()
         for i, (rating, winner) in enumerate(((3.0, a), (4.0, a), (2.0, b))):
             m = MatchDB(world_id=wid, match_type="singles", is_completed=True, match_rating=rating,
                         winner_id=winner.id)
             db.add(m)
-            db.flush()
+            await db.flush()
             db.add(ShowSegmentDB(show_id=show.id, position=i + 1, segment_type="match", match_id=m.id))
             db.add_all([MatchParticipantDB(match_id=m.id, wrestler_id=w.id, is_winner=w is winner) for w in (a, b)])
     body = _ask(as_user, fid, f"{own[0]} and {own[1]}: what's their history?").json()
@@ -70,11 +68,11 @@ def test_head_to_head_counts_completed_matches(api):  # noqa: F811
     assert "best 4.0" in matchup["lines"][1]
 
 
-def test_a_rivals_wrestler_shows_only_public_facts(api):  # noqa: F811
+async def test_a_rivals_wrestler_shows_only_public_facts(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
     _staff(sessions, wid, fid)
-    _, rival = _own_and_rival(sessions, wid, fid)
+    _, rival = await _own_and_rival(sessions, wid, fid)
     name = rival[0][0]
     body = _ask(as_user, fid, f"Tell me about {name}").json()
     block = next(x for x in body["lookups"] if x["tool"] == "wrestler")
@@ -83,34 +81,34 @@ def test_a_rivals_wrestler_shows_only_public_facts(api):  # noqa: F811
     assert "Morale" not in text and "Contract ends" not in text and "merch" not in text
 
 
-def test_rivals_question_reads_the_other_promotions_and_skips_the_books(api):  # noqa: F811
+async def test_rivals_question_reads_the_other_promotions_and_skips_the_books(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
     _staff(sessions, wid, fid)
-    _, rival = _own_and_rival(sessions, wid, fid)
+    _, rival = await _own_and_rival(sessions, wid, fid)
     body = _ask(as_user, fid, "How are we doing against the competition?").json()
     assert body["topics"] == ["rivals"]
     block = body["lookups"][0]
     assert block["tool"] == "rivals" and "market share" in block["lines"][0]
     assert body["facts"] == {}  # the question was about rivals, so no ratings or contenders dump
-    with sessions() as db:
+    async with sessions() as db:
         from models.game_models import GameFederationDB
-        rival_name = db.get(GameFederationDB, rival[0][1]).name
+        rival_name = (await db.get(GameFederationDB, rival[0][1])).name
     assert rival_name in body["answer"]
 
 
-def test_fans_lookup_reads_reviews_and_crowd_reactions(api):  # noqa: F811
+async def test_fans_lookup_reads_reviews_and_crowd_reactions(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
-    with sessions.begin() as db:
+    async with sessions.begin() as db:
         show = ShowDB(world_id=wid, federation_id=fid, name="Loud Night", show_type="weekly",
                       game_date="2000-02-01", is_completed=True)
         db.add(show)
-        db.flush()
+        await db.flush()
         m = MatchDB(world_id=wid, match_type="singles", is_completed=True,
                     notes={"crowd": {"reaction": "hot", "notes": ["hometown pop for someone"]}})
         db.add(m)
-        db.flush()
+        await db.flush()
         db.add(ShowSegmentDB(show_id=show.id, position=1, segment_type="match", match_id=m.id))
         db.add(WorldNewsDB(world_id=wid, headline="What the fans thought", body="Casual fans: loved it.\n\nMore.",
                            category="fan_review", game_date="2000-02-01", is_kayfabe=False, source="fans",
@@ -121,13 +119,13 @@ def test_fans_lookup_reads_reviews_and_crowd_reactions(api):  # noqa: F811
     assert "1 hot" in lines and "hometown pop for someone" in lines
 
 
-def test_the_ai_picks_from_the_menu_and_only_real_names_survive(api, monkeypatch):  # noqa: F811
+async def test_the_ai_picks_from_the_menu_and_only_real_names_survive(api, monkeypatch):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
     _staff(sessions, wid, fid)
-    own, _ = _own_and_rival(sessions, wid, fid)
-    with sessions() as db:
-        title = db.query(ChampionshipDB).filter_by(federation_id=fid).first()
+    own, _ = await _own_and_rival(sessions, wid, fid)
+    async with sessions() as db:
+        title = (await db.scalars(select(ChampionshipDB).filter_by(federation_id=fid))).first()
         title_name = title.name if title else None
     calls = []
 
@@ -152,34 +150,34 @@ def test_the_ai_picks_from_the_menu_and_only_real_names_survive(api, monkeypatch
     assert calls[0] == assistant_lookups.PICK_PROMPT and body["written_by_ai"]
 
 
-def test_parse_picks_drops_unknown_tools_and_names(api):  # noqa: F811
+async def test_parse_picks_drops_unknown_tools_and_names(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
     _staff(sessions, wid, fid)
-    own, _ = _own_and_rival(sessions, wid, fid)
-    with sessions() as db:
-        world = db.get(WorldDB, wid)
-        picks = assistant_lookups.parse_picks(db, world, "\n".join([
+    own, _ = await _own_and_rival(sessions, wid, fid)
+    async with sessions() as db:
+        world = await db.get(WorldDB, wid)
+        picks = await assistant_lookups.parse_picks(db, world, "\n".join([
             "none", "- rivals:", "fans", f"matchup: {own[0]} | {own[1]}", "wrestler:", "sql: drop table",
         ]))
-        ids = {w.name: w.id for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.name.in_(own[:2]))}
+        ids = {w.name: w.id for w in await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.name.in_(own[:2])))}
     assert picks == [("rivals", ()), ("fans", ()), ("matchup", (ids[own[0]], ids[own[1]]))]
 
 
-def test_lookups_stay_capped(api):  # noqa: F811
+async def test_lookups_stay_capped(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
     _staff(sessions, wid, fid)
-    own, _ = _own_and_rival(sessions, wid, fid)
+    own, _ = await _own_and_rival(sessions, wid, fid)
     body = _ask(as_user, fid, " ".join(own[:6]) + " and the fans, the rivals, the history").json()
     assert len(body["lookups"]) == assistant_lookups.MAX_LOOKUPS
 
 
-def test_a_question_only_about_a_wrestler_skips_the_books(api):  # noqa: F811
+async def test_a_question_only_about_a_wrestler_skips_the_books(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
     _staff(sessions, wid, fid)
-    own, _ = _own_and_rival(sessions, wid, fid)
+    own, _ = await _own_and_rival(sessions, wid, fid)
     body = _ask(as_user, fid, f"Tell me about {own[0]}").json()
     assert [x["tool"] for x in body["lookups"]] == ["wrestler"]
     assert body["facts"] == {}

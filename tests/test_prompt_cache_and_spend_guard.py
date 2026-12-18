@@ -5,8 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from game_service import llm_policy
 from game_service.world_service import create_world
@@ -24,19 +23,20 @@ from models.game_models import Base
 
 
 @pytest.fixture
-def db():
-    engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
-    with sessionmaker(bind=engine)() as session:
+async def db():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    async with async_sessionmaker(bind=engine, expire_on_commit=False)() as session:
         yield session
-    engine.dispose()
+    await engine.dispose()
 
 
 @pytest.fixture
-def world(db):
+async def world(db):
     random.seed(7)
-    created = create_world(db, "Guard World")
-    db.commit()
+    created = await create_world(db, "Guard World")
+    await db.commit()
     return created
 
 
@@ -162,56 +162,56 @@ def _llm_on(monkeypatch, fake_llm, cost):
     fake_llm.cost_per_call = cost
 
 
-def test_call_that_could_pass_the_cap_is_never_sent(db, world, monkeypatch, fake_llm):
+async def test_call_that_could_pass_the_cap_is_never_sent(db, world, monkeypatch, fake_llm):
     _llm_on(monkeypatch, fake_llm, 0.04)
     llm_policy.set_settings(world, {"mode": "full", "daily_budget_usd": 0.10})
-    db.commit()
+    await db.commit()
     llm = llm_provider.get_llm()
-    with llm_policy.world_scope(db, world):
+    async with llm_policy.world_scope(db, world):
         llm.generate("one")
         llm.generate("two")
         with pytest.raises(BudgetExceededError):
             llm.generate("three")  # $0.08 spent, $0.04 more would pass $0.10
-    db.commit()
+    await db.commit()
     assert len(fake_llm.calls) == 2
-    today = llm_policy.usage_report(db, world)["today"]
+    today = (await llm_policy.usage_report(db, world))["today"]
     assert today["cost_usd"] == pytest.approx(0.08)
     assert today["refused_calls"] == 1
     assert today["budget_reached"] is True
-    assert llm_policy.usage_report(db, world)["using_templates"] is True
+    assert (await llm_policy.usage_report(db, world))["using_templates"] is True
 
 
-def test_call_that_fits_goes_ahead(db, world, monkeypatch, fake_llm):
+async def test_call_that_fits_goes_ahead(db, world, monkeypatch, fake_llm):
     _llm_on(monkeypatch, fake_llm, 0.05)
     llm_policy.set_settings(world, {"mode": "full", "daily_budget_usd": 0.10})
-    db.commit()
+    await db.commit()
     llm = llm_provider.get_llm()
-    with llm_policy.world_scope(db, world):
+    async with llm_policy.world_scope(db, world):
         llm.generate("one")
         llm.generate("two")  # lands exactly on the cap
-    db.commit()
+    await db.commit()
     assert len(fake_llm.calls) == 2
-    today = llm_policy.usage_report(db, world)["today"]
+    today = (await llm_policy.usage_report(db, world))["today"]
     assert today["cost_usd"] == pytest.approx(0.10)
     assert today["refused_calls"] == 0
 
 
-def test_no_cap_means_no_guard(db, world, monkeypatch, fake_llm):
+async def test_no_cap_means_no_guard(db, world, monkeypatch, fake_llm):
     _llm_on(monkeypatch, fake_llm, 5.0)
     llm_policy.set_settings(world, {"mode": "full", "daily_budget_usd": None})
-    db.commit()
-    with llm_policy.world_scope(db, world):
+    await db.commit()
+    async with llm_policy.world_scope(db, world):
         llm_provider.get_llm().generate("big")
     assert len(fake_llm.calls) == 1
 
 
-def test_game_never_passes_the_cap_and_falls_back(db, world, monkeypatch, fake_llm):
+async def test_game_never_passes_the_cap_and_falls_back(db, world, monkeypatch, fake_llm):
     _llm_on(monkeypatch, fake_llm, 0.01)
     llm_policy.set_settings(world, {"mode": "full", "daily_budget_usd": 0.035})
-    db.commit()
-    WorldTicker(db, world.id).tick(7)
-    db.commit()
-    today = llm_policy.usage_report(db, world)["today"]
+    await db.commit()
+    await WorldTicker(db, world.id).tick(7)
+    await db.commit()
+    today = (await llm_policy.usage_report(db, world))["today"]
     assert len(fake_llm.calls) == 3
     assert today["cost_usd"] <= 0.035
     assert today["budget_reached"] is True

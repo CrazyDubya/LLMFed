@@ -1,13 +1,12 @@
+from sqlalchemy.pool import NullPool
 """HTTP tests for world access on snapshot and manual tick routes."""
 
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.orm import sessionmaker
-
-from agent_service.database import get_db, get_db_sync
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import create_access_token
 from game_service.world_ticker import WorldTicker
@@ -19,37 +18,37 @@ SNAPSHOTS = "/game/snapshots"
 
 
 @pytest.fixture
-def snapshot_sessions(tmp_path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'snapshots.db'}")
-    Base.metadata.create_all(engine)
-    yield sessionmaker(bind=engine, autoflush=False)
-    engine.dispose()
+async def snapshot_sessions(tmp_path):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'snapshots.db'}", poolclass=NullPool)
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    yield async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    await engine.dispose()
 
 
 @pytest_asyncio.fixture
 async def snapshot_client(tmp_path, monkeypatch, snapshot_sessions):
     db_path = tmp_path / "snapshots.db"
-    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
-    auth_sessions = async_sessionmaker(bind=auth_engine)
-    with snapshot_sessions.begin() as db:
+    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    auth_sessions = async_sessionmaker(bind=auth_engine, expire_on_commit=False)
+    async with snapshot_sessions.begin() as db:
         headers = {}
         for username in ("owner", "other"):
             user = UserDB(id=username, username=username, email=f"{username}@example.test", password_hash="unused")
             world = WorldDB(id=f"{username}-world", name=f"{username}'s world")
             db.add_all([user, world])
-            db.flush()
+            await db.flush()
             db.add(PlayerDB(user_id=user.id, world_id=world.id, player_type="promoter"))
             headers[username] = {"Authorization": f"Bearer {create_access_token({'sub': user.id})}"}
 
-    def override_db_sync():
-        with snapshot_sessions() as db:
+    async def override_db_sync():
+        async with snapshot_sessions() as db:
             yield db
 
     async def override_db():
         async with auth_sessions() as db:
             yield db
 
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_db_sync)
     monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
     with TestClient(app, base_url="http://localhost", raise_server_exceptions=False) as client:
         yield client, headers
@@ -63,8 +62,8 @@ def _create_snapshot(client, headers, world_id):
 
 
 @pytest.fixture
-def branch_choices(snapshot_sessions, snapshot_client):
-    with snapshot_sessions.begin() as db:
+async def branch_choices(snapshot_sessions, snapshot_client):
+    async with snapshot_sessions.begin() as db:
         db.add_all([
             GameFederationDB(id="owner-fed", world_id="owner-world", name="Owner Fed", is_npc=False),
             GameFederationDB(id="rival-fed", world_id="owner-world", name="Rival Fed"),
@@ -73,8 +72,8 @@ def branch_choices(snapshot_sessions, snapshot_client):
                            is_active=False, retirement_date="2026-01-01"),
             GameFederationDB(id="foreign-fed", world_id="other-world", name="Foreign Fed"),
         ])
-        db.flush()
-        db.query(PlayerDB).filter_by(user_id="owner", world_id="owner-world").one().federation_id = "owner-fed"
+        await db.flush()
+        (await db.scalars(select(PlayerDB).filter_by(user_id="owner", world_id="owner-world"))).one().federation_id = "owner-fed"
     client, users = snapshot_client
     headers = users["owner"]
     return client, headers, _create_snapshot(client, headers, "owner-world")
@@ -86,7 +85,7 @@ def branch_choices(snapshot_sessions, snapshot_client):
     ({"mode": "new", "player_type": "promoter", "federation_name": "New Fed"}, "New Fed"),
     ({"mode": "new", "player_type": "wrestler"}, "The Rookie"),
 ], ids=["existing-promoter", "existing-wrestler", "new-promoter", "new-wrestler"])
-def test_branch_honors_selected_role(branch_choices, snapshot_sessions, role, name):
+async def test_branch_honors_selected_role(branch_choices, snapshot_sessions, role, name):
     client, headers, snapshot_id = branch_choices
     restore = client.post(f"{SNAPSHOTS}/restore", headers=headers, json={"snapshot_id": snapshot_id, "role": role})
     assert restore.status_code == 200, restore.text
@@ -96,16 +95,16 @@ def test_branch_honors_selected_role(branch_choices, snapshot_sessions, role, na
     assert player["world_id"] == branch_id
     promoter = role["player_type"] == "promoter"
     model, link = (GameFederationDB, "federation_id") if promoter else (GameWrestlerDB, "wrestler_id")
-    with snapshot_sessions() as db:
-        entity = db.query(model).filter_by(world_id=branch_id, id=player[link]).one()
+    async with snapshot_sessions() as db:
+        entity = (await db.scalars(select(model).filter_by(world_id=branch_id, id=player[link]))).one()
         assert entity.name == name
         assert entity.id != role.get("entity_id")
         assert not entity.is_npc
         if not promoter:
             assert entity.personality_traits["player_controlled"] is True
-        assert db.query(GameFederationDB).filter_by(world_id=branch_id, name="Owner Fed").one().is_npc
-        assert not db.get(GameFederationDB, "owner-fed").is_npc
-        assert db.query(PlayerDB).filter_by(world_id=branch_id).count() == 1
+        assert (await db.scalars(select(GameFederationDB).filter_by(world_id=branch_id, name="Owner Fed"))).one().is_npc
+        assert not (await db.get(GameFederationDB, "owner-fed")).is_npc
+        assert (await db.scalar(select(func.count()).select_from(PlayerDB).filter_by(world_id=branch_id)) or 0) == 1
     tick = client.post(f"/game/worlds/{branch_id}/tick", headers=headers)
     assert tick.status_code == 200, tick.text
 
@@ -119,27 +118,27 @@ def test_branch_honors_selected_role(branch_choices, snapshot_sessions, role, na
     pytest.param({"mode": "existing", "player_type": "wrestler", "entity_id": "retired-wrestler"}, 400,
                  id="retired-wrestler"),
 ])
-def test_invalid_branch_choice_leaves_no_branch(branch_choices, snapshot_sessions, role, status):
+async def test_invalid_branch_choice_leaves_no_branch(branch_choices, snapshot_sessions, role, status):
     client, headers, snapshot_id = branch_choices
     restore = client.post(f"{SNAPSHOTS}/restore", headers=headers, json={"snapshot_id": snapshot_id, "role": role})
     assert restore.status_code == status, restore.text
     if status == 400:
         assert restore.json()["message"] == "Selected role is not available in the snapshot"
-    with snapshot_sessions() as db:
-        assert db.query(WorldDB).count() == 2
-        assert db.query(PlayerDB).count() == 2
+    async with snapshot_sessions() as db:
+        assert (await db.scalar(select(func.count()).select_from(WorldDB)) or 0) == 2
+        assert (await db.scalar(select(func.count()).select_from(PlayerDB)) or 0) == 2
 
 
-def test_branch_wrestler_gets_an_offer_for_an_open_ai_renewal(branch_choices, snapshot_sessions):
+async def test_branch_wrestler_gets_an_offer_for_an_open_ai_renewal(branch_choices, snapshot_sessions):
     client, headers, _ = branch_choices
-    with snapshot_sessions.begin() as db:
-        db.get(GameWrestlerDB, "rival-wrestler").popularity = 70
+    async with snapshot_sessions.begin() as db:
+        (await db.get(GameWrestlerDB, "rival-wrestler")).popularity = 70
         contract = ContractDB(
             id="rival-contract", world_id="owner-world", wrestler_id="rival-wrestler",
             federation_id="rival-fed", start_date="2025-01-01", end_date="2026-01-07", salary_weekly=3000,
         )
         db.add(contract)
-        db.flush()
+        await db.flush()
         db.add(ContractRenewalDB(
             world_id="owner-world", contract_id=contract.id, wrestler_id="rival-wrestler", federation_id="rival-fed",
             current_salary=3000, ask_salary=3000, deadline=contract.end_date, opened_date="2026-01-01",
@@ -152,8 +151,8 @@ def test_branch_wrestler_gets_an_offer_for_an_open_ai_renewal(branch_choices, sn
     assert restore.status_code == 200, restore.text
     branch_id = restore.json()["world_id"]
     assert client.post(f"/game/worlds/{branch_id}/tick", headers=headers).status_code == 200
-    with snapshot_sessions() as db:
-        renewal = db.query(ContractRenewalDB).filter_by(world_id=branch_id).one()
+    async with snapshot_sessions() as db:
+        renewal = (await db.scalars(select(ContractRenewalDB).filter_by(world_id=branch_id))).one()
         assert renewal.status == "offered"
         assert renewal.offer_salary
 
@@ -243,34 +242,33 @@ def test_manual_tick_advances_world_for_member(snapshot_client):
     assert world["current_tick"] == 1
 
 
-def test_named_checkpoint_survives_restart_and_opens_playable_branch(tmp_path, monkeypatch):
+async def test_named_checkpoint_survives_restart_and_opens_playable_branch(tmp_path, monkeypatch):
     from models.game_models import GameFederationDB
 
     db_path = tmp_path / "restart.db"
-    engine = create_engine(f"sqlite:///{db_path}")
-    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
-    sessions = sessionmaker(bind=engine, autoflush=False)
-    auth_sessions = async_sessionmaker(bind=auth_engine)
-    Base.metadata.create_all(engine)
-
-    with sessions.begin() as db:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    sessions = async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    auth_sessions = async_sessionmaker(bind=auth_engine, expire_on_commit=False)
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    async with sessions.begin() as db:
         user = UserDB(id="u1", username="owner", email="owner@example.test", password_hash="unused")
         world = WorldDB(id="w1", name="Main Timeline")
         fed = GameFederationDB(id="f1", world_id="w1", name="Apex Wrestling", short_name="AW", is_npc=False)
         db.add_all([user, world, fed])
-        db.flush()
+        await db.flush()
         db.add(PlayerDB(user_id="u1", world_id="w1", player_type="promoter", federation_id="f1"))
         headers = {"Authorization": f"Bearer {create_access_token({'sub': 'u1'})}"}
 
-    def override_db_sync():
-        with sessions() as db:
+    async def override_db_sync():
+        async with sessions() as db:
             yield db
 
     async def override_db():
         async with auth_sessions() as db:
             yield db
 
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_db_sync)
     monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
 
     try:
@@ -327,9 +325,8 @@ def test_named_checkpoint_survives_restart_and_opens_playable_branch(tmp_path, m
             assert orig_player.status_code == 200
             assert orig_player.json()["federation_id"] == "f1"
     finally:
-        import asyncio
-        asyncio.run(auth_engine.dispose())
-        engine.dispose()
+        await auth_engine.dispose()
+        await engine.dispose()
 
 
 def test_delete_snapshot_requires_world_access(snapshot_client):

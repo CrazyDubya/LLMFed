@@ -1,3 +1,6 @@
+from tests.conftest import make_test_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 """
 Tests for the Promoter Vision system.
 
@@ -7,9 +10,9 @@ plan adaptation (injuries, departures, hot/cold acts), and career goals.
 
 import pytest
 import random
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
 
 from models.db_models import Base
 from models.game_models import (
@@ -19,23 +22,24 @@ from models.game_models import (
 
 
 @pytest.fixture
-def db_session():
-    engine = create_engine("sqlite:///:memory:", poolclass=StaticPool, connect_args={"check_same_thread": False})
-    Base.metadata.create_all(bind=engine)
-    Session = sessionmaker(bind=engine)
+async def db_session():
+    engine = make_test_async_engine()
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    Session = async_sessionmaker(bind=engine, expire_on_commit=False)
     session = Session()
     yield session
-    session.close()
+    await session.close()
 
 
-def _create_world(db, date="2026-01-15") -> WorldDB:
+async def _create_world(db, date="2026-01-15") -> WorldDB:
     w = WorldDB(id="world1", name="Test World", current_game_date=date, current_tick=10)
     db.add(w)
-    db.flush()
+    await db.flush()
     return w
 
 
-def _create_fed(db, world_id="world1", name="TestFed", **kw) -> GameFederationDB:
+async def _create_fed(db, world_id="world1", name="TestFed", **kw) -> GameFederationDB:
     import uuid
     defaults = dict(
         id=str(uuid.uuid4())[:8],
@@ -52,11 +56,11 @@ def _create_fed(db, world_id="world1", name="TestFed", **kw) -> GameFederationDB
     defaults.update(kw)
     f = GameFederationDB(**defaults)
     db.add(f)
-    db.flush()
+    await db.flush()
     return f
 
 
-def _create_wrestler(db, world_id="world1", name="Wrestler", **kw) -> GameWrestlerDB:
+async def _create_wrestler(db, world_id="world1", name="Wrestler", **kw) -> GameWrestlerDB:
     import uuid
     defaults = dict(
         id=str(uuid.uuid4())[:8], world_id=world_id, name=name,
@@ -67,28 +71,28 @@ def _create_wrestler(db, world_id="world1", name="Wrestler", **kw) -> GameWrestl
     defaults.update(kw)
     w = GameWrestlerDB(**defaults)
     db.add(w)
-    db.flush()
+    await db.flush()
     db.add(WrestlerStatsDB(
         wrestler_id=w.id,
         power=50, speed=50, technical=50, aerial=50, brawling=50,
         submission=50, stamina=50, toughness=50, charisma=50,
         mic_skill=50, psychology=50, selling=50, injury_prone=30,
     ))
-    db.flush()
+    await db.flush()
     return w
 
 
-def _create_roster(db, fed, count=10):
+async def _create_roster(db, fed, count=10):
     """Create a roster of wrestlers signed to a federation."""
     wrestlers = []
     for i in range(count):
-        w = _create_wrestler(db, name=f"Wrestler_{i}", popularity=random.randint(20, 90))
+        w = await _create_wrestler(db, name=f"Wrestler_{i}", popularity=random.randint(20, 90))
         db.add(ContractDB(
             world_id="world1", wrestler_id=w.id, federation_id=fed.id,
             status="active", salary_weekly=1000, start_date="2026-01-01",
         ))
         wrestlers.append(w)
-    db.flush()
+    await db.flush()
     return wrestlers
 
 
@@ -97,21 +101,21 @@ def _create_roster(db, fed, count=10):
 # =========================================================================
 
 class TestVisionGeneration:
-    def test_vision_created_with_push_tiers(self, db_session):
+    async def test_vision_created_with_push_tiers(self, db_session):
         random.seed(42)
-        _create_world(db_session)
-        fed = _create_fed(db_session)
-        roster = _create_roster(db_session, fed, count=10)
+        await _create_world(db_session)
+        fed = await _create_fed(db_session)
+        roster = await _create_roster(db_session, fed, count=10)
 
         champ = ChampionshipDB(
             world_id="world1", federation_id=fed.id, name="Title",
             current_holder_id=roster[0].id, is_active=True,
         )
         db_session.add(champ)
-        db_session.flush()
+        await db_session.flush()
 
         from game_service.booking_vision_service import generate_federation_vision
-        vision = generate_federation_vision(db_session, fed, roster)
+        vision = await generate_federation_vision(db_session, fed, roster)
 
         assert vision is not None
         assert vision.identity is not None
@@ -126,35 +130,33 @@ class TestVisionGeneration:
         # Should have at least 2 main eventers
         assert len(tiers.get("main_event", [])) >= 2
 
-    def test_vision_creates_push_records(self, db_session):
+    async def test_vision_creates_push_records(self, db_session):
         random.seed(42)
-        _create_world(db_session)
-        fed = _create_fed(db_session)
-        roster = _create_roster(db_session, fed, count=8)
+        await _create_world(db_session)
+        fed = await _create_fed(db_session)
+        roster = await _create_roster(db_session, fed, count=8)
 
         from game_service.booking_vision_service import generate_federation_vision
-        generate_federation_vision(db_session, fed, roster)
+        await generate_federation_vision(db_session, fed, roster)
 
-        push_records = db_session.query(WrestlerPushDB).filter(
-            WrestlerPushDB.federation_id == fed.id,
-        ).all()
+        push_records = list((await db_session.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == fed.id))).all())
         assert len(push_records) == 8
 
-    def test_vision_has_title_pipeline(self, db_session):
+    async def test_vision_has_title_pipeline(self, db_session):
         random.seed(42)
-        _create_world(db_session)
-        fed = _create_fed(db_session)
-        roster = _create_roster(db_session, fed, count=10)
+        await _create_world(db_session)
+        fed = await _create_fed(db_session)
+        roster = await _create_roster(db_session, fed, count=10)
 
         champ = ChampionshipDB(
             world_id="world1", federation_id=fed.id, name="World Title",
             current_holder_id=roster[0].id, is_active=True,
         )
         db_session.add(champ)
-        db_session.flush()
+        await db_session.flush()
 
         from game_service.booking_vision_service import generate_federation_vision
-        vision = generate_federation_vision(db_session, fed, roster)
+        vision = await generate_federation_vision(db_session, fed, roster)
 
         assert champ.id in vision.title_pipelines
         pipeline = vision.title_pipelines[champ.id]
@@ -162,46 +164,42 @@ class TestVisionGeneration:
         assert len(pipeline["next_challengers"]) > 0
         assert pipeline["planned_reign_weeks"] > 0
 
-    def test_vision_has_planned_storylines(self, db_session):
+    async def test_vision_has_planned_storylines(self, db_session):
         random.seed(42)
-        _create_world(db_session)
-        fed = _create_fed(db_session)
-        roster = _create_roster(db_session, fed, count=10)
+        await _create_world(db_session)
+        fed = await _create_fed(db_session)
+        roster = await _create_roster(db_session, fed, count=10)
 
         from game_service.booking_vision_service import generate_federation_vision
-        vision = generate_federation_vision(db_session, fed, roster)
+        vision = await generate_federation_vision(db_session, fed, roster)
 
         assert len(vision.planned_storylines) > 0
         for sl in vision.planned_storylines:
             assert len(sl["wrestler_ids"]) >= 2
             assert sl["status"] == "penciled"
 
-    def test_workrate_style_prioritizes_in_ring(self, db_session):
+    async def test_workrate_style_prioritizes_in_ring(self, db_session):
         """Workrate feds should put wrestlers with high technical/psychology on top."""
         random.seed(42)
-        _create_world(db_session)
-        fed = _create_fed(db_session, ai_personality={
+        await _create_world(db_session)
+        fed = await _create_fed(db_session, ai_personality={
             "booking_style": "workrate",
             "risk_tolerance": 50,
             "talent_priority": "mixed",
         })
 
         # Create a charisma monster and a ring technician
-        charisma_guy = _create_wrestler(db_session, name="Charisma", popularity=80)
+        charisma_guy = await _create_wrestler(db_session, name="Charisma", popularity=80)
         # Override stats for charisma guy
-        stats = db_session.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == charisma_guy.id
-        ).first()
+        stats = (await db_session.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == charisma_guy.id))).first()
         stats.charisma = 90
         stats.mic_skill = 90
         stats.technical = 30
         stats.psychology = 30
         stats.selling = 30
 
-        tech_guy = _create_wrestler(db_session, name="Technician", popularity=40)
-        stats2 = db_session.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == tech_guy.id
-        ).first()
+        tech_guy = await _create_wrestler(db_session, name="Technician", popularity=40)
+        stats2 = (await db_session.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == tech_guy.id))).first()
         stats2.technical = 90
         stats2.psychology = 90
         stats2.selling = 90
@@ -213,10 +211,10 @@ class TestVisionGeneration:
                 world_id="world1", wrestler_id=w.id, federation_id=fed.id,
                 status="active", salary_weekly=1000, start_date="2026-01-01",
             ))
-        db_session.flush()
+        await db_session.flush()
 
         from game_service.booking_vision_service import generate_federation_vision
-        vision = generate_federation_vision(db_session, fed, roster)
+        vision = await generate_federation_vision(db_session, fed, roster)
 
         # Technician should be in main event for workrate fed
         main_eventers = vision.push_tiers.get("main_event", [])
@@ -230,13 +228,13 @@ class TestVisionGeneration:
 class TestPPVCalendar:
     @pytest.mark.parametrize("challenger_count", [0, 1, 3])
     @pytest.mark.parametrize("holder_state", ["vacant", "held", "stale-vision", "filled-before-show"])
-    def test_plan_and_book_ppv_title_match(self, db_session, challenger_count, holder_state):
+    async def test_plan_and_book_ppv_title_match(self, db_session, challenger_count, holder_state):
         from game_service.ppv_calendar_service import plan_ppv_card_from_vision
         from game_service.show_service import create_show, npc_book_card
 
-        world = _create_world(db_session)
-        fed = _create_fed(db_session)
-        holder, *challengers = _create_roster(db_session, fed, count=4)
+        world = await _create_world(db_session)
+        fed = await _create_fed(db_session)
+        holder, *challengers = await _create_roster(db_session, fed, count=4)
         starts_held = holder_state in ("held", "stale-vision")
         champ = ChampionshipDB(
             world_id=world.id, federation_id=fed.id, name="World title",
@@ -244,7 +242,7 @@ class TestPPVCalendar:
         )
         ppv = PPVEventDB(world_id=world.id, federation_id=fed.id, name="PPV", scheduled_date="2026-03-15")
         db_session.add_all([champ, ppv])
-        db_session.flush()
+        await db_session.flush()
         challenger_ids = [w.id for w in challengers[:challenger_count]]
         vision = BookingVisionDB(title_pipelines={
             champ.id: {
@@ -252,7 +250,7 @@ class TestPPVCalendar:
                 "next_challengers": challenger_ids,
             },
         })
-        plan_ppv_card_from_vision(db_session, ppv, vision)
+        await plan_ppv_card_from_vision(db_session, ppv, vision)
 
         if holder_state == "held" and challenger_ids:
             expected_pair = [holder.id, challenger_ids[0]]
@@ -267,57 +265,57 @@ class TestPPVCalendar:
 
         if holder_state == "filled-before-show":
             champ.current_holder_id = holder.id
-        show = create_show(db_session, world.id, fed.id, ppv.name, show_type="ppv", game_date=ppv.scheduled_date)
-        segments = npc_book_card(db_session, show, ppv_event=ppv)
+        show = await create_show(db_session, world.id, fed.id, ppv.name, show_type="ppv", game_date=ppv.scheduled_date)
+        segments = await npc_book_card(db_session, show, ppv_event=ppv)
 
-        planned_match = db_session.get(MatchDB, segments[0].match_id)
+        planned_match = await db_session.get(MatchDB, segments[0].match_id)
         assert {p.wrestler_id for p in planned_match.participants} == set(expected_pair)
         assert planned_match.is_title_match is (holder_state != "filled-before-show")
         assert planned_match.championship_id == (None if holder_state == "filled-before-show" else champ.id)
 
-    def test_high_prestige_gets_more_ppvs(self, db_session):
+    async def test_high_prestige_gets_more_ppvs(self, db_session):
         random.seed(42)
-        _create_world(db_session)
-        big_fed = _create_fed(db_session, name="BigFed", prestige=80)
-        small_fed = _create_fed(db_session, name="SmallFed", prestige=25)
+        await _create_world(db_session)
+        big_fed = await _create_fed(db_session, name="BigFed", prestige=80)
+        small_fed = await _create_fed(db_session, name="SmallFed", prestige=25)
 
         from game_service.ppv_calendar_service import generate_ppv_calendar
-        big_ppvs = generate_ppv_calendar(db_session, big_fed, "2026-01-01")
-        small_ppvs = generate_ppv_calendar(db_session, small_fed, "2026-01-01")
+        big_ppvs = await generate_ppv_calendar(db_session, big_fed, "2026-01-01")
+        small_ppvs = await generate_ppv_calendar(db_session, small_fed, "2026-01-01")
 
         assert len(big_ppvs) >= 8
         assert len(small_ppvs) <= 3
         assert len(big_ppvs) > len(small_ppvs)
 
-    def test_crown_jewel_exists(self, db_session):
+    async def test_crown_jewel_exists(self, db_session):
         random.seed(42)
-        _create_world(db_session)
-        fed = _create_fed(db_session, prestige=60)
+        await _create_world(db_session)
+        fed = await _create_fed(db_session, prestige=60)
 
         from game_service.ppv_calendar_service import generate_ppv_calendar
-        ppvs = generate_ppv_calendar(db_session, fed, "2026-01-01")
+        ppvs = await generate_ppv_calendar(db_session, fed, "2026-01-01")
 
         crown_jewels = [p for p in ppvs if p.is_crown_jewel]
         assert len(crown_jewels) == 1
         # Crown jewel should be the last PPV
         assert crown_jewels[0] == ppvs[-1]
 
-    def test_ppv_dates_are_spread_across_year(self, db_session):
+    async def test_ppv_dates_are_spread_across_year(self, db_session):
         random.seed(42)
-        _create_world(db_session)
-        fed = _create_fed(db_session, prestige=70)
+        await _create_world(db_session)
+        fed = await _create_fed(db_session, prestige=70)
 
         from game_service.ppv_calendar_service import generate_ppv_calendar
-        ppvs = generate_ppv_calendar(db_session, fed, "2026-01-01")
+        ppvs = await generate_ppv_calendar(db_session, fed, "2026-01-01")
 
         dates = [p.scheduled_date for p in ppvs]
         # Should span multiple months
         months = set(d[:7] for d in dates)
         assert len(months) >= 4  # At least 4 different months
 
-    def test_get_next_ppv(self, db_session):
-        _create_world(db_session)
-        fed = _create_fed(db_session)
+    async def test_get_next_ppv(self, db_session):
+        await _create_world(db_session)
+        fed = await _create_fed(db_session)
 
         ppv = PPVEventDB(
             world_id="world1", federation_id=fed.id,
@@ -325,15 +323,15 @@ class TestPPVCalendar:
             scheduled_date="2026-03-15",
         )
         db_session.add(ppv)
-        db_session.flush()
+        await db_session.flush()
 
         from game_service.ppv_calendar_service import get_next_ppv
-        result = get_next_ppv(db_session, fed.id, "2026-02-01")
+        result = await get_next_ppv(db_session, fed.id, "2026-02-01")
         assert result is not None
         assert result.id == ppv.id
 
         # No PPV after the date
-        result2 = get_next_ppv(db_session, fed.id, "2026-04-01")
+        result2 = await get_next_ppv(db_session, fed.id, "2026-04-01")
         assert result2 is None
 
     def test_build_window_detection(self, db_session):
@@ -349,28 +347,34 @@ class TestPPVCalendar:
 def calendar_client(db_session, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from agent_service.database import get_db_sync
+    from agent_service.database import get_db
     from api_gateway.main import app
     from api_gateway.security import TokenData, get_current_user
 
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, lambda: db_session)
+    sessions = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+
+    async def _override_db():
+        async with sessions() as s:
+            yield s
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, _override_db)
     monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(user_id="owner"))
     return TestClient(app, base_url="http://localhost")
 
 
-def test_public_ppv_calendar_only_shows_upcoming_unlinked_events_with_inked_matches(db_session, calendar_client):
+async def test_public_ppv_calendar_only_shows_upcoming_unlinked_events_with_inked_matches(db_session, calendar_client):
     from game_service.show_service import create_show
 
-    world = _create_world(db_session)
-    fed = _create_fed(db_session, name="Watch Federation")
+    world = await _create_world(db_session)
+    fed = await _create_fed(db_session, name="Watch Federation")
     outsiders_world = WorldDB(
         id="world2", name="Another World", current_game_date=world.current_game_date,
     )
     db_session.add(outsiders_world)
-    other_fed = _create_fed(db_session, world_id="world2")
-    inked = [_create_wrestler(db_session, name=name) for name in ("Ace Iron", "Duke Storm")]
-    penciled = _create_wrestler(db_session, name="Secret Contender")
-    linked = create_show(db_session, world.id, fed.id, "Already a Show", "ppv", game_date="2026-02-08")
+    other_fed = await _create_fed(db_session, world_id="world2")
+    inked = [await _create_wrestler(db_session, name=name) for name in ("Ace Iron", "Duke Storm")]
+    penciled = await _create_wrestler(db_session, name="Secret Contender")
+    linked = await create_show(db_session, world.id, fed.id, "Already a Show", "ppv", game_date="2026-02-08")
     db_session.add_all([
         PPVEventDB(world_id=world.id, federation_id=fed.id, name="World Summit", theme="showcase",
                    scheduled_date="2026-02-15",
@@ -385,7 +389,7 @@ def test_public_ppv_calendar_only_shows_upcoming_unlinked_events_with_inked_matc
         PPVEventDB(world_id=world.id, federation_id=fed.id, name="Past Event", scheduled_date="2026-01-14"),
         PPVEventDB(world_id="world2", federation_id=other_fed.id, name="Other World PPV", scheduled_date="2026-02-01"),
     ])
-    db_session.commit()
+    await db_session.commit()
 
     response = calendar_client.get(f"/worlds/{world.id}/ppv-calendar")
     assert response.status_code == 200, response.text
@@ -403,24 +407,24 @@ def test_public_ppv_calendar_only_shows_upcoming_unlinked_events_with_inked_matc
     assert "winner_id" not in response.text
 
 
-def test_npc_go_home_ink_persists_and_announces_main_event_and_undercard(db_session, calendar_client):
+async def test_npc_go_home_ink_persists_and_announces_main_event_and_undercard(db_session, calendar_client):
     from game_service.world_ticker import WorldTicker
 
-    world = _create_world(db_session, date="2026-01-18")
-    fed = _create_fed(db_session, name="NPC Wrestling")
-    main = [_create_wrestler(db_session, name=name) for name in ("Ace Iron", "Duke Storm")]
-    undercard = [_create_wrestler(db_session, name=name) for name in ("Jane Steel", "Tara Storm")]
+    world = await _create_world(db_session, date="2026-01-18")
+    fed = await _create_fed(db_session, name="NPC Wrestling")
+    main = [await _create_wrestler(db_session, name=name) for name in ("Ace Iron", "Duke Storm")]
+    undercard = [await _create_wrestler(db_session, name=name) for name in ("Jane Steel", "Tara Storm")]
     db_session.add(BookingVisionDB(world_id=world.id, federation_id=fed.id))
     db_session.add(PPVEventDB(
         world_id=world.id, federation_id=fed.id, name="Go Home PPV", scheduled_date="2026-01-25",
         planned_main_event={"status": "penciled", "wrestler_ids": [w.id for w in main]},
         planned_matches=[{"status": "penciled", "wrestler_ids": [w.id for w in undercard]}],
     ))
-    db_session.commit()
+    await db_session.commit()
 
     url = f"/worlds/{world.id}/ppv-calendar"
     assert calendar_client.get(url).json()["events"][0]["announced_matches"] == []
-    WorldTicker(db_session, world.id).tick()
+    await WorldTicker(db_session, world.id).tick()
     db_session.expunge_all()
     matches = calendar_client.get(url).json()["events"][0]["announced_matches"]
     assert [(match["wrestler_names"], match["is_main_event"]) for match in matches] == [
@@ -429,18 +433,18 @@ def test_npc_go_home_ink_persists_and_announces_main_event_and_undercard(db_sess
 
 
 @pytest.mark.parametrize("queued", [False, True], ids=["direct-show", "queued-show"])
-def test_promoter_can_schedule_ppv_and_book_it_as_a_show(db_session, calendar_client, queued):
+async def test_promoter_can_schedule_ppv_and_book_it_as_a_show(db_session, calendar_client, queued):
     from game_service.player_action_handler import PlayerActionHandler
     from game_service.show_service import create_show
     from models.game_models import PlayerActionDB, PlayerDB, UserDB
 
-    world = _create_world(db_session)
-    owned = _create_fed(db_session, is_npc=False)
-    rival = _create_fed(db_session, name="Rival")
+    world = await _create_world(db_session)
+    owned = await _create_fed(db_session, is_npc=False)
+    rival = await _create_fed(db_session, name="Rival")
     db_session.add(UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused"))
     player = PlayerDB(user_id="owner", world_id=world.id, player_type="promoter", federation_id=owned.id)
     db_session.add(player)
-    db_session.commit()
+    await db_session.commit()
     path = f"/worlds/{world.id}/federations/{owned.id}/ppv-calendar"
     payload = {"name": " Winter Classic ", "theme": " Showcase ", "scheduled_date": "2026-02-14"}
 
@@ -462,30 +466,30 @@ def test_promoter_can_schedule_ppv_and_book_it_as_a_show(db_session, calendar_cl
             action_data={"name": event["name"], "show_type": "ppv",
                          "game_date": event["scheduled_date"], "federation_id": owned.id},
         )
-        show_id = PlayerActionHandler(db_session, world, lambda *args: None).execute(action)["show_id"]
+        show_id = (await PlayerActionHandler(db_session, world, lambda *args: None).execute(action))["show_id"]
     else:
-        show_id = create_show(db_session, world.id, owned.id, event["name"], "ppv", game_date=event["scheduled_date"]).id
-    db_session.commit()
+        show_id = (await create_show(db_session, world.id, owned.id, event["name"], "ppv", game_date=event["scheduled_date"])).id
+    await db_session.commit()
     assert calendar_client.get(calendar_url).json()["events"] == []
-    assert db_session.get(PPVEventDB, created.json()["id"]).show_id == show_id
+    assert (await db_session.get(PPVEventDB, created.json()["id"])).show_id == show_id
 
 
 @pytest.fixture
-def promoter_calendar(db_session):
+async def promoter_calendar(db_session):
     from models.game_models import PlayerDB, UserDB
 
-    world = _create_world(db_session)
-    fed = _create_fed(db_session, is_npc=False)
+    world = await _create_world(db_session)
+    fed = await _create_fed(db_session, is_npc=False)
     db_session.add(UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused"))
     db_session.add(PlayerDB(user_id="owner", world_id=world.id, player_type="promoter", federation_id=fed.id))
     event = PPVEventDB(world_id=world.id, federation_id=fed.id, name="Winter Classic",
                        theme="showcase", scheduled_date="2026-02-14")
     db_session.add(event)
-    db_session.commit()
+    await db_session.commit()
     return world, fed, event, f"/worlds/{world.id}/federations/{fed.id}/ppv-calendar/{event.id}"
 
 
-def test_promoter_can_edit_and_withdraw_unlinked_ppv(db_session, calendar_client, promoter_calendar):
+async def test_promoter_can_edit_and_withdraw_unlinked_ppv(db_session, calendar_client, promoter_calendar):
     world, _, event, path = promoter_calendar
     calendar_path = f"/worlds/{world.id}/ppv-calendar"
     event_id = event.id
@@ -498,50 +502,50 @@ def test_promoter_can_edit_and_withdraw_unlinked_ppv(db_session, calendar_client
     )
     assert calendar_client.delete(path).status_code == 204
     assert calendar_client.get(calendar_path).json()["events"] == []
-    assert db_session.get(PPVEventDB, event_id) is None
+    assert await db_session.get(PPVEventDB, event_id) is None
 
 
-def test_rescheduling_crown_jewel_cannot_block_next_years_calendar(db_session, calendar_client, promoter_calendar):
+async def test_rescheduling_crown_jewel_cannot_block_next_years_calendar(db_session, calendar_client, promoter_calendar):
     from game_service.ppv_calendar_service import rollover_ppv_calendar
 
     _, fed, event, path = promoter_calendar
     event.is_crown_jewel = True
-    db_session.commit()
+    await db_session.commit()
     response = calendar_client.patch(path, json={"name": event.name, "scheduled_date": "2027-02-14"})
 
-    new_calendar = rollover_ppv_calendar(db_session, fed, "2027-01-01")
+    new_calendar = await rollover_ppv_calendar(db_session, fed, "2027-01-01")
     assert new_calendar and len(new_calendar) > 1
     assert sum(event.is_crown_jewel for event in new_calendar) == 1
     assert response.status_code == 400
     assert event.scheduled_date == "2026-02-14"
 
 
-def test_edit_ppv_uses_announcement_validation(db_session, calendar_client, promoter_calendar):
+async def test_edit_ppv_uses_announcement_validation(db_session, calendar_client, promoter_calendar):
     from game_service.show_service import create_show
 
     world, fed, event, path = promoter_calendar
     db_session.add(PPVEventDB(world_id=world.id, federation_id=fed.id, name="Other Announcement",
                              scheduled_date="2026-03-14"))
-    create_show(db_session, world.id, fed.id, "Other Show", "ppv", game_date="2026-03-14")
-    db_session.commit()
+    await create_show(db_session, world.id, fed.id, "Other Show", "ppv", game_date="2026-03-14")
+    await db_session.commit()
     for name, date in ((" ", "2026-02-14"), ("Winter Classic", world.current_game_date),
                        ("Winter Classic", "2026-02-30"), ("Other Announcement", "2026-03-14"),
                        ("Other Show", "2026-03-14")):
         result = calendar_client.patch(path, json={"name": name, "scheduled_date": date})
         assert result.status_code == 400, result.text
         assert "2026-02-30" not in result.text
-    db_session.refresh(event)
+    await db_session.refresh(event)
     assert (event.name, event.scheduled_date) == ("Winter Classic", "2026-02-14")
 
 
 @pytest.mark.parametrize("method", ["PATCH", "DELETE"])
-def test_ppv_mutations_reject_ineligible_events(db_session, calendar_client, promoter_calendar, method):
+async def test_ppv_mutations_reject_ineligible_events(db_session, calendar_client, promoter_calendar, method):
     world, fed, event, path = promoter_calendar
-    rival = _create_fed(db_session, name="Rival")
+    rival = await _create_fed(db_session, name="Rival")
     rival_event = PPVEventDB(world_id=world.id, federation_id=rival.id, name="Rival Classic",
                             scheduled_date=event.scheduled_date)
     db_session.add(rival_event)
-    db_session.commit()
+    await db_session.commit()
     kwargs = {"json": {"name": "New Name", "scheduled_date": "2026-03-14"}} if method == "PATCH" else {}
 
     rival_path = f"/worlds/{world.id}/federations/{rival.id}/ppv-calendar/{rival_event.id}"
@@ -551,37 +555,37 @@ def test_ppv_mutations_reject_ineligible_events(db_session, calendar_client, pro
 
     scheduled = event.scheduled_date
     event.scheduled_date = world.current_game_date
-    db_session.commit()
+    await db_session.commit()
     result = calendar_client.request(method, path, **kwargs)
     assert (result.status_code, result.json()["message"]) == (400, "This PPV is no longer upcoming")
 
     event.scheduled_date = scheduled
     event.is_completed = True
-    db_session.commit()
+    await db_session.commit()
     assert calendar_client.request(method, path, **kwargs).status_code == 400
     event.is_completed = False
-    db_session.commit()
+    await db_session.commit()
     assert calendar_client.post(f"{path}/show").status_code == 200
     result = calendar_client.request(method, path, **kwargs)
     assert (result.status_code, result.json()["message"]) == (409, "This PPV already has a linked show card")
-    db_session.refresh(event)
+    await db_session.refresh(event)
     assert event.show_id and (event.name, event.scheduled_date) == ("Winter Classic", scheduled)
 
 
-def test_tick_cancels_unbooked_promoter_ppv_without_autobooking(db_session):
+async def test_tick_cancels_unbooked_promoter_ppv_without_autobooking(db_session):
     from game_service.world_ticker import WorldTicker
     from models.game_models import ShowDB
 
-    world = _create_world(db_session)
-    fed = _create_fed(db_session, is_npc=False)
+    world = await _create_world(db_session)
+    fed = await _create_fed(db_session, is_npc=False)
     event = PPVEventDB(world_id=world.id, federation_id=fed.id, name="Tomorrow's PPV", scheduled_date="2026-01-16")
     db_session.add(event)
-    db_session.flush()
+    await db_session.flush()
 
     ticker = WorldTicker(db_session, world.id)
-    ticker.tick(days=2)
+    await ticker.tick(days=2)
 
-    show, = db_session.query(ShowDB).filter_by(world_id=world.id, federation_id=fed.id).all()
+    show, = list((await db_session.scalars(select(ShowDB).filter_by(world_id=world.id, federation_id=fed.id))).all())
     assert event.show_id == show.id
     assert show.name == event.name
     assert show.show_type == "ppv"
@@ -589,7 +593,7 @@ def test_tick_cancels_unbooked_promoter_ppv_without_autobooking(db_session):
     assert not show.gate_revenue
 
 
-def test_announcement_waits_for_inflight_show_date_rollover(tmp_path, monkeypatch):
+async def test_announcement_waits_for_inflight_show_date_rollover(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor, wait
     from threading import Event
 
@@ -600,12 +604,13 @@ def test_announcement_waits_for_inflight_show_date_rollover(tmp_path, monkeypatc
     from game_service.world_ticker import WorldTicker
     from models.game_models import PlayerDB, UserDB
 
-    engine = create_engine(f"sqlite:///{tmp_path / 'rollover.db'}")
-    Base.metadata.create_all(bind=engine)
-    sessions = sessionmaker(bind=engine, autoflush=False)
-    with sessions.begin() as db:
-        _create_world(db)
-        fed_id = _create_fed(db, is_npc=False).id
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'rollover.db'}", poolclass=NullPool)
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    async with sessions.begin() as db:
+        await _create_world(db)
+        fed_id = (await _create_fed(db, is_npc=False)).id
         db.add(UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused"))
         db.add(PlayerDB(user_id="owner", world_id="world1", player_type="promoter", federation_id=fed_id))
 
@@ -619,14 +624,14 @@ def test_announcement_waits_for_inflight_show_date_rollover(tmp_path, monkeypatc
 
     monkeypatch.setattr(WorldTicker, "_create_due_promoter_ppvs", pause_after_ppv_query)
 
-    def tick():
-        with sessions() as db:
-            WorldTicker(db, "world1").tick()
+    async def tick():
+        async with sessions() as db:
+            await WorldTicker(db, "world1").tick()
 
-    def announce():
-        with sessions() as db:
+    async def announce():
+        async with sessions() as db:
             try:
-                return add_world_ppv(
+                return await add_world_ppv(
                     "world1", fed_id, PPVCalendarCreate(name="Rollover", scheduled_date="2026-01-16"),
                     TokenData(user_id="owner"), db,
                 )
@@ -643,25 +648,25 @@ def test_announcement_waits_for_inflight_show_date_rollover(tmp_path, monkeypatc
             resume.set()
         tick_result.result(timeout=10)
         assert announcement_result.result(timeout=10) == (400, "PPV date must be after the current game date")
-    with sessions() as db:
-        assert db.get(WorldDB, "world1").current_game_date == "2026-01-16"
-        assert db.query(PPVEventDB).count() == 0
-    engine.dispose()
+    async with sessions() as db:
+        assert (await db.get(WorldDB, "world1")).current_game_date == "2026-01-16"
+        assert (await db.scalar(select(func.count()).select_from(PPVEventDB)) or 0) == 0
+    await engine.dispose()
 
 
-def test_build_card_after_rollover_reuses_canceled_show(db_session, calendar_client):
+async def test_build_card_after_rollover_reuses_canceled_show(db_session, calendar_client):
     from game_service.world_ticker import WorldTicker
     from models.game_models import PlayerDB, ShowDB, UserDB
 
-    world = _create_world(db_session)
-    fed = _create_fed(db_session, is_npc=False)
+    world = await _create_world(db_session)
+    fed = await _create_fed(db_session, is_npc=False)
     db_session.add(UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused"))
     db_session.add(PlayerDB(user_id="owner", world_id=world.id, player_type="promoter", federation_id=fed.id))
     event = PPVEventDB(world_id=world.id, federation_id=fed.id, name="Rollover", scheduled_date="2026-01-16")
     db_session.add(event)
-    db_session.commit()
-    WorldTicker(db_session, world.id).tick()
-    canceled = db_session.get(ShowDB, event.show_id)
+    await db_session.commit()
+    await WorldTicker(db_session, world.id).tick()
+    canceled = await db_session.get(ShowDB, event.show_id)
     assert canceled.is_canceled
 
     path = f"/worlds/{world.id}/federations/{fed.id}/ppv-calendar/{event.id}/show"
@@ -669,11 +674,11 @@ def test_build_card_after_rollover_reuses_canceled_show(db_session, calendar_cli
         response = calendar_client.post(path)
         assert response.status_code == 200, response.text
         assert response.json() == {"id": canceled.id}
-    assert db_session.query(ShowDB).filter_by(world_id=world.id, federation_id=fed.id).count() == 1
+    assert (await db_session.scalar(select(func.count()).select_from(ShowDB).filter_by(world_id=world.id, federation_id=fed.id)) or 0) == 1
 
 
 @pytest.mark.parametrize("queued_manager", [False, True])
-def test_booking_first_match_while_tick_cancels_empty_ppv(tmp_path, monkeypatch, queued_manager):
+async def test_booking_first_match_while_tick_cancels_empty_ppv(tmp_path, monkeypatch, queued_manager):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event, get_ident
 
@@ -687,17 +692,18 @@ def test_booking_first_match_while_tick_cancels_empty_ppv(tmp_path, monkeypatch,
     from models.game_models import PlayerActionDB, PlayerDB, ShowDB, ShowSegmentDB, UserDB
     from models.game_schemas import MatchBooking
 
-    engine = create_engine(f"sqlite:///{tmp_path / 'booking-rollover.db'}")
-    Base.metadata.create_all(bind=engine)
-    sessions = sessionmaker(bind=engine, autoflush=False)
-    with sessions.begin() as db:
-        world = _create_world(db)
-        fed = _create_fed(db, is_npc=False)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'booking-rollover.db'}", poolclass=NullPool)
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    async with sessions.begin() as db:
+        world = await _create_world(db)
+        fed = await _create_fed(db, is_npc=False)
         db.add(UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused"))
         player = PlayerDB(user_id="owner", world_id=world.id, player_type="promoter", federation_id=fed.id)
         db.add(player)
-        participants = [_create_wrestler(db).id for _ in range(2)]
-        show_id = create_show(db, world.id, fed.id, "Rollover", "ppv", game_date="2026-01-16").id
+        participants = [(await _create_wrestler(db)).id for _ in range(2)]
+        show_id = (await create_show(db, world.id, fed.id, "Rollover", "ppv", game_date="2026-01-16")).id
         if queued_manager:
             db.add(PlayerActionDB(
                 world_id=world.id, player_id=player.id, action_type="create_manager",
@@ -710,8 +716,8 @@ def test_booking_first_match_while_tick_cancels_empty_ppv(tmp_path, monkeypatch,
     def pause_before_tick_commit(ticker, old_date, new_date):
         from game_service import show_simulation_service, world_ticker
 
-        def pause_after_cancel(db, show, world, log_event):
-            result = show_simulation_service.simulate_show(db, show, world, log_event)
+        async def pause_after_cancel(db, show, world, log_event):
+            result = await show_simulation_service.simulate_show(db, show, world, log_event)
             checked.set()
             assert resume.wait(timeout=10)
             return result
@@ -730,16 +736,16 @@ def test_booking_first_match_while_tick_cancels_empty_ppv(tmp_path, monkeypatch,
         ):
             booking_write.set()
 
-    def tick():
-        with sessions() as db:
-            WorldTicker(db, "world1").tick()
+    async def tick():
+        async with sessions() as db:
+            await WorldTicker(db, "world1").tick()
 
-    def book():
+    async def book():
         nonlocal booking_thread
         booking_thread = get_ident()
-        with sessions() as db:
+        async with sessions() as db:
             try:
-                return api_book_match(show_id, MatchBooking(participant_ids=participants), TokenData(user_id="owner"), db)
+                return await api_book_match(show_id, MatchBooking(participant_ids=participants), TokenData(user_id="owner"), db)
             except HTTPException as exc:
                 return exc.status_code, exc.detail
 
@@ -754,18 +760,18 @@ def test_booking_first_match_while_tick_cancels_empty_ppv(tmp_path, monkeypatch,
         tick_result.result(timeout=10)
         assert booking_result.result(timeout=10) == (400, "Cannot book segments on a canceled show")
 
-    with sessions() as db:
-        assert db.get(ShowDB, show_id).is_canceled
-        assert db.query(ShowSegmentDB).filter_by(show_id=show_id).count() == 0
-        assert db.query(MatchDB).count() == 0
-    engine.dispose()
+    async with sessions() as db:
+        assert (await db.get(ShowDB, show_id)).is_canceled
+        assert (await db.scalar(select(func.count()).select_from(ShowSegmentDB).filter_by(show_id=show_id)) or 0) == 0
+        assert (await db.scalar(select(func.count()).select_from(MatchDB)) or 0) == 0
+    await engine.dispose()
 
 
-def test_build_card_uses_calendar_venue_and_capacity(db_session, calendar_client):
+async def test_build_card_uses_calendar_venue_and_capacity(db_session, calendar_client):
     from models.game_models import PlayerDB, ShowDB, UserDB
 
-    world = _create_world(db_session)
-    fed = _create_fed(db_session, is_npc=False)
+    world = await _create_world(db_session)
+    fed = await _create_fed(db_session, is_npc=False)
     db_session.add(UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused"))
     db_session.add(PlayerDB(user_id="owner", world_id=world.id, player_type="promoter", federation_id=fed.id))
     event = PPVEventDB(
@@ -773,11 +779,11 @@ def test_build_card_uses_calendar_venue_and_capacity(db_session, calendar_client
         venue="Summit Center", capacity=18000,
     )
     db_session.add(event)
-    db_session.commit()
+    await db_session.commit()
 
     response = calendar_client.post(f"/worlds/{world.id}/federations/{fed.id}/ppv-calendar/{event.id}/show")
     assert response.status_code == 200, response.text
-    show = db_session.get(ShowDB, response.json()["id"])
+    show = await db_session.get(ShowDB, response.json()["id"])
     assert (show.venue, show.capacity) == ("Summit Center", 18000)
 
 
@@ -786,25 +792,25 @@ def test_build_card_uses_calendar_venue_and_capacity(db_session, calendar_client
 # =========================================================================
 
 class TestVisionAdaptation:
-    def _setup_vision(self, db):
-        _create_world(db)
-        fed = _create_fed(db)
-        roster = _create_roster(db, fed, count=8)
+    async def _setup_vision(self, db):
+        await _create_world(db)
+        fed = await _create_fed(db)
+        roster = await _create_roster(db, fed, count=8)
 
         champ = ChampionshipDB(
             world_id="world1", federation_id=fed.id, name="Title",
             current_holder_id=roster[0].id, is_active=True,
         )
         db.add(champ)
-        db.flush()
+        await db.flush()
 
         from game_service.booking_vision_service import generate_federation_vision
-        vision = generate_federation_vision(db, fed, roster)
+        vision = await generate_federation_vision(db, fed, roster)
         return fed, roster, vision, champ
 
-    def test_injury_removes_from_pipeline(self, db_session):
+    async def test_injury_removes_from_pipeline(self, db_session):
         random.seed(42)
-        fed, roster, vision, champ = self._setup_vision(db_session)
+        fed, roster, vision, champ = await self._setup_vision(db_session)
 
         # Injure a challenger
         challengers = vision.title_pipelines[champ.id]["next_challengers"]
@@ -812,37 +818,37 @@ class TestVisionAdaptation:
             injured = challengers[0]
 
             from game_service.booking_vision_service import adapt_vision_for_injury
-            adapt_vision_for_injury(db_session, vision, injured, 8, "2026-02-01")
+            await adapt_vision_for_injury(db_session, vision, injured, 8, "2026-02-01")
 
-            db_session.refresh(vision)
+            await db_session.refresh(vision)
             assert injured not in vision.title_pipelines[champ.id]["next_challengers"]
             assert len(vision.adaptation_log) > 0
 
-    def test_injury_strips_champion(self, db_session):
+    async def test_injury_strips_champion(self, db_session):
         random.seed(42)
-        fed, roster, vision, champ = self._setup_vision(db_session)
+        fed, roster, vision, champ = await self._setup_vision(db_session)
 
         # Set risk_tolerance low so champion gets stripped
         fed.ai_personality = {"booking_style": "entertainment", "risk_tolerance": 20, "talent_priority": "mixed"}
 
         champion_id = roster[0].id
         from game_service.booking_vision_service import adapt_vision_for_injury
-        adapt_vision_for_injury(db_session, vision, champion_id, 10, "2026-02-01")
+        await adapt_vision_for_injury(db_session, vision, champion_id, 10, "2026-02-01")
 
-        db_session.refresh(vision)
+        await db_session.refresh(vision)
         assert vision.title_pipelines[champ.id]["current_holder"] is None
 
-    def test_departure_cleans_up_vision(self, db_session):
+    async def test_departure_cleans_up_vision(self, db_session):
         random.seed(42)
-        fed, roster, vision, champ = self._setup_vision(db_session)
+        fed, roster, vision, champ = await self._setup_vision(db_session)
 
         # Wrestler departs
         departing = roster[1].id
 
         from game_service.booking_vision_service import adapt_vision_for_departure
-        adapt_vision_for_departure(db_session, vision, departing, "2026-02-01")
+        await adapt_vision_for_departure(db_session, vision, departing, "2026-02-01")
 
-        db_session.refresh(vision)
+        await db_session.refresh(vision)
         # Should be removed from all tiers
         all_in_tiers = []
         for tier_ids in vision.push_tiers.values():
@@ -850,23 +856,21 @@ class TestVisionAdaptation:
         assert departing not in all_in_tiers
 
         # Push record should be deleted
-        push = db_session.query(WrestlerPushDB).filter(
-            WrestlerPushDB.wrestler_id == departing,
-        ).first()
+        push = (await db_session.scalars(select(WrestlerPushDB).where(WrestlerPushDB.wrestler_id == departing))).first()
         assert push is None
 
-    def test_hot_act_gets_promoted(self, db_session):
+    async def test_hot_act_gets_promoted(self, db_session):
         random.seed(42)
-        _create_world(db_session)
-        fed = _create_fed(db_session, ai_personality={
+        await _create_world(db_session)
+        fed = await _create_fed(db_session, ai_personality={
             "booking_style": "entertainment",
             "risk_tolerance": 80,  # High risk = promotes fast
             "talent_priority": "mixed",
         })
-        roster = _create_roster(db_session, fed, count=8)
+        roster = await _create_roster(db_session, fed, count=8)
 
         from game_service.booking_vision_service import generate_federation_vision
-        vision = generate_federation_vision(db_session, fed, roster)
+        vision = await generate_federation_vision(db_session, fed, roster)
 
         # Find a midcarder
         midcarders = vision.push_tiers.get("midcard", [])
@@ -874,25 +878,25 @@ class TestVisionAdaptation:
             hot_wrestler_id = midcarders[0]
 
             from game_service.booking_vision_service import adapt_vision_for_hot_act
-            adapt_vision_for_hot_act(db_session, vision, hot_wrestler_id, "2026-02-01")
+            await adapt_vision_for_hot_act(db_session, vision, hot_wrestler_id, "2026-02-01")
 
-            db_session.refresh(vision)
+            await db_session.refresh(vision)
             # Should be promoted to upper_midcard
             assert hot_wrestler_id in vision.push_tiers.get("upper_midcard", [])
             assert hot_wrestler_id not in vision.push_tiers.get("midcard", [])
 
-    def test_cold_act_gets_demoted(self, db_session):
+    async def test_cold_act_gets_demoted(self, db_session):
         random.seed(42)
-        _create_world(db_session)
-        fed = _create_fed(db_session, ai_personality={
+        await _create_world(db_session)
+        fed = await _create_fed(db_session, ai_personality={
             "booking_style": "entertainment",
             "risk_tolerance": 80,  # High risk = demotes fast too
             "talent_priority": "mixed",
         })
-        roster = _create_roster(db_session, fed, count=8)
+        roster = await _create_roster(db_session, fed, count=8)
 
         from game_service.booking_vision_service import generate_federation_vision
-        vision = generate_federation_vision(db_session, fed, roster)
+        vision = await generate_federation_vision(db_session, fed, roster)
 
         # Find an upper midcarder
         upper = vision.push_tiers.get("upper_midcard", [])
@@ -900,9 +904,9 @@ class TestVisionAdaptation:
             cold_wrestler_id = upper[0]
 
             from game_service.booking_vision_service import adapt_vision_for_cold_act
-            adapt_vision_for_cold_act(db_session, vision, cold_wrestler_id, "2026-02-01")
+            await adapt_vision_for_cold_act(db_session, vision, cold_wrestler_id, "2026-02-01")
 
-            db_session.refresh(vision)
+            await db_session.refresh(vision)
             assert cold_wrestler_id in vision.push_tiers.get("midcard", [])
 
 
@@ -911,37 +915,37 @@ class TestVisionAdaptation:
 # =========================================================================
 
 class TestPushQueries:
-    def test_get_push_tier(self, db_session):
-        _create_world(db_session)
-        fed = _create_fed(db_session)
-        w = _create_wrestler(db_session, name="Main Eventer")
+    async def test_get_push_tier(self, db_session):
+        await _create_world(db_session)
+        fed = await _create_fed(db_session)
+        w = await _create_wrestler(db_session, name="Main Eventer")
 
         db_session.add(WrestlerPushDB(
             world_id="world1", federation_id=fed.id, wrestler_id=w.id,
             push_tier="main_event", direction="established", protected=True,
         ))
-        db_session.flush()
+        await db_session.flush()
 
         from game_service.booking_vision_service import get_push_tier, is_protected
-        assert get_push_tier(db_session, fed.id, w.id) == "main_event"
-        assert is_protected(db_session, fed.id, w.id) is True
+        assert await get_push_tier(db_session, fed.id, w.id) == "main_event"
+        assert await is_protected(db_session, fed.id, w.id) is True
 
-    def test_get_tier_roster(self, db_session):
-        _create_world(db_session)
-        fed = _create_fed(db_session)
-        w1 = _create_wrestler(db_session, name="ME1")
-        w2 = _create_wrestler(db_session, name="ME2")
-        w3 = _create_wrestler(db_session, name="Midcarder")
+    async def test_get_tier_roster(self, db_session):
+        await _create_world(db_session)
+        fed = await _create_fed(db_session)
+        w1 = await _create_wrestler(db_session, name="ME1")
+        w2 = await _create_wrestler(db_session, name="ME2")
+        w3 = await _create_wrestler(db_session, name="Midcarder")
 
         for wid, tier in [(w1.id, "main_event"), (w2.id, "main_event"), (w3.id, "midcard")]:
             db_session.add(WrestlerPushDB(
                 world_id="world1", federation_id=fed.id, wrestler_id=wid,
                 push_tier=tier,
             ))
-        db_session.flush()
+        await db_session.flush()
 
         from game_service.booking_vision_service import get_tier_roster
-        mes = get_tier_roster(db_session, fed.id, "main_event")
+        mes = await get_tier_roster(db_session, fed.id, "main_event")
         assert len(mes) == 2
         assert w1.id in mes and w2.id in mes
 

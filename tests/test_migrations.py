@@ -8,8 +8,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 import pytest
-from sqlalchemy import create_engine
-
+from sqlalchemy.ext.asyncio import create_async_engine
 
 ROOT = Path(__file__).resolve().parents[1]
 MASTER_HEAD = "3313c01b8b58"
@@ -35,11 +34,11 @@ def alembic(db_url, *args):
     return result.stdout
 
 
-def assert_at_single_head(db_url, db_path):
+async def assert_at_single_head(db_url, db_path):
     heads = alembic(db_url, "heads").splitlines()
     assert len(heads) == 1, heads
     with sqlite3.connect(db_path) as db:
-        assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [
+        assert (await db.execute("SELECT version_num FROM alembic_version")).fetchall() == [
             (heads[0].split()[0],)
         ]
 
@@ -61,23 +60,23 @@ def assert_at_single_head(db_url, db_path):
         "already-upgraded-offline", "character-memory-without-checkpoints",
     ],
 )
-def test_upgrade_from_presets_and_checkpoints(
+async def test_upgrade_from_presets_and_checkpoints(
     tmp_path, start, has_presets, has_checkpoints, offline,
 ):
     db_path = tmp_path / "integration.db"
-    db_url = f"sqlite:///{db_path}"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
     initial = CHECKPOINTS_REVISION if has_checkpoints else SHOW_CANCELLATION_REVISION
     alembic(db_url, "upgrade", initial)
     if has_presets:
         presets = ScriptDirectory(str(ROOT / "alembic")).get_revision(PRESETS_REVISION)
-        engine = create_engine(db_url)
-        with engine.begin() as conn:
+        engine = create_async_engine(db_url)
+        async with engine.begin() as conn:
             with Operations.context(MigrationContext.configure(conn)):
                 presets.module.upgrade()
-        engine.dispose()
+        await engine.dispose()
         if start is None:
             with sqlite3.connect(db_path) as db:
-                db.execute(
+                await db.execute(
                     "INSERT INTO alembic_version VALUES (?)", (PRESETS_REVISION,)
                 )
         else:
@@ -87,37 +86,37 @@ def test_upgrade_from_presets_and_checkpoints(
         if not has_checkpoints:
             # The previous graph could reach this revision without this table.
             with sqlite3.connect(db_path) as db:
-                db.execute("DROP TABLE world_snapshots")
+                await db.execute("DROP TABLE world_snapshots")
 
     slot = '{"match_type": "singles"}'
     preset_slots = '[{"segment_type": "match", "match_type": "singles"}]'
     table_counts, snapshot_data = '{"shows": 1}', b"\x01\x02"
     with sqlite3.connect(db_path) as db:
-        db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
-        db.execute(
+        await db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
+        await db.execute(
             "INSERT INTO game_federations (id, world_id, name) "
             "VALUES ('fed', 'world', 'Fed')"
         )
-        db.execute(
+        await db.execute(
             "INSERT INTO shows (id, world_id, federation_id, name, game_date) "
             "VALUES ('show', 'world', 'fed', 'Weekly', '2026-01-02')"
         )
-        db.execute(
+        await db.execute(
             "INSERT INTO show_segments (id, show_id, position, segment_type) "
             "VALUES ('segment', 'show', 1, 'match')"
         )
         if has_presets:
-            db.execute(
+            await db.execute(
                 "INSERT INTO show_presets "
                 "(id, world_id, federation_id, name, show_type, capacity, slots) "
                 "VALUES ('preset', 'world', 'fed', 'Weekly', 'weekly', 1000, ?)",
                 (preset_slots,),
             )
-            db.execute(
+            await db.execute(
                 "UPDATE show_segments SET slot = ? WHERE id = 'segment'", (slot,)
             )
         if has_checkpoints:
-            db.execute(
+            await db.execute(
                 "INSERT INTO world_snapshots "
                 "(id, world_id, table_counts, data, created_at) "
                 "VALUES ('snapshot', 'world', ?, ?, CURRENT_TIMESTAMP)",
@@ -131,62 +130,62 @@ def test_upgrade_from_presets_and_checkpoints(
     else:
         alembic(db_url, "upgrade", "head")
 
-    assert_at_single_head(db_url, db_path)
+    await assert_at_single_head(db_url, db_path)
     with sqlite3.connect(db_path) as db:
-        assert db.execute("SELECT id, name, slots FROM show_presets").fetchall() == (
+        assert (await db.execute("SELECT id, name, slots FROM show_presets")).fetchall() == (
             [("preset", "Weekly", preset_slots)] if has_presets else []
         )
-        snapshots = db.execute("SELECT id, table_counts, data FROM world_snapshots")
+        snapshots = await db.execute("SELECT id, table_counts, data FROM world_snapshots")
         assert snapshots.fetchall() == (
             [("snapshot", table_counts, snapshot_data)] if has_checkpoints else []
         )
-        indexes = db.execute("SELECT name FROM pragma_index_list('world_snapshots')")
+        indexes = await db.execute("SELECT name FROM pragma_index_list('world_snapshots')")
         assert {
             "ix_world_snapshots_created_at",
             "ix_world_snapshots_created_by_user_id",
             "ix_world_snapshots_world_id",
         } <= {name for (name,) in indexes}
-        assert db.execute("SELECT id, slot FROM show_segments").fetchall() == [
+        assert (await db.execute("SELECT id, slot FROM show_segments")).fetchall() == [
             ("segment", slot if has_presets else None)
         ]
 
 
 @pytest.mark.parametrize("driver", ["sqlite", "sqlite+aiosqlite"])
-def test_upgrade_fresh_database(tmp_path, driver):
+async def test_upgrade_fresh_database(tmp_path, driver):
     db_path = tmp_path / "fresh.db"
     db_url = f"{driver}:///{db_path}"
 
     alembic(db_url, "upgrade", "head")
 
-    assert_at_single_head(db_url, db_path)
+    await assert_at_single_head(db_url, db_path)
     with sqlite3.connect(db_path) as db:
-        assert db.execute("SELECT id FROM audit_log").fetchall() == []
-        assert db.execute("SELECT id FROM world_snapshots").fetchall() == []
-        assert db.execute("SELECT audience_impact FROM shows").fetchall() == []
-        assert db.execute("SELECT fan_base_snapshot FROM game_federations").fetchall() == []
-        assert db.execute("SELECT federation_id, wrestler_id FROM scouting_shortlist_entries").fetchall() == []
-        assert db.execute("SELECT id FROM promoter_tournaments").fetchall() == []
-        assert db.execute("SELECT id FROM tournament_bout_bookings").fetchall() == []
-        assert db.execute("SELECT id, intent_type, status FROM wrestler_intents").fetchall() == []
-        assert db.execute("SELECT id FROM wrestler_memories").fetchall() == []
-        assert db.execute("SELECT id, code, uses FROM world_invites").fetchall() == []
-        assert db.execute("SELECT host_user_id FROM worlds").fetchall() == []
-        assert db.execute("SELECT role FROM world_invites").fetchall() == []
-        assert db.execute("SELECT world_id, user_id FROM world_spectators").fetchall() == []
+        assert (await db.execute("SELECT id FROM audit_log")).fetchall() == []
+        assert (await db.execute("SELECT id FROM world_snapshots")).fetchall() == []
+        assert (await db.execute("SELECT audience_impact FROM shows")).fetchall() == []
+        assert (await db.execute("SELECT fan_base_snapshot FROM game_federations")).fetchall() == []
+        assert (await db.execute("SELECT federation_id, wrestler_id FROM scouting_shortlist_entries")).fetchall() == []
+        assert (await db.execute("SELECT id FROM promoter_tournaments")).fetchall() == []
+        assert (await db.execute("SELECT id FROM tournament_bout_bookings")).fetchall() == []
+        assert (await db.execute("SELECT id, intent_type, status FROM wrestler_intents")).fetchall() == []
+        assert (await db.execute("SELECT id FROM wrestler_memories")).fetchall() == []
+        assert (await db.execute("SELECT id, code, uses FROM world_invites")).fetchall() == []
+        assert (await db.execute("SELECT host_user_id FROM worlds")).fetchall() == []
+        assert (await db.execute("SELECT role FROM world_invites")).fetchall() == []
+        assert (await db.execute("SELECT world_id, user_id FROM world_spectators")).fetchall() == []
 
 
-def test_existing_worlds_are_hosted_by_whoever_joined_first(tmp_path):
+async def test_existing_worlds_are_hosted_by_whoever_joined_first(tmp_path):
     db_path = tmp_path / "hosts.db"
-    db_url = f"sqlite:///{db_path}"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
     alembic(db_url, "upgrade", REPAIR_REVISION)
     with sqlite3.connect(db_path) as db:
         for uid in ("first", "second"):
-            db.execute(
+            await db.execute(
                 "INSERT INTO users (id, email, username, password_hash) VALUES (?, ?, ?, 'x')",
                 (uid, f"{uid}@example.test", uid),
             )
-        db.execute("INSERT INTO worlds (id, name) VALUES ('played', 'Played'), ('empty', 'Empty')")
-        db.execute(
+        await db.execute("INSERT INTO worlds (id, name) VALUES ('played', 'Played'), ('empty', 'Empty')")
+        await db.execute(
             "INSERT INTO players (id, user_id, world_id, player_type, created_at) VALUES "
             "('p2', 'second', 'played', 'promoter', '2026-01-02 00:00:00'), "
             "('p1', 'first', 'played', 'promoter', '2026-01-01 00:00:00')"
@@ -195,19 +194,19 @@ def test_existing_worlds_are_hosted_by_whoever_joined_first(tmp_path):
     alembic(db_url, "upgrade", "head")
 
     with sqlite3.connect(db_path) as db:
-        hosts = dict(db.execute("SELECT id, host_user_id FROM worlds").fetchall())
+        hosts = dict((await db.execute("SELECT id, host_user_id FROM worlds")).fetchall())
     assert hosts == {"played": "first", "empty": None}
 
     alembic(db_url, "downgrade", REPAIR_REVISION)
     with sqlite3.connect(db_path) as db:
-        columns = {row[1] for row in db.execute("PRAGMA table_info(worlds)")}
+        columns = {row[1] for row in await db.execute("PRAGMA table_info(worlds)")}
         assert "host_user_id" not in columns
-        assert db.execute("SELECT count(*) FROM worlds").fetchone() == (2,)
+        assert (await db.execute("SELECT count(*) FROM worlds")).fetchone() == (2,)
 
 
 def test_offline_audience_upgrade_renders_both_columns(tmp_path):
     db_path = tmp_path / "offline.db"
-    sql = alembic(f"sqlite:///{db_path}", "upgrade", f"{SHOW_CANCELLATION_REVISION}:{AUDIENCE_REVISION}", "--sql")
+    sql = alembic(f"sqlite+aiosqlite:///{db_path}", "upgrade", f"{SHOW_CANCELLATION_REVISION}:{AUDIENCE_REVISION}", "--sql")
 
     assert "ALTER TABLE shows ADD COLUMN audience_impact JSON;" in sql
     assert "ALTER TABLE game_federations ADD COLUMN fan_base_snapshot JSON;" in sql
@@ -215,13 +214,13 @@ def test_offline_audience_upgrade_renders_both_columns(tmp_path):
 
 
 @pytest.mark.parametrize("previous_head", [CHAINED_HEAD, MEMORY_REVISION])
-def test_downgrade_to_previous_release_preserves_checkpoints(tmp_path, previous_head):
+async def test_downgrade_to_previous_release_preserves_checkpoints(tmp_path, previous_head):
     db_path = tmp_path / "previous-release.db"
-    db_url = f"sqlite:///{db_path}"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
     alembic(db_url, "upgrade", "head")
     with sqlite3.connect(db_path) as db:
-        db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
-        db.execute(
+        await db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
+        await db.execute(
             "INSERT INTO world_snapshots "
             "(id, world_id, table_counts, data, created_at) "
             "VALUES ('keep-me', 'world', '{}', X'FF', CURRENT_TIMESTAMP)"
@@ -230,55 +229,55 @@ def test_downgrade_to_previous_release_preserves_checkpoints(tmp_path, previous_
     alembic(db_url, "downgrade", previous_head)
 
     with sqlite3.connect(db_path) as db:
-        assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [
+        assert (await db.execute("SELECT version_num FROM alembic_version")).fetchall() == [
             (previous_head,)
         ]
-        assert db.execute("SELECT id, data FROM world_snapshots").fetchall() == [
+        assert (await db.execute("SELECT id, data FROM world_snapshots")).fetchall() == [
             ("keep-me", b"\xff")
         ]
 
 
 @pytest.mark.parametrize("revision", [MASTER_HEAD, LEGACY_HEAD, "heads"])
-def test_upgrade_master_database(tmp_path, revision):
+async def test_upgrade_master_database(tmp_path, revision):
     db_path = tmp_path / "existing.db"
-    db_url = f"sqlite:///{db_path}"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
     alembic(db_url, "upgrade", MASTER_HEAD)
     if revision == LEGACY_HEAD:
         # The original sibling revision had a nullable win_streak without a server default.
-        engine = create_engine(db_url)
-        with engine.begin() as connection:
+        engine = create_async_engine(db_url)
+        async with engine.begin() as connection:
             ops = Operations(MigrationContext.configure(connection))
             with ops.batch_alter_table("game_wrestlers") as batch:
                 batch.alter_column("win_streak", server_default=None)
-        engine.dispose()
+        await engine.dispose()
     if revision != MASTER_HEAD:
         targets = (MASTER_HEAD, LEGACY_HEAD) if revision == "heads" else (revision,)
         alembic(db_url, "stamp", "--purge", *targets)
 
     with sqlite3.connect(db_path) as db:
-        db.execute(
+        await db.execute(
             "INSERT INTO audit_log (id, timestamp, entity_type, entity_id, field_name, action) "
             "VALUES ('keep-me', CURRENT_TIMESTAMP, 'wrestler', 'w1', 'name', 'update')"
         )
         if revision == LEGACY_HEAD:
-            db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
-            db.execute(
+            await db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
+            await db.execute(
                 "INSERT INTO game_wrestlers (id, world_id, name, win_streak) "
                 "VALUES ('legacy', 'world', 'Legacy', NULL), ('active', 'world', 'Active', 3)"
             )
 
     alembic(db_url, "upgrade", "head")
 
-    assert_at_single_head(db_url, db_path)
+    await assert_at_single_head(db_url, db_path)
     with sqlite3.connect(db_path) as db:
-        assert db.execute("SELECT id FROM audit_log").fetchall() == [("keep-me",)]
-        assert db.execute("SELECT id FROM world_snapshots").fetchall() == []
-        assert db.execute("SELECT federation_id, wrestler_id FROM scouting_shortlist_entries").fetchall() == []
-        win_streak = db.execute(
+        assert (await db.execute("SELECT id FROM audit_log")).fetchall() == [("keep-me",)]
+        assert (await db.execute("SELECT id FROM world_snapshots")).fetchall() == []
+        assert (await db.execute("SELECT federation_id, wrestler_id FROM scouting_shortlist_entries")).fetchall() == []
+        win_streak = (await db.execute(
             "SELECT \"notnull\", dflt_value FROM pragma_table_info('game_wrestlers') WHERE name='win_streak'"
-        ).fetchone()
+        )).fetchone()
         assert win_streak == (0, "'0'")
         if revision == LEGACY_HEAD:
-            assert db.execute("SELECT id, win_streak FROM game_wrestlers ORDER BY id").fetchall() == [
+            assert (await db.execute("SELECT id, win_streak FROM game_wrestlers ORDER BY id")).fetchall() == [
                 ("active", 3), ("legacy", 0)
             ]

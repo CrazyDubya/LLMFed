@@ -1,15 +1,16 @@
 """World from a prompt, and scenarios with a goal and a deadline."""
 
+from tests.conftest import make_test_async_engine
 import json
 import random
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from agent_service.database import get_db_sync
+
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
 from game_service import llm_policy, scenario_service, world_blueprint
@@ -21,17 +22,18 @@ from models.game_models import (
 
 
 @pytest.fixture
-def db():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    session = sessionmaker(bind=engine, autoflush=False)()
+async def db():
+    engine = make_test_async_engine()
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    session = async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)()
     session.add(UserDB(id="host", username="host", email="host@example.test", password_hash="unused"))
-    session.commit()
+    await session.commit()
     try:
         yield session
     finally:
-        session.close()
-        engine.dispose()
+        await session.close()
+        await engine.dispose()
 
 
 # ---------------------------------------------------------------------------
@@ -143,32 +145,32 @@ def test_world_builder_is_a_key_moment():
 # Building the world
 # ---------------------------------------------------------------------------
 
-def test_a_premise_world(db):
-    world = create_world(db, "Territories", premise="1987 territory days", world_config={"seed": 11})
+async def test_a_premise_world(db):
+    world = await create_world(db, "Territories", premise="1987 territory days", world_config={"seed": 11})
     assert world.current_game_date == "1987-01-01"
     assert world.world_config["blueprint"]["source"] == "rules"
     assert world.description.startswith("It's 1987.")
-    feds = db.query(GameFederationDB).filter_by(world_id=world.id).all()
+    feds = list((await db.scalars(select(GameFederationDB).filter_by(world_id=world.id))).all())
     assert {f.style for f in feds} == {"Old School"}
-    names = {w.name for w in db.query(GameWrestlerDB).filter_by(world_id=world.id)}
-    feuds = db.query(StorylineDB).filter_by(world_id=world.id, storyline_type="feud").all()
+    names = {w.name for w in await db.scalars(select(GameWrestlerDB).filter_by(world_id=world.id))}
+    feuds = list((await db.scalars(select(StorylineDB).filter_by(world_id=world.id, storyline_type="feud"))).all())
     assert len(feuds) >= 2
     rivalry = world.world_config["blueprint"]["rivalries"][0]
     assert rivalry["a"] in names and rivalry["b"] in names
     # Wrestlers' birth years follow the world's year.
-    w = db.query(GameWrestlerDB).filter_by(world_id=world.id).first()
+    w = (await db.scalars(select(GameWrestlerDB).filter_by(world_id=world.id))).first()
     assert int(w.birth_date[:4]) == 1987 - w.age
 
 
-def test_same_seed_same_premise_same_world(db):
-    a = create_world(db, "A", premise="strong style japan", world_config={"seed": 5})
-    b = create_world(db, "B", premise="strong style japan", world_config={"seed": 5})
-    names = lambda w: sorted(f.name for f in db.query(GameFederationDB).filter_by(world_id=w.id))  # noqa: E731
+async def test_same_seed_same_premise_same_world(db):
+    a = await create_world(db, "A", premise="strong style japan", world_config={"seed": 5})
+    b = await create_world(db, "B", premise="strong style japan", world_config={"seed": 5})
+    names = lambda w: sorted(f.name for f in db.scalars(select(GameFederationDB).filter_by(world_id=w.id)))  # noqa: E731
     assert names(a) == names(b)
 
 
-def test_a_classic_world_is_unchanged(db):
-    world = create_world(db, "Classic", world_config={"seed": 5})
+async def test_a_classic_world_is_unchanged(db):
+    world = await create_world(db, "Classic", world_config={"seed": 5})
     assert "blueprint" not in world.world_config
     assert world.current_game_date == "2026-01-01"
 
@@ -183,7 +185,7 @@ def test_a_classic_world_is_unchanged(db):
     pytest.param({"mode": "key_moments"}, True, 1, 1, id="key-moments"),
     pytest.param({"mode": "full"}, True, 1, 1, id="full"),
 ])
-def test_initial_rivalries_share_the_world_llm_policy(
+async def test_initial_rivalries_share_the_world_llm_policy(
     db, monkeypatch, fake_llm, settings, server_enabled, builder_calls, storyline_calls,
 ):
     # A valid model blueprint may omit the optional rivalry reason. That
@@ -193,25 +195,25 @@ def test_initial_rivalries_share_the_world_llm_policy(
     fake_llm.cost_per_call = 0.01
     fake_llm.queue(json.dumps(draft))
     fake_llm.queue("TYPE: feud\nNAME: Dockside Reckoning\nDESCRIPTION: Vic and Sal fight for the harbor.")
-    world = create_world(db, "Harbor", premise="1979 city wars", world_config={"seed": 11, "llm": settings})
+    world = await create_world(db, "Harbor", premise="1979 city wars", world_config={"seed": 11, "llm": settings})
     world_id = world.id
     assert len(fake_llm.calls) == builder_calls + storyline_calls
     if builder_calls:
         assert world.world_config["blueprint"]["source"] == "llm"
         assert world.world_config["blueprint"]["rivalries"][0]["reason"] == ""
-    with sessionmaker(bind=db.get_bind())() as persisted:
-        today = llm_policy.usage_report(persisted, persisted.get(WorldDB, world_id))["today"]
+    async with async_sessionmaker(bind=db.bind, expire_on_commit=False)() as persisted:
+        today = (await llm_policy.usage_report(persisted, persisted.get(WorldDB, world_id)))["today"]
         assert today["calls"] == builder_calls + storyline_calls
         assert today["cost_usd"] == pytest.approx(0.01 * (builder_calls + storyline_calls))
         assert today["by_feature"].get("world_builder", {}).get("calls", 0) == builder_calls
         assert today["by_feature"].get("storyline_booker", {}).get("calls", 0) == storyline_calls
         if storyline_calls:
-            assert persisted.query(StorylineDB).filter_by(world_id=world_id, name="Dockside Reckoning").count() == 1
+            assert (persisted.scalar(select(func.count()).select_from(StorylineDB).filter_by(world_id=world_id, name="Dockside Reckoning")) or 0) == 1
     assert llm_policy.current_world_id() is None
 
 
-def test_clients_cannot_plant_a_scenario_or_blueprint(db):
-    world = create_world(db, "Sneaky", world_config={"seed": 1, "scenario": {"status": "won"},
+async def test_clients_cannot_plant_a_scenario_or_blueprint(db):
+    world = await create_world(db, "Sneaky", world_config={"seed": 1, "scenario": {"status": "won"},
                                                     "blueprint": {"source": "llm"}})
     assert "scenario" not in world.world_config and "blueprint" not in world.world_config
 
@@ -220,88 +222,88 @@ def test_clients_cannot_plant_a_scenario_or_blueprint(db):
 # Scenarios
 # ---------------------------------------------------------------------------
 
-def _scenario_game(db, scenario_id, player_type="promoter"):
-    player = create_new_game(db, "host", {"name": "Goal World", "scenario": scenario_id, "world_config": {"seed": 3}},
+async def _scenario_game(db, scenario_id, player_type="promoter"):
+    player = await create_new_game(db, "host", {"name": "Goal World", "scenario": scenario_id, "world_config": {"seed": 3}},
                              {"player_type": player_type, "federation_name": "Mine"})
-    return db.get(WorldDB, player.world_id), player
+    return await db.get(WorldDB, player.world_id), player
 
 
-def test_scenario_sets_the_start(db):
-    world, player = _scenario_game(db, "profit_year")
+async def test_scenario_sets_the_start(db):
+    world, player = await _scenario_game(db, "profit_year")
     state = world.world_config["scenario"]
-    fed = db.get(GameFederationDB, player.federation_id)
+    fed = await db.get(GameFederationDB, player.federation_id)
     assert state["federation_id"] == fed.id and state["status"] == "active"
     assert (fed.budget, fed.prestige) == (25000, 15)
     assert state["deadline"] > state["start_date"]
-    assert scenario_service.progress(db, world)["current"] == 25000
+    assert (await scenario_service.progress(db, world))["current"] == 25000
 
 
-def test_unknown_scenario_is_refused(db):
+async def test_unknown_scenario_is_refused(db):
     with pytest.raises(ValueError):
-        create_world(db, "Nope", scenario="win_everything")
+        await create_world(db, "Nope", scenario="win_everything")
 
 
-def test_scenarios_need_a_promoter(db):
+async def test_scenarios_need_a_promoter(db):
     with pytest.raises(ValueError):
-        create_new_game(db, "host", {"name": "W", "scenario": "make_a_star"},
+        await create_new_game(db, "host", {"name": "W", "scenario": "make_a_star"},
                         {"player_type": "wrestler", "wrestler_name": "Me"})
 
 
-def test_scenario_is_won_when_the_goal_is_met(db):
-    world, player = _scenario_game(db, "profit_year")
-    fed = db.get(GameFederationDB, player.federation_id)
-    assert scenario_service.check(db, world, world.current_game_date) is None
+async def test_scenario_is_won_when_the_goal_is_met(db):
+    world, player = await _scenario_game(db, "profit_year")
+    fed = await db.get(GameFederationDB, player.federation_id)
+    assert await scenario_service.check(db, world, world.current_game_date) is None
     fed.budget = 61000
-    line = scenario_service.check(db, world, world.current_game_date)
+    line = await scenario_service.check(db, world, world.current_game_date)
     assert line.startswith("[SCENARIO]") and world.world_config["scenario"]["status"] == "won"
-    assert scenario_service.check(db, world, world.current_game_date) is None  # settled once
+    assert await scenario_service.check(db, world, world.current_game_date) is None  # settled once
 
 
-def test_scenario_is_lost_at_the_deadline(db):
-    world, _ = _scenario_game(db, "make_a_star")
+async def test_scenario_is_lost_at_the_deadline(db):
+    world, _ = await _scenario_game(db, "make_a_star")
     deadline = world.world_config["scenario"]["deadline"]
-    assert scenario_service.check(db, world, deadline) is not None
+    assert await scenario_service.check(db, world, deadline) is not None
     assert world.world_config["scenario"]["status"] == "lost"
 
 
-def test_going_broke_loses(db):
-    world, player = _scenario_game(db, "keep_the_lights_on")
-    db.get(GameFederationDB, player.federation_id).budget = -1
-    scenario_service.check(db, world, world.current_game_date)
+async def test_going_broke_loses(db):
+    world, player = await _scenario_game(db, "keep_the_lights_on")
+    (await db.get(GameFederationDB, player.federation_id)).budget = -1
+    await scenario_service.check(db, world, world.current_game_date)
     assert world.world_config["scenario"]["status"] == "lost"
 
 
-def test_star_goal_reads_the_roster(db):
-    world, player = _scenario_game(db, "make_a_star")
-    star = db.query(GameWrestlerDB).filter_by(world_id=world.id).first()
-    db.query(ContractDB).filter_by(wrestler_id=star.id).delete()
+async def test_star_goal_reads_the_roster(db):
+    world, player = await _scenario_game(db, "make_a_star")
+    star = (await db.scalars(select(GameWrestlerDB).filter_by(world_id=world.id))).first()
+    (await db.execute(delete(ContractDB).filter_by(wrestler_id=star.id))).rowcount
     db.add(ContractDB(world_id=world.id, wrestler_id=star.id, federation_id=player.federation_id,
                       status="active", salary_weekly=1000, start_date=world.current_game_date,
                       end_date="2099-01-01"))
     star.popularity = 85
-    db.flush()
-    scenario_service.check(db, world, world.current_game_date)
+    await db.flush()
+    await scenario_service.check(db, world, world.current_game_date)
     assert world.world_config["scenario"]["status"] == "won"
 
 
-def test_rank_goal(db):
-    world, player = _scenario_game(db, "ratings_war")
-    fed = db.get(GameFederationDB, player.federation_id)
+async def test_rank_goal(db):
+    world, player = await _scenario_game(db, "ratings_war")
+    fed = await db.get(GameFederationDB, player.federation_id)
     fed.prestige = 100
-    db.flush()
-    assert scenario_service.progress(db, world)["current"] == 1
-    scenario_service.check(db, world, world.current_game_date)
+    await db.flush()
+    assert (await scenario_service.progress(db, world))["current"] == 1
+    await scenario_service.check(db, world, world.current_game_date)
     assert world.world_config["scenario"]["status"] == "won"
 
 
-def test_ticker_settles_the_scenario(db):
+async def test_ticker_settles_the_scenario(db):
     from game_service.world_ticker import WorldTicker
 
-    world, player = _scenario_game(db, "profit_year")
-    db.get(GameFederationDB, player.federation_id).budget = 999999
-    db.commit()
-    result = WorldTicker(db, world.id).tick(1)
-    assert db.get(WorldDB, world.id).world_config["scenario"]["status"] == "won"
+    world, player = await _scenario_game(db, "profit_year")
+    (await db.get(GameFederationDB, player.federation_id)).budget = 999999
+    await db.commit()
+    result = await WorldTicker(db, world.id).tick(1)
+    assert (await db.get(WorldDB, world.id)).world_config["scenario"]["status"] == "won"
     assert "[SCENARIO]" in json.dumps(result)
 
 
@@ -310,15 +312,15 @@ def test_ticker_settles_the_scenario(db):
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
-def api(db, monkeypatch):
-    def get_db():
+async def api(db, monkeypatch):
+    async def _override_get_db():
         yield db
 
     who = {"id": "host"}
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, get_db)
+    monkeypatch.setitem(app.dependency_overrides, get_db, _override_get_db)
     monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(user_id=who["id"]))
     db.add(UserDB(id="stranger", username="stranger", email="s@example.test", password_hash="unused"))
-    db.commit()
+    await db.commit()
     with TestClient(app, base_url="http://localhost", raise_server_exceptions=False) as client:
         def as_user(uid):
             who["id"] = uid
@@ -326,23 +328,23 @@ def api(db, monkeypatch):
         yield as_user
 
 
-def test_http_round_trip(api):
-    catalog = api("host").get("/game/scenarios").json()
+async def test_http_round_trip(api):
+    catalog = (await api("host")).get("/game/scenarios").json()
     assert {s["id"] for s in catalog} == {s.id for s in scenario_service.SCENARIOS}
-    made = api("host").post("/game/new-game", json={
+    made = (await api("host")).post("/game/new-game", json={
         "world": {"name": "Prompted", "premise": "lucha libre in the 90s", "scenario": "territory"},
         "player": {"player_type": "promoter", "federation_name": "Mine"},
     })
     assert made.status_code == 201, made.text
     world_id = made.json()["world_id"]
-    got = api("host").get(f"/game/worlds/{world_id}/scenario").json()["scenario"]
+    got = (await api("host")).get(f"/game/worlds/{world_id}/scenario").json()["scenario"]
     assert got["id"] == "territory" and got["federation_name"] == "Mine" and got["days_left"] > 0
-    assert api("stranger").get(f"/game/worlds/{world_id}/scenario").status_code in (403, 404)
-    world = api("host").get(f"/game/worlds/{world_id}").json()
+    assert (await api("stranger")).get(f"/game/worlds/{world_id}/scenario").status_code in (403, 404)
+    world = (await api("host")).get(f"/game/worlds/{world_id}").json()
     assert world["current_game_date"] == "1985-01-01"  # a scenario's premise wins over the typed one
 
 
-def test_http_bad_scenario(api):
-    response = api("host").post("/game/new-game", json={
+async def test_http_bad_scenario(api):
+    response = (await api("host")).post("/game/new-game", json={
         "world": {"name": "Bad", "scenario": "nope"}, "player": {"player_type": "promoter"}})
     assert response.status_code == 400

@@ -1,38 +1,39 @@
 """List IDs must be copyable into the corresponding detail commands."""
 
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 import pytest
 from typer.testing import CliRunner
 
 from cli.main import app
+from sqlalchemy import delete
 
 
 @pytest.fixture
-def list_db(monkeypatch):
-    from sqlalchemy import create_engine
-    from sqlalchemy.orm import sessionmaker
+async def list_db(monkeypatch):
     from models.db_models import Base
     from models.game_models import WorldDB, GameFederationDB, GameWrestlerDB, ContractDB
     import cli.main as cli_main
 
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(bind=engine)
-    with factory() as db:
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+    async with factory() as db:
         world = WorldDB(name="Copyable World")
         db.add(world)
-        db.flush()
+        await db.flush()
         fed = GameFederationDB(world_id=world.id, name="Copyable Wrestling")
         wrestler = GameWrestlerDB(world_id=world.id, name="Copyable Star")
         db.add_all([fed, wrestler])
-        db.flush()
+        await db.flush()
         db.add(ContractDB(world_id=world.id, federation_id=fed.id, wrestler_id=wrestler.id,
                           status="active", start_date="2026-01-01"))
-        db.commit()
+        await db.commit()
         ids = world.id, fed.id
     monkeypatch.setattr(cli_main, "_get_db", factory)
     monkeypatch.setenv("COLUMNS", "80")
     yield factory, ids
-    engine.dispose()
+    await engine.dispose()
 
 
 def printed_id(output):
@@ -58,13 +59,13 @@ def test_list_id_round_trip(list_db, kind):
 
 
 @pytest.mark.parametrize("kind", ["world", "fed"])
-def test_empty_list(list_db, kind):
+async def test_empty_list(list_db, kind):
     factory, (world_id, _) = list_db
     if kind == "world":
         from models.game_models import WorldDB
-        with factory() as db:
-            db.query(WorldDB).delete()
-            db.commit()
+        async with factory() as db:
+            (await db.execute(delete(WorldDB))).rowcount
+            await db.commit()
     args = ["world", "list"] if kind == "world" else ["fed", "list", "missing-world"]
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 0

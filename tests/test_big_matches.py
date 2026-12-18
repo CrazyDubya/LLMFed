@@ -1,10 +1,11 @@
 """War Games and the Elimination Chamber."""
 
+from sqlalchemy.ext.asyncio import create_async_engine
 import random
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from core_engine import match_rules
 from core_engine.match_engine import MatchParticipantState, MatchSimulator, simulate_match_from_db
@@ -101,59 +102,59 @@ def test_rules_table():
 # -- booking and the full path -------------------------------------------------------------
 
 @pytest.fixture
-def db():
-    engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
-    session = sessionmaker(bind=engine)()
+async def db():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    session = async_sessionmaker(bind=engine, expire_on_commit=False)()
     try:
         yield session
     finally:
-        session.close()
-        engine.dispose()
+        await session.close()
+        await engine.dispose()
 
 
 @pytest.fixture
-def card(db):
-    world = create_world(db, "Big Matches", world_config={"intergender": True, "seed": 5})
-    fed = db.query(GameFederationDB).filter_by(world_id=world.id).first()
-    show = create_show(db, world.id, fed.id, "Night of Cages", game_date="2026-01-05")
-    wrestlers = db.query(GameWrestlerDB).filter_by(world_id=world.id, is_active=True) \
-        .order_by(GameWrestlerDB.id).limit(8).all()
+async def card(db):
+    world = await create_world(db, "Big Matches", world_config={"intergender": True, "seed": 5})
+    fed = (await db.scalars(select(GameFederationDB).filter_by(world_id=world.id))).first()
+    show = await create_show(db, world.id, fed.id, "Night of Cages", game_date="2026-01-05")
+    wrestlers = list((await db.scalars(select(GameWrestlerDB).filter_by(world_id=world.id, is_active=True).order_by(GameWrestlerDB.id).limit(8))).all())
     return world, fed, show, [w.id for w in wrestlers]
 
 
-def test_war_games_books_two_teams_and_the_whole_team_wins(db, card):
+async def test_war_games_books_two_teams_and_the_whole_team_wins(db, card):
     world, fed, show, ids = card
     assert len(ids) == 8
     with pytest.raises(ValueError, match="six, eight or ten"):
-        book_match(db, show.id, world.id, wrestler_ids=ids[:7], match_type="war_games")
-    title = db.query(ChampionshipDB).filter_by(world_id=world.id, federation_id=fed.id, is_active=True).first()
+        await book_match(db, show.id, world.id, wrestler_ids=ids[:7], match_type="war_games")
+    title = (await db.scalars(select(ChampionshipDB).filter_by(world_id=world.id, federation_id=fed.id, is_active=True))).first()
     if title is not None:
         with pytest.raises(ValueError, match="No title"):
-            book_match(db, show.id, world.id, wrestler_ids=ids, match_type="war_games",
+            await book_match(db, show.id, world.id, wrestler_ids=ids, match_type="war_games",
                        is_title_match=True, championship_id=title.id)
-    seg = book_match(db, show.id, world.id, wrestler_ids=ids, match_type="war_games", planned_winner_id=ids[5])
-    parts = db.query(MatchParticipantDB).filter_by(match_id=seg.match_id).order_by(MatchParticipantDB.id).all()
+    seg = await book_match(db, show.id, world.id, wrestler_ids=ids, match_type="war_games", planned_winner_id=ids[5])
+    parts = list((await db.scalars(select(MatchParticipantDB).filter_by(match_id=seg.match_id).order_by(MatchParticipantDB.id))).all())
     assert [p.team for p in parts] == [0, 0, 0, 0, 1, 1, 1, 1]
-    match = db.get(MatchDB, seg.match_id)
+    match = await db.get(MatchDB, seg.match_id)
     random.seed(3)
-    simulate_match_from_db(db, match)
-    db.refresh(match)
+    await simulate_match_from_db(db, match)
+    await db.refresh(match)
     assert match.is_completed and match.notes["order"]["kind"] == "war_games"
     winners = {p.wrestler_id for p in parts if p.is_winner}
     assert winners in (set(ids[:4]), set(ids[4:]))
 
 
-def test_chamber_runs_through_the_full_path(db, card):
+async def test_chamber_runs_through_the_full_path(db, card):
     world, _, show, ids = card
-    seg = book_match(db, show.id, world.id, wrestler_ids=ids[:6], match_type="elimination_chamber",
+    seg = await book_match(db, show.id, world.id, wrestler_ids=ids[:6], match_type="elimination_chamber",
                      planned_finish="count_out")
-    match = db.get(MatchDB, seg.match_id)
+    match = await db.get(MatchDB, seg.match_id)
     assert match.finish_type == "pinfall"
     random.seed(9)
-    simulate_match_from_db(db, match)
-    db.refresh(match)
+    await simulate_match_from_db(db, match)
+    await db.refresh(match)
     assert match.is_completed and match.winner_id in ids[:6]
     assert len(match.notes["order"]["eliminations"]) == 5
-    winners = [p for p in db.query(MatchParticipantDB).filter_by(match_id=match.id) if p.is_winner]
+    winners = [p for p in await db.scalars(select(MatchParticipantDB).filter_by(match_id=match.id)) if p.is_winner]
     assert [p.wrestler_id for p in winners] == [match.winner_id]

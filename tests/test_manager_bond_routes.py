@@ -1,13 +1,12 @@
+from sqlalchemy.pool import NullPool
 """HTTP tests for manager bond assignment."""
 
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.orm import sessionmaker
-
-from agent_service.database import get_db, get_db_sync
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import create_access_token
 from models.db_models import Base
@@ -17,19 +16,20 @@ from models.game_models import (
 
 
 @pytest.fixture
-def bond_sessions(tmp_path):
+async def bond_sessions(tmp_path):
     db_path = tmp_path / "bonds.db"
-    engine = create_engine(f"sqlite:///{db_path}")
-    sessions = sessionmaker(bind=engine)
-    Base.metadata.create_all(engine)
-    with sessions.begin() as db:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    sessions = async_sessionmaker(bind=engine, expire_on_commit=False)
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    async with sessions.begin() as db:
         user = UserDB(id="bond-player", username="bond-player", email="bond@example.test", password_hash="unused")
         db.add_all([
             user,
             WorldDB(id="bond-world", name="Bond World", current_game_date="2026-01-10"),
             WorldDB(id="other-world", name="Other World", current_game_date="2026-01-10"),
         ])
-        db.flush()
+        await db.flush()
         db.add_all([
             ManagerDB(id="bond-manager", world_id="bond-world", name="The Advocate"),
             GameWrestlerDB(id="bond-wrestler", world_id="bond-world", name="The Hero"),
@@ -39,24 +39,23 @@ def bond_sessions(tmp_path):
     try:
         yield sessions
     finally:
-        engine.dispose()
+        await engine.dispose()
 
 
 @pytest_asyncio.fixture
 async def bond_client(tmp_path, monkeypatch, bond_sessions):
-    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'bonds.db'}")
-    auth_sessions = async_sessionmaker(bind=auth_engine)
+    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'bonds.db'}", poolclass=NullPool)
+    auth_sessions = async_sessionmaker(bind=auth_engine, expire_on_commit=False)
     token = create_access_token({"sub": "bond-player"})
 
-    def override_db_sync():
-        with bond_sessions() as db:
+    async def override_db_sync():
+        async with bond_sessions() as db:
             yield db
 
     async def override_db():
         async with auth_sessions() as db:
             yield db
 
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_db_sync)
     monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
     client = TestClient(app, base_url="http://localhost", headers={"Authorization": f"Bearer {token}"},
                         raise_server_exceptions=False)
@@ -67,15 +66,15 @@ async def bond_client(tmp_path, monkeypatch, bond_sessions):
         await auth_engine.dispose()
 
 
-def test_list_manager_bonds_filters_by_manager_federation(bond_client, bond_sessions):
-    with bond_sessions.begin() as db:
+async def test_list_manager_bonds_filters_by_manager_federation(bond_client, bond_sessions):
+    async with bond_sessions.begin() as db:
         db.add_all([
             GameFederationDB(id="home-fed", world_id="bond-world", name="Home Federation"),
             GameFederationDB(id="rival-fed", world_id="bond-world", name="Rival Federation"),
             UserDB(id="rival-user", username="rival", email="rival@example.test", password_hash="unused"),
         ])
-        db.flush()
-        player = db.query(PlayerDB).filter_by(user_id="bond-player", world_id="bond-world").one()
+        await db.flush()
+        player = (await db.scalars(select(PlayerDB).filter_by(user_id="bond-player", world_id="bond-world"))).one()
         player.player_type = "promoter"
         player.federation_id = "home-fed"
         player.wrestler_id = None
@@ -84,7 +83,7 @@ def test_list_manager_bonds_filters_by_manager_federation(bond_client, bond_sess
             ManagerDB(id="home-manager", world_id="bond-world", name="Home Manager", federation_id="home-fed"),
             ManagerDB(id="rival-manager", world_id="bond-world", name="Rival Manager", federation_id="rival-fed"),
         ])
-        db.flush()
+        await db.flush()
         db.add_all([
             ManagerClientDB(id="home-bond", world_id="bond-world", manager_id="home-manager",
                             client_wrestler_id="bond-wrestler"),
@@ -113,11 +112,11 @@ def test_list_manager_bonds_filters_by_manager_federation(bond_client, bond_sess
 
 
 @pytest.mark.parametrize(("bond_count", "expected_selects"), [(0, 1), (1, 3), (4, 3), (25, 3)])
-def test_list_manager_bonds_uses_bounded_selects(bond_client, bond_sessions, bond_count, expected_selects):
-    with bond_sessions.begin() as db:
+async def test_list_manager_bonds_uses_bounded_selects(bond_client, bond_sessions, bond_count, expected_selects):
+    async with bond_sessions.begin() as db:
         db.add(GameFederationDB(id="home-fed", world_id="bond-world", name="Home Federation"))
-        db.flush()
-        manager = db.get(ManagerDB, "bond-manager")
+        await db.flush()
+        manager = await db.get(ManagerDB, "bond-manager")
         manager.federation_id = "home-fed"
         for i in range(bond_count):
             wrestler_id = f"client-{i}"
@@ -154,8 +153,8 @@ def test_list_manager_bonds_uses_bounded_selects(bond_client, bond_sessions, bon
     assert len(selects) == expected_selects
 
 
-def test_list_manager_bonds_preserves_missing_manager_label(bond_client, bond_sessions):
-    with bond_sessions.begin() as db:
+async def test_list_manager_bonds_preserves_missing_manager_label(bond_client, bond_sessions):
+    async with bond_sessions.begin() as db:
         db.add(ManagerClientDB(
             id="missing-manager-bond", world_id="bond-world", manager_id="missing-manager",
             client_wrestler_id="bond-wrestler",
@@ -196,8 +195,8 @@ def test_assign_manager_missing_manager(bond_client):
     assert response.json()["message"] == "Manager not found in this world"
 
 
-def test_assign_manager_requires_manager_in_world(bond_client, bond_sessions):
-    with bond_sessions.begin() as db:
+async def test_assign_manager_requires_manager_in_world(bond_client, bond_sessions):
+    async with bond_sessions.begin() as db:
         db.add(ManagerDB(id="other-manager", world_id="other-world", name="The Interloper"))
 
     endpoint = "/game/worlds/bond-world/manager-bonds"
