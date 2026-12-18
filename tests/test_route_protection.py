@@ -372,6 +372,17 @@ def _seed(w: World) -> None:
         db.add(dream)
         db.flush()
         ids["dream_id"] = dream.id
+        from models.memory_models import MEMORY_TIER_MONTH, WrestlerMemoryDB
+        memory = db.query(WrestlerMemoryDB).filter_by(wrestler_id=ids["wrestlers"][0]).first()
+        if memory is None:
+            memory = WrestlerMemoryDB(
+                world_id=wid, wrestler_id=ids["wrestlers"][0], tier=MEMORY_TIER_MONTH,
+                period_start=today[:7] + "-01", period_end=today, summary="Route test memory.",
+                source="template", created_date=today,
+            )
+            db.add(memory)
+            db.flush()
+        ids["memory_id"] = memory.id
     ids["bot_token"] = bot["token"]
 
     invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)

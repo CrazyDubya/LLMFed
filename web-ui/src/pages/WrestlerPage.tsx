@@ -1,6 +1,9 @@
+import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api, type WrestlerPageRecord } from '../api/client';
+import CareerSoFar from '../components/CareerSoFar';
+import VoiceBackstoryDrawer from '../components/VoiceBackstoryDrawer';
 import WrestlerLink from '../components/WrestlerLink';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
@@ -17,7 +20,9 @@ function streakText(record: WrestlerPageRecord): string | null {
 /** One wrestler's page: record and streaks, titles, best matches, rivals and allies. */
 export default function WrestlerPage() {
   const { wrestlerId } = useParams<{ wrestlerId: string }>();
-  const back = backTarget(useGame().playerType);
+  const { playerType, wrestlerId: myWrestlerId, federationId } = useGame();
+  const back = backTarget(playerType);
+  const [voiceDrawerOpen, setVoiceDrawerOpen] = useState(false);
   const { data: page, error, isLoading } = useQuery({
     queryKey: ['wrestler-page', wrestlerId],
     queryFn: ({ signal }) => api.getWrestlerPage(wrestlerId!, signal),
@@ -33,6 +38,10 @@ export default function WrestlerPage() {
     );
   }
 
+  const canEditCreative =
+    (!!myWrestlerId && myWrestlerId === page.wrestler_id)
+    || (playerType === 'promoter' && !!federationId && !!page.federation_id && page.federation_id === federationId);
+
   const r = page.record;
   const streak = streakText(r);
   return (
@@ -42,15 +51,26 @@ export default function WrestlerPage() {
           <Link to={back.to} className="text-gray-400 hover:text-gray-200">{back.label}</Link>
           <Link to="/records" className="text-gray-400 hover:text-gray-200">Record book</Link>
         </div>
-        <header>
-          <h1 className="text-2xl font-bold text-amber-400">{page.name}</h1>
-          <p className="text-sm text-gray-400">
-            {[page.alignment, page.federation ?? 'free agent', page.hometown, `popularity ${page.popularity}`]
-              .filter(Boolean).join(' · ')}
-            {page.is_injured && ' · injured'}
-            {page.is_hall_of_famer && ' · Hall of Fame'}
-          </p>
-          {page.finisher && <p className="text-sm text-gray-300 mt-1">Finisher: {page.finisher}</p>}
+        <header className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold text-amber-400">{page.name}</h1>
+            <p className="text-sm text-gray-400">
+              {[page.alignment, page.federation ?? 'free agent', page.hometown, `popularity ${page.popularity}`]
+                .filter(Boolean).join(' · ')}
+              {page.is_injured && ' · injured'}
+              {page.is_hall_of_famer && ' · Hall of Fame'}
+            </p>
+            {page.finisher && <p className="text-sm text-gray-300 mt-1">Finisher: {page.finisher}</p>}
+          </div>
+          {canEditCreative && (
+            <button
+              type="button"
+              onClick={() => setVoiceDrawerOpen(true)}
+              className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wide border border-gray-700 bg-panel text-gray-200 hover:border-amber-500 rounded transition"
+            >
+              Edit Voice &amp; Backstory
+            </button>
+          )}
         </header>
 
         <section aria-label="Record">
@@ -148,7 +168,19 @@ export default function WrestlerPage() {
             </ul>
           </section>
         )}
+
+        {canEditCreative && (
+          <CareerSoFar wrestlerId={page.wrestler_id} editable />
+        )}
       </div>
+      {canEditCreative && (
+        <VoiceBackstoryDrawer
+          wrestlerId={page.wrestler_id}
+          wrestlerName={page.name}
+          open={voiceDrawerOpen}
+          onClose={() => setVoiceDrawerOpen(false)}
+        />
+      )}
     </div>
   );
 }

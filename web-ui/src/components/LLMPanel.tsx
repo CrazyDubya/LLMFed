@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type LLMMode, type LLMUsageReport } from '../api/client';
+import { api, type LLMMode, type LLMSettingsUpdate, type LLMUsageReport } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
-import { LLM_MODES, LLM_MODE_LABELS, formatUsd, llmStatusLine } from '../utils/llm';
+import { LLM_FEATURES, LLM_MODES, LLM_MODE_LABELS, formatUsd, llmStatusLine } from '../utils/llm';
 
 interface LLMPanelProps {
   worldId: string;
+}
+
+function sameOverrides(a: Record<string, boolean>, b: Record<string, boolean>): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every(k => a[k] === b[k]);
 }
 
 export default function LLMPanel({ worldId }: LLMPanelProps) {
@@ -15,6 +22,7 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
   }>({ worldId: null, report: null, error: null });
   const [mode, setMode] = useState<LLMMode>('off');
   const [budget, setBudget] = useState('');
+  const [overrides, setOverrides] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState(false);
@@ -32,6 +40,7 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
         setLoaded({ worldId, report: next, error: null });
         setMode(next.settings.mode);
         setBudget(next.settings.daily_budget_usd == null ? '' : String(next.settings.daily_budget_usd));
+        setOverrides({ ...(next.settings.overrides ?? {}) });
         setSaveError(null);
       })
       .catch(err => {
@@ -45,10 +54,23 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
   const trimmedBudget = budget.trim();
   const parsedBudget = trimmedBudget === '' ? null : Number(trimmedBudget);
   const budgetValid = parsedBudget === null || (Number.isFinite(parsedBudget) && parsedBudget >= 0);
+  const overridesDirty = report !== null && !sameOverrides(overrides, report.settings.overrides ?? {});
   const dirty = report !== null && (
-    mode !== report.settings.mode || parsedBudget !== report.settings.daily_budget_usd
+    mode !== report.settings.mode
+    || parsedBudget !== report.settings.daily_budget_usd
+    || overridesDirty
   );
   const canSave = report !== null && dirty && budgetValid && !saving;
+
+  const setFeatureOverride = (feature: string, value: 'default' | 'on' | 'off') => {
+    setOverrides(prev => {
+      const next = { ...prev };
+      if (value === 'default') delete next[feature];
+      else next[feature] = value === 'on';
+      return next;
+    });
+    setSavedNote(false);
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,16 +80,18 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
     setSaveError(null);
     setSavedNote(false);
     try {
-      await api.updateLLMSettings(
-        worldId,
-        parsedBudget === null
-          ? { mode, clear_daily_budget: true }
-          : { mode, daily_budget_usd: parsedBudget },
-      );
+      const payload: LLMSettingsUpdate = parsedBudget === null
+        ? { mode, clear_daily_budget: true }
+        : { mode, daily_budget_usd: parsedBudget };
+      if (overridesDirty) {
+        payload.overrides = overrides;
+      }
+      await api.updateLLMSettings(worldId, payload);
       const next = await api.getLLMUsage(worldId);
       setLoaded({ worldId, report: next, error: null });
       setMode(next.settings.mode);
       setBudget(next.settings.daily_budget_usd == null ? '' : String(next.settings.daily_budget_usd));
+      setOverrides({ ...(next.settings.overrides ?? {}) });
       setSavedNote(true);
     } catch (err) {
       setSaveError(`Could not save LLM settings: ${getErrorMessage(err)}`);
@@ -76,6 +100,8 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
       setSaving(false);
     }
   };
+
+  const activeOverrideCount = Object.keys(overrides).length;
 
   return (
     <div className="bg-inset border border-gray-800 rounded-lg p-4">
@@ -153,6 +179,43 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
                 : 'Enter an amount of 0 or more, or leave it empty.'}
             </p>
           </div>
+
+          <details className="border border-gray-800 rounded bg-surface/60 px-2.5 py-2" data-testid="llm-feature-overrides">
+            <summary className="cursor-pointer text-xs font-medium text-gray-300 select-none flex items-center justify-between">
+              <span>Per-feature overrides ({LLM_FEATURES.length})</span>
+              {activeOverrideCount > 0 && (
+                <span className="text-[11px] text-amber-400">{activeOverrideCount} custom</span>
+              )}
+            </summary>
+            <ul className="mt-2 space-y-1.5 max-h-56 overflow-y-auto pr-1">
+              {LLM_FEATURES.map(feature => {
+                const current = feature.key in overrides
+                  ? (overrides[feature.key] ? 'on' : 'off')
+                  : 'default';
+                return (
+                  <li key={feature.key} className="flex items-center justify-between gap-2 text-xs">
+                    <label htmlFor={`llm-override-${worldId}-${feature.key}`} className="text-gray-300 truncate">
+                      {feature.label}
+                      {feature.tier === 'full' && (
+                        <span className="ml-1 text-[10px] text-gray-500">(full)</span>
+                      )}
+                    </label>
+                    <select
+                      id={`llm-override-${worldId}-${feature.key}`}
+                      aria-label={`${feature.label} override`}
+                      value={current}
+                      onChange={e => setFeatureOverride(feature.key, e.target.value as 'default' | 'on' | 'off')}
+                      className="bg-panel border border-gray-700 rounded px-1.5 py-0.5 text-xs text-gray-200 focus:border-amber-500 focus:outline-none"
+                    >
+                      <option value="default">Default</option>
+                      <option value="on">On</option>
+                      <option value="off">Off</option>
+                    </select>
+                  </li>
+                );
+              })}
+            </ul>
+          </details>
 
           <div className="text-xs text-gray-500">
             {report.today.calls} LLM {report.today.calls === 1 ? 'call' : 'calls'} today

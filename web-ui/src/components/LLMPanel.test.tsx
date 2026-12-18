@@ -138,3 +138,25 @@ it('shows no price warning when every call was priced', async () => {
   await screen.findByText('Off: this world uses templates.');
   expect(screen.queryByTestId('llm-price-unknown')).toBeNull();
 });
+
+it('persists per-feature override toggles via PUT llm-settings', async () => {
+  const { puts } = stubApi([
+    report({ settings: { mode: 'key_moments', daily_budget_usd: 1, overrides: {} } }),
+    report({ settings: { mode: 'key_moments', daily_budget_usd: 1, overrides: { commentary: false, memory: true } } }),
+  ]);
+  render(<LLMPanel worldId="world-1" />);
+  await screen.findByText('Live: key moments.');
+
+  const commentarySelect = screen.getByLabelText('Commentary booth override');
+  const memorySelect = screen.getByLabelText('Career memories override');
+  fireEvent.change(commentarySelect, { target: { value: 'off' } });
+  fireEvent.change(memorySelect, { target: { value: 'on' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+  expect(await screen.findByText('Saved.')).toBeDefined();
+  expect(puts).toEqual([{
+    mode: 'key_moments',
+    daily_budget_usd: 1,
+    overrides: { commentary: false, memory: true },
+  }]);
+});

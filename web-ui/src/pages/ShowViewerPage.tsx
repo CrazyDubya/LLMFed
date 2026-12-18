@@ -6,7 +6,9 @@ import { backTarget } from '../utils/backTarget';
 import { api, ApiError, type HouseShowReport, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import ChantMeter from '../components/ChantMeter';
+import CommentaryBoothModal from '../components/CommentaryBoothModal';
 import PostMatchInterviewPanel from '../components/PostMatchInterviewPanel';
+import ProvenanceBadge from '../components/ProvenanceBadge';
 import QuarterHourChart from '../components/QuarterHourChart';
 import HouseShowReportPanel from '../components/HouseShowReportPanel';
 import { linesBySpot } from '../utils/commentary';
@@ -84,6 +86,8 @@ export default function ShowViewerPage() {
   const [playByPlay, setPlayByPlay] = useState<Record<string, PlayByPlayState>>({});
   const [expandedMatches, setExpandedMatches] = useState<Record<string, 'highlights' | 'full' | null>>({});
   const [commentaryOff, setCommentaryOff] = useState<Record<string, boolean>>({});
+  const [boothModalOpen, setBoothModalOpen] = useState(false);
+  const [boothSavedNotice, setBoothSavedNotice] = useState<string | null>(null);
   const cardQueryKey = ['show-card', showId];
   const { data, error, isPending } = useQuery<{ show: Show; segments: Segment[]; house_report?: HouseShowReport | null }>({
     queryKey: cardQueryKey,
@@ -118,6 +122,10 @@ export default function ShowViewerPage() {
     ? Object.fromEntries(Object.entries(audience.segments).map(([name, seg]) => [name, seg.population]))
     : null;
   const pendingShow = showData?.is_completed === false && !showData.is_canceled ? showData : null;
+  const canEditBooth = playerType === 'promoter'
+    && !!federationId
+    && !!showData?.federation_id
+    && showData.federation_id === federationId;
 
   useWorldSocket(pendingShow?.world_id ?? null, {
     onMessage: event => {
@@ -236,9 +244,26 @@ export default function ShowViewerPage() {
                 Poster and share page
               </Link>
             )}
+            {canEditBooth && (
+              <button
+                type="button"
+                onClick={() => setBoothModalOpen(true)}
+                className="mt-1 text-xs font-semibold uppercase tracking-wide text-amber-400 hover:text-amber-300 underline-offset-2 hover:underline"
+              >
+                Edit booth
+              </button>
+            )}
           </div>
         </div>
       </header>
+
+      {boothSavedNotice && (
+        <div className="max-w-4xl mx-auto px-6 mt-4">
+          <p role="status" className="bg-amber-950/40 border border-amber-800/60 rounded p-2.5 text-amber-200 text-xs">
+            {boothSavedNotice}
+          </p>
+        </div>
+      )}
 
       {error && (
         <div className="max-w-4xl mx-auto px-6 mt-4">
@@ -405,9 +430,23 @@ export default function ShowViewerPage() {
                               )}
                               {booth && (
                                 <section aria-label="Commentary intro" className="mt-2 space-y-1 text-sm">
-                                  <p className="text-xs text-gray-500">
-                                    On the call: {booth.team.pbp.name} and {booth.team.color.name}
-                                  </p>
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <p className="text-xs text-gray-500">
+                                        On the call: {booth.team.pbp.name} and {booth.team.color.name}
+                                      </p>
+                                      <ProvenanceBadge source={booth.source} />
+                                    </div>
+                                    {canEditBooth && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setBoothModalOpen(true)}
+                                        className="text-[11px] font-semibold uppercase tracking-wide text-amber-400 hover:text-amber-300"
+                                      >
+                                        Edit booth
+                                      </button>
+                                    )}
+                                  </div>
                                   {booth.intro.map((line, i) => (
                                     <p key={i} className="text-gray-300">
                                       <span className="font-semibold text-sky-300">{line.name}:</span> {line.line}
@@ -575,6 +614,16 @@ export default function ShowViewerPage() {
           <PostMatchInterviewPanel showId={showId} />
         )}
       </div>
+      {canEditBooth && federationId && (
+        <CommentaryBoothModal
+          federationId={federationId}
+          open={boothModalOpen}
+          onClose={() => setBoothModalOpen(false)}
+          onSaved={team => setBoothSavedNotice(
+            `Commentary booth updated: ${team.pbp.name} and ${team.color.name}. Subsequent shows will use this booth.`,
+          )}
+        />
+      )}
     </div>
   );
 }

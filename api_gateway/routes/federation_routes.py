@@ -1,14 +1,20 @@
 """Federation routes: federation details, roster, free agents, shows list, championships."""
 
 import logging
-from typing import List, Literal
+from typing import Any, Dict, List, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import and_, case, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import can_read_federation, require_federation_read_access, require_world_write_access
+from api_gateway.dependencies import (
+    can_read_federation,
+    require_federation_read_access,
+    require_world_read_access,
+    require_world_write_access,
+)
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     AudienceCurrent,
@@ -28,6 +34,7 @@ from models.game_models import (
     ShowDB, ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB, GameWrestlerDB,
     ScoutingShortlistEntryDB, WorldDB,
 )
+from game_service import commentary_service
 from game_service.fan_service import fan_base_from_json
 from game_service.show_service import booked_segment_counts
 from game_service.inter_federation_service import create_promoter_offer, get_talent_market
@@ -402,3 +409,100 @@ def api_championship_history(
         )
         for reign, name in rows
     ]
+
+
+# ---------------------------------------------------------------------------
+# Commentary booth
+# ---------------------------------------------------------------------------
+
+class PlayByPlayAnnouncerUpdate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=commentary_service.MAX_ANNOUNCER_NAME_CHARS)
+    style: Literal["measured", "excitable", "old-school"]
+
+    @field_validator("name")
+    @classmethod
+    def _clean_name(cls, v: str) -> str:
+        cleaned = " ".join((v or "").split())
+        if not cleaned:
+            raise ValueError("Play-by-play announcer name cannot be empty")
+        return cleaned
+
+
+class ColorAnnouncerUpdate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=commentary_service.MAX_ANNOUNCER_NAME_CHARS)
+    style: Literal["analytical", "bombastic", "dry"]
+    lean: Literal["heel", "face"]
+
+    @field_validator("name")
+    @classmethod
+    def _clean_name(cls, v: str) -> str:
+        cleaned = " ".join((v or "").split())
+        if not cleaned:
+            raise ValueError("Color announcer name cannot be empty")
+        return cleaned
+
+
+class CommentaryTeamUpdate(BaseModel):
+    pbp: PlayByPlayAnnouncerUpdate
+    color: ColorAnnouncerUpdate
+
+
+@router.get("/federations/{federation_id}/commentary-team")
+def api_get_commentary_team(
+    federation_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """Get a federation's commentary booth team and allowed announcer styles."""
+    try:
+        fed = get_federation(db, federation_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    require_world_read_access(db, current_user, fed.world_id)
+    had_team = fed.commentary_team is not None
+    team = commentary_service.team_for_federation(fed)
+    if not had_team:
+        db.commit()
+    return {
+        "federation_id": fed.id,
+        "team": team,
+        "pbp_styles": list(commentary_service.PBP_STYLES),
+        "color_styles": list(commentary_service.COLOR_STYLES),
+        "leans": list(commentary_service.LEANS),
+    }
+
+
+@router.put("/federations/{federation_id}/commentary-team")
+def api_update_commentary_team(
+    federation_id: str,
+    data: CommentaryTeamUpdate,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """Customize a federation's play-by-play and color commentary booth."""
+    try:
+        fed = get_federation(db, federation_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    if current_user.role != "admin":
+        require_world_write_access(db, current_user, fed.world_id, fed.id)
+    try:
+        team = commentary_service.update_team(
+            fed,
+            pbp_name=data.pbp.name,
+            pbp_style=data.pbp.style,
+            color_name=data.color.name,
+            color_style=data.color.style,
+            color_lean=data.color.lean,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    db.commit()
+    return {
+        "federation_id": fed.id,
+        "team": team,
+        "pbp_styles": list(commentary_service.PBP_STYLES),
+        "color_styles": list(commentary_service.COLOR_STYLES),
+        "leans": list(commentary_service.LEANS),
+    }
+

@@ -161,7 +161,9 @@ def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: Optional[str]) -
     return {
         "wrestler_id": wrestler.id, "world_id": wrestler.world_id, "name": wrestler.name,
         "alignment": wrestler.alignment, "popularity": wrestler.popularity, "hometown": wrestler.hometown,
-        "federation": fed.name if fed else None, "is_injured": bool(wrestler.is_injured),
+        "federation": fed.name if fed else None,
+        "federation_id": fed.id if fed else None,
+        "is_injured": bool(wrestler.is_injured),
         "finisher": wrestler.finisher_name, "is_hall_of_famer": bool(wrestler.is_hall_of_famer),
         "record": {
             "matches": total, "wins": wins, "losses": losses, "draws": draws,

@@ -67,6 +67,7 @@ LAST_NAMES = (
 PBP_STYLES = ("measured", "excitable", "old-school")
 COLOR_STYLES = ("analytical", "bombastic", "dry")
 LEANS = ("heel", "face")
+MAX_ANNOUNCER_NAME_CHARS = 60
 
 _LOCKS = tuple(threading.Lock() for _ in range(64))
 
@@ -109,6 +110,35 @@ def team_for_federation(fed: GameFederationDB) -> Dict[str, Dict[str, str]]:
     if not _valid_team(fed.commentary_team):
         fed.commentary_team = make_team(fed.id)
     return fed.commentary_team
+
+
+def update_team(
+    fed: GameFederationDB,
+    pbp_name: str,
+    pbp_style: str,
+    color_name: str,
+    color_style: str,
+    color_lean: str,
+) -> Dict[str, Dict[str, str]]:
+    """Validate and save a federation's custom commentary booth."""
+    pbp_clean = " ".join((pbp_name or "").split())
+    color_clean = " ".join((color_name or "").split())
+    if not pbp_clean or len(pbp_clean) > MAX_ANNOUNCER_NAME_CHARS:
+        raise ValueError(f"Play-by-play announcer name must be 1-{MAX_ANNOUNCER_NAME_CHARS} characters")
+    if not color_clean or len(color_clean) > MAX_ANNOUNCER_NAME_CHARS:
+        raise ValueError(f"Color announcer name must be 1-{MAX_ANNOUNCER_NAME_CHARS} characters")
+    if pbp_style not in PBP_STYLES:
+        raise ValueError(f"Play-by-play style must be one of {', '.join(PBP_STYLES)}")
+    if color_style not in COLOR_STYLES:
+        raise ValueError(f"Color style must be one of {', '.join(COLOR_STYLES)}")
+    if color_lean not in LEANS:
+        raise ValueError(f"Color lean must be one of {', '.join(LEANS)}")
+    team = {
+        "pbp": {"name": pbp_clean, "style": pbp_style},
+        "color": {"name": color_clean, "style": color_style, "lean": color_lean},
+    }
+    fed.commentary_team = team
+    return team
 
 
 def match_show(db, match: MatchDB) -> Tuple[Optional[ShowDB], Optional[GameFederationDB]]:

@@ -14,6 +14,36 @@ export const LLM_MODE_LABELS: Record<LLMMode, { label: string; help: string }> =
 
 export const LLM_MODES: LLMMode[] = ['off', 'key_moments', 'full'];
 
+export interface LLMFeatureMeta {
+  key: string;
+  label: string;
+  tier: 'key_moments' | 'full';
+}
+
+export const LLM_FEATURES: readonly LLMFeatureMeta[] = [
+  { key: 'agent_voice', label: 'Agent voice', tier: 'key_moments' },
+  { key: 'away_digest', label: 'Away digest', tier: 'key_moments' },
+  { key: 'backstage_talk', label: 'Backstage talks', tier: 'key_moments' },
+  { key: 'booker_assistant', label: 'Booker assistant', tier: 'key_moments' },
+  { key: 'booker_talk', label: 'Booker talks', tier: 'key_moments' },
+  { key: 'business_exec', label: 'Business execs', tier: 'key_moments' },
+  { key: 'commentary', label: 'Commentary booth', tier: 'key_moments' },
+  { key: 'fan_review', label: 'Fan reviews', tier: 'key_moments' },
+  { key: 'hype_package', label: 'Hype packages', tier: 'key_moments' },
+  { key: 'match_finish', label: 'Match finishes', tier: 'key_moments' },
+  { key: 'match_narrative', label: 'Match narratives', tier: 'key_moments' },
+  { key: 'post_match', label: 'Post-match interviews', tier: 'key_moments' },
+  { key: 'press', label: 'Press conference', tier: 'key_moments' },
+  { key: 'promo', label: 'Promos', tier: 'key_moments' },
+  { key: 'promo_judge', label: 'Promo battle judge', tier: 'key_moments' },
+  { key: 'rival_promoter', label: 'Rival promoters', tier: 'key_moments' },
+  { key: 'storyline_booker', label: 'Storyline booker', tier: 'key_moments' },
+  { key: 'world_builder', label: 'World builder', tier: 'key_moments' },
+  { key: 'character_agency', label: 'Daily character agency', tier: 'full' },
+  { key: 'memory', label: 'Career memories', tier: 'full' },
+  { key: 'social', label: 'Social media posts', tier: 'full' },
+];
+
 export function formatUsd(value: number): string {
   return value < 1 && value > 0 ? `$${value.toFixed(4)}` : `$${value.toFixed(2)}`;
 }
