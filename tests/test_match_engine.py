@@ -687,3 +687,179 @@ class TestPostMatchAngle:
         for _ in range(50):
             angle = _generate_post_match_angle(db_session, match, result, participant_states)
             assert angle is None, "Got angle without any stables"
+
+
+class TestUnifiedTickLoop:
+    """Verify the unified MatchSimulator._run_tick_loop across all six modes."""
+
+    def test_tag_draw_forwards_venue_capacity_and_title_prestige(self, monkeypatch):
+        """Tag match time-limit draws must forward venue_capacity and title_prestige."""
+        import random
+        from core_engine import match_rating
+
+        captured = {}
+        real_calculate_rating = match_rating.calculate_rating
+
+        def spy_calculate_rating(*args, **kwargs):
+            captured.update(kwargs)
+            return real_calculate_rating(*args, **kwargs)
+
+        monkeypatch.setattr(match_rating, "calculate_rating", spy_calculate_rating)
+        monkeypatch.setattr(MatchSimulator, "_attempt_finish", lambda *args, **kwargs: None)
+        monkeypatch.setattr(match_rating.random, "uniform", lambda a, b: 0.0)
+
+        def _tag_roster():
+            return [
+                _make_participant("A1", "a1", team=0),
+                _make_participant("A2", "a2", team=0),
+                _make_participant("B1", "b1", team=1),
+                _make_participant("B2", "b2", team=1),
+            ]
+
+        random.seed(42)
+        stadium_sim = MatchSimulator(
+            is_title_match=True,
+            venue_capacity=50000,
+            title_prestige=95,
+        )
+        stadium_result = stadium_sim.simulate(_tag_roster())
+
+        assert stadium_result.finish_type == "time_limit_draw"
+        assert captured["venue_capacity"] == 50000
+        assert captured["title_prestige"] == 95
+
+        random.seed(42)
+        small_sim = MatchSimulator(
+            is_title_match=True,
+            venue_capacity=500,
+            title_prestige=15,
+        )
+        small_result = small_sim.simulate(_tag_roster())
+
+        assert small_result.finish_type == "time_limit_draw"
+        assert stadium_result.match_rating > small_result.match_rating
+
+    @pytest.mark.parametrize("mode", [
+        "singles", "multi_person", "handicap", "tag", "war_games", "elimination_chamber",
+    ])
+    def test_seeded_determinism_across_all_six_modes(self, mode):
+        """All six match modes must produce identical outcomes under the same RNG seed."""
+        import random
+
+        def _run_once():
+            random.seed(123)
+            if mode == "singles":
+                sim = MatchSimulator(planned_winner_id="w1")
+                roster = [_make_participant("A", "w1"), _make_participant("B", "w2")]
+            elif mode == "multi_person":
+                sim = MatchSimulator()
+                roster = [_make_participant(f"W{i}", f"w{i}") for i in range(4)]
+            elif mode == "handicap":
+                sim = MatchSimulator(match_type="handicap")
+                roster = [
+                    _make_participant("Solo", "solo", team=0),
+                    _make_participant("H1", "h1", team=1),
+                    _make_participant("H2", "h2", team=1),
+                ]
+            elif mode == "tag":
+                sim = MatchSimulator()
+                roster = [
+                    _make_participant("A1", "a1", team=0),
+                    _make_participant("A2", "a2", team=0),
+                    _make_participant("B1", "b1", team=1),
+                    _make_participant("B2", "b2", team=1),
+                ]
+            elif mode == "war_games":
+                sim = MatchSimulator(match_type="war_games")
+                roster = (
+                    [_make_participant(f"A{i}", f"a{i}", team=0) for i in range(3)]
+                    + [_make_participant(f"B{i}", f"b{i}", team=1) for i in range(3)]
+                )
+            else:
+                sim = MatchSimulator(match_type="elimination_chamber")
+                roster = [_make_participant(f"W{i}", f"w{i}") for i in range(6)]
+            return sim.simulate(roster)
+
+        first = _run_once()
+        second = _run_once()
+
+        assert first.winner_id == second.winner_id
+        assert first.finish_type == second.finish_type
+        assert first.finish_description == second.finish_description
+        assert first.match_rating == second.match_rating
+        assert first.crowd_heat == second.crowd_heat
+        assert first.duration_ticks == second.duration_ticks
+        assert first.elimination_order == second.elimination_order
+        assert first.order == second.order
+        assert first.story == second.story
+        assert [
+            (s.tick, s.attacker_id, s.defender_id, s.move_name, s.damage, s.is_near_fall, s.is_finish)
+            for s in first.spots
+        ] == [
+            (s.tick, s.attacker_id, s.defender_id, s.move_name, s.damage, s.is_near_fall, s.is_finish)
+            for s in second.spots
+        ]
+
+    @pytest.mark.parametrize(("mode", "expect_interference"), [
+        ("singles", True),
+        ("handicap", True),
+        ("multi_person", False),
+        ("tag", False),
+        ("war_games", False),
+        ("elimination_chamber", False),
+    ])
+    def test_interference_policy_matches_mode_contract(self, monkeypatch, mode, expect_interference):
+        """Only singles and handicap check manager interference inside _run_tick_loop."""
+        import random
+        from core_engine.match_engine import ManagerContext
+
+        called = []
+        real_attempt = MatchSimulator._attempt_interference
+
+        def spy_attempt(self, attacker, defender):
+            called.append((attacker.wrestler_id, defender.wrestler_id))
+            return real_attempt(self, attacker, defender)
+
+        monkeypatch.setattr(MatchSimulator, "_attempt_interference", spy_attempt)
+        random.seed(7)
+
+        if mode == "singles":
+            roster = [_make_participant("A", "w1"), _make_participant("B", "w2")]
+            mgr = ManagerContext("m1", "Slick", "w1", interference_skill=100, cunning=100)
+            sim = MatchSimulator(managers=[mgr])
+        elif mode == "handicap":
+            roster = [
+                _make_participant("Solo", "w1", team=0),
+                _make_participant("H1", "h1", team=1),
+                _make_participant("H2", "h2", team=1),
+            ]
+            mgr = ManagerContext("m1", "Slick", "w1", interference_skill=100, cunning=100)
+            sim = MatchSimulator(match_type="handicap", managers=[mgr])
+        elif mode == "multi_person":
+            roster = [_make_participant(f"W{i}", f"w{i}") for i in range(4)]
+            mgr = ManagerContext("m1", "Slick", "w0", interference_skill=100, cunning=100)
+            sim = MatchSimulator(managers=[mgr])
+        elif mode == "tag":
+            roster = [
+                _make_participant("A1", "a1", team=0),
+                _make_participant("A2", "a2", team=0),
+                _make_participant("B1", "b1", team=1),
+                _make_participant("B2", "b2", team=1),
+            ]
+            mgr = ManagerContext("m1", "Slick", "a1", interference_skill=100, cunning=100)
+            sim = MatchSimulator(managers=[mgr])
+        elif mode == "war_games":
+            roster = (
+                [_make_participant(f"A{i}", f"a{i}", team=0) for i in range(3)]
+                + [_make_participant(f"B{i}", f"b{i}", team=1) for i in range(3)]
+            )
+            mgr = ManagerContext("m1", "Slick", "a0", interference_skill=100, cunning=100)
+            sim = MatchSimulator(match_type="war_games", managers=[mgr])
+        else:
+            roster = [_make_participant(f"W{i}", f"w{i}") for i in range(6)]
+            mgr = ManagerContext("m1", "Slick", "w0", interference_skill=100, cunning=100)
+            sim = MatchSimulator(match_type="elimination_chamber", managers=[mgr])
+
+        sim.simulate(roster)
+        assert bool(called) is expect_interference
+

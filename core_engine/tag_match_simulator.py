@@ -9,7 +9,7 @@ import random
 from typing import List, Dict, Optional
 
 from core_engine.match_constants import (
-    FINISHER_MOMENTUM_THRESHOLD, NEAR_FALL_CHANCE,
+    NEAR_FALL_CHANCE,
     TAG_IN_TICKS_THRESHOLD, TAG_IN_STAMINA_THRESHOLD, TAG_IN_CHANCE,
     TAG_IN_MOMENTUM_BOOST,
     HOT_TAG_TICKS_THRESHOLD, HOT_TAG_HEALTH_THRESHOLD, HOT_TAG_CHANCE,
@@ -20,7 +20,6 @@ from core_engine.match_engine import (
     MatchParticipantState, MatchSpot, MatchResult,
     TAG_DESCRIPTIONS, DOUBLE_TEAM_MOVES,
 )
-from core_engine.match_rating import calculate_rating, calculate_heat
 
 
 def simulate_tag_match(sim, participants: List[MatchParticipantState]) -> MatchResult:
@@ -49,25 +48,20 @@ def simulate_tag_match(sim, participants: List[MatchParticipantState]) -> MatchR
     legal_indices = [0, 0]
     # ticks_in[i] = how long team i's legal man has been in the ring
     ticks_in = [0, 0]
-
-    # Tag matches run slightly longer
-    min_len, max_len = sim.MATCH_LENGTH.get(sim.card_position, (10, 20))
-    target_length = random.randint(min_len + 3, max_len + 5)
-
     # Who's on offense: 0 = teams[0] attacks, 1 = teams[1] attacks
     attacking_team = 0
 
-    while sim.tick < target_length + 10:
-        sim.tick += 1
+    def on_tick_start():
         ticks_in[0] += 1
         ticks_in[1] += 1
 
+    def select_pair():
         atk_team = attacking_team
         def_team = 1 - attacking_team
-        attacker = teams[atk_team][legal_indices[atk_team]]
-        defender = teams[def_team][legal_indices[def_team]]
+        return teams[atk_team][legal_indices[atk_team]], teams[def_team][legal_indices[def_team]]
 
-        # --- Tag-in, hot tag, and double-team opportunities ---
+    def pre_spot(attacker, defender):
+        nonlocal attacking_team
         result = tag_team_action(
             sim, teams, legal_indices, ticks_in, attacking_team,
             attacker, defender,
@@ -75,40 +69,22 @@ def simulate_tag_match(sim, participants: List[MatchParticipantState]) -> MatchR
         if result is not None:
             action_type, attacker, defender, attacking_team = result
             if action_type == "double_team":
-                continue  # Double-team already applied; skip normal spot
+                return False
+            return attacker, defender
+        return None
 
-        # --- Normal spot ---
-        spot = sim._generate_spot(attacker, defender)
-        sim.spots.append(spot)
-        sim._apply_spot(spot, attacker, defender)
-
-        if not attacker.finisher_available and attacker.momentum > FINISHER_MOMENTUM_THRESHOLD:
-            attacker.finisher_available = True
-
-        if sim.tick >= target_length - 3:
-            finish_spot = sim._attempt_finish(attacker, defender)
-            if finish_spot:
-                sim.spots.append(finish_spot)
-                return sim._build_result(finish_spot, attacker, defender, participants)
-
-        if sim.tick > target_length * 0.6 and random.random() < NEAR_FALL_CHANCE:
-            near_fall = sim._near_fall(attacker, defender)
-            if near_fall:
-                sim.spots.append(near_fall)
-
+    def on_tick_end(attacker, defender):
+        nonlocal attacking_team
         if sim._should_switch_control(attacker, defender):
             attacking_team = 1 - attacking_team
 
-    return MatchResult(
-        winner_id=None,
-        finish_type="time_limit_draw",
-        finish_description="The tag team match ends in a time limit draw!",
-        match_rating=calculate_rating(sim.spots, sim.is_title_match, sim.rivalry_heat,
-                                      sim._interference_happened, sim.stipulation,
-                                      sim.show_momentum, sim.tick, participants),
-        crowd_heat=calculate_heat(sim.spots, sim.show_momentum, sim.rivalry_heat),
-        duration_ticks=sim.tick,
-        spots=sim.spots,
+    return sim._run_tick_loop(
+        participants, length_offsets=(3, 5), length_floor=0, tick_margin=10, allow_interference=False,
+        near_fall_threshold=0.6, near_fall_chance=NEAR_FALL_CHANCE, near_fall_before_finish=False, rng=random,
+        on_tick_start=on_tick_start, select_pair=select_pair, pre_spot=pre_spot, on_tick_end=on_tick_end,
+        fallback=lambda: sim._build_fallback_result(
+            participants, finish_description="The tag team match ends in a time limit draw!",
+        ),
     )
 
 
