@@ -17,6 +17,7 @@ import SchedulerControls from '../components/SchedulerControls';
 import PPVCalendarPanel from '../components/PPVCalendarPanel';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
+import { PageShell } from '../components/ui';
 
 const pageSize = 25;
 const pageButtonClass = 'rounded border border-gray-800 bg-panel px-3 py-1 text-gray-300 hover:border-gray-600 disabled:opacity-50';
@@ -128,26 +129,28 @@ function ShowsHub({ worldId }: { worldId: string }) {
     },
   });
 
-  return (
-    <div className="min-h-screen bg-surface">
-      {/* Header */}
-      <header className="bg-panel border-b border-gray-800 px-6 py-4">
-        <div className="max-w-6xl mx-auto flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-amber-400">Shows Hub</h1>
-            <p className="text-sm text-gray-500">
-              All wrestling shows across the universe
-              <span className={`ml-2 inline-flex items-center gap-1 ${connected ? 'text-green-500' : 'text-red-500'}`}>
-                <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`} />
-                {connected ? 'LIVE' : 'OFFLINE'}
-              </span>
-            </p>
-          </div>
-          <Link to={back.to} className="inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
-            {back.label}
-          </Link>
+  const header = (
+    <header className="bg-panel border-b border-gray-800 px-6 py-4">
+      <div className="max-w-6xl mx-auto flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-amber-400">Shows Hub</h1>
+          <p className="text-sm text-gray-500">
+            All wrestling shows across the universe
+            <span className={`ml-2 inline-flex items-center gap-1 ${connected ? 'text-green-500' : 'text-red-500'}`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`} />
+              {connected ? 'LIVE' : 'OFFLINE'}
+            </span>
+          </p>
         </div>
-      </header>
+        <Link to={back.to} className="inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
+          {back.label}
+        </Link>
+      </div>
+    </header>
+  );
+
+  return (
+    <PageShell header={header}>
 
       <div className="max-w-6xl mx-auto px-6 mt-6">
         <PPVCalendarPanel
@@ -355,12 +358,12 @@ function ShowsHub({ worldId }: { worldId: string }) {
           </div>
 
           {/* Sidebar */}
-          <div className="space-y-4">
+          <aside aria-label="Show activity" className="space-y-4">
             <SchedulerControls />
             <LiveFeed events={eventLog} connected={connected} />
-          </div>
+          </aside>
         </div>
       </div>
-    </div>
+    </PageShell>
   );
 }

@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { AlignmentBadge, Button, Card, CheckboxList, ConfirmButton, EmptyState, Field, HeatBar, RoleBadge, Skeleton, Tabs, tabPanelProps } from '.';
+import { AlignmentBadge, Button, Card, CheckboxList, ConfirmButton, EmptyState, Field, HeatBar, PageShell, RoleBadge, Skeleton, SkipLink, Tabs, tabPanelProps } from '.';
 
 afterEach(cleanup);
 
@@ -164,4 +164,42 @@ it('ConfirmButton asks first, focuses Cancel, and goes ahead only on the second 
   fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]);
   expect(onConfirm).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('group', { name: 'Confirm' })).toBeNull();
+});
+
+it('SkipLink targets #main-content and reveals itself on focus with poster tokens', () => {
+  render(<SkipLink />);
+  const link = screen.getByRole('link', { name: 'Skip to main content' });
+  expect(link.getAttribute('href')).toBe('#main-content');
+  expect(link.className).toContain('sr-only');
+  expect(link.className).toContain('focus:not-sr-only');
+  expect(link.className).toContain('focus:fixed');
+  expect(link.className).toContain('focus:z-50');
+  expect(link.className).toContain('bg-accent');
+  expect(link.className).toContain('text-white');
+  expect(link.className).toContain('border-paper');
+  expect(link.className).toContain('shadow-poster-sm');
+});
+
+it('PageShell renders SkipLink, optional header outside main, main with id/tabIndex, and optional aside', () => {
+  render(
+    <PageShell
+      header={<header><h1>Show</h1></header>}
+      aside={<p>Activity</p>}
+      asideLabel="Show activity"
+    >
+      <p>Body</p>
+    </PageShell>,
+  );
+
+  const skip = screen.getByRole('link', { name: 'Skip to main content' });
+  const banner = screen.getByRole('banner');
+  const main = screen.getByRole('main');
+  const complementary = screen.getByRole('complementary', { name: 'Show activity' });
+
+  expect(skip.getAttribute('href')).toBe('#main-content');
+  expect(main.id).toBe('main-content');
+  expect(main.tabIndex).toBe(-1);
+  expect(main.contains(banner)).toBe(false);
+  expect(main.textContent).toContain('Body');
+  expect(complementary.textContent).toContain('Activity');
 });

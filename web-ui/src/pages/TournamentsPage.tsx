@@ -6,6 +6,7 @@ import { api, type Tournament, type TournamentBout, type TournamentFormat } from
 import { useGame } from '../context/GameContext';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import { getErrorMessage } from '../utils/errors';
+import { PageShell } from '../components/ui';
 
 type Scope = { worldId: string; federationId: string };
 const PAGE_SIZE = 20;
@@ -89,7 +90,7 @@ function TournamentHub({ scope }: { scope: Scope }) {
   }
 
   return (
-    <main className={frame}>
+    <PageShell mainClassName={frame}>
       <Link to="/promoter" className={link}>← Promoter dashboard</Link>
       <h1 className="text-3xl font-bold text-amber-300">Tournaments</h1>
       <p className="text-gray-400">Seed your roster, book bouts on your shows, and follow the results round by round.</p>
@@ -177,7 +178,7 @@ function TournamentHub({ scope }: { scope: Scope }) {
           </button>
         </form>
       </div>
-    </main>
+    </PageShell>
   );
 }
 
@@ -270,15 +271,15 @@ function Bracket({ scope, id }: { scope: Scope; id: string }) {
     }
   }
 
-  if (!cup) return <main className={frame}>
+  if (!cup) return <PageShell mainClassName={frame}>
     {detail.isPending ? <p role="status">Loading bracket…</p>
       : <p role="alert">Could not load this tournament. <Link to="/tournaments" className={link}>Back to tournaments</Link></p>}
-  </main>;
+  </PageShell>;
 
   const entrants = new Map(cup.participants.map(p => [p.wrestler_id, p]));
   const league = cup.format === 'round_robin';
   return (
-    <main className={frame}>
+    <PageShell mainClassName={frame}>
       <Link to="/tournaments" className={link}>← Tournaments</Link>
       <header className="rounded-xl border border-amber-900 bg-panel p-6">
         <p className="text-sm font-semibold uppercase tracking-wider text-amber-300">{formats[cup.format]} · {cup.participant_count} entrants</p>
@@ -336,6 +337,6 @@ function Bracket({ scope, id }: { scope: Scope; id: string }) {
           </section>
         ))}
       </div>
-    </main>
+    </PageShell>
   );
 }

@@ -23,7 +23,7 @@ import MultiplayerPanel from '../components/MultiplayerPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import PromoBattlePanel from '../components/PromoBattlePanel';
 import HistoryPanel from '../components/HistoryPanel';
-import { Tabs, tabPanelProps } from '../components/ui';
+import { PageShell, Tabs, tabPanelProps } from '../components/ui';
 import NotificationBell from '../components/NotificationBell';
 
 const goalLabels = new Map([
@@ -163,55 +163,61 @@ export default function WrestlerDashboard() {
   );
 
   if (!worldId || !wrestlerId) {
-    return <div className="p-8 text-center text-gray-400">No active game. <button onClick={() => navigate('/setup')} className="text-amber-400">Start a new game</button></div>;
+    return (
+      <PageShell mainClassName="p-8 text-center text-gray-400">
+        No active game. <button onClick={() => navigate('/setup')} className="text-amber-400">Start a new game</button>
+      </PageShell>
+    );
   }
 
   const goals = careerGoals?.wrestlerId === wrestlerId ? careerGoals.goals : undefined;
 
-  return (
-    <div className="min-h-screen bg-surface">
-      {/* Header */}
-      <header className="bg-panel border-b border-gray-800 px-4 sm:px-6 py-4">
-        <div className="max-w-7xl mx-auto flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-amber-400">{wrestler?.name || <span className="inline-block h-6 w-48 animate-pulse rounded bg-gray-800 align-middle"><span className="sr-only">Loading</span></span>}</h1>
-            <p className="text-sm text-gray-400">
-              Wrestler Mode | {worldData?.current_game_date || '...'} |
-              Popularity: {wrestler?.popularity || 0} |
-              {wrestler?.alignment && <span className={wrestler.alignment === 'face' ? ' text-blue-400' : wrestler.alignment === 'heel' ? ' text-red-400' : ' text-gray-400'}> {wrestler.alignment.toUpperCase()}</span>}
-              <span className={`ml-2 inline-flex items-center gap-1 ${wsConnected ? 'text-green-500' : 'text-red-500'}`}>
-                <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`} />
-                {wsConnected ? 'LIVE' : 'OFFLINE'}
-              </span>
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 whitespace-nowrap sm:gap-4">
-            <span className={`basis-full text-sm sm:basis-auto ${wrestler?.condition > 70 ? 'text-green-400' : wrestler?.condition > 40 ? 'text-yellow-400' : 'text-red-400'}`}>
-              Condition: {wrestler?.condition || 0}%
+  const header = (
+    <header className="bg-panel border-b border-gray-800 px-4 sm:px-6 py-4">
+      <div className="max-w-7xl mx-auto flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-amber-400">{wrestler?.name || <span className="inline-block h-6 w-48 animate-pulse rounded bg-gray-800 align-middle"><span className="sr-only">Loading</span></span>}</h1>
+          <p className="text-sm text-gray-400">
+            Wrestler Mode | {worldData?.current_game_date || '...'} |
+            Popularity: {wrestler?.popularity || 0} |
+            {wrestler?.alignment && <span className={wrestler.alignment === 'face' ? ' text-blue-400' : wrestler.alignment === 'heel' ? ' text-red-400' : ' text-gray-400'}> {wrestler.alignment.toUpperCase()}</span>}
+            <span className={`ml-2 inline-flex items-center gap-1 ${wsConnected ? 'text-green-500' : 'text-red-500'}`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`} />
+              {wsConnected ? 'LIVE' : 'OFFLINE'}
             </span>
-            {canAdvance && (
-              <>
-                <button
-                  onClick={() => advanceManually(1)}
-                  disabled={dayActionPending}
-                  className="px-3 sm:px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
-                >
-                  {advancing ? 'Advancing...' : 'Next Day'}
-                </button>
-                <button
-                  onClick={() => advanceManually(7)}
-                  disabled={dayActionPending}
-                  className="px-3 sm:px-4 py-2 bg-amber-700 hover:bg-amber-600 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
-                >
-                  Next Week
-                </button>
-              </>
-            )}
-            <NotificationBell />
-            <button onClick={exitGame} className="px-2 py-2 text-gray-500 hover:text-gray-300 text-sm sm:px-0 sm:py-0">Exit</button>
-          </div>
+          </p>
         </div>
-      </header>
+        <div className="flex flex-wrap items-center gap-2 whitespace-nowrap sm:gap-4">
+          <span className={`basis-full text-sm sm:basis-auto ${wrestler?.condition > 70 ? 'text-green-400' : wrestler?.condition > 40 ? 'text-yellow-400' : 'text-red-400'}`}>
+            Condition: {wrestler?.condition || 0}%
+          </span>
+          {canAdvance && (
+            <>
+              <button
+                onClick={() => advanceManually(1)}
+                disabled={dayActionPending}
+                className="px-3 sm:px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
+              >
+                {advancing ? 'Advancing...' : 'Next Day'}
+              </button>
+              <button
+                onClick={() => advanceManually(7)}
+                disabled={dayActionPending}
+                className="px-3 sm:px-4 py-2 bg-amber-700 hover:bg-amber-600 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
+              >
+                Next Week
+              </button>
+            </>
+          )}
+          <NotificationBell />
+          <button onClick={exitGame} className="px-2 py-2 text-gray-500 hover:text-gray-300 text-sm sm:px-0 sm:py-0">Exit</button>
+        </div>
+      </div>
+    </header>
+  );
+
+  return (
+    <PageShell header={header}>
 
       {error && (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-4">
@@ -468,6 +474,6 @@ export default function WrestlerDashboard() {
           </div>
         </div>
       </div>
-    </div>
+    </PageShell>
   );
 }

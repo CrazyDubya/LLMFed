@@ -189,6 +189,8 @@ it('tabs to completed and upcoming show cards and opens the focused show with En
   await screen.findByRole('heading', { name: completed.name });
 
   await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Skip to main content' }));
+  await user.tab();
   expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Back to your worlds' }));
   for (const name of [/All/, /Completed/, /Upcoming/]) {
     await user.tab();

@@ -46,7 +46,7 @@ import RenewalsPanel from '../components/RenewalsPanel';
 import DealsPanel from '../components/DealsPanel';
 import LockerRoomTab from './promoter-tabs/LockerRoomTab';
 import CreativeTab from './promoter-tabs/CreativeTab';
-import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge, Skeleton } from '../components/ui';
+import { AlignmentBadge, CheckboxList, HeatBar, PageShell, RoleBadge, Skeleton } from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
 import PromoBattlePanel from '../components/PromoBattlePanel';
 import HistoryPanel from '../components/HistoryPanel';
@@ -132,7 +132,11 @@ export default function PromoterDashboard() {
   }
 
   if (!worldId || !federationId) {
-    return <div className="p-8 text-center text-gray-400">No active game. <button onClick={() => navigate('/setup')} className="text-amber-400">Start a new game</button></div>;
+    return (
+      <PageShell mainClassName="p-8 text-center text-gray-400">
+        No active game. <button onClick={() => navigate('/setup')} className="text-amber-400">Start a new game</button>
+      </PageShell>
+    );
   }
 
   const header = (

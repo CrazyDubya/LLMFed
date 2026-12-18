@@ -5,6 +5,7 @@ import WrestlerLink from '../components/WrestlerLink';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 import { useGame } from '../context/GameContext';
+import { PageShell } from '../components/ui';
 
 const STREAK_WORD = { win: 'won', loss: 'lost', draw: 'drew' } as const;
 
@@ -24,19 +25,19 @@ export default function WrestlerPage() {
     enabled: !!wrestlerId,
   });
 
-  if (isLoading) return <div className="min-h-screen bg-surface p-6 text-gray-400">Loading the wrestler…</div>;
+  if (isLoading) return <PageShell mainClassName="p-6 text-gray-400">Loading the wrestler…</PageShell>;
   if (error || !page) {
     return (
-      <div className="min-h-screen bg-surface p-6">
+      <PageShell mainClassName="p-6">
         <p role="alert" className="text-red-400 text-sm">{error ? getErrorMessage(error) : 'Wrestler not found.'}</p>
-      </div>
+      </PageShell>
     );
   }
 
   const r = page.record;
   const streak = streakText(r);
   return (
-    <div className="min-h-screen bg-surface">
+    <PageShell>
       <div className="max-w-3xl mx-auto px-4 py-6 sm:px-6 space-y-5">
         <div className="flex justify-between text-sm">
           <Link to={back.to} className="text-gray-400 hover:text-gray-200">{back.label}</Link>
@@ -149,6 +150,6 @@ export default function WrestlerPage() {
           </section>
         )}
       </div>
-    </div>
+    </PageShell>
   );
 }

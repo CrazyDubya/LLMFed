@@ -7,7 +7,7 @@ import { api, type Player, type PlayerOptions } from '../api/client';
 import InviteJoin from '../components/InviteJoin';
 import WorldStartPicker, { type WorldStart } from '../components/WorldStartPicker';
 import { HISTORY_CHOICES } from '../utils/history';
-import { EmptyState, Tabs, tabPanelProps } from '../components/ui';
+import { EmptyState, PageShell, Tabs, tabPanelProps } from '../components/ui';
 import { inviteCodeFrom } from '../utils/inviteLink';
 import { getErrorMessage } from '../utils/errors';
 
@@ -186,16 +186,21 @@ export default function GameSetupPage() {
     }
   };
 
-  return (
-    <div className="min-h-screen bg-surface p-8">
-      <div className="max-w-2xl mx-auto">
-        <div className="flex justify-between items-center mb-8">
-          <h1 className="text-3xl font-bold text-amber-400">Your Worlds</h1>
-          <div className="flex items-center gap-4">
-            <span className="text-gray-400">{user?.username}</span>
-            <button onClick={logout} className="text-sm text-gray-500 hover:text-gray-300">Logout</button>
-          </div>
+  const header = (
+    <header className="px-8 pt-8">
+      <div className="max-w-2xl mx-auto flex justify-between items-center mb-8">
+        <h1 className="text-3xl font-bold text-amber-400">Your Worlds</h1>
+        <div className="flex items-center gap-4">
+          <span className="text-gray-400">{user?.username}</span>
+          <button onClick={logout} className="text-sm text-gray-500 hover:text-gray-300">Logout</button>
         </div>
+      </div>
+    </header>
+  );
+
+  return (
+    <PageShell header={header} mainClassName="px-8 pb-8">
+      <div className="max-w-2xl mx-auto">
 
         {step === 'mode' && (
           <Tabs
@@ -562,6 +567,6 @@ export default function GameSetupPage() {
         )}
         </div>
       </div>
-    </div>
+    </PageShell>
   );
 }
