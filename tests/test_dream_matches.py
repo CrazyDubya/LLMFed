@@ -3,7 +3,7 @@
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -12,6 +12,7 @@ from api_gateway.main import app
 from api_gateway.security import create_access_token
 from game_service import dream_match_service as dreams
 from game_service import snapshot_service
+from models.core_models import SnapshotDB
 from models.db_models import Base
 from models.game_models import (
     DreamMatchDB, GameFederationDB, GameWrestlerDB, MatchDB, PlayerDB, UserDB, WorldDB, WrestlerRelationshipDB,
@@ -163,6 +164,132 @@ def test_seeded_worlds_call_it_the_same_way():
 
 def test_checkpoints_and_branches_leave_them_out():
     assert "dream_matches" not in snapshot_service._model_classes_by_table()
+
+
+def test_checkpoint_wrestler_index_shape_and_deferred_loading(tmp_path):
+    db_path = tmp_path / "indexed.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    try:
+        with Session() as db:
+            _setup(db, seed=99)
+            snap = snapshot_service.save_snapshot(db, "main", name="Indexed")
+            snap_id = snap.id
+            assert isinstance(snap.wrestler_index, dict)
+            assert set(snap.wrestler_index.keys()) == {"wrestlers", "stats"}
+            assert set(snap.wrestler_index["wrestlers"].keys()) == {"ace", "brick", "cole", "dex"}
+            for w in snap.wrestler_index["wrestlers"].values():
+                assert set(w.keys()) <= set(snapshot_service.WRESTLER_INDEX_FIELDS)
+                assert "popularity" not in w and "world_id" not in w
+            assert set(snap.wrestler_index["stats"].keys()) == {"ace", "brick", "cole", "dex"}
+            for st in snap.wrestler_index["stats"].values():
+                assert set(st.keys()) == set(dreams.STAT_KEYS)
+
+        executed_sql = []
+
+        def _capture_sql(_conn, _cursor, statement, _parameters, _context, _executemany):
+            executed_sql.append(statement)
+
+        event.listen(engine, "before_cursor_execute", _capture_sql)
+        try:
+            # Roster and run on indexed checkpoint never load world_snapshots.data
+            with Session() as db:
+                listing = dreams.roster(db, "u1", f"snapshot:{snap_id}")
+                assert [w["id"] for w in listing["wrestlers"]] == ["ace", "brick", "cole", "dex"]
+                row = dreams.run(db, "u1", "main", "singles", [
+                    {"source": f"snapshot:{snap_id}", "wrestler_id": "ace"},
+                    {"source": f"snapshot:{snap_id}", "wrestler_id": "brick"},
+                ])
+                assert row.spots and row.winner_keys
+            assert not any("world_snapshots.data" in sql for sql in executed_sql)
+
+            # Listing/metadata queries defer both data and wrestler_index
+            executed_sql.clear()
+            with Session() as db:
+                dreams.sources(db, "u1", "main")
+                snapshot_service.list_snapshots(db, ["main"])
+                snapshot_service.get_snapshot(db, snap_id, include_data=False)
+            assert not any("world_snapshots.data" in sql for sql in executed_sql)
+            assert not any("world_snapshots.wrestler_index" in sql for sql in executed_sql)
+
+            # Unauthorized access fails before touching snapshot.data
+            executed_sql.clear()
+            with Session() as db:
+                with pytest.raises(LookupError):
+                    dreams.roster(db, "u2", f"snapshot:{snap_id}")
+            assert not any("world_snapshots.data" in sql for sql in executed_sql)
+        finally:
+            event.remove(engine, "before_cursor_execute", _capture_sql)
+
+        # Even if SnapshotDB.data is corrupt, indexed reads succeed without touching data
+        with Session() as db:
+            row = db.get(SnapshotDB, snap_id)
+            row.data = b"not-gzip"
+            db.commit()
+        with Session() as db:
+            listing = dreams.roster(db, "u1", f"snapshot:{snap_id}")
+            assert [w["id"] for w in listing["wrestlers"]] == ["ace", "brick", "cole", "dex"]
+    finally:
+        engine.dispose()
+
+
+def test_checkpoint_indexed_matches_legacy_fallback_and_errors(tmp_path):
+    db_path = tmp_path / "parity.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    try:
+        with Session() as db:
+            _setup(db, seed=99)
+            # Add a wrestler without stats to verify missing-stats error parity
+            db.add(GameWrestlerDB(id="nostats", world_id="main", name="NoStats"))
+            db.flush()
+            snap = snapshot_service.save_snapshot(db, "main", name="Era 1")
+            snap_id = snap.id
+
+        def _exercise():
+            with Session() as db:
+                listing = dreams.roster(db, "u1", f"snapshot:{snap_id}")
+                match = dreams.run(db, "u1", "main", "singles", [
+                    {"source": f"snapshot:{snap_id}", "wrestler_id": "brick"},
+                    {"source": f"snapshot:{snap_id}", "wrestler_id": "ace"},
+                ])
+                with pytest.raises(dreams.DreamMatchError, match="isn't in"):
+                    dreams._open(db, "u1", f"snapshot:{snap_id}").load(db, "missing")
+                with pytest.raises(dreams.DreamMatchError, match="has no ring stats"):
+                    dreams._open(db, "u1", f"snapshot:{snap_id}").load(db, "nostats")
+                result = (
+                    listing,
+                    match.winner_keys,
+                    match.finish_type,
+                    match.match_rating,
+                    [s["move"] for s in match.spots],
+                )
+                db.rollback()
+                return result
+
+        indexed_result = _exercise()
+
+        # Simulate a legacy pre-migration checkpoint with NULL wrestler_index
+        with Session() as db:
+            db.get(SnapshotDB, snap_id).wrestler_index = None
+            db.commit()
+
+        legacy_result = _exercise()
+        assert indexed_result == legacy_result
+
+        # Legacy fallback must not mutate wrestler_index on the row
+        with Session() as db:
+            assert db.get(SnapshotDB, snap_id).wrestler_index is None
+            # Corrupt data on legacy fallback raises DreamMatchError
+            db.get(SnapshotDB, snap_id).data = b"corrupt-bytes"
+            db.commit()
+        with Session() as db:
+            with pytest.raises(dreams.DreamMatchError, match="couldn't be read"):
+                dreams.roster(db, "u1", f"snapshot:{snap_id}")
+    finally:
+        engine.dispose()
 
 
 @pytest_asyncio.fixture

@@ -21,6 +21,7 @@ CHECKPOINTS_REVISION = "f3a8c2d91045"
 CHAINED_HEAD = "a4c7e2f19b83"
 MEMORY_REVISION = "c5d18e2a7f34"
 REPAIR_REVISION = "2ad71a0cb6e4"
+DREAM_MATCHES_REVISION = "e3b8f1a6c2d9"
 
 
 def alembic(db_url, *args):
@@ -161,7 +162,7 @@ def test_upgrade_fresh_database(tmp_path, driver):
     assert_at_single_head(db_url, db_path)
     with sqlite3.connect(db_path) as db:
         assert db.execute("SELECT id FROM audit_log").fetchall() == []
-        assert db.execute("SELECT id FROM world_snapshots").fetchall() == []
+        assert db.execute("SELECT id, wrestler_index FROM world_snapshots").fetchall() == []
         assert db.execute("SELECT audience_impact FROM shows").fetchall() == []
         assert db.execute("SELECT fan_base_snapshot FROM game_federations").fetchall() == []
         assert db.execute("SELECT federation_id, wrestler_id FROM scouting_shortlist_entries").fetchall() == []
@@ -282,3 +283,35 @@ def test_upgrade_master_database(tmp_path, revision):
             assert db.execute("SELECT id, win_streak FROM game_wrestlers ORDER BY id").fetchall() == [
                 ("active", 3), ("legacy", 0)
             ]
+
+
+def test_snapshot_wrestler_index_upgrade_and_downgrade(tmp_path):
+    db_path = tmp_path / "wrestler-index.db"
+    db_url = f"sqlite:///{db_path}"
+    alembic(db_url, "upgrade", DREAM_MATCHES_REVISION)
+    with sqlite3.connect(db_path) as db:
+        db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
+        db.execute(
+            "INSERT INTO world_snapshots "
+            "(id, world_id, table_counts, data, created_at) "
+            "VALUES ('legacy-snap', 'world', '{}', X'AB', CURRENT_TIMESTAMP)"
+        )
+
+    alembic(db_url, "upgrade", "head")
+    assert_at_single_head(db_url, db_path)
+    with sqlite3.connect(db_path) as db:
+        assert db.execute(
+            "SELECT id, wrestler_index, data FROM world_snapshots WHERE id = 'legacy-snap'"
+        ).fetchall() == [("legacy-snap", None, b"\xab")]
+        db.execute(
+            "UPDATE world_snapshots SET wrestler_index = ? WHERE id = 'legacy-snap'",
+            ('{"wrestlers": {}, "stats": {}}',),
+        )
+
+    alembic(db_url, "downgrade", DREAM_MATCHES_REVISION)
+    with sqlite3.connect(db_path) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(world_snapshots)")}
+        assert "wrestler_index" not in columns
+        assert db.execute("SELECT id, data FROM world_snapshots").fetchall() == [
+            ("legacy-snap", b"\xab")
+        ]
