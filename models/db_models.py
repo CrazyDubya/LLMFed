@@ -6,7 +6,7 @@ federation simulator.
 """
 
 from sqlalchemy import Boolean, Column, String, Integer, DateTime, JSON, ForeignKey, Text, Index
-from sqlalchemy.orm import relationship, declarative_base
+from sqlalchemy.orm import DeclarativeBase, relationship
 from datetime import datetime, timezone
 import uuid
 
@@ -15,7 +15,8 @@ def _utc_now():
     return datetime.now(timezone.utc)
 
 
-Base = declarative_base()
+class Base(DeclarativeBase):
+    pass
 
 
 class AgentDB(Base):
