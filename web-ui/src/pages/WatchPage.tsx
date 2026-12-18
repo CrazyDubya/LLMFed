@@ -123,7 +123,13 @@ export default function WatchPage() {
             <h1 className="text-2xl font-bold text-amber-400">{world.data?.name ?? 'Shared world'}</h1>
             {world.data && <p className="text-sm text-gray-400">{world.data.current_game_date}</p>}
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to={`/records?world=${encodeURIComponent(worldId)}`}
+              className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-amber-300 text-sm rounded"
+            >
+              Record Book
+            </Link>
             <button
               type="button"
               onClick={() => navigate('/setup')}

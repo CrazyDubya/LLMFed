@@ -6,7 +6,7 @@
  * attendance, and financials.  Looks like a real wrestling results site.
  */
 
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate } from 'react-router-dom';
 import { api, type ShowStatus } from '../api/client';
@@ -15,6 +15,7 @@ import { useWorldSocket } from '../hooks/useWorldSocket';
 import LiveFeed from '../components/LiveFeed';
 import SchedulerControls from '../components/SchedulerControls';
 import PPVCalendarPanel from '../components/PPVCalendarPanel';
+import DreamMatchDrawer from '../components/DreamMatchDrawer';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 
@@ -49,6 +50,8 @@ function ShowsHub({ worldId }: { worldId: string }) {
   const tickBurst = useRef<TickBurst | null>(null);
   const [filter, setFilter] = useState<ShowStatus>('all');
   const [page, setPage] = useState(0);
+  const [dreaming, setDreaming] = useState(false);
+  const closeDream = useCallback(() => setDreaming(false), []);
   // A promoter starts on their own shows; everyone else's are a pick away.
   const [promotionFilter, setPromotionFilter] = useState(ownFederation ?? '');
   const promotions = useQuery({
@@ -132,7 +135,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
     <div className="min-h-screen bg-surface">
       {/* Header */}
       <header className="bg-panel border-b border-gray-800 px-6 py-4">
-        <div className="max-w-6xl mx-auto flex items-center justify-between">
+        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold text-amber-400">Shows Hub</h1>
             <p className="text-sm text-gray-500">
@@ -143,11 +146,24 @@ function ShowsHub({ worldId }: { worldId: string }) {
               </span>
             </p>
           </div>
-          <Link to={back.to} className="inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
-            {back.label}
-          </Link>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link to="/records" className="inline-flex min-h-11 items-center text-sm text-amber-300 hover:text-amber-200 hover:underline">
+              Record Book
+            </Link>
+            <button
+              type="button"
+              onClick={() => setDreaming(true)}
+              className="px-3 py-1.5 border border-gray-700 hover:border-amber-600 text-gray-200 text-sm rounded transition"
+            >
+              Dream Match
+            </button>
+            <Link to={back.to} className="inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
+              {back.label}
+            </Link>
+          </div>
         </div>
       </header>
+      {dreaming && <DreamMatchDrawer worldId={worldId} onClose={closeDream} />}
 
       <div className="max-w-6xl mx-auto px-6 mt-6">
         <PPVCalendarPanel

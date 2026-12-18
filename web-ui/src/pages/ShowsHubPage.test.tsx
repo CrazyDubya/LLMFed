@@ -189,6 +189,11 @@ it('tabs to completed and upcoming show cards and opens the focused show with En
   await screen.findByRole('heading', { name: completed.name });
 
   await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Record Book' }));
+  expect(document.activeElement?.getAttribute('href')).toBe('/records');
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Dream Match' }));
+  await user.tab();
   expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Back to your worlds' }));
   for (const name of [/All/, /Completed/, /Upcoming/]) {
     await user.tab();
@@ -486,4 +491,25 @@ it('opens on a promoter\'s own shows, flags an empty card and goes back to their
   await user.selectOptions(promotion, '');
   expect(await screen.findByRole('link', { name: /Rival Rumble.*NO MATCHES YET/ })).toBeDefined();
   expect(screen.queryByRole('link', { name: 'Build card: Rival Rumble' })).toBeNull();
+});
+
+it('opens DreamMatchDrawer from the Shows Hub header', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/auth/me') return Response.json({ id: 'booker', username: 'booker' });
+    if (path === calendarPath) return Response.json({ current_game_date: '2026-01-15', events: [] });
+    if (path.endsWith('/federations')) return Response.json([]);
+    if (path === '/scheduler/status') return Response.json({ running: false });
+    if (path === '/game/worlds/world-1/dream-matches') {
+      return Response.json({ formats: [{ key: 'singles', label: 'Singles', size: 2 }], sources: [], history: [] });
+    }
+    return Response.json({ shows: [], counts: { all: 0, completed: 0, upcoming: 0 } });
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  localStorage.setItem('token', 'test-token');
+  localStorage.setItem('worldId', 'world-1');
+  window.history.replaceState(null, '', '/shows');
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Dream Match' }));
+  expect(await screen.findByRole('dialog')).toBeDefined();
 });

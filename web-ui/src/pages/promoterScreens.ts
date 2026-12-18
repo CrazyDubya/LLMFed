@@ -55,8 +55,9 @@ export function tabFromSlug(slug: string | undefined): TabKey | null {
 
 export type GroupKey = 'home' | 'roster' | 'shows' | 'story' | 'world';
 
-/** A menu entry: one of the dashboard's screens, or a separate page. */
-export type ScreenEntry = { tab: TabKey } | { href: string; label: string };
+/** A menu entry: one of the dashboard's screens, a separate page, or a quick drawer action. */
+export type ScreenAction = 'dreammatch';
+export type ScreenEntry = { tab: TabKey } | { href: string; label: string } | { action: ScreenAction; label: string };
 
 export interface ScreenGroup {
   key: GroupKey;
@@ -69,7 +70,7 @@ export interface ScreenGroup {
 export const SCREEN_GROUPS: ScreenGroup[] = [
   { key: 'home', label: 'Home', screens: [{ tab: 'warroom' }] },
   { key: 'roster', label: 'Roster', screens: [{ tab: 'roster' }, { tab: 'freeagents' }, { tab: 'talent' }, { tab: 'lockerroom' }, { tab: 'workshop' }] },
-  { key: 'shows', label: 'Shows', screens: [{ tab: 'shows' }, { tab: 'titles' }, { href: '/tournaments', label: 'Tournaments' }] },
+  { key: 'shows', label: 'Shows', screens: [{ tab: 'shows' }, { tab: 'titles' }, { href: '/tournaments', label: 'Tournaments' }, { action: 'dreammatch', label: 'Dream Match' }] },
   { key: 'story', label: 'Story', screens: [{ tab: 'creative' }, { tab: 'assistant' }, { tab: 'storylines' }, { tab: 'factions' }, { tab: 'relationships' }] },
   { key: 'world', label: 'World', screens: [{ tab: 'world' }, { tab: 'business' }, { tab: 'news' }, { href: '/records', label: 'Record book' }] },
 ];

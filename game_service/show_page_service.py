@@ -69,8 +69,10 @@ def show_page(db: Session, show: ShowDB) -> Dict:
         if played:
             row["rating"] = (m.match_rating if m else seg.rating)
             if m:
-                winners = [names.get(p.wrestler_id, "Unknown") for p in parts.get(m.id, []) if p.is_winner]
+                winner_parts = [p for p in parts.get(m.id, []) if p.is_winner]
+                winners = [names.get(p.wrestler_id, "Unknown") for p in winner_parts]
                 row["winners"] = winners
+                row["winner_ids"] = [p.wrestler_id for p in winner_parts]
                 row["finish"] = m.finish_description
         rows.append(row)
 
@@ -85,12 +87,21 @@ def show_page(db: Session, show: ShowDB) -> Dict:
                           ChampionshipHistoryDB.reign_start == show.game_date).all())
         champ_names = _names(db, [r.wrestler_id for r, _c in reigns])
         for reign, champ in reigns:
-            title_changes.append({"championship_id": champ.id, "championship": champ.name,
-                                  "new_champion": champ_names.get(reign.wrestler_id, "Unknown")})
+            title_changes.append({
+                "championship_id": champ.id,
+                "championship": champ.name,
+                "new_champion": champ_names.get(reign.wrestler_id, "Unknown"),
+                "new_champion_id": reign.wrestler_id,
+            })
         rated = [r for r in match_rows if r.get("rating") is not None and r.get("winners")]
         if rated:
             best = max(rated, key=lambda r: (r["rating"], -r["position"]))
-            star = {"names": best["winners"], "match": best["title"], "rating": best["rating"]}
+            star = {
+                "names": best["winners"],
+                "wrestler_ids": best["winner_ids"],
+                "match": best["title"],
+                "rating": best["rating"],
+            }
 
     return {
         "show_id": show.id, "world_id": show.world_id, "name": show.name,

@@ -143,5 +143,6 @@ it('creates a six-entrant round-robin league and shows its standings and decider
   });
   const standings = screen.getByRole('table', { name: 'League standings' });
   expect(within(standings).getByRole('row', { name: 'Alice 3 1 1 10' })).toBeTruthy();
+  expect(within(standings).getByRole('link', { name: 'Alice' }).getAttribute('href')).toBe('/wrestlers/0');
   expect(within(screen.getByRole('region', { name: 'First-place decider' })).getByText(/Cara/)).toBeTruthy();
 });

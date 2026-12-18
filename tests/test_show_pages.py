@@ -63,9 +63,15 @@ def test_a_played_show_page_has_results_and_a_star(db, world):
     page = pages.show_page(db, show)
     assert page["status"] == "completed" and page["overall_rating"] is not None
     played = [s for s in page["segments"] if s["type"] == "match"]
-    assert all("winners" in s and s["rating"] is not None for s in played)
+    assert all("winners" in s and "winner_ids" in s and s["rating"] is not None for s in played)
+    roster_ids = {w.id for w in roster}
+    for s in played:
+        assert len(s["winner_ids"]) == len(s["winners"])
+        assert all(wid in roster_ids for wid in s["winner_ids"])
     if any(s["winners"] for s in played):  # a draw or no contest leaves a match with no winner
         assert page["star_of_the_night"]["rating"] is not None
+        assert len(page["star_of_the_night"]["wrestler_ids"]) == len(page["star_of_the_night"]["names"])
+        assert all(wid in roster_ids for wid in page["star_of_the_night"]["wrestler_ids"])
     if played[-1]["winners"]:
         assert page["poster"]["result"].endswith(" won")
 
@@ -88,6 +94,7 @@ def test_a_title_change_shows_on_the_show_page_and_the_title_page(db, world):
     reigns = db.query(ChampionshipHistoryDB).filter_by(championship_id=title.id).all()
     if any(r.reign_start == show.game_date for r in reigns):
         assert page["title_changes"] and page["title_changes"][0]["championship"] == title.name
+        assert page["title_changes"][0]["new_champion_id"] in {roster[0].id, roster[1].id}
     tp = pages.title_page(db, title, w.current_game_date)
     assert tp["name"] == title.name
     if tp["reigns"]:

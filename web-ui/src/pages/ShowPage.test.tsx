@@ -94,3 +94,22 @@ it('lists a title lineage', async () => {
   expect(screen.getByText('Longest reign: Ace, 274 days')).toBeTruthy();
   expect(screen.getByText(/2027-01-01 to 2027-10-02/)).toBeTruthy();
 });
+
+it('links star of the night, title change winner, and segment winners when wrestler IDs are provided', async () => {
+  vi.spyOn(api, 'getShowPage').mockResolvedValue({
+    ...played,
+    segments: [
+      { ...played.segments[0], winner_ids: ['w-cole'] },
+      { ...played.segments[1], winner_ids: ['w-bolt'] },
+    ],
+    title_changes: [{ ...played.title_changes[0], new_champion_id: 'w-bolt' }],
+    star_of_the_night: { ...played.star_of_the_night!, wrestler_ids: ['w-bolt'] },
+  });
+  renderAt('/show/s1/page');
+  expect(await screen.findByRole('heading', { name: 'Fall Brawl' })).toBeTruthy();
+  const boltLinks = screen.getAllByRole('link', { name: 'Bolt' });
+  expect(boltLinks).toHaveLength(3);
+  for (const link of boltLinks) expect(link.getAttribute('href')).toBe('/wrestlers/w-bolt');
+  const coleLink = screen.getByRole('link', { name: 'Cole' });
+  expect(coleLink.getAttribute('href')).toBe('/wrestlers/w-cole');
+});

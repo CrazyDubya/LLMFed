@@ -9,11 +9,12 @@ import ChantMeter from '../components/ChantMeter';
 import PostMatchInterviewPanel from '../components/PostMatchInterviewPanel';
 import QuarterHourChart from '../components/QuarterHourChart';
 import HouseShowReportPanel from '../components/HouseShowReportPanel';
+import WrestlerLink from '../components/WrestlerLink';
 import { linesBySpot } from '../utils/commentary';
 import { eliminationLine, entryLine, type MatchOrder } from '../utils/matchOrder';
 import { phaseLabel, storySummary, type MatchStory } from '../utils/matchStory';
 import { getErrorMessage } from '../utils/errors';
-import { formatMatchup, type MatchParticipant } from '../utils/matchup';
+import { groupMatchupSides, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
 import { formatSlot } from '../utils/showSlots';
 
@@ -76,10 +77,7 @@ export default function ShowViewerPage() {
   const [searchParams] = useSearchParams();
   const { playerType, federationId } = useGame();
   const watchWorldId = searchParams.get('watch');
-  const watchBack = watchWorldId
-    ? { to: `/watch/${encodeURIComponent(watchWorldId)}`, label: 'Back to Watch' }
-    : null;
-  const back = watchBack ?? backTarget(playerType);
+  const back = backTarget(playerType, watchWorldId);
   const queryClient = useQueryClient();
   const [playByPlay, setPlayByPlay] = useState<Record<string, PlayByPlayState>>({});
   const [expandedMatches, setExpandedMatches] = useState<Record<string, 'highlights' | 'full' | null>>({});
@@ -204,8 +202,8 @@ export default function ShowViewerPage() {
           <p role="alert" className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
             {getErrorMessage(error)}
           </p>
-          <Link to={watchBack?.to ?? '/shows'} className="inline-block mt-4 text-sm text-amber-400 hover:text-amber-300">
-            {watchBack?.label ?? 'Back to Shows Hub'}
+          <Link to={watchWorldId ? back.to : '/shows'} className="inline-block mt-4 text-sm text-amber-400 hover:text-amber-300">
+            {watchWorldId ? back.label : 'Back to Shows Hub'}
           </Link>
         </div>
       </div>
@@ -305,11 +303,25 @@ export default function ShowViewerPage() {
 
               {/* Segment body */}
               <div className="px-4 py-4">
-                {seg.segment_type === 'match' && seg.participants.length > 0 && (
-                  <p className="text-white text-lg font-semibold mb-1">
-                    {formatMatchup(seg.participants)}
-                  </p>
-                )}
+                {seg.segment_type === 'match' && seg.participants.length > 0 && (() => {
+                  const sides = groupMatchupSides(seg.participants);
+                  if (sides.length === 0) return null;
+                  return (
+                    <p className="text-white text-lg font-semibold mb-1">
+                      {sides.map((side, sideIdx) => (
+                        <Fragment key={side.map(p => p.wrestler_id).join('-')}>
+                          {sideIdx > 0 && ' vs '}
+                          {side.map((p, pIdx) => (
+                            <Fragment key={p.wrestler_id}>
+                              {pIdx > 0 && ' & '}
+                              <WrestlerLink id={p.wrestler_id} name={p.name} />
+                            </Fragment>
+                          ))}
+                        </Fragment>
+                      ))}
+                    </p>
+                  );
+                })()}
                 {seg.segment_type === 'match' && match ? (
                   <div>
                     <div className="flex items-center justify-between mb-3">
