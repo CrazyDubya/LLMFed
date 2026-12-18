@@ -42,6 +42,8 @@ class ChampionshipDB(Base):
     brand_id = Column(String, nullable=True, index=True)
     is_tag_team = Column(Boolean, default=False)
     current_holder_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
+    current_holder2_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
+    current_holder_team_id = Column(String, ForeignKey("tag_teams.id"), nullable=True)
     current_reign_start = Column(String(10), nullable=True)
     defenses = Column(Integer, default=0)
     is_active = Column(Boolean, default=True)
@@ -53,6 +55,13 @@ class ChampionshipDB(Base):
     history = relationship("ChampionshipHistoryDB", back_populates="championship",
                            order_by="ChampionshipHistoryDB.reign_start")
 
+    @property
+    def holder_ids(self) -> tuple[str, ...]:
+        return tuple(wid for wid in (self.current_holder_id, self.current_holder2_id) if wid)
+
+    def is_held_by(self, wrestler_id: str | None) -> bool:
+        return bool(wrestler_id and wrestler_id in (self.current_holder_id, self.current_holder2_id))
+
 
 class ChampionshipHistoryDB(Base):
     """Record of a title reign."""
@@ -61,6 +70,8 @@ class ChampionshipHistoryDB(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     championship_id = Column(String, ForeignKey("championships.id"), nullable=False, index=True)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
+    wrestler2_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True, index=True)
+    tag_team_id = Column(String, ForeignKey("tag_teams.id"), nullable=True)
     reign_start = Column(String(10), nullable=False)
     reign_end = Column(String(10), nullable=True)
     defenses = Column(Integer, default=0)
@@ -68,7 +79,7 @@ class ChampionshipHistoryDB(Base):
     how_lost = Column(String(50), nullable=True)
 
     championship = relationship("ChampionshipDB", back_populates="history")
-    wrestler = relationship("GameWrestlerDB", back_populates="title_reigns")
+    wrestler = relationship("GameWrestlerDB", foreign_keys=[wrestler_id], back_populates="title_reigns")
 
 
 # ---------------------------------------------------------------------------

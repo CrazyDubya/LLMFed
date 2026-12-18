@@ -151,12 +151,19 @@ def retire_wrestler(
 def vacate_wrestler_titles(
     db: Session, wrestler: GameWrestlerDB, game_date: str, *, reason: str, federation_id: str | None = None,
 ) -> list[ChampionshipDB]:
+    from sqlalchemy import or_
     titles_query = db.query(ChampionshipDB).filter(
         ChampionshipDB.world_id == wrestler.world_id,
-        ChampionshipDB.current_holder_id == wrestler.id,
+        or_(
+            ChampionshipDB.current_holder_id == wrestler.id,
+            ChampionshipDB.current_holder2_id == wrestler.id,
+        ),
     )
     open_reigns = db.query(ChampionshipHistoryDB).filter(
-        ChampionshipHistoryDB.wrestler_id == wrestler.id,
+        or_(
+            ChampionshipHistoryDB.wrestler_id == wrestler.id,
+            ChampionshipHistoryDB.wrestler2_id == wrestler.id,
+        ),
         ChampionshipHistoryDB.reign_end.is_(None),
     )
     if federation_id is not None:
@@ -172,6 +179,8 @@ def vacate_wrestler_titles(
 
     for title in titles:
         title.current_holder_id = None
+        title.current_holder2_id = None
+        title.current_holder_team_id = None
         title.current_reign_start = None
         title.defenses = 0
 
