@@ -1,6 +1,6 @@
 import { api } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
-import { AlignmentBadge, RoleBadge } from '../../components/ui';
+import { AlignmentBadge, Button, RoleBadge } from '../../components/ui';
 import type { Wrestler } from '../PromoterDashboard';
 
 interface RelationshipsTabProps {
@@ -32,14 +32,14 @@ export default function RelationshipsTab({
     <div className="space-y-6">
       {/* Action buttons */}
       <div className="flex gap-3 justify-end">
-        <button
+        <Button
+          variant="info"
           onClick={() => { setShowManagerForm(!showManagerForm); setShowAssignForm(false); setFormData({}); }}
-          className="px-4 py-2 bg-cyan-700 hover:bg-cyan-600 text-white rounded text-sm"
-        >{showManagerForm ? 'Cancel' : 'Create Manager'}</button>
-        <button
+        >{showManagerForm ? 'Cancel' : 'Create Manager'}</Button>
+        <Button
+          variant="success"
           onClick={() => { setShowAssignForm(!showAssignForm); setShowManagerForm(false); setFormData({}); }}
-          className="px-4 py-2 bg-green-700 hover:bg-green-600 text-white rounded text-sm"
-        >{showAssignForm ? 'Cancel' : 'Assign Manager'}</button>
+        >{showAssignForm ? 'Cancel' : 'Assign Manager'}</Button>
       </div>
 
       {/* Create Manager Form */}
@@ -92,7 +92,8 @@ export default function RelationshipsTab({
               onChange={e => setFormData({ ...formData, mgr_catchphrase: e.target.value })}
             />
           </div>
-          <button
+          <Button
+            variant="info"
             onClick={async () => {
               if (!worldId || !formData.mgr_name) { setError('Name required'); return; }
               try {
@@ -107,8 +108,7 @@ export default function RelationshipsTab({
                 await loadData();
               } catch (err) { setError(getErrorMessage(err)); }
             }}
-            className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded text-sm font-medium"
-          >Create Manager</button>
+          >Create Manager</Button>
         </div>
       )}
 
@@ -157,7 +157,8 @@ export default function RelationshipsTab({
               </select>
             </div>
           </div>
-          <button
+          <Button
+            variant="success"
             onClick={async () => {
               if (!worldId || !formData.assign_mgr || !formData.assign_client) {
                 setError('Select manager and client'); return;
@@ -173,8 +174,7 @@ export default function RelationshipsTab({
                 await loadData();
               } catch (err) { setError(getErrorMessage(err)); }
             }}
-            className="px-4 py-2 bg-green-600 hover:bg-green-500 text-white rounded text-sm font-medium"
-          >Assign</button>
+          >Assign</Button>
         </div>
       )}
 

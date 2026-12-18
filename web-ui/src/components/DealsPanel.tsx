@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type DealProposal, type DealStatus, type FederationDeals, type PromoterDeal } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
-import { Skeleton } from './ui';
+import { Button, Skeleton } from './ui';
 
 export const DEAL_STATUS_LABELS: Record<DealStatus, string> = {
   proposed: 'Waiting for an answer',
@@ -208,14 +208,14 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
                 <div className="mt-2 flex flex-wrap gap-2">
                   {deal.can_answer && (
                     <>
-                      <button
-                        type="button"
+                      <Button
+                        variant="success"
+                        size="xs"
                         disabled={busy}
                         onClick={() => { void run(() => api.answerDeal(deal.id, 'accept')); }}
-                        className="rounded bg-green-700 px-3 py-1.5 text-xs text-white hover:bg-green-600 disabled:opacity-50"
                       >
                         Accept
-                      </button>
+                      </Button>
                       <button
                         type="button"
                         disabled={busy}

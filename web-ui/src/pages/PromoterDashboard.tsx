@@ -46,7 +46,7 @@ import RenewalsPanel from '../components/RenewalsPanel';
 import DealsPanel from '../components/DealsPanel';
 import LockerRoomTab from './promoter-tabs/LockerRoomTab';
 import CreativeTab from './promoter-tabs/CreativeTab';
-import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge, Skeleton } from '../components/ui';
+import { AlignmentBadge, Button, CheckboxList, HeatBar, RoleBadge, Skeleton } from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
 import PromoBattlePanel from '../components/PromoBattlePanel';
 import HistoryPanel from '../components/HistoryPanel';
@@ -159,13 +159,13 @@ export default function PromoterDashboard() {
             )}
             {canAdvance && (
               <>
-                <button
+                <Button
+                  variant="primary"
                   onClick={() => advanceDay(1)}
                   disabled={dayActionPending}
-                  className="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
                 >
                   {advancing ? 'Advancing...' : 'Next Day'}
-                </button>
+                </Button>
                 <button
                   onClick={() => advanceDay(7)}
                   disabled={dayActionPending}
@@ -377,7 +377,7 @@ export default function PromoterDashboard() {
                           >
                             {starred ? '★' : '☆'}
                           </button>
-                          <button onClick={() => signWrestler(w.id, w.name)} disabled={dayActionPending} className="px-3 py-1 bg-green-700 enabled:hover:bg-green-600 disabled:bg-gray-700 text-white rounded text-xs transition-colors">Sign</button>
+                          <Button variant="success" size="xs" onClick={() => signWrestler(w.id, w.name)} disabled={dayActionPending}>Sign</Button>
                         </td>
                       </tr>
                     );
@@ -514,7 +514,8 @@ export default function PromoterDashboard() {
                     onChange={e => setFormData({ ...formData, sl_desc: e.target.value })}
                   />
                 </div>
-                <button
+                <Button
+                  variant="primary"
                   onClick={async () => {
                     if (!worldId || !formData.sl_wrestlers || formData.sl_wrestlers.length < 2) {
                       setError('Select at least 2 wrestlers'); return;
@@ -531,8 +532,7 @@ export default function PromoterDashboard() {
                       await loadData();
                     } catch (err) { setError(getErrorMessage(err)); }
                   }}
-                  className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded text-sm font-medium"
-                >Create Storyline</button>
+                >Create Storyline</Button>
               </div>
             )}
 

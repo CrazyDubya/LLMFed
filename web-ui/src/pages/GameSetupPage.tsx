@@ -7,7 +7,7 @@ import { api, type Player, type PlayerOptions } from '../api/client';
 import InviteJoin from '../components/InviteJoin';
 import WorldStartPicker, { type WorldStart } from '../components/WorldStartPicker';
 import { HISTORY_CHOICES } from '../utils/history';
-import { EmptyState, Tabs, tabPanelProps } from '../components/ui';
+import { Button, EmptyState, Tabs, tabPanelProps } from '../components/ui';
 import { inviteCodeFrom } from '../utils/inviteLink';
 import { getErrorMessage } from '../utils/errors';
 
@@ -45,13 +45,13 @@ function InviteLookup({ purpose }: { purpose: 'join' | 'watch' }) {
             className="min-w-0 flex-1 p-2.5 bg-surface border border-gray-700 rounded text-white text-sm focus:border-amber-500 focus:outline-none"
             placeholder="Paste what the host sent you"
           />
-          <button
+          <Button
             type="submit"
+            variant="primary"
             disabled={!inviteCodeFrom(text)}
-            className="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white text-sm font-semibold rounded transition-colors"
           >
             Look it up
-          </button>
+          </Button>
         </div>
       </form>
       {code && <InviteJoin key={code} code={code} />}
@@ -213,13 +213,12 @@ export default function GameSetupPage() {
           <EmptyState
             title="Nothing to continue yet"
             action={(
-              <button
-                type="button"
+              <Button
+                variant="primary"
                 onClick={() => setPicked('new')}
-                className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white text-sm font-semibold rounded transition-colors"
               >
                 Start a new world
-              </button>
+              </Button>
             )}
           >
             Start a new world, or join one with an invite from its host.
@@ -229,12 +228,12 @@ export default function GameSetupPage() {
         {current === 'continue' && savedWorldId && canContinue && (
           <div className="bg-panel rounded-lg p-6 border border-gray-800 mb-6 flex items-center justify-between">
             <h2 className="text-xl text-white">Saved Game</h2>
-            <button
+            <Button
+              variant="primary"
               onClick={() => openGame(savedWorldId, savedPlayer)}
-              className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white font-semibold rounded transition-colors"
             >
               Continue
-            </button>
+            </Button>
           </div>
         )}
         {current === 'continue' && saveUnavailable && (
@@ -294,14 +293,15 @@ export default function GameSetupPage() {
                       {snap.world_name} · {snap.game_date} · Tick {snap.tick}
                     </div>
                   </div>
-                  <button
-                    type="button"
+                  <Button
+                    variant="primary"
+                    size="sm"
                     onClick={() => openCheckpointBranch(snap.snapshot_id)}
                     disabled={branchingId !== null}
-                    className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white text-sm font-semibold rounded transition-colors shrink-0"
+                    className="shrink-0"
                   >
                     {branchingId === snap.snapshot_id ? 'Opening...' : 'Open Branch'}
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>
@@ -471,13 +471,14 @@ export default function GameSetupPage() {
                 />
               </div>
               {error && <p className="text-red-400 text-sm">{error}</p>}
-              <button
+              <Button
+                variant="primary"
+                size="lg"
                 onClick={() => startGame('promoter')}
                 disabled={loading}
-                className="w-full py-3 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white font-semibold rounded transition-colors"
               >
                 {loading ? 'Creating World...' : 'Start as Promoter'}
-              </button>
+              </Button>
             </div>
           </div>
         )}
@@ -550,13 +551,14 @@ export default function GameSetupPage() {
                 </div>
               </div>
               {error && <p className="text-red-400 text-sm">{error}</p>}
-              <button
+              <Button
+                variant="primary"
+                size="lg"
                 onClick={() => startGame('wrestler')}
                 disabled={loading}
-                className="w-full py-3 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white font-semibold rounded transition-colors"
               >
                 {loading ? 'Creating World...' : 'Start as Wrestler'}
-              </button>
+              </Button>
             </div>
           </div>
         )}
