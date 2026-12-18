@@ -20,7 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool
 
 from agent_service.database import get_db_sync
 from api_gateway.main import app
@@ -160,8 +160,13 @@ class World:
 
 
 @pytest.fixture(scope="module")
-def world():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+def world(tmp_path_factory):
+    db_path = tmp_path_factory.mktemp("route_protection") / "game.db"
+    engine = create_engine(
+        f"sqlite:///{db_path}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+        poolclass=NullPool,
+    )
     Base.metadata.create_all(engine)
     sessions = sessionmaker(bind=engine, autoflush=False)
     with sessions.begin() as db:
