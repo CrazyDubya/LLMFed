@@ -7,10 +7,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_write_access
-from api_gateway.security import TokenData, get_current_user
+from api_gateway.dependencies import require_owned_federation_with_world_dep
 from game_service import custom_roster_service as roster
-from models.game_models import ChampionshipDB, GameFederationDB, GameNarrativeLogDB, GameWrestlerDB, WorldDB
+from game_service.live_show_service import narrative_logger
+from models.game_models import ChampionshipDB, GameFederationDB, GameWrestlerDB, WorldDB
 
 router = APIRouter(prefix="/game", tags=["game-custom-roster"])
 
@@ -62,24 +62,6 @@ class RosterFile(BaseModel):
     titles: List[Dict[str, Any]] = Field(default_factory=list, max_length=roster.IMPORT_MAX_TITLES)
 
 
-def _fed(db: Session, user: TokenData, federation_id: str) -> tuple[WorldDB, GameFederationDB]:
-    fed = db.get(GameFederationDB, federation_id)
-    if fed is None:
-        raise HTTPException(status_code=404, detail="Federation not found")
-    require_world_write_access(db, user, fed.world_id, fed.id)
-    return db.get(WorldDB, fed.world_id), fed
-
-
-def _logger(db: Session, world: WorldDB) -> Callable:
-    def log_event(event_type: str, description: str, involved: list = None, importance: int = 5):
-        db.add(GameNarrativeLogDB(
-            world_id=world.id, game_date=world.current_game_date, tick=world.current_tick,
-            event_type=event_type, description=description, involved_entities=involved or [],
-            importance=importance,
-        ))
-    return log_event
-
-
 def _run(db: Session, fn: Callable[[], Any]) -> Any:
     try:
         result = fn()
@@ -95,30 +77,38 @@ def _set(model: BaseModel) -> Dict[str, Any]:
 
 
 @router.get("/federations/{federation_id}/workshop")
-def api_workshop(federation_id: str, current_user: TokenData = Depends(get_current_user),
-                 db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+def api_workshop(
+    world_fed: tuple[WorldDB, GameFederationDB] = Depends(require_owned_federation_with_world_dep),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
     """The create rules, your roster's editable details and your titles."""
-    world, fed = _fed(db, current_user, federation_id)
+    world, fed = world_fed
     return roster.workshop(db, world, fed)
 
 
 @router.post("/federations/{federation_id}/wrestlers")
-def api_create_wrestler(federation_id: str, data: NewWrestler, current_user: TokenData = Depends(get_current_user),
-                        db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+def api_create_wrestler(
+    data: NewWrestler,
+    world_fed: tuple[WorldDB, GameFederationDB] = Depends(require_owned_federation_with_world_dep),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
     """Create a wrestler within the stat budget; they join your roster on a one-year starter deal."""
-    world, fed = _fed(db, current_user, federation_id)
+    world, fed = world_fed
     w = _run(db, lambda: roster.create_wrestler(db, world, fed, data.model_dump()))
-    _logger(db, world)("wrestler_created", f"{fed.name} signed newcomer {w.name}", [fed.id, w.id], 4)
+    narrative_logger(db, world)("wrestler_created", f"{fed.name} signed newcomer {w.name}", [fed.id, w.id], 4)
     db.commit()
     return {"wrestler": roster.serialize_wrestler(db, w), **roster.workshop(db, world, fed)}
 
 
 @router.patch("/federations/{federation_id}/wrestlers/{wrestler_id}")
-def api_edit_wrestler(federation_id: str, wrestler_id: str, data: WrestlerEdit,
-                      current_user: TokenData = Depends(get_current_user),
-                      db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+def api_edit_wrestler(
+    wrestler_id: str,
+    data: WrestlerEdit,
+    world_fed: tuple[WorldDB, GameFederationDB] = Depends(require_owned_federation_with_world_dep),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
     """Change a wrestler's name, gimmick, catchphrase, hometown, music or finisher."""
-    world, fed = _fed(db, current_user, federation_id)
+    world, fed = world_fed
     wrestler = db.get(GameWrestlerDB, wrestler_id)
     if wrestler is None:
         raise HTTPException(status_code=409, detail="You can only edit wrestlers on your own roster")
@@ -127,51 +117,65 @@ def api_edit_wrestler(federation_id: str, wrestler_id: str, data: WrestlerEdit,
 
 
 @router.post("/federations/{federation_id}/championships")
-def api_create_title(federation_id: str, data: NewTitle, current_user: TokenData = Depends(get_current_user),
-                     db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+def api_create_title(
+    data: NewTitle,
+    world_fed: tuple[WorldDB, GameFederationDB] = Depends(require_owned_federation_with_world_dep),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
     """Create a title. It starts vacant with low prestige."""
-    world, fed = _fed(db, current_user, federation_id)
+    world, fed = world_fed
     t = _run(db, lambda: roster.create_title(db, world, fed, data.model_dump()))
     return {"title": roster.serialize_title(db, t)}
 
 
 @router.patch("/federations/{federation_id}/championships/{championship_id}")
-def api_edit_title(federation_id: str, championship_id: str, data: TitleEdit,
-                   current_user: TokenData = Depends(get_current_user),
-                   db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+def api_edit_title(
+    championship_id: str,
+    data: TitleEdit,
+    world_fed: tuple[WorldDB, GameFederationDB] = Depends(require_owned_federation_with_world_dep),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
     """Rename a title or change its division or weight class."""
-    world, fed = _fed(db, current_user, federation_id)
+    world, fed = world_fed
     title = db.get(ChampionshipDB, championship_id)
     t = _run(db, lambda: roster.edit_title(db, world, fed, title, _set(data)))
     return {"title": roster.serialize_title(db, t)}
 
 
 @router.post("/federations/{federation_id}/championships/{championship_id}/retire")
-def api_retire_title(federation_id: str, championship_id: str, current_user: TokenData = Depends(get_current_user),
-                     db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+def api_retire_title(
+    championship_id: str,
+    world_fed: tuple[WorldDB, GameFederationDB] = Depends(require_owned_federation_with_world_dep),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
     """Retire a title. Refused while it is on an upcoming card."""
-    world, fed = _fed(db, current_user, federation_id)
+    world, fed = world_fed
     title = db.get(ChampionshipDB, championship_id)
-    _run(db, lambda: roster.retire_title(db, world, fed, title, _logger(db, world)))
+    _run(db, lambda: roster.retire_title(db, world, fed, title, narrative_logger(db, world)))
     return roster.workshop(db, world, fed)
 
 
 @router.get("/federations/{federation_id}/roster/export")
-def api_export_roster(federation_id: str, current_user: TokenData = Depends(get_current_user),
-                      db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+def api_export_roster(
+    world_fed: tuple[WorldDB, GameFederationDB] = Depends(require_owned_federation_with_world_dep),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
     """Your roster and titles as a JSON file another world can import."""
-    world, fed = _fed(db, current_user, federation_id)
+    world, fed = world_fed
     return roster.export(db, world, fed)
 
 
 @router.post("/federations/{federation_id}/roster/import")
-def api_import_roster(federation_id: str, data: RosterFile, current_user: TokenData = Depends(get_current_user),
-                      db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+def api_import_roster(
+    data: RosterFile,
+    world_fed: tuple[WorldDB, GameFederationDB] = Depends(require_owned_federation_with_world_dep),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
     """Add a roster file's wrestlers and titles. Names already in this world are skipped."""
-    world, fed = _fed(db, current_user, federation_id)
+    world, fed = world_fed
     report = _run(db, lambda: roster.import_roster(db, world, fed, data.model_dump()))
     if report["added"] or report["titles_added"]:
-        _logger(db, world)("roster_imported", f"{fed.name} brought in {len(report['added'])} wrestlers",
-                           [fed.id], 4)
+        narrative_logger(db, world)("roster_imported", f"{fed.name} brought in {len(report['added'])} wrestlers",
+                                    [fed.id], 4)
         db.commit()
     return {"report": report, **roster.workshop(db, world, fed)}

@@ -7,12 +7,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_write_access
+from api_gateway.dependencies import require_owned_federation_dep
 from api_gateway.security import TokenData, get_current_user
 from game_service import backstage_talk_service as talks
 from game_service import incident_service as incidents
 from game_service import llm_policy
-from game_service.world_service import get_federation, lock_world_for_tick
+from game_service.world_service import lock_world_for_tick
 from models.game_models import BackstageIncidentDB, BackstageTalkDB, GameFederationDB, GameWrestlerDB, WorldDB
 
 router = APIRouter(prefix="/game", tags=["game-talks"])
@@ -32,23 +32,13 @@ class IncidentResponse(BaseModel):
     weeks: int = Field(default=2, ge=incidents.SUSPEND_WEEKS[0], le=incidents.SUSPEND_WEEKS[1])
 
 
-def _federation(db: Session, user: TokenData, federation_id: str) -> GameFederationDB:
-    try:
-        federation = get_federation(db, federation_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    require_world_write_access(db, user, federation.world_id, federation_id)
-    return federation
-
-
 @router.get("/federations/{federation_id}/talks")
 def api_list_talks(
     federation_id: str,
-    current_user: TokenData = Depends(get_current_user),
+    federation: GameFederationDB = Depends(require_owned_federation_dep),
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
     """The roster to talk with, the federation's titles, and recent talks. Its promoter only."""
-    federation = _federation(db, current_user, federation_id)
     world = db.get(WorldDB, federation.world_id)
     recent = db.query(BackstageTalkDB).filter(BackstageTalkDB.federation_id == federation_id).order_by(
         BackstageTalkDB.talk_date.desc(), BackstageTalkDB.created_at.desc(),
@@ -65,13 +55,11 @@ def api_list_talks(
 
 @router.post("/federations/{federation_id}/talks")
 def api_talk(
-    federation_id: str,
     data: TalkRequest,
-    current_user: TokenData = Depends(get_current_user),
+    federation: GameFederationDB = Depends(require_owned_federation_dep),
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
     """Hold a backstage talk. The outcome follows the rules; the reply is the wrestler's voice."""
-    federation = _federation(db, current_user, federation_id)
     world = lock_world_for_tick(db, federation.world_id)
     if world is None:
         raise HTTPException(status_code=404, detail="World not found")
@@ -92,12 +80,10 @@ def api_talk(
 
 @router.get("/federations/{federation_id}/incidents")
 def api_list_incidents(
-    federation_id: str,
-    current_user: TokenData = Depends(get_current_user),
+    federation: GameFederationDB = Depends(require_owned_federation_dep),
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
     """Trouble in the locker room waiting on the promoter, and how recent trouble was handled. Its promoter only."""
-    federation = _federation(db, current_user, federation_id)
     world = db.get(WorldDB, federation.world_id)
     out = incidents.overview(db, federation, world.current_game_date)
     out["enabled"] = incidents.enabled(world)
@@ -115,7 +101,7 @@ def api_respond_to_incident(
     row = db.get(BackstageIncidentDB, incident_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Incident not found")
-    _federation(db, current_user, row.federation_id)
+    require_owned_federation_dep(row.federation_id, current_user=current_user, db=db)
     world = lock_world_for_tick(db, row.world_id)
     if world is None:
         raise HTTPException(status_code=404, detail="World not found")

@@ -1,16 +1,15 @@
 """The business office: ticket prices, production, TV talks and sponsors. The promoter's own screen."""
 
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_write_access
-from api_gateway.security import TokenData, get_current_user
+from api_gateway.dependencies import require_owned_federation_with_world_dep
+from api_gateway.routes._common import run_route_action
 from game_service import business_office, llm_policy
-from game_service.world_service import get_federation
 from models.game_models import GameFederationDB, WorldDB
 
 router = APIRouter(prefix="/game", tags=["game-business"])
@@ -31,47 +30,41 @@ class SponsorMove(BaseModel):
     action: str = Field(pattern=r"^(accept|decline|end)$")
 
 
-def _office(db: Session, user: TokenData, federation_id: str) -> tuple[WorldDB, GameFederationDB]:
-    try:
-        fed = get_federation(db, federation_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    require_world_write_access(db, user, fed.world_id, federation_id)
-    return db.get(WorldDB, fed.world_id), fed
-
-
-def _act(db: Session, world: WorldDB, fed: GameFederationDB, move: Callable[[], Any]) -> Dict[str, Any]:
-    try:
-        move()
-    except ValueError as e:
-        db.rollback()
-        raise HTTPException(status_code=409, detail=str(e)) from e
-    db.commit()
-    return business_office.serialize(db, world, fed)
-
-
 @router.get("/federations/{federation_id}/business")
-def api_business(federation_id: str, current_user: TokenData = Depends(get_current_user),
-                 db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+def api_business(
+    world_fed: tuple[WorldDB, GameFederationDB] = Depends(require_owned_federation_with_world_dep),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
     """The business office: levers, TV deal and talks, sponsors, last week's books. Its promoter only."""
-    world, fed = _office(db, current_user, federation_id)
+    world, fed = world_fed
     view = business_office.serialize(db, world, fed)
     db.commit()
     return view
 
 
 @router.put("/federations/{federation_id}/business/levers")
-def api_set_levers(federation_id: str, data: BusinessLevers, current_user: TokenData = Depends(get_current_user),
-                   db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    world, fed = _office(db, current_user, federation_id)
-    return _act(db, world, fed, lambda: business_office.set_levers(db, fed, data.ticket_level, data.production_level))
+def api_set_levers(
+    data: BusinessLevers,
+    world_fed: tuple[WorldDB, GameFederationDB] = Depends(require_owned_federation_with_world_dep),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    world, fed = world_fed
+    return run_route_action(
+        db,
+        lambda: business_office.set_levers(db, fed, data.ticket_level, data.production_level),
+        view=lambda: business_office.serialize(db, world, fed),
+        not_found_404=False,
+    )
 
 
 @router.post("/federations/{federation_id}/business/tv")
-def api_tv(federation_id: str, data: TvMove, current_user: TokenData = Depends(get_current_user),
-           db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+def api_tv(
+    data: TvMove,
+    world_fed: tuple[WorldDB, GameFederationDB] = Depends(require_owned_federation_with_world_dep),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
     """Open talks with a network, counter its offer, accept it, or walk away."""
-    world, fed = _office(db, current_user, federation_id)
+    world, fed = world_fed
 
     def move():
         if data.move == "open":
@@ -85,12 +78,25 @@ def api_tv(federation_id: str, data: TvMove, current_user: TokenData = Depends(g
             return business_office.accept(db, world, fed)
         return business_office.walk(db, world, fed)
 
-    return _act(db, world, fed, move)
+    return run_route_action(
+        db,
+        move,
+        view=lambda: business_office.serialize(db, world, fed),
+        not_found_404=False,
+    )
 
 
 @router.post("/federations/{federation_id}/business/sponsors")
-def api_sponsor(federation_id: str, data: SponsorMove, current_user: TokenData = Depends(get_current_user),
-                db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+def api_sponsor(
+    data: SponsorMove,
+    world_fed: tuple[WorldDB, GameFederationDB] = Depends(require_owned_federation_with_world_dep),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
     """Accept or decline a sponsor's offer, or end a signed deal."""
-    world, fed = _office(db, current_user, federation_id)
-    return _act(db, world, fed, lambda: business_office.answer_sponsor(db, world, fed, data.sponsor_id, data.action))
+    world, fed = world_fed
+    return run_route_action(
+        db,
+        lambda: business_office.answer_sponsor(db, world, fed, data.sponsor_id, data.action),
+        view=lambda: business_office.serialize(db, world, fed),
+        not_found_404=False,
+    )

@@ -11,12 +11,12 @@ from starlette.concurrency import run_in_threadpool
 
 from agent_service.database import get_db_sync
 from api_gateway import websocket_hub
+from api_gateway.dependencies import get_world_and_player_dep
 from api_gateway.security import TokenData, get_current_user
 from game_service import advance_jobs, away_digest_service, turn_service
 from game_service.snapshot_service import get_world_lock
-from game_service.world_service import get_player_for_user, get_world
 from game_service.world_ticker import WorldTicker
-from models.core_models import WorldDB
+from models.core_models import PlayerDB, WorldDB
 
 logger = logging.getLogger(__name__)
 
@@ -50,24 +50,16 @@ class AdvanceJobResponse(BaseModel):
 _tasks: set = set()
 
 
-def _world_and_player(db: Session, world_id: str, user: TokenData):
-    try:
-        world = get_world(db, world_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="World not found")
-    try:
-        player = get_player_for_user(db, user.user_id, world_id)
-    except ValueError:
-        if user.role != "admin":
-            raise HTTPException(status_code=404, detail="No player in this world")
-        player = None
-    return world, player
-
-
-def _start(db: Session, world_id: str, data: AdvanceRequest, user: TokenData) -> advance_jobs.AdvanceJob:
-    world, player = _world_and_player(db, world_id, user)
+def _start(
+    db: Session,
+    world: WorldDB,
+    player: PlayerDB | None,
+    data: AdvanceRequest,
+    user: TokenData,
+) -> advance_jobs.AdvanceJob:
     if player is None:
         raise HTTPException(status_code=404, detail="No player in this world")
+    world_id = world.id
     with get_world_lock(world_id):
         db.refresh(world)
         if not turn_service.may_advance(world, user.user_id, user.role == "admin"):
@@ -141,8 +133,8 @@ def _mark_seen(sessions: sessionmaker, job: advance_jobs.AdvanceJob) -> None:
 
 @router.post("/worlds/{world_id}/advance", response_model=AdvanceJobResponse, status_code=202)
 async def api_start_advance(
-    world_id: str,
     data: AdvanceRequest = AdvanceRequest(),
+    world_player: tuple[WorldDB, PlayerDB | None] = Depends(get_world_and_player_dep),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
@@ -151,7 +143,8 @@ async def api_start_advance(
     Returns at once. Each day arrives over the world's WebSocket as a ``tick``
     message, with an ``advance`` message carrying the job's progress.
     """
-    job = await run_in_threadpool(_start, db, world_id, data, current_user)
+    world, player = world_player
+    job = await run_in_threadpool(_start, db, world, player, data, current_user)
     sessions = sessionmaker(bind=db.get_bind(), autoflush=False)
     await _publish(job)
     task = asyncio.get_running_loop().create_task(run_job(job, sessions))
@@ -163,11 +156,9 @@ async def api_start_advance(
 @router.get("/worlds/{world_id}/advance", response_model=Optional[AdvanceJobResponse])
 def api_get_advance(
     world_id: str,
-    current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    _world_player: tuple[WorldDB, PlayerDB | None] = Depends(get_world_and_player_dep),
 ):
     """The running advance, or the last one, if any. Players in the world only."""
-    _world_and_player(db, world_id, current_user)
     job = advance_jobs.current(world_id)
     return job.to_dict() if job else None
 
@@ -175,11 +166,11 @@ def api_get_advance(
 @router.post("/worlds/{world_id}/advance/stop", response_model=AdvanceJobResponse)
 async def api_stop_advance(
     world_id: str,
+    world_player: tuple[WorldDB, PlayerDB | None] = Depends(get_world_and_player_dep),
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
 ):
     """Stop the running advance after the day it's on. Whoever started it, or the host."""
-    world, player = _world_and_player(db, world_id, current_user)
+    world, player = world_player
     running = advance_jobs.current(world_id)
     if running is None or running.status != advance_jobs.RUNNING:
         raise HTTPException(status_code=409, detail="Nothing is advancing.")

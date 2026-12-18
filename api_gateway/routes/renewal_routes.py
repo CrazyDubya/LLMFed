@@ -1,6 +1,6 @@
 """Contract renewals: a promoter's talks with wrestlers whose deals are ending, and a wrestler's own talks."""
 
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -9,11 +9,13 @@ from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
 from api_gateway.dependencies import require_world_write_access
+from api_gateway.routes._common import run_route_action
 from api_gateway.security import TokenData, get_current_user
 from game_service import contract_renewal_service as renewals
 from game_service import llm_policy
+from game_service.live_show_service import narrative_logger
 from game_service.world_service import get_federation
-from models.game_models import ContractRenewalDB, GameNarrativeLogDB, GameWrestlerDB, PlayerDB, WorldDB
+from models.game_models import ContractRenewalDB, GameWrestlerDB, PlayerDB, WorldDB
 
 router = APIRouter(prefix="/game", tags=["game-renewals"])
 
@@ -27,16 +29,6 @@ class RenewalCounter(BaseModel):
     salary_weekly: float = Field(ge=renewals.MIN_SALARY, le=1_000_000)
 
 
-def _logger(db: Session, world: WorldDB) -> Callable:
-    def log_event(event_type: str, description: str, involved: list = None, importance: int = 5):
-        db.add(GameNarrativeLogDB(
-            world_id=world.id, game_date=world.current_game_date, tick=world.current_tick,
-            event_type=event_type, description=description, involved_entities=involved or [],
-            importance=importance,
-        ))
-    return log_event
-
-
 def _renewal(db: Session, renewal_id: str) -> ContractRenewalDB:
     renewal = db.get(ContractRenewalDB, renewal_id)
     if renewal is None:
@@ -48,18 +40,6 @@ def _require_wrestler_player(db: Session, user: TokenData, renewal: ContractRene
     player = renewals.wrestler_player(db, renewal)
     if player is None or player.user_id != user.user_id:
         raise HTTPException(status_code=403, detail="Only this wrestler's player can answer.")
-
-
-def _act(db: Session, renewal: ContractRenewalDB, move: Callable, *args) -> Dict[str, Any]:
-    world = db.get(WorldDB, renewal.world_id)
-    try:
-        with llm_policy.world_scope(db, world):
-            move(db, renewal, *args, world.current_game_date, _logger(db, world))
-    except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e)) from e
-    db.commit()
-    db.refresh(renewal)
-    return renewals.serialize(db, renewal)
 
 
 @router.get("/federations/{federation_id}/renewals")
@@ -112,7 +92,20 @@ def api_offer(renewal_id: str, data: RenewalOffer, current_user: TokenData = Dep
     """The promoter offers a weekly salary and a length."""
     renewal = _renewal(db, renewal_id)
     require_world_write_access(db, current_user, renewal.world_id, renewal.federation_id)
-    return _act(db, renewal, renewals.promoter_offer, data.salary_weekly, data.length_weeks)
+    world = db.get(WorldDB, renewal.world_id)
+
+    def _action():
+        with llm_policy.world_scope(db, world):
+            renewals.promoter_offer(
+                db, renewal, data.salary_weekly, data.length_weeks,
+                world.current_game_date, narrative_logger(db, world),
+            )
+
+    def _view():
+        db.refresh(renewal)
+        return renewals.serialize(db, renewal)
+
+    return run_route_action(db, _action, view=_view, not_found_404=False, rollback_on_error=False)
 
 
 @router.post("/renewals/{renewal_id}/accept-counter")
@@ -120,7 +113,17 @@ def api_accept_counter(renewal_id: str, current_user: TokenData = Depends(get_cu
                        db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
     renewal = _renewal(db, renewal_id)
     require_world_write_access(db, current_user, renewal.world_id, renewal.federation_id)
-    return _act(db, renewal, renewals.promoter_accept_counter)
+    world = db.get(WorldDB, renewal.world_id)
+
+    def _action():
+        with llm_policy.world_scope(db, world):
+            renewals.promoter_accept_counter(db, renewal, world.current_game_date, narrative_logger(db, world))
+
+    def _view():
+        db.refresh(renewal)
+        return renewals.serialize(db, renewal)
+
+    return run_route_action(db, _action, view=_view, not_found_404=False, rollback_on_error=False)
 
 
 @router.post("/renewals/{renewal_id}/release")
@@ -129,7 +132,17 @@ def api_release(renewal_id: str, current_user: TokenData = Depends(get_current_u
     """The promoter lets the wrestler go when the deal ends."""
     renewal = _renewal(db, renewal_id)
     require_world_write_access(db, current_user, renewal.world_id, renewal.federation_id)
-    return _act(db, renewal, renewals.promoter_release)
+    world = db.get(WorldDB, renewal.world_id)
+
+    def _action():
+        with llm_policy.world_scope(db, world):
+            renewals.promoter_release(db, renewal, world.current_game_date, narrative_logger(db, world))
+
+    def _view():
+        db.refresh(renewal)
+        return renewals.serialize(db, renewal)
+
+    return run_route_action(db, _action, view=_view, not_found_404=False, rollback_on_error=False)
 
 
 @router.post("/renewals/{renewal_id}/accept")
@@ -137,7 +150,17 @@ def api_accept(renewal_id: str, current_user: TokenData = Depends(get_current_us
                db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
     renewal = _renewal(db, renewal_id)
     _require_wrestler_player(db, current_user, renewal)
-    return _act(db, renewal, renewals.wrestler_accept)
+    world = db.get(WorldDB, renewal.world_id)
+
+    def _action():
+        with llm_policy.world_scope(db, world):
+            renewals.wrestler_accept(db, renewal, world.current_game_date, narrative_logger(db, world))
+
+    def _view():
+        db.refresh(renewal)
+        return renewals.serialize(db, renewal)
+
+    return run_route_action(db, _action, view=_view, not_found_404=False, rollback_on_error=False)
 
 
 @router.post("/renewals/{renewal_id}/counter")
@@ -145,7 +168,19 @@ def api_counter(renewal_id: str, data: RenewalCounter, current_user: TokenData =
                 db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
     renewal = _renewal(db, renewal_id)
     _require_wrestler_player(db, current_user, renewal)
-    return _act(db, renewal, renewals.wrestler_counter, data.salary_weekly)
+    world = db.get(WorldDB, renewal.world_id)
+
+    def _action():
+        with llm_policy.world_scope(db, world):
+            renewals.wrestler_counter(
+                db, renewal, data.salary_weekly, world.current_game_date, narrative_logger(db, world),
+            )
+
+    def _view():
+        db.refresh(renewal)
+        return renewals.serialize(db, renewal)
+
+    return run_route_action(db, _action, view=_view, not_found_404=False, rollback_on_error=False)
 
 
 @router.post("/renewals/{renewal_id}/walk")
@@ -154,4 +189,14 @@ def api_walk(renewal_id: str, current_user: TokenData = Depends(get_current_user
     """The wrestler turns down a new deal and leaves when the current one ends."""
     renewal = _renewal(db, renewal_id)
     _require_wrestler_player(db, current_user, renewal)
-    return _act(db, renewal, renewals.wrestler_walk)
+    world = db.get(WorldDB, renewal.world_id)
+
+    def _action():
+        with llm_policy.world_scope(db, world):
+            renewals.wrestler_walk(db, renewal, world.current_game_date, narrative_logger(db, world))
+
+    def _view():
+        db.refresh(renewal)
+        return renewals.serialize(db, renewal)
+
+    return run_route_action(db, _action, view=_view, not_found_404=False, rollback_on_error=False)

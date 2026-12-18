@@ -1,17 +1,17 @@
 """Deals between player promoters: loans, trades and joint supershows, each needing both promoters' yes."""
 
-from typing import Any, Callable, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_write_access
+from api_gateway.dependencies import require_owned_federation_with_world_dep
 from api_gateway.security import TokenData, get_current_user
 from game_service import promoter_deal_service as deals
-from game_service.world_service import get_federation
-from models.game_models import GameNarrativeLogDB, PlayerDB, PromoterDealDB, WorldDB
+from game_service.live_show_service import narrative_logger
+from models.game_models import GameFederationDB, PlayerDB, PromoterDealDB, WorldDB
 
 router = APIRouter(prefix="/game", tags=["game-deals"])
 
@@ -43,25 +43,6 @@ class DealProposal(BaseModel):
     supershow: Optional[SupershowTerms] = None
 
 
-def _logger(db: Session, world: WorldDB) -> Callable:
-    def log_event(event_type: str, description: str, involved: list = None, importance: int = 5):
-        db.add(GameNarrativeLogDB(
-            world_id=world.id, game_date=world.current_game_date, tick=world.current_tick,
-            event_type=event_type, description=description, involved_entities=involved or [],
-            importance=importance,
-        ))
-    return log_event
-
-
-def _federation_world(db: Session, user: TokenData, federation_id: str) -> WorldDB:
-    try:
-        federation = get_federation(db, federation_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    require_world_write_access(db, user, federation.world_id, federation_id)
-    return db.get(WorldDB, federation.world_id)
-
-
 def _deal(db: Session, deal_id: str) -> PromoterDealDB:
     deal = db.get(PromoterDealDB, deal_id)
     if deal is None:
@@ -87,18 +68,25 @@ def _done(db: Session, deal: PromoterDealDB, viewer: str) -> Dict[str, Any]:
 
 
 @router.get("/federations/{federation_id}/deals")
-def api_deals(federation_id: str, current_user: TokenData = Depends(get_current_user),
-              db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+def api_deals(
+    federation_id: str,
+    world_fed: tuple[WorldDB, GameFederationDB] = Depends(require_owned_federation_with_world_dep),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
     """A promoter's deals, who they can deal with, and the wrestlers either side could put in."""
-    world = _federation_world(db, current_user, federation_id)
+    world, _ = world_fed
     return deals.overview(db, world, federation_id)
 
 
 @router.post("/federations/{federation_id}/deals", status_code=201)
-def api_propose(federation_id: str, data: DealProposal, current_user: TokenData = Depends(get_current_user),
-                db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+def api_propose(
+    federation_id: str,
+    data: DealProposal,
+    world_fed: tuple[WorldDB, GameFederationDB] = Depends(require_owned_federation_with_world_dep),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
     """Offer a loan, a trade or a joint supershow to another promoter. Nothing happens until they accept."""
-    world = _federation_world(db, current_user, federation_id)
+    world, _ = world_fed
     try:
         if data.kind == "loan":
             if data.loan is None:
@@ -131,7 +119,7 @@ def api_accept(deal_id: str, current_user: TokenData = Depends(get_current_user)
         raise HTTPException(status_code=403, detail="Only the promoter this deal was offered to can accept it.")
     world = db.get(WorldDB, deal.world_id)
     try:
-        deals.accept(db, deal, world, _logger(db, world))
+        deals.accept(db, deal, world, narrative_logger(db, world))
     except ValueError as e:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(e)) from e
@@ -153,7 +141,7 @@ def api_host_decide(deal_id: str, data: HostDecision, current_user: TokenData = 
     if current_user.role != "admin" and not invite_service.is_host(world, current_user.user_id):
         raise HTTPException(status_code=404, detail="Deal not found")
     try:
-        deals.host_decide(db, deal, world, data.approve, _logger(db, world))
+        deals.host_decide(db, deal, world, data.approve, narrative_logger(db, world))
     except ValueError as e:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(e)) from e

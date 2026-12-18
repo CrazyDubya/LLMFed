@@ -450,7 +450,13 @@ def test_rival_mutation_waits_for_world_transaction_and_refreshes_game_date(tmp_
                 assert world.current_game_date == new_day
                 rivals.talk(db, world, fed_id, rival_id, "truce", None)
 
-            return rival_routes._act(db, world, fed_id, agree_truce)
+            return rival_routes.run_route_action(
+                db,
+                agree_truce,
+                view=lambda: rivals.view(db, world, fed_id),
+                lock_world_id=world.id,
+                rollback_after_view=True,
+            )
 
     try:
         with sessions() as ticking, ThreadPoolExecutor(max_workers=1) as workers:

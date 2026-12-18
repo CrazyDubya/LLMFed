@@ -1,16 +1,15 @@
 """Brands: split a promotion into weekly shows with their own rosters, and the yearly draft."""
 
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_write_access
-from api_gateway.security import TokenData, get_current_user
+from api_gateway.dependencies import require_promoter_world_dep
+from api_gateway.routes._common import run_route_action
 from game_service import brand_service as brands
-from game_service import season_service
 from game_service.live_show_service import narrative_logger
 from models.game_models import WorldDB
 
@@ -50,96 +49,113 @@ class BrandChoice(BaseModel):
     brand_id: Optional[str] = Field(default=None, max_length=64)  # None: promotion-wide
 
 
-def _mine(db: Session, user: TokenData, world_id: str) -> Tuple[WorldDB, str]:
-    """Only a promoter in this world, for their own promotion. Anyone else gets 404."""
-    fed = season_service.promoter_federation(db, world_id, user.user_id)
-    world = db.get(WorldDB, world_id)
-    if not fed or world is None:
-        raise HTTPException(status_code=404, detail="World not found")
-    require_world_write_access(db, user, world_id, fed)
-    return world, fed
-
-
-def _act(db: Session, world: WorldDB, fed: str, fn: Callable[[], Any]) -> Dict[str, Any]:
-    try:
-        fn()
-    except ValueError as e:
-        db.rollback()
-        text = str(e)
-        raise HTTPException(status_code=404 if "not found" in text.lower() else 409, detail=text)
-    db.commit()
-    result = brands.view(db, world, fed)
-    db.rollback()
-    return result
-
-
 @router.get("/worlds/{world_id}/brands")
-def api_brands(world_id: str, current_user: TokenData = Depends(get_current_user),
+def api_brands(world_fed: Tuple[WorldDB, str] = Depends(require_promoter_world_dep),
                db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    world, fed = _mine(db, current_user, world_id)
+    world, fed = world_fed
     return brands.view(db, world, fed)
 
 
 @router.post("/worlds/{world_id}/brands")
-def api_split(world_id: str, data: SplitRequest, current_user: TokenData = Depends(get_current_user),
+def api_split(data: SplitRequest, world_fed: Tuple[WorldDB, str] = Depends(require_promoter_world_dep),
               db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    world, fed = _mine(db, current_user, world_id)
+    world, fed = world_fed
     plan = [b.model_dump() for b in data.brands]
-    return _act(db, world, fed, lambda: brands.split(db, world, fed, plan, narrative_logger(db, world)))
+    return run_route_action(
+        db,
+        lambda: brands.split(db, world, fed, plan, narrative_logger(db, world)),
+        view=lambda: brands.view(db, world, fed),
+        rollback_after_view=True,
+    )
 
 
 @router.delete("/worlds/{world_id}/brands")
-def api_unify(world_id: str, current_user: TokenData = Depends(get_current_user),
+def api_unify(world_fed: Tuple[WorldDB, str] = Depends(require_promoter_world_dep),
               db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    world, fed = _mine(db, current_user, world_id)
-    return _act(db, world, fed, lambda: brands.unify(db, world, fed, narrative_logger(db, world)))
+    world, fed = world_fed
+    return run_route_action(
+        db,
+        lambda: brands.unify(db, world, fed, narrative_logger(db, world)),
+        view=lambda: brands.view(db, world, fed),
+        rollback_after_view=True,
+    )
 
 
 @router.put("/worlds/{world_id}/brands/{brand_id}")
-def api_update_brand(world_id: str, brand_id: str, data: BrandUpdate,
-                     current_user: TokenData = Depends(get_current_user),
+def api_update_brand(brand_id: str, data: BrandUpdate,
+                     world_fed: Tuple[WorldDB, str] = Depends(require_promoter_world_dep),
                      db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    world, fed = _mine(db, current_user, world_id)
-    return _act(db, world, fed, lambda: brands.update(
-        db, world, fed, brand_id, name=data.name, show_name=data.show_name, show_day=data.show_day))
+    world, fed = world_fed
+    return run_route_action(
+        db,
+        lambda: brands.update(
+            db, world, fed, brand_id, name=data.name, show_name=data.show_name, show_day=data.show_day),
+        view=lambda: brands.view(db, world, fed),
+        rollback_after_view=True,
+    )
 
 
 @router.put("/worlds/{world_id}/brand-roster/{wrestler_id}")
-def api_assign(world_id: str, wrestler_id: str, data: AssignRequest,
-               current_user: TokenData = Depends(get_current_user),
+def api_assign(wrestler_id: str, data: AssignRequest,
+               world_fed: Tuple[WorldDB, str] = Depends(require_promoter_world_dep),
                db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    world, fed = _mine(db, current_user, world_id)
-    return _act(db, world, fed, lambda: brands.assign(db, world, fed, wrestler_id, data.brand_id))
+    world, fed = world_fed
+    return run_route_action(
+        db,
+        lambda: brands.assign(db, world, fed, wrestler_id, data.brand_id),
+        view=lambda: brands.view(db, world, fed),
+        rollback_after_view=True,
+    )
 
 
 @router.put("/worlds/{world_id}/brand-roster/{wrestler_id}/protect")
-def api_protect(world_id: str, wrestler_id: str, data: ProtectRequest,
-                current_user: TokenData = Depends(get_current_user),
+def api_protect(wrestler_id: str, data: ProtectRequest,
+                world_fed: Tuple[WorldDB, str] = Depends(require_promoter_world_dep),
                 db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    world, fed = _mine(db, current_user, world_id)
-    return _act(db, world, fed, lambda: brands.protect(db, world, fed, wrestler_id, data.protected))
+    world, fed = world_fed
+    return run_route_action(
+        db,
+        lambda: brands.protect(db, world, fed, wrestler_id, data.protected),
+        view=lambda: brands.view(db, world, fed),
+        rollback_after_view=True,
+    )
 
 
 @router.post("/worlds/{world_id}/brand-trades")
-def api_trade(world_id: str, data: TradeRequest, current_user: TokenData = Depends(get_current_user),
+def api_trade(data: TradeRequest, world_fed: Tuple[WorldDB, str] = Depends(require_promoter_world_dep),
               db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    world, fed = _mine(db, current_user, world_id)
-    return _act(db, world, fed, lambda: brands.trade(db, world, fed, data.wrestler_id, data.other_wrestler_id))
+    world, fed = world_fed
+    return run_route_action(
+        db,
+        lambda: brands.trade(db, world, fed, data.wrestler_id, data.other_wrestler_id),
+        view=lambda: brands.view(db, world, fed),
+        rollback_after_view=True,
+    )
 
 
 @router.put("/worlds/{world_id}/brand-titles/{championship_id}")
-def api_title_brand(world_id: str, championship_id: str, data: BrandChoice,
-                    current_user: TokenData = Depends(get_current_user),
+def api_title_brand(championship_id: str, data: BrandChoice,
+                    world_fed: Tuple[WorldDB, str] = Depends(require_promoter_world_dep),
                     db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
     """Make a title one brand's, or promotion-wide again."""
-    world, fed = _mine(db, current_user, world_id)
-    return _act(db, world, fed, lambda: brands.set_title_brand(db, world, fed, championship_id, data.brand_id))
+    world, fed = world_fed
+    return run_route_action(
+        db,
+        lambda: brands.set_title_brand(db, world, fed, championship_id, data.brand_id),
+        view=lambda: brands.view(db, world, fed),
+        rollback_after_view=True,
+    )
 
 
 @router.put("/worlds/{world_id}/brand-ppvs/{ppv_id}")
-def api_ppv_brand(world_id: str, ppv_id: str, data: BrandChoice,
-                  current_user: TokenData = Depends(get_current_user),
+def api_ppv_brand(ppv_id: str, data: BrandChoice,
+                  world_fed: Tuple[WorldDB, str] = Depends(require_promoter_world_dep),
                   db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
     """Make an upcoming PPV one brand's, or the whole roster's again."""
-    world, fed = _mine(db, current_user, world_id)
-    return _act(db, world, fed, lambda: brands.set_ppv_brand(db, world, fed, ppv_id, data.brand_id))
+    world, fed = world_fed
+    return run_route_action(
+        db,
+        lambda: brands.set_ppv_brand(db, world, fed, ppv_id, data.brand_id),
+        view=lambda: brands.view(db, world, fed),
+        rollback_after_view=True,
+    )

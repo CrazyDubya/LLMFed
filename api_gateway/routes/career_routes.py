@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
 from api_gateway.dependencies import require_world_write_access
+from api_gateway.routes._common import rollback_value_error
 from api_gateway.security import TokenData, get_current_user
 from game_service import booker_talk_service as booker_talks
 from game_service import career_service as career
@@ -71,12 +72,6 @@ def _own(db: Session, user: TokenData, world_id: str, wrestler_id: str) -> World
     return world
 
 
-def _fail(db: Session, e: ValueError) -> HTTPException:
-    db.rollback()
-    text = str(e)
-    return HTTPException(status_code=404 if "not found" in text.lower() else 409, detail=text)
-
-
 def _done(db: Session, world: WorldDB, wrestler_id: str) -> Dict[str, Any]:
     db.commit()
     result = career.view(db, world, wrestler_id)
@@ -113,7 +108,7 @@ def api_decide_pitch(
     try:
         career.decide_pitch(db, world, fed, move_id, body.approve, body.note, narrative_logger(db, world))
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     db.commit()
     return {"pitches": career.promoter_pitches(db, world_id, fed)}
 
@@ -129,7 +124,7 @@ def api_career(
     try:
         result = career.view(db, world, wrestler_id)
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     db.rollback()
     return result
 
@@ -144,7 +139,7 @@ def api_pitch(
         career.pitch(db, world, wrestler_id, body.gimmick_name, body.archetype, body.alignment, body.pitch,
                      narrative_logger(db, world))
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _done(db, world, wrestler_id)
 
 
@@ -157,7 +152,7 @@ def api_agent(
     try:
         career.set_agent(db, world, wrestler_id, body.agent)
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _done(db, world, wrestler_id)
 
 
@@ -170,7 +165,7 @@ def api_work_hurt(
     try:
         career.work_hurt(db, world, wrestler_id)
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _done(db, world, wrestler_id)
 
 
@@ -183,7 +178,7 @@ def api_sit_out(
     try:
         career.sit_out(db, world, wrestler_id)
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _done(db, world, wrestler_id)
 
 
@@ -196,7 +191,7 @@ def api_gig(
     try:
         career.side_gig(db, world, wrestler_id, body.gig)
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _done(db, world, wrestler_id)
 
 
@@ -209,7 +204,7 @@ def api_post(
     try:
         career.post(db, world, wrestler_id, body.text, body.tone, body.target_wrestler_id)
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _done(db, world, wrestler_id)
 
 
@@ -222,7 +217,7 @@ def api_farewell(
     try:
         career.farewell(db, world, wrestler_id, body.shows, narrative_logger(db, world))
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _done(db, world, wrestler_id)
 
 
@@ -250,7 +245,7 @@ def api_talk_to_booker(
                                     target_wrestler_id=body.target_wrestler_id,
                                     championship_id=body.championship_id, log_event=narrative_logger(db, world))
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     db.commit()
     return {"talk": booker_talks.serialize(db, row), **booker_talks.view(db, world, wrestler)}
 
@@ -275,6 +270,6 @@ def api_play_match_call(
     try:
         play_match.call(db, world, wrestler_id, body.match_id, body.call)
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     db.commit()
     return play_match.view(db, world, wrestler_id)
