@@ -141,3 +141,35 @@ def test_promo_route_follows_the_world_setting(llm_client, monkeypatch, fake_llm
 
     usage = llm_client.get("/game/worlds/llm-world/llm-usage", headers=llm_client.member).json()
     assert usage["today"]["by_feature"] == {"promo": {"calls": 1, "cost_usd": 0.0}}
+
+
+def test_llm_test_route_probes_and_enforces_access_and_rate_limit(llm_client, monkeypatch):
+    from api_gateway.routes import llm_routes
+
+    llm_routes.reset_llm_test_rate_limit()
+    test_url = "/game/worlds/llm-world/llm-test"
+
+    assert llm_client.post(test_url).status_code == 401
+    assert llm_client.post("/game/worlds/nope/llm-test", headers=llm_client.member).status_code == 404
+    assert llm_client.post(test_url, headers=llm_client.outsider).status_code == 403
+
+    monkeypatch.setenv("LLMFED_USE_LLM", "1")
+    monkeypatch.setenv("LLMFED_LLM_PROVIDER", "fake")
+
+    res = llm_client.post(test_url, headers=llm_client.member)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["world_id"] == "llm-world"
+    assert body["server_enabled"] is True
+    assert body["ok"] is True
+    assert body["active_provider"] == "fake"
+    assert body["providers"][0]["reachable"] is True
+    assert body["providers"][0]["latency_ms"] == 0.0
+
+    # Remaining requests up to the per-user limit succeed, then 429 is returned.
+    for _ in range(llm_routes.LLM_TEST_RATE_LIMIT - 1):
+        assert llm_client.post(test_url, headers=llm_client.member).status_code == 200
+    limited = llm_client.post(test_url, headers=llm_client.member)
+    assert limited.status_code == 429
+    assert "Too many connection tests" in limited.text
+    llm_routes.reset_llm_test_rate_limit()

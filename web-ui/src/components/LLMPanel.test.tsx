@@ -138,3 +138,145 @@ it('shows no price warning when every call was priced', async () => {
   await screen.findByText('Off: this world uses templates.');
   expect(screen.queryByTestId('llm-price-unknown')).toBeNull();
 });
+
+it('toggles per-feature overrides in the Features tab and saves them', async () => {
+  const puts: unknown[] = [];
+  const initial = report(
+    { settings: { mode: 'key_moments', daily_budget_usd: 1.5, overrides: {} }, using_templates: false },
+    { calls: 2, cost_usd: 0.14, by_feature: { commentary: { calls: 2, cost_usd: 0.14 } } },
+  );
+  const saved = report(
+    { settings: { mode: 'key_moments', daily_budget_usd: 1.5, overrides: { commentary: false, social: true } }, using_templates: false },
+    { calls: 2, cost_usd: 0.14, by_feature: { commentary: { calls: 2, cost_usd: 0.14 } } },
+  );
+  let usageIndex = 0;
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === '/game/worlds/world-1/llm-settings' && (!options?.method || options.method === 'GET')) {
+      return Response.json({
+        world_id: 'world-1',
+        settings: initial.settings,
+        modes: ['off', 'key_moments', 'full'],
+        features: ['commentary', 'promo', 'social', 'memory', 'character_agency'],
+        key_moment_features: ['commentary', 'promo'],
+        server_enabled: true,
+      });
+    }
+    if (path === '/game/worlds/world-1/llm-usage') {
+      const next = usageIndex === 0 ? initial : saved;
+      usageIndex += 1;
+      return Response.json(next);
+    }
+    if (path === '/game/worlds/world-1/llm-settings' && options?.method === 'PUT') {
+      puts.push(JSON.parse(String(options.body)));
+      return Response.json({ world_id: 'world-1', settings: saved.settings, server_enabled: true });
+    }
+    return Response.json({ message: 'unexpected' }, { status: 500 });
+  }));
+  localStorage.setItem('token', 'test-token');
+
+  render(<LLMPanel worldId="world-1" />);
+  await screen.findByText('Live: key moments.');
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Features' }));
+  expect(screen.getByText('Key Moments (2)')).toBeDefined();
+  expect(screen.getByText('Full Only (3)')).toBeDefined();
+
+  const commentaryGroup = screen.getByRole('group', { name: 'Commentary override' });
+  fireEvent.click(commentaryGroup.querySelectorAll('button')[0]); // Off
+
+  const socialGroup = screen.getByRole('group', { name: 'Social override' });
+  fireEvent.click(socialGroup.querySelectorAll('button')[2]); // On
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(await screen.findByText('Saved.')).toBeDefined();
+  expect(puts).toEqual([{
+    mode: 'key_moments',
+    daily_budget_usd: 1.5,
+    overrides: { commentary: false, social: true },
+  }]);
+});
+
+it('displays per-feature spend, refused calls, and switches between 7d and 30d history', async () => {
+  const requestedPaths: string[] = [];
+  const report7 = report(
+    {
+      settings: { mode: 'key_moments', daily_budget_usd: 1, overrides: {} },
+      history: [{ date: '2026-12-05', calls: 4, refused_calls: 2, cost_usd: 0.25, by_feature: {} }],
+    },
+    {
+      calls: 4,
+      refused_calls: 2,
+      cost_usd: 0.25,
+      budget_usd: 1,
+      remaining_usd: 0.75,
+      by_feature: {
+        commentary: { calls: 3, cost_usd: 0.2 },
+        promo: { calls: 1, cost_usd: 0.05 },
+      },
+    },
+  );
+  const report30 = report(
+    {
+      settings: { mode: 'key_moments', daily_budget_usd: 1, overrides: {} },
+      history: [
+        { date: '2026-12-05', calls: 4, refused_calls: 2, cost_usd: 0.25, by_feature: {} },
+        { date: '2026-11-12', calls: 1, refused_calls: 0, cost_usd: 0.03, by_feature: {} },
+      ],
+    },
+    report7.today,
+  );
+
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    requestedPaths.push(path);
+    if (path === '/game/worlds/world-1/llm-usage') return Response.json(report7);
+    if (path === '/game/worlds/world-1/llm-usage?days=30') return Response.json(report30);
+    return Response.json({ message: 'not mocked' }, { status: 404 });
+  }));
+  localStorage.setItem('token', 'test-token');
+
+  render(<LLMPanel worldId="world-1" />);
+  await screen.findByText('Live: key moments.');
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Spend' }));
+  expect(screen.getByTestId('llm-refused-calls').textContent).toBe('2');
+  expect(screen.getByText('Commentary')).toBeDefined();
+  expect(screen.getByText('Promos')).toBeDefined();
+  expect(screen.getByText('2026-12-05')).toBeDefined();
+
+  fireEvent.click(screen.getByRole('button', { name: '30d' }));
+  expect(await screen.findByText('2026-11-12')).toBeDefined();
+  expect(requestedPaths).toContain('/game/worlds/world-1/llm-usage?days=30');
+});
+
+it('runs live provider diagnostics from the Provider tab', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === '/game/worlds/world-1/llm-usage') return Response.json(report());
+    if (path === '/game/worlds/world-1/llm-test' && options?.method === 'POST') {
+      return Response.json({
+        world_id: 'world-1',
+        server_enabled: true,
+        configured_provider: 'auto',
+        active_provider: 'anthropic',
+        ok: true,
+        providers: [
+          { provider: 'ollama', model: 'long-gemma', configured: true, reachable: false, latency_ms: 4.2, detail: 'Connection refused' },
+          { provider: 'anthropic', model: 'claude-sonnet-4-20250514', configured: true, reachable: true, latency_ms: 88.5, detail: null },
+        ],
+      });
+    }
+    return Response.json({ message: 'not mocked' }, { status: 404 });
+  }));
+  localStorage.setItem('token', 'test-token');
+
+  render(<LLMPanel worldId="world-1" />);
+  await screen.findByText('Off: this world uses templates.');
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Provider' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+
+  const results = await screen.findByTestId('llm-test-results');
+  expect(results.textContent).toContain('Connected via Anthropic.');
+  expect(results.textContent).toContain('88.5 ms');
+  expect(results.textContent).toContain('Reachable');
+  expect(results.textContent).toContain('Unreachable');
+});

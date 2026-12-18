@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { api, type BackstageTalk, type FederationTalks, type TalkApproach } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import ProvenanceBadge from './ProvenanceBadge';
 import { Skeleton } from './ui';
 
 export const APPROACH_LABELS: Record<TalkApproach, string> = {
@@ -161,7 +162,10 @@ export default function BackstagePanel({ federationId, dayKey }: { federationId:
             <li key={t.id} className="rounded border border-gray-800 p-3 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-white font-medium">{t.wrestler_name}</span>
-                <span className="text-xs text-gray-400">{t.talk_date} · {APPROACH_LABELS[t.approach]}</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-gray-400">{t.talk_date} · {APPROACH_LABELS[t.approach]}</span>
+                  <ProvenanceBadge byAi={t.voiced_by_ai} />
+                </div>
               </div>
               <p className="mt-1 text-gray-300">“{t.reply}”</p>
               <p className="mt-1 text-xs text-gray-400">
