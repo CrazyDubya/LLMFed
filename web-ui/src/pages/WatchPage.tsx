@@ -1,11 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useRealtimeOptional } from '../context/RealtimeContext';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import PickemPanel from '../components/PickemPanel';
 import LiveShowPanel from '../components/LiveShowPanel';
+import LiveActivityStrip from '../components/LiveActivityStrip';
+import NotificationBell from '../components/NotificationBell';
 import SeasonPanel from '../components/SeasonPanel';
 import HistoryPanel from '../components/HistoryPanel';
 import { getErrorMessage } from '../utils/errors';
@@ -83,9 +86,16 @@ function ShowArchiveList({ worldId, status }: { worldId: string; status: 'comple
 export default function WatchPage() {
   const { worldId } = useParams<{ worldId: string }>();
   const { user } = useAuth();
+  const realtime = useRealtimeOptional();
+  const registerWorldTarget = realtime?.registerWorldTarget;
   const navigate = useNavigate();
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState('');
+
+  useEffect(() => {
+    if (!registerWorldTarget || !worldId) return;
+    return registerWorldTarget(worldId);
+  }, [registerWorldTarget, worldId]);
 
   const world = useQuery({
     queryKey: ['watchWorld', worldId],
@@ -123,7 +133,8 @@ export default function WatchPage() {
             <h1 className="text-2xl font-bold text-amber-400">{world.data?.name ?? 'Shared world'}</h1>
             {world.data && <p className="text-sm text-gray-400">{world.data.current_game_date}</p>}
           </div>
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
+            <NotificationBell />
             <button
               type="button"
               onClick={() => navigate('/setup')}
@@ -141,6 +152,8 @@ export default function WatchPage() {
             </button>
           </div>
         </header>
+
+        <LiveActivityStrip worldId={worldId} className="mb-6" />
 
         {world.isError && (
           <p role="alert" className="text-red-400 text-sm mb-4">

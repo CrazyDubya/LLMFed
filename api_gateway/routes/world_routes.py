@@ -535,26 +535,113 @@ def api_get_turn(
     return turn_service.status(db, world, player, current_user.role == "admin")
 
 
+def _build_turn_delta_fn(db: Session, world):
+    """Snapshot world turn state in the DB thread so send_each can personalize per connection."""
+    from game_service import league_clock
+
+    shared = turn_service.is_shared(world)
+    mode = turn_service.tick_mode(world)
+    clock = league_clock.status(world) if shared else None
+    ready = turn_service.ready_players(db, world) if mode == turn_service.READY else {}
+    voters = turn_service.voters(db, world.id)
+    host_user_id = world.host_user_id
+    current_tick = world.current_tick
+    current_game_date = world.current_game_date
+    world_id = world.id
+    voter_rows = [
+        {
+            "player_id": p.id,
+            "user_id": p.user_id,
+            "name": turn_service._label(p),
+            "player_type": p.player_type,
+            "is_host": host_user_id is not None and p.user_id == host_user_id,
+            "ready": p.id in ready,
+            "days": ready.get(p.id),
+        }
+        for p in voters
+    ]
+    user_to_player = {row["user_id"]: row["player_id"] for row in voter_rows if row["user_id"]}
+
+    def build_for_user(conn_user_id: Optional[str], is_admin: bool) -> dict:
+        viewer_player_id = user_to_player.get(conn_user_id) if conn_user_id else None
+        is_host = bool(conn_user_id and host_user_id is not None and conn_user_id == host_user_id)
+        can_advance = bool(viewer_player_id is not None and (is_admin or not shared or is_host))
+        return {
+            "league_clock": clock,
+            "world_id": world_id,
+            "shared": shared,
+            "tick_mode": mode,
+            "current_tick": current_tick,
+            "current_game_date": current_game_date,
+            "is_host": is_host,
+            "can_advance": can_advance,
+            "you_are_ready": bool(viewer_player_id is not None and viewer_player_id in ready),
+            "players": [
+                {
+                    "name": row["name"],
+                    "player_type": row["player_type"],
+                    "is_host": row["is_host"],
+                    "ready": row["ready"],
+                    "days": row["days"],
+                    "is_you": bool(viewer_player_id is not None and row["player_id"] == viewer_player_id),
+                }
+                for row in voter_rows
+            ],
+        }
+
+    return build_for_user
+
+
+def _set_turn_mode_sync(db: Session, world_id: str, tick_mode: str, user: TokenData):
+    world, player = _world_player(db, user, world_id)
+    if not turn_service.is_shared(world):
+        raise HTTPException(status_code=400, detail="Only a multiplayer world has turns to set.")
+    if user.role != "admin" and not invite_service.is_host(world, user.user_id):
+        raise HTTPException(status_code=403, detail="Only the host can change how the day advances.")
+    turn_service.set_tick_mode(world, tick_mode)
+    db.commit()
+    status = turn_service.status(db, world, player, user.role == "admin")
+    builder = _build_turn_delta_fn(db, world)
+    summary = "Ready check enabled" if tick_mode == turn_service.READY else "Host advances enabled"
+    return status, builder, summary
+
+
 @router.put("/worlds/{world_id}/turn", response_model=TurnStatus)
-def api_set_turn_mode(
+async def api_set_turn_mode(
     world_id: str,
     data: TurnSettings,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
     """Choose host-only advancing or a ready check. The host of a shared world only."""
-    world, player = _world_player(db, current_user, world_id)
+    status, builder, summary = await run_in_threadpool(
+        _set_turn_mode_sync, db, world_id, data.tick_mode, current_user,
+    )
+    await websocket_hub.publish_turn_state_delta(world_id, builder, summary=summary)
+    return status
+
+
+def _set_league_clock_sync(db: Session, world_id: str, data: LeagueClockSettings, user: TokenData):
+    from game_service import league_clock
+
+    world, player = _world_player(db, user, world_id)
     if not turn_service.is_shared(world):
-        raise HTTPException(status_code=400, detail="Only a multiplayer world has turns to set.")
-    if current_user.role != "admin" and not invite_service.is_host(world, current_user.user_id):
-        raise HTTPException(status_code=403, detail="Only the host can change how the day advances.")
-    turn_service.set_tick_mode(world, data.tick_mode)
+        raise HTTPException(status_code=400, detail="The league clock is for multiplayer worlds.")
+    if user.role != "admin" and not invite_service.is_host(world, user.user_id):
+        raise HTTPException(status_code=403, detail="Only the host can set the league clock.")
+    try:
+        league_clock.configure(world, on=data.on, every_hours=data.every_hours, days=data.days)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     db.commit()
-    return turn_service.status(db, world, player, current_user.role == "admin")
+    status = turn_service.status(db, world, player, user.role == "admin")
+    builder = _build_turn_delta_fn(db, world)
+    summary = "League clock enabled" if data.on else "League clock paused"
+    return status, builder, summary
 
 
 @router.put("/worlds/{world_id}/league-clock", response_model=TurnStatus)
-def api_set_league_clock(
+async def api_set_league_clock(
     world_id: str,
     data: LeagueClockSettings,
     current_user: TokenData = Depends(get_current_user),
@@ -563,19 +650,11 @@ def api_set_league_clock(
     """Turn the league clock on or off: the world moves on by itself after ``every_hours``
     of real time if nobody has moved it, with autopilot covering absent promoters.
     The host of a shared world only."""
-    from game_service import league_clock
-
-    world, player = _world_player(db, current_user, world_id)
-    if not turn_service.is_shared(world):
-        raise HTTPException(status_code=400, detail="The league clock is for multiplayer worlds.")
-    if current_user.role != "admin" and not invite_service.is_host(world, current_user.user_id):
-        raise HTTPException(status_code=403, detail="Only the host can set the league clock.")
-    try:
-        league_clock.configure(world, on=data.on, every_hours=data.every_hours, days=data.days)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    db.commit()
-    return turn_service.status(db, world, player, current_user.role == "admin")
+    status, builder, summary = await run_in_threadpool(
+        _set_league_clock_sync, db, world_id, data, current_user,
+    )
+    await websocket_hub.publish_turn_state_delta(world_id, builder, summary=summary)
+    return status
 
 
 def _league_view(db: Session, world, player, user: TokenData) -> dict:
@@ -597,27 +676,36 @@ def api_get_league(
     return _league_view(db, world, player, current_user)
 
 
-@router.put("/worlds/{world_id}/league", response_model=LeagueView)
-def api_set_league_rules(
-    world_id: str,
-    data: LeagueRulesUpdate,
-    current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
-):
-    """Change the league rules: salary cap, roster limits, trade deadline, host veto. The host only."""
+def _set_league_rules_sync(db: Session, world_id: str, data: LeagueRulesUpdate, user: TokenData) -> dict:
     from game_service import league_rules
 
-    world, player = _world_player(db, current_user, world_id)
+    world, player = _world_player(db, user, world_id)
     if not turn_service.is_shared(world):
         raise HTTPException(status_code=400, detail="League rules are for multiplayer worlds.")
-    if current_user.role != "admin" and not invite_service.is_host(world, current_user.user_id):
+    if user.role != "admin" and not invite_service.is_host(world, user.user_id):
         raise HTTPException(status_code=403, detail="Only the host can change the league rules.")
     try:
         league_rules.configure(world, **data.model_dump(exclude_unset=True))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     db.commit()
-    return _league_view(db, world, player, current_user)
+    return _league_view(db, world, player, user)
+
+
+@router.put("/worlds/{world_id}/league", response_model=LeagueView)
+async def api_set_league_rules(
+    world_id: str,
+    data: LeagueRulesUpdate,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Change the league rules: salary cap, roster limits, trade deadline, host veto. The host only."""
+    view = await run_in_threadpool(_set_league_rules_sync, db, world_id, data, current_user)
+    await websocket_hub.publish_league_delta(world_id, "league_rules_delta", {
+        "rules": view["rules"],
+        "deadline_passed": view["deadline_passed"],
+    })
+    return view
 
 
 @router.post("/worlds/{world_id}/ready", response_model=ReadyResult)
@@ -629,13 +717,14 @@ async def api_mark_ready(
 ):
     """Say you're ready for the day to move on. When everyone is, the world advances
     by the fewest days anyone asked for."""
-    result, response = await run_in_threadpool(_mark_ready, db, world_id, data.days, current_user)
+    result, response, builder, summary = await run_in_threadpool(_mark_ready, db, world_id, data.days, current_user)
     if result is not None:
         await websocket_hub.publish_tick(world_id, result, auto=False)
+    await websocket_hub.publish_turn_state_delta(world_id, builder, summary=summary)
     return response
 
 
-def _mark_ready(db: Session, world_id: str, days: int, user: TokenData) -> tuple[dict | None, ReadyResult]:
+def _mark_ready(db: Session, world_id: str, days: int, user: TokenData):
     from game_service.snapshot_service import get_world_lock
 
     world, player = _world_player(db, user, world_id)
@@ -660,29 +749,48 @@ def _mark_ready(db: Session, world_id: str, days: int, user: TokenData) -> tuple
             with llm_policy.as_world():  # the day is everyone's, even when a bot's mark was last
                 result, tick = _run_tick(db, world_id, days_to_go, user)
             db.refresh(world)
+    status = turn_service.status(db, world, player, user.role == "admin")
+    builder = _build_turn_delta_fn(db, world)
+    if tick is not None:
+        summary = f"Everyone ready — moved to {world.current_game_date}"
+    else:
+        ready_count = sum(1 for p in status["players"] if p["ready"])
+        total_count = len(status["players"])
+        summary = f"{turn_service._label(player)} marked ready ({ready_count}/{total_count})"
     return result, ReadyResult(
         advanced=tick is not None, tick=tick,
-        turn=turn_service.status(db, world, player, user.role == "admin"),
-    )
+        turn=status,
+    ), builder, summary
 
 
-@router.delete("/worlds/{world_id}/ready", response_model=TurnStatus)
-def api_unmark_ready(
-    world_id: str,
-    current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
-):
-    """Take back your ready mark before everyone else is ready."""
+def _unmark_ready_sync(db: Session, world_id: str, user: TokenData):
     from game_service.snapshot_service import get_world_lock
 
-    world, player = _world_player(db, current_user, world_id)
+    world, player = _world_player(db, user, world_id)
     if player is None:
         raise HTTPException(status_code=404, detail="No player in this world")
     with get_world_lock(world_id):
         db.refresh(world)
         turn_service.unmark_ready(db, world, player)
         db.commit()
-    return turn_service.status(db, world, player, current_user.role == "admin")
+    status = turn_service.status(db, world, player, user.role == "admin")
+    builder = _build_turn_delta_fn(db, world)
+    ready_count = sum(1 for p in status["players"] if p["ready"])
+    total_count = len(status["players"])
+    summary = f"{turn_service._label(player)} not ready ({ready_count}/{total_count})"
+    return status, builder, summary
+
+
+@router.delete("/worlds/{world_id}/ready", response_model=TurnStatus)
+async def api_unmark_ready(
+    world_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Take back your ready mark before everyone else is ready."""
+    status, builder, summary = await run_in_threadpool(_unmark_ready_sync, db, world_id, current_user)
+    await websocket_hub.publish_turn_state_delta(world_id, builder, summary=summary)
+    return status
 
 
 # ---------------------------------------------------------------------------

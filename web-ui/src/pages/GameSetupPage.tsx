@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { useGame } from '../context/GameContext';
 import { api, type Player, type PlayerOptions } from '../api/client';
 import InviteJoin from '../components/InviteJoin';
+import NotificationBell from '../components/NotificationBell';
 import WorldStartPicker, { type WorldStart } from '../components/WorldStartPicker';
 import { HISTORY_CHOICES } from '../utils/history';
 import { EmptyState, Tabs, tabPanelProps } from '../components/ui';
@@ -193,6 +194,7 @@ export default function GameSetupPage() {
           <h1 className="text-3xl font-bold text-amber-400">Your Worlds</h1>
           <div className="flex items-center gap-4">
             <span className="text-gray-400">{user?.username}</span>
+            <NotificationBell />
             <button onClick={logout} className="text-sm text-gray-500 hover:text-gray-300">Logout</button>
           </div>
         </div>

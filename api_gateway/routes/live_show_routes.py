@@ -3,10 +3,12 @@
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
+from api_gateway import websocket_hub
 from api_gateway.dependencies import can_read_world, require_world_write_access
 from api_gateway.security import TokenData, get_current_user
 from game_service import invite_service, llm_policy
@@ -97,74 +99,141 @@ def _control(db: Session, user: TokenData, world_id: str, show_id: str):
     return world, show
 
 
-def _run(db: Session, world: WorldDB, show: ShowDB, action) -> Dict[str, Any]:
+def _promoter_user_ids(db: Session, world_id: str, federation_id: Optional[str]) -> List[str]:
+    if not federation_id:
+        return []
+    rows = db.query(PlayerDB.user_id).filter(
+        PlayerDB.world_id == world_id,
+        PlayerDB.federation_id == federation_id,
+        PlayerDB.player_type == "promoter",
+        PlayerDB.is_active.is_(True),
+    ).all()
+    return [uid for (uid,) in rows if uid]
+
+
+def _run_action(db: Session, user: TokenData, world_id: str, show_id: str, action) -> tuple[
+    Dict[str, Any], Dict[str, Any], List[str], Dict[str, str], Optional[str]
+]:
+    world, show = _control(db, user, world_id, show_id)
     with get_world_lock(world.id):
         try:
             if lock_world_for_tick(db, world.id) is None:
                 raise ValueError("World not found")
             db.refresh(show)
+            done_before = set((show.live_state or {}).get("done") or [])
             with llm_policy.world_scope(db, world):
-                result = action()
+                result = action(world, show)
         except ValueError as e:
             raise _fail(db, e) from e
         db.commit()
+    done_after = list((show.live_state or {}).get("done") or [])
+    completed_segment_id = next((sid for sid in reversed(done_after) if sid not in done_before), None)
+    reacted_map = dict((show.live_state or {}).get("reacted") or {})
+    owners = _promoter_user_ids(db, world_id, show.federation_id)
+    public_view = dict(result)
     result["you_run_it"] = True
     result["bench"] = live.bench(db, show) if live.is_live(show) else []
-    return result
+    return result, public_view, owners, reacted_map, completed_segment_id
 
 
 @router.post("/worlds/{world_id}/live/{show_id}/start")
-def api_go_live(
+async def api_go_live(
     world_id: str,
     show_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
-    world, show = _control(db, current_user, world_id, show_id)
-    return _run(db, world, show, lambda: live.start(db, world, show))
+    result, public_view, owners, reacted_map, _ = await run_in_threadpool(
+        _run_action, db, current_user, world_id, show_id, lambda world, show: live.start(db, world, show),
+    )
+    await websocket_hub.publish_live_show_started(world_id, public_view, owners, reacted_map)
+    return result
 
 
 @router.post("/worlds/{world_id}/live/{show_id}/next")
-def api_next_segment(
+async def api_next_segment(
     world_id: str,
     show_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
     """Run the next segment; after the last one, the show is over."""
-    world, show = _control(db, current_user, world_id, show_id)
-    return _run(db, world, show, lambda: live.step(db, world, show, live.narrative_logger(db, world)))
+    result, public_view, owners, reacted_map, completed_seg_id = await run_in_threadpool(
+        _run_action, db, current_user, world_id, show_id,
+        lambda world, show: live.step(db, world, show, live.narrative_logger(db, world)),
+    )
+    await websocket_hub.publish_live_segment_done(world_id, public_view, completed_seg_id, owners, reacted_map)
+    return result
 
 
 @router.post("/worlds/{world_id}/live/{show_id}/audible")
-def api_audible(
+async def api_audible(
     world_id: str,
     show_id: str,
     data: AudibleRequest,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
-    world, show = _control(db, current_user, world_id, show_id)
-    return _run(db, world, show, lambda: live.call_audible(
-        db, world, show, data.kind, wrestler_id=data.wrestler_id, for_wrestler_id=data.for_wrestler_id))
+    result, public_view, owners, reacted_map, _ = await run_in_threadpool(
+        _run_action, db, current_user, world_id, show_id,
+        lambda world, show: live.call_audible(
+            db, world, show, data.kind, wrestler_id=data.wrestler_id, for_wrestler_id=data.for_wrestler_id,
+        ),
+    )
+    next_seg = next((s for s in public_view.get("segments") or [] if s.get("status") == "next"), None)
+    await websocket_hub.publish_live_audible_called(
+        world_id,
+        public_view,
+        next_seg["segment_id"] if next_seg else None,
+        next_seg.get("audible") if next_seg else None,
+        owners,
+        reacted_map,
+    )
+    return result
+
+
+def _react_sync(
+    db: Session, user: TokenData, world_id: str, show_id: str, data: ReactRequest,
+) -> tuple[Dict[str, Any], Dict[str, int], Dict[str, str], str, str]:
+    _world(db, user, world_id)
+    show = _show(db, world_id, show_id)
+    with get_world_lock(world_id):
+        db.refresh(show)
+        try:
+            result = live.react(db, show, user.user_id, data.segment_id, data.reaction)
+        except ValueError as e:
+            raise _fail(db, e) from e
+        db.commit()
+    state = show.live_state or {}
+    counts = dict((state.get("reactions") or {}).get(data.segment_id) or {})
+    reacted_map = dict(state.get("reacted") or {})
+    seg_title = next(
+        (s["title"] for s in result.get("segments") or [] if s.get("segment_id") == data.segment_id),
+        "segment",
+    )
+    result["you_run_it"] = _promoter_federation(db, user, world_id) == show.federation_id
+    return result, counts, reacted_map, seg_title, show.name
 
 
 @router.post("/worlds/{world_id}/live/{show_id}/react")
-def api_react(
+async def api_react(
     world_id: str,
     show_id: str,
     data: ReactRequest,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
-    _world(db, current_user, world_id)
-    show = _show(db, world_id, show_id)
-    with get_world_lock(world_id):
-        db.refresh(show)
-        try:
-            result = live.react(db, show, current_user.user_id, data.segment_id, data.reaction)
-        except ValueError as e:
-            raise _fail(db, e) from e
-        db.commit()
-    result["you_run_it"] = _promoter_federation(db, current_user, world_id) == show.federation_id
+    result, counts, reacted_map, seg_title, show_name = await run_in_threadpool(
+        _react_sync, db, current_user, world_id, show_id, data,
+    )
+    await websocket_hub.publish_live_reaction_tally(
+        world_id,
+        show_id,
+        data.segment_id,
+        seg_title,
+        data.reaction,
+        counts,
+        reacted_map,
+        show_name=show_name,
+    )
     return result

@@ -9,6 +9,7 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useRealtimeOptional } from '../context/RealtimeContext';
 
 // Must stay below the server's 60-second heartbeat timeout.
 const HEARTBEAT_INTERVAL_MS = 25_000;
@@ -18,6 +19,7 @@ export interface WorldEvent {
   world_id?: string;
   game_date?: string;
   tick?: number;
+  seq?: number;
   events?: string[];
   description?: string;
   auto?: boolean;
@@ -38,6 +40,11 @@ interface UseWorldSocketOptions {
 }
 
 export function useWorldSocket(worldId: string | null, options: UseWorldSocketOptions = {}) {
+  const realtime = useRealtimeOptional();
+  const hasRealtime = realtime !== null;
+  const registerWorldTarget = realtime?.registerWorldTarget;
+  const subscribeWorldEvents = realtime?.subscribeWorldEvents;
+  const sendWorldMessage = realtime?.sendWorldMessage;
   const { token } = useAuth();
   const [connected, setConnected] = useState(false);
   const [socketState, setSocketState] = useState<{
@@ -52,8 +59,24 @@ export function useWorldSocket(worldId: string | null, options: UseWorldSocketOp
   const optionsRef = useRef(options);
   optionsRef.current = options;
 
+  // When inside RealtimeProvider, reuse the shared /ws/{worldId} socket.
+  useEffect(() => {
+    if (!registerWorldTarget || !subscribeWorldEvents || !worldId) return;
+    const unregisterTarget = registerWorldTarget(worldId);
+    const unsubscribe = subscribeWorldEvents(worldId, {
+      onMessage: (event) => optionsRef.current.onMessage?.(event),
+      onTick: (event) => optionsRef.current.onTick?.(event),
+      onShowCompleted: (event) => optionsRef.current.onShowCompleted?.(event),
+      onReconnect: () => optionsRef.current.onReconnect?.(),
+    });
+    return () => {
+      unsubscribe();
+      unregisterTarget();
+    };
+  }, [registerWorldTarget, subscribeWorldEvents, worldId]);
+
   const connect = useCallback((isReconnect = false) => {
-    if (!worldId || !token) return;
+    if (hasRealtime || !worldId || !token) return;
 
     // Build WebSocket URL relative to current host. Browsers can't set an
     // Authorization header on the handshake, so the token rides in the
@@ -119,9 +142,10 @@ export function useWorldSocket(worldId: string | null, options: UseWorldSocketOp
       stopHeartbeat();
       ws.close();
     };
-  }, [worldId, token]);
+  }, [hasRealtime, worldId, token]);
 
   useEffect(() => {
+    if (hasRealtime) return;
     connect();
     return () => {
       heartbeatCleanup.current?.();
@@ -132,13 +156,27 @@ export function useWorldSocket(worldId: string | null, options: UseWorldSocketOp
         wsRef.current.close();
       }
     };
-  }, [connect]);
+  }, [hasRealtime, connect]);
 
   const send = useCallback((msg: object) => {
+    if (sendWorldMessage) {
+      sendWorldMessage(msg);
+      return;
+    }
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(msg));
     }
-  }, []);
+  }, [sendWorldMessage]);
+
+  if (realtime) {
+    const matches = worldId !== null && realtime.activeWorldId === worldId;
+    return {
+      connected: matches && realtime.worldConnected,
+      lastEvent: matches ? realtime.lastEvent : null,
+      eventLog: matches ? realtime.eventLog : [],
+      send,
+    };
+  }
 
   const lastEvent = socketState.worldId === worldId ? socketState.lastEvent : null;
   const eventLog = socketState.worldId === worldId ? socketState.eventLog : [];
