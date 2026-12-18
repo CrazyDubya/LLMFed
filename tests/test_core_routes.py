@@ -200,7 +200,10 @@ class TestHealthRoutes:
         assert "version" in body
         assert "services" in body
 
-    def test_metrics_endpoint(self):
+    def test_metrics_endpoint_is_for_admins(self):
+        assert client.get("/metrics/performance").status_code == 403
+
+    def test_metrics_endpoint(self, as_admin):
         resp = client.get("/metrics/performance")
         assert resp.status_code == 200
         body = resp.json()
@@ -400,21 +403,32 @@ class TestEngineRoutes:
             assert client.post(f"/engine/advance?n_ticks={MAX_ADVANCE_TICKS}").status_code == 200
         run.assert_called_once_with(MAX_ADVANCE_TICKS)
 
-    def test_engine_requests(self):
+    def test_engine_requests(self, as_admin):
         resp = client.get("/engine/requests")
         assert resp.status_code == 200
         assert isinstance(resp.json(), list)
 
-    def test_engine_narrative(self):
+    def test_engine_requests_is_for_admins(self):
+        assert client.get("/engine/requests").status_code == 403
+
+    def test_engine_narrative(self, as_admin):
         resp = client.get("/engine/narrative")
         assert resp.status_code == 200
         assert isinstance(resp.json(), list)
 
-    def test_engine_debug_disabled_by_default(self):
+    def test_engine_narrative_is_for_admins(self):
+        assert client.get("/engine/narrative").status_code == 403
+
+    def test_engine_debug_is_for_admins(self, monkeypatch):
+        assert client.get("/engine/debug").status_code == 403
+        monkeypatch.setenv("DEBUG_MODE", "true")
+        assert client.get("/engine/debug").status_code == 403
+
+    def test_engine_debug_disabled_by_default(self, as_admin):
         resp = client.get("/engine/debug")
         assert resp.status_code == 404
 
-    def test_engine_debug_returns_tables_and_state_when_enabled(self, monkeypatch):
+    def test_engine_debug_returns_tables_and_state_when_enabled(self, as_admin, monkeypatch):
         monkeypatch.setenv("DEBUG_MODE", "true")
 
         resp = client.get("/engine/debug")
@@ -480,6 +494,54 @@ class TestLegacyOwnership:
         )
         assert client.delete(f"/federations/{fed_id}").status_code == 204
 
+    def test_another_player_cannot_read_my_agent(self, monkeypatch):
+        agent_id = client.post("/agents", json=_agent_payload()).json()["agent_id"]
+        monkeypatch.setitem(
+            app.dependency_overrides, get_current_user,
+            lambda: TokenData(user_id="someone-else", username="someone", role="player"),
+        )
+        assert client.get(f"/agents/{agent_id}").status_code == 403
+        monkeypatch.setitem(
+            app.dependency_overrides, get_current_user,
+            lambda: TokenData(user_id="an-admin", username="admin", role="admin"),
+        )
+        resp = client.get(f"/agents/{agent_id}")
+        assert resp.status_code == 200
+        assert resp.json()["agent_id"] == agent_id
+
+    def test_another_player_cannot_read_my_federation_or_its_agents(self, monkeypatch):
+        fed_id = client.post("/federations", json=_fed_payload()).json()["federation_id"]
+        client.post("/agents", json=_agent_payload(federation_id=fed_id))
+
+        monkeypatch.setitem(
+            app.dependency_overrides, get_current_user,
+            lambda: TokenData(user_id="someone-else", username="someone", role="player"),
+        )
+        assert client.get(f"/federations/{fed_id}").status_code == 403
+        assert client.get(f"/federations/{fed_id}/agents").status_code == 403
+        outsider_fed_id = client.post(
+            "/federations", json=_fed_payload(owner_user_id="someone-else"),
+        ).json()["federation_id"]
+        list_resp = client.get("/federations")
+        assert list_resp.status_code == 200
+        listed_ids = {f["federation_id"] for f in list_resp.json()}
+        assert outsider_fed_id in listed_ids
+        assert fed_id not in listed_ids
+
+        monkeypatch.setitem(
+            app.dependency_overrides, get_current_user,
+            lambda: TokenData(user_id="an-admin", username="admin", role="admin"),
+        )
+        assert client.get(f"/federations/{fed_id}").status_code == 200
+        assert client.get(f"/federations/{fed_id}/agents").status_code == 200
+        admin_list = client.get("/federations")
+        assert admin_list.status_code == 200
+        admin_ids = {f["federation_id"] for f in admin_list.json()}
+        assert {fed_id, outsider_fed_id}.issubset(admin_ids)
+
     def test_missing_items_still_404_for_outsiders(self, as_someone_else):
+        assert client.get("/agents/nonexistent-id").status_code == 404
         assert client.patch("/agents/nonexistent-id", json={"name": "X"}).status_code == 404
+        assert client.get("/federations/nonexistent-id").status_code == 404
+        assert client.get("/federations/nonexistent-id/agents").status_code == 404
         assert client.delete("/federations/nonexistent-id").status_code == 404

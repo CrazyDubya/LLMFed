@@ -203,17 +203,17 @@ def test_rate_limiting_decorator():
     assert hasattr(app.state, 'limiter')
 
 
-def test_debug_endpoint_protection():
-    """Test that debug endpoint is protected."""
+def test_debug_endpoint_protection(monkeypatch):
+    """Test that debug endpoint requires admin and returns 404 when debug is disabled."""
     pytest.importorskip("slowapi")
     from unittest.mock import patch
     import uuid
     from api_gateway.main import app
-    import os
+    from api_gateway.security import get_current_user
 
     client = TestClient(app, base_url="http://localhost")
-    # engine/debug requires authentication; register a real user (DB
-    # revalidation in get_current_user needs an actual users-table row).
+    # engine/debug requires admin authentication; register a regular player first
+    # to confirm non-admins are rejected with 403 even before debug mode checks.
     with patch("api_gateway.routes.auth_routes.get_password_hash", lambda p: f"test-hash:{p}"):
         resp = client.post("/game/auth/register", json={
             "email": f"debug-endpoint-{uuid.uuid4().hex[:10]}@test.local",
@@ -223,20 +223,19 @@ def test_debug_endpoint_protection():
     client.headers["Authorization"] = f"Bearer {resp.json()['access_token']}"
 
     # Ensure DEBUG_MODE is not set
-    original_debug = os.environ.get("DEBUG_MODE")
-    if "DEBUG_MODE" in os.environ:
-        del os.environ["DEBUG_MODE"]
+    monkeypatch.delenv("DEBUG_MODE", raising=False)
 
-    try:
-        response = client.get("/engine/debug")
+    assert client.get("/engine/debug").status_code == 403
 
-        # Should return 404 when debug is disabled
-        assert response.status_code == 404
-        assert "Endpoint not found" in str(response.content)
-    finally:
-        # Restore original value
-        if original_debug:
-            os.environ["DEBUG_MODE"] = original_debug
+    monkeypatch.setitem(
+        app.dependency_overrides, get_current_user,
+        lambda: TokenData(user_id=resp.json()["user"]["id"], username="debug-admin", role="admin"),
+    )
+    response = client.get("/engine/debug")
+
+    # Should return 404 for admins when debug is disabled
+    assert response.status_code == 404
+    assert "Endpoint not found" in str(response.content)
 
 
 def test_token_expiration_configuration():
