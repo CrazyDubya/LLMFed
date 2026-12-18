@@ -885,6 +885,262 @@ class TestDatabaseCheckpoints:
         assert branch_segs == []
 
 
+class TestSnapshotRestoreOptimizations:
+    def test_inspect_cached_at_most_once_per_model_class(
+        self, db_session, world_with_data, monkeypatch
+    ):
+        from models.federation_models import GameFederationDB
+        from models.wrestler_models import GameWrestlerDB
+        from game_service import snapshot_service
+
+        feds = [
+            GameFederationDB(world_id=world_with_data.id, name=f"Fed {i}")
+            for i in range(4)
+        ]
+        wrestlers = [
+            GameWrestlerDB(world_id=world_with_data.id, name=f"Wrestler {i}")
+            for i in range(8)
+        ]
+        db_session.add_all([*feds, *wrestlers])
+        db_session.commit()
+
+        snapshot_service._model_column_metadata.cache_clear()
+        orig_inspect = snapshot_service.inspect
+        inspected_classes = []
+
+        def spy_inspect(subject, *args, **kwargs):
+            if isinstance(subject, type):
+                inspected_classes.append(subject)
+            return orig_inspect(subject, *args, **kwargs)
+
+        monkeypatch.setattr(snapshot_service, "inspect", spy_inspect)
+
+        snapshot = create_snapshot(db_session, world_with_data.id)
+        restore_snapshot(db_session, snapshot["data"], create_new_world=True)
+        restore_snapshot(
+            db_session,
+            snapshot["data"],
+            target_world_id=world_with_data.id,
+            create_new_world=False,
+        )
+
+        # Each model class should be inspected at most once across serialize + restores.
+        assert len(inspected_classes) == len(set(inspected_classes))
+        assert inspected_classes.count(GameWrestlerDB) == 1
+        assert inspected_classes.count(GameFederationDB) == 1
+        assert inspected_classes.count(WorldDB) == 1
+
+    def test_bulk_insert_reduces_child_table_insert_statements(
+        self, db_session, world_with_data
+    ):
+        from sqlalchemy import event
+        from models.federation_models import GameFederationDB
+        from models.show_models import MatchDB, MatchParticipantDB
+        from models.wrestler_models import ContractDB, GameWrestlerDB
+
+        fed = GameFederationDB(world_id=world_with_data.id, name="Bulk Fed")
+        wrestlers = [
+            GameWrestlerDB(world_id=world_with_data.id, name=f"Bulk Wrestler {i}")
+            for i in range(10)
+        ]
+        matches = [
+            MatchDB(world_id=world_with_data.id, match_type="singles")
+            for _ in range(5)
+        ]
+        db_session.add_all([fed, *wrestlers, *matches])
+        db_session.flush()
+        db_session.add_all([
+            ContractDB(
+                world_id=world_with_data.id,
+                federation_id=fed.id,
+                wrestler_id=w.id,
+                start_date="2026-01-01",
+            )
+            for w in wrestlers
+        ])
+        db_session.add_all([
+            MatchParticipantDB(match_id=matches[i // 2].id, wrestler_id=w.id)
+            for i, w in enumerate(wrestlers)
+        ])
+        db_session.commit()
+
+        snapshot = create_snapshot(db_session, world_with_data.id)
+
+        insert_statements = []
+
+        def count_inserts(conn, cursor, statement, parameters, context, executemany):
+            if statement.lstrip().upper().startswith("INSERT"):
+                insert_statements.append(statement)
+
+        engine = db_session.get_bind()
+        event.listen(engine, "before_cursor_execute", count_inserts)
+        try:
+            result = restore_snapshot(db_session, snapshot["data"], create_new_world=True)
+        finally:
+            event.remove(engine, "before_cursor_execute", count_inserts)
+
+        branch_id = result["world_id"]
+        assert db_session.query(GameWrestlerDB).filter_by(world_id=branch_id).count() == 10
+        assert db_session.query(ContractDB).filter_by(world_id=branch_id).count() == 10
+        assert db_session.query(MatchDB).filter_by(world_id=branch_id).count() == 5
+        assert (
+            db_session.query(MatchParticipantDB)
+            .join(MatchDB)
+            .filter(MatchDB.world_id == branch_id)
+            .count()
+            == 10
+        )
+
+        # 1 INSERT for worlds + 1 bulk INSERT per populated child table (5 child tables = 6 total),
+        # far fewer than the 36 individual rows restored.
+        assert len(insert_statements) == 6
+
+    def test_preserve_ids_overwrite_skips_remap(
+        self, db_session, world_with_data, monkeypatch
+    ):
+        from models.show_models import MatchDB
+        from models.wrestler_models import GameWrestlerDB
+        from game_service import snapshot_service
+
+        wrestler = GameWrestlerDB(world_id=world_with_data.id, name="Original Ace")
+        db_session.add(wrestler)
+        db_session.flush()
+        match = MatchDB(
+            world_id=world_with_data.id,
+            winner_id=wrestler.id,
+            simulation_log=[{"actor_id": wrestler.id, "move": "Suplex"}],
+            commentary={"source": "template", "lines": [{"spot_index": 0, "line": "What a throw!"}]},
+        )
+        db_session.add(match)
+        world_with_data.world_config = {"featured_wrestler": wrestler.id}
+        db_session.commit()
+
+        snapshot = create_snapshot(db_session, world_with_data.id)
+
+        remap_calls = []
+
+        def spy_remap(value, id_map):
+            remap_calls.append(value)
+            raise AssertionError("_remap_value should not be called when preserve_ids is True")
+
+        monkeypatch.setattr(snapshot_service, "_remap_value", spy_remap)
+
+        result = restore_snapshot(
+            db_session,
+            snapshot["data"],
+            target_world_id=world_with_data.id,
+            create_new_world=False,
+        )
+        assert result["world_id"] == world_with_data.id
+        assert remap_calls == []
+
+        db_session.expire_all()
+        restored_match = db_session.query(MatchDB).filter_by(world_id=world_with_data.id).one()
+        assert restored_match.id == match.id
+        assert restored_match.winner_id == wrestler.id
+        assert restored_match.simulation_log == [{"actor_id": wrestler.id, "move": "Suplex"}]
+        assert restored_match.commentary == {
+            "source": "template",
+            "lines": [{"spot_index": 0, "line": "What a throw!"}],
+        }
+
+    def test_branch_skips_commentary_remap_but_remaps_simulation_log(
+        self, db_session, world_with_data, monkeypatch
+    ):
+        from models.show_models import MatchDB
+        from models.wrestler_models import GameWrestlerDB
+        from game_service import snapshot_service
+
+        w1 = GameWrestlerDB(world_id=world_with_data.id, name="Hero")
+        w2 = GameWrestlerDB(world_id=world_with_data.id, name="Villain")
+        db_session.add_all([w1, w2])
+        db_session.flush()
+
+        commentary_payload = {
+            "source": "template",
+            "team": {"pbp": {"name": "Dale"}, "color": {"name": "Rhonda"}},
+            "intro": [{"speaker": "pbp", "name": "Dale", "line": "Welcome ringside!"}],
+            # Include an old ID sentinel to prove commentary is never traversed by _remap_value.
+            "lines": [{"spot_index": 0, "speaker": "color", "name": "Rhonda", "line": w1.id}],
+            "recap": "A classic bout.",
+            "generated_date": "2026-01-02",
+        }
+        sim_log = [
+            {"tick": 1, "attacker_id": w1.id, "defender_id": w2.id, "move": "Dropkick"},
+            {"tick": 2, "winner_id": w1.id, "finish": "pinfall"},
+        ]
+        match = MatchDB(
+            world_id=world_with_data.id,
+            winner_id=w1.id,
+            simulation_log=sim_log,
+            commentary=commentary_payload,
+        )
+        db_session.add(match)
+        db_session.commit()
+
+        snapshot = create_snapshot(db_session, world_with_data.id)
+
+        orig_remap = snapshot_service._remap_value
+        remapped_top_level = []
+
+        def spy_remap(value, id_map):
+            remapped_top_level.append(value)
+            return orig_remap(value, id_map)
+
+        monkeypatch.setattr(snapshot_service, "_remap_value", spy_remap)
+
+        result = restore_snapshot(db_session, snapshot["data"], create_new_world=True)
+        branch_id = result["world_id"]
+
+        branch_wrestlers = {
+            w.name: w.id
+            for w in db_session.query(GameWrestlerDB).filter_by(world_id=branch_id)
+        }
+        branch_match = db_session.query(MatchDB).filter_by(world_id=branch_id).one()
+
+        assert branch_wrestlers["Hero"] != w1.id
+        assert branch_wrestlers["Villain"] != w2.id
+        assert branch_match.winner_id == branch_wrestlers["Hero"]
+        assert branch_match.simulation_log == [
+            {
+                "tick": 1,
+                "attacker_id": branch_wrestlers["Hero"],
+                "defender_id": branch_wrestlers["Villain"],
+                "move": "Dropkick",
+            },
+            {"tick": 2, "winner_id": branch_wrestlers["Hero"], "finish": "pinfall"},
+        ]
+        assert branch_match.commentary == commentary_payload
+        assert commentary_payload not in remapped_top_level
+
+    def test_legacy_snapshot_with_heterogeneous_row_keys_uses_column_defaults(
+        self, db_session, world_with_data
+    ):
+        from models.show_models import MatchDB
+
+        m1 = MatchDB(world_id=world_with_data.id, match_type="singles", crowd_heat=80)
+        m2 = MatchDB(world_id=world_with_data.id, match_type="tag_team", crowd_heat=90)
+        db_session.add_all([m1, m2])
+        db_session.commit()
+
+        snapshot = create_snapshot(db_session, world_with_data.id)
+        state = json.loads(gzip.decompress(snapshot["data"]).decode("utf-8"))
+        # Simulate a legacy row missing a newer column that has a SQLAlchemy default.
+        for row in state["tables"]["matches"]:
+            if row["match_type"] == "tag_team":
+                row.pop("crowd_heat", None)
+        legacy_blob = gzip.compress(json.dumps(state).encode("utf-8"))
+
+        result = restore_snapshot(db_session, legacy_blob, create_new_world=True)
+        restored = {
+            m.match_type: m
+            for m in db_session.query(MatchDB).filter_by(world_id=result["world_id"]).all()
+        }
+        assert restored["singles"].crowd_heat == 80
+        assert restored["tag_team"].crowd_heat == 50
+
+
+
 
 
 
