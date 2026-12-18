@@ -3,7 +3,7 @@
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -15,8 +15,10 @@ from game_service.show_simulation_service import simulate_show
 from game_service.world_service import create_world
 from game_service.world_ticker import WorldTicker
 from models.game_models import (
-    Base, GameFederationDB, GameNarrativeLogDB, PlayerDB, SeasonAwardDB, SeasonChallengeDB,
-    ShowDB, UserDB, WorldSpectatorDB,
+    Base, ChampionshipDB, ChampionshipHistoryDB, GameFederationDB, GameNarrativeLogDB,
+    GameWrestlerDB, HallOfFameDB, MatchDB, MatchParticipantDB, PlayerDB, SeasonAwardDB,
+    SeasonChallengeDB, ShowDB, ShowSegmentDB, StorylineDB, StorylineParticipantDB,
+    UserDB, WorldSpectatorDB,
 )
 
 
@@ -265,3 +267,199 @@ def test_routes_round_trip(api):
     with sessions() as db:
         assert db.query(SeasonChallengeDB).count() == 0
         assert db.query(ShowDB).count() >= 1
+
+
+# -- SQL query-count & batching regression tests ----------------------------
+
+def _count_sql(db, fn):
+    engine = db.get_bind()
+    statements = []
+
+    def _before_cursor_execute(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _before_cursor_execute)
+    try:
+        result = fn()
+    finally:
+        event.remove(engine, "before_cursor_execute", _before_cursor_execute)
+    return result, len(statements)
+
+
+def _seed_rated_matches(db, world, num_matches, *, num_stories=6):
+    feds = db.query(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.id).all()
+    wrestlers = (
+        db.query(GameWrestlerDB)
+        .filter_by(world_id=world.id, is_active=True)
+        .order_by(GameWrestlerDB.id)
+        .all()
+    )
+    year = season.year_of(world.current_game_date)
+    # Exercise age=None guard for rising_star filtering
+    wrestlers[-1].age = None
+
+    shows = []
+    for i in range(max(1, num_matches // 6)):
+        fed = feds[i % len(feds)]
+        day = (i % 28) + 1
+        month = ((i // 28) % 11) + 1
+        show = ShowDB(
+            world_id=world.id, federation_id=fed.id, name=f"Card {i}",
+            game_date=f"{year}-{month:02d}-{day:02d}", is_completed=True,
+            overall_rating=3.0 + (i % 20) * 0.1, attendance=1200 + i * 25, capacity=5000,
+        )
+        db.add(show)
+        shows.append(show)
+    db.flush()
+
+    for idx in range(num_matches):
+        show = shows[idx % len(shows)]
+        m = MatchDB(
+            id=f"m-{idx:04d}", world_id=world.id, match_type="singles",
+            is_completed=True, match_rating=2.5 + (idx % 25) * 0.1,
+        )
+        db.add(m)
+        db.flush()
+        db.add(ShowSegmentDB(show_id=show.id, position=idx, segment_type="match", match_id=m.id))
+        w1 = wrestlers[(idx * 2) % len(wrestlers)]
+        w2 = wrestlers[(idx * 2 + 1) % len(wrestlers)]
+        db.add(MatchParticipantDB(match_id=m.id, wrestler_id=w1.id, is_winner=True))
+        db.add(MatchParticipantDB(match_id=m.id, wrestler_id=w2.id, is_winner=False))
+
+    for idx in range(num_stories):
+        fed = feds[idx % len(feds)]
+        st = StorylineDB(
+            id=f"st-{idx:04d}", world_id=world.id, federation_id=fed.id,
+            name=f"Rivalry {idx}", status="active", heat=60 + idx,
+            start_date=f"{year}-02-01", end_date=f"{year}-10-01" if idx % 2 == 0 else None,
+        )
+        db.add(st)
+        db.flush()
+        w1 = wrestlers[(idx * 2) % len(wrestlers)]
+        w2 = wrestlers[(idx * 2 + 1) % len(wrestlers)]
+        db.add(StorylineParticipantDB(storyline_id=st.id, wrestler_id=w1.id))
+        db.add(StorylineParticipantDB(storyline_id=st.id, wrestler_id=w2.id))
+        # Duplicate participant row to verify deduplication before names[:4]
+        db.add(StorylineParticipantDB(storyline_id=st.id, wrestler_id=w1.id))
+
+    db.flush()
+    return f"{year}-12-01"
+
+
+def test_nominate_query_count_scales_o1_with_matches():
+    counts = {}
+    for num_matches in (30, 120):
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine)
+        session = sessionmaker(bind=engine)()
+        try:
+            w, _fed, _roster = _seed(session)
+            game_date = _seed_rated_matches(session, w, num_matches)
+            made, qcount = _count_sql(session, lambda: season.nominate(session, w, game_date))
+            counts[num_matches] = qcount
+            assert qcount < 20, f"nominate({num_matches}) ran {qcount} SQL statements"
+            assert {a.category for a in made} == {c for c, _ in season.CATEGORIES}
+
+            # Verify nominees match standalone candidate builders
+            year = season.year_of(game_date)
+            start, end = season._bounds(year, game_date)
+            for award in made:
+                expected = season._candidates(session, w, award.category, start, end)
+                expected.sort(key=lambda c: (-c["writers"], season.stable_key(c["id"])))
+                expected_noms = [
+                    {"id": c["id"], "label": c["label"], "detail": c["detail"],
+                     "writers": round(c["writers"], 3), "fans": round(c["fans"], 3)}
+                    for c in expected[:season.NOMINEES]
+                ]
+                assert award.nominees == expected_noms
+        finally:
+            session.close()
+            engine.dispose()
+
+    assert counts[30] == counts[120]
+
+
+def test_view_query_count_scales_o1_with_historical_years():
+    counts = {}
+    for num_years in (1, 6):
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine)
+        session = sessionmaker(bind=engine)()
+        try:
+            w, fed, roster = _seed(session)
+            all_wrestlers = (
+                session.query(GameWrestlerDB)
+                .filter_by(world_id=w.id)
+                .order_by(GameWrestlerDB.id)
+                .all()
+            )
+            champ = session.query(ChampionshipDB).filter_by(world_id=w.id, federation_id=fed.id).first()
+            base_year = season.year_of(w.current_game_date)
+
+            for y_off in range(num_years):
+                y = base_year + y_off
+                w.current_game_date = f"{y}-12-31"
+                show = ShowDB(
+                    world_id=w.id, federation_id=fed.id, name=f"Finale {y}",
+                    game_date=f"{y}-06-15", is_completed=True, overall_rating=4.3,
+                    attendance=6000, capacity=8000,
+                )
+                session.add(show)
+                session.flush()
+                m = MatchDB(world_id=w.id, match_type="singles", is_completed=True, match_rating=4.4)
+                session.add(m)
+                session.flush()
+                session.add(ShowSegmentDB(show_id=show.id, position=1, segment_type="match", match_id=m.id))
+                session.add(MatchParticipantDB(match_id=m.id, wrestler_id=roster[0].id, is_winner=True))
+                session.add(MatchParticipantDB(match_id=m.id, wrestler_id=roster[1].id, is_winner=False))
+                if champ is not None:
+                    session.add(ChampionshipHistoryDB(
+                        championship_id=champ.id, wrestler_id=all_wrestlers[y_off].id,
+                        reign_start=f"{y}-06-15",
+                    ))
+                session.add(HallOfFameDB(
+                    world_id=w.id, wrestler_id=all_wrestlers[y_off].id,
+                    inducted_date=f"{y}-04-01", legacy_score=85 + y_off,
+                ))
+                session.flush()
+                made = season.nominate(session, w, f"{y}-12-01")
+                for a in made:
+                    season.vote(session, w, "u-booker", a.id, a.nominees[0]["id"])
+                season.announce(session, w, f"{y}-12-31")
+            session.flush()
+
+            payload, qcount = _count_sql(session, lambda: season.view(session, w, "u-booker", fed.id))
+            counts[num_years] = qcount
+            assert qcount < 20, f"view({num_years} years) ran {qcount} SQL statements"
+            assert len(payload["past_years"]) == num_years
+            assert all(a["your_vote"] == a["nominees"][0]["id"] for a in payload["awards"])
+            assert any(t["title"].startswith("Show of the Year:") for t in payload["trophies"])
+
+            # Verify batched recaps match standalone _recap() for every historical year
+            for recap in payload["past_years"]:
+                assert recap == season._recap(session, w, recap["year"])
+        finally:
+            session.close()
+            engine.dispose()
+
+    assert counts[1] == counts[6]
+
+
+def test_nominate_idempotent_rerun_uses_at_most_two_queries(db, world):
+    w, _fed, _roster = world
+    game_date = _seed_rated_matches(db, w, 18, num_stories=4)
+    made = season.nominate(db, w, game_date)
+    assert len(made) == len(season.CATEGORIES)
+
+    again, qcount = _count_sql(db, lambda: season.nominate(db, w, game_date))
+    assert again == []
+    assert qcount <= 2, f"idempotent nominate() re-run executed {qcount} SQL statements"
+
+    # Verify tally() and award_lines() remain exact after idempotent re-run
+    tallies_before = {a.category: season.tally(db, w, a) for a in made}
+    done = season.announce(db, w, f"{season.year_of(game_date)}-12-31")
+    lines = season.award_lines(done)
+    assert len(lines) == len(season.CATEGORIES)
+    assert lines[0].startswith("Wrestler of the Year: ")
+    for a in done:
+        assert a.tally == tallies_before[a.category]
