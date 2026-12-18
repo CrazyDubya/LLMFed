@@ -8,7 +8,6 @@ Falls back to alignment-based templates when persona data is unavailable.
 
 import random
 import logging
-from sqlalchemy.orm import Session
 
 from models.game_models import (
     PromoDB, GameWrestlerDB, WrestlerStatsDB,
@@ -48,11 +47,11 @@ def _get_stat(stats, attr: str, default: int = STAT_DEFAULT) -> int:
     return getattr(stats, attr, default)
 
 
-def _get_target_wrestler(db, target_id):
+async def _get_target_wrestler(db, target_id):
     """Fetch target wrestler by ID, or None."""
     if not target_id:
         return None
-    return db.get(GameWrestlerDB, target_id)
+    return await db.get(GameWrestlerDB, target_id)
 
 # ---------------------------------------------------------------------------
 # Legacy alignment-based templates (fallback)
@@ -295,6 +294,7 @@ from game_service.persona_service import (
     POSITIVE_LIFE_EVENT_TYPES, NEGATIVE_LIFE_EVENT_TYPES,
 )
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 # Emotional bleed thresholds
 SEVERE_EVENT_THRESHOLD = 7
@@ -371,7 +371,7 @@ class PromoWrestlerNotFoundError(ValueError):
     """The speaker does not exist in the promo's world."""
 
 
-def generate_promo(db: Session, world_id: str, wrestler_id: str,
+async def generate_promo(db: AsyncSession, world_id: str, wrestler_id: str,
                    target_wrestler_id: str = None,
                    promo_type: str = "in_ring",
                    player_direction: str = None,
@@ -383,27 +383,27 @@ def generate_promo(db: Session, world_id: str, wrestler_id: str,
     If player_content is provided, use that directly.
     Otherwise, generate from archetype templates (with legacy fallback).
     """
-    wrestler = db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id == wrestler_id, GameWrestlerDB.world_id == world_id)).first()
+    wrestler = (await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id == wrestler_id, GameWrestlerDB.world_id == world_id))).first()
     if not wrestler:
         raise PromoWrestlerNotFoundError("Wrestler not found")
 
-    stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id)).first()
+    stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id))).first()
 
     if player_content:
         content = player_content
     else:
-        content = _generate_persona_promo(wrestler, stats, target_wrestler_id, db, promo_type)
+        content = await _generate_persona_promo(wrestler, stats, target_wrestler_id, db, promo_type)
 
     # Evaluate promo quality
-    gimmick = _get_current_gimmick(db, wrestler_id)
+    gimmick = await _get_current_gimmick(db, wrestler_id)
     verdict = None
     if player_content:
         # Words a player wrote are judged on what they say; delivery still counts.
         from game_service import promo_judge
         target = None
         if target_wrestler_id:
-            target = db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id == target_wrestler_id, GameWrestlerDB.world_id == world_id)).first()
-        verdict = promo_judge.judge(content, promo_judge.build_context(db, wrestler, target))
+            target = (await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id == target_wrestler_id, GameWrestlerDB.world_id == world_id))).first()
+        verdict = promo_judge.judge(content, await promo_judge.build_context(db, wrestler, target))
         quality = promo_judge.combine(verdict.score, promo_judge.delivery_score(stats, gimmick))
     else:
         quality = _evaluate_promo_quality(stats, content, is_player_written, gimmick)
@@ -411,7 +411,7 @@ def generate_promo(db: Session, world_id: str, wrestler_id: str,
 
     # A manager at ringside/backstage boosts both the delivery and the pop
     from game_service.manager_service import calculate_manager_bonus
-    manager_bonus = calculate_manager_bonus(db, wrestler_id)
+    manager_bonus = await calculate_manager_bonus(db, wrestler_id)
     if manager_bonus.get("has_manager"):
         quality = min(5.0, quality + manager_bonus["charisma_bonus"] / 10)
         heat = max(HEAT_MIN, min(HEAT_MAX, heat + manager_bonus["heat_bonus"]))
@@ -436,7 +436,7 @@ def generate_promo(db: Session, world_id: str, wrestler_id: str,
         judge_source=verdict.source if verdict else None,
     )
     db.add(promo)
-    db.flush()
+    await db.flush()
 
     # Update wrestler popularity based on promo performance
     pop_change = int((quality - 2.5) * 2)
@@ -453,14 +453,14 @@ def generate_promo(db: Session, world_id: str, wrestler_id: str,
     return promo
 
 
-def _get_current_gimmick(db, wrestler_id):
+async def _get_current_gimmick(db, wrestler_id):
     """Get the wrestler's current active gimmick, if any."""
-    return get_active_gimmick(db, wrestler_id)
+    return await get_active_gimmick(db, wrestler_id)
 
 
-def _get_active_life_events(db, wrestler_id):
+async def _get_active_life_events(db, wrestler_id):
     """Get active life events affecting the wrestler."""
-    return list(db.scalars(select(LifeEventDB).where(LifeEventDB.wrestler_id == wrestler_id, LifeEventDB.is_active)).all())
+    return list((await db.scalars(select(LifeEventDB).where(LifeEventDB.wrestler_id == wrestler_id, LifeEventDB.is_active))).all())
 
 
 def _determine_emotional_state(life_events, kayfabe_commitment):
@@ -492,24 +492,24 @@ def _determine_emotional_state(life_events, kayfabe_commitment):
     return None
 
 
-def _federation_allows_worked_shoots(db, wrestler_id: str) -> bool:
+async def _federation_allows_worked_shoots(db, wrestler_id: str) -> bool:
     """Check whether the wrestler's current federation permits worked shoots."""
-    fed = get_wrestler_federation(db, wrestler_id)
+    fed = await get_wrestler_federation(db, wrestler_id)
     return fed.allows_worked_shoots if fed else True
 
 
-def _generate_persona_promo(wrestler, stats, target_id, db, promo_type):
+async def _generate_persona_promo(wrestler, stats, target_id, db, promo_type):
     """Generate a promo using the persona duality system.
 
     Priority: LLM (if enabled) > archetype voice > emotional state > alignment fallback.
     """
-    gimmick = _get_current_gimmick(db, wrestler.id)
+    gimmick = await _get_current_gimmick(db, wrestler.id)
 
     # LLM-as-character: the wrestler speaks for themselves
     if llm_policy.allowed("promo"):
         try:
             from game_service.character_agent import character_speak
-            target = _get_target_wrestler(db, target_id)
+            target = await _get_target_wrestler(db, target_id)
             target_name = target.name if target else ""
 
             # Build context that tells the character what the promo situation is
@@ -523,7 +523,7 @@ def _generate_persona_promo(wrestler, stats, target_id, db, promo_type):
             else:
                 tone = "default"
 
-            result = character_speak(db, wrestler.id, context, tone=tone)
+            result = await character_speak(db, wrestler.id, context, tone=tone)
             if result and len(result.strip()) > MIN_LLM_RESULT_LENGTH:
                 return result
         except Exception:
@@ -531,7 +531,7 @@ def _generate_persona_promo(wrestler, stats, target_id, db, promo_type):
 
     # If no gimmick data, fall back to legacy system
     if not gimmick or gimmick.archetype not in ARCHETYPE_OPENERS:
-        return _generate_template_promo(wrestler, stats, target_id, db)
+        return await _generate_template_promo(wrestler, stats, target_id, db)
 
     archetype = gimmick.archetype
     parts = []
@@ -542,11 +542,11 @@ def _generate_persona_promo(wrestler, stats, target_id, db, promo_type):
             wrestler.kayfabe_commitment < LOW_KAYFABE_THRESHOLD
             and random.random() < WORKED_SHOOT_CHANCE
         )
-    ) and _federation_allows_worked_shoots(db, wrestler.id):
-        return _generate_worked_shoot_promo(wrestler, gimmick, target_id, db)
+    ) and await _federation_allows_worked_shoots(db, wrestler.id):
+        return await _generate_worked_shoot_promo(wrestler, gimmick, target_id, db)
 
     # Check emotional bleed from life events
-    life_events = _get_active_life_events(db, wrestler.id)
+    life_events = await _get_active_life_events(db, wrestler.id)
     emotional_state = _determine_emotional_state(
         life_events, wrestler.kayfabe_commitment
     )
@@ -569,7 +569,7 @@ def _generate_persona_promo(wrestler, stats, target_id, db, promo_type):
 
     # Target callout — still uses the universal challenge lines but flavored
     if target_id:
-        target = _get_target_wrestler(db, target_id)
+        target = await _get_target_wrestler(db, target_id)
         if target:
             line = random.choice(CHALLENGE_LINES).format(target=target.name)
             parts.append(line)
@@ -580,7 +580,7 @@ def _generate_persona_promo(wrestler, stats, target_id, db, promo_type):
     return " ".join(parts)
 
 
-def _generate_worked_shoot_promo(wrestler, gimmick, target_id, db):
+async def _generate_worked_shoot_promo(wrestler, gimmick, target_id, db):
     """Generate a worked-shoot promo that blurs kayfabe lines."""
     parts = []
 
@@ -589,7 +589,7 @@ def _generate_worked_shoot_promo(wrestler, gimmick, target_id, db):
     parts.append(fragment)
 
     # Mix in real grievances
-    life_events = _get_active_life_events(db, wrestler.id)
+    life_events = await _get_active_life_events(db, wrestler.id)
     if life_events:
         event = random.choice(life_events)
         if event.is_public:
@@ -603,7 +603,7 @@ def _generate_worked_shoot_promo(wrestler, gimmick, target_id, db):
         parts.append("I don't need this. I could walk out that door right now and every company in the world would be calling.")
 
     if target_id:
-        target = _get_target_wrestler(db, target_id)
+        target = await _get_target_wrestler(db, target_id)
         if target:
             parts.append(f"And {target.name} — forget the storyline. You and I both know what this is really about.")
 
@@ -615,7 +615,7 @@ def _generate_worked_shoot_promo(wrestler, gimmick, target_id, db):
     return " ".join(parts)
 
 
-def _generate_template_promo(wrestler, stats, target_id, db):
+async def _generate_template_promo(wrestler, stats, target_id, db):
     """Legacy: generate a promo from alignment-based templates."""
     parts = []
 
@@ -635,7 +635,7 @@ def _generate_template_promo(wrestler, stats, target_id, db):
         parts.append(random.choice(BOAST_LINES + UNDERDOG_LINES))
 
     if target_id:
-        target = _get_target_wrestler(db, target_id)
+        target = await _get_target_wrestler(db, target_id)
         if target:
             line = random.choice(CHALLENGE_LINES).format(target=target.name)
             parts.append(line)
@@ -732,8 +732,8 @@ def _determine_crowd_reaction(wrestler, quality, promo_type, gimmick):
 # Faction / stable promos
 # ---------------------------------------------------------------------------
 
-def generate_faction_promo(
-    db: Session,
+async def generate_faction_promo(
+    db: AsyncSession,
     world_id: str,
     stable_id: str,
     speaker_wrestler_id: str,
@@ -746,8 +746,8 @@ def generate_faction_promo(
     """
     from models.game_models import StableDB
 
-    stable = db.get(StableDB, stable_id)
-    speaker = db.get(GameWrestlerDB, speaker_wrestler_id)
+    stable = await db.get(StableDB, stable_id)
+    speaker = await db.get(GameWrestlerDB, speaker_wrestler_id)
     if not stable or not speaker:
         return {"content": "", "quality": 0, "heat": 0}
 
@@ -770,7 +770,7 @@ def generate_faction_promo(
     content = f"{opener} {body}{target_line} {closer}"
 
     # Quality from speaker's stats
-    stats = db.scalars(select(WrestlerStatsDB).filter_by(wrestler_id=speaker_wrestler_id)).first()
+    stats = (await db.scalars(select(WrestlerStatsDB).filter_by(wrestler_id=speaker_wrestler_id))).first()
     mic = _get_stat(stats, "mic_skill")
     charisma = _get_stat(stats, "charisma")
     quality = round(((mic + charisma) / 2) / 100 * 4.0 + random.uniform(-0.3, 0.5), 1)

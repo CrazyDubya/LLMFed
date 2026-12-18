@@ -18,7 +18,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
+
 
 from game_service.ppv_calendar_service import get_next_ppv
 from game_service.world_ticker import advance_game_date
@@ -118,7 +119,7 @@ def current(world_id: str) -> Optional[AdvanceJob]:
         return _running.get(world_id) or _latest.get(world_id)
 
 
-def days_to_next_ppv(db: Session, federation_id: Optional[str], current_date: str) -> tuple[int, str]:
+async def days_to_next_ppv(db: AsyncSession, federation_id: Optional[str], current_date: str) -> tuple[int, str]:
     """Days from today to the day before the next PPV, and the PPV's name.
 
     The advance stops the day before so the PPV card is still open to book;
@@ -126,7 +127,7 @@ def days_to_next_ppv(db: Session, federation_id: Optional[str], current_date: st
     """
     if not federation_id:
         raise AdvanceRefused("Only a promoter has a PPV to advance to.")
-    ppv = get_next_ppv(db, federation_id, current_date)
+    ppv = await get_next_ppv(db, federation_id, current_date)
     if ppv is None:
         raise AdvanceRefused("You have no PPV coming up.")
     days = (datetime.strptime(ppv.scheduled_date, "%Y-%m-%d")

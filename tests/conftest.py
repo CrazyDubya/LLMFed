@@ -28,7 +28,7 @@ from agent_service.database import engine as agent_db_engine
 from models.db_models import Base as AgentBase
 
 
-@pytest_asyncio.fixture(scope="session", autouse=True)
+@pytest_asyncio.fixture(scope="session", loop_scope="session", autouse=True)
 async def _create_agent_service_tables():
     async with agent_db_engine.begin() as conn:
         await conn.run_sync(AgentBase.metadata.create_all)

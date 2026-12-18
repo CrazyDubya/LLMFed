@@ -5,9 +5,9 @@ from typing import Any, Callable, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import case, select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from agent_service.database import get_db_sync
+from agent_service.database import get_db
 from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import TokenData, get_current_user
 from game_service import contract_renewal_service as renewals
@@ -27,7 +27,7 @@ class RenewalCounter(BaseModel):
     salary_weekly: float = Field(ge=renewals.MIN_SALARY, le=1_000_000)
 
 
-def _logger(db: Session, world: WorldDB) -> Callable:
+def _logger(db: AsyncSession, world: WorldDB) -> Callable:
     def log_event(event_type: str, description: str, involved: list = None, importance: int = 5):
         db.add(GameNarrativeLogDB(
             world_id=world.id, game_date=world.current_game_date, tick=world.current_tick,
@@ -37,115 +37,115 @@ def _logger(db: Session, world: WorldDB) -> Callable:
     return log_event
 
 
-def _renewal(db: Session, renewal_id: str) -> ContractRenewalDB:
-    renewal = db.get(ContractRenewalDB, renewal_id)
+async def _renewal(db: AsyncSession, renewal_id: str) -> ContractRenewalDB:
+    renewal = await db.get(ContractRenewalDB, renewal_id)
     if renewal is None:
         raise HTTPException(status_code=404, detail="Contract talks not found")
     return renewal
 
 
-def _require_wrestler_player(db: Session, user: TokenData, renewal: ContractRenewalDB) -> None:
-    player = renewals.wrestler_player(db, renewal)
+async def _require_wrestler_player(db: AsyncSession, user: TokenData, renewal: ContractRenewalDB) -> None:
+    player = await renewals.wrestler_player(db, renewal)
     if player is None or player.user_id != user.user_id:
         raise HTTPException(status_code=403, detail="Only this wrestler's player can answer.")
 
 
-def _act(db: Session, renewal: ContractRenewalDB, move: Callable, *args) -> Dict[str, Any]:
-    world = db.get(WorldDB, renewal.world_id)
+async def _act(db: AsyncSession, renewal: ContractRenewalDB, move: Callable, *args) -> Dict[str, Any]:
+    world = await db.get(WorldDB, renewal.world_id)
     try:
-        with llm_policy.world_scope(db, world):
+        async with llm_policy.world_scope(db, world):
             move(db, renewal, *args, world.current_game_date, _logger(db, world))
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
-    db.commit()
-    db.refresh(renewal)
-    return renewals.serialize(db, renewal)
+    await db.commit()
+    await db.refresh(renewal)
+    return await renewals.serialize(db, renewal)
 
 
 @router.get("/federations/{federation_id}/renewals")
-def api_list_renewals(
+async def api_list_renewals(
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
     """Contract talks at a federation, open ones first. Its promoter only."""
     try:
-        federation = get_federation(db, federation_id)
+        federation = await get_federation(db, federation_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    require_world_write_access(db, current_user, federation.world_id, federation_id)
+    await require_world_write_access(db, current_user, federation.world_id, federation_id)
     open_first = case((ContractRenewalDB.status.in_(renewals.OPEN), 0), else_=1)
-    rows = list(db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.federation_id == federation_id).order_by(open_first, ContractRenewalDB.deadline, ContractRenewalDB.id).limit(100)).all())
+    rows = list((await db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.federation_id == federation_id).order_by(open_first, ContractRenewalDB.deadline, ContractRenewalDB.id).limit(100))).all())
     return {
         "federation_id": federation_id,
         "open_count": sum(1 for r in rows if r.status in renewals.OPEN),
-        "renewals": [renewals.serialize(db, r) for r in rows],
+        "renewals": [await renewals.serialize(db, r) for r in rows],
     }
 
 
 @router.get("/wrestlers/{wrestler_id}/renewal")
-def api_wrestler_renewal(
+async def api_wrestler_renewal(
     wrestler_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
     """A wrestler's latest contract talks: for that wrestler's player only."""
-    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    wrestler = await db.get(GameWrestlerDB, wrestler_id)
     if wrestler is None:
         raise HTTPException(status_code=404, detail="Wrestler not found")
-    player = db.scalars(select(PlayerDB).filter_by(user_id=current_user.user_id, world_id=wrestler.world_id, wrestler_id=wrestler_id, is_active=True)).first()
+    player = (await db.scalars(select(PlayerDB).filter_by(user_id=current_user.user_id, world_id=wrestler.world_id, wrestler_id=wrestler_id, is_active=True))).first()
     if player is None and current_user.role != "admin":
         raise HTTPException(status_code=403, detail="You can only see your own wrestler's contract talks.")
-    latest = db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.wrestler_id == wrestler_id).order_by(ContractRenewalDB.opened_date.desc(), ContractRenewalDB.id.desc())).first()
-    return {"wrestler_id": wrestler_id, "renewal": renewals.serialize(db, latest) if latest else None}
+    latest = (await db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.wrestler_id == wrestler_id).order_by(ContractRenewalDB.opened_date.desc(), ContractRenewalDB.id.desc()))).first()
+    return {"wrestler_id": wrestler_id, "renewal": await renewals.serialize(db, latest) if latest else None}
 
 
 @router.post("/renewals/{renewal_id}/offer")
-def api_offer(renewal_id: str, data: RenewalOffer, current_user: TokenData = Depends(get_current_user),
-              db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+async def api_offer(renewal_id: str, data: RenewalOffer, current_user: TokenData = Depends(get_current_user),
+              db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     """The promoter offers a weekly salary and a length."""
-    renewal = _renewal(db, renewal_id)
-    require_world_write_access(db, current_user, renewal.world_id, renewal.federation_id)
-    return _act(db, renewal, renewals.promoter_offer, data.salary_weekly, data.length_weeks)
+    renewal = await _renewal(db, renewal_id)
+    await require_world_write_access(db, current_user, renewal.world_id, renewal.federation_id)
+    return await _act(db, renewal, renewals.promoter_offer, data.salary_weekly, data.length_weeks)
 
 
 @router.post("/renewals/{renewal_id}/accept-counter")
-def api_accept_counter(renewal_id: str, current_user: TokenData = Depends(get_current_user),
-                       db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    renewal = _renewal(db, renewal_id)
-    require_world_write_access(db, current_user, renewal.world_id, renewal.federation_id)
-    return _act(db, renewal, renewals.promoter_accept_counter)
+async def api_accept_counter(renewal_id: str, current_user: TokenData = Depends(get_current_user),
+                       db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    renewal = await _renewal(db, renewal_id)
+    await require_world_write_access(db, current_user, renewal.world_id, renewal.federation_id)
+    return await _act(db, renewal, renewals.promoter_accept_counter)
 
 
 @router.post("/renewals/{renewal_id}/release")
-def api_release(renewal_id: str, current_user: TokenData = Depends(get_current_user),
-                db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+async def api_release(renewal_id: str, current_user: TokenData = Depends(get_current_user),
+                db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     """The promoter lets the wrestler go when the deal ends."""
-    renewal = _renewal(db, renewal_id)
-    require_world_write_access(db, current_user, renewal.world_id, renewal.federation_id)
-    return _act(db, renewal, renewals.promoter_release)
+    renewal = await _renewal(db, renewal_id)
+    await require_world_write_access(db, current_user, renewal.world_id, renewal.federation_id)
+    return await _act(db, renewal, renewals.promoter_release)
 
 
 @router.post("/renewals/{renewal_id}/accept")
-def api_accept(renewal_id: str, current_user: TokenData = Depends(get_current_user),
-               db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    renewal = _renewal(db, renewal_id)
-    _require_wrestler_player(db, current_user, renewal)
-    return _act(db, renewal, renewals.wrestler_accept)
+async def api_accept(renewal_id: str, current_user: TokenData = Depends(get_current_user),
+               db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    renewal = await _renewal(db, renewal_id)
+    await _require_wrestler_player(db, current_user, renewal)
+    return await _act(db, renewal, renewals.wrestler_accept)
 
 
 @router.post("/renewals/{renewal_id}/counter")
-def api_counter(renewal_id: str, data: RenewalCounter, current_user: TokenData = Depends(get_current_user),
-                db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    renewal = _renewal(db, renewal_id)
-    _require_wrestler_player(db, current_user, renewal)
-    return _act(db, renewal, renewals.wrestler_counter, data.salary_weekly)
+async def api_counter(renewal_id: str, data: RenewalCounter, current_user: TokenData = Depends(get_current_user),
+                db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+    renewal = await _renewal(db, renewal_id)
+    await _require_wrestler_player(db, current_user, renewal)
+    return await _act(db, renewal, renewals.wrestler_counter, data.salary_weekly)
 
 
 @router.post("/renewals/{renewal_id}/walk")
-def api_walk(renewal_id: str, current_user: TokenData = Depends(get_current_user),
-             db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+async def api_walk(renewal_id: str, current_user: TokenData = Depends(get_current_user),
+             db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     """The wrestler turns down a new deal and leaves when the current one ends."""
-    renewal = _renewal(db, renewal_id)
-    _require_wrestler_player(db, current_user, renewal)
-    return _act(db, renewal, renewals.wrestler_walk)
+    renewal = await _renewal(db, renewal_id)
+    await _require_wrestler_player(db, current_user, renewal)
+    return await _act(db, renewal, renewals.wrestler_walk)

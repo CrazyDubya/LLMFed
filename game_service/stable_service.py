@@ -9,7 +9,8 @@ that made the nWo, Evolution, and The Bloodline must-watch TV.
 
 import random
 import logging
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import selectinload
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.game_models import (
     StableDB, StableMemberDB, GameWrestlerDB, GameNarrativeLogDB,
@@ -28,8 +29,8 @@ class AlreadyActiveMemberError(ValueError):
 # CRUD — Create / Read / Update / Dissolve
 # ---------------------------------------------------------------------------
 
-def create_stable(
-    db: Session,
+async def create_stable(
+    db: AsyncSession,
     world_id: str,
     federation_id: str,
     name: str,
@@ -48,7 +49,7 @@ def create_stable(
     all_member_ids = set(founding_member_ids) | {leader_id}
     if len(all_member_ids) < 2:
         raise ValueError("A stable requires at least 2 distinct members")
-    _require_world_wrestlers(db, world_id, all_member_ids)
+    await _require_world_wrestlers(db, world_id, all_member_ids)
 
     stable = StableDB(
         world_id=world_id,
@@ -65,7 +66,7 @@ def create_stable(
         cohesion=80,
     )
     db.add(stable)
-    db.flush()  # Get the stable.id
+    await db.flush()  # Get the stable.id
 
     # Add founding members
     for wid in all_member_ids:
@@ -83,7 +84,7 @@ def create_stable(
         db.add(member)
 
     # Narrative log
-    wrestler_names = _get_wrestler_names(db, list(all_member_ids))
+    wrestler_names = await _get_wrestler_names(db, list(all_member_ids))
     leader_name = wrestler_names.get(leader_id, "Unknown")
     db.add(
         GameNarrativeLogDB(
@@ -95,13 +96,13 @@ def create_stable(
             importance=8,
         ))
 
-    db.commit() if commit else db.flush()
+    await db.commit() if commit else await db.flush()
     logger.info("Stable '%s' formed with %d members in world %s", name, len(all_member_ids), world_id)
     return stable
 
 
-def add_member(
-    db: Session,
+async def add_member(
+    db: AsyncSession,
     stable_id: str,
     wrestler_id: str,
     role: str = "recruit",
@@ -111,12 +112,12 @@ def add_member(
 ) -> StableMemberDB:
     """Add a wrestler to an existing stable.  New members start as recruits
     with modest loyalty — they need to prove themselves."""
-    stable = db.get(StableDB, stable_id)
+    stable = await db.get(StableDB, stable_id)
     if not stable:
         raise ValueError("Stable not found")
-    _require_world_wrestlers(db, stable.world_id, {wrestler_id})
+    await _require_world_wrestlers(db, stable.world_id, {wrestler_id})
 
-    member = db.scalars(select(StableMemberDB).filter_by(stable_id=stable_id, wrestler_id=wrestler_id)).first()
+    member = (await db.scalars(select(StableMemberDB).filter_by(stable_id=stable_id, wrestler_id=wrestler_id))).first()
     if member is not None and member.is_active:
         raise AlreadyActiveMemberError("Wrestler is already an active member of this stable")
     if member is None:
@@ -129,7 +130,7 @@ def add_member(
     member.left_date = None
     member.is_active = True
 
-    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    wrestler = await db.get(GameWrestlerDB, wrestler_id)
     db.add(GameNarrativeLogDB(
         world_id=stable.world_id,
         game_date=game_date or "",
@@ -139,12 +140,12 @@ def add_member(
         importance=6,
     ))
 
-    db.commit() if commit else db.flush()
+    await db.commit() if commit else await db.flush()
     return member
 
 
-def remove_member(
-    db: Session,
+async def remove_member(
+    db: AsyncSession,
     stable_id: str,
     wrestler_id: str,
     game_date: str = None,
@@ -154,7 +155,7 @@ def remove_member(
 ) -> bool:
     """Remove a wrestler from a stable.  If the leader is removed, the
     highest-influence remaining member becomes the new leader."""
-    member = db.scalars(select(StableMemberDB).filter_by(stable_id=stable_id, wrestler_id=wrestler_id, is_active=True)).first()
+    member = (await db.scalars(select(StableMemberDB).filter_by(stable_id=stable_id, wrestler_id=wrestler_id, is_active=True))).first()
     if not member:
         return False
 
@@ -163,11 +164,11 @@ def remove_member(
     member.left_date = game_date
     # Sessions run with autoflush off; flush so the queries below no longer
     # see the departing member as active.
-    db.flush()
+    await db.flush()
 
-    stable = db.get(StableDB, stable_id)
+    stable = await db.get(StableDB, stable_id)
     if stable:
-        wrestler = db.get(GameWrestlerDB, wrestler_id)
+        wrestler = await db.get(GameWrestlerDB, wrestler_id)
         w_name = wrestler.name if wrestler else "Unknown"
         verb = "was expelled from" if was_expelled else "has left"
         db.add(GameNarrativeLogDB(
@@ -179,48 +180,48 @@ def remove_member(
             importance=7,
         ))
 
-        active_count = (db.scalar(select(func.count()).select_from(StableMemberDB).filter_by(stable_id=stable_id, is_active=True)) or 0)
+        active_count = (await db.scalar(select(func.count()).select_from(StableMemberDB).filter_by(stable_id=stable_id, is_active=True)) or 0)
         if active_count < 2:
-            dissolve_stable(db, stable_id, game_date, reason="too few members", commit=commit)
+            await dissolve_stable(db, stable_id, game_date, reason="too few members", commit=commit)
         elif was_leader:
-            _auto_promote_leader(db, stable, game_date)
+            await _auto_promote_leader(db, stable, game_date)
 
-    db.commit() if commit else db.flush()
+    await db.commit() if commit else await db.flush()
     return True
 
 
-def promote_member(
-    db: Session,
+async def promote_member(
+    db: AsyncSession,
     stable_id: str,
     wrestler_id: str,
     new_role: str,
 ) -> bool:
     """Change a member's role within the stable."""
-    member = db.scalars(select(StableMemberDB).filter_by(stable_id=stable_id, wrestler_id=wrestler_id, is_active=True)).first()
+    member = (await db.scalars(select(StableMemberDB).filter_by(stable_id=stable_id, wrestler_id=wrestler_id, is_active=True))).first()
     if not member:
         return False
 
     old_role = member.role
     if old_role == "leader" and new_role != "leader":
-        other_leader = db.scalars(select(StableMemberDB).where(StableMemberDB.stable_id == stable_id, StableMemberDB.role == "leader", StableMemberDB.is_active == True, StableMemberDB.wrestler_id != wrestler_id)).first()
+        other_leader = (await db.scalars(select(StableMemberDB).where(StableMemberDB.stable_id == stable_id, StableMemberDB.role == "leader", StableMemberDB.is_active == True, StableMemberDB.wrestler_id != wrestler_id))).first()
         if not other_leader:
             raise ValueError("Cannot demote the stable's only active leader")
     member.role = new_role
 
     # If promoting to leader, demote current leader to lieutenant
     if new_role == "leader" and old_role != "leader":
-        current_leader = db.scalars(select(StableMemberDB).where(StableMemberDB.stable_id == stable_id, StableMemberDB.role == "leader", StableMemberDB.is_active == True, StableMemberDB.wrestler_id != wrestler_id)).first()
+        current_leader = (await db.scalars(select(StableMemberDB).where(StableMemberDB.stable_id == stable_id, StableMemberDB.role == "leader", StableMemberDB.is_active == True, StableMemberDB.wrestler_id != wrestler_id))).first()
         if current_leader:
             current_leader.role = "lieutenant"
             # Demoted leader loses loyalty
             current_leader.loyalty = max(0, current_leader.loyalty - 20)
 
-    db.commit()
+    await db.commit()
     return True
 
 
-def dissolve_stable(
-    db: Session,
+async def dissolve_stable(
+    db: AsyncSession,
     stable_id: str,
     game_date: str = None,
     reason: str = "disbanded",
@@ -228,14 +229,14 @@ def dissolve_stable(
     commit: bool = True,
 ) -> bool:
     """Dissolve a stable — all members are released."""
-    stable = db.scalars(select(StableDB).filter_by(id=stable_id, is_active=True)).first()
+    stable = (await db.scalars(select(StableDB).filter_by(id=stable_id, is_active=True))).first()
     if not stable:
         return False
 
     stable.is_active = False
     stable.dissolved_date = game_date
 
-    members = list(db.scalars(select(StableMemberDB).filter_by(stable_id=stable_id, is_active=True)).all())
+    members = list((await db.scalars(select(StableMemberDB).filter_by(stable_id=stable_id, is_active=True))).all())
     for m in members:
         m.is_active = False
         m.left_date = game_date
@@ -249,25 +250,25 @@ def dissolve_stable(
         importance=8,
     ))
 
-    db.commit() if commit else db.flush()
+    await db.commit() if commit else await db.flush()
     logger.info("Stable '%s' dissolved: %s", stable.name, reason)
     return True
 
 
-def get_stable_with_members(db: Session, stable_id: str) -> dict:
+async def get_stable_with_members(db: AsyncSession, stable_id: str) -> dict:
     """Fetch a stable and its active members with wrestler names."""
-    stable = db.get(StableDB, stable_id)
+    stable = await db.get(StableDB, stable_id)
     if not stable:
         return {}
 
-    members = list(db.scalars(select(StableMemberDB).filter_by(stable_id=stable_id, is_active=True)).all())
+    members = list((await db.scalars(select(StableMemberDB).filter_by(stable_id=stable_id, is_active=True))).all())
 
     wrestler_ids = [m.wrestler_id for m in members]
-    wrestler_names = _get_wrestler_names(db, wrestler_ids)
+    wrestler_names = await _get_wrestler_names(db, wrestler_ids)
 
     manager_name = None
     if stable.manager_id:
-        mgr = db.get(ManagerDB, stable.manager_id)
+        mgr = await db.get(ManagerDB, stable.manager_id)
         manager_name = mgr.name if mgr else None
 
     return {
@@ -288,25 +289,25 @@ def get_stable_with_members(db: Session, stable_id: str) -> dict:
     }
 
 
-def list_stables(db: Session, world_id: str, federation_id: str = None, active_only: bool = True) -> list:
+async def list_stables(db: AsyncSession, world_id: str, federation_id: str = None, active_only: bool = True) -> list:
     """List all stables in a world, optionally filtered by federation."""
-    return list(db.scalars(_stables_stmt(world_id, federation_id, active_only)).all())
+    return list((await db.scalars(_stables_stmt(world_id, federation_id, active_only))).all())
 
 
-def list_stables_with_members(
-    db: Session, world_id: str, federation_id: str = None,
+async def list_stables_with_members(
+    db: AsyncSession, world_id: str, federation_id: str = None,
 ) -> tuple[list[StableDB], dict[str, str], dict[str, str]]:
     """List active stables with active members and bulk-loaded wrestler and manager names."""
-    stables = list(db.scalars(_stables_stmt(world_id, federation_id, active_only=True).options(
+    stables = list((await db.scalars(_stables_stmt(world_id, federation_id, active_only=True).options(
         selectinload(StableDB.members.and_(StableMemberDB.is_active.is_(True)))
-    )).all())
+    ))).all())
     wrestler_ids = {member.wrestler_id for stable in stables for member in stable.members}
-    wrestler_names = _get_wrestler_names(db, list(wrestler_ids))
+    wrestler_names = await _get_wrestler_names(db, list(wrestler_ids))
 
     manager_ids = {stable.manager_id for stable in stables if stable.manager_id}
     manager_names = {}
     if manager_ids:
-        manager_names = dict(list(db.execute(select(ManagerDB.id, ManagerDB.name).where(ManagerDB.id.in_(manager_ids))).all()))
+        manager_names = dict(list((await db.execute(select(ManagerDB.id, ManagerDB.name).where(ManagerDB.id.in_(manager_ids)))).all()))
     return stables, wrestler_names, manager_names
 
 
@@ -319,12 +320,12 @@ def _stables_stmt(world_id: str, federation_id: str, active_only: bool):
     return stmt
 
 
-def get_wrestler_stable(db: Session, wrestler_id: str) -> dict:
+async def get_wrestler_stable(db: AsyncSession, wrestler_id: str) -> dict:
     """Get the active stable membership for a wrestler, if any."""
-    member = db.scalars(select(StableMemberDB).filter_by(wrestler_id=wrestler_id, is_active=True)).first()
+    member = (await db.scalars(select(StableMemberDB).filter_by(wrestler_id=wrestler_id, is_active=True))).first()
     if not member:
         return {}
-    stable = db.scalars(select(StableDB).filter_by(id=member.stable_id, is_active=True)).first()
+    stable = (await db.scalars(select(StableDB).filter_by(id=member.stable_id, is_active=True))).first()
     if not stable:
         return {}
     return {"stable": stable, "member": member}
@@ -334,13 +335,13 @@ def get_wrestler_stable(db: Session, wrestler_id: str) -> dict:
 # Internal Drama Engine — called daily from world_ticker
 # ---------------------------------------------------------------------------
 
-def tick_stable_dynamics(db: Session, stable: StableDB, game_date: str = None, *, commit: bool = True):
+async def tick_stable_dynamics(db: AsyncSession, stable: StableDB, game_date: str = None, *, commit: bool = True):
     """Process one day of internal faction politics.
 
     This is the heart of the faction system — loyalty drifts, influence
     jockeys, and when things get bad enough, storylines auto-generate.
     """
-    members = list(db.scalars(select(StableMemberDB).filter_by(stable_id=stable.id, is_active=True)).all())
+    members = list((await db.scalars(select(StableMemberDB).filter_by(stable_id=stable.id, is_active=True))).all())
     if len(members) < 2:
         return
 
@@ -348,7 +349,7 @@ def tick_stable_dynamics(db: Session, stable: StableDB, game_date: str = None, *
     wrestlers = []
 
     for member in members:
-        wrestler = db.get(GameWrestlerDB, member.wrestler_id)
+        wrestler = await db.get(GameWrestlerDB, member.wrestler_id)
         if not wrestler:
             continue
         wrestlers.append(wrestler)
@@ -381,7 +382,7 @@ def tick_stable_dynamics(db: Session, stable: StableDB, game_date: str = None, *
 
     # --- Dominance: how much this stable controls the federation ---
     if stable.federation_id:
-        titles = list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == stable.federation_id, ChampionshipDB.is_active == True)).all())
+        titles = list((await db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == stable.federation_id, ChampionshipDB.is_active == True))).all())
         member_ids = {m.wrestler_id for m in members}
         title_share = (
             sum(1 for t in titles if t.current_holder_id in member_ids) / len(titles) * 100
@@ -392,15 +393,15 @@ def tick_stable_dynamics(db: Session, stable: StableDB, game_date: str = None, *
 
     # --- Auto-generate storylines from tension ---
     if stable.cohesion < 40:
-        _check_power_struggle(db, stable, members, game_date)
+        await _check_power_struggle(db, stable, members, game_date)
     if stable.cohesion < 20:
-        _check_betrayal_seed(db, stable, members, game_date)
+        await _check_betrayal_seed(db, stable, members, game_date)
 
-    db.commit() if commit else db.flush()
+    await db.commit() if commit else await db.flush()
 
 
-def process_match_result_for_stables(
-    db: Session,
+async def process_match_result_for_stables(
+    db: AsyncSession,
     winner_id: str,
     loser_id: str,
     world_id: str,
@@ -415,11 +416,11 @@ def process_match_result_for_stables(
     """
     participant_ids = sorted({wid for wid in (winner_id, loser_id) if wid})
     if not participant_ids:
-        db.flush()
+        await db.flush()
         return
-    members = list(db.scalars(select(StableMemberDB).where(StableMemberDB.wrestler_id.in_(participant_ids), StableMemberDB.is_active == True).order_by(StableMemberDB.id)).all())
+    members = list((await db.scalars(select(StableMemberDB).where(StableMemberDB.wrestler_id.in_(participant_ids), StableMemberDB.is_active == True).order_by(StableMemberDB.id))).all())
     if not members:
-        db.flush()
+        await db.flush()
         return
     memberships = {}
     for member in members:
@@ -427,25 +428,25 @@ def process_match_result_for_stables(
     changed = False
     winner_member = memberships.get(winner_id)
     if winner_member:
-        stable = db.scalars(select(StableDB).filter_by(id=winner_member.stable_id, is_active=True)).first()
+        stable = (await db.scalars(select(StableDB).filter_by(id=winner_member.stable_id, is_active=True))).first()
         if stable:
             changed = True
             stable.heat = min(100, stable.heat + 2)
             stable.prestige = min(100, stable.prestige + 1)
             # All members get a small loyalty boost
-            stablemates = list(db.scalars(select(StableMemberDB).filter_by(stable_id=stable.id, is_active=True)).all())
+            stablemates = list((await db.scalars(select(StableMemberDB).filter_by(stable_id=stable.id, is_active=True))).all())
             for m in stablemates:
                 m.loyalty = min(100, m.loyalty + 1)
 
     # Check if loser is in a stable
     loser_member = memberships.get(loser_id)
     if loser_member:
-        stable = db.scalars(select(StableDB).filter_by(id=loser_member.stable_id, is_active=True)).first()
+        stable = (await db.scalars(select(StableDB).filter_by(id=loser_member.stable_id, is_active=True))).first()
         if stable:
             changed = True
             # Leader losing clean is devastating
             if loser_member.role == "leader":
-                stablemates = list(db.scalars(select(StableMemberDB).filter_by(stable_id=stable.id, is_active=True)).all())
+                stablemates = list((await db.scalars(select(StableMemberDB).filter_by(stable_id=stable.id, is_active=True))).all())
                 for m in stablemates:
                     if m.wrestler_id != loser_id:
                         m.loyalty = max(0, m.loyalty - random.randint(2, 5))
@@ -453,39 +454,39 @@ def process_match_result_for_stables(
                 loser_member.loyalty = max(0, loser_member.loyalty - 1)
 
     if changed and commit:
-        db.commit()
+        await db.commit()
     else:
-        db.flush()
+        await db.flush()
 
 
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
 
-def _require_world_wrestlers(db: Session, world_id: str, wrestler_ids) -> None:
+async def _require_world_wrestlers(db: AsyncSession, world_id: str, wrestler_ids) -> None:
     """Raise ValueError unless every wrestler exists in ``world_id``."""
     found = {
-        wid for (wid,) in db.execute(select(GameWrestlerDB.id).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.id.in_(wrestler_ids)))
+        wid for (wid,) in await db.execute(select(GameWrestlerDB.id).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.id.in_(wrestler_ids)))
     }
     missing = sorted(set(wrestler_ids) - found)
     if missing:
         raise ValueError(f"Wrestler not found in this world: {', '.join(missing)}")
 
 
-def _get_wrestler_names(db: Session, wrestler_ids: list) -> dict:
+async def _get_wrestler_names(db: AsyncSession, wrestler_ids: list) -> dict:
     """Fetch a {wrestler_id: name} mapping."""
     if not wrestler_ids:
         return {}
-    wrestlers = list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids))).all())
+    wrestlers = list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids)))).all())
     return {w.id: w.name for w in wrestlers}
 
 
-def _auto_promote_leader(db: Session, stable: StableDB, game_date: str = None):
+async def _auto_promote_leader(db: AsyncSession, stable: StableDB, game_date: str = None):
     """When the leader leaves, the highest-influence member takes over."""
-    remaining = db.scalars(select(StableMemberDB).filter_by(stable_id=stable.id, is_active=True).order_by(StableMemberDB.influence.desc())).first()
+    remaining = (await db.scalars(select(StableMemberDB).filter_by(stable_id=stable.id, is_active=True).order_by(StableMemberDB.influence.desc()))).first()
     if remaining:
         remaining.role = "leader"
-        wrestler = db.get(GameWrestlerDB, remaining.wrestler_id)
+        wrestler = await db.get(GameWrestlerDB, remaining.wrestler_id)
         w_name = wrestler.name if wrestler else "Unknown"
         db.add(GameNarrativeLogDB(
             world_id=stable.world_id,
@@ -497,10 +498,10 @@ def _auto_promote_leader(db: Session, stable: StableDB, game_date: str = None):
         ))
 
 
-def _check_power_struggle(db: Session, stable: StableDB, members: list, game_date: str = None):
+async def _check_power_struggle(db: AsyncSession, stable: StableDB, members: list, game_date: str = None):
     """When cohesion is low, check if a power struggle storyline should fire."""
     # Don't create if one already exists for this stable
-    existing = db.scalars(select(StorylineDB).where(StorylineDB.world_id == stable.world_id, StorylineDB.federation_id == stable.federation_id, StorylineDB.storyline_type == "power_struggle", StorylineDB.status.in_(["brewing", "active"]), StorylineDB.name.contains(stable.name))).first()
+    existing = (await db.scalars(select(StorylineDB).where(StorylineDB.world_id == stable.world_id, StorylineDB.federation_id == stable.federation_id, StorylineDB.storyline_type == "power_struggle", StorylineDB.status.in_(["brewing", "active"]), StorylineDB.name.contains(stable.name)))).first()
     if existing:
         return
 
@@ -513,7 +514,7 @@ def _check_power_struggle(db: Session, stable: StableDB, members: list, game_dat
     if not leader or not challenger:
         return
 
-    names = _get_wrestler_names(db, [leader.wrestler_id, challenger.wrestler_id])
+    names = await _get_wrestler_names(db, [leader.wrestler_id, challenger.wrestler_id])
     leader_name = names.get(leader.wrestler_id, "the leader")
     challenger_name = names.get(challenger.wrestler_id, "a challenger")
 
@@ -529,7 +530,7 @@ def _check_power_struggle(db: Session, stable: StableDB, members: list, game_dat
         start_date=game_date,
     )
     db.add(storyline)
-    db.flush()
+    await db.flush()
 
     for wid, role in [(leader.wrestler_id, "protagonist"), (challenger.wrestler_id, "antagonist")]:
         db.add(StorylineParticipantDB(
@@ -549,7 +550,7 @@ def _check_power_struggle(db: Session, stable: StableDB, members: list, game_dat
     logger.info("Power struggle storyline created in '%s'", stable.name)
 
 
-def _check_betrayal_seed(db: Session, stable: StableDB, members: list, game_date: str = None):
+async def _check_betrayal_seed(db: AsyncSession, stable: StableDB, members: list, game_date: str = None):
     """When cohesion is critically low and a popular member's loyalty
     has bottomed out, auto-generate a betrayal storyline."""
     traitor = max(
@@ -561,7 +562,7 @@ def _check_betrayal_seed(db: Session, stable: StableDB, members: list, game_date
         return
 
     # Don't create duplicate betrayal storylines
-    existing = db.scalars(select(StorylineDB).where(StorylineDB.world_id == stable.world_id, StorylineDB.storyline_type == "betrayal", StorylineDB.status.in_(["brewing", "active"]), StorylineDB.name.contains(stable.name))).first()
+    existing = (await db.scalars(select(StorylineDB).where(StorylineDB.world_id == stable.world_id, StorylineDB.storyline_type == "betrayal", StorylineDB.status.in_(["brewing", "active"]), StorylineDB.name.contains(stable.name)))).first()
     if existing:
         return
 
@@ -569,7 +570,7 @@ def _check_betrayal_seed(db: Session, stable: StableDB, members: list, game_date
     if not leader or leader.wrestler_id == traitor.wrestler_id:
         return
 
-    names = _get_wrestler_names(db, [traitor.wrestler_id, leader.wrestler_id])
+    names = await _get_wrestler_names(db, [traitor.wrestler_id, leader.wrestler_id])
     traitor_name = names.get(traitor.wrestler_id, "a member")
     leader_name = names.get(leader.wrestler_id, "the leader")
 
@@ -585,7 +586,7 @@ def _check_betrayal_seed(db: Session, stable: StableDB, members: list, game_date
         start_date=game_date,
     )
     db.add(storyline)
-    db.flush()
+    await db.flush()
 
     db.add(StorylineParticipantDB(
         storyline_id=storyline.id,

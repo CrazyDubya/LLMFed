@@ -30,7 +30,6 @@ import random
 from datetime import date, timedelta
 from typing import Callable, Dict, List, Optional
 
-from sqlalchemy.orm import Session
 
 from game_service import llm_policy, rng
 from models.core_models import PlayerDB
@@ -39,6 +38,7 @@ from models.game_models import (
     ShowDB, WorldDB, WorldNewsDB,
 )
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 FEATURE = "rival_promoter"
 STYLES = ("shark", "old_school", "showman", "upstart")
@@ -144,27 +144,27 @@ def _label(fed: Optional[GameFederationDB]) -> str:
     return (fed.short_name or fed.name) if fed else "a promotion"
 
 
-def _player_feds(db: Session, world_id: str) -> List[str]:
-    rows = list(db.execute(select(PlayerDB.federation_id).where(PlayerDB.world_id == world_id, PlayerDB.is_active.is_(True), PlayerDB.player_type == "promoter", PlayerDB.federation_id.is_not(None))).all())
+async def _player_feds(db: AsyncSession, world_id: str) -> List[str]:
+    rows = list((await db.execute(select(PlayerDB.federation_id).where(PlayerDB.world_id == world_id, PlayerDB.is_active.is_(True), PlayerDB.player_type == "promoter", PlayerDB.federation_id.is_not(None)))).all())
     return sorted({r[0] for r in rows})
 
 
-def _ai_feds(db: Session, world_id: str) -> List[GameFederationDB]:
-    players = set(_player_feds(db, world_id))
-    return [f for f in list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world_id, GameFederationDB.is_active.is_(True)).order_by(GameFederationDB.id)).all()) if f.id not in players]
+async def _ai_feds(db: AsyncSession, world_id: str) -> List[GameFederationDB]:
+    players = set(await _player_feds(db, world_id))
+    return [f for f in list((await db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world_id, GameFederationDB.is_active.is_(True)).order_by(GameFederationDB.id))).all()) if f.id not in players]
 
 
-def promoter(db: Session, fed_id: str) -> Optional[RivalPromoterDB]:
-    return db.scalars(select(RivalPromoterDB).filter_by(federation_id=fed_id)).first()
+async def promoter(db: AsyncSession, fed_id: str) -> Optional[RivalPromoterDB]:
+    return (await db.scalars(select(RivalPromoterDB).filter_by(federation_id=fed_id))).first()
 
 
-def ensure_rivals(db: Session, world: WorldDB) -> bool:
+async def ensure_rivals(db: AsyncSession, world: WorldDB) -> bool:
     """Give every AI promotion a promoter, and every rival a standing with every player promotion."""
     changed = False
-    taken = {p.name for p in db.scalars(select(RivalPromoterDB).filter_by(world_id=world.id))}
-    players = _player_feds(db, world.id)
-    for fed in _ai_feds(db, world.id):
-        if promoter(db, fed.id) is None:
+    taken = {p.name for p in await db.scalars(select(RivalPromoterDB).filter_by(world_id=world.id))}
+    players = await _player_feds(db, world.id)
+    for fed in await _ai_feds(db, world.id):
+        if await promoter(db, fed.id) is None:
             with rng.seeded(rng.world_seed(world), "rival_promoter", fed.id):
                 style = random.choice(STYLES)
                 name = f"{random.choice(FIRST)} {random.choice(LAST)}"
@@ -179,23 +179,23 @@ def ensure_rivals(db: Session, world: WorldDB) -> bool:
                                    despises=PERSONA[style]["despises"]))
             changed = True
         for pid in players:
-            if _standing(db, fed.id, pid, create=False) is None:
+            if await _standing(db, fed.id, pid, create=False) is None:
                 db.add(RivalStandingDB(world_id=world.id, rival_federation_id=fed.id, player_federation_id=pid,
                                        regard=0, grudges=[]))
                 changed = True
     if changed:
-        db.flush()
+        await db.flush()
     return changed
 
 
-def _standing(db: Session, rival_id: str, player_id: str, create: bool = True) -> Optional[RivalStandingDB]:
-    row = db.scalars(select(RivalStandingDB).filter_by(rival_federation_id=rival_id, player_federation_id=player_id)).first()
+async def _standing(db: AsyncSession, rival_id: str, player_id: str, create: bool = True) -> Optional[RivalStandingDB]:
+    row = (await db.scalars(select(RivalStandingDB).filter_by(rival_federation_id=rival_id, player_federation_id=player_id))).first()
     if row is None and create:
-        fed = db.get(GameFederationDB, rival_id)
+        fed = await db.get(GameFederationDB, rival_id)
         row = RivalStandingDB(world_id=fed.world_id, rival_federation_id=rival_id, player_federation_id=player_id,
                               regard=0, grudges=[])
         db.add(row)
-        db.flush()
+        await db.flush()
     return row
 
 
@@ -213,10 +213,10 @@ def _in_truce(st: RivalStandingDB, day: str) -> bool:
     return bool(st.truce_until and st.truce_until >= day)
 
 
-def _pair_in_truce(db: Session, world_id: str, a: str, b: str, day: str) -> bool:
+async def _pair_in_truce(db: AsyncSession, world_id: str, a: str, b: str, day: str) -> bool:
     """A ceasefire is bilateral, regardless of which side is invading."""
-    standings = list(db.scalars(select(RivalStandingDB).where(RivalStandingDB.world_id == world_id, ((RivalStandingDB.rival_federation_id == a) & (RivalStandingDB.player_federation_id == b))
-        | ((RivalStandingDB.rival_federation_id == b) & (RivalStandingDB.player_federation_id == a)))).all())
+    standings = list((await db.scalars(select(RivalStandingDB).where(RivalStandingDB.world_id == world_id, ((RivalStandingDB.rival_federation_id == a) & (RivalStandingDB.player_federation_id == b))
+        | ((RivalStandingDB.rival_federation_id == b) & (RivalStandingDB.player_federation_id == a))))).all())
     return any(_in_truce(st, day) for st in standings)
 
 
@@ -225,28 +225,28 @@ def _cancel_for_truce(inv: InvasionDB) -> None:
     inv.effects = {"why": "Truce agreed"}
 
 
-def _cancel_pair_invasions(db: Session, world_id: str, a: str, b: str) -> None:
-    for inv in _planned(db, world_id):
+async def _cancel_pair_invasions(db: AsyncSession, world_id: str, a: str, b: str) -> None:
+    for inv in await _planned(db, world_id):
         if {inv.invader_federation_id, inv.target_federation_id} == {a, b}:
             _cancel_for_truce(inv)
 
 
-def _rival(db: Session, world: WorldDB, rival_id: str) -> tuple[GameFederationDB, RivalPromoterDB]:
-    fed = db.get(GameFederationDB, rival_id)
-    if fed is None or fed.world_id != world.id or rival_id in _player_feds(db, world.id):
+async def _rival(db: AsyncSession, world: WorldDB, rival_id: str) -> tuple[GameFederationDB, RivalPromoterDB]:
+    fed = await db.get(GameFederationDB, rival_id)
+    if fed is None or fed.world_id != world.id or rival_id in await _player_feds(db, world.id):
         raise ValueError("Rival promotion not found")
-    person = promoter(db, rival_id)
+    person = await promoter(db, rival_id)
     if person is None:
         raise ValueError("Rival promotion not found")
     return fed, person
 
 
-def _last_talk(db: Session, rival_id: str, player_id: str) -> Optional[RivalTalkDB]:
-    return db.scalars(select(RivalTalkDB).filter_by(rival_federation_id=rival_id, player_federation_id=player_id).order_by(RivalTalkDB.game_date.desc(), RivalTalkDB.created_at.desc())).first()
+async def _last_talk(db: AsyncSession, rival_id: str, player_id: str) -> Optional[RivalTalkDB]:
+    return (await db.scalars(select(RivalTalkDB).filter_by(rival_federation_id=rival_id, player_federation_id=player_id).order_by(RivalTalkDB.game_date.desc(), RivalTalkDB.created_at.desc()))).first()
 
 
-def next_talk_date(db: Session, rival_id: str, player_id: str) -> Optional[str]:
-    last = _last_talk(db, rival_id, player_id)
+async def next_talk_date(db: AsyncSession, rival_id: str, player_id: str) -> Optional[str]:
+    last = await _last_talk(db, rival_id, player_id)
     return _days_after(last.game_date, TALK_COOLDOWN_DAYS) if last else None
 
 
@@ -284,7 +284,7 @@ def _voice(person: RivalPromoterDB, fed: GameFederationDB, player_fed: GameFeder
     return reply, reply != fallback
 
 
-def _decide(db: Session, world: WorldDB, person: RivalPromoterDB, st: RivalStandingDB, approach: str,
+def _decide(db: AsyncSession, world: WorldDB, person: RivalPromoterDB, st: RivalStandingDB, approach: str,
             day: str, player_fed: GameFederationDB) -> tuple[str, int, str]:
     """(outcome, regard change, what the rival makes of it) from rules only."""
     style = person.style
@@ -313,19 +313,19 @@ def _decide(db: Session, world: WorldDB, person: RivalPromoterDB, st: RivalStand
     return "challenge_refused", REFUSED_REGARD, "You don't take bait."
 
 
-def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approach: str, words: Optional[str],
+async def talk(db: AsyncSession, world: WorldDB, player_fed_id: str, rival_id: str, approach: str, words: Optional[str],
          log_event: Optional[Callable] = None) -> RivalTalkDB:
     if approach not in APPROACHES:
         raise ValueError("Pick one of the talk approaches")
     if words and len(words.split()) > MAX_WORDS:
         raise ValueError(f"Keep it under {MAX_WORDS} words")
     day = world.current_game_date
-    fed, person = _rival(db, world, rival_id)
-    player_fed = db.get(GameFederationDB, player_fed_id)
-    ready = next_talk_date(db, rival_id, player_fed_id)
+    fed, person = await _rival(db, world, rival_id)
+    player_fed = await db.get(GameFederationDB, player_fed_id)
+    ready = await next_talk_date(db, rival_id, player_fed_id)
     if ready and ready > day:
         raise ValueError(f"{person.name} won't take another call until {ready}")
-    st = _standing(db, rival_id, player_fed_id)
+    st = await _standing(db, rival_id, player_fed_id)
     with rng.seeded(rng.world_seed(world), f"rival_talk:{day}", f"{rival_id}:{player_fed_id}"):
         outcome, change, meaning = _decide(db, world, person, st, approach, day, player_fed)
         st.regard = _clamp(st.regard + change)
@@ -333,19 +333,19 @@ def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approac
             _grudge(st, day, "talked trash about us", abs(change))
         elif outcome == "truce":
             st.truce_until = _days_after(day, TRUCE_DAYS)
-            _cancel_pair_invasions(db, world.id, rival_id, player_fed_id)
+            await _cancel_pair_invasions(db, world.id, rival_id, player_fed_id)
         elif outcome == "forgave":
             st.grudges = list(st.grudges or [])[:-1]
         elif outcome == "challenge_taken":
-            _schedule_ai_invasion(db, world, fed, player_fed, day, "challenge")
+            await _schedule_ai_invasion(db, world, fed, player_fed, day, "challenge")
         # Direct service callers must obey the world policy too. Same-world scopes nest safely.
-        with llm_policy.world_scope(db, world):
+        async with llm_policy.world_scope(db, world):
             reply, voiced = _voice(person, fed, player_fed, approach, words, outcome, meaning, list(st.grudges or []))
     row = RivalTalkDB(world_id=world.id, rival_federation_id=rival_id, player_federation_id=player_fed_id,
                       game_date=day, approach=approach, words=(words or None), outcome=outcome,
                       regard_change=change, reply=reply, voiced_by_ai=voiced)
     db.add(row)
-    db.flush()
+    await db.flush()
     return row
 
 
@@ -356,28 +356,28 @@ def _or50(value: Optional[int]) -> int:
     return 50 if value is None else value
 
 
-def _roster(db: Session, fed_id: str) -> List[GameWrestlerDB]:
-    return list(db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == fed_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True), ContractDB.loan_deal_id.is_(None)).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id)).all())
+async def _roster(db: AsyncSession, fed_id: str) -> List[GameWrestlerDB]:
+    return list((await db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == fed_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True), ContractDB.loan_deal_id.is_(None)).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id))).all())
 
 
-def _planned(db: Session, world_id: str) -> List[InvasionDB]:
-    return list(db.scalars(select(InvasionDB).filter_by(world_id=world_id, status="planned").order_by(InvasionDB.show_date, InvasionDB.id)).all())
+async def _planned(db: AsyncSession, world_id: str) -> List[InvasionDB]:
+    return list((await db.scalars(select(InvasionDB).filter_by(world_id=world_id, status="planned").order_by(InvasionDB.show_date, InvasionDB.id))).all())
 
 
-def _upcoming_shows(db: Session, fed_id: str, start: str, end: str) -> List[ShowDB]:
-    return list(db.scalars(select(ShowDB).where(ShowDB.federation_id == fed_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False), ShowDB.game_date >= start, ShowDB.game_date <= end).order_by(ShowDB.game_date, ShowDB.id)).all())
+async def _upcoming_shows(db: AsyncSession, fed_id: str, start: str, end: str) -> List[ShowDB]:
+    return list((await db.scalars(select(ShowDB).where(ShowDB.federation_id == fed_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False), ShowDB.game_date >= start, ShowDB.game_date <= end).order_by(ShowDB.game_date, ShowDB.id))).all())
 
 
-def plan_invasion(db: Session, world: WorldDB, player_fed_id: str, show_id: str,
+async def plan_invasion(db: AsyncSession, world: WorldDB, player_fed_id: str, show_id: str,
                   wrestler_ids: List[str]) -> InvasionDB:
     day = world.current_game_date
-    show = db.get(ShowDB, show_id)
+    show = await db.get(ShowDB, show_id)
     if show is None or show.world_id != world.id:
         raise ValueError("Show not found")
     target_id = show.federation_id
-    if target_id in _player_feds(db, world.id):
+    if target_id in await _player_feds(db, world.id):
         raise ValueError("Invasions are only into AI promotions' shows for now")
-    fed, person = _rival(db, world, target_id)
+    fed, person = await _rival(db, world, target_id)
     if show.is_completed or show.is_canceled:
         raise ValueError("That show is over")
     if not (_days_after(day, PLAN_MIN_DAYS) <= show.game_date <= _days_after(day, PLAN_MAX_DAYS)):
@@ -385,13 +385,13 @@ def plan_invasion(db: Session, world: WorldDB, player_fed_id: str, show_id: str,
     ids = list(dict.fromkeys(wrestler_ids or []))
     if not 1 <= len(ids) <= MAX_INVADERS:
         raise ValueError(f"Send one to {MAX_INVADERS} wrestlers")
-    mine = {w.id for w in _roster(db, player_fed_id)}
+    mine = {w.id for w in await _roster(db, player_fed_id)}
     if any(w not in mine for w in ids):
         raise ValueError("Send only wrestlers signed to you")
-    st = _standing(db, target_id, player_fed_id)
+    st = await _standing(db, target_id, player_fed_id)
     if _in_truce(st, day):
         raise ValueError(f"You have a truce with {person.name} until {st.truce_until}")
-    for inv in _planned(db, world.id):
+    for inv in await _planned(db, world.id):
         if inv.invader_federation_id == player_fed_id:
             raise ValueError("You already have an invasion planned")
         if inv.show_id == show_id:
@@ -400,53 +400,53 @@ def plan_invasion(db: Session, world: WorldDB, player_fed_id: str, show_id: str,
                      show_id=show_id, wrestler_ids=ids, planned_date=day, show_date=show.game_date,
                      reason="planned", status="planned")
     db.add(row)
-    db.flush()
+    await db.flush()
     return row
 
 
-def _involving(db: Session, world: WorldDB, player_fed_id: str, invasion_id: str) -> InvasionDB:
-    inv = db.get(InvasionDB, invasion_id)
+async def _involving(db: AsyncSession, world: WorldDB, player_fed_id: str, invasion_id: str) -> InvasionDB:
+    inv = await db.get(InvasionDB, invasion_id)
     if inv is None or inv.world_id != world.id or player_fed_id not in (inv.invader_federation_id,
                                                                        inv.target_federation_id):
         raise ValueError("Invasion not found")
     return inv
 
 
-def call_off(db: Session, world: WorldDB, player_fed_id: str, invasion_id: str) -> InvasionDB:
-    inv = _involving(db, world, player_fed_id, invasion_id)
+async def call_off(db: AsyncSession, world: WorldDB, player_fed_id: str, invasion_id: str) -> InvasionDB:
+    inv = await _involving(db, world, player_fed_id, invasion_id)
     if inv.invader_federation_id != player_fed_id:
         raise ValueError("Only the invading promotion can call it off")
     if inv.status != "planned":
         raise ValueError("That invasion is already over")
     inv.status = "called_off"
-    db.flush()
+    await db.flush()
     return inv
 
 
-def respond(db: Session, world: WorldDB, player_fed_id: str, invasion_id: str, response: str) -> InvasionDB:
+async def respond(db: AsyncSession, world: WorldDB, player_fed_id: str, invasion_id: str, response: str) -> InvasionDB:
     if response not in RESPONSES:
         raise ValueError("Pick brawl, security or ignore")
-    inv = _involving(db, world, player_fed_id, invasion_id)
+    inv = await _involving(db, world, player_fed_id, invasion_id)
     if inv.target_federation_id != player_fed_id:
         raise ValueError("Only the promotion being invaded can answer it")
     if inv.status != "planned":
         raise ValueError("That invasion is already over")
     inv.response = response
-    db.flush()
+    await db.flush()
     return inv
 
 
-def _schedule_ai_invasion(db: Session, world: WorldDB, rival: GameFederationDB, player_fed: GameFederationDB,
+async def _schedule_ai_invasion(db: AsyncSession, world: WorldDB, rival: GameFederationDB, player_fed: GameFederationDB,
                           day: str, reason: str) -> Optional[InvasionDB]:
-    if _pair_in_truce(db, world.id, rival.id, player_fed.id, day):
+    if await _pair_in_truce(db, world.id, rival.id, player_fed.id, day):
         return None
-    planned = _planned(db, world.id)
+    planned = await _planned(db, world.id)
     if any(i.invader_federation_id == rival.id and i.target_federation_id == player_fed.id for i in planned):
         return None
     taken = {i.show_id for i in planned}
-    shows = [s for s in _upcoming_shows(db, player_fed.id, _days_after(day, WARNING_MIN_DAYS),
+    shows = [s for s in await _upcoming_shows(db, player_fed.id, _days_after(day, WARNING_MIN_DAYS),
                                         _days_after(day, WARNING_MAX_DAYS)) if s.id not in taken]
-    invaders = _roster(db, rival.id)[:2]
+    invaders = (await _roster(db, rival.id))[:2]
     if not shows or not invaders:
         return None
     show = shows[0]
@@ -454,9 +454,9 @@ def _schedule_ai_invasion(db: Session, world: WorldDB, rival: GameFederationDB, 
                      show_id=show.id, wrestler_ids=[w.id for w in invaders], planned_date=day,
                      show_date=show.game_date, reason=reason, status="planned")
     db.add(row)
-    st = _standing(db, rival.id, player_fed.id)
+    st = await _standing(db, rival.id, player_fed.id)
     st.last_invasion_date = day
-    db.flush()
+    await db.flush()
     return row
 
 
@@ -469,27 +469,27 @@ def _strength(wrestlers: List[GameWrestlerDB]) -> float:
     return sum(_or50(w.popularity) for w in wrestlers) / len(wrestlers) if wrestlers else 0.0
 
 
-def _post(db: Session, world: WorldDB, day: str, headline: str, body: str, related: list) -> WorldNewsDB:
+async def _post(db: AsyncSession, world: WorldDB, day: str, headline: str, body: str, related: list) -> WorldNewsDB:
     item = WorldNewsDB(world_id=world.id, headline=headline[:200], body=body, category="invasion", game_date=day,
                        is_kayfabe=True, source="Invasion Watch", related_entities=[x for x in related if x])
     db.add(item)
-    db.flush()
+    await db.flush()
     return item
 
 
-def _resolve(db: Session, world: WorldDB, inv: InvasionDB, day: str, private_event: Callable) -> str:
-    invader = db.get(GameFederationDB, inv.invader_federation_id)
-    target = db.get(GameFederationDB, inv.target_federation_id)
-    show = db.get(ShowDB, inv.show_id)
-    signed = {w.id for w in _roster(db, invader.id)}
-    team = [db.get(GameWrestlerDB, wid) for wid in inv.wrestler_ids if wid in signed]
+async def _resolve(db: AsyncSession, world: WorldDB, inv: InvasionDB, day: str, private_event: Callable) -> str:
+    invader = await db.get(GameFederationDB, inv.invader_federation_id)
+    target = await db.get(GameFederationDB, inv.target_federation_id)
+    show = await db.get(ShowDB, inv.show_id)
+    signed = {w.id for w in await _roster(db, invader.id)}
+    team = [await db.get(GameWrestlerDB, wid) for wid in inv.wrestler_ids if wid in signed]
     team = [w for w in team if w is not None]
     if not team:
         inv.status = "called_off"
         inv.effects = {"why": "No invaders left on the roster"}
         return f"Invasion of {_label(target)} called off: nobody left to send"
-    defenders = _roster(db, target.id)[:3]
-    player_defends = inv.target_federation_id in _player_feds(db, world.id)
+    defenders = (await _roster(db, target.id))[:3]
+    player_defends = inv.target_federation_id in await _player_feds(db, world.id)
     response = inv.response if player_defends else None
     odds = 0.5 + (_strength(team) - _strength(defenders)) / 100.0
     odds -= RESPONSE_DEFENCE.get(response or "", 0.0)
@@ -524,10 +524,10 @@ def _resolve(db: Session, world: WorldDB, inv: InvasionDB, day: str, private_eve
     if response:
         body += {"brawl": " The locker room met them head on.", "security": " Security was waiting.",
                  "ignore": " The promotion let it play out."}[response]
-    inv.news_id = _post(db, world, day, headline, body, [invader.id, target.id, inv.show_id] + [w.id for w in team]).id
-    players = set(_player_feds(db, world.id))
+    inv.news_id = (await _post(db, world, day, headline, body, [invader.id, target.id, inv.show_id] + [w.id for w in team])).id
+    players = set(await _player_feds(db, world.id))
     if invader.id in players:
-        st = _standing(db, target.id, invader.id)
+        st = await _standing(db, target.id, invader.id)
         st.regard = _clamp(st.regard + INVADED_REGARD)
         _grudge(st, day, f"invaded {show_name}", abs(INVADED_REGARD))
     for fid in (invader.id, target.id):
@@ -536,9 +536,9 @@ def _resolve(db: Session, world: WorldDB, inv: InvasionDB, day: str, private_eve
     return headline
 
 
-def _drift(db: Session, world: WorldDB, day: str) -> None:
+async def _drift(db: AsyncSession, world: WorldDB, day: str) -> None:
     oldest = _days_after(day, -GRUDGE_DAYS)
-    for st in db.scalars(select(RivalStandingDB).filter_by(world_id=world.id)):
+    for st in await db.scalars(select(RivalStandingDB).filter_by(world_id=world.id)):
         if st.regard > 0:
             st.regard = max(0, st.regard - DRIFT_PER_WEEK)
         elif st.regard < 0:
@@ -550,15 +550,15 @@ def _drift(db: Session, world: WorldDB, day: str) -> None:
             st.truce_until = None
 
 
-def _ai_moves(db: Session, world: WorldDB, day: str, private_event: Callable) -> List[str]:
+async def _ai_moves(db: AsyncSession, world: WorldDB, day: str, private_event: Callable) -> List[str]:
     events = []
-    players = _player_feds(db, world.id)
-    for fed in _ai_feds(db, world.id):
-        person = promoter(db, fed.id)
+    players = await _player_feds(db, world.id)
+    for fed in await _ai_feds(db, world.id):
+        person = await promoter(db, fed.id)
         if person is None:
             continue
         for pid in players:
-            st = _standing(db, fed.id, pid, create=False)
+            st = await _standing(db, fed.id, pid, create=False)
             if st is None or st.regard > INVADE_BELOW or _in_truce(st, day):
                 continue
             if st.last_invasion_date and st.last_invasion_date > _days_after(day, -INVASION_COOLDOWN_DAYS):
@@ -567,10 +567,10 @@ def _ai_moves(db: Session, world: WorldDB, day: str, private_event: Callable) ->
                 go = random.random() < INVASION_ODDS[person.style]
             if not go:
                 continue
-            player_fed = db.get(GameFederationDB, pid)
-            inv = _schedule_ai_invasion(db, world, fed, player_fed, day, "grudge")
+            player_fed = await db.get(GameFederationDB, pid)
+            inv = await _schedule_ai_invasion(db, world, fed, player_fed, day, "grudge")
             if inv:
-                show = db.get(ShowDB, inv.show_id)
+                show = await db.get(ShowDB, inv.show_id)
                 line = (f"{person.name} of {_label(fed)} says their people will crash {show.name} on "
                         f"{inv.show_date}. Pick how to answer.")
                 private_event(line, federation_ids=[pid])
@@ -578,26 +578,26 @@ def _ai_moves(db: Session, world: WorldDB, day: str, private_event: Callable) ->
     return events
 
 
-def tick(db: Session, world: WorldDB, game_date: str, private_event: Callable) -> List[str]:
-    ensure_rivals(db, world)
+async def tick(db: AsyncSession, world: WorldDB, game_date: str, private_event: Callable) -> List[str]:
+    await ensure_rivals(db, world)
     events = []
-    for inv in _planned(db, world.id):
-        if _pair_in_truce(db, world.id, inv.invader_federation_id, inv.target_federation_id, game_date):
+    for inv in await _planned(db, world.id):
+        if await _pair_in_truce(db, world.id, inv.invader_federation_id, inv.target_federation_id, game_date):
             _cancel_for_truce(inv)
             continue
-        show = db.get(ShowDB, inv.show_id)
+        show = await db.get(ShowDB, inv.show_id)
         if show is None or show.is_canceled:
             inv.status = "called_off"
             inv.effects = {"why": "The show was cancelled"}
         elif show.is_completed:
-            events.append(_resolve(db, world, inv, game_date, private_event))
+            events.append(await _resolve(db, world, inv, game_date, private_event))
         elif show.game_date < game_date:
             inv.status = "called_off"
             inv.effects = {"why": "The show never ran"}
     if date.fromisoformat(game_date).weekday() == MONDAY:
-        _drift(db, world, game_date)
-        events.extend(_ai_moves(db, world, game_date, private_event))
-    db.flush()
+        await _drift(db, world, game_date)
+        events.extend(await _ai_moves(db, world, game_date, private_event))
+    await db.flush()
     return events
 
 
@@ -624,11 +624,11 @@ def _talk_row(row: RivalTalkDB) -> dict:
     }
 
 
-def _invasion_row(db: Session, inv: InvasionDB, player_fed_id: str) -> dict:
-    show = db.get(ShowDB, inv.show_id)
-    invader = db.get(GameFederationDB, inv.invader_federation_id)
-    target = db.get(GameFederationDB, inv.target_federation_id)
-    wrestlers = [db.get(GameWrestlerDB, w) for w in inv.wrestler_ids or []]
+async def _invasion_row(db: AsyncSession, inv: InvasionDB, player_fed_id: str) -> dict:
+    show = await db.get(ShowDB, inv.show_id)
+    invader = await db.get(GameFederationDB, inv.invader_federation_id)
+    target = await db.get(GameFederationDB, inv.target_federation_id)
+    wrestlers = [await db.get(GameWrestlerDB, w) for w in inv.wrestler_ids or []]
     return {
         "id": inv.id, "direction": "out" if inv.invader_federation_id == player_fed_id else "in",
         "invader": {"id": invader.id, "name": _label(invader)}, "target": {"id": target.id, "name": _label(target)},
@@ -639,16 +639,16 @@ def _invasion_row(db: Session, inv: InvasionDB, player_fed_id: str) -> dict:
     }
 
 
-def view(db: Session, world: WorldDB, player_fed_id: str) -> dict:
+async def view(db: AsyncSession, world: WorldDB, player_fed_id: str) -> dict:
     day = world.current_game_date
     rivals = []
-    for fed in _ai_feds(db, world.id):
-        person = promoter(db, fed.id)
+    for fed in await _ai_feds(db, world.id):
+        person = await promoter(db, fed.id)
         if person is None:
             continue
-        st = _standing(db, fed.id, player_fed_id, create=False)
+        st = await _standing(db, fed.id, player_fed_id, create=False)
         regard = st.regard if st else 0
-        ready = next_talk_date(db, fed.id, player_fed_id)
+        ready = await next_talk_date(db, fed.id, player_fed_id)
         rivals.append({
             "federation_id": fed.id, "federation_name": fed.name, "short_name": _label(fed),
             "promoter": {"name": person.name, "style": person.style, "style_label": STYLE_LABELS[person.style],
@@ -658,11 +658,11 @@ def view(db: Session, world: WorldDB, player_fed_id: str) -> dict:
             "grudges": list(reversed(st.grudges or [])) if st else [],
             "truce_until": st.truce_until if st and _in_truce(st, day) else None,
             "next_talk_date": ready if ready and ready > day else None,
-            "shows": [{"id": s.id, "name": s.name, "game_date": s.game_date} for s in _upcoming_shows(
+            "shows": [{"id": s.id, "name": s.name, "game_date": s.game_date} for s in await _upcoming_shows(
                 db, fed.id, _days_after(day, PLAN_MIN_DAYS), _days_after(day, PLAN_MAX_DAYS))],
         })
-    talks = list(db.scalars(select(RivalTalkDB).filter_by(world_id=world.id, player_federation_id=player_fed_id).order_by(RivalTalkDB.game_date.desc(), RivalTalkDB.created_at.desc()).limit(10)).all())
-    invasions = list(db.scalars(select(InvasionDB).where(InvasionDB.world_id == world.id, (InvasionDB.invader_federation_id == player_fed_id) | (InvasionDB.target_federation_id == player_fed_id)).order_by(InvasionDB.show_date.desc(), InvasionDB.id).limit(10)).all())
+    talks = list((await db.scalars(select(RivalTalkDB).filter_by(world_id=world.id, player_federation_id=player_fed_id).order_by(RivalTalkDB.game_date.desc(), RivalTalkDB.created_at.desc()).limit(10))).all())
+    invasions = list((await db.scalars(select(InvasionDB).where(InvasionDB.world_id == world.id, (InvasionDB.invader_federation_id == player_fed_id) | (InvasionDB.target_federation_id == player_fed_id)).order_by(InvasionDB.show_date.desc(), InvasionDB.id).limit(10))).all())
     return {
         "game_date": day,
         "approaches": list(APPROACHES),
@@ -670,6 +670,6 @@ def view(db: Session, world: WorldDB, player_fed_id: str) -> dict:
         "max_invaders": MAX_INVADERS,
         "rivals": rivals,
         "talks": [_talk_row(t) for t in talks],
-        "invasions": [_invasion_row(db, i, player_fed_id) for i in invasions],
-        "roster": [{"id": w.id, "name": w.name, "popularity": w.popularity} for w in _roster(db, player_fed_id)],
+        "invasions": [await _invasion_row(db, i, player_fed_id) for i in invasions],
+        "roster": [{"id": w.id, "name": w.name, "popularity": w.popularity} for w in await _roster(db, player_fed_id)],
     }

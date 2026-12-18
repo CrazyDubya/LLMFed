@@ -12,7 +12,6 @@ import logging
 import random
 from typing import Dict, Any, List, Optional
 
-from sqlalchemy.orm import Session
 
 from game_service import llm_policy, llm_tape
 from game_service.ticker_query_helpers import get_active_gimmick
@@ -29,6 +28,7 @@ from game_service.character_prompts import (
     build_match_narrative_prompt,
 )
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +117,7 @@ def _parse_tagged_response(text: str, tags: Dict[str, Any],
 
 # -- Core character functions -------------------------------------------------
 
-def character_decide(db: Session, wrestler_id: str,
+async def character_decide(db: AsyncSession, wrestler_id: str,
                      situation: str, options: List[str] = None) -> Dict[str, Any]:
     """LLM-as-wrestler decides what to do next.
 
@@ -125,15 +125,15 @@ def character_decide(db: Session, wrestler_id: str,
     """
     from models.game_models import GameWrestlerDB
 
-    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    wrestler = await db.get(GameWrestlerDB, wrestler_id)
     if not wrestler:
         return {"action": "noop", "reasoning": "Wrestler not found"}
 
-    gimmick = get_active_gimmick(db, wrestler_id)
-    return _character_decide(db, wrestler, gimmick, situation, options)
+    gimmick = await get_active_gimmick(db, wrestler_id)
+    return await _character_decide(db, wrestler, gimmick, situation, options)
 
 
-def _character_decide(db, wrestler, gimmick, situation, options):
+async def _character_decide(db, wrestler, gimmick, situation, options):
     archetype = gimmick.archetype if gimmick else "anti_hero"
 
     # Template fallback
@@ -144,7 +144,7 @@ def _character_decide(db, wrestler, gimmick, situation, options):
     if not llm_policy.allowed("character_agency"):
         return fallback
 
-    system_prompt = _build_character_system_prompt(db, wrestler, gimmick)
+    system_prompt = await _build_character_system_prompt(db, wrestler, gimmick)
     user_prompt = build_decide_prompt(wrestler.name, situation, options)
 
     result = _llm_call(system_prompt, user_prompt, "", max_tokens=100,
@@ -159,7 +159,7 @@ def _character_decide(db, wrestler, gimmick, situation, options):
     return parsed
 
 
-def character_speak(db: Session, wrestler_id: str,
+async def character_speak(db: AsyncSession, wrestler_id: str,
                     context: str, tone: str = "default") -> str:
     """LLM-as-wrestler generates in-character speech.
 
@@ -171,11 +171,11 @@ def character_speak(db: Session, wrestler_id: str,
         ARCHETYPE_OPENERS, ARCHETYPE_BODIES, ARCHETYPE_CLOSERS,
     )
 
-    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    wrestler = await db.get(GameWrestlerDB, wrestler_id)
     if not wrestler:
         return "..."
 
-    gimmick = get_active_gimmick(db, wrestler_id)
+    gimmick = await get_active_gimmick(db, wrestler_id)
     archetype = gimmick.archetype if gimmick else "anti_hero"
 
     # Template fallback: stitch together archetype templates
@@ -187,14 +187,14 @@ def character_speak(db: Session, wrestler_id: str,
     if not llm_policy.allowed("promo"):
         return fallback
 
-    system_prompt = build_character_system_prompt(db, wrestler_id)
+    system_prompt = await build_character_system_prompt(db, wrestler_id)
     user_prompt = build_speak_prompt(wrestler.name, context, tone)
 
     return _llm_call(system_prompt, user_prompt, fallback, max_tokens=200,
                      feature="promo")
 
 
-def character_react(db: Session, wrestler_id: str,
+async def character_react(db: AsyncSession, wrestler_id: str,
                     event_type: str, event_details: str = "") -> str:
     """LLM-as-wrestler reacts to a specific event.
 
@@ -202,7 +202,7 @@ def character_react(db: Session, wrestler_id: str,
     """
     from models.game_models import GameWrestlerDB
 
-    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    wrestler = await db.get(GameWrestlerDB, wrestler_id)
     if not wrestler:
         return ""
 
@@ -213,14 +213,14 @@ def character_react(db: Session, wrestler_id: str,
     if not llm_policy.allowed("character_agency"):
         return fallback
 
-    system_prompt = build_character_system_prompt(db, wrestler_id)
+    system_prompt = await build_character_system_prompt(db, wrestler_id)
     user_prompt = build_react_prompt(wrestler.name, event_type, event_details)
 
     return _llm_call(system_prompt, user_prompt, fallback, max_tokens=100,
                      feature="character_agency")
 
 
-def character_social_media_post(db: Session, wrestler_id: str,
+async def character_social_media_post(db: AsyncSession, wrestler_id: str,
                                 platform: str, post_type: str,
                                 recent_event: str = "") -> str:
     """LLM-as-wrestler writes a social media post in character.
@@ -230,7 +230,7 @@ def character_social_media_post(db: Session, wrestler_id: str,
     """
     from models.game_models import GameWrestlerDB
 
-    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    wrestler = await db.get(GameWrestlerDB, wrestler_id)
     if not wrestler:
         return "..."
 
@@ -238,7 +238,7 @@ def character_social_media_post(db: Session, wrestler_id: str,
     if not llm_policy.allowed("social"):
         return ""  # Empty string signals caller to use its own templates
 
-    system_prompt = build_character_system_prompt(db, wrestler_id)
+    system_prompt = await build_character_system_prompt(db, wrestler_id)
     user_prompt = build_social_media_prompt(wrestler.name, platform,
                                             post_type, recent_event)
 
@@ -248,17 +248,17 @@ def character_social_media_post(db: Session, wrestler_id: str,
 
 # -- Booker AI ----------------------------------------------------------------
 
-def _federation_history(db: Session, federation_id: str) -> str:
+async def _federation_history(db: AsyncSession, federation_id: str) -> str:
     """The federation's last two years in review, or "" if it has none yet."""
     try:
         from game_service.memory_service import federation_history
-        return federation_history(db, federation_id)
+        return await federation_history(db, federation_id)
     except Exception:
         logger.debug("No federation history for %s", federation_id, exc_info=True)
         return ""
 
 
-def booker_decide_storyline(db: Session, federation_id: str,
+async def booker_decide_storyline(db: AsyncSession, federation_id: str,
                             wrestler1_name: str, wrestler2_name: str,
                             context: str = "") -> Dict[str, str]:
     """LLM-as-booker decides how to book a storyline between two wrestlers.
@@ -267,7 +267,7 @@ def booker_decide_storyline(db: Session, federation_id: str,
     """
     from models.game_models import GameFederationDB
 
-    fed = db.get(GameFederationDB, federation_id)
+    fed = await db.get(GameFederationDB, federation_id)
     fed_name = fed.name if fed else "the federation"
     fed_style = getattr(fed, "booking_style", "sports_entertainment") if fed else "sports_entertainment"
 
@@ -287,7 +287,7 @@ def booker_decide_storyline(db: Session, federation_id: str,
 
     user_prompt = build_booker_storyline_prompt(fed_name, fed_style,
                                                 wrestler1_name, wrestler2_name,
-                                                context, history=_federation_history(db, federation_id))
+                                                context, history=await _federation_history(db, federation_id))
 
     result = _llm_call(BOOKER_SYSTEM, user_prompt, "", max_tokens=150,
                        feature="storyline_booker")
@@ -310,7 +310,7 @@ def booker_decide_storyline(db: Session, federation_id: str,
     return parsed
 
 
-def booker_decide_finish(db: Session, federation_id: str,
+async def booker_decide_finish(db: AsyncSession, federation_id: str,
                          wrestler1_name: str, wrestler2_name: str,
                          storyline_context: str = "",
                          is_ppv: bool = False,
@@ -336,7 +336,7 @@ def booker_decide_finish(db: Session, federation_id: str,
 
     user_prompt = build_booker_finish_prompt(wrestler1_name, wrestler2_name,
                                              storyline_context, is_ppv,
-                                             history=_federation_history(db, federation_id))
+                                             history=await _federation_history(db, federation_id))
 
     result = _llm_call(BOOKER_SYSTEM, user_prompt, "", max_tokens=100,
                        feature="match_finish")
@@ -398,7 +398,7 @@ def generate_match_narrative(winner_name: str, loser_name: str,
 
 # -- Character agency tick ----------------------------------------------------
 
-def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[str]:
+async def tick_character_agency(db: AsyncSession, world_id: str, game_date: str) -> List[str]:
     """Daily character agency tick — LLM-driven wrestlers make decisions.
 
     Each wrestler has a small chance per day to take an autonomous action:
@@ -417,7 +417,7 @@ def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[st
     events = []
 
     # Only top wrestlers get character agency (limits LLM calls)
-    wrestlers = list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active, GameWrestlerDB.is_injured.is_(False), GameWrestlerDB.popularity >= 40)).all())
+    wrestlers = list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active, GameWrestlerDB.is_injured.is_(False), GameWrestlerDB.popularity >= 40))).all())
 
     if not wrestlers:
         return events
@@ -430,21 +430,21 @@ def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[st
 
         if gimmicks is None:
             gimmicks = {}
-            for gimmick in list(db.scalars(select(GimmickHistoryDB).where(GimmickHistoryDB.wrestler_id.in_([w.id for w in wrestlers]), GimmickHistoryDB.is_active.is_(True)).order_by(GimmickHistoryDB.created_at, GimmickHistoryDB.id)).all()):
+            for gimmick in list((await db.scalars(select(GimmickHistoryDB).where(GimmickHistoryDB.wrestler_id.in_([w.id for w in wrestlers]), GimmickHistoryDB.is_active.is_(True)).order_by(GimmickHistoryDB.created_at, GimmickHistoryDB.id))).all()):
                 gimmicks.setdefault(gimmick.wrestler_id, gimmick)
 
         # Gather context for the decision
-        storyline_parts = list(db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.wrestler_id == wrestler.id)).all())
+        storyline_parts = list((await db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.wrestler_id == wrestler.id))).all())
         in_storyline = False
         rival_name = None
         rival_id = None
         for sp in storyline_parts:
-            sl = db.scalars(select(StorylineDB).where(StorylineDB.id == sp.storyline_id, StorylineDB.status.in_(["active", "climax"]))).first()
+            sl = (await db.scalars(select(StorylineDB).where(StorylineDB.id == sp.storyline_id, StorylineDB.status.in_(["active", "climax"])))).first()
             if sl:
                 in_storyline = True
-                rival_part = db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id == sl.id, StorylineParticipantDB.wrestler_id != wrestler.id)).first()
+                rival_part = (await db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id == sl.id, StorylineParticipantDB.wrestler_id != wrestler.id))).first()
                 if rival_part:
-                    rival = db.get(GameWrestlerDB, rival_part.wrestler_id)
+                    rival = await db.get(GameWrestlerDB, rival_part.wrestler_id)
                     if rival:
                         rival_name = rival.name
                         rival_id = rival.id
@@ -480,7 +480,7 @@ def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[st
                 "create_viral_moment", "train_and_improve", "form_alliance",
             ]
 
-        decision = _character_decide(db, wrestler, gimmicks.get(wrestler.id), situation, options)
+        decision = await _character_decide(db, wrestler, gimmicks.get(wrestler.id), situation, options)
         action = decision["action"]
         reasoning = decision["reasoning"]
 
@@ -488,7 +488,7 @@ def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[st
         intent = None
         try:
             from game_service import intent_service
-            intent = intent_service.intent_from_action(
+            intent = await intent_service.intent_from_action(
                 db, world_id, wrestler, action, game_date,
                 rival_id=rival_id, reasoning=reasoning,
             )
@@ -515,7 +515,7 @@ def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[st
         if action in ("call_out_rival", "social_media_tirade") and rival_name:
             # Boost storyline heat
             for sp in storyline_parts:
-                sl = db.scalars(select(StorylineDB).where(StorylineDB.id == sp.storyline_id, StorylineDB.status.in_(["active", "climax"]))).first()
+                sl = (await db.scalars(select(StorylineDB).where(StorylineDB.id == sp.storyline_id, StorylineDB.status.in_(["active", "climax"])))).first()
                 if sl:
                     sl.heat = min(100, sl.heat + random.randint(2, 5))
                     break

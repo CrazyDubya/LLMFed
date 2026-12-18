@@ -5,12 +5,12 @@ Contains all logic for simulating a single show: match simulation,
 promo evaluation, card psychology, viewership, and news generation.
 """
 
+import inspect
 import threading
 import logging
 import random
 from typing import Callable, List
 
-from sqlalchemy.orm import Session
 
 from game_service import house_shows
 from models.game_models import (
@@ -24,6 +24,7 @@ from game_service.manager_service import RingsideManagers, attempt_manager_inter
 from game_service.promoter_tournament_service import bookings_for_show, settle_bout
 from game_service.wrestler_lifecycle_service import recover_injury
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -93,8 +94,8 @@ def _get_stable_service():
 # Public entry point
 # ------------------------------------------------------------------
 
-def simulate_show(
-    db: Session,
+async def simulate_show(
+    db: AsyncSession,
     show: ShowDB,
     world: WorldDB,
     log_event: Callable,
@@ -108,7 +109,7 @@ def simulate_show(
 
     Parameters
     ----------
-    db : Session
+    db : AsyncSession
         Active database session.
     show : ShowDB
         The show to simulate (must be pending).
@@ -122,12 +123,12 @@ def simulate_show(
     -------
     dict with ``attendance``, ``overall_rating``, ``events`` list.
     """
-    if not _get_show_service().lock_open_show(db, show.id):
+    if not await _get_show_service().lock_open_show(db, show.id):
         return {"attendance": show.attendance, "overall_rating": show.overall_rating, "events": []}
 
-    segments = card_segments(db, show)
+    segments = await card_segments(db, show)
     if not segments:
-        return _cancel_show(db, show, log_event, "nothing booked", [])
+        return await _cancel_show(db, show, log_event, "nothing booked", [])
 
     state = dict(show.live_state) if show.live_state else fresh_state()
     title_changes: List[GameNarrativeLogDB] = []
@@ -136,13 +137,13 @@ def simulate_show(
         seg = next_segment(segments, state)
         if seg is None:
             break
-        seg_events, title_change = run_segment(db, show, world, segments, seg, state, log_event)
+        seg_events, title_change = await run_segment(db, show, world, segments, seg, state, log_event)
         events.extend(seg_events)
         if title_change is not None:
             title_changes.append(title_change)
         if state.pop("refresh_card", False):
-            segments = card_segments(db, show)
-    return finish_show(db, show, world, segments, state, log_event, title_changes, events)
+            segments = await card_segments(db, show)
+    return await finish_show(db, show, world, segments, state, log_event, title_changes, events)
 
 
 # ------------------------------------------------------------------
@@ -168,9 +169,9 @@ def fresh_state() -> dict:
     }
 
 
-def card_segments(db: Session, show: ShowDB) -> List[ShowSegmentDB]:
+async def card_segments(db: AsyncSession, show: ShowDB) -> List[ShowSegmentDB]:
     """The show's booked segments in running order (open card slots aren't segments yet)."""
-    return list(db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id, ShowSegmentDB.slot.is_(None)).order_by(ShowSegmentDB.position)).all())
+    return list((await db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id, ShowSegmentDB.slot.is_(None)).order_by(ShowSegmentDB.position))).all())
 
 
 def next_segment(segments: List[ShowSegmentDB], state: dict):
@@ -189,8 +190,8 @@ def _key(value: str) -> str:
     return ids.stable_key(value)
 
 
-def run_segment(
-    db: Session, show: ShowDB, world: WorldDB, segments: List[ShowSegmentDB],
+async def run_segment(
+    db: AsyncSession, show: ShowDB, world: WorldDB, segments: List[ShowSegmentDB],
     seg: ShowSegmentDB, state: dict, log_event: Callable,
 ):
     """Run one segment and move ``state`` on. Returns the segment's events and any title change."""
@@ -202,14 +203,14 @@ def run_segment(
     match_segments = [s for s in segments if s.segment_type == "match" and s.match_id]
     scratched_match_ids = state.get("scratched_match_ids", [])
 
-    def play_pending_promos() -> None:
-        _settle_pending_promos(db, show, segments, state, alignment_turns)
+    async def play_pending_promos() -> None:
+        await _settle_pending_promos(db, show, segments, state, alignment_turns)
 
     with _seeded(world, f"show:{_key(show.id)}:seg:{_key(seg.id)}"):
         if seg.segment_type == "match" and seg.match_id:
-            tournament_bookings = bookings_for_show(db, show)
+            tournament_bookings = await bookings_for_show(db, show)
             ratings = list(state["ratings"])
-            momentum, events, title_change, scratched = _simulate_match_segment(
+            momentum, events, title_change, scratched = await _simulate_match_segment(
                 db, seg, show, world, match_segments, len(match_segments),
                 ratings, state["momentum"], _get_match_engine(), _get_storyline_service(),
                 _get_match_aftermath(), log_event, tournament_bookings.get(seg.match_id),
@@ -221,18 +222,18 @@ def run_segment(
                 state["scratched_match_ids"] = [*scratched_match_ids, seg.id]
             state["momentum"] = momentum
             state["ratings"] = ratings
-            match = db.get(MatchDB, seg.match_id)
+            match = await db.get(MatchDB, seg.match_id)
             if match is not None and match.is_completed:
                 from game_service import briefcase_service
                 if briefcase_service.is_cash_in(match):
-                    briefcase_service.settle(db, match, show, log_event)
+                    await briefcase_service.settle(db, match, show, log_event)
                     state["momentum"] = min(85, state["momentum"] + 6)  # A cash-in blows the roof off
-                elif briefcase_service.award(db, match, show, log_event) is None and \
-                        briefcase_service.ai_after_match(db, world, show, match, segments, seg, log_event):
+                elif await briefcase_service.award(db, match, show, log_event) is None and \
+                        await briefcase_service.ai_after_match(db, world, show, match, segments, seg, log_event):
                     events.append(f"Briefcase cash-in at {show.name}!")
                     state["refresh_card"] = True
         elif seg.segment_type == "promo" and not seg.is_completed:
-            promo_rating = _evaluate_promo_segment(db, seg, show)
+            promo_rating = await _evaluate_promo_segment(db, seg, show)
             ran = set(state["done"]).difference(scratched_match_ids)
             if (show.show_type == "ppv" and (is_live or match_segments)
                     and not any(match.id in ran for match in match_segments)):
@@ -241,7 +242,7 @@ def run_segment(
                     seg.is_completed = True
                     seg.rating = promo_rating
             else:
-                _complete_promo(db, seg, show, promo_rating, alignment_turns)
+                await _complete_promo(db, seg, show, promo_rating, alignment_turns)
             # Good promos build show momentum
             if promo_rating >= 3.5:
                 state["momentum"] = min(80, state["momentum"] + 4)
@@ -249,10 +250,10 @@ def run_segment(
                 state["momentum"] = max(30, state["momentum"] - 3)
         elif seg.segment_type in _angle_types() and not seg.is_completed:
             from game_service import angle_service, surprise_service
-            surprise_service.prepare(db, seg, show)
-            angle_rating, angle_events = angle_service.run(db, seg, show, world.current_game_date, log_event)
+            await surprise_service.prepare(db, seg, show)
+            angle_rating, angle_events = await angle_service.run(db, seg, show, world.current_game_date, log_event)
             events.extend(angle_events)
-            angle_rating, pop, pop_lines = surprise_service.reveal(db, seg, show, angle_rating, log_event)
+            angle_rating, pop, pop_lines = await surprise_service.reveal(db, seg, show, angle_rating, log_event)
             events.extend(pop_lines)
             if pop:
                 state["momentum"] = min(85, state["momentum"] + pop)
@@ -261,20 +262,20 @@ def run_segment(
             elif angle_rating < 2.0:
                 state["momentum"] = max(30, state["momentum"] - 3)
     if alignment_turns:
-        db.flush()
+        await db.flush()
         state["alignment_turn_ids"] = state.get("alignment_turn_ids", []) + [turn.id for turn in alignment_turns]
     state["done"] = list(state["done"]) + [seg.id]
     return events, title_change
 
 
-def finish_show(
-    db: Session, show: ShowDB, world: WorldDB, segments: List[ShowSegmentDB], state: dict,
+async def finish_show(
+    db: AsyncSession, show: ShowDB, world: WorldDB, segments: List[ShowSegmentDB], state: dict,
     log_event: Callable, title_changes: List[GameNarrativeLogDB], events: List[str],
 ) -> dict:
     """The show's totals once every segment has run: rating, crowd, money, news and fan voice."""
     from game_service import briefcase_service
     state.pop("refresh_card", None)
-    briefcase_service.after_show(db, show)
+    await briefcase_service.after_show(db, show)
     match_segments = [s for s in segments if s.segment_type == "match" and s.match_id]
     scratched_match_ids = set(state.get("scratched_match_ids", []))
     canceled = (show.show_type == "ppv" and match_segments
@@ -287,33 +288,33 @@ def finish_show(
                     seg.is_completed = False
                     seg.rating = None
             show.live_state = {**state, "finished": True}
-        return _cancel_show(db, show, log_event, "all matches scratched", events)
+        return await _cancel_show(db, show, log_event, "all matches scratched", events)
 
     if state.get("title_change_ids"):
-        title_changes = list(db.scalars(select(GameNarrativeLogDB).where(GameNarrativeLogDB.id.in_(state["title_change_ids"])).order_by(GameNarrativeLogDB.id)).all()) + title_changes
+        title_changes = list((await db.scalars(select(GameNarrativeLogDB).where(GameNarrativeLogDB.id.in_(state["title_change_ids"])).order_by(GameNarrativeLogDB.id))).all()) + title_changes
     turn_ids = state.get("alignment_turn_ids", [])
-    turns = {turn.id: turn for turn in list(db.scalars(select(GameNarrativeLogDB).where(GameNarrativeLogDB.id.in_(turn_ids))).all())} if turn_ids else {}
+    turns = {turn.id: turn for turn in list((await db.scalars(select(GameNarrativeLogDB).where(GameNarrativeLogDB.id.in_(turn_ids)))).all())} if turn_ids else {}
     alignment_turns = [turns[turn_id] for turn_id in turn_ids if turn_id in turns]
     with _seeded(world, f"show:{_key(show.id)}:finish"):
-        _settle_pending_promos(db, show, segments, state, alignment_turns)
+        await _settle_pending_promos(db, show, segments, state, alignment_turns)
         if show.live_state is not None:
             show.live_state = {**state, "finished": True}
-        result = _finish_show(
+        result = await _finish_show(
             db, show, world, segments, list(state["ratings"]), log_event, title_changes, alignment_turns, events,
         )
     from game_service import interview_service  # its own random stream, after the show's rolls
-    interview_service.ai_after_show(db, world, show, segments, log_event)
+    await interview_service.ai_after_show(db, world, show, segments, log_event)
     return result
 
 
-def _finish_show(db, show, world, segments, match_ratings, log_event, title_changes, alignment_turns, events) -> dict:
-    fed = db.scalars(select(GameFederationDB).where(GameFederationDB.id == show.federation_id, GameFederationDB.world_id == show.world_id)).first()
+async def _finish_show(db, show, world, segments, match_ratings, log_event, title_changes, alignment_turns, events) -> dict:
+    fed = (await db.scalars(select(GameFederationDB).where(GameFederationDB.id == show.federation_id, GameFederationDB.world_id == show.world_id))).first()
     prestige_factor = (fed.prestige if fed else 50) / 100
     match_segments = [s for s in segments if s.segment_type == "match" and s.match_id]
 
     # The booth calls PPV and title matches as they happen; the rest are
     # called the first time someone watches them.
-    _call_key_matches(db, show, fed, match_segments, world)
+    await _call_key_matches(db, show, fed, match_segments, world)
 
     # Calculate show overall rating
     show.is_completed = True
@@ -327,17 +328,17 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
         show.overall_rating = round(2.5 * prestige_factor, 1)
     # Production values from the business office lift or dent every show a little.
     from game_service import business_office
-    lift = business_office.production_lift(db, show.federation_id)
+    lift = await business_office.production_lift(db, show.federation_id)
     if lift:
         show.overall_rating = round(min(5.0, max(0.0, show.overall_rating + lift)), 1)
 
     # --- Viewership model ---
     vs = _get_viewership_service()
-    draw_context = vs.load_show_draw_context(db, show)
-    card_draw = vs.calculate_card_draw(db, show, draw_context)
+    draw_context = await vs.load_show_draw_context(db, show)
+    card_draw = await vs.calculate_card_draw(db, show, draw_context)
 
     # Attendance & gate revenue
-    attendance, ticket_price, gate = vs.calculate_attendance(
+    attendance, ticket_price, gate = await vs.calculate_attendance(
         db, show, fed, card_draw,
     )
     show.attendance = attendance
@@ -345,13 +346,13 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
 
     # TV rating (weekly shows only)
     if show.show_type == "weekly" and fed:
-        show.tv_rating = vs.calculate_tv_rating(db, show, fed, draw_context)
+        show.tv_rating = await vs.calculate_tv_rating(db, show, fed, draw_context)
 
     # The weekly economy settles show proceeds against the budget.
     if fed:
         fed.weekly_revenue += gate
         if show.show_type == "ppv":
-            ppv_buys = vs.calculate_ppv_buys(db, show, fed, card_draw)
+            ppv_buys = await vs.calculate_ppv_buys(db, show, fed, card_draw)
             show.ppv_buys = ppv_buys
             fed.weekly_revenue += ppv_buys * 49.99
         else:
@@ -363,23 +364,23 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
     # Viewers segment by segment, ending on the TV rating.
     try:
         from game_service import quarter_hours
-        quarter_hours.apply(db, show, segments, events)
+        await quarter_hours.apply(db, show, segments, events)
     except Exception as e:
         logger.warning("Quarter-hour chart failed for show %s: %s", show.id, e)
 
     # A family sponsor walks the moment a hardcore match airs.
     if fed and match_segments:
         from game_service import business_office
-        aired = list(db.scalars(select(MatchDB).where(MatchDB.id.in_([s.match_id for s in match_segments]))).all())
-        business_office.after_show(db, show, aired)
+        aired = list((await db.scalars(select(MatchDB).where(MatchDB.id.in_([s.match_id for s in match_segments])))).all())
+        await business_office.after_show(db, show, aired)
 
     # A house show is off TV: it leaves prestige and the TV fans' mood alone.
     if fed and house_shows.is_house(show):
-        show.audience_impact = house_shows.wrap_up(db, show, fed, segments, attendance)
+        show.audience_impact = await house_shows.wrap_up(db, show, fed, segments, attendance)
 
     # Dynamic prestige adjustment based on show performance
     if fed and not house_shows.is_house(show):
-        vs.update_federation_fanbase(db, fed, show)
+        await vs.update_federation_fanbase(db, fed, show)
 
     # Granular fan-segment tracking (casual/hardcore/family/smark/lapsed):
     # satisfaction, churn, and merch revenue by demographic.
@@ -401,8 +402,8 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
             # Who sold it: the roster's share follows popularity, alignment and
             # who worked tonight. Their cut comes out of the promotion's take.
             from game_service import merch_service
-            worked_ids = {p.wrestler_id for p in db.execute(select(MatchParticipantDB.wrestler_id).where(MatchParticipantDB.match_id.in_([s.match_id for s in match_segments])))} if match_segments else set()
-            paid = merch_service.after_show(db, fed, show.game_date, merch, worked_ids)
+            worked_ids = {p.wrestler_id for p in await db.execute(select(MatchParticipantDB.wrestler_id).where(MatchParticipantDB.match_id.in_([s.match_id for s in match_segments])))} if match_segments else set()
+            paid = await merch_service.after_show(db, fed, show.game_date, merch, worked_ids)
             fed.weekly_revenue += merch - paid
             show.audience_impact = {
                 "merch_revenue": merch,
@@ -423,7 +424,7 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
         if seg.segment_type == "match" and seg.match_id:
             participants = draw_context.participants[seg.match_id]
             for p in participants:
-                new_draw = vs.calculate_wrestler_draw(db, p.wrestler_id, draw_context)
+                new_draw = await vs.calculate_wrestler_draw(db, p.wrestler_id, draw_context)
                 wrestler = draw_context.wrestlers.get(p.wrestler_id)
                 if wrestler:
                     wrestler.draw_rating = round(new_draw, 1)
@@ -431,7 +432,7 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
     # Generate news from show results
     try:
         news_svc = _get_news_service()
-        news_svc.generate_show_news(
+        await news_svc.generate_show_news(
             db, show, match_ratings, fed, title_changes=title_changes, alignment_turns=alignment_turns,
         )
     except Exception as e:
@@ -440,8 +441,8 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
     # What the fans thought, and letters for player wrestlers after big matches
     try:
         from game_service import fan_voice_service
-        fan_voice_service.write_fan_reviews(db, show, fed)
-        fan_voice_service.write_fan_mail(db, show)
+        await fan_voice_service.write_fan_reviews(db, show, fed)
+        await fan_voice_service.write_fan_mail(db, show)
     except Exception as e:
         logger.warning("Fan voice failed for show %s: %s", show.id, e)
 
@@ -452,7 +453,7 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
         importance=6,
     )
     events.append(f"Show completed: {show.name} ({attendance} attendance, TV: {show.tv_rating})")
-    _settle_picks(db, show)
+    await _settle_picks(db, show)
 
     return {
         "attendance": attendance,
@@ -465,7 +466,7 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
 # Internal helpers
 # ------------------------------------------------------------------
 
-def _cancel_show(db: Session, show: ShowDB, log_event: Callable, reason: str, events: list[str]) -> dict:
+async def _cancel_show(db: AsyncSession, show: ShowDB, log_event: Callable, reason: str, events: list[str]) -> dict:
     show.is_canceled = True
     show.attendance = 0
     show.gate_revenue = 0
@@ -473,34 +474,34 @@ def _cancel_show(db: Session, show: ShowDB, log_event: Callable, reason: str, ev
         show.ppv_buys = 0
     event = f"Show canceled: {show.name} ({reason})"
     log_event("show", event, [show.federation_id])
-    _settle_picks(db, show)
+    await _settle_picks(db, show)
     return {"attendance": 0, "overall_rating": None, "events": [*events, event]}
 
 
-def _settle_picks(db, show) -> None:
+async def _settle_picks(db, show) -> None:
     """Score pick'em calls on the show. The leaderboard also settles any show it finds unscored."""
     from game_service import pickem_service
 
-    pickem_service.settle_show(db, show)
+    await pickem_service.settle_show(db, show)
 
 
-def _call_key_matches(db, show, fed, match_segments, world) -> None:
+async def _call_key_matches(db, show, fed, match_segments, world) -> None:
     """Write commentary for this show's PPV and title matches. Never fails the show."""
     from game_service import commentary_service
 
     for seg in match_segments:
-        match = db.scalars(select(MatchDB).where(MatchDB.id == seg.match_id, MatchDB.world_id == world.id)).first()
+        match = (await db.scalars(select(MatchDB).where(MatchDB.id == seg.match_id, MatchDB.world_id == world.id))).first()
         if not match or not match.is_completed or match.commentary:
             continue
         if not commentary_service.wants_eager_commentary(show, match):
             continue
         try:
-            commentary_service.ensure_commentary(db, match, show=show, fed=fed)
+            await commentary_service.ensure_commentary(db, match, show=show, fed=fed)
         except Exception as e:
             logger.warning("Commentary failed for match %s: %s", match.id, e)
 
 
-def _simulate_match_segment(
+async def _simulate_match_segment(
     db, seg, show, world, match_segments, total_segments,
     match_ratings, show_momentum, me, sl_svc, aftermath, log_event, tournament_booking=None,
     *, alignment_turns, before_match=None, audible=None,
@@ -512,15 +513,17 @@ def _simulate_match_segment(
     cool the crowd); ``run_in`` has a wrestler interfere for one side.
     """
     events: List[str] = []
-    match = db.scalars(select(MatchDB).where(MatchDB.id == seg.match_id, MatchDB.world_id == world.id)).first()
+    match = (await db.scalars(select(MatchDB).where(MatchDB.id == seg.match_id, MatchDB.world_id == world.id))).first()
     if not match or match.is_completed:
         if match and before_match is not None:
-            before_match()
+            _bm = before_match()
+            if inspect.isawaitable(_bm):
+                await _bm
         if match and tournament_booking:
-            settle_bout(db, show, tournament_booking, match)
+            await settle_bout(db, show, tournament_booking, match)
         return show_momentum, events, None, False
 
-    competitors = list(db.scalars(select(GameWrestlerDB).join(MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor", GameWrestlerDB.world_id == world.id).order_by(MatchParticipantDB.id)).all())
+    competitors = list((await db.scalars(select(GameWrestlerDB).join(MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor", GameWrestlerDB.world_id == world.id).order_by(MatchParticipantDB.id))).all())
     for wrestler in competitors:
         if recover_injury(wrestler, show.game_date):
             events.append(f"{wrestler.name} returns from injury")
@@ -536,13 +539,15 @@ def _simulate_match_segment(
         log_event("match_cancelled", description, [w.id for w in competitors], importance=5)
         events.append(description)
         if tournament_booking:
-            settle_bout(db, show, tournament_booking, match, frozenset(
+            await settle_bout(db, show, tournament_booking, match, frozenset(
                 w.id for w in competitors if not w.is_active or w.is_injured
             ))
         return show_momentum, events, None, True
 
     if before_match is not None:
-        before_match()
+        _bm = before_match()
+        if inspect.isawaitable(_bm):
+            await _bm
 
     # Determine card position from segment index
     match_idx = match_segments.index(seg)
@@ -570,7 +575,7 @@ def _simulate_match_segment(
         interference_boosts = {}
         for wrestler in competitors:
             wid = wrestler.id
-            _, manager = ringside_managers.resolve(wid)
+            _, manager = await ringside_managers.resolve(wid)
             outcome = attempt_manager_interference(manager)
             if outcome.get("description"):
                 events.append(outcome["description"])
@@ -587,7 +592,7 @@ def _simulate_match_segment(
 
     # A wrestler player who called their own match starts with the momentum their calls earned.
     from game_service import play_match_service
-    called = play_match_service.boosts(db, match)
+    called = await play_match_service.boosts(db, match)
     if called:
         boosts = dict(getattr(match, "_manager_interference", {}) or {})
         for wid, boost in called.items():
@@ -596,11 +601,11 @@ def _simulate_match_segment(
 
     title_change = None
     try:
-        result = me.simulate_match_from_db(
+        result = await me.simulate_match_from_db(
             db, match, game_date=show.game_date, ringside_managers=ringside_managers,
         )
         if called:
-            result.match_rating, lines = play_match_service.settle(db, match, result.match_rating)
+            result.match_rating, lines = await play_match_service.settle(db, match, result.match_rating)
             match.match_rating = result.match_rating
             for line, wid in lines:
                 log_event("called_match", line, [wid], importance=4)
@@ -631,10 +636,10 @@ def _simulate_match_segment(
             show_momentum = max(30, show_momentum - 5)
         if kind == "run_in":
             show_momentum = min(85, show_momentum + 4)  # A run-in wakes the crowd
-            helper = db.get(GameWrestlerDB, audible["wrestler_id"])
+            helper = await db.get(GameWrestlerDB, audible["wrestler_id"])
             if helper is not None:
                 helper.condition = max(0, (100 if helper.condition is None else helper.condition) - 3)
-                beneficiary = db.get(GameWrestlerDB, audible["for_wrestler_id"])
+                beneficiary = await db.get(GameWrestlerDB, audible["for_wrestler_id"])
                 line = f"{helper.name} ran in at {show.name}" + (
                     f" to help {beneficiary.name}" if beneficiary else "")
                 match.finish_description = ((match.finish_description or "").rstrip() + f" {line}.").strip()
@@ -642,16 +647,16 @@ def _simulate_match_segment(
                 events.append(line)
 
         # Process post-match consequences
-        title_change = aftermath.process_match_aftermath(db, match, show.game_date, alignment_turns=alignment_turns)
+        title_change = await aftermath.process_match_aftermath(db, match, show.game_date, alignment_turns=alignment_turns)
 
         # Character reactions — LLM-driven wrestlers react to match results
         if llm_policy.allowed("character_agency"):
             try:
                 from game_service.character_agent import character_react
-                winner = db.get(GameWrestlerDB, result.winner_id)
+                winner = await db.get(GameWrestlerDB, result.winner_id)
                 if winner:
                     event_type = "title_win" if match.is_title_match else "win"
-                    reaction = character_react(
+                    reaction = await character_react(
                         db, winner.id, event_type,
                         f"Defeated opponent via {result.finish_type}. "
                         f"Match rating: {result.match_rating:.1f} stars.",
@@ -667,9 +672,9 @@ def _simulate_match_segment(
         # Process stable effects from match result
         try:
             stable_svc = _get_stable_service()
-            losers = [p.wrestler_id for p in list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.is_winner.is_(False))).all())]
+            losers = [p.wrestler_id for p in list((await db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.is_winner.is_(False)))).all())]
             for loser_id in losers:
-                stable_svc.process_match_result_for_stables(
+                await stable_svc.process_match_result_for_stables(
                     db, result.winner_id, loser_id,
                     world.id, show.game_date, commit=False,
                 )
@@ -689,7 +694,7 @@ def _simulate_match_segment(
 
         # Check for storyline triggers from match result. Feuds don't end off TV.
         if not house_shows.is_house(show):
-            sl_svc.check_match_storyline_triggers(db, match, show.game_date)
+            await sl_svc.check_match_storyline_triggers(db, match, show.game_date)
     except Exception as e:
         # Leave the segment genuinely incomplete rather than inventing a
         # plausible-looking rating — a fabricated number here would silently
@@ -704,25 +709,25 @@ def _simulate_match_segment(
         seg.rating = None
 
     if tournament_booking:
-        settle_bout(db, show, tournament_booking, match)
+        await settle_bout(db, show, tournament_booking, match)
 
     return show_momentum, events, title_change, False
 
 
-def _settle_pending_promos(
-    db: Session, show: ShowDB, segments: List[ShowSegmentDB], state: dict,
+async def _settle_pending_promos(
+    db: AsyncSession, show: ShowDB, segments: List[ShowSegmentDB], state: dict,
     alignment_turns: list[GameNarrativeLogDB],
 ) -> None:
     pending_promos = state.pop("pending_promos", {})
     for promo in segments:
         if promo.id in pending_promos:
-            _complete_promo(db, promo, show, pending_promos[promo.id], alignment_turns)
+            await _complete_promo(db, promo, show, pending_promos[promo.id], alignment_turns)
 
 
-def _complete_promo(
-    db: Session, seg: ShowSegmentDB, show: ShowDB, rating: float, alignment_turns: list[GameNarrativeLogDB],
+async def _complete_promo(
+    db: AsyncSession, seg: ShowSegmentDB, show: ShowDB, rating: float, alignment_turns: list[GameNarrativeLogDB],
 ) -> None:
-    turn = _simulate_promo_turn(db, seg, show)
+    turn = await _simulate_promo_turn(db, seg, show)
     if turn is not None:
         alignment_turns.append(turn)
         seg.promo_turn_result = turn.description
@@ -730,18 +735,18 @@ def _complete_promo(
     seg.rating = rating
 
 
-def _simulate_promo_turn(db: Session, seg: ShowSegmentDB, show: ShowDB) -> GameNarrativeLogDB | None:
+async def _simulate_promo_turn(db: AsyncSession, seg: ShowSegmentDB, show: ShowDB) -> GameNarrativeLogDB | None:
     if seg.promo_turn_alignment not in ("face", "heel") or not seg.promo_turn_wrestler_id:
         return None
-    wrestler = db.scalars(select(GameWrestlerDB).filter_by(id=seg.promo_turn_wrestler_id, world_id=show.world_id)).first()
-    if wrestler is None or _get_show_service().promo_turn_eligibility_error(
+    wrestler = (await db.scalars(select(GameWrestlerDB).filter_by(id=seg.promo_turn_wrestler_id, world_id=show.world_id))).first()
+    if wrestler is None or await _get_show_service().promo_turn_eligibility_error(
         db, show, wrestler, seg.promo_turn_alignment, booked_by_federation_id=seg.booked_by_federation_id,
     ):
         return None
     return _get_match_aftermath().execute_alignment_turn(db, wrestler, seg.promo_turn_alignment, show.game_date)
 
 
-def _evaluate_promo_segment(db: Session, seg: ShowSegmentDB, show: ShowDB) -> float:
+async def _evaluate_promo_segment(db: AsyncSession, seg: ShowSegmentDB, show: ShowDB) -> float:
     """Evaluate a promo segment rating using promo_service when a wrestler is identifiable."""
     from game_service.promo_service import _evaluate_promo_quality
 
@@ -749,7 +754,7 @@ def _evaluate_promo_segment(db: Session, seg: ShowSegmentDB, show: ShowDB) -> fl
 
     # Try to get wrestler from linked promo
     if seg.promo_id:
-        promo = db.get(PromoDB, seg.promo_id)
+        promo = await db.get(PromoDB, seg.promo_id)
         if promo:
             # If the promo already has a quality rating, use it
             if promo.quality_rating is not None:
@@ -757,7 +762,7 @@ def _evaluate_promo_segment(db: Session, seg: ShowSegmentDB, show: ShowDB) -> fl
             wrestler_id = promo.wrestler_id
 
     if wrestler_id:
-        stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id)).first()
+        stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id))).first()
         # Use a placeholder content string for template promos
         content = seg.description or "Generic promo segment"
         return _evaluate_promo_quality(stats, content, is_player=False)

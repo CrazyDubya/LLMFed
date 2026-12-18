@@ -19,12 +19,12 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Optional
 
-from sqlalchemy.orm import Session
 
 from models.game_models import (
     BackstageTalkDB, ContractDB, GameFederationDB, GameWrestlerDB, PressConferenceDB, ShowDB, StorylineDB, WorldDB,
 )
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 CONFIG_KEY = "first_month"
 DAYS = 30
@@ -52,16 +52,16 @@ def _days_between(a: str, b: str) -> int:
     return (date.fromisoformat(b) - date.fromisoformat(a)).days
 
 
-def _counts(db: Session, world_id: str, fed_id: str) -> dict:
+async def _counts(db: AsyncSession, world_id: str, fed_id: str) -> dict:
     shows = select(func.count()).select_from(ShowDB).where(
         ShowDB.world_id == world_id, ShowDB.federation_id == fed_id, ~ShowDB.is_canceled,
     )
     return {
-        "book_show": db.scalar(shows) or 0,
-        "run_show": db.scalar(shows.where(ShowDB.is_completed)) or 0,
-        "sign": (db.scalar(select(func.count()).select_from(ContractDB).where(ContractDB.world_id == world_id, ContractDB.federation_id == fed_id)) or 0),
-        "storyline": (db.scalar(select(func.count()).select_from(StorylineDB).where(StorylineDB.world_id == world_id, StorylineDB.federation_id == fed_id)) or 0),
-        "talk": (db.scalar(select(func.count()).select_from(BackstageTalkDB).where(BackstageTalkDB.world_id == world_id, BackstageTalkDB.federation_id == fed_id)) or 0),
+        "book_show": await db.scalar(shows) or 0,
+        "run_show": await db.scalar(shows.where(ShowDB.is_completed)) or 0,
+        "sign": (await db.scalar(select(func.count()).select_from(ContractDB).where(ContractDB.world_id == world_id, ContractDB.federation_id == fed_id)) or 0),
+        "storyline": (await db.scalar(select(func.count()).select_from(StorylineDB).where(StorylineDB.world_id == world_id, StorylineDB.federation_id == fed_id)) or 0),
+        "talk": (await db.scalar(select(func.count()).select_from(BackstageTalkDB).where(BackstageTalkDB.world_id == world_id, BackstageTalkDB.federation_id == fed_id)) or 0),
     }
 
 
@@ -83,11 +83,11 @@ def state(world: WorldDB, fed_id: str) -> Optional[dict]:
     return dict(found) if isinstance(found, dict) else None
 
 
-def ensure(db: Session, world: WorldDB, fed_id: str) -> bool:
+async def ensure(db: AsyncSession, world: WorldDB, fed_id: str) -> bool:
     """Start the path the first time a promoter looks at it. True if anything changed."""
     if state(world, fed_id) is not None:
         return False
-    counts = _counts(db, world.id, fed_id)
+    counts = await _counts(db, world.id, fed_id)
     veteran = counts["run_show"] >= VETERAN_SHOWS
     _save(world, fed_id, {"started": world.current_game_date, "baseline": counts,
                           "status": "skipped" if veteran else "active"})
@@ -104,41 +104,41 @@ def dismiss(world: WorldDB, fed_id: str) -> None:
     _save(world, fed_id, s)
 
 
-def _nudges(db: Session, world: WorldDB, fed: GameFederationDB) -> list[dict]:
+async def _nudges(db: AsyncSession, world: WorldDB, fed: GameFederationDB) -> list[dict]:
     today = world.current_game_date
     out = []
-    conf = db.scalars(select(PressConferenceDB).where(PressConferenceDB.federation_id == fed.id, PressConferenceDB.status == "open")).first()
+    conf = (await db.scalars(select(PressConferenceDB).where(PressConferenceDB.federation_id == fed.id, PressConferenceDB.status == "open"))).first()
     if conf is not None:
-        show = db.get(ShowDB, conf.show_id)
+        show = await db.get(ShowDB, conf.show_id)
         out.append({"key": "press", "screen": "news", "urgent": True,
                     "text": f"The press wants your answers after {show.name if show else 'the show'}, "
                             f"by {conf.expires_date}. They're on the News screen."})
     soon = (date.fromisoformat(today) + timedelta(days=CONTRACT_SOON_DAYS)).isoformat()
-    ending = db.execute(select(ContractDB, GameWrestlerDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", ContractDB.end_date.isnot(None), ContractDB.end_date >= today, ContractDB.end_date <= soon).order_by(ContractDB.end_date)).first()
+    ending = (await db.execute(select(ContractDB, GameWrestlerDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", ContractDB.end_date.isnot(None), ContractDB.end_date >= today, ContractDB.end_date <= soon).order_by(ContractDB.end_date))).first()
     if ending is not None:
         c, w = ending
         out.append({"key": "renewal", "screen": "talent", "urgent": True,
                     "text": f"{w.name}'s deal ends {c.end_date}. You can talk renewal in Talent Offers."})
     from game_service.ppv_calendar_service import get_next_ppv
-    ppv = get_next_ppv(db, fed.id, today)
+    ppv = await get_next_ppv(db, fed.id, today)
     if ppv is not None and _days_between(today, ppv.scheduled_date) <= PPV_SOON_DAYS:
         out.append({"key": "ppv", "screen": "shows", "urgent": False,
                     "text": f"{ppv.name} is on {ppv.scheduled_date}. Build its card on the Shows screen."})
-    sad = db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", GameWrestlerDB.morale < UNHAPPY_MORALE).order_by(GameWrestlerDB.morale, GameWrestlerDB.id)).first()
+    sad = (await db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", GameWrestlerDB.morale < UNHAPPY_MORALE).order_by(GameWrestlerDB.morale, GameWrestlerDB.id))).first()
     if sad is not None:
         out.append({"key": "morale", "screen": "talent", "urgent": False,
                     "text": f"{sad.name} is unhappy. A backstage talk could help."})
     return out
 
 
-def view(db: Session, world: WorldDB, fed_id: str) -> dict:
+async def view(db: AsyncSession, world: WorldDB, fed_id: str) -> dict:
     s = state(world, fed_id)
-    fed = db.get(GameFederationDB, fed_id)
+    fed = await db.get(GameFederationDB, fed_id)
     if s is None or fed is None:
         return {"status": "not_started"}
     day = _days_between(s["started"], world.current_game_date) + 1
     ends = (date.fromisoformat(s["started"]) + timedelta(days=DAYS - 1)).isoformat()
-    counts = _counts(db, world.id, fed_id)
+    counts = await _counts(db, world.id, fed_id)
     base = s.get("baseline") or {}
     goals = [{"key": key, "label": label, "screen": screen, "done": counts[key] > base.get(key, 0)}
              for key, label, _coach, screen in GOALS]
@@ -146,14 +146,14 @@ def view(db: Session, world: WorldDB, fed_id: str) -> dict:
     if status == "active" and (day > DAYS or all(g["done"] for g in goals)):
         status = "done"
     from game_service import scenario_service
-    sc = scenario_service.progress(db, world)
+    sc = await scenario_service.progress(db, world)
     scenario = ({"title": sc["title"], "goal": sc["goal"], "deadline": sc["deadline"]}
                 if sc and sc.get("federation_id") == fed_id and sc.get("status") == "active" else None)
     result = {"status": status, "started": s["started"], "ends": ends, "day": min(day, DAYS), "days": DAYS,
               "goals": goals, "nudges": [], "coach": None, "scenario": scenario}
     if status != "active":
         return result
-    nudges = _nudges(db, world, fed)
+    nudges = await _nudges(db, world, fed)
     result["nudges"] = nudges
     urgent = next((n for n in nudges if n["urgent"]), None)
     todo = next((g for g in goals if not g["done"]), None)

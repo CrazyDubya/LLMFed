@@ -15,8 +15,8 @@ Player feds get a suggested vision they can edit.
 import random
 import logging
 from typing import List, Optional, Dict
-from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.game_models import (
     BookingVisionDB, WrestlerPushDB, GameFederationDB,
@@ -69,8 +69,8 @@ LONG_TERM_GOALS = [
 # Vision generation
 # ---------------------------------------------------------------------------
 
-def generate_federation_vision(
-    db: Session,
+async def generate_federation_vision(
+    db: AsyncSession,
     federation: GameFederationDB,
     roster: List[GameWrestlerDB],
 ) -> BookingVisionDB:
@@ -86,7 +86,7 @@ def generate_federation_vision(
     goal = random.choice(LONG_TERM_GOALS).format(region=federation.home_region)
 
     # Sort roster by draw potential for tier assignment
-    scored_roster = _score_roster_for_tiers(db, roster, booking_style)
+    scored_roster = await _score_roster_for_tiers(db, roster, booking_style)
 
     # Assign push tiers
     push_tiers = _assign_push_tiers(scored_roster)
@@ -95,7 +95,7 @@ def generate_federation_vision(
     trajectories = _generate_trajectories(scored_roster, push_tiers)
 
     # Build title pipelines
-    title_pipelines = _build_title_pipelines(db, federation, push_tiers)
+    title_pipelines = await _build_title_pipelines(db, federation, push_tiers)
 
     # Crown jewel vision
     main_eventers = push_tiers.get("main_event", [])
@@ -106,7 +106,7 @@ def generate_federation_vision(
     }
 
     # Plan initial storylines
-    planned_storylines = _generate_planned_storylines(
+    planned_storylines = await _generate_planned_storylines(
         db, federation, push_tiers, scored_roster
     )
 
@@ -123,23 +123,23 @@ def generate_federation_vision(
         adaptation_log=[],
     )
     db.add(vision)
-    db.flush()
+    await db.flush()
 
     # Create WrestlerPushDB records for efficient querying
-    _create_push_records(db, federation, push_tiers, trajectories)
+    await _create_push_records(db, federation, push_tiers, trajectories)
 
     return vision
 
 
-def _score_roster_for_tiers(
-    db: Session,
+async def _score_roster_for_tiers(
+    db: AsyncSession,
     roster: List[GameWrestlerDB],
     booking_style: str,
 ) -> List[Dict]:
     """Score each wrestler for tier placement based on booking style."""
     scored = []
     for w in roster:
-        stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == w.id)).first()
+        stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == w.id))).first()
 
         if not stats:
             scored.append({"wrestler": w, "score": w.popularity})
@@ -244,20 +244,20 @@ def _generate_trajectories(
     return trajectories
 
 
-def _build_title_pipelines(
-    db: Session,
+async def _build_title_pipelines(
+    db: AsyncSession,
     federation: GameFederationDB,
     push_tiers: Dict[str, List[str]],
 ) -> Dict[str, Dict]:
     """Build title pipelines — who challenges next for each belt."""
-    championships = list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == federation.id, ChampionshipDB.is_active)).all())
+    championships = list((await db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == federation.id, ChampionshipDB.is_active))).all())
 
     from game_service import divisions
     pipelines = {}
     main_eventers = push_tiers.get("main_event", [])
     upper_mid = push_tiers.get("upper_midcard", [])
     everyone = [wid for tier in push_tiers.values() for wid in tier]
-    people = {w.id: w for w in db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(everyone)))} \
+    people = {w.id: w for w in await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(everyone)))} \
         if everyone else {}
 
     for champ in championships:
@@ -287,8 +287,8 @@ def _build_title_pipelines(
     return pipelines
 
 
-def _generate_planned_storylines(
-    db: Session,
+async def _generate_planned_storylines(
+    db: AsyncSession,
     federation: GameFederationDB,
     push_tiers: Dict[str, List[str]],
     scored_roster: List[Dict],
@@ -304,8 +304,8 @@ def _generate_planned_storylines(
 
     from game_service import divisions
     from models.game_models import WorldDB
-    mixed = divisions.intergender(db.get(WorldDB, federation.world_id))
-    people = {w.id: w for w in db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(all_top)))}
+    mixed = divisions.intergender(await db.get(WorldDB, federation.world_id))
+    people = {w.id: w for w in await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(all_top)))}
 
     # Plan 2-4 storylines
     used = set()
@@ -338,8 +338,8 @@ def _generate_planned_storylines(
     return planned
 
 
-def _create_push_records(
-    db: Session,
+async def _create_push_records(
+    db: AsyncSession,
     federation: GameFederationDB,
     push_tiers: Dict[str, List[str]],
     trajectories: Dict[str, Dict],
@@ -362,15 +362,15 @@ def _create_push_records(
             )
             db.add(push)
 
-    db.flush()
+    await db.flush()
 
 
 # ---------------------------------------------------------------------------
 # Vision adaptation — reacting to disruptions
 # ---------------------------------------------------------------------------
 
-def adapt_vision_for_injury(
-    db: Session,
+async def adapt_vision_for_injury(
+    db: AsyncSession,
     vision: BookingVisionDB,
     wrestler_id: str,
     weeks_out: int,
@@ -378,7 +378,7 @@ def adapt_vision_for_injury(
 ):
     """Adapt booking plans when a wrestler gets injured."""
     risk_tolerance = (
-        db.get(GameFederationDB, vision.federation_id)
+        await db.get(GameFederationDB, vision.federation_id)
     )
     risk = (risk_tolerance.ai_personality or {}).get("risk_tolerance", 50) if risk_tolerance else 50
 
@@ -429,12 +429,12 @@ def adapt_vision_for_injury(
     flag_modified(vision, "adaptation_log")
 
     db.add(vision)
-    db.flush()
+    await db.flush()
     logger.info("Vision adapted for injury: %s", changes)
 
 
-def adapt_vision_for_departure(
-    db: Session,
+async def adapt_vision_for_departure(
+    db: AsyncSession,
     vision: BookingVisionDB,
     wrestler_id: str,
     game_date: str,
@@ -483,7 +483,7 @@ def adapt_vision_for_departure(
     flag_modified(vision, "planned_storylines")
 
     # Remove WrestlerPushDB record
-    db.execute(delete(WrestlerPushDB).where(WrestlerPushDB.federation_id == vision.federation_id, WrestlerPushDB.wrestler_id == wrestler_id)).rowcount
+    (await db.execute(delete(WrestlerPushDB).where(WrestlerPushDB.federation_id == vision.federation_id, WrestlerPushDB.wrestler_id == wrestler_id))).rowcount
 
     log = list(vision.adaptation_log or [])
     for change in changes:
@@ -492,18 +492,18 @@ def adapt_vision_for_departure(
     flag_modified(vision, "adaptation_log")
 
     db.add(vision)
-    db.flush()
+    await db.flush()
     logger.info("Vision adapted for departure: %s", changes)
 
 
-def adapt_vision_for_hot_act(
-    db: Session,
+async def adapt_vision_for_hot_act(
+    db: AsyncSession,
     vision: BookingVisionDB,
     wrestler_id: str,
     game_date: str,
 ):
     """Promote a wrestler who's getting unexpectedly over with the crowd."""
-    fed = db.get(GameFederationDB, vision.federation_id)
+    fed = await db.get(GameFederationDB, vision.federation_id)
     risk = (fed.ai_personality or {}).get("risk_tolerance", 50) if fed else 50
 
     # High-risk promoters push hot acts faster
@@ -546,7 +546,7 @@ def adapt_vision_for_hot_act(
     flag_modified(vision, "trajectories")
 
     # Update WrestlerPushDB
-    push = db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == vision.federation_id, WrestlerPushDB.wrestler_id == wrestler_id)).first()
+    push = (await db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == vision.federation_id, WrestlerPushDB.wrestler_id == wrestler_id))).first()
     if push:
         push.push_tier = new_tier
         push.direction = "rising"
@@ -563,18 +563,18 @@ def adapt_vision_for_hot_act(
     flag_modified(vision, "adaptation_log")
 
     db.add(vision)
-    db.flush()
+    await db.flush()
     logger.info("Vision adapted for hot act: %s → %s", current_tier, new_tier)
 
 
-def adapt_vision_for_cold_act(
-    db: Session,
+async def adapt_vision_for_cold_act(
+    db: AsyncSession,
     vision: BookingVisionDB,
     wrestler_id: str,
     game_date: str,
 ):
     """Demote a wrestler whose push isn't connecting with the audience."""
-    fed = db.get(GameFederationDB, vision.federation_id)
+    fed = await db.get(GameFederationDB, vision.federation_id)
     risk = (fed.ai_personality or {}).get("risk_tolerance", 50) if fed else 50
 
     # Conservative bookers stick with their guy longer
@@ -610,7 +610,7 @@ def adapt_vision_for_cold_act(
     vision.trajectories = trajs
     flag_modified(vision, "trajectories")
 
-    push = db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == vision.federation_id, WrestlerPushDB.wrestler_id == wrestler_id)).first()
+    push = (await db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == vision.federation_id, WrestlerPushDB.wrestler_id == wrestler_id))).first()
     if push:
         push.push_tier = new_tier
         push.direction = "cooling_off"
@@ -626,26 +626,26 @@ def adapt_vision_for_cold_act(
     vision.adaptation_log = log
     flag_modified(vision, "adaptation_log")
     db.add(vision)
-    db.flush()
+    await db.flush()
 
 
 # ---------------------------------------------------------------------------
 # Querying push status
 # ---------------------------------------------------------------------------
 
-def get_push_tier(db: Session, federation_id: str, wrestler_id: str) -> Optional[str]:
+async def get_push_tier(db: AsyncSession, federation_id: str, wrestler_id: str) -> Optional[str]:
     """Get a wrestler's current push tier in a federation."""
-    push = db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == federation_id, WrestlerPushDB.wrestler_id == wrestler_id)).first()
+    push = (await db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == federation_id, WrestlerPushDB.wrestler_id == wrestler_id))).first()
     return push.push_tier if push else "midcard"
 
 
-def get_tier_roster(db: Session, federation_id: str, tier: str) -> List[str]:
+async def get_tier_roster(db: AsyncSession, federation_id: str, tier: str) -> List[str]:
     """Get all wrestler IDs at a specific push tier."""
-    pushes = list(db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == federation_id, WrestlerPushDB.push_tier == tier)).all())
+    pushes = list((await db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == federation_id, WrestlerPushDB.push_tier == tier))).all())
     return [p.wrestler_id for p in pushes]
 
 
-def is_protected(db: Session, federation_id: str, wrestler_id: str) -> bool:
+async def is_protected(db: AsyncSession, federation_id: str, wrestler_id: str) -> bool:
     """Check if a wrestler is 'protected' (shouldn't lose clean)."""
-    push = db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == federation_id, WrestlerPushDB.wrestler_id == wrestler_id)).first()
+    push = (await db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == federation_id, WrestlerPushDB.wrestler_id == wrestler_id))).first()
     return push.protected if push else False

@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from typing import List, Optional, Tuple
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.game_models import (
     GameWrestlerDB, WrestlerStatsDB, GameFederationDB, ContractDB,
@@ -37,9 +37,9 @@ logger = logging.getLogger(__name__)
 
 # -- Shared helpers ----------------------------------------------------------
 
-def _get_wrestler_stats(db: Session, wrestler_id: str) -> Optional[WrestlerStatsDB]:
+async def _get_wrestler_stats(db: AsyncSession, wrestler_id: str) -> Optional[WrestlerStatsDB]:
     """Fetch a wrestler's stats row (returns None if missing)."""
-    return db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id)).first()
+    return (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id))).first()
 
 
 # -- Group 1: Aging, Physical Decline & Career Arc --------------------------
@@ -62,9 +62,9 @@ def update_career_phase(wrestler: GameWrestlerDB):
         wrestler.career_phase = "declining"
 
 
-def age_wrestlers(db: Session, world_id: str, game_date: str):
+async def age_wrestlers(db: AsyncSession, world_id: str, game_date: str):
     """Annual aging — run on Jan 1 each game year. Increments age, applies stat decay."""
-    wrestlers = list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active)).all())
+    wrestlers = list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active))).all())
 
     for w in wrestlers:
         w.age = (w.age or 25) + 1
@@ -73,7 +73,7 @@ def age_wrestlers(db: Session, world_id: str, game_date: str):
 
         peak = w.peak_age or 28
         if w.age > peak:
-            stats = _get_wrestler_stats(db, w.id)
+            stats = await _get_wrestler_stats(db, w.id)
             if not stats:
                 continue
 
@@ -120,8 +120,8 @@ def calculate_retirement_pressure(wrestler: GameWrestlerDB) -> int:
     return pressure
 
 
-def retire_wrestler(
-    db: Session, wrestler: GameWrestlerDB, game_date: str,
+async def retire_wrestler(
+    db: AsyncSession, wrestler: GameWrestlerDB, game_date: str,
 ) -> Tuple[List[ContractDB], List[ChampionshipDB]]:
     """Retire a wrestler, ending their active contracts and vacating their titles.
 
@@ -130,18 +130,18 @@ def retire_wrestler(
     wrestler.is_active = False
     wrestler.retirement_date = game_date
 
-    contracts = list(db.scalars(select(ContractDB).where(ContractDB.wrestler_id == wrestler.id, ContractDB.status == "active")).all())
+    contracts = list((await db.scalars(select(ContractDB).where(ContractDB.wrestler_id == wrestler.id, ContractDB.status == "active"))).all())
     for contract in contracts:
         contract.status = "terminated"
         contract.end_date = game_date
 
-    titles = vacate_wrestler_titles(db, wrestler, game_date, reason="retired")
-    db.flush()
+    titles = await vacate_wrestler_titles(db, wrestler, game_date, reason="retired")
+    await db.flush()
     return contracts, titles
 
 
-def vacate_wrestler_titles(
-    db: Session, wrestler: GameWrestlerDB, game_date: str, *, reason: str, federation_id: str | None = None,
+async def vacate_wrestler_titles(
+    db: AsyncSession, wrestler: GameWrestlerDB, game_date: str, *, reason: str, federation_id: str | None = None,
 ) -> list[ChampionshipDB]:
     titles_stmt = select(ChampionshipDB).where(
         ChampionshipDB.world_id == wrestler.world_id,
@@ -153,12 +153,12 @@ def vacate_wrestler_titles(
     )
     if federation_id is not None:
         titles_stmt = titles_stmt.where(ChampionshipDB.federation_id == federation_id)
-    titles = list(db.scalars(titles_stmt).all())
+    titles = list((await db.scalars(titles_stmt)).all())
     if federation_id is not None:
         if not titles:
             return titles
         open_reigns = open_reigns.where(ChampionshipHistoryDB.championship_id.in_([title.id for title in titles]))
-    for reign in db.scalars(open_reigns).all():
+    for reign in (await db.scalars(open_reigns)).all():
         reign.reign_end = game_date
         reign.how_lost = reason
 
@@ -205,11 +205,11 @@ def update_public_perception(wrestler: GameWrestlerDB) -> str:
 
 # -- Group 4: Developmental Pipeline ----------------------------------------
 
-def assign_mentor(db: Session, federation: GameFederationDB,
+async def assign_mentor(db: AsyncSession, federation: GameFederationDB,
                   protege: GameWrestlerDB, mentor: GameWrestlerDB,
                   game_date: str) -> Optional[MentorshipDB]:
     """Assign a veteran mentor to a young wrestler."""
-    mentor_stats = _get_wrestler_stats(db, mentor.id)
+    mentor_stats = await _get_wrestler_stats(db, mentor.id)
     if not mentor_stats or (mentor_stats.psychology or 0) < LC.MENTOR_MIN_PSYCHOLOGY:
         return None
 
@@ -227,23 +227,23 @@ def assign_mentor(db: Session, federation: GameFederationDB,
     return m
 
 
-def auto_assign_mentors(db: Session, federation: GameFederationDB, game_date: str):
+async def auto_assign_mentors(db: AsyncSession, federation: GameFederationDB, game_date: str):
     """NPC federation auto-assigns mentors to unmentored rookies."""
-    contracts = list(db.scalars(select(ContractDB).where(ContractDB.federation_id == federation.id, ContractDB.status == "active")).all())
+    contracts = list((await db.scalars(select(ContractDB).where(ContractDB.federation_id == federation.id, ContractDB.status == "active"))).all())
     wrestler_ids = [c.wrestler_id for c in contracts]
     if not wrestler_ids:
         return
 
-    rookies = list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids), GameWrestlerDB.is_active, GameWrestlerDB.career_phase == "rookie")).all())
+    rookies = list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids), GameWrestlerDB.is_active, GameWrestlerDB.career_phase == "rookie"))).all())
 
     mentored_ids = set(
-        m.protege_id for m in list(db.scalars(select(MentorshipDB).where(MentorshipDB.federation_id == federation.id, MentorshipDB.is_active)).all())
+        m.protege_id for m in list((await db.scalars(select(MentorshipDB).where(MentorshipDB.federation_id == federation.id, MentorshipDB.is_active))).all())
     )
     mentoring_ids = set(
-        m.mentor_id for m in list(db.scalars(select(MentorshipDB).where(MentorshipDB.federation_id == federation.id, MentorshipDB.is_active)).all())
+        m.mentor_id for m in list((await db.scalars(select(MentorshipDB).where(MentorshipDB.federation_id == federation.id, MentorshipDB.is_active))).all())
     )
 
-    veterans = list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids), GameWrestlerDB.is_active, GameWrestlerDB.career_phase.in_(["veteran", "declining"]), GameWrestlerDB.is_injured.is_(False))).all())
+    veterans = list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids), GameWrestlerDB.is_active, GameWrestlerDB.career_phase.in_(["veteran", "declining"]), GameWrestlerDB.is_injured.is_(False)))).all())
 
     for rookie in rookies:
         if rookie.id in mentored_ids:
@@ -251,20 +251,20 @@ def auto_assign_mentors(db: Session, federation: GameFederationDB, game_date: st
         for vet in veterans:
             if vet.id in mentoring_ids:
                 continue
-            m = assign_mentor(db, federation, rookie, vet, game_date)
+            m = await assign_mentor(db, federation, rookie, vet, game_date)
             if m:
                 mentoring_ids.add(vet.id)
                 mentored_ids.add(rookie.id)
                 break
 
 
-def check_debut_readiness(db: Session, wrestler: GameWrestlerDB) -> bool:
+async def check_debut_readiness(db: AsyncSession, wrestler: GameWrestlerDB) -> bool:
     """Check if a developmental wrestler is ready for a TV tryout."""
-    push = db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.wrestler_id == wrestler.id, WrestlerPushDB.push_tier == "developmental")).first()
+    push = (await db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.wrestler_id == wrestler.id, WrestlerPushDB.push_tier == "developmental"))).first()
     if not push or (push.weeks_at_tier or 0) < LC.DEBUT_MIN_WEEKS:
         return False
 
-    stats = _get_wrestler_stats(db, wrestler.id)
+    stats = await _get_wrestler_stats(db, wrestler.id)
     if not stats:
         return False
 
@@ -272,10 +272,10 @@ def check_debut_readiness(db: Session, wrestler: GameWrestlerDB) -> bool:
     return avg_ring > LC.DEBUT_MIN_AVG_RING and (stats.psychology or 0) > LC.DEBUT_MIN_PSYCHOLOGY
 
 
-def training_with_mentor(db: Session, wrestler_id: str, stat_name: str) -> int:
+async def training_with_mentor(db: AsyncSession, wrestler_id: str, stat_name: str) -> int:
     """Enhanced training gain when wrestler has an active mentor.
     Returns bonus gain on top of base training."""
-    mentorship = db.scalars(select(MentorshipDB).where(MentorshipDB.protege_id == wrestler_id, MentorshipDB.is_active)).first()
+    mentorship = (await db.scalars(select(MentorshipDB).where(MentorshipDB.protege_id == wrestler_id, MentorshipDB.is_active))).first()
     if not mentorship:
         return 0
 
@@ -286,7 +286,7 @@ def training_with_mentor(db: Session, wrestler_id: str, stat_name: str) -> int:
         bonus = LC.MENTOR_PSYCHOLOGY_BONUS
 
     if random.random() < LC.MENTOR_SELF_IMPROVE_CHANCE:
-        mentor_stats = _get_wrestler_stats(db, mentorship.mentor_id)
+        mentor_stats = await _get_wrestler_stats(db, mentorship.mentor_id)
         if mentor_stats and (mentor_stats.psychology or 0) < LC.MAX_STAT_CAP:
             mentor_stats.psychology = min(LC.MAX_STAT_CAP, (mentor_stats.psychology or 50) + 1)
 
@@ -295,7 +295,7 @@ def training_with_mentor(db: Session, wrestler_id: str, stat_name: str) -> int:
 
 # -- Group 5: Legacy, Hall of Fame & Nostalgia ------------------------------
 
-def record_career_highlight(db: Session, wrestler_id: str, highlight_type: str,
+def record_career_highlight(db: AsyncSession, wrestler_id: str, highlight_type: str,
                             description: str, game_date: str,
                             significance: int = 5, match_id: str = None):
     """Record a notable career moment."""
@@ -309,7 +309,7 @@ def record_career_highlight(db: Session, wrestler_id: str, highlight_type: str,
     ))
 
 
-def check_match_highlights(db: Session, match: MatchDB, wrestler_id: str,
+async def check_match_highlights(db: AsyncSession, match: MatchDB, wrestler_id: str,
                            game_date: str):
     """Check if a match produced career highlights."""
     rating = match.match_rating or 0
@@ -325,7 +325,7 @@ def check_match_highlights(db: Session, match: MatchDB, wrestler_id: str,
         )
 
     if match.is_title_match and match.winner_id == wrestler_id:
-        prev_reigns = (db.scalar(select(func.count()).select_from(ChampionshipHistoryDB).where(ChampionshipHistoryDB.wrestler_id == wrestler_id)) or 0)
+        prev_reigns = (await db.scalar(select(func.count()).select_from(ChampionshipHistoryDB).where(ChampionshipHistoryDB.wrestler_id == wrestler_id)) or 0)
         if prev_reigns <= 1:
             record_career_highlight(
                 db, wrestler_id, "first_title_win",
@@ -334,16 +334,16 @@ def check_match_highlights(db: Session, match: MatchDB, wrestler_id: str,
             )
 
 
-def compute_legacy_score(db: Session, wrestler_id: str) -> int:
+async def compute_legacy_score(db: AsyncSession, wrestler_id: str) -> int:
     """Compute a wrestler's legacy score from their career."""
-    highlights = (db.scalar(select(func.count()).select_from(CareerHighlightDB).where(CareerHighlightDB.wrestler_id == wrestler_id)) or 0)
+    highlights = (await db.scalar(select(func.count()).select_from(CareerHighlightDB).where(CareerHighlightDB.wrestler_id == wrestler_id)) or 0)
 
-    reigns = (db.scalar(select(func.count()).select_from(ChampionshipHistoryDB).where(ChampionshipHistoryDB.wrestler_id == wrestler_id)) or 0)
+    reigns = (await db.scalar(select(func.count()).select_from(ChampionshipHistoryDB).where(ChampionshipHistoryDB.wrestler_id == wrestler_id)) or 0)
 
-    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    wrestler = await db.get(GameWrestlerDB, wrestler_id)
     years = wrestler.experience_years or 0 if wrestler else 0
 
-    participations = list(db.scalars(select(MatchParticipantDB).join(MatchDB).where(MatchParticipantDB.wrestler_id == wrestler_id, MatchDB.is_completed, MatchDB.match_rating != None)).all())
+    participations = list((await db.scalars(select(MatchParticipantDB).join(MatchDB).where(MatchParticipantDB.wrestler_id == wrestler_id, MatchDB.is_completed, MatchDB.match_rating != None))).all())
     avg_rating = (
         sum(p.performance_rating or 3.0 for p in participations) / len(participations)
         if participations else 0
@@ -357,20 +357,20 @@ def compute_legacy_score(db: Session, wrestler_id: str) -> int:
     )
 
 
-def hall_of_fame_ceremony(db: Session, world_id: str, game_date: str):
+async def hall_of_fame_ceremony(db: AsyncSession, world_id: str, game_date: str):
     """Annual Hall of Fame induction — run on April 1 each game year."""
     inducted_ids = set(
-        h.wrestler_id for h in list(db.scalars(select(HallOfFameDB).where(HallOfFameDB.world_id == world_id)).all())
+        h.wrestler_id for h in list((await db.scalars(select(HallOfFameDB).where(HallOfFameDB.world_id == world_id))).all())
     )
 
-    eligible = list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active.is_(False), GameWrestlerDB.retirement_date != None)).all())
+    eligible = list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active.is_(False), GameWrestlerDB.retirement_date != None))).all())
 
     best = None
     best_score = 0
     for w in eligible:
         if w.id in inducted_ids:
             continue
-        score = compute_legacy_score(db, w.id)
+        score = await compute_legacy_score(db, w.id)
         w.legacy_score = score
         if score > best_score and score > LC.HOF_MIN_LEGACY:
             best = w
@@ -485,10 +485,10 @@ def recover_injury(wrestler: GameWrestlerDB, game_date: str) -> bool:
     return True
 
 
-def load_conditioning_data(db: Session, world_id: str, game_date: str):
+async def load_conditioning_data(db: AsyncSession, world_id: str, game_date: str):
     """Load stats and recent workload once for a world's active wrestlers."""
     stats = {
-        row.wrestler_id: row for row in list(db.scalars(select(WrestlerStatsDB).join(GameWrestlerDB, GameWrestlerDB.id == WrestlerStatsDB.wrestler_id).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active == True)).all())
+        row.wrestler_id: row for row in list((await db.scalars(select(WrestlerStatsDB).join(GameWrestlerDB, GameWrestlerDB.id == WrestlerStatsDB.wrestler_id).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active == True))).all())
     }
     try:
         week_ago = (datetime.strptime(game_date, "%Y-%m-%d") - timedelta(days=7)).strftime("%Y-%m-%d")
@@ -496,14 +496,14 @@ def load_conditioning_data(db: Session, world_id: str, game_date: str):
         return stats, {}
 
     counts = dict(
-        list(db.execute(select(MatchParticipantDB.wrestler_id, func.count()).join(GameWrestlerDB, GameWrestlerDB.id == MatchParticipantDB.wrestler_id).join(MatchDB, MatchDB.id == MatchParticipantDB.match_id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active == True, MatchDB.is_completed, ShowDB.game_date >= week_ago, ShowDB.game_date <= game_date).group_by(MatchParticipantDB.wrestler_id)).all())
+        list((await db.execute(select(MatchParticipantDB.wrestler_id, func.count()).join(GameWrestlerDB, GameWrestlerDB.id == MatchParticipantDB.wrestler_id).join(MatchDB, MatchDB.id == MatchParticipantDB.match_id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active == True, MatchDB.is_completed, ShowDB.game_date >= week_ago, ShowDB.game_date <= game_date).group_by(MatchParticipantDB.wrestler_id))).all())
     )
     return stats, counts
 
 
-def update_conditioning(db: Session, wrestler: GameWrestlerDB, game_date: str, conditioning_data=None):
+async def update_conditioning(db: AsyncSession, wrestler: GameWrestlerDB, game_date: str, conditioning_data=None):
     """Update conditioning based on recent workload."""
-    stats = (_get_wrestler_stats(db, wrestler.id) if conditioning_data is None
+    stats = (await _get_wrestler_stats(db, wrestler.id) if conditioning_data is None
              else conditioning_data[0].get(wrestler.id))
     if not stats:
         return
@@ -514,7 +514,7 @@ def update_conditioning(db: Session, wrestler: GameWrestlerDB, game_date: str, c
         return
 
     matches_this_week = conditioning_data[1].get(wrestler.id, 0) if conditioning_data is not None else (
-        (db.scalar(select(func.count()).select_from(select(MatchParticipantDB).join(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchParticipantDB.wrestler_id == wrestler.id, MatchDB.is_completed, ShowDB.game_date >= week_ago, ShowDB.game_date <= game_date).subquery())) or 0)
+        (await db.scalar(select(func.count()).select_from(select(MatchParticipantDB).join(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchParticipantDB.wrestler_id == wrestler.id, MatchDB.is_completed, ShowDB.game_date >= week_ago, ShowDB.game_date <= game_date).subquery())) or 0)
     )
 
     cond = stats.conditioning_level if stats.conditioning_level is not None else LC.CONDITIONING_DEFAULT
@@ -539,43 +539,43 @@ def grow_specialization(stats: WrestlerStatsDB, stipulation: str):
 
 # -- Group 7: Persona — Gimmick Evolution & Life Events --------------------
 
-def tick_persona(db: Session, world_id: str, game_date: str):
+async def tick_persona(db: AsyncSession, world_id: str, game_date: str):
     """Weekly persona tick: gimmick staleness, life events, gimmick evolution."""
     from game_service import persona_service
 
-    wrestlers = get_active_wrestlers(db, world_id)
-    backstories = persona_service.load_world_backstories(db, world_id)
-    gimmicks = persona_service.load_world_active_gimmicks(db, world_id)
-    life_events = persona_service.load_world_active_life_events(db, world_id)
+    wrestlers = await get_active_wrestlers(db, world_id)
+    backstories = await persona_service.load_world_backstories(db, world_id)
+    gimmicks = await persona_service.load_world_active_gimmicks(db, world_id)
+    life_events = await persona_service.load_world_active_life_events(db, world_id)
 
     for wrestler in wrestlers:
         if wrestler.id not in backstories:
-            persona_service.generate_backstory(db, wrestler)
+            await persona_service.generate_backstory(db, wrestler)
 
         gimmick = gimmicks.get(wrestler.id)
         if not gimmick:
-            persona_service.generate_initial_gimmick(db, wrestler, game_date)
+            await persona_service.generate_initial_gimmick(db, wrestler, game_date)
             continue
 
-        persona_service.tick_gimmick_staleness(db, wrestler, game_date, gimmick)
-        persona_service.evolve_gimmick(db, wrestler, game_date, gimmick)
+        await persona_service.tick_gimmick_staleness(db, wrestler, game_date, gimmick)
+        await persona_service.evolve_gimmick(db, wrestler, game_date, gimmick)
 
         if wrestler.is_npc:
-            pressure = persona_service.check_repackaging_pressure(db, wrestler, gimmick)
+            pressure = await persona_service.check_repackaging_pressure(db, wrestler, gimmick)
             if pressure["pressure"] > 80:
-                persona_service.execute_gimmick_change(
+                await persona_service.execute_gimmick_change(
                     db, wrestler, game_date, pressure["reason"], gimmick
                 )
 
-        new_event = persona_service.generate_life_event(db, wrestler.id, world_id, game_date)
+        new_event = await persona_service.generate_life_event(db, wrestler.id, world_id, game_date)
 
         active_events = life_events.get(wrestler.id, [])
         if new_event is not None:
             active_events.append(new_event)
         if len(active_events) > 1:
             # Morale and stability are clamped after each event; preserve their read order.
-            active_events = list(db.scalars(select(LifeEventDB).where(LifeEventDB.wrestler_id == wrestler.id, LifeEventDB.is_active)).all())
+            active_events = list((await db.scalars(select(LifeEventDB).where(LifeEventDB.wrestler_id == wrestler.id, LifeEventDB.is_active))).all())
         for event in active_events:
-            persona_service.process_life_event_effects(db, event)
+            await persona_service.process_life_event_effects(db, event)
 
-    db.flush()
+    await db.flush()

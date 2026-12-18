@@ -1,12 +1,12 @@
+from sqlalchemy.ext.asyncio import AsyncSession
 """Draft my card: propose a whole card for a promoter's show, then book it on their word."""
 
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
 
-from agent_service.database import get_db_sync
+from agent_service.database import get_db
 from api_gateway.routes.booking_routes import (
     _get_show_or_404, _joint_info, _require_show_owner, _serialize_segments,
 )
@@ -36,20 +36,20 @@ class BookDraftRequest(BaseModel):
 
 
 @router.post("/shows/{show_id}/card-draft")
-def api_draft_card(
+async def api_draft_card(
     show_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Propose a whole card for an empty show. Nothing is booked."""
-    show = _get_show_or_404(db, show_id)
-    _require_show_owner(db, current_user.user_id, show)
+    show = await _get_show_or_404(db, show_id)
+    await _require_show_owner(db, current_user.user_id, show)
     try:
-        result = card_draft_service.draft(db, show)
+        result = await card_draft_service.draft(db, show)
     except card_draft_service.DraftError as e:
-        db.rollback()
+        await db.rollback()
         raise HTTPException(status_code=409, detail=str(e))
-    joint = promoter_deal_service.joint_deal(db, show.id)
+    joint = await promoter_deal_service.joint_deal(db, show.id)
     if joint is not None:
         # On a joint supershow the host drafts only its own half; keep the main event last.
         each = (joint.terms or {}).get("segments_each") or promoter_deal_service.DEFAULT_SEGMENTS_EACH
@@ -60,34 +60,34 @@ def api_draft_card(
 
 
 @router.post("/shows/{show_id}/card-draft/book", response_model=ShowCardResponse)
-def api_book_draft(
+async def api_book_draft(
     show_id: str,
     data: BookDraftRequest,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Book a drafted card the promoter confirmed, all or nothing."""
-    show = _get_show_or_404(db, show_id)
-    _require_show_owner(db, current_user.user_id, show)
+    show = await _get_show_or_404(db, show_id)
+    await _require_show_owner(db, current_user.user_id, show)
     for item in data.segments:
         if item.kind == "promo" and not item.wrestler_id:
             raise HTTPException(status_code=422, detail="A promo needs a wrestler")
         if item.kind == "match" and len(item.participant_ids) < 2:
             raise HTTPException(status_code=422, detail="A match needs at least two wrestlers")
-    joint = promoter_deal_service.joint_deal(db, show.id)
+    joint = await promoter_deal_service.joint_deal(db, show.id)
     if joint is not None:
         each = (joint.terms or {}).get("segments_each") or promoter_deal_service.DEFAULT_SEGMENTS_EACH
-        if promoter_deal_service.segments_booked(db, show, show.federation_id) + len(data.segments) > each:
+        if await promoter_deal_service.segments_booked(db, show, show.federation_id) + len(data.segments) > each:
             raise HTTPException(status_code=409, detail=f"Your half of this joint card is {each} segments.")
     try:
-        card_draft_service.book(db, show, [s.model_dump() for s in data.segments])
-        db.commit()
+        await card_draft_service.book(db, show, [s.model_dump() for s in data.segments])
+        await db.commit()
     except card_draft_service.DraftError as e:
-        db.rollback()
+        await db.rollback()
         raise HTTPException(status_code=409, detail=str(e))
-    db.refresh(show)
+    await db.refresh(show)
     return ShowCardResponse(
         show=ShowResponse.model_validate(show),
-        segments=_serialize_segments(db, show, get_show_card(db, show_id)),
-        joint=_joint_info(db, show),
+        segments=await _serialize_segments(db, show, await get_show_card(db, show_id)),
+        joint=await _joint_info(db, show),
     )

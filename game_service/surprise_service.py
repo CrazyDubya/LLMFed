@@ -28,7 +28,6 @@ import random
 from datetime import date
 from typing import Callable, List, Optional, Tuple
 
-from sqlalchemy.orm import Session
 
 from game_service import rng
 from models.game_models import (
@@ -36,6 +35,7 @@ from models.game_models import (
 )
 from models.ids import stable_key
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 KINDS = ("debut", "return", "legend")
 HIDDEN_DESCRIPTION = "Surprise appearance"
@@ -71,17 +71,17 @@ def _days(start: str, end: str) -> Optional[int]:
         return None
 
 
-def _contract(db: Session, wrestler_id: str, federation_id: str) -> Optional[ContractDB]:
-    return db.scalars(select(ContractDB).where(ContractDB.wrestler_id == wrestler_id, ContractDB.federation_id == federation_id, ContractDB.status == "active").order_by(ContractDB.start_date.desc())).first()
+async def _contract(db: AsyncSession, wrestler_id: str, federation_id: str) -> Optional[ContractDB]:
+    return (await db.scalars(select(ContractDB).where(ContractDB.wrestler_id == wrestler_id, ContractDB.federation_id == federation_id, ContractDB.status == "active").order_by(ContractDB.start_date.desc()))).first()
 
 
-def kind_for(db: Session, wrestler: GameWrestlerDB, federation_id: str, game_date: str) -> Optional[str]:
+async def kind_for(db: AsyncSession, wrestler: GameWrestlerDB, federation_id: str, game_date: str) -> Optional[str]:
     """Which surprise this wrestler can be for this promotion on this date, or None."""
     if wrestler.retirement_date:
         return "legend"
     if not wrestler.is_active:
         return None
-    contract = _contract(db, wrestler.id, federation_id)
+    contract = await _contract(db, wrestler.id, federation_id)
     if contract is None:
         return None
     last = wrestler.last_booked_date
@@ -93,10 +93,10 @@ def kind_for(db: Session, wrestler: GameWrestlerDB, federation_id: str, game_dat
     return None
 
 
-def why_not(db: Session, wrestler: GameWrestlerDB, federation_id: str, game_date: str) -> str:
+async def why_not(db: AsyncSession, wrestler: GameWrestlerDB, federation_id: str, game_date: str) -> str:
     if not wrestler.is_active and not wrestler.retirement_date:
         return f"{wrestler.name} isn't available."
-    if _contract(db, wrestler.id, federation_id) is None:
+    if await _contract(db, wrestler.id, federation_id) is None:
         return f"{wrestler.name} isn't signed to this promotion. Sign them first, or pick a retired legend."
     return (f"{wrestler.name} has been on TV lately. A surprise needs a debut, someone off TV for "
             f"{RETURN_DAYS}+ days, or a retired legend.")
@@ -106,30 +106,30 @@ def surprise_of(seg: ShowSegmentDB) -> Optional[dict]:
     return (seg.angle or {}).get("surprise")
 
 
-def book(db: Session, show: ShowDB, kind: str, wrestler_id: str, target_wrestler_id: Optional[str] = None,
+async def book(db: AsyncSession, show: ShowDB, kind: str, wrestler_id: str, target_wrestler_id: Optional[str] = None,
          *, position: Optional[int] = None, booked_by_federation_id: Optional[str] = None) -> ShowSegmentDB:
     """Put a surprise on an upcoming card, as an angle led by the surprise wrestler."""
     from game_service import show_service
 
     federation_id = booked_by_federation_id or show.federation_id
-    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    wrestler = await db.get(GameWrestlerDB, wrestler_id)
     if wrestler is None or wrestler.world_id != show.world_id:
         raise ValueError("Wrestler not found in this world")
-    surprise = kind_for(db, wrestler, federation_id, show.game_date)
+    surprise = await kind_for(db, wrestler, federation_id, show.game_date)
     if surprise is None:
-        raise ValueError(why_not(db, wrestler, federation_id, show.game_date))
-    world = db.get(WorldDB, show.world_id)
+        raise ValueError(await why_not(db, wrestler, federation_id, show.game_date))
+    world = await db.get(WorldDB, show.world_id)
     lead = _days(world.current_game_date, show.game_date) if world else None
     if lead is not None and lead > MAX_LEAD_DAYS:
         raise ValueError(f"Book a surprise at most {MAX_LEAD_DAYS} days ahead; secrets don't keep longer.")
-    if any((surprise_of(s) or {}).get("wrestler_id") == wrestler_id for s in planned(db, show.world_id)):
+    if any((surprise_of(s) or {}).get("wrestler_id") == wrestler_id for s in await planned(db, show.world_id)):
         raise ValueError(f"{wrestler.name} is already a surprise on another card.")
-    seg = show_service.book_angle_segment(
+    seg = await show_service.book_angle_segment(
         db, show.id, kind, wrestler_id, target_wrestler_id, description=HIDDEN_DESCRIPTION,
         position=position, booked_by_federation_id=booked_by_federation_id,
     )
     _attach(seg, surprise, wrestler_id, federation_id, world.current_game_date if world else show.game_date)
-    db.flush()
+    await db.flush()
     return seg
 
 
@@ -140,45 +140,45 @@ def _attach(seg: ShowSegmentDB, surprise: str, wrestler_id: str, federation_id: 
     }}
 
 
-def planned(db: Session, world_id: str) -> List[ShowSegmentDB]:
+async def planned(db: AsyncSession, world_id: str) -> List[ShowSegmentDB]:
     """Surprise segments on cards that haven't run yet."""
-    rows = list(db.scalars(select(ShowSegmentDB).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(ShowDB.world_id == world_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False), ShowSegmentDB.is_completed.is_(False), ShowSegmentDB.angle.isnot(None)).order_by(ShowDB.game_date, ShowSegmentDB.id)).all())
+    rows = list((await db.scalars(select(ShowSegmentDB).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(ShowDB.world_id == world_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False), ShowSegmentDB.is_completed.is_(False), ShowSegmentDB.angle.isnot(None)).order_by(ShowDB.game_date, ShowSegmentDB.id))).all())
     return [seg for seg in rows if surprise_of(seg) and not surprise_of(seg).get("revealed")]
 
 
 # -- leaks ------------------------------------------------------------------------
 
-def leak_chance(db: Session, world_id: str, federation_id: str) -> Tuple[float, Optional[object]]:
+async def leak_chance(db: AsyncSession, world_id: str, federation_id: str) -> Tuple[float, Optional[object]]:
     """Today's chance the press runs this promotion's surprise, and the writer most likely to."""
     from game_service import press_service
-    writers = press_service.reporters(db, world_id)
+    writers = await press_service.reporters(db, world_id)
     best = max(writers, key=lambda r: ((r.sources or {}).get(federation_id, 0), r.key), default=None)
     sources = (best.sources or {}).get(federation_id, 0) if best else 0
     return LEAK_BASE + LEAK_PER_SOURCE * sources, best
 
 
-def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> List[str]:
+async def tick(db: AsyncSession, world: WorldDB, game_date: str, log_event: Callable) -> List[str]:
     """Each day, the press may find out about a planned surprise."""
     from game_service import press_service
     lines = []
-    for seg in planned(db, world.id):
+    for seg in await planned(db, world.id):
         info = dict(surprise_of(seg))
         if info.get("leaked_by"):
             continue
-        show = db.get(ShowDB, seg.show_id)
+        show = await db.get(ShowDB, seg.show_id)
         if show is None or show.game_date < game_date:
             continue
-        chance, writer = leak_chance(db, world.id, info["federation_id"])
+        chance, writer = await leak_chance(db, world.id, info["federation_id"])
         if _roll(world, f"surprise-leak:{stable_key(seg.id)}:{game_date}") >= chance:
             continue
-        wrestler = db.get(GameWrestlerDB, info["wrestler_id"])
-        fed = db.get(GameFederationDB, info["federation_id"])
+        wrestler = await db.get(GameWrestlerDB, info["wrestler_id"])
+        fed = await db.get(GameFederationDB, info["federation_id"])
         name = wrestler.name if wrestler else "a big name"
         fed_name = (fed.short_name or fed.name) if fed else "a promotion"
         what = {"debut": "debut for", "return": "return at", "legend": "make a one-night appearance at"}[info["type"]]
         source = writer.outlet if writer else "Rumor mill"
         byline = f"{writer.name}, {writer.outlet}" if writer else "the rumor mill"
-        press_service._post(
+        await press_service._post(
             db, world.id, game_date, f"Spoiler: {name} expected to {what} {show.name}",
             f"Word from {byline} is that {name} will {what} {fed_name}'s {show.name} on {show.game_date}.",
             category="rumors", source=source, kayfabe=False,
@@ -190,13 +190,13 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> Li
         log_event("surprise_leaked", line, [info["wrestler_id"]], 5)
         lines.append(line)
     if lines:
-        db.flush()
+        await db.flush()
     return lines
 
 
 # -- on the night -------------------------------------------------------------------
 
-def pop(db: Session, info: dict, wrestler: GameWrestlerDB) -> int:
+def pop(db: AsyncSession, info: dict, wrestler: GameWrestlerDB) -> int:
     base = POP_BASE[info["type"]]
     popularity = wrestler.popularity or 0
     if info["type"] == "legend":
@@ -211,15 +211,15 @@ def pop(db: Session, info: dict, wrestler: GameWrestlerDB) -> int:
     return int(round(points))
 
 
-def prepare(db: Session, seg: ShowSegmentDB, show: ShowDB) -> None:
+async def prepare(db: AsyncSession, seg: ShowSegmentDB, show: ShowDB) -> None:
     """Just before the segment runs: put the real line on the card."""
     info = surprise_of(seg)
     if not info or info.get("revealed"):
         return
-    wrestler = db.get(GameWrestlerDB, info["wrestler_id"])
+    wrestler = await db.get(GameWrestlerDB, info["wrestler_id"])
     if wrestler is None:
         return
-    target = db.get(GameWrestlerDB, (seg.angle or {}).get("target_wrestler_id") or "")
+    target = await db.get(GameWrestlerDB, (seg.angle or {}).get("target_wrestler_id") or "")
     opener = {"debut": f"Debut! {wrestler.name} arrives",
               "return": f"{wrestler.name} is back",
               "legend": f"Legend {wrestler.name} appears for one night"}[info["type"]]
@@ -233,13 +233,13 @@ def prepare(db: Session, seg: ShowSegmentDB, show: ShowDB) -> None:
         seg.angle = {**seg.angle, "surprise": info}
 
 
-def reveal(db: Session, seg: ShowSegmentDB, show: ShowDB, rating: float,
+async def reveal(db: AsyncSession, seg: ShowSegmentDB, show: ShowDB, rating: float,
            log_event: Callable) -> Tuple[float, int, List[str]]:
     """After the angle runs: the pop. Returns (new rating, momentum change, lines)."""
     info = dict(surprise_of(seg) or {})
     if not info or info.get("revealed"):
         return rating, 0, []
-    wrestler = db.get(GameWrestlerDB, info["wrestler_id"])
+    wrestler = await db.get(GameWrestlerDB, info["wrestler_id"])
     if wrestler is None:
         return rating, 0, []
     points = pop(db, info, wrestler)
@@ -249,7 +249,7 @@ def reveal(db: Session, seg: ShowSegmentDB, show: ShowDB, rating: float,
     seg.crowd_reaction = "pop" if points >= 10 else seg.crowd_reaction
     lines = []
     if info["type"] == "legend":
-        fed = db.get(GameFederationDB, info["federation_id"])
+        fed = await db.get(GameFederationDB, info["federation_id"])
         fee = round((wrestler.popularity or 0) * LEGEND_FEE_PER_POPULARITY, 2)
         if fed is not None:
             fed.budget = (fed.budget or 0) - fee
@@ -264,7 +264,7 @@ def reveal(db: Session, seg: ShowSegmentDB, show: ShowDB, rating: float,
     info.update(revealed=True, pop=points, rating_bonus=round(bonus, 2))
     seg.angle = {**seg.angle, "surprise": info}
     log_event(f"surprise_{info['type']}", f"{seg.description}.", [wrestler.id], 7)
-    db.flush()
+    await db.flush()
     return new_rating, int(round(points * MOMENTUM_PER_POP)), lines
 
 
@@ -279,10 +279,10 @@ def public_view(seg: ShowSegmentDB) -> bool:
 NPC_CHANCE = 0.25
 
 
-def npc_pick(db: Session, show: ShowDB, used: set) -> Optional[Tuple[GameWrestlerDB, Optional[GameWrestlerDB], str]]:
+async def npc_pick(db: AsyncSession, show: ShowDB, used: set) -> Optional[Tuple[GameWrestlerDB, Optional[GameWrestlerDB], str]]:
     """A debut or return the AI booker could spring tonight, who they'd go after, and which it is. Two reads."""
-    rows = list(db.execute(select(GameWrestlerDB, ContractDB.start_date).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == show.federation_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_injured.is_(False)).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id)).all())
-    taken = {(surprise_of(s) or {}).get("wrestler_id") for s in planned(db, show.world_id)}
+    rows = list((await db.execute(select(GameWrestlerDB, ContractDB.start_date).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == show.federation_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_injured.is_(False)).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id))).all())
+    taken = {(surprise_of(s) or {}).get("wrestler_id") for s in await planned(db, show.world_id)}
     for wrestler, signed in rows:
         if wrestler.id in used or wrestler.id in taken or (wrestler.popularity or 0) < 50:
             continue
@@ -296,25 +296,25 @@ def npc_pick(db: Session, show: ShowDB, used: set) -> Optional[Tuple[GameWrestle
     return None
 
 
-def npc_surprise(db: Session, show: ShowDB, used: set, position: int) -> Optional[ShowSegmentDB]:
-    if _roll(db.get(WorldDB, show.world_id), f"npc-surprise:{stable_key(show.id)}") >= NPC_CHANCE:
+async def npc_surprise(db: AsyncSession, show: ShowDB, used: set, position: int) -> Optional[ShowSegmentDB]:
+    if _roll(await db.get(WorldDB, show.world_id), f"npc-surprise:{stable_key(show.id)}") >= NPC_CHANCE:
         return None
-    pick = npc_pick(db, show, used)
+    pick = await npc_pick(db, show, used)
     if pick is None:
         return None
     wrestler, target, surprise = pick
     from game_service import angle_service, brand_service
     ids = {wrestler.id} | ({target.id} if target else set())
     try:
-        brand_service.check_booking(db, show, ids)
+        await brand_service.check_booking(db, show, ids)
     except ValueError:
         return None
     kind = "attack" if target is not None else "interview"
-    seg = angle_service.add_to_card(db, show, kind, wrestler, target, position=position,
+    seg = await angle_service.add_to_card(db, show, kind, wrestler, target, position=position,
                                     description=HIDDEN_DESCRIPTION)
     _attach(seg, surprise, wrestler.id,
             show.federation_id, show.game_date)
-    db.flush()
+    await db.flush()
     return seg
 
 

@@ -27,7 +27,6 @@ from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy.orm import Session
 
 from models.game_models import (
     ChampionshipDB,
@@ -43,6 +42,7 @@ from models.game_models import (
 )
 from models.memory_models import MEMORY_TIER_MONTH, MEMORY_TIER_YEAR, WrestlerMemoryDB
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -109,7 +109,7 @@ def _empty_facts() -> Dict[str, Any]:
     }
 
 
-def gather_facts(db: Session, world_id: str, start: str, end: str, tier: int) -> Dict[str, Dict[str, Any]]:
+async def gather_facts(db: AsyncSession, world_id: str, start: str, end: str, tier: int) -> Dict[str, Dict[str, Any]]:
     """Everything worth remembering in ``[start, end]``, per wrestler id.
 
     Only wrestlers with at least one fact appear. The result is built in a
@@ -118,14 +118,14 @@ def gather_facts(db: Session, world_id: str, start: str, end: str, tier: int) ->
     facts: Dict[str, Dict[str, Any]] = defaultdict(_empty_facts)
     names: Dict[str, str] = {
         w.id: w.name
-        for w in db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.world_id == world_id))
+        for w in await db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.world_id == world_id))
     }
 
-    reigns = _world_reigns(db, world_id)
-    _gather_matches(db, world_id, start, end, facts, names, reigns)
+    reigns = await _world_reigns(db, world_id)
+    await _gather_matches(db, world_id, start, end, facts, names, reigns)
     _gather_reigns(reigns, start, end, facts)
-    _gather_log(db, world_id, start, end, facts, names, NOTABLE_IMPORTANCE[tier])
-    _gather_history(db, start, end, facts, names)
+    await _gather_log(db, world_id, start, end, facts, names, NOTABLE_IMPORTANCE[tier])
+    await _gather_history(db, start, end, facts, names)
 
     out: Dict[str, Dict[str, Any]] = {}
     for wid in sorted(facts):
@@ -144,10 +144,10 @@ def gather_facts(db: Session, world_id: str, start: str, end: str, tier: int) ->
     return out
 
 
-def _world_reigns(db, world_id):
+async def _world_reigns(db, world_id):
     """Every title reign in the world, oldest first, with the title's name."""
     return (
-        list(db.execute(select(ChampionshipHistoryDB, ChampionshipDB.name).join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id).where(ChampionshipDB.world_id == world_id).order_by(ChampionshipHistoryDB.reign_start, ChampionshipHistoryDB.id)).all())
+        list((await db.execute(select(ChampionshipHistoryDB, ChampionshipDB.name).join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id).where(ChampionshipDB.world_id == world_id).order_by(ChampionshipHistoryDB.reign_start, ChampionshipHistoryDB.id))).all())
     )
 
 
@@ -161,9 +161,9 @@ def _held_going_in(reigns, championship_id, wrestler_id, day) -> bool:
     return False
 
 
-def _gather_matches(db, world_id, start, end, facts, names, reigns) -> None:
+async def _gather_matches(db, world_id, start, end, facts, names, reigns) -> None:
     rows = (
-        list(db.execute(select(MatchDB, MatchParticipantDB, ShowDB.game_date).join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchDB.world_id == world_id, MatchDB.is_completed, ShowDB.game_date >= start, ShowDB.game_date <= end, MatchParticipantDB.role == "competitor").order_by(ShowDB.game_date, MatchDB.id, MatchParticipantDB.id)).all())
+        list((await db.execute(select(MatchDB, MatchParticipantDB, ShowDB.game_date).join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchDB.world_id == world_id, MatchDB.is_completed, ShowDB.game_date >= start, ShowDB.game_date <= end, MatchParticipantDB.role == "competitor").order_by(ShowDB.game_date, MatchDB.id, MatchParticipantDB.id))).all())
     )
     by_match: Dict[str, Tuple[MatchDB, str, List[MatchParticipantDB]]] = {}
     for match, part, day in rows:
@@ -220,9 +220,9 @@ def _gather_reigns(reigns, start, end, facts) -> None:
                 {"championship_id": reign.championship_id, "name": title, "date": reign.reign_end})
 
 
-def _gather_log(db, world_id, start, end, facts, names, min_importance: int) -> None:
+async def _gather_log(db, world_id, start, end, facts, names, min_importance: int) -> None:
     logs = (
-        list(db.scalars(select(GameNarrativeLogDB).where(GameNarrativeLogDB.world_id == world_id, GameNarrativeLogDB.game_date >= start, GameNarrativeLogDB.game_date <= end, GameNarrativeLogDB.importance >= min_importance).order_by(GameNarrativeLogDB.importance.desc(), GameNarrativeLogDB.game_date, GameNarrativeLogDB.id)).all())
+        list((await db.scalars(select(GameNarrativeLogDB).where(GameNarrativeLogDB.world_id == world_id, GameNarrativeLogDB.game_date >= start, GameNarrativeLogDB.game_date <= end, GameNarrativeLogDB.importance >= min_importance).order_by(GameNarrativeLogDB.importance.desc(), GameNarrativeLogDB.game_date, GameNarrativeLogDB.id))).all())
     )
     for entry in logs:
         involved = entry.involved_entities or []
@@ -238,11 +238,11 @@ def _gather_log(db, world_id, start, end, facts, names, min_importance: int) -> 
                     notable.append(_clip(text, 160))
 
 
-def _gather_history(db, start, end, facts, names) -> None:
+async def _gather_history(db, start, end, facts, names) -> None:
     if not names:
         return
     rows = (
-        list(db.scalars(select(WrestlerHistoryDB).where(WrestlerHistoryDB.wrestler_id.in_(list(names)), WrestlerHistoryDB.game_date >= start, WrestlerHistoryDB.game_date <= end, WrestlerHistoryDB.event_type.in_(sorted(HISTORY_TYPES))).order_by(WrestlerHistoryDB.game_date, WrestlerHistoryDB.id)).all())
+        list((await db.scalars(select(WrestlerHistoryDB).where(WrestlerHistoryDB.wrestler_id.in_(list(names)), WrestlerHistoryDB.game_date >= start, WrestlerHistoryDB.game_date <= end, WrestlerHistoryDB.event_type.in_(sorted(HISTORY_TYPES))).order_by(WrestlerHistoryDB.game_date, WrestlerHistoryDB.id))).all())
     )
     for row in rows:
         text = _clip(" ".join((row.description or "").split()), 160)
@@ -392,12 +392,12 @@ def _llm_summaries(entries: List[Tuple[str, Dict[str, Any]]], tier: int, period_
 # Compaction
 # ---------------------------------------------------------------------------
 
-def _compact(db: Session, world_id: str, tier: int, start: str, end: str, today: str,
+async def _compact(db: AsyncSession, world_id: str, tier: int, start: str, end: str, today: str,
              allow_llm: bool = True) -> List[WrestlerMemoryDB]:
     done = {
-        wid for (wid,) in db.execute(select(WrestlerMemoryDB.wrestler_id).where(WrestlerMemoryDB.world_id == world_id, WrestlerMemoryDB.tier == tier, WrestlerMemoryDB.period_start == start, WrestlerMemoryDB.wrestler_id.isnot(None)))
+        wid for (wid,) in await db.execute(select(WrestlerMemoryDB.wrestler_id).where(WrestlerMemoryDB.world_id == world_id, WrestlerMemoryDB.tier == tier, WrestlerMemoryDB.period_start == start, WrestlerMemoryDB.wrestler_id.isnot(None)))
     }
-    facts = {wid: f for wid, f in gather_facts(db, world_id, start, end, tier).items() if wid not in done}
+    facts = {wid: f for wid, f in (await gather_facts(db, world_id, start, end, tier)).items() if wid not in done}
     if not facts:
         return []
 
@@ -419,40 +419,40 @@ def _compact(db: Session, world_id: str, tier: int, start: str, end: str, today:
         )
         db.add(row)
         rows.append(row)
-    db.flush()
+    await db.flush()
     return rows
 
 
-def compact_month(db: Session, world_id: str, year: int, month: int, today: str,
+async def compact_month(db: AsyncSession, world_id: str, year: int, month: int, today: str,
                   allow_llm: bool = True) -> List[WrestlerMemoryDB]:
     start, end = month_bounds(year, month)
-    return _compact(db, world_id, MEMORY_TIER_MONTH, start, end, today, allow_llm)
+    return await _compact(db, world_id, MEMORY_TIER_MONTH, start, end, today, allow_llm)
 
 
-def compact_year(db: Session, world_id: str, year: int, today: str,
+async def compact_year(db: AsyncSession, world_id: str, year: int, today: str,
                  allow_llm: bool = True) -> List[WrestlerMemoryDB]:
     start, end = year_bounds(year)
-    return _compact(db, world_id, MEMORY_TIER_YEAR, start, end, today, allow_llm)
+    return await _compact(db, world_id, MEMORY_TIER_YEAR, start, end, today, allow_llm)
 
 
 # ---------------------------------------------------------------------------
 # A federation's year in review
 # ---------------------------------------------------------------------------
 
-def federation_year_facts(db: Session, federation: GameFederationDB, start: str, end: str) -> Dict[str, Any]:
+async def federation_year_facts(db: AsyncSession, federation: GameFederationDB, start: str, end: str) -> Dict[str, Any]:
     """Shows, ratings, title changes, the biggest winner and best match for one federation's year."""
     shows = (
-        list(db.scalars(select(ShowDB).where(ShowDB.federation_id == federation.id, ShowDB.is_completed, ShowDB.is_canceled.is_(False), ShowDB.game_date >= start, ShowDB.game_date <= end).order_by(ShowDB.game_date, ShowDB.id)).all())
+        list((await db.scalars(select(ShowDB).where(ShowDB.federation_id == federation.id, ShowDB.is_completed, ShowDB.is_canceled.is_(False), ShowDB.game_date >= start, ShowDB.game_date <= end).order_by(ShowDB.game_date, ShowDB.id))).all())
     )
     rated = [sh for sh in shows if sh.overall_rating is not None]
     best_show = max(rated, key=lambda sh: (sh.overall_rating, sh.game_date, sh.id)) if rated else None
 
     title_changes = (
-        (db.scalar(select(func.count()).select_from(select(ChampionshipHistoryDB.id).join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id).where(ChampionshipDB.federation_id == federation.id, ChampionshipHistoryDB.reign_start >= start, ChampionshipHistoryDB.reign_start <= end).subquery())) or 0)
+        (await db.scalar(select(func.count()).select_from(select(ChampionshipHistoryDB.id).join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id).where(ChampionshipDB.federation_id == federation.id, ChampionshipHistoryDB.reign_start >= start, ChampionshipHistoryDB.reign_start <= end).subquery())) or 0)
     )
 
     rows = (
-        list(db.execute(select(MatchDB.id, MatchDB.match_rating, MatchParticipantDB.wrestler_id, MatchParticipantDB.is_winner).join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(ShowDB.federation_id == federation.id, MatchDB.is_completed, ShowDB.game_date >= start, ShowDB.game_date <= end, MatchParticipantDB.role == "competitor").order_by(MatchDB.id, MatchParticipantDB.id)).all())
+        list((await db.execute(select(MatchDB.id, MatchDB.match_rating, MatchParticipantDB.wrestler_id, MatchParticipantDB.is_winner).join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(ShowDB.federation_id == federation.id, MatchDB.is_completed, ShowDB.game_date >= start, ShowDB.game_date <= end, MatchParticipantDB.role == "competitor").order_by(MatchDB.id, MatchParticipantDB.id))).all())
     )
     wins: Dict[str, int] = defaultdict(int)
     best_match: Optional[Tuple[float, str]] = None
@@ -465,7 +465,7 @@ def federation_year_facts(db: Session, federation: GameFederationDB, start: str,
             best_match = (rating, match_id)
 
     ids = set(wins) | (set(match_people[best_match[1]]) if best_match else set())
-    names = {w.id: w.name for w in db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.id.in_(ids)))} if ids else {}
+    names = {w.id: w.name for w in await db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.id.in_(ids)))} if ids else {}
     top = sorted(wins.items(), key=lambda kv: (-kv[1], names.get(kv[0], "")))[:1]
 
     return {
@@ -504,20 +504,20 @@ def federation_year_summary(facts: Dict[str, Any], year: int) -> str:
     return _clip(" ".join(sentences), MAX_SUMMARY_CHARS)
 
 
-def compact_federation_year(db: Session, world_id: str, year: int, today: str) -> List[WrestlerMemoryDB]:
+async def compact_federation_year(db: AsyncSession, world_id: str, year: int, today: str) -> List[WrestlerMemoryDB]:
     """One year-in-review row per active federation, once."""
     start, end = year_bounds(year)
     done = {
-        fid for (fid,) in db.execute(select(WrestlerMemoryDB.federation_id).where(WrestlerMemoryDB.world_id == world_id, WrestlerMemoryDB.tier == MEMORY_TIER_YEAR, WrestlerMemoryDB.period_start == start, WrestlerMemoryDB.federation_id.isnot(None)))
+        fid for (fid,) in await db.execute(select(WrestlerMemoryDB.federation_id).where(WrestlerMemoryDB.world_id == world_id, WrestlerMemoryDB.tier == MEMORY_TIER_YEAR, WrestlerMemoryDB.period_start == start, WrestlerMemoryDB.federation_id.isnot(None)))
     }
     feds = (
-        list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world_id, GameFederationDB.is_active).order_by(GameFederationDB.id)).all())
+        list((await db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world_id, GameFederationDB.is_active).order_by(GameFederationDB.id))).all())
     )
     rows = []
     for fed in feds:
         if fed.id in done:
             continue
-        facts = federation_year_facts(db, fed, start, end)
+        facts = await federation_year_facts(db, fed, start, end)
         row = WrestlerMemoryDB(
             world_id=world_id, federation_id=fed.id, tier=MEMORY_TIER_YEAR,
             period_start=start, period_end=end,
@@ -526,28 +526,28 @@ def compact_federation_year(db: Session, world_id: str, year: int, today: str) -
         )
         db.add(row)
         rows.append(row)
-    db.flush()
+    await db.flush()
     return rows
 
 
-def federation_history(db: Session, federation_id: str, years: int = 2) -> str:
+async def federation_history(db: AsyncSession, federation_id: str, years: int = 2) -> str:
     """The federation's last few years in review, newest first, for the booker's prompt."""
     rows = (
-        list(db.scalars(select(WrestlerMemoryDB).where(WrestlerMemoryDB.federation_id == federation_id, WrestlerMemoryDB.tier == MEMORY_TIER_YEAR).order_by(WrestlerMemoryDB.period_start.desc()).limit(years)).all())
+        list((await db.scalars(select(WrestlerMemoryDB).where(WrestlerMemoryDB.federation_id == federation_id, WrestlerMemoryDB.tier == MEMORY_TIER_YEAR).order_by(WrestlerMemoryDB.period_start.desc()).limit(years))).all())
     )
     return " ".join(r.summary for r in rows)
 
 
-def compact_due(db: Session, world_id: str, game_date: str) -> Dict[str, int]:
+async def compact_due(db: AsyncSession, world_id: str, game_date: str) -> Dict[str, int]:
     """On the 1st, remember last month; on January 1, last year too."""
     counts = {"months": 0, "years": 0, "federations": 0}
     if not game_date.endswith("-01"):
         return counts
     year, month = previous_month(game_date)
-    counts["months"] = len(compact_month(db, world_id, year, month, game_date))
+    counts["months"] = len(await compact_month(db, world_id, year, month, game_date))
     if game_date[5:7] == "01":
-        counts["years"] = len(compact_year(db, world_id, year, game_date))
-        counts["federations"] = len(compact_federation_year(db, world_id, year, game_date))
+        counts["years"] = len(await compact_year(db, world_id, year, game_date))
+        counts["federations"] = len(await compact_federation_year(db, world_id, year, game_date))
     return counts
 
 
@@ -555,7 +555,7 @@ def compact_due(db: Session, world_id: str, game_date: str) -> Dict[str, int]:
 # Reading
 # ---------------------------------------------------------------------------
 
-def memories_for(db: Session, wrestler_id: str, tier: Optional[int] = None,
+async def memories_for(db: AsyncSession, wrestler_id: str, tier: Optional[int] = None,
                  limit: Optional[int] = None) -> List[WrestlerMemoryDB]:
     """A wrestler's memories, newest period first."""
     stmt = select(WrestlerMemoryDB).where(WrestlerMemoryDB.wrestler_id == wrestler_id)
@@ -564,7 +564,7 @@ def memories_for(db: Session, wrestler_id: str, tier: Optional[int] = None,
     stmt = stmt.order_by(WrestlerMemoryDB.period_start.desc(), WrestlerMemoryDB.tier.desc())
     if limit:
         stmt = stmt.limit(limit)
-    return list(db.scalars(stmt).all())
+    return list((await db.scalars(stmt)).all())
 
 
 def serialize(memory: WrestlerMemoryDB) -> Dict[str, Any]:

@@ -23,8 +23,8 @@ import logging
 import random
 from typing import Optional
 
-from sqlalchemy.orm import Session
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -92,19 +92,19 @@ def calculate_salary(
     return salary
 
 
-def calculate_salary_from_db(
-    db: Session,
+async def calculate_salary_from_db(
+    db: AsyncSession,
     wrestler_id: str,
     federation_id: Optional[str] = None,
 ) -> int:
     """Convenience: look up wrestler stats from DB and compute salary."""
     from models.game_models import GameWrestlerDB, WrestlerStatsDB, GameFederationDB
 
-    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    wrestler = await db.get(GameWrestlerDB, wrestler_id)
     if not wrestler:
         return MIN_SALARY
 
-    stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id)).first()
+    stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id))).first()
     avg_ring = 50.0
     charisma = 50
     if stats:
@@ -118,7 +118,7 @@ def calculate_salary_from_db(
 
     fed_budget = None
     if federation_id:
-        fed = db.get(GameFederationDB, federation_id)
+        fed = await db.get(GameFederationDB, federation_id)
         if fed:
             fed_budget = fed.budget
 

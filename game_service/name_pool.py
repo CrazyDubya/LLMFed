@@ -86,9 +86,9 @@ def pick(gender: str = MALE, taken: Optional[Set[str]] = None, rnd: random.Rando
     return f"{base} {n}"
 
 
-def taken_in_world(db, world_id: str) -> Set[str]:
+async def taken_in_world(db, world_id: str) -> Set[str]:
     from models.game_models import GameWrestlerDB
-    return {n for (n,) in list(db.execute(select(GameWrestlerDB.name).where(GameWrestlerDB.world_id == world_id)).all())}
+    return {n for (n,) in list((await db.execute(select(GameWrestlerDB.name).where(GameWrestlerDB.world_id == world_id))).all())}
 
 
 def all_names() -> Iterable[str]:

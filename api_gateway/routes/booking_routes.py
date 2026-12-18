@@ -3,9 +3,8 @@
 import logging
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Response
-from sqlalchemy.orm import Session
 
-from agent_service.database import get_db_sync
+from agent_service.database import get_db
 from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
@@ -25,6 +24,7 @@ from game_service.show_service import (
     remove_segment as svc_remove_segment, reorder_card as svc_reorder_card, save_show_preset,
 )
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -35,70 +35,70 @@ def _handle_value_error(e: ValueError):
     raise HTTPException(status_code=400, detail=str(e))
 
 
-def _get_show_or_404(db: Session, show_id: str) -> ShowDB:
+async def _get_show_or_404(db: AsyncSession, show_id: str) -> ShowDB:
     """Fetch a show by ID or raise a 404."""
-    show = db.get(ShowDB, show_id)
+    show = await db.get(ShowDB, show_id)
     if not show:
         raise HTTPException(status_code=404, detail="Show not found")
     return show
 
 
-def _get_match_or_404(db: Session, match_id: str) -> MatchDB:
+async def _get_match_or_404(db: AsyncSession, match_id: str) -> MatchDB:
     """Fetch a match by ID or raise a 404."""
-    match = db.get(MatchDB, match_id)
+    match = await db.get(MatchDB, match_id)
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")
     return match
 
 
-def _require_show_owner(db: Session, user_id: str, show: ShowDB):
+async def _require_show_owner(db: AsyncSession, user_id: str, show: ShowDB):
     """Verify the current user controls the federation that owns this show."""
     try:
-        require_federation_owner(db, user_id, show.federation_id)
+        await require_federation_owner(db, user_id, show.federation_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
 
 
-def _booking_side(db: Session, user_id: str, show: ShowDB) -> str:
+async def _booking_side(db: AsyncSession, user_id: str, show: ShowDB) -> str:
     """The promotion this user books for on this show: the host, or the guest of a joint supershow."""
     try:
-        require_federation_owner(db, user_id, show.federation_id)
+        await require_federation_owner(db, user_id, show.federation_id)
         return show.federation_id
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except PermissionError as e:
-        deal = promoter_deal_service.joint_deal(db, show.id)
+        deal = await promoter_deal_service.joint_deal(db, show.id)
         guest_id = (deal.terms or {}).get("guest_federation_id") if deal else None
         if guest_id:
             try:
-                require_federation_owner(db, user_id, guest_id)
+                await require_federation_owner(db, user_id, guest_id)
                 return guest_id
             except (ValueError, PermissionError):
                 pass
         raise HTTPException(status_code=403, detail=str(e))
 
 
-def _make_room(db: Session, show: ShowDB, side: str) -> bool:
+async def _make_room(db: AsyncSession, show: ShowDB, side: str) -> bool:
     """Check this side's half of a joint card has room. True when the show is joint."""
-    if promoter_deal_service.joint_deal(db, show.id) is None:
+    if await promoter_deal_service.joint_deal(db, show.id) is None:
         return False
     try:
-        promoter_deal_service.booking_room(db, show, side)
+        await promoter_deal_service.booking_room(db, show, side)
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
     return True
 
 
-def _joint_info(db: Session, show: ShowDB) -> Optional[JointShowInfo]:
-    deal = promoter_deal_service.joint_deal(db, show.id)
+async def _joint_info(db: AsyncSession, show: ShowDB) -> Optional[JointShowInfo]:
+    deal = await promoter_deal_service.joint_deal(db, show.id)
     if deal is None:
         return None
     terms = deal.terms or {}
     sides = {}
     for key in ("host_federation_id", "guest_federation_id"):
-        fed = db.get(GameFederationDB, terms.get(key))
+        fed = await db.get(GameFederationDB, terms.get(key))
         sides[key] = JointShowSide(federation_id=terms.get(key), name=fed.name if fed else "")
     return JointShowInfo(
         deal_id=deal.id, host=sides["host_federation_id"], guest=sides["guest_federation_id"],
@@ -111,11 +111,11 @@ def _joint_info(db: Session, show: ShowDB) -> Optional[JointShowInfo]:
 # Show creation
 # ---------------------------------------------------------------------------
 
-def _require_booking_federation(db: Session, user: TokenData, federation_id: str) -> GameFederationDB:
-    fed = db.get(GameFederationDB, federation_id)
+async def _require_booking_federation(db: AsyncSession, user: TokenData, federation_id: str) -> GameFederationDB:
+    fed = await db.get(GameFederationDB, federation_id)
     if fed is None:
         raise HTTPException(status_code=404, detail="Federation not found")
-    require_world_write_access(db, user, fed.world_id, federation_id)
+    await require_world_write_access(db, user, fed.world_id, federation_id)
     return fed
 
 
@@ -126,83 +126,83 @@ def _federation_presets_stmt(federation: GameFederationDB):
 
 
 @router.get("/federations/{federation_id}/venues", response_model=list[VenueMarketResponse])
-def api_list_venue_markets(
+async def api_list_venue_markets(
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
-    return get_venue_markets(_require_booking_federation(db, current_user, federation_id))
+    return get_venue_markets(await _require_booking_federation(db, current_user, federation_id))
 
 
-def _get_preset_or_404(db: Session, federation: GameFederationDB, preset_id: str) -> ShowPresetDB:
-    preset = db.scalars(_federation_presets_stmt(federation).where(ShowPresetDB.id == preset_id)).first()
+async def _get_preset_or_404(db: AsyncSession, federation: GameFederationDB, preset_id: str) -> ShowPresetDB:
+    preset = (await db.scalars(_federation_presets_stmt(federation).where(ShowPresetDB.id == preset_id))).first()
     if preset is None:
         raise HTTPException(status_code=404, detail="Show preset not found")
     return preset
 
 
 @router.get("/federations/{federation_id}/show-presets", response_model=list[ShowPresetResponse])
-def api_list_show_presets(
+async def api_list_show_presets(
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
-    fed = _require_booking_federation(db, current_user, federation_id)
-    return list(db.scalars(_federation_presets_stmt(fed).order_by(ShowPresetDB.name, ShowPresetDB.id)).all())
+    fed = await _require_booking_federation(db, current_user, federation_id)
+    return list((await db.scalars(_federation_presets_stmt(fed).order_by(ShowPresetDB.name, ShowPresetDB.id))).all())
 
 
 @router.post("/shows/{show_id}/preset", response_model=ShowPresetResponse, status_code=201)
-def api_save_show_preset(
+async def api_save_show_preset(
     show_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
-    show = _get_show_or_404(db, show_id)
-    require_world_write_access(db, current_user, show.world_id, show.federation_id)
-    preset = save_show_preset(db, show)
-    db.commit()
+    show = await _get_show_or_404(db, show_id)
+    await require_world_write_access(db, current_user, show.world_id, show.federation_id)
+    preset = await save_show_preset(db, show)
+    await db.commit()
     return preset
 
 
 @router.delete("/federations/{federation_id}/show-presets/{preset_id}", status_code=204)
-def api_delete_show_preset(
+async def api_delete_show_preset(
     federation_id: str,
     preset_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
-    fed = _require_booking_federation(db, current_user, federation_id)
-    db.delete(_get_preset_or_404(db, fed, preset_id))
-    db.commit()
+    fed = await _require_booking_federation(db, current_user, federation_id)
+    await db.delete(await _get_preset_or_404(db, fed, preset_id))
+    await db.commit()
 
 
 @router.post("/federations/{federation_id}/shows", response_model=ShowResponse, status_code=201)
-def api_create_show(
+async def api_create_show(
     federation_id: str,
     data: ShowBookingRequest,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Create a new show for a federation (promoter action)."""
-    fed = _require_booking_federation(db, current_user, federation_id)
+    fed = await _require_booking_federation(db, current_user, federation_id)
     if data.show_type == "ppv":
-        lock_world_for_tick(db, fed.world_id)
-    preset = _get_preset_or_404(db, fed, data.preset_id) if data.preset_id is not None else None
-    if data.brand_id is not None and not any(b.id == data.brand_id for b in brand_service.brands(db, fed.id)):
+        await lock_world_for_tick(db, fed.world_id)
+    preset = await _get_preset_or_404(db, fed, data.preset_id) if data.preset_id is not None else None
+    if data.brand_id is not None and not any(b.id == data.brand_id for b in await brand_service.brands(db, fed.id)):
         raise HTTPException(status_code=404, detail="Brand not found")
     venue = data.venue or (None if preset is not None and preset.venue is None else "Arena")
     region = preset.region if preset is not None and "region" not in data.model_fields_set else data.region
 
     try:
-        show = svc_create_show(
+        show = await svc_create_show(
             db, fed.world_id, federation_id,
             data.name, data.show_type, venue,
             data.capacity, data.game_date, preset=preset, region=region, brand_id=data.brand_id,
         )
     except ValueError as e:
         _handle_value_error(e)
-    db.commit()
-    db.refresh(show)
+    await db.commit()
+    await db.refresh(show)
     return ShowResponse.model_validate(show)
 
 
@@ -210,10 +210,10 @@ def api_create_show(
 # Show card
 # ---------------------------------------------------------------------------
 
-def _serialize_segments(
-    db: Session, show: ShowDB, segments: list[ShowSegmentDB], *, can_book: bool = True,
+async def _serialize_segments(
+    db: AsyncSession, show: ShowDB, segments: list[ShowSegmentDB], *, can_book: bool = True,
 ) -> list[ShowSegmentResponse]:
-    promo_people = get_card_promo_people(db, show.world_id, segments)
+    promo_people = await get_card_promo_people(db, show.world_id, segments)
     responses = []
     for segment in segments:
         response = ShowSegmentResponse.model_validate(segment)
@@ -224,12 +224,12 @@ def _serialize_segments(
             if target:
                 response.promo_target = PromoWrestlerSummary.model_validate(target)
         if segment.angle:
-            _fill_angle_cast(db, segment, response, can_book=can_book)
+            await _fill_angle_cast(db, segment, response, can_book=can_book)
         responses.append(response)
     return responses
 
 
-def _fill_angle_cast(db: Session, segment: ShowSegmentDB, response: ShowSegmentResponse,
+async def _fill_angle_cast(db: AsyncSession, segment: ShowSegmentDB, response: ShowSegmentResponse,
                      *, can_book: bool = True) -> None:
     angle = segment.angle or {}
     response.angle_kind = angle.get("kind")
@@ -241,87 +241,87 @@ def _fill_angle_cast(db: Session, segment: ShowSegmentDB, response: ShowSegmentR
         response.surprise_leaked = bool(surprise.get("leaked_by"))
         response.surprise_pop = surprise.get("pop")
     for key, field in (("wrestler_id", "promo_speaker"), ("target_wrestler_id", "promo_target")):
-        wrestler = db.get(GameWrestlerDB, angle[key]) if angle.get(key) else None
+        wrestler = await db.get(GameWrestlerDB, angle[key]) if angle.get(key) else None
         if wrestler is not None:
             setattr(response, field, PromoWrestlerSummary.model_validate(wrestler))
 
 
 @router.get("/shows/{show_id}/card", response_model=ShowCardResponse)
-def api_get_show_card(
+async def api_get_show_card(
     show_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Get the full card for a show."""
-    show = _get_show_or_404(db, show_id)
+    show = await _get_show_or_404(db, show_id)
 
-    segments = get_show_card(db, show_id)
+    segments = await get_show_card(db, show_id)
     impact = show.audience_impact or {}
     house_report = impact if show.show_type == "house_show" and impact.get("house_show") else None
     return ShowCardResponse(
         show=ShowResponse.model_validate(show),
-        segments=_serialize_segments(db, show, segments, can_book=_can_book(db, current_user.user_id, show)),
-        joint=_joint_info(db, show),
+        segments=await _serialize_segments(db, show, segments, can_book=await _can_book(db, current_user.user_id, show)),
+        joint=await _joint_info(db, show),
         house_report=house_report,
-        hype=feud_story.packages_for(db, show) if show.show_type == "ppv" else [],
-        **_brand_fields(db, show),
+        hype=await feud_story.packages_for(db, show) if show.show_type == "ppv" else [],
+        **await _brand_fields(db, show),
     )
 
 
-def _can_book(db: Session, user_id: str, show: ShowDB) -> bool:
+async def _can_book(db: AsyncSession, user_id: str, show: ShowDB) -> bool:
     try:
-        _booking_side(db, user_id, show)
+        await _booking_side(db, user_id, show)
         return True
     except HTTPException:
         return False
 
 
-def _brand_fields(db: Session, show: ShowDB) -> dict:
+async def _brand_fields(db: AsyncSession, show: ShowDB) -> dict:
     if not show.brand_id:
         return {}
-    brand = next((b for b in brand_service.brands(db, show.federation_id) if b.id == show.brand_id), None)
+    brand = next((b for b in await brand_service.brands(db, show.federation_id) if b.id == show.brand_id), None)
     if brand is None:
         return {}
-    return {"brand_name": brand.name, "brand_wrestler_ids": sorted(brand_service.show_roster_ids(db, show) or ())}
+    return {"brand_name": brand.name, "brand_wrestler_ids": sorted(await brand_service.show_roster_ids(db, show) or ())}
 
 
 @router.patch("/shows/{show_id}/card/order", response_model=ShowCardResponse)
-def api_reorder_card(
+async def api_reorder_card(
     show_id: str,
     data: CardReorderRequest,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Reorder the segments on a show's card."""
-    show = _get_show_or_404(db, show_id)
-    _require_show_owner(db, current_user.user_id, show)
+    show = await _get_show_or_404(db, show_id)
+    await _require_show_owner(db, current_user.user_id, show)
 
     try:
-        svc_reorder_card(db, show_id, data.segment_order)
+        await svc_reorder_card(db, show_id, data.segment_order)
     except ValueError as e:
         _handle_value_error(e)
-    db.commit()
+    await db.commit()
 
-    segments = get_show_card(db, show_id)
+    segments = await get_show_card(db, show_id)
     return ShowCardResponse(
         show=ShowResponse.model_validate(show),
-        segments=_serialize_segments(db, show, segments),
-        joint=_joint_info(db, show),
+        segments=await _serialize_segments(db, show, segments),
+        joint=await _joint_info(db, show),
     )
 
 
 @router.delete("/shows/{show_id}/segments/{segment_id}", status_code=204)
-def api_remove_segment(
+async def api_remove_segment(
     show_id: str,
     segment_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Remove a booked segment from an upcoming show."""
-    show = _get_show_or_404(db, show_id)
-    side = _booking_side(db, current_user.user_id, show)
-    segment = db.scalars(select(ShowSegmentDB).filter_by(show_id=show_id, id=segment_id)).first()
-    if segment is not None and promoter_deal_service.joint_deal(db, show.id) is not None:
+    show = await _get_show_or_404(db, show_id)
+    side = await _booking_side(db, current_user.user_id, show)
+    segment = (await db.scalars(select(ShowSegmentDB).filter_by(show_id=show_id, id=segment_id))).first()
+    if segment is not None and await promoter_deal_service.joint_deal(db, show.id) is not None:
         booked_by = segment.booked_by_federation_id or show.federation_id
         if booked_by != side:
             raise HTTPException(status_code=403, detail="That segment is on the other promoter's half of the card.")
@@ -329,13 +329,13 @@ def api_remove_segment(
         raise HTTPException(status_code=403, detail="You do not control this federation")
 
     try:
-        removed = svc_remove_segment(db, show_id, segment_id)
+        removed = await svc_remove_segment(db, show_id, segment_id)
     except ValueError as e:
         _handle_value_error(e)
     if not removed:
         raise HTTPException(status_code=404, detail="Segment not found on this show")
 
-    db.commit()
+    await db.commit()
     return Response(status_code=204)
 
 
@@ -344,19 +344,19 @@ def api_remove_segment(
 # ---------------------------------------------------------------------------
 
 @router.post("/shows/{show_id}/matches", response_model=ShowSegmentResponse, status_code=201)
-def api_book_match(
+async def api_book_match(
     show_id: str,
     data: MatchBooking,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Book a match on a show."""
-    show = _get_show_or_404(db, show_id)
-    side = _booking_side(db, current_user.user_id, show)
-    joint = _make_room(db, show, side)
+    show = await _get_show_or_404(db, show_id)
+    side = await _booking_side(db, current_user.user_id, show)
+    joint = await _make_room(db, show, side)
 
     try:
-        seg = svc_book_match(
+        seg = await svc_book_match(
             db, show_id, show.world_id,
             wrestler_ids=data.participant_ids,
             match_type=data.match_type.value,
@@ -375,8 +375,8 @@ def api_book_match(
         )
         if joint:
             seg.booked_by_federation_id = side
-        db.commit()
-        db.refresh(seg)
+        await db.commit()
+        await db.refresh(seg)
         return ShowSegmentResponse.model_validate(seg)
     except ValueError as e:
         _handle_value_error(e)
@@ -387,7 +387,7 @@ def api_book_match(
 # ---------------------------------------------------------------------------
 
 @router.post("/shows/{show_id}/promos", response_model=ShowSegmentResponse, status_code=201)
-def api_book_promo(
+async def api_book_promo(
     show_id: str,
     wrestler_id: str,
     target_wrestler_id: Optional[str] = None,
@@ -396,14 +396,14 @@ def api_book_promo(
     turn_wrestler_id: Optional[str] = None,
     turn_alignment: Optional[str] = None,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Book a promo segment on a show."""
-    show = _get_show_or_404(db, show_id)
-    side = _booking_side(db, current_user.user_id, show)
-    joint = _make_room(db, show, side)
+    show = await _get_show_or_404(db, show_id)
+    side = await _booking_side(db, current_user.user_id, show)
+    joint = await _make_room(db, show, side)
     try:
-        seg = svc_book_promo_segment(
+        seg = await svc_book_promo_segment(
             db, show_id, world_id=show.world_id,
             wrestler_id=wrestler_id,
             target_wrestler_id=target_wrestler_id,
@@ -411,39 +411,39 @@ def api_book_promo(
             turn_wrestler_id=turn_wrestler_id, turn_alignment=turn_alignment,
             booked_by_federation_id=side if joint else None,
         )
-        db.commit()
-        db.refresh(seg)
-        return _serialize_segments(db, show, [seg])[0]
+        await db.commit()
+        await db.refresh(seg)
+        return (await _serialize_segments(db, show, [seg]))[0]
     except ValueError as e:
         _handle_value_error(e)
 
 
 @router.post("/shows/{show_id}/angles", response_model=ShowSegmentResponse, status_code=201)
-def api_book_angle(
+async def api_book_angle(
     show_id: str,
     data: AngleBookingRequest,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Book a backstage confrontation, an interview or an attack on a show."""
-    show = _get_show_or_404(db, show_id)
-    side = _booking_side(db, current_user.user_id, show)
-    joint = _make_room(db, show, side)
+    show = await _get_show_or_404(db, show_id)
+    side = await _booking_side(db, current_user.user_id, show)
+    joint = await _make_room(db, show, side)
     try:
         if data.surprise:
             from game_service import surprise_service
-            seg = surprise_service.book(
+            seg = await surprise_service.book(
                 db, show, data.kind, data.wrestler_id, data.target_wrestler_id,
                 booked_by_federation_id=side if joint else None,
             )
         else:
-            seg = svc_book_angle_segment(
+            seg = await svc_book_angle_segment(
                 db, show_id, data.kind, data.wrestler_id, data.target_wrestler_id,
                 description=data.description, booked_by_federation_id=side if joint else None,
             )
-        db.commit()
-        db.refresh(seg)
-        return _serialize_segments(db, show, [seg])[0]
+        await db.commit()
+        await db.refresh(seg)
+        return (await _serialize_segments(db, show, [seg]))[0]
     except ValueError as e:
         _handle_value_error(e)
 
@@ -453,13 +453,13 @@ def api_book_angle(
 # ---------------------------------------------------------------------------
 
 @router.get("/matches/{match_id}", response_model=MatchResultResponse)
-def api_get_match(
+async def api_get_match(
     match_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Get match result details."""
-    match = _get_match_or_404(db, match_id)
+    match = await _get_match_or_404(db, match_id)
     return MatchResultResponse.model_validate(match)
 
 
@@ -468,11 +468,11 @@ def api_get_match(
 # ---------------------------------------------------------------------------
 
 @router.get("/matches/{match_id}/play-by-play")
-def api_get_play_by_play(
+async def api_get_play_by_play(
     match_id: str,
     highlights_only: bool = False,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Get match play-by-play from simulation log, with the booth's commentary.
 
@@ -481,16 +481,16 @@ def api_get_play_by_play(
     yet is called now from templates (the LLM is only used while the show runs,
     so viewing a match never spends a world's budget).
     """
-    match = _get_match_or_404(db, match_id)
+    match = await _get_match_or_404(db, match_id)
     if not match.is_completed:
         raise HTTPException(status_code=400, detail="Match not yet completed")
 
     commentary = match.commentary
     if not commentary:
         try:
-            commentary = commentary_service.ensure_commentary(db, match, allow_llm=False, commit=True)
+            commentary = await commentary_service.ensure_commentary(db, match, allow_llm=False, commit=True)
         except Exception as e:
-            db.rollback()
+            await db.rollback()
             logger.warning("Commentary failed for match %s: %s", match.id, e)
             commentary = None
 

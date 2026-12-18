@@ -17,7 +17,6 @@ import random
 from datetime import date, timedelta
 from typing import Callable, Optional
 
-from sqlalchemy.orm import Session
 
 from game_service import rng
 from game_service.lifecycle_constants import (
@@ -28,6 +27,7 @@ from models.game_models import (
 )
 from models.ids import stable_key
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 LEVELS = {
     1: {"cost": 25000, "weekly": 1500, "gain": 1, "slots": 3, "label": "Garage school"},
@@ -68,12 +68,12 @@ def _days_after(day: str, n: int) -> str:
     return (date.fromisoformat(day) + timedelta(days=n)).isoformat()
 
 
-def _school(db: Session, world_id: str, federation_id: str) -> Optional[SchoolDB]:
-    return db.scalars(select(SchoolDB).where(SchoolDB.world_id == world_id, SchoolDB.federation_id == federation_id)).first()
+async def _school(db: AsyncSession, world_id: str, federation_id: str) -> Optional[SchoolDB]:
+    return (await db.scalars(select(SchoolDB).where(SchoolDB.world_id == world_id, SchoolDB.federation_id == federation_id))).first()
 
 
-def _fed(db: Session, world: WorldDB, federation_id: str) -> GameFederationDB:
-    fed = db.scalars(select(GameFederationDB).filter_by(id=federation_id, world_id=world.id)).first()
+async def _fed(db: AsyncSession, world: WorldDB, federation_id: str) -> GameFederationDB:
+    fed = (await db.scalars(select(GameFederationDB).filter_by(id=federation_id, world_id=world.id))).first()
     if fed is None:
         raise ValueError("Federation not found")
     return fed
@@ -85,12 +85,12 @@ def _spend(fed: GameFederationDB, amount: float, what: str) -> None:
     fed.budget = (fed.budget or 0) - amount
 
 
-def _enrolled(db: Session, world_id: str, federation_id: str) -> list[TraineeDB]:
-    return list(db.scalars(select(TraineeDB).where(TraineeDB.world_id == world_id, TraineeDB.federation_id == federation_id, TraineeDB.status == "enrolled").order_by(TraineeDB.enrolled_date, TraineeDB.id)).all())
+async def _enrolled(db: AsyncSession, world_id: str, federation_id: str) -> list[TraineeDB]:
+    return list((await db.scalars(select(TraineeDB).where(TraineeDB.world_id == world_id, TraineeDB.federation_id == federation_id, TraineeDB.status == "enrolled").order_by(TraineeDB.enrolled_date, TraineeDB.id))).all())
 
 
-def _trainee(db: Session, world: WorldDB, federation_id: str, trainee_id: str) -> TraineeDB:
-    t = db.scalars(select(TraineeDB).filter_by(id=trainee_id, world_id=world.id, federation_id=federation_id)).first()
+async def _trainee(db: AsyncSession, world: WorldDB, federation_id: str, trainee_id: str) -> TraineeDB:
+    t = (await db.scalars(select(TraineeDB).filter_by(id=trainee_id, world_id=world.id, federation_id=federation_id))).first()
     if t is None:
         raise ValueError("Prospect not found")
     return t
@@ -111,35 +111,35 @@ def is_ready(t: TraineeDB, stats: Optional[WrestlerStatsDB]) -> bool:
 # The school
 # ---------------------------------------------------------------------------
 
-def open_school(db: Session, world: WorldDB, federation_id: str, log_event: Callable) -> SchoolDB:
-    fed = _fed(db, world, federation_id)
-    if _school(db, world.id, federation_id):
+async def open_school(db: AsyncSession, world: WorldDB, federation_id: str, log_event: Callable) -> SchoolDB:
+    fed = await _fed(db, world, federation_id)
+    if await _school(db, world.id, federation_id):
         raise ValueError("You already run a school.")
     _spend(fed, LEVELS[1]["cost"], "Opening a school")
     s = SchoolDB(world_id=world.id, federation_id=federation_id, level=1, opened_date=world.current_game_date)
     db.add(s)
-    db.flush()
+    await db.flush()
     log_event("school", f"{fed.name} opens a wrestling school.", [federation_id], importance=4)
     return s
 
 
-def upgrade(db: Session, world: WorldDB, federation_id: str) -> SchoolDB:
-    s = _school(db, world.id, federation_id)
+async def upgrade(db: AsyncSession, world: WorldDB, federation_id: str) -> SchoolDB:
+    s = await _school(db, world.id, federation_id)
     if s is None:
         raise ValueError("Open a school first.")
     if s.level >= max(LEVELS):
         raise ValueError("Your school is already a performance centre.")
-    _spend(_fed(db, world, federation_id), LEVELS[s.level + 1]["cost"], f"A {LEVELS[s.level + 1]['label'].lower()}")
+    _spend(await _fed(db, world, federation_id), LEVELS[s.level + 1]["cost"], f"A {LEVELS[s.level + 1]['label'].lower()}")
     s.level += 1
-    db.flush()
+    await db.flush()
     return s
 
 
-def coach_candidates(db: Session, world: WorldDB, federation_id: str) -> list[GameWrestlerDB]:
+async def coach_candidates(db: AsyncSession, world: WorldDB, federation_id: str) -> list[GameWrestlerDB]:
     """Veterans on your roster and retired legends who know the game well enough to teach it."""
-    roster = {c.wrestler_id for c in list(db.scalars(select(ContractDB).where(ContractDB.federation_id == federation_id, ContractDB.status == "active")).all())}
+    roster = {c.wrestler_id for c in list((await db.scalars(select(ContractDB).where(ContractDB.federation_id == federation_id, ContractDB.status == "active"))).all())}
     out = []
-    for w in list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id).order_by(GameWrestlerDB.name)).all()):
+    for w in list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id).order_by(GameWrestlerDB.name))).all()):
         on_roster = w.id in roster and w.is_active and w.career_phase in ("veteran", "declining", "prime")
         legend = not w.is_active and w.retirement_date is not None
         stats = w.stats
@@ -148,20 +148,20 @@ def coach_candidates(db: Session, world: WorldDB, federation_id: str) -> list[Ga
     return out
 
 
-def set_coach(db: Session, world: WorldDB, federation_id: str, wrestler_id: Optional[str]) -> SchoolDB:
-    s = _school(db, world.id, federation_id)
+async def set_coach(db: AsyncSession, world: WorldDB, federation_id: str, wrestler_id: Optional[str]) -> SchoolDB:
+    s = await _school(db, world.id, federation_id)
     if s is None:
         raise ValueError("Open a school first.")
     if wrestler_id is None:
         s.coach_id = None
         return s
-    if wrestler_id not in {w.id for w in coach_candidates(db, world, federation_id)}:
+    if wrestler_id not in {w.id for w in await coach_candidates(db, world, federation_id)}:
         raise ValueError("Pick a veteran on your roster or a retired legend who knows the game.")
-    taken = db.scalars(select(SchoolDB).where(SchoolDB.world_id == world.id, SchoolDB.coach_id == wrestler_id, SchoolDB.id != s.id)).first()
+    taken = (await db.scalars(select(SchoolDB).where(SchoolDB.world_id == world.id, SchoolDB.coach_id == wrestler_id, SchoolDB.id != s.id))).first()
     if taken is not None:
         raise ValueError("They already coach at another school.")
     s.coach_id = wrestler_id
-    db.flush()
+    await db.flush()
     return s
 
 
@@ -169,14 +169,14 @@ def set_coach(db: Session, world: WorldDB, federation_id: str, wrestler_id: Opti
 # Scouting
 # ---------------------------------------------------------------------------
 
-def _make_prospect(db: Session, world: WorldDB, federation_id: str, region: str, spread: int) -> TraineeDB:
+async def _make_prospect(db: AsyncSession, world: WorldDB, federation_id: str, region: str, spread: int) -> TraineeDB:
     from game_service.world_service import _generate_npc_wrestler
 
     scene = REGIONS[region]
     year = int((world.current_game_date or "2026-01-01")[:4])
     from game_service import divisions, name_pool
     w, stats = _generate_npc_wrestler(world.id, year, women_share=divisions.women_share(world),
-                                      taken=name_pool.taken_in_world(db, world.id))
+                                      taken=await name_pool.taken_in_world(db, world.id))
     w.age = random.randint(18, 23)
     w.birth_date = f"{year - w.age}-{random.randint(1, 12):02d}-{random.randint(1, 28):02d}"
     w.experience_years = 0
@@ -188,7 +188,7 @@ def _make_prospect(db: Session, world: WorldDB, federation_id: str, region: str,
         base = random.randint(18, 34) + (8 if name in scene["leans"] else 0)
         setattr(stats, name, min(base, potential - 5))
     db.add(w)
-    db.flush()
+    await db.flush()
     stats.wrestler_id = w.id
     db.add(stats)
     low = max(30, potential - spread + random.randint(-spread // 2, spread // 2))
@@ -199,13 +199,13 @@ def _make_prospect(db: Session, world: WorldDB, federation_id: str, region: str,
     return t
 
 
-def scout(db: Session, world: WorldDB, federation_id: str, region: str, depth: str) -> list[TraineeDB]:
+async def scout(db: AsyncSession, world: WorldDB, federation_id: str, region: str, depth: str) -> list[TraineeDB]:
     if region not in REGIONS:
         raise ValueError("Unknown scene.")
     if depth not in SCOUTING:
         raise ValueError("Pick a quick look or a full report.")
-    fed = _fed(db, world, federation_id)
-    s = _school(db, world.id, federation_id)
+    fed = await _fed(db, world, federation_id)
+    s = await _school(db, world.id, federation_id)
     if s is None:
         raise ValueError("Open a school first.")
     today = world.current_game_date
@@ -217,61 +217,61 @@ def scout(db: Session, world: WorldDB, federation_id: str, region: str, depth: s
     out = []
     with rng.seeded(rng.world_seed(world), f"scout:{stable_key(federation_id)}:{today}", world.id):
         for _ in range(plan["prospects"]):
-            out.append(_make_prospect(db, world, federation_id, region, plan["spread"]))
-    db.flush()
+            out.append(await _make_prospect(db, world, federation_id, region, plan["spread"]))
+    await db.flush()
     return out
 
 
-def enroll(db: Session, world: WorldDB, federation_id: str, trainee_id: str, log_event: Callable) -> TraineeDB:
-    s = _school(db, world.id, federation_id)
+async def enroll(db: AsyncSession, world: WorldDB, federation_id: str, trainee_id: str, log_event: Callable) -> TraineeDB:
+    s = await _school(db, world.id, federation_id)
     if s is None:
         raise ValueError("Open a school first.")
-    t = _trainee(db, world, federation_id, trainee_id)
+    t = await _trainee(db, world, federation_id, trainee_id)
     if t.status != "scouted":
         raise ValueError("Only a scouted prospect can be enrolled.")
-    if len(_enrolled(db, world.id, federation_id)) >= LEVELS[s.level]["slots"]:
+    if len(await _enrolled(db, world.id, federation_id)) >= LEVELS[s.level]["slots"]:
         raise ValueError(f"Your school is full ({LEVELS[s.level]['slots']} places). Upgrade it or call someone up.")
-    fed = _fed(db, world, federation_id)
+    fed = await _fed(db, world, federation_id)
     _spend(fed, SIGNING_FEE, "Signing a trainee")
     t.status, t.enrolled_date = "enrolled", world.current_game_date
-    w = db.get(GameWrestlerDB, t.wrestler_id)
+    w = await db.get(GameWrestlerDB, t.wrestler_id)
     log_event("school", f"{w.name} joins the {fed.short_name or fed.name} school.", [w.id, federation_id],
               importance=3)
     return t
 
 
-def call_up(db: Session, world: WorldDB, federation_id: str, trainee_id: str, log_event: Callable) -> TraineeDB:
-    t = _trainee(db, world, federation_id, trainee_id)
+async def call_up(db: AsyncSession, world: WorldDB, federation_id: str, trainee_id: str, log_event: Callable) -> TraineeDB:
+    t = await _trainee(db, world, federation_id, trainee_id)
     if t.status != "enrolled":
         raise ValueError("Only a trainee in your school can be called up.")
-    w = db.get(GameWrestlerDB, t.wrestler_id)
+    w = await db.get(GameWrestlerDB, t.wrestler_id)
     if not is_ready(t, w.stats):
         raise ValueError(f"{w.name} isn't ready yet: they need {DEBUT_MIN_WEEKS} weeks and ring work above "
                          f"{DEBUT_MIN_AVG_RING}.")
     today = world.current_game_date
-    fed = _fed(db, world, federation_id)
+    fed = await _fed(db, world, federation_id)
     from game_service import league_rules
-    league_rules.check(db, world, federation_id, add_wrestlers=1, add_salary=ROOKIE_SALARY)
+    await league_rules.check(db, world, federation_id, add_wrestlers=1, add_salary=ROOKIE_SALARY)
     w.is_active, w.debut_date, w.career_phase = True, today, "rookie"
     w.popularity = max(w.popularity or 0, 10)
     db.add(ContractDB(world_id=world.id, wrestler_id=w.id, federation_id=federation_id, salary_weekly=ROOKIE_SALARY,
                       start_date=today, end_date=_days_after(today, 365 * ROOKIE_YEARS), is_exclusive=True))
     t.status, t.finished_date = "called_up", today
-    s = _school(db, world.id, federation_id)
+    s = await _school(db, world.id, federation_id)
     if s is not None:
         s.graduates = (s.graduates or 0) + 1
     log_event("debut", f"{w.name} is called up from the {fed.short_name or fed.name} school after {t.weeks} weeks.",
               [w.id, federation_id], importance=5)
-    db.flush()
+    await db.flush()
     return t
 
 
-def release(db: Session, world: WorldDB, federation_id: str, trainee_id: str) -> TraineeDB:
+async def release(db: AsyncSession, world: WorldDB, federation_id: str, trainee_id: str) -> TraineeDB:
     """Let a prospect go. One who trained here leaves as a free agent anyone can sign."""
-    t = _trainee(db, world, federation_id, trainee_id)
+    t = await _trainee(db, world, federation_id, trainee_id)
     if t.status not in ("scouted", "enrolled"):
         raise ValueError("That prospect has already moved on.")
-    w = db.get(GameWrestlerDB, t.wrestler_id)
+    w = await db.get(GameWrestlerDB, t.wrestler_id)
     if t.status == "enrolled":
         w.is_active = True
         t.status = "released"
@@ -285,8 +285,8 @@ def release(db: Session, world: WorldDB, federation_id: str, trainee_id: str) ->
 # The week in school
 # ---------------------------------------------------------------------------
 
-def _train(db: Session, world: WorldDB, s: SchoolDB, t: TraineeDB, today: str) -> Optional[str]:
-    w = db.get(GameWrestlerDB, t.wrestler_id)
+async def _train(db: AsyncSession, world: WorldDB, s: SchoolDB, t: TraineeDB, today: str) -> Optional[str]:
+    w = await db.get(GameWrestlerDB, t.wrestler_id)
     stats = w.stats
     if stats is None:
         return None
@@ -302,7 +302,7 @@ def _train(db: Session, world: WorldDB, s: SchoolDB, t: TraineeDB, today: str) -
     was_ready = is_ready(t, stats)
     t.weeks += 1
     gain = LEVELS[s.level]["gain"]
-    coach = db.get(GameWrestlerDB, s.coach_id) if s.coach_id else None
+    coach = await db.get(GameWrestlerDB, s.coach_id) if s.coach_id else None
     coach_psych = (coach.stats.psychology or 0) if coach is not None and coach.stats is not None else 0
     lines = []
     with rng.seeded(rng.world_seed(world), key, world.id):
@@ -324,53 +324,53 @@ def _train(db: Session, world: WorldDB, s: SchoolDB, t: TraineeDB, today: str) -
     return None
 
 
-def _ai_school(db: Session, world: WorldDB, fed: GameFederationDB, today: str, log_event: Callable) -> list[str]:
+async def _ai_school(db: AsyncSession, world: WorldDB, fed: GameFederationDB, today: str, log_event: Callable) -> list[str]:
     """An AI promotion opens a school when it can afford one, scouts once a month and calls up who's ready."""
     events = []
-    s = _school(db, world.id, fed.id)
+    s = await _school(db, world.id, fed.id)
     if s is None:
         if (fed.budget or 0) < AI_SCHOOL_BUDGET:
             return events
-        open_school(db, world, fed.id, log_event)
-        s = _school(db, world.id, fed.id)
-    for t in list(_enrolled(db, world.id, fed.id)):
-        if is_ready(t, db.get(GameWrestlerDB, t.wrestler_id).stats):
-            call_up(db, world, fed.id, t.id, log_event)
+        await open_school(db, world, fed.id, log_event)
+        s = await _school(db, world.id, fed.id)
+    for t in list(await _enrolled(db, world.id, fed.id)):
+        if is_ready(t, (await db.get(GameWrestlerDB, t.wrestler_id)).stats):
+            await call_up(db, world, fed.id, t.id, log_event)
             events.append(f"{fed.short_name or fed.name} called up a trainee")
-    free = LEVELS[s.level]["slots"] - len(_enrolled(db, world.id, fed.id))
+    free = LEVELS[s.level]["slots"] - len(await _enrolled(db, world.id, fed.id))
     if free > 0 and int(today[8:10]) <= 7 and (fed.budget or 0) > 20000:
         regions = sorted(REGIONS)
         region = regions[int(_roll(world, f"ai-scout:{stable_key(fed.id)}:{today}") * len(regions))]
         try:
-            prospects = scout(db, world, fed.id, region, "quick")
+            prospects = await scout(db, world, fed.id, region, "quick")
         except ValueError:
             return events
         best = max(prospects, key=lambda p: (p.report_low + p.report_high, p.id))
         try:
-            enroll(db, world, fed.id, best.id, log_event)
+            await enroll(db, world, fed.id, best.id, log_event)
         except ValueError:
             pass
     return events
 
 
-def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> list[str]:
+async def tick(db: AsyncSession, world: WorldDB, game_date: str, log_event: Callable) -> list[str]:
     """Each school day (Thursdays): tuition is paid, trainees train, unsigned prospects drift away."""
     events = []
-    for fed in list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_active).order_by(GameFederationDB.id)).all()):
+    for fed in list((await db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_active).order_by(GameFederationDB.id))).all()):
         if fed.is_npc:
-            events.extend(_ai_school(db, world, fed, game_date, log_event))
-        s = _school(db, world.id, fed.id)
+            events.extend(await _ai_school(db, world, fed, game_date, log_event))
+        s = await _school(db, world.id, fed.id)
         if s is None:
             continue
         fed.budget = (fed.budget or 0) - LEVELS[s.level]["weekly"]
-        for t in _enrolled(db, world.id, fed.id):
-            note = _train(db, world, s, t, game_date)
+        for t in await _enrolled(db, world.id, fed.id):
+            note = await _train(db, world, s, t, game_date)
             if note:
                 events.append(note)
     cutoff = _days_after(game_date, -PROSPECT_SHELF_DAYS)
-    for t in list(db.scalars(select(TraineeDB).where(TraineeDB.world_id == world.id, TraineeDB.status == "scouted", TraineeDB.scouted_date < cutoff)).all()):
+    for t in list((await db.scalars(select(TraineeDB).where(TraineeDB.world_id == world.id, TraineeDB.status == "scouted", TraineeDB.scouted_date < cutoff))).all()):
         t.status, t.finished_date = "passed", game_date
-    db.flush()
+    await db.flush()
     return events
 
 
@@ -378,8 +378,8 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> li
 # Reading it
 # ---------------------------------------------------------------------------
 
-def _row(db: Session, t: TraineeDB) -> dict:
-    w = db.get(GameWrestlerDB, t.wrestler_id)
+async def _row(db: AsyncSession, t: TraineeDB) -> dict:
+    w = await db.get(GameWrestlerDB, t.wrestler_id)
     stats = w.stats
     return {
         "id": t.id, "wrestler_id": w.id, "name": w.name, "age": w.age, "status": t.status,
@@ -392,9 +392,9 @@ def _row(db: Session, t: TraineeDB) -> dict:
     }
 
 
-def view(db: Session, world: WorldDB, federation_id: str) -> dict:
-    s = _school(db, world.id, federation_id)
-    fed = _fed(db, world, federation_id)
+async def view(db: AsyncSession, world: WorldDB, federation_id: str) -> dict:
+    s = await _school(db, world.id, federation_id)
+    fed = await _fed(db, world, federation_id)
     base = {
         "budget": fed.budget or 0,
         "levels": [{"level": k, **v} for k, v in LEVELS.items()],
@@ -404,8 +404,8 @@ def view(db: Session, world: WorldDB, federation_id: str) -> dict:
     }
     if s is None:
         return {**base, "school": None, "scouted": [], "enrolled": [], "alumni": [], "coaches": []}
-    coach = db.get(GameWrestlerDB, s.coach_id) if s.coach_id else None
-    rows = list(db.scalars(select(TraineeDB).where(TraineeDB.world_id == world.id, TraineeDB.federation_id == federation_id, TraineeDB.status.in_(("scouted", "enrolled", "called_up"))).order_by(TraineeDB.scouted_date.desc(), TraineeDB.id)).all())
+    coach = await db.get(GameWrestlerDB, s.coach_id) if s.coach_id else None
+    rows = list((await db.scalars(select(TraineeDB).where(TraineeDB.world_id == world.id, TraineeDB.federation_id == federation_id, TraineeDB.status.in_(("scouted", "enrolled", "called_up"))).order_by(TraineeDB.scouted_date.desc(), TraineeDB.id))).all())
     today = world.current_game_date
     next_trip = _days_after(s.last_scouted_date, SCOUT_COOLDOWN_DAYS) if s.last_scouted_date else today
     return {
@@ -414,10 +414,10 @@ def view(db: Session, world: WorldDB, federation_id: str) -> dict:
                    "weekly": LEVELS[s.level]["weekly"], "opened": s.opened_date, "graduates": s.graduates or 0,
                    "coach": {"id": coach.id, "name": coach.name, "retired": not coach.is_active} if coach else None,
                    "next_trip": max(next_trip, today)},
-        "scouted": [_row(db, t) for t in rows if t.status == "scouted"],
-        "enrolled": [_row(db, t) for t in rows if t.status == "enrolled"],
-        "alumni": [_row(db, t) for t in rows if t.status == "called_up"][:10],
+        "scouted": [await _row(db, t) for t in rows if t.status == "scouted"],
+        "enrolled": [await _row(db, t) for t in rows if t.status == "enrolled"],
+        "alumni": [await _row(db, t) for t in rows if t.status == "called_up"][:10],
         "coaches": [{"id": w.id, "name": w.name, "retired": not w.is_active,
                      "psychology": w.stats.psychology if w.stats else 0}
-                    for w in coach_candidates(db, world, federation_id)][:20],
+                    for w in await coach_candidates(db, world, federation_id)][:20],
     }

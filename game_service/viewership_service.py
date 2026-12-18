@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import List, Tuple
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.game_models import (
     GameFederationDB,
@@ -42,13 +42,13 @@ class ShowDrawContext:
     rivalry_pairs: set
 
 
-def load_show_draw_context(db: Session, show: ShowDB) -> ShowDrawContext:
-    segments = list(db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == "match", ShowSegmentDB.match_id.isnot(None)).order_by(ShowSegmentDB.position)).all())
+async def load_show_draw_context(db: AsyncSession, show: ShowDB) -> ShowDrawContext:
+    segments = list((await db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == "match", ShowSegmentDB.match_id.isnot(None)).order_by(ShowSegmentDB.position))).all())
     match_ids = {s.match_id for s in segments}
-    matches = {m.id: m for m in list(db.scalars(select(MatchDB).where(MatchDB.id.in_(match_ids))).all())} if match_ids else {}
+    matches = {m.id: m for m in list((await db.scalars(select(MatchDB).where(MatchDB.id.in_(match_ids)))).all())} if match_ids else {}
     participants = defaultdict(list)
     if match_ids:
-        for p in list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id.in_(match_ids))).all()):
+        for p in list((await db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id.in_(match_ids)))).all()):
             participants[p.match_id].append(p)
     wrestler_ids = {p.wrestler_id for ps in participants.values() for p in ps}
     wrestlers = {}
@@ -56,10 +56,10 @@ def load_show_draw_context(db: Session, show: ShowDB) -> ShowDrawContext:
     high_rivalry_ids = set()
     rivalry_pairs = set()
     if wrestler_ids:
-        wrestlers = {w.id: w for w in list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids))).all())}
-        title_counts = dict(list(db.execute(select(ChampionshipDB.current_holder_id, func.count(ChampionshipDB.id)).where(ChampionshipDB.current_holder_id.in_(wrestler_ids), ChampionshipDB.is_active.is_(True)).group_by(ChampionshipDB.current_holder_id)).all()))
-        relationships = list(db.scalars(select(WrestlerRelationshipDB).where(or_(WrestlerRelationshipDB.wrestler1_id.in_(wrestler_ids),
-                WrestlerRelationshipDB.wrestler2_id.in_(wrestler_ids)), WrestlerRelationshipDB.rivalry_heat > 30)).all())
+        wrestlers = {w.id: w for w in list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids)))).all())}
+        title_counts = dict(list((await db.execute(select(ChampionshipDB.current_holder_id, func.count(ChampionshipDB.id)).where(ChampionshipDB.current_holder_id.in_(wrestler_ids), ChampionshipDB.is_active.is_(True)).group_by(ChampionshipDB.current_holder_id))).all()))
+        relationships = list((await db.scalars(select(WrestlerRelationshipDB).where(or_(WrestlerRelationshipDB.wrestler1_id.in_(wrestler_ids),
+                WrestlerRelationshipDB.wrestler2_id.in_(wrestler_ids)), WrestlerRelationshipDB.rivalry_heat > 30))).all())
         for rel in relationships:
             pair = (rel.wrestler1_id, rel.wrestler2_id)
             rivalry_pairs.add(frozenset(pair))
@@ -73,8 +73,8 @@ def load_show_draw_context(db: Session, show: ShowDB) -> ShowDrawContext:
 # 1. Wrestler draw rating
 # ---------------------------------------------------------------------------
 
-def calculate_wrestler_draw(
-    db: Session, wrestler_id: str, context: ShowDrawContext = None,
+async def calculate_wrestler_draw(
+    db: AsyncSession, wrestler_id: str, context: ShowDrawContext = None,
 ) -> float:
     """Return a draw rating (0-100) representing how many fans a wrestler brings.
 
@@ -87,7 +87,7 @@ def calculate_wrestler_draw(
     """
     wrestler = (
         context.wrestlers.get(wrestler_id) if context is not None
-        else db.get(GameWrestlerDB, wrestler_id)
+        else await db.get(GameWrestlerDB, wrestler_id)
     )
     if wrestler is None:
         logger.warning("calculate_wrestler_draw: wrestler %s not found", wrestler_id)
@@ -98,7 +98,7 @@ def calculate_wrestler_draw(
     # Title bonus: +10 per active championship held
     titles_held = (
         context.title_counts.get(wrestler_id, 0) if context is not None
-        else (db.scalar(select(func.count()).select_from(ChampionshipDB).where(ChampionshipDB.current_holder_id == wrestler_id, ChampionshipDB.is_active.is_(True))) or 0)
+        else (await db.scalar(select(func.count()).select_from(ChampionshipDB).where(ChampionshipDB.current_holder_id == wrestler_id, ChampionshipDB.is_active.is_(True))) or 0)
     )
     draw += titles_held * 10
 
@@ -112,10 +112,10 @@ def calculate_wrestler_draw(
     # Rivalry heat bonus: +5 if any relationship has rivalry_heat > 50
     high_rivalry = (
         wrestler_id in context.high_rivalry_ids if context is not None
-        else db.scalars(select(WrestlerRelationshipDB).where(or_(
+        else (await db.scalars(select(WrestlerRelationshipDB).where(or_(
                 WrestlerRelationshipDB.wrestler1_id == wrestler_id,
                 WrestlerRelationshipDB.wrestler2_id == wrestler_id,
-            ), WrestlerRelationshipDB.rivalry_heat > 50)).first()
+            ), WrestlerRelationshipDB.rivalry_heat > 50))).first()
     )
     if high_rivalry:
         draw += 5
@@ -128,8 +128,8 @@ def calculate_wrestler_draw(
 # 2. Card drawing power
 # ---------------------------------------------------------------------------
 
-def calculate_card_draw(
-    db: Session, show: ShowDB, context: ShowDrawContext = None,
+async def calculate_card_draw(
+    db: AsyncSession, show: ShowDB, context: ShowDrawContext = None,
 ) -> float:
     """Return overall card drawing power on a 0-100 scale.
 
@@ -138,7 +138,7 @@ def calculate_card_draw(
     - A +5 bonus is added if any match features opponents with rivalry_heat > 30.
     """
     if context is None:
-        context = load_show_draw_context(db, show)
+        context = await load_show_draw_context(db, show)
     match_segments = context.segments
 
     if not match_segments:
@@ -164,7 +164,7 @@ def calculate_card_draw(
         participant_ids = [p.wrestler_id for p in participants]
 
         for p in participants:
-            draw = calculate_wrestler_draw(db, p.wrestler_id, context)
+            draw = await calculate_wrestler_draw(db, p.wrestler_id, context)
             weighted_draws.append(draw * weight * title_mult)
 
         # Check rivalry heat between any pair of participants in this match
@@ -194,7 +194,7 @@ def calculate_card_draw(
                 pids = [p.wrestler_id for p in context.participants[match.id]]
                 all_wrestler_ids.extend(pids)
         if all_wrestler_ids:
-            buzz = get_viral_buzz_bonus(db, show.world_id, show.game_date, all_wrestler_ids)
+            buzz = await get_viral_buzz_bonus(db, show.world_id, show.game_date, all_wrestler_ids)
             card_draw *= (1.0 + buzz)
     except Exception:
         pass  # Social media system is optional
@@ -206,8 +206,8 @@ def calculate_card_draw(
 # 3. TV rating
 # ---------------------------------------------------------------------------
 
-def calculate_tv_rating(
-    db: Session, show: ShowDB, fed: GameFederationDB,
+async def calculate_tv_rating(
+    db: AsyncSession, show: ShowDB, fed: GameFederationDB,
     context: ShowDrawContext = None,
 ) -> float:
     """Calculate a realistic TV rating (roughly 0.3 - 5.0+).
@@ -219,7 +219,7 @@ def calculate_tv_rating(
       - Recent show quality trend (last 4 shows)
       - Small random variance
     """
-    card_draw = calculate_card_draw(db, show, context)
+    card_draw = await calculate_card_draw(db, show, context)
 
     base = fed.prestige / 35.0
     card_factor = (card_draw / 100.0) * 0.6
@@ -227,7 +227,7 @@ def calculate_tv_rating(
 
     # Recent trend: average overall_rating of last 4 completed shows
     recent_shows = (
-        list(db.scalars(select(ShowDB).where(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(True), ShowDB.overall_rating.isnot(None), ShowDB.id != show.id).order_by(ShowDB.game_date.desc()).limit(4)).all())
+        list((await db.scalars(select(ShowDB).where(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(True), ShowDB.overall_rating.isnot(None), ShowDB.id != show.id).order_by(ShowDB.game_date.desc()).limit(4))).all())
     )
     if recent_shows:
         avg_rating = sum(s.overall_rating for s in recent_shows) / len(recent_shows)
@@ -245,8 +245,8 @@ def calculate_tv_rating(
 # 4. Attendance, ticket price, gate revenue
 # ---------------------------------------------------------------------------
 
-def calculate_attendance(
-    db: Session,
+async def calculate_attendance(
+    db: AsyncSession,
     show: ShowDB,
     fed: GameFederationDB,
     card_draw: float,
@@ -278,7 +278,7 @@ def calculate_attendance(
 
     # The business office's ticket prices: cheap seats fill, dear seats pay.
     from game_service import business_office
-    levers = business_office.ticket_levers(db, fed.id if fed else None)
+    levers = await business_office.ticket_levers(db, fed.id if fed else None)
 
     fill_rate = base_fill + card_bonus + momentum_bonus + event_bonus + regional_bonus + noise + levers["fill"]
     fill_rate = min(1.0, max(loyalty_floor, fill_rate))
@@ -301,8 +301,8 @@ def calculate_attendance(
 # 5. PPV buys
 # ---------------------------------------------------------------------------
 
-def calculate_ppv_buys(
-    db: Session,
+async def calculate_ppv_buys(
+    db: AsyncSession,
     show: ShowDB,
     fed: GameFederationDB,
     card_draw: float,
@@ -316,22 +316,22 @@ def calculate_ppv_buys(
     # Main-event rivalry heat bonus
     main_event_heat_bonus = 1.0
     last_match_seg = (
-        db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == "match", ShowSegmentDB.match_id.isnot(None)).order_by(ShowSegmentDB.position.desc())).first()
+        (await db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == "match", ShowSegmentDB.match_id.isnot(None)).order_by(ShowSegmentDB.position.desc()))).first()
     )
     if last_match_seg is not None:
         participants = (
-            list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == last_match_seg.match_id)).all())
+            list((await db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == last_match_seg.match_id))).all())
         )
         wrestler_ids = [p.wrestler_id for p in participants]
         max_heat = 0
         for i in range(len(wrestler_ids)):
             for j in range(i + 1, len(wrestler_ids)):
-                rel = db.scalars(select(WrestlerRelationshipDB).where(or_(
+                rel = (await db.scalars(select(WrestlerRelationshipDB).where(or_(
                         (WrestlerRelationshipDB.wrestler1_id == wrestler_ids[i])
                         & (WrestlerRelationshipDB.wrestler2_id == wrestler_ids[j]),
                         (WrestlerRelationshipDB.wrestler1_id == wrestler_ids[j])
                         & (WrestlerRelationshipDB.wrestler2_id == wrestler_ids[i]),
-                    ))).first()
+                    )))).first()
                 if rel is not None and rel.rivalry_heat > max_heat:
                     max_heat = rel.rivalry_heat
 
@@ -349,7 +349,7 @@ def calculate_ppv_buys(
 # 6. Post-show federation fanbase update
 # ---------------------------------------------------------------------------
 
-def update_federation_fanbase(db: Session, fed: GameFederationDB, show: ShowDB) -> None:
+async def update_federation_fanbase(db: AsyncSession, fed: GameFederationDB, show: ShowDB) -> None:
     """Adjust federation prestige based on show performance.
 
     Called after every completed show to make prestige dynamic.
@@ -380,7 +380,7 @@ def update_federation_fanbase(db: Session, fed: GameFederationDB, show: ShowDB) 
     # TV rating vs recent average
     if show.tv_rating is not None:
         recent_shows = (
-            list(db.scalars(select(ShowDB).where(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(True), ShowDB.tv_rating.isnot(None), ShowDB.id != show.id).order_by(ShowDB.game_date.desc()).limit(4)).all())
+            list((await db.scalars(select(ShowDB).where(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(True), ShowDB.tv_rating.isnot(None), ShowDB.id != show.id).order_by(ShowDB.game_date.desc()).limit(4))).all())
         )
         if recent_shows:
             avg_tv = sum(s.tv_rating for s in recent_shows) / len(recent_shows)

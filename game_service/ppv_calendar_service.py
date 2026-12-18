@@ -18,13 +18,13 @@ import random
 import logging
 from datetime import datetime, timedelta
 from typing import List, Optional
-from sqlalchemy.orm import Session
 
 from models.game_models import (
     ChampionshipDB, PPVEventDB, BookingVisionDB, GameFederationDB,
     GameWrestlerDB, ShowDB, WorldDB, WrestlerPushDB,
 )
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -58,8 +58,8 @@ PPV_THEMES = [
 ]
 
 
-def list_announced_ppvs(db: Session, world: WorldDB) -> list[dict]:
-    events = list(db.execute(select(PPVEventDB, GameFederationDB.name).join(GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id).where(PPVEventDB.world_id == world.id, GameFederationDB.world_id == world.id, PPVEventDB.scheduled_date >= world.current_game_date, PPVEventDB.show_id.is_(None), PPVEventDB.is_completed.is_(False)).order_by(PPVEventDB.scheduled_date, PPVEventDB.name, PPVEventDB.id)).all())
+async def list_announced_ppvs(db: AsyncSession, world: WorldDB) -> list[dict]:
+    events = list((await db.execute(select(PPVEventDB, GameFederationDB.name).join(GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id).where(PPVEventDB.world_id == world.id, GameFederationDB.world_id == world.id, PPVEventDB.scheduled_date >= world.current_game_date, PPVEventDB.show_id.is_(None), PPVEventDB.is_completed.is_(False)).order_by(PPVEventDB.scheduled_date, PPVEventDB.name, PPVEventDB.id))).all())
     cards = {}
     wrestler_ids = set()
     for event, _ in events:
@@ -75,7 +75,7 @@ def list_announced_ppvs(db: Session, world: WorldDB) -> list[dict]:
         for match, _ in card:
             wrestler_ids.update(match["wrestler_ids"])
 
-    names = dict(list(db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.world_id == world.id, GameWrestlerDB.id.in_(wrestler_ids))).all())) if wrestler_ids else {}
+    names = dict(list((await db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.world_id == world.id, GameWrestlerDB.id.in_(wrestler_ids)))).all())) if wrestler_ids else {}
     return [
         {
             "id": event.id,
@@ -98,8 +98,8 @@ def list_announced_ppvs(db: Session, world: WorldDB) -> list[dict]:
     ]
 
 
-def validate_ppv_announcement(
-    db: Session, world: WorldDB, federation_id: str, name: str, scheduled_date: str,
+async def validate_ppv_announcement(
+    db: AsyncSession, world: WorldDB, federation_id: str, name: str, scheduled_date: str,
     *, exclude_event_id: str | None = None,
 ) -> str:
     from game_service.show_service import validate_show_date
@@ -115,15 +115,15 @@ def validate_ppv_announcement(
     )
     if exclude_event_id is not None:
         announcements = announcements.where(PPVEventDB.id != exclude_event_id)
-    if db.execute(announcements).first() or db.execute(select(ShowDB.id).filter_by(world_id=world.id, federation_id=federation_id, name=name, game_date=scheduled_date, show_type="ppv")).first():
+    if (await db.execute(announcements)).first() or (await db.execute(select(ShowDB.id).filter_by(world_id=world.id, federation_id=federation_id, name=name, game_date=scheduled_date, show_type="ppv"))).first():
         raise ValueError("A PPV with that name is already scheduled for that date")
     return name
 
 
-def schedule_ppv(
-    db: Session, world: WorldDB, federation_id: str, name: str, theme: str | None, scheduled_date: str,
+async def schedule_ppv(
+    db: AsyncSession, world: WorldDB, federation_id: str, name: str, theme: str | None, scheduled_date: str,
 ) -> PPVEventDB:
-    name = validate_ppv_announcement(db, world, federation_id, name, scheduled_date)
+    name = await validate_ppv_announcement(db, world, federation_id, name, scheduled_date)
     theme = theme.strip() if theme else None
     if theme and len(theme) > 50:
         raise ValueError("PPV theme must be at most 50 characters")
@@ -132,7 +132,7 @@ def schedule_ppv(
         scheduled_date=scheduled_date,
     )
     db.add(event)
-    db.flush()
+    await db.flush()
     return event
 
 
@@ -140,8 +140,8 @@ def schedule_ppv(
 # Calendar generation
 # ---------------------------------------------------------------------------
 
-def generate_ppv_calendar(
-    db: Session,
+async def generate_ppv_calendar(
+    db: AsyncSession,
     federation: GameFederationDB,
     year_start_date: str,
 ) -> List[PPVEventDB]:
@@ -221,7 +221,7 @@ def generate_ppv_calendar(
         db.add(ppv)
         ppvs.append(ppv)
 
-    db.flush()
+    await db.flush()
     logger.info(
         "Generated %d PPV events for %s (crown jewel: %s)",
         len(ppvs), federation.short_name or federation.name, crown_jewel_name,
@@ -233,10 +233,10 @@ def generate_ppv_calendar(
 # Build cycle management
 # ---------------------------------------------------------------------------
 
-def get_next_ppv(db: Session, federation_id: str, current_date: str) -> Optional[PPVEventDB]:
+async def get_next_ppv(db: AsyncSession, federation_id: str, current_date: str) -> Optional[PPVEventDB]:
     """Get the next upcoming PPV for a federation."""
     return (
-        db.scalars(select(PPVEventDB).where(PPVEventDB.federation_id == federation_id, PPVEventDB.scheduled_date > current_date, PPVEventDB.is_completed.is_(False)).order_by(PPVEventDB.scheduled_date)).first()
+        (await db.scalars(select(PPVEventDB).where(PPVEventDB.federation_id == federation_id, PPVEventDB.scheduled_date > current_date, PPVEventDB.is_completed.is_(False)).order_by(PPVEventDB.scheduled_date))).first()
     )
 
 
@@ -263,7 +263,7 @@ def is_go_home_week(current_date: str, ppv_date: str) -> bool:
 # ---------------------------------------------------------------------------
 
 def pencil_in_ppv_match(
-    db: Session,
+    db: AsyncSession,
     ppv: PPVEventDB,
     wrestler_ids: List[str],
     match_type: str = "singles",
@@ -310,8 +310,8 @@ def ink_ppv_match(ppv: PPVEventDB, wrestler_ids: List[str]):
             return
 
 
-def plan_ppv_card_from_vision(
-    db: Session,
+async def plan_ppv_card_from_vision(
+    db: AsyncSession,
     ppv: PPVEventDB,
     vision: BookingVisionDB,
 ):
@@ -332,7 +332,7 @@ def plan_ppv_card_from_vision(
             wrestler_ids = [holder, challengers[0]]
         elif not holder and len(challengers) >= 2:
             # The booking vision may still show a vacancy after TV crowns a champion.
-            championship = db.get(ChampionshipDB, champ_id)
+            championship = await db.get(ChampionshipDB, champ_id)
             if not championship or championship.current_holder_id is not None:
                 continue
             wrestler_ids = challengers[:2]
@@ -390,7 +390,7 @@ def plan_ppv_card_from_vision(
     used.update(me.get("wrestler_ids", []))
 
     # Get upper midcard and midcard wrestlers for undercard
-    upper = list(db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == ppv.federation_id, WrestlerPushDB.push_tier.in_(["upper_midcard", "midcard"]))).all())
+    upper = list((await db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == ppv.federation_id, WrestlerPushDB.push_tier.in_(["upper_midcard", "midcard"])))).all())
 
     available = [p.wrestler_id for p in upper if p.wrestler_id not in used]
     random.shuffle(available)
@@ -404,7 +404,7 @@ def plan_ppv_card_from_vision(
         )
 
     db.add(ppv)
-    db.flush()
+    await db.flush()
     logger.info("Planned card for PPV %s: %d matches", ppv.name,
                 len(ppv.planned_matches or []) + (1 if ppv.planned_main_event else 0))
 
@@ -413,15 +413,15 @@ def plan_ppv_card_from_vision(
 # Annual rollover
 # ---------------------------------------------------------------------------
 
-def rollover_ppv_calendar(
-    db: Session,
+async def rollover_ppv_calendar(
+    db: AsyncSession,
     federation: GameFederationDB,
     new_year_start: str,
 ):
     """Generate the new year's PPVs unless its generated crown jewel already exists."""
-    existing_crown_jewel = db.execute(select(PPVEventDB.id).where(PPVEventDB.federation_id == federation.id, PPVEventDB.scheduled_date.startswith(new_year_start[:5]), PPVEventDB.is_crown_jewel.is_(True))).first()
+    existing_crown_jewel = (await db.execute(select(PPVEventDB.id).where(PPVEventDB.federation_id == federation.id, PPVEventDB.scheduled_date.startswith(new_year_start[:5]), PPVEventDB.is_crown_jewel.is_(True)))).first()
 
     if existing_crown_jewel is not None:
         return
 
-    return generate_ppv_calendar(db, federation, new_year_start)
+    return await generate_ppv_calendar(db, federation, new_year_start)

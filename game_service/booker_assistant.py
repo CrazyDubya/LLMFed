@@ -23,7 +23,6 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.orm import Session
 
 from game_service import llm_policy
 from models.core_models import WorldDB, WorldStateDB
@@ -32,6 +31,7 @@ from models.game_models import (
 )
 from models.social_models import StorylineDB, StorylineParticipantDB
 from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 FEATURE = "booker_assistant"
 MAX_QUESTION = 500
@@ -81,15 +81,15 @@ def _own_topics(question: str, lookups) -> List[str]:
 # Read-only lookups
 # ---------------------------------------------------------------------------
 
-def _roster(db: Session, fed_id: str) -> List[GameWrestlerDB]:
-    ids = [c.wrestler_id for c in db.execute(select(ContractDB.wrestler_id).where(ContractDB.federation_id == fed_id, ContractDB.status == "active"))]
+async def _roster(db: AsyncSession, fed_id: str) -> List[GameWrestlerDB]:
+    ids = [c.wrestler_id for c in await db.execute(select(ContractDB.wrestler_id).where(ContractDB.federation_id == fed_id, ContractDB.status == "active"))]
     if not ids:
         return []
-    return list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(ids), GameWrestlerDB.is_active.isnot(False))).all())
+    return list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(ids), GameWrestlerDB.is_active.isnot(False)))).all())
 
 
-def _ratings(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
-    shows = (list(db.scalars(select(ShowDB).where(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(True)).order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).limit(6)).all()))
+async def _ratings(db: AsyncSession, fed: GameFederationDB) -> Dict[str, Any]:
+    shows = (list((await db.scalars(select(ShowDB).where(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(True)).order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).limit(6))).all()))
     rows = [{"show": s.name, "date": s.game_date, "type": s.show_type, "rating": s.overall_rating,
              "tv_rating": s.tv_rating, "attendance": s.attendance} for s in shows]
     lines = []
@@ -105,7 +105,7 @@ def _ratings(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
         lines.append(f"Only one rated show so far: {rated[0].name} at {rated[0].overall_rating} stars.")
     else:
         lines.append("No shows have been rated yet.")
-    roster = _roster(db, fed.id)
+    roster = await _roster(db, fed.id)
     hurt = [w for w in roster if w.is_injured]
     top = sorted(roster, key=lambda w: (w.popularity or 0), reverse=True)[:5]
     hurt_top = [w.name for w in top if w.is_injured]
@@ -117,9 +117,9 @@ def _ratings(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
     return {"lines": lines, "shows": rows}
 
 
-def _contenders(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
-    roster = _roster(db, fed.id)
-    titles = list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active.isnot(False))).all())
+async def _contenders(db: AsyncSession, fed: GameFederationDB) -> Dict[str, Any]:
+    roster = await _roster(db, fed.id)
+    titles = list((await db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active.isnot(False)))).all())
     holders = {t.current_holder_id for t in titles if t.current_holder_id}
     names = {w.id: w.name for w in roster}
     lines = []
@@ -139,25 +139,25 @@ def _contenders(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
     return {"lines": lines, "contenders": contenders}
 
 
-def _plan(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
+async def _plan(db: AsyncSession, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
     from game_service.ppv_calendar_service import get_next_ppv
     lines = []
-    ppv = get_next_ppv(db, fed.id, world.current_game_date)
+    ppv = await get_next_ppv(db, fed.id, world.current_game_date)
     if ppv:
         days = (datetime.fromisoformat(ppv.scheduled_date) - datetime.fromisoformat(world.current_game_date)).days
         lines.append(f"Next PPV: {ppv.name} on {ppv.scheduled_date}, {days} days away.")
-    feuds = (list(db.scalars(select(StorylineDB).where(StorylineDB.federation_id == fed.id, StorylineDB.status == "active").order_by(StorylineDB.heat.desc()).limit(4)).all()))
+    feuds = (list((await db.scalars(select(StorylineDB).where(StorylineDB.federation_id == fed.id, StorylineDB.status == "active").order_by(StorylineDB.heat.desc()).limit(4))).all()))
     for s in feuds:
-        who = [n for (n,) in db.execute(select(GameWrestlerDB.name).join(StorylineParticipantDB, StorylineParticipantDB.wrestler_id == GameWrestlerDB.id).where(StorylineParticipantDB.storyline_id == s.id, StorylineParticipantDB.left_date.is_(None)))]
+        who = [n for (n,) in await db.execute(select(GameWrestlerDB.name).join(StorylineParticipantDB, StorylineParticipantDB.wrestler_id == GameWrestlerDB.id).where(StorylineParticipantDB.storyline_id == s.id, StorylineParticipantDB.left_date.is_(None)))]
         lines.append(f"Feud: {s.name} ({' vs '.join(who) or 'no one left in it'}), heat {s.heat}.")
     if not feuds:
         lines.append("No active feuds. A PPV with nothing built tends to rate lower.")
-    show = (db.scalars(select(ShowDB).where(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(False), ShowDB.game_date >= world.current_game_date).order_by(ShowDB.game_date, ShowDB.id)).first())
+    show = ((await db.scalars(select(ShowDB).where(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(False), ShowDB.game_date >= world.current_game_date).order_by(ShowDB.game_date, ShowDB.id))).first())
     proposal = None
     if show:
         from game_service import card_draft_service
         try:
-            draft = card_draft_service.draft(db, show)
+            draft = await card_draft_service.draft(db, show)
         except ValueError as e:
             lines.append(f"Next show {show.name} on {show.game_date}: {e}")
         else:
@@ -171,8 +171,8 @@ def _plan(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
     return {"lines": lines, "proposal": proposal}
 
 
-def _health(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
-    roster = _roster(db, fed.id)
+async def _health(db: AsyncSession, fed: GameFederationDB) -> Dict[str, Any]:
+    roster = await _roster(db, fed.id)
     lines = []
     hurt = [w for w in roster if w.is_injured]
     if hurt:
@@ -189,41 +189,41 @@ def _health(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
     return {"lines": lines}
 
 
-def _contracts(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
-    rows = (list(db.execute(select(ContractDB, GameWrestlerDB.name).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", ContractDB.end_date.isnot(None)).order_by(ContractDB.end_date).limit(5)).all()))
+async def _contracts(db: AsyncSession, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
+    rows = (list((await db.execute(select(ContractDB, GameWrestlerDB.name).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", ContractDB.end_date.isnot(None)).order_by(ContractDB.end_date).limit(5))).all()))
     lines = [f"{name}: contract ends {c.end_date}, ${c.salary_weekly:,.0f} a week." for c, name in rows]
     return {"lines": lines or ["No contracts have an end date coming up."]}
 
 
-def _money(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
+async def _money(db: AsyncSession, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
     lines = [f"Bank: ${fed.budget or 0:,.0f}. Last week's costs: ${fed.weekly_expenses or 0:,.0f}."]
     from game_service import business_office
-    office = business_office.row(db, fed.id)
+    office = await business_office.row(db, fed.id)
     if office and office.last_week:
         lines.append(f"Net for the week to {office.last_week['date']}: ${office.last_week['net']:,.0f}.")
     if office and office.tv_contract:
         c = office.tv_contract
         lines.append(f"TV: {c['network']} at ${c['weekly_fee']:,.0f} a week, floor {c['min_rating']}.")
     else:
-        lines.append(f"No TV deal. Networks value your slot near ${business_office.market_value(db, fed):,.0f} a week.")
+        lines.append(f"No TV deal. Networks value your slot near ${await business_office.market_value(db, fed):,.0f} a week.")
     return {"lines": lines}
 
 
-def gather(db: Session, world: WorldDB, fed: GameFederationDB, topics: List[str]) -> Dict[str, Any]:
+async def gather(db: AsyncSession, world: WorldDB, fed: GameFederationDB, topics: List[str]) -> Dict[str, Any]:
     facts: Dict[str, Any] = {}
     for topic in topics:
         if topic == "ratings":
-            facts[topic] = _ratings(db, fed)
+            facts[topic] = await _ratings(db, fed)
         elif topic == "contenders":
-            facts[topic] = _contenders(db, fed)
+            facts[topic] = await _contenders(db, fed)
         elif topic == "plan":
-            facts[topic] = _plan(db, world, fed)
+            facts[topic] = await _plan(db, world, fed)
         elif topic == "health":
-            facts[topic] = _health(db, fed)
+            facts[topic] = await _health(db, fed)
         elif topic == "contracts":
-            facts[topic] = _contracts(db, world, fed)
+            facts[topic] = await _contracts(db, world, fed)
         elif topic == "money":
-            facts[topic] = _money(db, world, fed)
+            facts[topic] = await _money(db, world, fed)
     return facts
 
 
@@ -259,7 +259,7 @@ def _clean(text: str) -> str:
     return re.sub(r"</?(facts|question)>", "", text, flags=re.I)
 
 
-def ask(db: Session, world: WorldDB, fed: GameFederationDB, question: str,
+async def ask(db: AsyncSession, world: WorldDB, fed: GameFederationDB, question: str,
         viewer_user_id: Optional[str] = None) -> Dict[str, Any]:
     question = (question or "").strip()
     if not question:
@@ -268,11 +268,11 @@ def ask(db: Session, world: WorldDB, fed: GameFederationDB, question: str,
         raise ValueError(f"Keep the question under {MAX_QUESTION} characters.")
     from game_service import assistant_lookups
     topics = topics_for(question)
-    picks = assistant_lookups.plan(db, world, question, topics)
+    picks = await assistant_lookups.plan(db, world, question, topics)
     if llm_policy.allowed(FEATURE):
-        picks += assistant_lookups.ai_picks(db, world, question, FEATURE)
-    lookups = assistant_lookups.run(db, world, fed, picks, viewer_user_id)
-    facts = gather(db, world, fed, _own_topics(question, lookups))
+        picks += await assistant_lookups.ai_picks(db, world, question, FEATURE)
+    lookups = await assistant_lookups.run(db, world, fed, picks, viewer_user_id)
+    facts = await gather(db, world, fed, _own_topics(question, lookups))
     plain = "\n\n".join(p for p in (plain_lookups(lookups), plain_answer(facts)) if p)
     answer, by_ai = plain, False
     if llm_policy.allowed(FEATURE):
@@ -293,12 +293,12 @@ def ask(db: Session, world: WorldDB, fed: GameFederationDB, question: str,
         "game_date": world.current_game_date,
         "asked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
-    _remember(db, world.id, fed.id, entry)
+    await _remember(db, world.id, fed.id, entry)
     return entry
 
 
-def _remember(db: Session, world_id: str, fed_id: str, entry: Dict[str, Any]) -> None:
-    row = db.scalars(select(WorldStateDB).filter_by(world_id=world_id, key=_key(fed_id))).first()
+async def _remember(db: AsyncSession, world_id: str, fed_id: str, entry: Dict[str, Any]) -> None:
+    row = (await db.scalars(select(WorldStateDB).filter_by(world_id=world_id, key=_key(fed_id)))).first()
     kept = dict(entry)
     if kept.get("proposal"):
         # The card itself goes stale as the world moves; keep only where it pointed.
@@ -313,10 +313,10 @@ def _remember(db: Session, world_id: str, fed_id: str, entry: Dict[str, Any]) ->
         db.add(WorldStateDB(world_id=world_id, key=_key(fed_id), value={"entries": history}))
 
 
-def history(db: Session, world_id: str, fed_id: str) -> List[Dict[str, Any]]:
-    row = db.scalars(select(WorldStateDB).filter_by(world_id=world_id, key=_key(fed_id))).first()
+async def history(db: AsyncSession, world_id: str, fed_id: str) -> List[Dict[str, Any]]:
+    row = (await db.scalars(select(WorldStateDB).filter_by(world_id=world_id, key=_key(fed_id)))).first()
     return list((row.value or {}).get("entries", [])) if row else []
 
 
-def clear(db: Session, world_id: str, fed_id: str) -> None:
-    db.execute(delete(WorldStateDB).filter_by(world_id=world_id, key=_key(fed_id))).rowcount
+async def clear(db: AsyncSession, world_id: str, fed_id: str) -> None:
+    (await db.execute(delete(WorldStateDB).filter_by(world_id=world_id, key=_key(fed_id)))).rowcount

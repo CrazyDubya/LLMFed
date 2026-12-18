@@ -9,7 +9,6 @@ from __future__ import annotations
 from datetime import date
 from typing import Dict, List, Optional
 
-from sqlalchemy.orm import Session
 
 from game_service.live_show_service import _competitors, _segment_title
 from models.game_models import (
@@ -17,15 +16,16 @@ from models.game_models import (
     ShowSegmentDB,
 )
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 UNDERCARD_ON_POSTER = 5
 
 
-def _names(db: Session, ids) -> Dict[str, str]:
+async def _names(db: AsyncSession, ids) -> Dict[str, str]:
     ids = {i for i in ids if i}
     if not ids:
         return {}
-    return {w.id: w.name for w in list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(ids))).all())}
+    return {w.id: w.name for w in list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(ids)))).all())}
 
 
 def _days(start: Optional[str], end: Optional[str]) -> Optional[int]:
@@ -43,15 +43,15 @@ def _status(show: ShowDB) -> str:
     return "upcoming"
 
 
-def show_page(db: Session, show: ShowDB) -> Dict:
-    fed = db.get(GameFederationDB, show.federation_id)
+async def show_page(db: AsyncSession, show: ShowDB) -> Dict:
+    fed = await db.get(GameFederationDB, show.federation_id)
     status = _status(show)
     played = status == "completed"
-    segments = (list(db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id).order_by(ShowSegmentDB.position, ShowSegmentDB.id)).all()))
-    matches = {m.id: m for m in list(db.scalars(select(MatchDB).where(MatchDB.id.in_([s.match_id for s in segments if s.match_id]))).all())} if segments else {}
-    parts = {mid: _competitors(db, mid) for mid in matches}
-    names = _names(db, [p.wrestler_id for ps in parts.values() for p in ps])
-    titles = {c.id: c.name for c in list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.id.in_([m.championship_id for m in matches.values() if m.championship_id]))).all())} \
+    segments = (list((await db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id).order_by(ShowSegmentDB.position, ShowSegmentDB.id))).all()))
+    matches = {m.id: m for m in list((await db.scalars(select(MatchDB).where(MatchDB.id.in_([s.match_id for s in segments if s.match_id])))).all())} if segments else {}
+    parts = {mid: await _competitors(db, mid) for mid in matches}
+    names = await _names(db, [p.wrestler_id for ps in parts.values() for p in ps])
+    titles = {c.id: c.name for c in list((await db.scalars(select(ChampionshipDB).where(ChampionshipDB.id.in_([m.championship_id for m in matches.values() if m.championship_id])))).all())} \
         if matches else {}
 
     rows: List[Dict] = []
@@ -59,7 +59,7 @@ def show_page(db: Session, show: ShowDB) -> Dict:
         m = matches.get(seg.match_id) if seg.match_id else None
         row = {
             "segment_id": seg.id, "position": seg.position, "type": seg.segment_type,
-            "title": _segment_title(db, seg, names),
+            "title": await _segment_title(db, seg, names),
             "championship_id": m.championship_id if m and m.is_title_match else None,
             "championship": titles.get(m.championship_id) if m and m.is_title_match else None,
             "names": [names.get(p.wrestler_id, "Unknown") for p in parts.get(m.id, [])] if m else [],
@@ -77,8 +77,8 @@ def show_page(db: Session, show: ShowDB) -> Dict:
     title_changes: List[Dict] = []
     star = None
     if played:
-        reigns = (list(db.execute(select(ChampionshipHistoryDB, ChampionshipDB).join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id).where(ChampionshipDB.federation_id == show.federation_id, ChampionshipHistoryDB.reign_start == show.game_date)).all()))
-        champ_names = _names(db, [r.wrestler_id for r, _c in reigns])
+        reigns = (list((await db.execute(select(ChampionshipHistoryDB, ChampionshipDB).join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id).where(ChampionshipDB.federation_id == show.federation_id, ChampionshipHistoryDB.reign_start == show.game_date))).all()))
+        champ_names = await _names(db, [r.wrestler_id for r, _c in reigns])
         for reign, champ in reigns:
             title_changes.append({"championship_id": champ.id, "championship": champ.name,
                                   "new_champion": champ_names.get(reign.wrestler_id, "Unknown")})
@@ -107,10 +107,10 @@ def show_page(db: Session, show: ShowDB) -> Dict:
     }
 
 
-def title_page(db: Session, championship: ChampionshipDB, today: Optional[str]) -> Dict:
-    fed = db.get(GameFederationDB, championship.federation_id)
-    reigns = (list(db.scalars(select(ChampionshipHistoryDB).where(ChampionshipHistoryDB.championship_id == championship.id).order_by(ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc())).all()))
-    names = _names(db, [r.wrestler_id for r in reigns] + [championship.current_holder_id])
+async def title_page(db: AsyncSession, championship: ChampionshipDB, today: Optional[str]) -> Dict:
+    fed = await db.get(GameFederationDB, championship.federation_id)
+    reigns = (list((await db.scalars(select(ChampionshipHistoryDB).where(ChampionshipHistoryDB.championship_id == championship.id).order_by(ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc()))).all()))
+    names = await _names(db, [r.wrestler_id for r in reigns] + [championship.current_holder_id])
     rows = []
     counts: Dict[str, int] = {}
     for r in reigns:

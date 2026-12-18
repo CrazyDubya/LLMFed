@@ -19,7 +19,7 @@ import json
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import DateTime, Integer, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from game_service import llm_policy, rng
 from game_service.snapshot_service import _model_classes_by_table, _world_scope
@@ -41,9 +41,9 @@ def _norm(value: Any, world_id: str) -> Any:
     return value
 
 
-def world_fingerprint(db: Session, world_id: str) -> Dict[str, List[str]]:
+async def world_fingerprint(db: AsyncSession, world_id: str) -> Dict[str, List[str]]:
     """One sorted list of normalised rows per world-owned table, plus the world's clock."""
-    world = db.get(WorldDB, world_id)
+    world = await db.get(WorldDB, world_id)
     if world is None:
         raise ValueError(f"World '{world_id}' not found")
     out: Dict[str, List[str]] = {
@@ -58,9 +58,9 @@ def world_fingerprint(db: Session, world_id: str) -> Dict[str, List[str]]:
             if not isinstance(c.type, DateTime)
             and not (c.primary_key and isinstance(c.type, Integer))
         ]
-        rows = db.execute(
+        rows = (await db.execute(
             table.select().with_only_columns(*columns).where(_world_scope(table, world_id))
-        ).mappings()
+        )).mappings()
         out[name] = sorted(
             json.dumps(_norm(dict(r), world_id), sort_keys=True, default=str) for r in rows
             if not (name == "world_state" and r.get("key") == llm_policy.USAGE_KEY)
@@ -72,14 +72,14 @@ def differing_tables(a: Dict[str, List[str]], b: Dict[str, List[str]]) -> List[s
     return sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
 
 
-def replay_from_day_one(db: Session, world_id: str, days: Optional[int] = None) -> Dict[str, Any]:
+async def replay_from_day_one(db: AsyncSession, world_id: str, days: Optional[int] = None) -> Dict[str, Any]:
     """Make a fresh copy of a world from its seed and run it ``days`` days
     (default: as many as the original has run). The copy is left inactive so
     the scheduler doesn't tick it."""
     from game_service.world_service import create_world
     from game_service.world_ticker import WorldTicker
 
-    original = db.get(WorldDB, world_id)
+    original = await db.get(WorldDB, world_id)
     if original is None:
         raise ValueError(f"World '{world_id}' not found")
     seed = rng.world_seed(original)
@@ -89,24 +89,24 @@ def replay_from_day_one(db: Session, world_id: str, days: Optional[int] = None) 
     if run_days < 0:
         raise ValueError("days can't be negative")
 
-    replay = create_world(
+    replay = await create_world(
         db, f"{original.name} (replay)"[:100], original.description,
         world_config={rng.SEED_KEY: seed, "llm": {"mode": "off"}},
     )
     if run_days:
-        WorldTicker(db, replay.id).tick(run_days)
+        await WorldTicker(db, replay.id).tick(run_days)
     replay.is_active = False
-    db.commit()
+    await db.commit()
 
     notes = []
-    if (db.scalar(select(func.count()).select_from(PlayerDB).where(PlayerDB.world_id == world_id)) or 0):
+    if (await db.scalar(select(func.count()).select_from(PlayerDB).where(PlayerDB.world_id == world_id)) or 0):
         notes.append("The original has players; their choices aren't replayed.")
     if llm_policy.get_settings(original).get("mode", "off") != "off":
         notes.append("The original has the LLM on; its replies aren't replayed.")
 
     compared = run_days == (original.current_tick or 0)
     differences = (
-        differing_tables(world_fingerprint(db, world_id), world_fingerprint(db, replay.id))
+        differing_tables(await world_fingerprint(db, world_id), await world_fingerprint(db, replay.id))
         if compared else []
     )
     if not compared:

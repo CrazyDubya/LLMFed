@@ -17,7 +17,6 @@ from __future__ import annotations
 import random
 from typing import Dict, List, Optional
 
-from sqlalchemy.orm import Session
 
 from game_service import intent_service, llm_policy
 from game_service import show_service
@@ -37,6 +36,7 @@ from models.game_models import (
     WrestlerIntentDB,
 )
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 MAX_DRAFT_SEGMENTS = 20
 
@@ -55,32 +55,32 @@ class DraftError(ValueError):
     """A draft can't be made or booked; the message is for the promoter."""
 
 
-def _require_draftable(db: Session, show: ShowDB) -> None:
+async def _require_draftable(db: AsyncSession, show: ShowDB) -> None:
     if show.is_completed or show.is_canceled:
         raise DraftError("This show is over, so there's no card to draft.")
-    if (db.scalar(select(func.count()).select_from(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id)) or 0):
+    if (await db.scalar(select(func.count()).select_from(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id)) or 0):
         raise DraftError("Draft my card works on an empty card. Remove what's booked first.")
 
 
-def _ppv_for(db: Session, show: ShowDB) -> Optional[PPVEventDB]:
+async def _ppv_for(db: AsyncSession, show: ShowDB) -> Optional[PPVEventDB]:
     if show.show_type != "ppv":
         return None
-    return db.scalars(select(PPVEventDB).where(PPVEventDB.show_id == show.id)).first()
+    return (await db.scalars(select(PPVEventDB).where(PPVEventDB.show_id == show.id))).first()
 
 
-def _feuds(db: Session, federation_id: str) -> List[tuple]:
+async def _feuds(db: AsyncSession, federation_id: str) -> List[tuple]:
     """(storyline, set of wrestler ids) for active and climax storylines."""
-    rows = list(db.scalars(select(StorylineDB).where(StorylineDB.federation_id == federation_id, StorylineDB.status.in_(["active", "climax"]))).all())
+    rows = list((await db.scalars(select(StorylineDB).where(StorylineDB.federation_id == federation_id, StorylineDB.status.in_(["active", "climax"])))).all())
     out = []
     for sl in rows:
-        ids = {p.wrestler_id for p in db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id == sl.id))}
+        ids = {p.wrestler_id for p in await db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id == sl.id))}
         out.append((sl, ids))
     return out
 
 
-def _left_out(db: Session, federation_id: str) -> List[dict]:
+async def _left_out(db: AsyncSession, federation_id: str) -> List[dict]:
     """Signed wrestlers the booker can't use: injured ones."""
-    rows = list(db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == federation_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_injured.is_(True)).order_by(GameWrestlerDB.name)).all())
+    rows = list((await db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == federation_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_injured.is_(True)).order_by(GameWrestlerDB.name))).all())
     return [{"id": w.id, "name": w.name, "why": "Injured"} for w in rows]
 
 
@@ -116,12 +116,12 @@ def _reason(item: dict, names: Dict[str, str], feuds: List[tuple], request: Opti
     return "Fills the card by push and popularity."
 
 
-def _read_segment(db: Session, seg: ShowSegmentDB) -> Optional[dict]:
+async def _read_segment(db: AsyncSession, seg: ShowSegmentDB) -> Optional[dict]:
     if seg.segment_type == "match" and seg.match_id:
-        match = db.get(MatchDB, seg.match_id)
+        match = await db.get(MatchDB, seg.match_id)
         if match is None:
             return None
-        parts = list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match.id).order_by(MatchParticipantDB.id)).all())
+        parts = list((await db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match.id).order_by(MatchParticipantDB.id))).all())
         return {
             "kind": "match",
             "segment_id": seg.id,
@@ -135,57 +135,57 @@ def _read_segment(db: Session, seg: ShowSegmentDB) -> Optional[dict]:
             "planned_finish": match.finish_type or "pinfall",
         }
     if seg.segment_type == "promo" and seg.promo_id:
-        promo = db.get(PromoDB, seg.promo_id)
+        promo = await db.get(PromoDB, seg.promo_id)
         if promo is None:
             return None
         return {"kind": "promo", "segment_id": seg.id, "position": seg.position, "wrestler_id": promo.wrestler_id}
     return None
 
 
-def draft(db: Session, show: ShowDB) -> dict:
+async def draft(db: AsyncSession, show: ShowDB) -> dict:
     """Propose a whole card for ``show`` without booking anything."""
-    _require_draftable(db, show)
-    feuds = _feuds(db, show.federation_id)
-    next_ppv = None if show.show_type == "ppv" else get_next_ppv(db, show.federation_id, show.game_date)
-    ppv = _ppv_for(db, show)
-    granted = {i.id for i in intent_service.granted_match_intents(db, show.federation_id)}
+    await _require_draftable(db, show)
+    feuds = await _feuds(db, show.federation_id)
+    next_ppv = None if show.show_type == "ppv" else await get_next_ppv(db, show.federation_id, show.game_date)
+    ppv = await _ppv_for(db, show)
+    granted = {i.id for i in await intent_service.granted_match_intents(db, show.federation_id)}
 
     state = random.getstate()
-    savepoint = db.begin_nested()
+    savepoint = await db.begin_nested()
     items: List[dict] = []
     fulfilled: Dict[str, str] = {}
     try:
         with llm_policy.offline():
-            show_service.npc_book_card(db, show, ppv_event=ppv)
-        db.flush()
-        segments = list(db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id).order_by(ShowSegmentDB.position)).all())
+            await show_service.npc_book_card(db, show, ppv_event=ppv)
+        await db.flush()
+        segments = list((await db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id).order_by(ShowSegmentDB.position))).all())
         for seg in segments[:MAX_DRAFT_SEGMENTS]:
-            item = _read_segment(db, seg)
+            item = await _read_segment(db, seg)
             if item is not None:
                 items.append(item)
         if granted:
-            for intent in list(db.scalars(select(WrestlerIntentDB).where(WrestlerIntentDB.id.in_(granted))).all()):
+            for intent in list((await db.scalars(select(WrestlerIntentDB).where(WrestlerIntentDB.id.in_(granted)))).all()):
                 seg_id = (intent.payload or {}).get("segment_id")
                 if intent.status == "fulfilled" and seg_id:
                     fulfilled[seg_id] = intent.id
     finally:
-        savepoint.rollback()
+        await savepoint.rollback()
         random.setstate(state)
 
     ids = {wid for it in items for wid in it.get("participant_ids", [])}
     ids |= {it["wrestler_id"] for it in items if it["kind"] == "promo"}
-    wrestlers = {w.id: w for w in db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(ids)))} if ids else {}
+    wrestlers = {w.id: w for w in await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(ids)))} if ids else {}
     names = {wid: w.name for wid, w in wrestlers.items()}
     champ_ids = {it.get("championship_id") for it in items if it.get("championship_id")}
-    champs = {c.id: c for c in db.scalars(select(ChampionshipDB).where(ChampionshipDB.id.in_(champ_ids)))} if champ_ids else {}
+    champs = {c.id: c for c in await db.scalars(select(ChampionshipDB).where(ChampionshipDB.id.in_(champ_ids)))} if champ_ids else {}
     for c in champs.values():
         if c.current_holder_id and c.current_holder_id not in names:
-            holder = db.get(GameWrestlerDB, c.current_holder_id)
+            holder = await db.get(GameWrestlerDB, c.current_holder_id)
             if holder:
                 names[holder.id] = holder.name
     requests = {}
     if fulfilled:
-        requests = {i.id: i for i in db.scalars(select(WrestlerIntentDB).where(WrestlerIntentDB.id.in_(fulfilled.values())))}
+        requests = {i.id: i for i in await db.scalars(select(WrestlerIntentDB).where(WrestlerIntentDB.id.in_(fulfilled.values())))}
 
     match_items = [it for it in items if it["kind"] == "match"]
     last_match = match_items[-1]["segment_id"] if match_items else None
@@ -216,14 +216,14 @@ def draft(db: Session, show: ShowDB) -> dict:
     return {
         "show_id": show.id,
         "segments": out,
-        "left_out": _left_out(db, show.federation_id),
+        "left_out": await _left_out(db, show.federation_id),
         "builds_to": next_ppv.name if next_ppv is not None else None,
     }
 
 
-def book(db: Session, show: ShowDB, segments: List[dict]) -> List[ShowSegmentDB]:
+async def book(db: AsyncSession, show: ShowDB, segments: List[dict]) -> List[ShowSegmentDB]:
     """Book a confirmed draft in order. Raises DraftError (nothing booked) on any problem."""
-    _require_draftable(db, show)
+    await _require_draftable(db, show)
     if not segments:
         raise DraftError("Keep at least one segment to book.")
     if len(segments) > MAX_DRAFT_SEGMENTS:
@@ -232,13 +232,13 @@ def book(db: Session, show: ShowDB, segments: List[dict]) -> List[ShowSegmentDB]
     try:
         for item in segments:
             if item["kind"] == "promo":
-                seg = show_service.book_promo_segment(
+                seg = await show_service.book_promo_segment(
                     db, show.id,
-                    description=f"{_name(db, item['wrestler_id'])} addresses the crowd",
+                    description=f"{await _name(db, item['wrestler_id'])} addresses the crowd",
                     wrestler_id=item["wrestler_id"], world_id=show.world_id, game_date=show.game_date,
                 )
             else:
-                seg = show_service.book_match(
+                seg = await show_service.book_match(
                     db, show.id, show.world_id,
                     wrestler_ids=item["participant_ids"],
                     match_type=item.get("match_type") or "singles",
@@ -248,7 +248,7 @@ def book(db: Session, show: ShowDB, segments: List[dict]) -> List[ShowSegmentDB]
                     planned_winner_id=item.get("planned_winner_id"),
                     planned_finish=item.get("planned_finish") or "pinfall",
                 )
-                _fulfil_request(db, show, item, seg)
+                await _fulfil_request(db, show, item, seg)
             booked.append(seg)
     except DraftError:
         raise
@@ -257,18 +257,18 @@ def book(db: Session, show: ShowDB, segments: List[dict]) -> List[ShowSegmentDB]
     return booked
 
 
-def _name(db: Session, wrestler_id: str) -> str:
-    w = db.get(GameWrestlerDB, wrestler_id)
+async def _name(db: AsyncSession, wrestler_id: str) -> str:
+    w = await db.get(GameWrestlerDB, wrestler_id)
     if w is None:
         raise DraftError("A wrestler on this draft is no longer in the world.")
     return w.name
 
 
-def _fulfil_request(db: Session, show: ShowDB, item: dict, seg: ShowSegmentDB) -> None:
+async def _fulfil_request(db: AsyncSession, show: ShowDB, item: dict, seg: ShowSegmentDB) -> None:
     request_id = item.get("request_id")
     if not request_id:
         return
-    intent = db.scalars(select(WrestlerIntentDB).where(WrestlerIntentDB.id == request_id, WrestlerIntentDB.federation_id == show.federation_id, WrestlerIntentDB.status == "granted")).first()
+    intent = (await db.scalars(select(WrestlerIntentDB).where(WrestlerIntentDB.id == request_id, WrestlerIntentDB.federation_id == show.federation_id, WrestlerIntentDB.status == "granted"))).first()
     if intent is None or intent.wrestler_id not in item["participant_ids"]:
         return
     intent_service.mark_fulfilled(db, intent, show.game_date, show_id=show.id, segment_id=seg.id)

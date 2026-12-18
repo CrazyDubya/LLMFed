@@ -11,11 +11,11 @@ import logging
 from datetime import datetime, timezone
 from typing import Dict, Optional
 
-from sqlalchemy.orm import Session
 
-from agent_service.database import SessionLocal
+from agent_service.database import AsyncSessionLocal
 from models.game_models import WorldDB
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -105,21 +105,18 @@ class AutoScheduler:
         # Import here to avoid circular imports at module level
         from api_gateway import websocket_hub
 
-        # Run DB work in a thread so we don't block the event loop
-        loop = asyncio.get_running_loop()
-        results = await loop.run_in_executor(None, self._tick_worlds_sync)
+        results = await self._tick_worlds()
 
         for world_id, result in results.items():
             await websocket_hub.publish_tick(world_id, result, auto=True)
 
-    def _tick_worlds_sync(self) -> Dict[str, dict]:
-        """Synchronous DB work: tick each world and return results."""
+    async def _tick_worlds(self) -> Dict[str, dict]:
+        """Tick each eligible active world and return results."""
         from game_service.world_ticker import WorldTicker
 
-        db: Session = SessionLocal()
         results: Dict[str, dict] = {}
-        try:
-            worlds = list(db.scalars(select(WorldDB).where(WorldDB.is_active)).all())
+        async with AsyncSessionLocal() as db:
+            worlds = list((await db.scalars(select(WorldDB).where(WorldDB.is_active))).all())
             from game_service import advance_jobs, league_clock, turn_service
 
             for world in worlds:
@@ -130,7 +127,7 @@ class AutoScheduler:
                     continue
                 # A world on the league clock moves at its deadline, not every interval.
                 if league_clock.is_on(world):
-                    result = self._run_league_deadline(db, world)
+                    result = await self._run_league_deadline(db, world)
                     if result is not None:
                         results[world.id] = result
                     continue
@@ -143,23 +140,21 @@ class AutoScheduler:
                         if advance_jobs.is_busy(world.id):
                             continue
                         ticker = WorldTicker(db, world.id)
-                        result = ticker.tick(1)
-                        db.commit()
+                        result = await ticker.tick(1)
+                        await db.commit()
                     results[world.id] = result
                 except Exception as e:
-                    db.rollback()
+                    await db.rollback()
                     msg = f"Tick failed for world {world.id}: {e}"
                     logger.error(msg)
                     self._errors.append(msg)
-        finally:
-            db.close()
         return results
 
-    def _run_league_deadline(self, db: Session, world: WorldDB) -> Optional[dict]:
+    async def _run_league_deadline(self, db: AsyncSession, world: WorldDB) -> Optional[dict]:
         from game_service import league_clock
 
         try:
-            return league_clock.run_locked(db, world)
+            return await league_clock.run_locked(db, world)
         except Exception as e:
             msg = f"League clock failed for world {world.id}: {e}"
             logger.error(msg)

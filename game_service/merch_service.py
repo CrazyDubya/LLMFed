@@ -15,12 +15,12 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Callable, Iterable, Optional
 
-from sqlalchemy.orm import Session
 
 from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, GimmickHistoryDB, MerchSalesDB,
 )
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 ALIGNMENT_APPEAL = {"face": 1.15, "tweener": 1.0, "heel": 0.9}
 FRESH_GIMMICK_DAYS = 90
@@ -52,11 +52,11 @@ def _months_back(game_date: str, count: int) -> list[str]:
     return out
 
 
-def _fresh(db: Session, wrestler: GameWrestlerDB, game_date: Optional[str]) -> bool:
+async def _fresh(db: AsyncSession, wrestler: GameWrestlerDB, game_date: Optional[str]) -> bool:
     """Repackaged in the last few months. A wrestler's first gimmick doesn't count."""
     if not game_date or not (wrestler.gimmick_changes or 0):
         return False
-    gimmick = (db.scalars(select(GimmickHistoryDB).where(GimmickHistoryDB.wrestler_id == wrestler.id, GimmickHistoryDB.is_active.is_(True)).order_by(GimmickHistoryDB.start_date.desc())).first())
+    gimmick = ((await db.scalars(select(GimmickHistoryDB).where(GimmickHistoryDB.wrestler_id == wrestler.id, GimmickHistoryDB.is_active.is_(True)).order_by(GimmickHistoryDB.start_date.desc()))).first())
     if gimmick is None or not gimmick.start_date:
         return False
     try:
@@ -80,8 +80,8 @@ def appeal(wrestler: GameWrestlerDB, *, fresh: bool = False, champion: bool = Fa
     return value
 
 
-def _roster(db: Session, federation_id: str) -> list[tuple[ContractDB, GameWrestlerDB]]:
-    rows = (list(db.execute(select(ContractDB, GameWrestlerDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id).where(ContractDB.federation_id == federation_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True)).order_by(GameWrestlerDB.id)).all()))
+async def _roster(db: AsyncSession, federation_id: str) -> list[tuple[ContractDB, GameWrestlerDB]]:
+    rows = (list((await db.execute(select(ContractDB, GameWrestlerDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id).where(ContractDB.federation_id == federation_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True)).order_by(GameWrestlerDB.id))).all()))
     seen, out = set(), []
     for contract, wrestler in rows:
         if wrestler.id not in seen:
@@ -90,8 +90,8 @@ def _roster(db: Session, federation_id: str) -> list[tuple[ContractDB, GameWrest
     return out
 
 
-def _row(db: Session, fed: GameFederationDB, wrestler_id: str, month: str) -> MerchSalesDB:
-    row = db.scalars(select(MerchSalesDB).filter_by(federation_id=fed.id, wrestler_id=wrestler_id, month=month)).first()
+async def _row(db: AsyncSession, fed: GameFederationDB, wrestler_id: str, month: str) -> MerchSalesDB:
+    row = (await db.scalars(select(MerchSalesDB).filter_by(federation_id=fed.id, wrestler_id=wrestler_id, month=month))).first()
     if row is None:
         row = MerchSalesDB(world_id=fed.world_id, federation_id=fed.id, wrestler_id=wrestler_id, month=month,
                            revenue=0.0, cut=0.0, shows=0)
@@ -99,17 +99,17 @@ def _row(db: Session, fed: GameFederationDB, wrestler_id: str, month: str) -> Me
     return row
 
 
-def after_show(db: Session, fed: GameFederationDB, game_date: str, merch_total: float,
+async def after_show(db: AsyncSession, fed: GameFederationDB, game_date: str, merch_total: float,
                worked_ids: Iterable[str]) -> float:
     """Split a show's merch money across the roster. Returns the wrestlers' total cut."""
     if not merch_total or merch_total <= 0:
         return 0.0
-    roster = _roster(db, fed.id)
+    roster = await _roster(db, fed.id)
     if not roster:
         return 0.0
     worked = set(worked_ids)
-    champions = {c.current_holder_id for c in db.execute(select(ChampionshipDB.current_holder_id).where(ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active.is_(True), ChampionshipDB.current_holder_id.isnot(None)))}
-    weights = [(contract, w, appeal(w, fresh=_fresh(db, w, game_date), champion=w.id in champions,
+    champions = {c.current_holder_id for c in await db.execute(select(ChampionshipDB.current_holder_id).where(ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active.is_(True), ChampionshipDB.current_holder_id.isnot(None)))}
+    weights = [(contract, w, appeal(w, fresh=await _fresh(db, w, game_date), champion=w.id in champions,
                                     worked=w.id in worked)) for contract, w in roster]
     total_weight = sum(weight for _, _, weight in weights)
     if total_weight <= 0:
@@ -120,20 +120,20 @@ def after_show(db: Session, fed: GameFederationDB, game_date: str, merch_total: 
         revenue = merch_total * weight / total_weight
         split = contract.merchandise_split if contract.merchandise_split is not None else DEFAULT_SPLIT
         cut = revenue * max(0.0, min(1.0, split))
-        row = _row(db, fed, w.id, month)
+        row = await _row(db, fed, w.id, month)
         row.revenue = round((row.revenue or 0.0) + revenue, 2)
         row.cut = round((row.cut or 0.0) + cut, 2)
         if w.id in worked:
             row.shows = (row.shows or 0) + 1
         total_cut += cut
-    db.flush()
+    await db.flush()
     return round(total_cut, 2)
 
 
-def sellers(db: Session, federation_id: str, months: list[str]) -> list[dict]:
+async def sellers(db: AsyncSession, federation_id: str, months: list[str]) -> list[dict]:
     """The promotion's sellers over these months, best first."""
     totals: dict[str, dict] = {}
-    for row in list(db.scalars(select(MerchSalesDB).where(MerchSalesDB.federation_id == federation_id, MerchSalesDB.month.in_(months))).all()):
+    for row in list((await db.scalars(select(MerchSalesDB).where(MerchSalesDB.federation_id == federation_id, MerchSalesDB.month.in_(months)))).all()):
         t = totals.setdefault(row.wrestler_id, {"wrestler_id": row.wrestler_id, "revenue": 0.0, "cut": 0.0,
                                                 "shows": 0})
         t["revenue"] += row.revenue or 0.0
@@ -141,7 +141,7 @@ def sellers(db: Session, federation_id: str, months: list[str]) -> list[dict]:
         t["shows"] += row.shows or 0
     ranked = sorted(totals.values(), key=lambda t: (-t["revenue"], t["wrestler_id"]))
     grand = sum(t["revenue"] for t in ranked) or 1.0
-    names = {w.id: w.name for w in db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.id.in_([t["wrestler_id"] for t in ranked])))} if ranked else {}
+    names = {w.id: w.name for w in await db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.id.in_([t["wrestler_id"] for t in ranked])))} if ranked else {}
     for rank, t in enumerate(ranked, 1):
         t.update(rank=rank, wrestler=names.get(t["wrestler_id"], "Unknown"),
                  revenue=round(t["revenue"], 2), cut=round(t["cut"], 2),
@@ -149,28 +149,28 @@ def sellers(db: Session, federation_id: str, months: list[str]) -> list[dict]:
     return ranked
 
 
-def seller_rank(db: Session, federation_id: str, wrestler_id: str, game_date: str) -> Optional[int]:
+async def seller_rank(db: AsyncSession, federation_id: str, wrestler_id: str, game_date: str) -> Optional[int]:
     """Where this wrestler ranks in their promotion's merch over the last few months."""
-    for t in sellers(db, federation_id, _months_back(game_date, RENEWAL_WINDOW_MONTHS)):
+    for t in await sellers(db, federation_id, _months_back(game_date, RENEWAL_WINDOW_MONTHS)):
         if t["wrestler_id"] == wrestler_id:
             return t["rank"]
     return None
 
 
-def renewal_bonus(db: Session, federation_id: str, wrestler_id: str, game_date: Optional[str]) -> float:
+async def renewal_bonus(db: AsyncSession, federation_id: str, wrestler_id: str, game_date: Optional[str]) -> float:
     """How much more a top seller asks for at renewal (0.10 is ten percent)."""
     if not game_date:
         return 0.0
-    rank = seller_rank(db, federation_id, wrestler_id, game_date)
+    rank = await seller_rank(db, federation_id, wrestler_id, game_date)
     return RENEWAL_ASK_BONUS.get(rank, 0.0) if rank else 0.0
 
 
-def report(db: Session, fed: GameFederationDB, game_date: str) -> dict:
+async def report(db: AsyncSession, fed: GameFederationDB, game_date: str) -> dict:
     """The promotion's merch page: this month and the last three, with each wrestler's cut."""
     this_month = month_of(game_date)
     window = _months_back(game_date, RENEWAL_WINDOW_MONTHS)
-    recent = sellers(db, fed.id, window)
-    month_rows = sellers(db, fed.id, [this_month])
+    recent = await sellers(db, fed.id, window)
+    month_rows = await sellers(db, fed.id, [this_month])
     return {
         "federation_id": fed.id,
         "month": this_month,
@@ -184,17 +184,17 @@ def report(db: Session, fed: GameFederationDB, game_date: str) -> dict:
     }
 
 
-def monthly(db: Session, world, game_date: str, log_event: Callable) -> list[str]:
+async def monthly(db: AsyncSession, world, game_date: str, log_event: Callable) -> list[str]:
     """On the first of the month, last month's top sellers in each promotion get a morale lift."""
     if not game_date.endswith("-01"):
         return []
     last = month_of((date.fromisoformat(game_date) - timedelta(days=1)).isoformat())
     events = []
-    feds = list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_active.is_(True)).order_by(GameFederationDB.id)).all())
+    feds = list((await db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_active.is_(True)).order_by(GameFederationDB.id))).all())
     for fed in feds:
-        top = sellers(db, fed.id, [last])[:TOP_SELLERS_REWARDED]
+        top = (await sellers(db, fed.id, [last]))[:TOP_SELLERS_REWARDED]
         for t in top:
-            w = db.get(GameWrestlerDB, t["wrestler_id"])
+            w = await db.get(GameWrestlerDB, t["wrestler_id"])
             if w is None or not w.is_active:
                 continue
             w.morale = min(100, (w.morale if w.morale is not None else 50) + TOP_SELLERS_MORALE)

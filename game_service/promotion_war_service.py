@@ -16,11 +16,11 @@ from datetime import datetime, timedelta
 from itertools import combinations
 from typing import Dict, List, Optional
 
-from sqlalchemy.orm import Session
 
 from models.core_models import PlayerDB
 from models.game_models import GameFederationDB, ShowDB, WorldDB
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 DEFAULT_WEEKS = 12
 
@@ -38,16 +38,16 @@ def _avg(values: List[float]) -> Optional[float]:
     return round(sum(values) / len(values), 2) if values else None
 
 
-def scoreboard(db: Session, world: WorldDB, viewer_user_id: Optional[str], weeks: int = DEFAULT_WEEKS) -> dict:
+async def scoreboard(db: AsyncSession, world: WorldDB, viewer_user_id: Optional[str], weeks: int = DEFAULT_WEEKS) -> dict:
     today = world.current_game_date
     first_week = (_date(week_start(today)) - timedelta(weeks=weeks - 1)).strftime("%Y-%m-%d")
 
-    feds = list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_active.is_(True)).order_by(GameFederationDB.name, GameFederationDB.id)).all())
-    players = list(db.execute(select(PlayerDB.user_id, PlayerDB.federation_id).where(PlayerDB.world_id == world.id, PlayerDB.is_active.is_(True), PlayerDB.player_type == "promoter", PlayerDB.federation_id.is_not(None))).all())
+    feds = list((await db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_active.is_(True)).order_by(GameFederationDB.name, GameFederationDB.id))).all())
+    players = list((await db.execute(select(PlayerDB.user_id, PlayerDB.federation_id).where(PlayerDB.world_id == world.id, PlayerDB.is_active.is_(True), PlayerDB.player_type == "promoter", PlayerDB.federation_id.is_not(None)))).all())
     player_run = {fed_id for _, fed_id in players}
     yours = {fed_id for user_id, fed_id in players if user_id == viewer_user_id}
 
-    shows = list(db.scalars(select(ShowDB).where(ShowDB.world_id == world.id, ShowDB.is_completed.is_(True), ShowDB.is_canceled.is_(False), ShowDB.game_date >= first_week, ShowDB.game_date <= today).order_by(ShowDB.game_date, ShowDB.id)).all())
+    shows = list((await db.scalars(select(ShowDB).where(ShowDB.world_id == world.id, ShowDB.is_completed.is_(True), ShowDB.is_canceled.is_(False), ShowDB.game_date >= first_week, ShowDB.game_date <= today).order_by(ShowDB.game_date, ShowDB.id))).all())
 
     ratings: Dict[str, List[float]] = defaultdict(list)
     tv: Dict[str, List[float]] = defaultdict(list)

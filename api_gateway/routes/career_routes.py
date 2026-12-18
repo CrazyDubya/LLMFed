@@ -1,12 +1,12 @@
+from sqlalchemy.ext.asyncio import AsyncSession
 """Wrestler career mode: a wrestler player's own career moves, and the promoter's pitch inbox."""
 
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
 
-from agent_service.database import get_db_sync
+from agent_service.database import get_db
 from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import TokenData, get_current_user
 from game_service import booker_talk_service as booker_talks
@@ -62,219 +62,219 @@ class MatchCallRequest(BaseModel):
     call: str = Field(min_length=1, max_length=30)
 
 
-def _own(db: Session, user: TokenData, world_id: str, wrestler_id: str) -> WorldDB:
+async def _own(db: AsyncSession, user: TokenData, world_id: str, wrestler_id: str) -> WorldDB:
     """Only the player who is this wrestler. Anyone else gets 404."""
-    world = db.get(WorldDB, world_id)
-    if world is None or not career.controls(db, world_id, user.user_id, wrestler_id):
+    world = await db.get(WorldDB, world_id)
+    if world is None or not await career.controls(db, world_id, user.user_id, wrestler_id):
         raise HTTPException(status_code=404, detail="Career not found")
-    require_world_write_access(db, user, world_id)
+    await require_world_write_access(db, user, world_id)
     return world
 
 
-def _fail(db: Session, e: ValueError) -> HTTPException:
-    db.rollback()
+async def _fail(db: AsyncSession, e: ValueError) -> HTTPException:
+    await db.rollback()
     text = str(e)
     return HTTPException(status_code=404 if "not found" in text.lower() else 409, detail=text)
 
 
-def _done(db: Session, world: WorldDB, wrestler_id: str) -> Dict[str, Any]:
-    db.commit()
-    result = career.view(db, world, wrestler_id)
-    db.rollback()
+async def _done(db: AsyncSession, world: WorldDB, wrestler_id: str) -> Dict[str, Any]:
+    await db.commit()
+    result = await career.view(db, world, wrestler_id)
+    await db.rollback()
     return result
 
 
 @router.get("/worlds/{world_id}/career/pitches")
-def api_pitches(
+async def api_pitches(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    fed = season_service.promoter_federation(db, world_id, current_user.user_id)
+    fed = await season_service.promoter_federation(db, world_id, current_user.user_id)
     if not fed:
         raise HTTPException(status_code=404, detail="World not found")
-    require_world_write_access(db, current_user, world_id, fed)
-    return {"pitches": career.promoter_pitches(db, world_id, fed)}
+    await require_world_write_access(db, current_user, world_id, fed)
+    return {"pitches": await career.promoter_pitches(db, world_id, fed)}
 
 
 @router.put("/worlds/{world_id}/career/pitches/{move_id}")
-def api_decide_pitch(
+async def api_decide_pitch(
     world_id: str,
     move_id: str,
     body: PitchDecision,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    fed = season_service.promoter_federation(db, world_id, current_user.user_id)
-    world = db.get(WorldDB, world_id)
+    fed = await season_service.promoter_federation(db, world_id, current_user.user_id)
+    world = await db.get(WorldDB, world_id)
     if not fed or world is None:
         raise HTTPException(status_code=404, detail="World not found")
-    require_world_write_access(db, current_user, world_id, fed)
+    await require_world_write_access(db, current_user, world_id, fed)
     try:
-        career.decide_pitch(db, world, fed, move_id, body.approve, body.note, narrative_logger(db, world))
+        await career.decide_pitch(db, world, fed, move_id, body.approve, body.note, narrative_logger(db, world))
     except ValueError as e:
-        raise _fail(db, e)
-    db.commit()
-    return {"pitches": career.promoter_pitches(db, world_id, fed)}
+        raise await _fail(db, e)
+    await db.commit()
+    return {"pitches": await career.promoter_pitches(db, world_id, fed)}
 
 
 @router.get("/worlds/{world_id}/career/{wrestler_id}")
-def api_career(
+async def api_career(
     world_id: str,
     wrestler_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    world = _own(db, current_user, world_id, wrestler_id)
+    world = await _own(db, current_user, world_id, wrestler_id)
     try:
-        result = career.view(db, world, wrestler_id)
+        result = await career.view(db, world, wrestler_id)
     except ValueError as e:
-        raise _fail(db, e)
-    db.rollback()
+        raise await _fail(db, e)
+    await db.rollback()
     return result
 
 
 @router.post("/worlds/{world_id}/career/{wrestler_id}/pitch")
-def api_pitch(
+async def api_pitch(
     world_id: str, wrestler_id: str, body: PitchRequest,
-    current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
+    current_user: TokenData = Depends(get_current_user), db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    world = _own(db, current_user, world_id, wrestler_id)
+    world = await _own(db, current_user, world_id, wrestler_id)
     try:
-        career.pitch(db, world, wrestler_id, body.gimmick_name, body.archetype, body.alignment, body.pitch,
+        await career.pitch(db, world, wrestler_id, body.gimmick_name, body.archetype, body.alignment, body.pitch,
                      narrative_logger(db, world))
     except ValueError as e:
-        raise _fail(db, e)
-    return _done(db, world, wrestler_id)
+        raise await _fail(db, e)
+    return await _done(db, world, wrestler_id)
 
 
 @router.put("/worlds/{world_id}/career/{wrestler_id}/agent")
-def api_agent(
+async def api_agent(
     world_id: str, wrestler_id: str, body: AgentRequest,
-    current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
+    current_user: TokenData = Depends(get_current_user), db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    world = _own(db, current_user, world_id, wrestler_id)
+    world = await _own(db, current_user, world_id, wrestler_id)
     try:
-        career.set_agent(db, world, wrestler_id, body.agent)
+        await career.set_agent(db, world, wrestler_id, body.agent)
     except ValueError as e:
-        raise _fail(db, e)
-    return _done(db, world, wrestler_id)
+        raise await _fail(db, e)
+    return await _done(db, world, wrestler_id)
 
 
 @router.post("/worlds/{world_id}/career/{wrestler_id}/work-hurt")
-def api_work_hurt(
+async def api_work_hurt(
     world_id: str, wrestler_id: str,
-    current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
+    current_user: TokenData = Depends(get_current_user), db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    world = _own(db, current_user, world_id, wrestler_id)
+    world = await _own(db, current_user, world_id, wrestler_id)
     try:
-        career.work_hurt(db, world, wrestler_id)
+        await career.work_hurt(db, world, wrestler_id)
     except ValueError as e:
-        raise _fail(db, e)
-    return _done(db, world, wrestler_id)
+        raise await _fail(db, e)
+    return await _done(db, world, wrestler_id)
 
 
 @router.delete("/worlds/{world_id}/career/{wrestler_id}/work-hurt")
-def api_sit_out(
+async def api_sit_out(
     world_id: str, wrestler_id: str,
-    current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
+    current_user: TokenData = Depends(get_current_user), db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    world = _own(db, current_user, world_id, wrestler_id)
+    world = await _own(db, current_user, world_id, wrestler_id)
     try:
-        career.sit_out(db, world, wrestler_id)
+        await career.sit_out(db, world, wrestler_id)
     except ValueError as e:
-        raise _fail(db, e)
-    return _done(db, world, wrestler_id)
+        raise await _fail(db, e)
+    return await _done(db, world, wrestler_id)
 
 
 @router.post("/worlds/{world_id}/career/{wrestler_id}/gigs")
-def api_gig(
+async def api_gig(
     world_id: str, wrestler_id: str, body: GigRequest,
-    current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
+    current_user: TokenData = Depends(get_current_user), db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    world = _own(db, current_user, world_id, wrestler_id)
+    world = await _own(db, current_user, world_id, wrestler_id)
     try:
-        career.side_gig(db, world, wrestler_id, body.gig)
+        await career.side_gig(db, world, wrestler_id, body.gig)
     except ValueError as e:
-        raise _fail(db, e)
-    return _done(db, world, wrestler_id)
+        raise await _fail(db, e)
+    return await _done(db, world, wrestler_id)
 
 
 @router.post("/worlds/{world_id}/career/{wrestler_id}/posts")
-def api_post(
+async def api_post(
     world_id: str, wrestler_id: str, body: PostRequest,
-    current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
+    current_user: TokenData = Depends(get_current_user), db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    world = _own(db, current_user, world_id, wrestler_id)
+    world = await _own(db, current_user, world_id, wrestler_id)
     try:
-        career.post(db, world, wrestler_id, body.text, body.tone, body.target_wrestler_id)
+        await career.post(db, world, wrestler_id, body.text, body.tone, body.target_wrestler_id)
     except ValueError as e:
-        raise _fail(db, e)
-    return _done(db, world, wrestler_id)
+        raise await _fail(db, e)
+    return await _done(db, world, wrestler_id)
 
 
 @router.post("/worlds/{world_id}/career/{wrestler_id}/farewell")
-def api_farewell(
+async def api_farewell(
     world_id: str, wrestler_id: str, body: FarewellRequest,
-    current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
+    current_user: TokenData = Depends(get_current_user), db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    world = _own(db, current_user, world_id, wrestler_id)
+    world = await _own(db, current_user, world_id, wrestler_id)
     try:
-        career.farewell(db, world, wrestler_id, body.shows, narrative_logger(db, world))
+        await career.farewell(db, world, wrestler_id, body.shows, narrative_logger(db, world))
     except ValueError as e:
-        raise _fail(db, e)
-    return _done(db, world, wrestler_id)
+        raise await _fail(db, e)
+    return await _done(db, world, wrestler_id)
 
 
 @router.get("/worlds/{world_id}/career/{wrestler_id}/booker")
-def api_booker_talks(
+async def api_booker_talks(
     world_id: str, wrestler_id: str,
-    current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
+    current_user: TokenData = Depends(get_current_user), db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
     """What you can ask your booker, who you could name, and your recent talks with their answers."""
-    world = _own(db, current_user, world_id, wrestler_id)
-    return booker_talks.view(db, world, db.get(GameWrestlerDB, wrestler_id))
+    world = await _own(db, current_user, world_id, wrestler_id)
+    return await booker_talks.view(db, world, await db.get(GameWrestlerDB, wrestler_id))
 
 
 @router.post("/worlds/{world_id}/career/{wrestler_id}/booker")
-def api_talk_to_booker(
+async def api_talk_to_booker(
     world_id: str, wrestler_id: str, body: BookerTalkRequest,
-    current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
+    current_user: TokenData = Depends(get_current_user), db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
     """Ask your booker for a match, a title shot, a feud or an alliance, in your own words."""
-    world = _own(db, current_user, world_id, wrestler_id)
-    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    world = await _own(db, current_user, world_id, wrestler_id)
+    wrestler = await db.get(GameWrestlerDB, wrestler_id)
     try:
-        with llm_policy.world_scope(db, world):
-            row = booker_talks.talk(db, world, wrestler, body.ask, words=body.words,
+        async with llm_policy.world_scope(db, world):
+            row = await booker_talks.talk(db, world, wrestler, body.ask, words=body.words,
                                     target_wrestler_id=body.target_wrestler_id,
                                     championship_id=body.championship_id, log_event=narrative_logger(db, world))
     except ValueError as e:
-        raise _fail(db, e)
-    db.commit()
-    return {"talk": booker_talks.serialize(db, row), **booker_talks.view(db, world, wrestler)}
+        raise await _fail(db, e)
+    await db.commit()
+    return {"talk": await booker_talks.serialize(db, row), **await booker_talks.view(db, world, wrestler)}
 
 
 @router.get("/worlds/{world_id}/career/{wrestler_id}/match")
-def api_play_match_view(
+async def api_play_match_view(
     world_id: str, wrestler_id: str,
-    current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
+    current_user: TokenData = Depends(get_current_user), db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
     """Your next booked match: the calls you've made and the next beat to call."""
-    world = _own(db, current_user, world_id, wrestler_id)
-    return play_match.view(db, world, wrestler_id)
+    world = await _own(db, current_user, world_id, wrestler_id)
+    return await play_match.view(db, world, wrestler_id)
 
 
 @router.post("/worlds/{world_id}/career/{wrestler_id}/match")
-def api_play_match_call(
+async def api_play_match_call(
     world_id: str, wrestler_id: str, body: MatchCallRequest,
-    current_user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
+    current_user: TokenData = Depends(get_current_user), db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
     """Make the next call in your next match. A call can't be taken back."""
-    world = _own(db, current_user, world_id, wrestler_id)
+    world = await _own(db, current_user, world_id, wrestler_id)
     try:
-        play_match.call(db, world, wrestler_id, body.match_id, body.call)
+        await play_match.call(db, world, wrestler_id, body.match_id, body.call)
     except ValueError as e:
-        raise _fail(db, e)
-    db.commit()
-    return play_match.view(db, world, wrestler_id)
+        raise await _fail(db, e)
+    await db.commit()
+    return await play_match.view(db, world, wrestler_id)

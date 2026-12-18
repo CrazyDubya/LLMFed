@@ -4,10 +4,10 @@ import logging
 from typing import List, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import and_, case, or_, delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
 
-from agent_service.database import get_db_sync
+from agent_service.database import get_db
 from api_gateway.dependencies import can_read_federation, require_federation_read_access, require_world_write_access
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
@@ -57,44 +57,44 @@ def _federation_view(federation: GameFederationDB, show_money: bool) -> Federati
 
 
 @router.get("/worlds/{world_id}/federations", response_model=List[FederationResponse])
-def api_list_federations(
+async def api_list_federations(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """List all federations in a world. Each one's money only for those who can read it:
     its own promoter, or any player in the world for an AI-run federation."""
-    feds = get_world_federations(db, world_id)
-    return [_federation_view(f, can_read_federation(db, current_user, world_id, f.id)) for f in feds]
+    feds = await get_world_federations(db, world_id)
+    return [_federation_view(f, await can_read_federation(db, current_user, world_id, f.id)) for f in feds]
 
 
 @router.get("/federations/{federation_id}", response_model=FederationResponse)
-def api_get_federation(
+async def api_get_federation(
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Get federation details. Its money only for those who can read it."""
     try:
-        fed = get_federation(db, federation_id)
+        fed = await get_federation(db, federation_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    return _federation_view(fed, can_read_federation(db, current_user, fed.world_id, fed.id))
+    return _federation_view(fed, await can_read_federation(db, current_user, fed.world_id, fed.id))
 
 
 @router.get("/federations/{federation_id}/roster", response_model=List[WrestlerResponse])
-def api_get_roster(
+async def api_get_roster(
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Get a federation's roster."""
-    wrestlers = get_roster(db, federation_id)
+    wrestlers = await get_roster(db, federation_id)
     return [WrestlerResponse.model_validate(w) for w in wrestlers]
 
 
-def _audience_current(db: Session, world_id: str, federation_id: str) -> dict | None:
-    fed = db.execute(select(GameFederationDB.fan_base_snapshot).where(GameFederationDB.id == federation_id, GameFederationDB.world_id == world_id)).one_or_none()
+async def _audience_current(db: AsyncSession, world_id: str, federation_id: str) -> dict | None:
+    fed = (await db.execute(select(GameFederationDB.fan_base_snapshot).where(GameFederationDB.id == federation_id, GameFederationDB.world_id == world_id))).one_or_none()
     if fed is None:
         raise HTTPException(status_code=404, detail="Federation not found in this world")
 
@@ -106,32 +106,32 @@ def _audience_current(db: Session, world_id: str, federation_id: str) -> dict | 
     "/worlds/{world_id}/federations/{federation_id}/audience/current",
     response_model=AudienceCurrent | None,
 )
-def api_get_federation_audience_current(
+async def api_get_federation_audience_current(
     world_id: str,
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Get current audience estimates without loading show history."""
-    require_federation_read_access(db, current_user, world_id, federation_id)
-    return _audience_current(db, world_id, federation_id)
+    await require_federation_read_access(db, current_user, world_id, federation_id)
+    return await _audience_current(db, world_id, federation_id)
 
 
 @router.get(
     "/worlds/{world_id}/federations/{federation_id}/audience",
     response_model=FederationAudienceResponse,
 )
-def api_get_federation_audience(
+async def api_get_federation_audience(
     world_id: str,
     federation_id: str,
     limit: int = Query(20, ge=1, le=100),
     cursor: str | None = None,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Get current audience estimates and one page of completed shows, newest first."""
-    require_federation_read_access(db, current_user, world_id, federation_id)
-    current = _audience_current(db, world_id, federation_id)
+    await require_federation_read_access(db, current_user, world_id, federation_id)
+    current = await _audience_current(db, world_id, federation_id)
     completed = select(ShowDB.id, ShowDB.name, ShowDB.game_date, ShowDB.audience_impact).where(
         ShowDB.world_id == world_id,
         ShowDB.federation_id == federation_id,
@@ -139,11 +139,11 @@ def api_get_federation_audience(
         ShowDB.is_canceled.is_(False),
     )
     if cursor is not None:
-        boundary = db.execute(
+        boundary = (await db.execute(
             completed.with_only_columns(ShowDB.game_date, ShowDB.created_at).where(
                 ShowDB.id == cursor,
             )
-        ).one_or_none()
+        )).one_or_none()
         if boundary is None:
             raise HTTPException(status_code=400, detail="Invalid audience history cursor")
 
@@ -162,53 +162,53 @@ def api_get_federation_audience(
             and_(ShowDB.game_date == date, older_on_date),
         ))
 
-    shows = list(db.execute(
+    shows = list((await db.execute(
         completed.order_by(ShowDB.game_date.desc(), ShowDB.created_at.desc(), ShowDB.id.desc()).limit(
             limit + 1,
         )
-    ).all())
+    )).all())
     return {"current": current, "shows": shows[:limit], "next_cursor": shows[limit - 1].id if len(shows) > limit else None}
 
 
 @router.get("/worlds/{world_id}/free-agents", response_model=List[WrestlerResponse])
-def api_list_free_agents(
+async def api_list_free_agents(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """List free agent wrestlers in a world."""
-    wrestlers = get_free_agents(db, world_id)
+    wrestlers = await get_free_agents(db, world_id)
     return [WrestlerResponse.model_validate(w) for w in wrestlers]
 
 
 @router.get("/worlds/{world_id}/federations/{federation_id}/talent-offers", response_model=TalentMarketResponse)
-def api_get_talent_market(
+async def api_get_talent_market(
     world_id: str,
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
-    require_world_write_access(db, current_user, world_id, federation_id)
-    return get_talent_market(db, get_world(db, world_id), federation_id)
+    await require_world_write_access(db, current_user, world_id, federation_id)
+    return await get_talent_market(db, await get_world(db, world_id), federation_id)
 
 
 @router.post(
     "/worlds/{world_id}/federations/{federation_id}/talent-offers",
     response_model=TalentOfferResponse, status_code=201,
 )
-def api_create_talent_offer(
+async def api_create_talent_offer(
     world_id: str,
     federation_id: str,
     terms: TalentOfferCreate,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
-    require_world_write_access(db, current_user, world_id, federation_id)
+    await require_world_write_access(db, current_user, world_id, federation_id)
     try:
-        offer = create_promoter_offer(db, get_world(db, world_id), federation_id, terms)
+        offer = await create_promoter_offer(db, await get_world(db, world_id), federation_id, terms)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
-    db.commit()
+    await db.commit()
     return offer
 
 
@@ -216,30 +216,30 @@ def api_create_talent_offer(
 # Scouting shortlist
 # ---------------------------------------------------------------------------
 
-def _scouting_federation(db: Session, federation_id: str) -> GameFederationDB:
+async def _scouting_federation(db: AsyncSession, federation_id: str) -> GameFederationDB:
     try:
-        return get_federation(db, federation_id)
+        return await get_federation(db, federation_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
 
-def _scouting_wrestler(db: Session, wrestler_id: str, world_id: str) -> GameWrestlerDB:
-    wrestler = db.scalars(select(GameWrestlerDB).filter_by(id=wrestler_id, world_id=world_id)).first()
+async def _scouting_wrestler(db: AsyncSession, wrestler_id: str, world_id: str) -> GameWrestlerDB:
+    wrestler = (await db.scalars(select(GameWrestlerDB).filter_by(id=wrestler_id, world_id=world_id))).first()
     if wrestler is None:
         raise HTTPException(status_code=404, detail="Wrestler not found in this world")
     return wrestler
 
 
 @router.get("/federations/{federation_id}/scouting-shortlist", response_model=list[ScoutingShortlistResponse])
-def api_list_scouting_shortlist(
+async def api_list_scouting_shortlist(
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """List a federation's prospects and their current availability. Not for rivals or outsiders."""
-    federation = _scouting_federation(db, federation_id)
-    require_federation_read_access(db, current_user, federation.world_id, federation.id)
-    rows = db.execute(
+    federation = await _scouting_federation(db, federation_id)
+    await require_federation_read_access(db, current_user, federation.world_id, federation.id)
+    rows = (await db.execute(
         select(GameWrestlerDB.id, GameWrestlerDB.name, GameWrestlerDB.is_active, GameFederationDB.name)
         .select_from(ScoutingShortlistEntryDB)
         .join(GameWrestlerDB, GameWrestlerDB.id == ScoutingShortlistEntryDB.wrestler_id)
@@ -257,7 +257,7 @@ def api_list_scouting_shortlist(
             GameWrestlerDB.world_id == federation.world_id,
         )
         .order_by(ScoutingShortlistEntryDB.created_at, GameWrestlerDB.id, ContractDB.start_date.desc(), ContractDB.id)
-    ).all()
+    )).all()
     prospects = {}
     for wrestler_id, name, is_active, signed_by in rows:
         if wrestler_id not in prospects:
@@ -271,46 +271,46 @@ def api_list_scouting_shortlist(
 
 
 @router.post("/federations/{federation_id}/scouting-shortlist", status_code=204)
-def api_add_scouting_prospect(
+async def api_add_scouting_prospect(
     federation_id: str,
     data: ScoutingShortlistAdd,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Star a free agent for all promoters of this federation."""
-    federation = _scouting_federation(db, federation_id)
-    require_world_write_access(db, current_user, federation.world_id, federation_id)
-    wrestler = _scouting_wrestler(db, data.wrestler_id, federation.world_id)
+    federation = await _scouting_federation(db, federation_id)
+    await require_world_write_access(db, current_user, federation.world_id, federation_id)
+    wrestler = await _scouting_wrestler(db, data.wrestler_id, federation.world_id)
     entry_stmt = select(ScoutingShortlistEntryDB).filter_by(federation_id=federation_id, wrestler_id=wrestler.id)
-    if db.scalars(entry_stmt).first() is not None:
+    if (await db.scalars(entry_stmt)).first() is not None:
         return Response(status_code=204)
-    contracted = db.execute(select(ContractDB.id).filter_by(wrestler_id=wrestler.id, world_id=federation.world_id, status="active")).first()
+    contracted = (await db.execute(select(ContractDB.id).filter_by(wrestler_id=wrestler.id, world_id=federation.world_id, status="active"))).first()
     if not wrestler.is_active or contracted:
         raise HTTPException(status_code=409, detail="Only free agents can be added to the scouting shortlist")
 
     db.add(ScoutingShortlistEntryDB(federation_id=federation_id, wrestler_id=wrestler.id))
     try:
-        db.commit()
+        await db.commit()
     except IntegrityError:
-        db.rollback()
-        if db.scalars(entry_stmt).first() is None:
+        await db.rollback()
+        if (await db.scalars(entry_stmt)).first() is None:
             raise
     return Response(status_code=204)
 
 
 @router.delete("/federations/{federation_id}/scouting-shortlist/{wrestler_id}", status_code=204)
-def api_remove_scouting_prospect(
+async def api_remove_scouting_prospect(
     federation_id: str,
     wrestler_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Unstar a prospect, including wrestlers who are no longer free agents."""
-    federation = _scouting_federation(db, federation_id)
-    require_world_write_access(db, current_user, federation.world_id, federation_id)
-    _scouting_wrestler(db, wrestler_id, federation.world_id)
-    db.execute(delete(ScoutingShortlistEntryDB).filter_by(federation_id=federation_id, wrestler_id=wrestler_id)).rowcount
-    db.commit()
+    federation = await _scouting_federation(db, federation_id)
+    await require_world_write_access(db, current_user, federation.world_id, federation_id)
+    await _scouting_wrestler(db, wrestler_id, federation.world_id)
+    (await db.execute(delete(ScoutingShortlistEntryDB).filter_by(federation_id=federation_id, wrestler_id=wrestler_id))).rowcount
+    await db.commit()
     return Response(status_code=204)
 
 
@@ -319,12 +319,12 @@ def api_remove_scouting_prospect(
 # ---------------------------------------------------------------------------
 
 @router.get("/federations/{federation_id}/shows", response_model=List[ShowResponse])
-def api_list_shows(
+async def api_list_shows(
     federation_id: str,
     limit: int = 20,
     order: Literal["newest", "booking"] = "newest",
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """List federation shows. Booking order puts upcoming, unfinished shows first, soonest first."""
     stmt = select(ShowDB).where(ShowDB.federation_id == federation_id)
@@ -344,8 +344,8 @@ def api_list_shows(
         )
     else:
         stmt = stmt.order_by(ShowDB.game_date.desc())
-    shows = list(db.scalars(stmt.limit(limit)).all())
-    counts = booked_segment_counts(db, [s.id for s in shows])
+    shows = list((await db.scalars(stmt.limit(limit))).all())
+    counts = await booked_segment_counts(db, [s.id for s in shows])
     return [
         ShowResponse.model_validate(s).model_copy(update={"booked_segments": counts.get(s.id, 0)})
         for s in shows
@@ -357,28 +357,28 @@ def api_list_shows(
 # ---------------------------------------------------------------------------
 
 @router.get("/federations/{federation_id}/championships", response_model=List[ChampionshipResponse])
-def api_list_championships(
+async def api_list_championships(
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """List championships for a federation."""
-    champs = list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == federation_id, ChampionshipDB.is_active)).all())
+    champs = list((await db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == federation_id, ChampionshipDB.is_active))).all())
     return [ChampionshipResponse.model_validate(c) for c in champs]
 
 
 @router.get("/championships/{championship_id}/history", response_model=List[ChampionshipReignResponse])
-def api_championship_history(
+async def api_championship_history(
     championship_id: str,
     limit: int = Query(20, ge=1, le=100),
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """List a championship's reigns, newest first."""
-    if not db.execute(select(ChampionshipDB.id).where(ChampionshipDB.id == championship_id)).first():
+    if not (await db.execute(select(ChampionshipDB.id).where(ChampionshipDB.id == championship_id))).first():
         raise HTTPException(status_code=404, detail="Championship not found")
     rows = (
-        list(db.execute(select(ChampionshipHistoryDB, GameWrestlerDB.name).outerjoin(GameWrestlerDB, GameWrestlerDB.id == ChampionshipHistoryDB.wrestler_id).where(ChampionshipHistoryDB.championship_id == championship_id).order_by(ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc()).limit(limit)).all())
+        list((await db.execute(select(ChampionshipHistoryDB, GameWrestlerDB.name).outerjoin(GameWrestlerDB, GameWrestlerDB.id == ChampionshipHistoryDB.wrestler_id).where(ChampionshipHistoryDB.championship_id == championship_id).order_by(ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc()).limit(limit))).all())
     )
     return [
         ChampionshipReignResponse(

@@ -14,7 +14,7 @@ import random
 from typing import Callable, List
 
 from sqlalchemy import or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.game_models import (
     WorldDB, GameFederationDB, GameWrestlerDB,
@@ -62,21 +62,21 @@ def get_day_of_week(date_str: str) -> int:
 # Public API — each function mirrors the old WorldTicker method
 # -----------------------------------------------------------------
 
-def update_federation_momentum(db: Session, world: WorldDB, events: List[str],
+async def update_federation_momentum(db: AsyncSession, world: WorldDB, events: List[str],
                                log_event: Callable, game_date: str):
     """Daily federation momentum adjustment."""
-    feds = list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_active)).all())
+    feds = list((await db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_active))).all())
 
     fed_ids = [fed.id for fed in feds]
     shows_by_fed = {}
-    for show in list(db.scalars(select(ShowDB).where(ShowDB.federation_id.in_(fed_ids), ShowDB.is_completed, ShowDB.game_date == game_date).order_by(ShowDB.created_at, ShowDB.id)).all()):
+    for show in list((await db.scalars(select(ShowDB).where(ShowDB.federation_id.in_(fed_ids), ShowDB.is_completed, ShowDB.game_date == game_date).order_by(ShowDB.created_at, ShowDB.id))).all()):
         shows_by_fed.setdefault(show.federation_id, show)
 
     roster_ids = {fed.id: set() for fed in feds}
-    for contract in list(db.scalars(select(ContractDB).where(ContractDB.federation_id.in_(fed_ids), ContractDB.status == "active")).all()):
+    for contract in list((await db.scalars(select(ContractDB).where(ContractDB.federation_id.in_(fed_ids), ContractDB.status == "active"))).all()):
         roster_ids[contract.federation_id].add(contract.wrestler_id)
     wrestler_ids = {wid for roster in roster_ids.values() for wid in roster}
-    wrestlers_by_id = {w.id: w for w in list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids))).all())}
+    wrestlers_by_id = {w.id: w for w in list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids)))).all())}
 
     for fed in feds:
         momentum = fed.momentum or 50
@@ -120,10 +120,10 @@ def grow_show_market(fed: GameFederationDB, region: str, rating: float, fill_rat
         fed.regional_strength = strengths
 
 
-def redistribute_market_share(db: Session, world: WorldDB, events: List[str],
+async def redistribute_market_share(db: AsyncSession, world: WorldDB, events: List[str],
                               log_event: Callable):
     """Redistribute market share based on momentum and show quality."""
-    feds = list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_active)).all())
+    feds = list((await db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_active))).all())
 
     if not feds:
         return
@@ -151,17 +151,17 @@ def redistribute_market_share(db: Session, world: WorldDB, events: List[str],
             fed.regional_strength = strengths
 
 
-def generate_talent_offers(db: Session, world: WorldDB, events: List[str],
+async def generate_talent_offers(db: AsyncSession, world: WorldDB, events: List[str],
                            log_event: Callable, game_date: str):
     """NPC feds make talent offers to rivals' wrestlers."""
-    npc_feds = list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_npc, GameFederationDB.is_active, GameFederationDB.budget > 50000)).all())
+    npc_feds = list((await db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_npc, GameFederationDB.is_active, GameFederationDB.budget > 50000))).all())
 
     for fed in npc_feds:
         if random.random() > 0.15:  # 15% chance per week
             continue
 
         # Find targets: popular wrestlers from other feds with low morale
-        targets = list(db.scalars(select(GameWrestlerDB).join(ContractDB).where(GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active, GameWrestlerDB.is_npc, ContractDB.federation_id != fed.id, ContractDB.status == "active", ContractDB.loan_deal_id.is_(None)).where((GameWrestlerDB.popularity > 60) | (GameWrestlerDB.morale < 40))).all())
+        targets = list((await db.scalars(select(GameWrestlerDB).join(ContractDB).where(GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active, GameWrestlerDB.is_npc, ContractDB.federation_id != fed.id, ContractDB.status == "active", ContractDB.loan_deal_id.is_(None)).where((GameWrestlerDB.popularity > 60) | (GameWrestlerDB.morale < 40)))).all())
 
         if not targets:
             continue
@@ -169,11 +169,11 @@ def generate_talent_offers(db: Session, world: WorldDB, events: List[str],
         target = random.choice(targets)
 
         # Check no existing pending offer
-        existing = db.scalars(select(TalentOfferDB).where(TalentOfferDB.wrestler_id == target.id, TalentOfferDB.status == "pending")).first()
+        existing = (await db.scalars(select(TalentOfferDB).where(TalentOfferDB.wrestler_id == target.id, TalentOfferDB.status == "pending"))).first()
         if existing:
             continue
 
-        salary = calculate_salary_from_db(db, target.id, federation_id=fed.id)
+        salary = await calculate_salary_from_db(db, target.id, federation_id=fed.id)
         expires = advance_game_date(game_date, 14)
 
         db.add(TalentOfferDB(
@@ -228,13 +228,13 @@ def _target_terms(contract: ContractDB, game_date: str, seller: GameFederationDB
     return expiring, round(contract.salary_weekly * BUYOUT_WEEKS, 2) if buyout else None
 
 
-def get_talent_market(db: Session, world: WorldDB, federation_id: str) -> TalentMarketResponse:
-    offers = list(db.execute(select(TalentOfferDB, GameWrestlerDB.name).join(GameWrestlerDB, TalentOfferDB.wrestler_id == GameWrestlerDB.id).where(TalentOfferDB.world_id == world.id, TalentOfferDB.federation_id == federation_id, TalentOfferDB.source_contract_id.is_not(None), GameWrestlerDB.world_id == world.id).order_by(TalentOfferDB.created_at.desc(), TalentOfferDB.id.desc())).all())
+async def get_talent_market(db: AsyncSession, world: WorldDB, federation_id: str) -> TalentMarketResponse:
+    offers = list((await db.execute(select(TalentOfferDB, GameWrestlerDB.name).join(GameWrestlerDB, TalentOfferDB.wrestler_id == GameWrestlerDB.id).where(TalentOfferDB.world_id == world.id, TalentOfferDB.federation_id == federation_id, TalentOfferDB.source_contract_id.is_not(None), GameWrestlerDB.world_id == world.id).order_by(TalentOfferDB.created_at.desc(), TalentOfferDB.id.desc()))).all())
     pending = {offer.wrestler_id for offer, _ in offers if offer.status == "pending"}
     targets = []
-    for contract, wrestler, seller in db.execute(_market_contracts_stmt(world, federation_id).order_by(
+    for contract, wrestler, seller in (await db.execute(_market_contracts_stmt(world, federation_id).order_by(
         GameWrestlerDB.name, GameWrestlerDB.id,
-    )).all():
+    ))).all():
         if wrestler.id in pending:
             continue
         expiring, buyout_fee = _target_terms(contract, world.current_game_date, seller)
@@ -249,13 +249,13 @@ def get_talent_market(db: Session, world: WorldDB, federation_id: str) -> Talent
     return TalentMarketResponse(targets=targets, offers=[_offer_response(offer, name) for offer, name in offers])
 
 
-def create_promoter_offer(
-    db: Session, world: WorldDB, federation_id: str, terms: TalentOfferCreate,
+async def create_promoter_offer(
+    db: AsyncSession, world: WorldDB, federation_id: str, terms: TalentOfferCreate,
 ) -> TalentOfferResponse:
-    buyer = db.scalars(select(GameFederationDB).filter_by(world_id=world.id, id=federation_id).with_for_update()).first()
+    buyer = (await db.scalars(select(GameFederationDB).filter_by(world_id=world.id, id=federation_id).with_for_update())).first()
     if not buyer or buyer.is_npc or not buyer.is_active:
         raise ValueError("Only an active player federation can make talent offers.")
-    target = db.execute(_market_contracts_stmt(world, federation_id).where(GameWrestlerDB.id == terms.wrestler_id)).first()
+    target = (await db.execute(_market_contracts_stmt(world, federation_id).where(GameWrestlerDB.id == terms.wrestler_id))).first()
     if not target:
         raise ValueError("Choose an active NPC wrestler signed to a rival federation.")
     contract, wrestler, seller = target
@@ -269,97 +269,97 @@ def create_promoter_offer(
     fee = buyout_fee if terms.kind == "buyout" else None
     if fee is not None and buyer.budget < fee:
         raise ValueError("Your federation cannot afford the buyout fee.")
-    if db.scalars(select(TalentOfferDB).where(TalentOfferDB.world_id == world.id, TalentOfferDB.federation_id == buyer.id, TalentOfferDB.wrestler_id == wrestler.id, TalentOfferDB.status == "pending", TalentOfferDB.source_contract_id.is_not(None))).first():
+    if (await db.scalars(select(TalentOfferDB).where(TalentOfferDB.world_id == world.id, TalentOfferDB.federation_id == buyer.id, TalentOfferDB.wrestler_id == wrestler.id, TalentOfferDB.status == "pending", TalentOfferDB.source_contract_id.is_not(None)))).first():
         raise ValueError("You already have a pending offer for this wrestler.")
     from game_service import league_rules
-    league_rules.check(db, world, buyer.id, add_wrestlers=1, add_salary=terms.salary_offered)
+    await league_rules.check(db, world, buyer.id, add_wrestlers=1, add_salary=terms.salary_offered)
     offer = TalentOfferDB(
         world_id=world.id, federation_id=buyer.id, wrestler_id=wrestler.id,
         source_contract_id=contract.id, buyout_fee=fee, salary_offered=terms.salary_offered,
         offered_date=world.current_game_date, expires_date=advance_game_date(world.current_game_date, OFFER_EXPIRY_DAYS),
     )
     db.add(offer)
-    db.flush()
+    await db.flush()
     return _offer_response(offer, wrestler.name)
 
 
-def _finish_promoter_offer(db: Session, offer: TalentOfferDB, status: str, outcome: str) -> bool:
-    updated = db.execute(update(TalentOfferDB).filter_by(id=offer.id, status="pending").values({"status": status, "outcome": outcome}).execution_options(synchronize_session=False)).rowcount
-    db.expire(offer, ["status", "outcome"])
+async def _finish_promoter_offer(db: AsyncSession, offer: TalentOfferDB, status: str, outcome: str) -> bool:
+    updated = (await db.execute(update(TalentOfferDB).filter_by(id=offer.id, status="pending").values({"status": status, "outcome": outcome}).execution_options(synchronize_session=False))).rowcount
+    await db.refresh(offer, ["status", "outcome"])
     return updated == 1
 
 
-def process_promoter_offers(
-    db: Session, world: WorldDB, events: List[str], log_event: Callable, game_date: str,
+async def process_promoter_offers(
+    db: AsyncSession, world: WorldDB, events: List[str], log_event: Callable, game_date: str,
     adapt_departure: Callable,
 ):
-    offers = list(db.scalars(select(TalentOfferDB).where(TalentOfferDB.world_id == world.id, TalentOfferDB.status == "pending", TalentOfferDB.source_contract_id.is_not(None)).order_by(TalentOfferDB.created_at, TalentOfferDB.id)).all())
+    offers = list((await db.scalars(select(TalentOfferDB).where(TalentOfferDB.world_id == world.id, TalentOfferDB.status == "pending", TalentOfferDB.source_contract_id.is_not(None)).order_by(TalentOfferDB.created_at, TalentOfferDB.id))).all())
     signed = set()
-    for offer in rank_offers(db, world.id, offers):
+    for offer in await rank_offers(db, world.id, offers):
         if offer.wrestler_id in signed:
-            _finish_promoter_offer(db, offer, "rejected", OUTBID)
+            await _finish_promoter_offer(db, offer, "rejected", OUTBID)
             continue
         if offer.expires_date <= game_date:
-            _finish_promoter_offer(db, offer, "expired", "The offer deadline passed.")
+            await _finish_promoter_offer(db, offer, "expired", "The offer deadline passed.")
             continue
         ineligible = "The original contract or federation is no longer eligible."
-        wrestler = db.scalars(select(GameWrestlerDB).filter_by(world_id=world.id, id=offer.wrestler_id, is_npc=True, is_active=True)).first()
-        source = db.scalars(select(ContractDB).filter_by(world_id=world.id, id=offer.source_contract_id, wrestler_id=offer.wrestler_id)).first()
-        buyer = db.scalars(select(GameFederationDB).filter_by(world_id=world.id, id=offer.federation_id, is_active=True)).first()
+        wrestler = (await db.scalars(select(GameWrestlerDB).filter_by(world_id=world.id, id=offer.wrestler_id, is_npc=True, is_active=True))).first()
+        source = (await db.scalars(select(ContractDB).filter_by(world_id=world.id, id=offer.source_contract_id, wrestler_id=offer.wrestler_id))).first()
+        buyer = (await db.scalars(select(GameFederationDB).filter_by(world_id=world.id, id=offer.federation_id, is_active=True))).first()
         if not wrestler or not source or not buyer:
-            _finish_promoter_offer(db, offer, "rejected", ineligible)
+            await _finish_promoter_offer(db, offer, "rejected", ineligible)
             continue
-        seller = db.scalars(select(GameFederationDB).filter_by(world_id=world.id, id=source.federation_id, is_active=True)).first()
+        seller = (await db.scalars(select(GameFederationDB).filter_by(world_id=world.id, id=source.federation_id, is_active=True))).first()
         # Buyouts are a player promoter buying from an AI federation. Offers for
         # when a deal ends can come from anyone, for anyone's wrestler.
         if not seller or (offer.buyout_fee is not None and (buyer.is_npc or not seller.is_npc)):
-            _finish_promoter_offer(db, offer, "rejected", ineligible)
+            await _finish_promoter_offer(db, offer, "rejected", ineligible)
             continue
-        current = get_active_contract(db, wrestler.id, world.id)
+        current = await get_active_contract(db, wrestler.id, world.id)
         if offer.buyout_fee is None:
             if source.status == "active" and source == current and source.end_date and source.end_date > game_date:
                 continue
             if current or source.status != "expired" or source.end_date != game_date:
-                _finish_promoter_offer(db, offer, "rejected", ineligible)
+                await _finish_promoter_offer(db, offer, "rejected", ineligible)
                 continue
         elif source.status != "active" or source != current:
-            _finish_promoter_offer(db, offer, "rejected", ineligible)
+            await _finish_promoter_offer(db, offer, "rejected", ineligible)
             continue
         if offer.buyout_fee is not None and buyer.budget < offer.buyout_fee:
-            _finish_promoter_offer(db, offer, "rejected", "Your federation no longer has enough budget.")
+            await _finish_promoter_offer(db, offer, "rejected", "Your federation no longer has enough budget.")
             continue
         if offer.salary_offered < source.salary_weekly:
-            _finish_promoter_offer(db, offer, "rejected", "The wrestler declined a lower weekly salary.")
+            await _finish_promoter_offer(db, offer, "rejected", "The wrestler declined a lower weekly salary.")
             continue
         from game_service import league_rules
         try:
-            league_rules.check(db, world, buyer.id, add_wrestlers=1, add_salary=offer.salary_offered)
+            await league_rules.check(db, world, buyer.id, add_wrestlers=1, add_salary=offer.salary_offered)
         except league_rules.LeagueRuleError as e:
-            _finish_promoter_offer(db, offer, "rejected", str(e))
+            await _finish_promoter_offer(db, offer, "rejected", str(e))
             continue
-        if not _finish_promoter_offer(db, offer, "accepted", f"Signed with {buyer.name}."):
+        if not await _finish_promoter_offer(db, offer, "accepted", f"Signed with {buyer.name}."):
             continue
         if offer.buyout_fee is not None:
             buyer.budget -= offer.buyout_fee
             seller.budget += offer.buyout_fee
             source.status, source.end_date = "terminated", game_date
             adapt_departure(wrestler.id, seller.id, game_date)
-        for title in vacate_wrestler_titles(db, wrestler, game_date, reason="vacated", federation_id=seller.id):
+        for title in await vacate_wrestler_titles(db, wrestler, game_date, reason="vacated", federation_id=seller.id):
             log_event(
                 "title_vacated", f"The {title.name} is vacated after {wrestler.name} leaves {seller.name}",
                 [wrestler.id, title.id], importance=7,
             )
             events.append(f"TITLE VACATED: {title.name}")
-        _sign_offered_talent(
+        await _sign_offered_talent(
             db, world, offer, wrestler, buyer, events, log_event, game_date,
             end_date=advance_game_date(game_date, offer.contract_length_weeks * 7),
         )
         signed.add(wrestler.id)
-        db.execute(update(TalentOfferDB).where(TalentOfferDB.world_id == world.id, TalentOfferDB.wrestler_id == wrestler.id, TalentOfferDB.status == "pending", TalentOfferDB.source_contract_id.is_(None), or_(TalentOfferDB.expires_date.is_(None), TalentOfferDB.expires_date > game_date)).values({"status": "rejected", "outcome": OUTBID}).execution_options(synchronize_session=False)).rowcount
+        (await db.execute(update(TalentOfferDB).where(TalentOfferDB.world_id == world.id, TalentOfferDB.wrestler_id == wrestler.id, TalentOfferDB.status == "pending", TalentOfferDB.source_contract_id.is_(None), or_(TalentOfferDB.expires_date.is_(None), TalentOfferDB.expires_date > game_date)).values({"status": "rejected", "outcome": OUTBID}).execution_options(synchronize_session=False))).rowcount
 
 
-def _sign_offered_talent(
-    db: Session, world: WorldDB, offer: TalentOfferDB, wrestler: GameWrestlerDB, fed: GameFederationDB | None,
+async def _sign_offered_talent(
+    db: AsyncSession, world: WorldDB, offer: TalentOfferDB, wrestler: GameWrestlerDB, fed: GameFederationDB | None,
     events: List[str], log_event: Callable, game_date: str, end_date: str | None = None,
 ):
     db.add(ContractDB(
@@ -367,8 +367,8 @@ def _sign_offered_talent(
         salary_weekly=offer.salary_offered, start_date=game_date, end_date=end_date, is_exclusive=True,
     ))
     offer.status = "accepted"
-    end_foreign_bonds(db, world.id, wrestler, offer.federation_id, game_date)
-    db.flush()
+    await end_foreign_bonds(db, world.id, wrestler, offer.federation_id, game_date)
+    await db.flush()
     fed_name = (fed.short_name or fed.name) if fed else "Unknown"
     log_event(
         "talent_signing", f"BREAKING: {wrestler.name} signs with {fed_name}!",
@@ -380,15 +380,15 @@ def _sign_offered_talent(
         fed.momentum = min(100, (fed.momentum or 50) + 3)
 
 
-def process_talent_offers(db: Session, world: WorldDB, events: List[str],
+async def process_talent_offers(db: AsyncSession, world: WorldDB, events: List[str],
                           log_event: Callable, game_date: str):
     """Process pending talent offers -- NPC wrestlers decide."""
-    offers = list(db.scalars(select(TalentOfferDB).where(TalentOfferDB.world_id == world.id, TalentOfferDB.status == "pending", TalentOfferDB.source_contract_id.is_(None)).order_by(TalentOfferDB.created_at, TalentOfferDB.id)).all())
+    offers = list((await db.scalars(select(TalentOfferDB).where(TalentOfferDB.world_id == world.id, TalentOfferDB.status == "pending", TalentOfferDB.source_contract_id.is_(None)).order_by(TalentOfferDB.created_at, TalentOfferDB.id))).all())
 
     # Rival offers for the same wrestler are weighed best first: pay, then
     # prestige, then time. Once one is accepted, the rest lose.
     signed = set()
-    for offer in rank_offers(db, world.id, offers):
+    for offer in await rank_offers(db, world.id, offers):
         if offer.status != "pending":
             continue
         if offer.wrestler_id in signed:
@@ -400,12 +400,12 @@ def process_talent_offers(db: Session, world: WorldDB, events: List[str],
             offer.status = "expired"
             continue
 
-        wrestler = db.get(GameWrestlerDB, offer.wrestler_id)
+        wrestler = await db.get(GameWrestlerDB, offer.wrestler_id)
         if not wrestler or not wrestler.is_npc:
             continue
 
         # Current contract
-        current = get_active_contract(db, wrestler.id)
+        current = await get_active_contract(db, wrestler.id)
         if current is not None and current.loan_deal_id:
             continue  # on loan: the offer waits until they're home
 
@@ -423,25 +423,25 @@ def process_talent_offers(db: Session, world: WorldDB, events: List[str],
                 current.status = "terminated"
                 current.end_date = game_date
 
-            fed = db.get(GameFederationDB, offer.federation_id)
-            _sign_offered_talent(db, world, offer, wrestler, fed, events, log_event, game_date)
+            fed = await db.get(GameFederationDB, offer.federation_id)
+            await _sign_offered_talent(db, world, offer, wrestler, fed, events, log_event, game_date)
             signed.add(wrestler.id)
         else:
             offer.status = "rejected"
 
 
-def adjust_tv_deals(db: Session, world: WorldDB, events: List[str],
+async def adjust_tv_deals(db: AsyncSession, world: WorldDB, events: List[str],
                     log_event: Callable):
     """Quarterly TV deal adjustments based on performance."""
     # Only adjust on first Sunday of each quarter-ish (every ~13 weeks)
     if world.current_tick % 91 != 0:
         return
 
-    feds = list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_active)).all())
+    feds = list((await db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_active))).all())
 
     from game_service import business_office
     for fed in feds:
-        if business_office.has_contract(db, fed.id):
+        if await business_office.has_contract(db, fed.id):
             continue  # A signed TV deal fixes the fee until it runs out.
         momentum = fed.momentum or 50
         if momentum > 70:

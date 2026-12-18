@@ -12,7 +12,6 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Dict, List, Optional
 
-from sqlalchemy.orm import Session
 
 from game_service.show_page_service import _days, _names
 from models.game_models import (
@@ -21,6 +20,7 @@ from models.game_models import (
     WrestlerRelationshipDB,
 )
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 BEST_MATCHES = 5
 RIVALS = 3
@@ -30,7 +30,7 @@ ALLY_KINDS = ("allies", "tag_partners")
 NOT_WRESTLING = ("manager", "referee", "enforcer")
 
 
-def _matches(db: Session, world_id: str, wrestler_id: Optional[str] = None) -> List[dict]:
+async def _matches(db: AsyncSession, world_id: str, wrestler_id: Optional[str] = None) -> List[dict]:
     """Completed matches with their date and show, oldest first, one row per participant."""
     stmt = (select(MatchParticipantDB, MatchDB, ShowDB)
             .join(MatchDB, MatchParticipantDB.match_id == MatchDB.id)
@@ -40,7 +40,7 @@ def _matches(db: Session, world_id: str, wrestler_id: Optional[str] = None) -> L
     if wrestler_id:
         stmt = stmt.where(MatchParticipantDB.wrestler_id == wrestler_id)
     rows = []
-    for part, match, show in db.execute(stmt).all():
+    for part, match, show in (await db.execute(stmt)).all():
         if part.role in NOT_WRESTLING:
             continue
         if match.winner_id is None and not part.is_winner:
@@ -74,38 +74,38 @@ def _streaks(results: List[str]) -> dict:
     return {"current": current, "longest_win": longest, "active_win": run}
 
 
-def _opponents(db: Session, match_ids) -> Dict[str, List[str]]:
+async def _opponents(db: AsyncSession, match_ids) -> Dict[str, List[str]]:
     by_match: Dict[str, List[str]] = defaultdict(list)
     if not match_ids:
         return by_match
-    for part in (list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id.in_(match_ids)).order_by(MatchParticipantDB.id)).all())):
+    for part in (list((await db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id.in_(match_ids)).order_by(MatchParticipantDB.id))).all())):
         if part.role not in NOT_WRESTLING:
             by_match[part.match_id].append(part.wrestler_id)
     return by_match
 
 
-def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: Optional[str]) -> Dict:
-    rows = _matches(db, wrestler.world_id, wrestler.id)
+async def wrestler_page(db: AsyncSession, wrestler: GameWrestlerDB, today: Optional[str]) -> Dict:
+    rows = await _matches(db, wrestler.world_id, wrestler.id)
     results = [r["result"] for r in rows]
     wins, losses, draws = results.count("win"), results.count("loss"), results.count("draw")
     rated = [r["match"].match_rating for r in rows if r["match"].match_rating]
     streaks = _streaks(results)
 
     match_ids = [r["match"].id for r in rows]
-    cast = _opponents(db, match_ids)
-    rel_rows = list(db.scalars(select(WrestlerRelationshipDB).where(WrestlerRelationshipDB.world_id == wrestler.world_id, (WrestlerRelationshipDB.wrestler1_id == wrestler.id) | (WrestlerRelationshipDB.wrestler2_id == wrestler.id))).all())
-    reigns = (list(db.execute(select(ChampionshipHistoryDB, ChampionshipDB).join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id).where(ChampionshipHistoryDB.wrestler_id == wrestler.id).order_by(ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc())).all()))
-    feud_ids = [p.storyline_id for p in list(db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.wrestler_id == wrestler.id)).all())]
-    feuds = list(db.scalars(select(StorylineDB).where(StorylineDB.id.in_(feud_ids))).all()) if feud_ids else []
+    cast = await _opponents(db, match_ids)
+    rel_rows = list((await db.scalars(select(WrestlerRelationshipDB).where(WrestlerRelationshipDB.world_id == wrestler.world_id, (WrestlerRelationshipDB.wrestler1_id == wrestler.id) | (WrestlerRelationshipDB.wrestler2_id == wrestler.id)))).all())
+    reigns = (list((await db.execute(select(ChampionshipHistoryDB, ChampionshipDB).join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id).where(ChampionshipHistoryDB.wrestler_id == wrestler.id).order_by(ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc()))).all()))
+    feud_ids = [p.storyline_id for p in list((await db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.wrestler_id == wrestler.id))).all())]
+    feuds = list((await db.scalars(select(StorylineDB).where(StorylineDB.id.in_(feud_ids)))).all()) if feud_ids else []
     feud_people = defaultdict(list)
     if feud_ids:
-        for p in list(db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id.in_(feud_ids))).all()):
+        for p in list((await db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id.in_(feud_ids)))).all()):
             feud_people[p.storyline_id].append(p.wrestler_id)
 
     others = {wid for ids in cast.values() for wid in ids}
     others |= {r.wrestler1_id for r in rel_rows} | {r.wrestler2_id for r in rel_rows}
     others |= {wid for ids in feud_people.values() for wid in ids}
-    names = _names(db, others | {wrestler.id})
+    names = await _names(db, others | {wrestler.id})
 
     # Head to head against everyone they've faced.
     h2h: Dict[str, Dict[str, int]] = defaultdict(lambda: {"wins": 0, "losses": 0, "draws": 0})
@@ -148,8 +148,8 @@ def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: Optional[str]) -
     } for s in sorted(feuds, key=lambda s: (s.status in ("resolved", "abandoned"), -(s.heat or 0)))]
 
     from game_service import intent_service
-    fed_id = intent_service.active_federation_id(db, wrestler.world_id, wrestler.id)
-    fed = db.get(GameFederationDB, fed_id) if fed_id else None
+    fed_id = await intent_service.active_federation_id(db, wrestler.world_id, wrestler.id)
+    fed = await db.get(GameFederationDB, fed_id) if fed_id else None
     total = len(results)
     return {
         "wrestler_id": wrestler.id, "world_id": wrestler.world_id, "name": wrestler.name,
@@ -170,13 +170,13 @@ def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: Optional[str]) -
     }
 
 
-def record_book(db: Session, world_id: str, today: Optional[str]) -> Dict:
-    rows = _matches(db, world_id)
+async def record_book(db: AsyncSession, world_id: str, today: Optional[str]) -> Dict:
+    rows = await _matches(db, world_id)
     by_wrestler: Dict[str, List[str]] = defaultdict(list)
     for r in rows:
         by_wrestler[r["wrestler_id"]].append(r["result"])
 
-    reigns = (list(db.execute(select(ChampionshipHistoryDB, ChampionshipDB).join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id).where(ChampionshipDB.world_id == world_id)).all()))
+    reigns = (list((await db.execute(select(ChampionshipHistoryDB, ChampionshipDB).join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id).where(ChampionshipDB.world_id == world_id))).all()))
     reign_rows = [(reign, title, _days(reign.reign_start, reign.reign_end or today)) for reign, title in reigns]
     reign_rows = sorted((r for r in reign_rows if r[2] is not None), key=lambda r: -r[2])[:RECORDS]
 
@@ -185,7 +185,7 @@ def record_book(db: Session, world_id: str, today: Optional[str]) -> Dict:
         if r["match"].match_rating:
             matches.setdefault(r["match"].id, r)
     best = sorted(matches.values(), key=lambda r: -r["match"].match_rating)[:RECORDS]
-    cast = _opponents(db, [r["match"].id for r in best])
+    cast = await _opponents(db, [r["match"].id for r in best])
 
     streaks = {wid: _streaks(results) for wid, results in by_wrestler.items()}
     top_streaks = sorted((wid for wid in streaks if streaks[wid]["longest_win"] > 0),
@@ -193,7 +193,7 @@ def record_book(db: Session, world_id: str, today: Optional[str]) -> Dict:
     wins = {wid: results.count("win") for wid, results in by_wrestler.items()}
     top_wins = sorted((wid for wid in wins if wins[wid] > 0), key=lambda wid: -wins[wid])[:RECORDS]
 
-    names = _names(db, set(top_streaks) | set(top_wins) | {r.wrestler_id for r, _, _ in reign_rows}
+    names = await _names(db, set(top_streaks) | set(top_wins) | {r.wrestler_id for r, _, _ in reign_rows}
                    | {wid for ids in cast.values() for wid in ids})
     return {
         "world_id": world_id,

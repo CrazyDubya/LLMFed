@@ -30,22 +30,21 @@ def enabled() -> bool:
     return os.getenv("LLMFED_LEAGUE_CLOCK", "on").lower() not in ("0", "off", "false", "no")
 
 
-def _check_once() -> dict:
-    from agent_service.database import SessionLocal
+async def _check_once() -> dict:
+    from agent_service.database import AsyncSessionLocal
     from game_service import league_clock
 
-    with SessionLocal() as db:
-        return league_clock.run_due(db)
+    async with AsyncSessionLocal() as db:
+        return await league_clock.run_due(db)
 
 
 async def _loop() -> None:
     from api_gateway import websocket_hub
 
-    loop = asyncio.get_running_loop()
     while True:
         try:
             await asyncio.sleep(_poll_seconds())
-            results = await loop.run_in_executor(None, _check_once)
+            results = await _check_once()
             for world_id, result in results.items():
                 await websocket_hub.publish_tick(world_id, result, auto=True)
         except asyncio.CancelledError:

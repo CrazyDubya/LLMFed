@@ -14,7 +14,6 @@ from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session
 
 from models.entities import (
     Agent, AgentCreateData, AgentUpdateData,
@@ -23,7 +22,7 @@ from models.entities import (
 )
 from models.db_models import EngineRequestDB, NarrativeLogDB
 from agent_service import crud
-from agent_service.database import get_db, get_db_sync
+from agent_service.database import get_db
 from api_gateway.dependencies import get_engine_dependency, require_host_if_shared, require_world_write_access
 from core_engine.prompt_builder import PromptBuilder
 from api_gateway.logging_config import performance_monitor
@@ -497,16 +496,16 @@ class SchedulerConfig(BaseModel):
     interval_seconds: float = 60.0
 
 
-def _require_scheduler_world_member(
+async def _require_scheduler_world_member(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ) -> None:
     try:
-        get_player_for_user(db, current_user.user_id, world_id)
+        await get_player_for_user(db, current_user.user_id, world_id)
     except ValueError:
         raise HTTPException(status_code=403, detail="No player in this world")
-    require_host_if_shared(db, current_user, world_id, "pause or resume the clock")
+    await require_host_if_shared(db, current_user, world_id, "pause or resume the clock")
 
 
 @router.get("/scheduler/status", summary="Get auto-scheduler status", tags=["engine"])
@@ -576,12 +575,12 @@ async def list_world_shows(
     federation_id: str | None = None,
     booked_only: bool = False,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """List world shows. Opt in to counts for all tabs with `include_counts`."""
     scope_filters = [ShowDB.world_id == world_id]
     if federation_id is not None:
-        federation = db.execute(select(GameFederationDB.id).filter_by(id=federation_id, world_id=world_id)).first()
+        federation = (await db.execute(select(GameFederationDB.id).filter_by(id=federation_id, world_id=world_id))).first()
         if federation is None:
             raise HTTPException(status_code=400, detail="Federation not found in this world")
         scope_filters.append(ShowDB.federation_id == federation_id)
@@ -593,12 +592,12 @@ async def list_world_shows(
         stmt = stmt.where(ShowDB.is_completed.is_(True))
     elif status == "upcoming":
         stmt = stmt.where(ShowDB.is_completed.is_not(True), ShowDB.is_canceled.is_(False))
-    shows = list(db.scalars(stmt.order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).offset(offset).limit(limit)).all())
+    shows = list((await db.scalars(stmt.order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).offset(offset).limit(limit))).all())
 
     fed_names = {
-        f.id: f.name for f in list(db.scalars(select(GameFederationDB).where(GameFederationDB.id.in_({s.federation_id for s in shows}))).all())
+        f.id: f.name for f in list((await db.scalars(select(GameFederationDB).where(GameFederationDB.id.in_({s.federation_id for s in shows})))).all())
     }
-    booked = booked_segment_counts(db, [show.id for show in shows])
+    booked = await booked_segment_counts(db, [show.id for show in shows])
     results = []
     for show in shows:
         results.append({
@@ -624,7 +623,7 @@ async def list_world_shows(
     if not include_counts:
         return results
 
-    status_counts = list(db.execute(select(ShowDB.is_completed, ShowDB.is_canceled, func.count()).where(*scope_filters).group_by(ShowDB.is_completed, ShowDB.is_canceled)).all())
+    status_counts = list((await db.execute(select(ShowDB.is_completed, ShowDB.is_canceled, func.count()).where(*scope_filters).group_by(ShowDB.is_completed, ShowDB.is_canceled))).all())
     total = sum(count for _, _, count in status_counts)
     completed = sum(count for is_completed, _, count in status_counts if is_completed)
     upcoming = sum(count for is_completed, is_canceled, count in status_counts if not is_completed and not is_canceled)
@@ -644,57 +643,57 @@ class PPVCalendarCreate(PPVCalendarEdit):
 
 
 @router.get("/worlds/{world_id}/ppv-calendar", tags=["engine"])
-def get_world_ppv_calendar(
+async def get_world_ppv_calendar(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """List announced PPVs that don't yet have a show."""
-    world = db.get(WorldDB, world_id)
+    world = await db.get(WorldDB, world_id)
     if not world:
         raise HTTPException(status_code=404, detail="World not found")
-    return {"current_game_date": world.current_game_date, "events": list_announced_ppvs(db, world)}
+    return {"current_game_date": world.current_game_date, "events": await list_announced_ppvs(db, world)}
 
 
 @router.post("/worlds/{world_id}/federations/{federation_id}/ppv-calendar", status_code=201, tags=["engine"])
-def add_world_ppv(
+async def add_world_ppv(
     world_id: str,
     federation_id: str,
     data: PPVCalendarCreate,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Announce a PPV on a promoter's calendar."""
-    require_world_write_access(db, current_user, world_id, federation_id)
-    world = lock_world_for_tick(db, world_id)
+    await require_world_write_access(db, current_user, world_id, federation_id)
+    world = await lock_world_for_tick(db, world_id)
     if not world:
         raise HTTPException(status_code=404, detail="World not found")
     try:
-        event = schedule_ppv(db, world, federation_id, data.name, data.theme, data.scheduled_date)
+        event = await schedule_ppv(db, world, federation_id, data.name, data.theme, data.scheduled_date)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     event_id = event.id
-    db.commit()
+    await db.commit()
     return {"id": event_id}
 
 
-def _lock_ppv_entry(
-    db: Session, world_id: str, federation_id: str, ppv_id: str,
+async def _lock_ppv_entry(
+    db: AsyncSession, world_id: str, federation_id: str, ppv_id: str,
 ) -> tuple[WorldDB, PPVEventDB, GameFederationDB]:
-    world = lock_world_for_tick(db, world_id)
+    world = await lock_world_for_tick(db, world_id)
     if world is None:
         raise HTTPException(status_code=404, detail="World not found")
-    row = db.execute(select(PPVEventDB, GameFederationDB).join(GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id).where(PPVEventDB.id == ppv_id, PPVEventDB.world_id == world_id, PPVEventDB.federation_id == federation_id, GameFederationDB.world_id == world_id)).one_or_none()
+    row = (await db.execute(select(PPVEventDB, GameFederationDB).join(GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id).where(PPVEventDB.id == ppv_id, PPVEventDB.world_id == world_id, PPVEventDB.federation_id == federation_id, GameFederationDB.world_id == world_id))).one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="PPV not found")
     event, federation = row
     return world, event, federation
 
 
-def _lock_unlinked_ppv(
-    db: Session, world_id: str, federation_id: str, ppv_id: str,
+async def _lock_unlinked_ppv(
+    db: AsyncSession, world_id: str, federation_id: str, ppv_id: str,
 ) -> tuple[WorldDB, PPVEventDB]:
-    world, event, _ = _lock_ppv_entry(db, world_id, federation_id, ppv_id)
+    world, event, _ = await _lock_ppv_entry(db, world_id, federation_id, ppv_id)
     if event.show_id is not None:
         raise HTTPException(status_code=409, detail="This PPV already has a linked show card")
     if event.is_completed or event.scheduled_date <= world.current_game_date:
@@ -707,20 +706,20 @@ def _lock_unlinked_ppv(
 
 
 @router.patch("/worlds/{world_id}/federations/{federation_id}/ppv-calendar/{ppv_id}", tags=["engine"])
-def edit_world_ppv(
+async def edit_world_ppv(
     world_id: str,
     federation_id: str,
     ppv_id: str,
     data: PPVCalendarEdit,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Rename or reschedule an unlinked PPV announcement."""
-    require_world_write_access(db, current_user, world_id, federation_id)
+    await require_world_write_access(db, current_user, world_id, federation_id)
     with get_world_lock(world_id):
-        world, event = _lock_unlinked_ppv(db, world_id, federation_id, ppv_id)
+        world, event = await _lock_unlinked_ppv(db, world_id, federation_id, ppv_id)
         try:
-            name = validate_ppv_announcement(
+            name = await validate_ppv_announcement(
                 db, world, federation_id, data.name, data.scheduled_date, exclude_event_id=event.id,
             )
         except ValueError as exc:
@@ -729,45 +728,45 @@ def edit_world_ppv(
             raise HTTPException(status_code=400, detail="A crown jewel PPV must stay in its calendar year")
         event.name = name
         event.scheduled_date = data.scheduled_date
-        db.commit()
+        await db.commit()
     return {"id": ppv_id}
 
 
 @router.delete("/worlds/{world_id}/federations/{federation_id}/ppv-calendar/{ppv_id}", status_code=204, tags=["engine"])
-def withdraw_world_ppv(
+async def withdraw_world_ppv(
     world_id: str,
     federation_id: str,
     ppv_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Remove an unlinked PPV announcement."""
-    require_world_write_access(db, current_user, world_id, federation_id)
+    await require_world_write_access(db, current_user, world_id, federation_id)
     with get_world_lock(world_id):
-        _, event = _lock_unlinked_ppv(db, world_id, federation_id, ppv_id)
-        db.delete(event)
-        db.commit()
+        _, event = await _lock_unlinked_ppv(db, world_id, federation_id, ppv_id)
+        await db.delete(event)
+        await db.commit()
 
 
 @router.post("/worlds/{world_id}/federations/{federation_id}/ppv-calendar/{ppv_id}/show", tags=["engine"])
-def open_ppv_show(
+async def open_ppv_show(
     world_id: str,
     federation_id: str,
     ppv_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Get or create the show behind a specific PPV calendar entry."""
-    require_world_write_access(db, current_user, world_id, federation_id)
-    world, event, federation = _lock_ppv_entry(db, world_id, federation_id, ppv_id)
+    await require_world_write_access(db, current_user, world_id, federation_id)
+    world, event, federation = await _lock_ppv_entry(db, world_id, federation_id, ppv_id)
     if event.show_id:
-        show = db.scalars(select(ShowDB).filter_by(id=event.show_id, world_id=world_id, federation_id=federation_id)).one_or_none()
+        show = (await db.scalars(select(ShowDB).filter_by(id=event.show_id, world_id=world_id, federation_id=federation_id))).one_or_none()
         if show is None:
             raise HTTPException(status_code=404, detail="Show not found")
     elif event.is_completed or event.scheduled_date <= world.current_game_date:
         raise HTTPException(status_code=400, detail="This PPV is no longer available for booking")
     else:
-        show = create_ppv_show(db, federation, event)
+        show = await create_ppv_show(db, federation, event)
     show_id = show.id
-    db.commit()
+    await db.commit()
     return {"id": show_id}

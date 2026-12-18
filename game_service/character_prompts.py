@@ -9,8 +9,8 @@ focused on control flow while making prompt iteration easy.
 import logging
 from typing import List
 
-from sqlalchemy.orm import Session
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +135,7 @@ POST_TYPE_NOTES = {
 # Character system prompt builder (the big one)
 # ---------------------------------------------------------------------------
 
-def build_character_system_prompt(db: Session, wrestler_id: str) -> str:
+async def build_character_system_prompt(db: AsyncSession, wrestler_id: str) -> str:
     """Build a rich system prompt that makes the LLM embody this wrestler.
 
     Pulls from: gimmick archetype, voice style, alignment, backstory,
@@ -144,15 +144,15 @@ def build_character_system_prompt(db: Session, wrestler_id: str) -> str:
     from models.game_models import GameWrestlerDB
     from game_service.ticker_query_helpers import get_active_gimmick
 
-    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    wrestler = await db.get(GameWrestlerDB, wrestler_id)
     if not wrestler:
         return "You are a professional wrestler."
 
-    gimmick = get_active_gimmick(db, wrestler_id)
-    return _build_character_system_prompt(db, wrestler, gimmick)
+    gimmick = await get_active_gimmick(db, wrestler_id)
+    return await _build_character_system_prompt(db, wrestler, gimmick)
 
 
-def _build_character_system_prompt(db, wrestler, gimmick) -> str:
+async def _build_character_system_prompt(db, wrestler, gimmick) -> str:
     from models.game_models import (
         GameWrestlerDB, WrestlerStatsDB,
         WrestlerBackstoryDB, StorylineDB, StorylineParticipantDB,
@@ -161,9 +161,9 @@ def _build_character_system_prompt(db, wrestler, gimmick) -> str:
     )
 
     wrestler_id = wrestler.id
-    stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id)).first()
+    stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id))).first()
 
-    backstory = db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == wrestler_id)).first()
+    backstory = (await db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == wrestler_id))).first()
 
     # Core identity
     archetype = gimmick.archetype if gimmick else "anti_hero"
@@ -207,14 +207,14 @@ def _build_character_system_prompt(db, wrestler, gimmick) -> str:
         parts.append(f"The audience currently sees you as {wrestler.public_perception}.")
 
     # Current federation
-    contract = db.scalars(select(ContractDB).where(ContractDB.wrestler_id == wrestler_id, ContractDB.status == "active")).first()
+    contract = (await db.scalars(select(ContractDB).where(ContractDB.wrestler_id == wrestler_id, ContractDB.status == "active"))).first()
     if contract:
-        fed = db.get(GameFederationDB, contract.federation_id)
+        fed = await db.get(GameFederationDB, contract.federation_id)
         if fed:
             parts.append(f"You work for {fed.name}.")
 
     # Championships
-    titles = list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.current_holder_id == wrestler_id)).all())
+    titles = list((await db.scalars(select(ChampionshipDB).where(ChampionshipDB.current_holder_id == wrestler_id))).all())
     if titles:
         title_names = [t.name for t in titles]
         parts.append(f"You currently hold: {', '.join(title_names)}.")
@@ -222,14 +222,14 @@ def _build_character_system_prompt(db, wrestler, gimmick) -> str:
         parts.append("You do not currently hold any championships.")
 
     # Active storylines
-    storyline_parts = list(db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.wrestler_id == wrestler_id)).all())
+    storyline_parts = list((await db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.wrestler_id == wrestler_id))).all())
     for sp in storyline_parts[:3]:
-        sl = db.scalars(select(StorylineDB).where(StorylineDB.id == sp.storyline_id, StorylineDB.status.in_(["brewing", "active", "climax"]))).first()
+        sl = (await db.scalars(select(StorylineDB).where(StorylineDB.id == sp.storyline_id, StorylineDB.status.in_(["brewing", "active", "climax"])))).first()
         if sl:
-            rival_parts = list(db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id == sl.id, StorylineParticipantDB.wrestler_id != wrestler_id)).all())
+            rival_parts = list((await db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id == sl.id, StorylineParticipantDB.wrestler_id != wrestler_id))).all())
             rival_names = []
             for rp in rival_parts[:2]:
-                rival = db.get(GameWrestlerDB, rp.wrestler_id)
+                rival = await db.get(GameWrestlerDB, rp.wrestler_id)
                 if rival:
                     rival_names.append(rival.name)
             if rival_names:
@@ -259,14 +259,14 @@ def _build_character_system_prompt(db, wrestler, gimmick) -> str:
     # --- MEMORY: defining moments, people, past years, last month, last four weeks ---
     try:
         from game_service.memory_prompt import memory_parts
-        parts.extend(memory_parts(db, wrestler))
+        parts.extend(await memory_parts(db, wrestler))
     except Exception:
         logger.debug("Memory section skipped for %s", wrestler_id, exc_info=True)
 
     # --- GOALS: What drives you ---
     try:
         from models.game_models import WrestlerGoalDB
-        goals = list(db.scalars(select(WrestlerGoalDB).where(WrestlerGoalDB.wrestler_id == wrestler_id, WrestlerGoalDB.status == "active")).all())
+        goals = list((await db.scalars(select(WrestlerGoalDB).where(WrestlerGoalDB.wrestler_id == wrestler_id, WrestlerGoalDB.status == "active"))).all())
         if goals:
             parts.append("YOUR CURRENT GOALS (these drive your decisions):")
             for g in goals[:4]:

@@ -27,12 +27,12 @@ import secrets
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.orm import Session
 
 from models.game_models import (
     BotSeatDB, ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, PlayerDB, ShowDB, UserDB, WorldDB,
 )
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 TOKEN_PREFIX = "lfb_"
 MAX_BOTS_PER_WORLD = 4
@@ -71,11 +71,11 @@ def set_uses_world_ai(world: WorldDB, value: bool) -> None:
 # Adding, listing and removing seats (the host)
 # ---------------------------------------------------------------------------
 
-def active_seats(db: Session, world_id: str) -> List[BotSeatDB]:
-    return list(db.scalars(select(BotSeatDB).where(BotSeatDB.world_id == world_id, BotSeatDB.revoked_at.is_(None)).order_by(BotSeatDB.created_at)).all())
+async def active_seats(db: AsyncSession, world_id: str) -> List[BotSeatDB]:
+    return list((await db.scalars(select(BotSeatDB).where(BotSeatDB.world_id == world_id, BotSeatDB.revoked_at.is_(None)).order_by(BotSeatDB.created_at))).all())
 
 
-def create_seat(db: Session, world: WorldDB, host_user_id: str, name: str,
+async def create_seat(db: AsyncSession, world: WorldDB, host_user_id: str, name: str,
                 federation_name: Optional[str] = None) -> tuple[BotSeatDB, str]:
     """Add a bot seat with its own federation. Returns the seat and its token (shown once)."""
     from game_service.world_service import stage_player
@@ -83,10 +83,10 @@ def create_seat(db: Session, world: WorldDB, host_user_id: str, name: str,
     name = (name or "").strip()[:NAME_MAX]
     if not name:
         raise BotSeatError("Give the bot a name")
-    if len(active_seats(db, world.id)) >= MAX_BOTS_PER_WORLD:
+    if len(await active_seats(db, world.id)) >= MAX_BOTS_PER_WORLD:
         raise BotSeatError(f"A world can have at most {MAX_BOTS_PER_WORLD} bot seats")
 
-    active_players = (db.scalar(select(func.count()).select_from(PlayerDB).where(PlayerDB.world_id == world.id, PlayerDB.is_active)) or 0)
+    active_players = (await db.scalar(select(func.count()).select_from(PlayerDB).where(PlayerDB.world_id == world.id, PlayerDB.is_active)) or 0)
     if active_players >= (world.max_players or 1):
         if world.is_multiplayer:
             raise BotSeatError("The world is full; free a seat before adding a bot")
@@ -101,62 +101,62 @@ def create_seat(db: Session, world: WorldDB, host_user_id: str, name: str,
         api_key=None,
     )
     db.add(user)
-    db.flush()
-    player = stage_player(
+    await db.flush()
+    player = await stage_player(
         db, user.id, world.id, "promoter",
         federation_name=(federation_name or f"{name} Wrestling").strip()[:100],
         federation_description=f"A promotion run by {name}, an AI promoter.",
     )
-    db.flush()
+    await db.flush()
     token = new_token()
     seat = BotSeatDB(
         world_id=world.id, user_id=user.id, player_id=player.id, created_by_user_id=host_user_id,
         name=name, token_hash=hash_token(token), token_hint=token[:10],
     )
     db.add(seat)
-    db.flush()
+    await db.flush()
     return seat, token
 
 
-def get_seat(db: Session, world_id: str, seat_id: str) -> BotSeatDB:
-    seat = db.scalars(select(BotSeatDB).where(BotSeatDB.id == seat_id, BotSeatDB.world_id == world_id)).first()
+async def get_seat(db: AsyncSession, world_id: str, seat_id: str) -> BotSeatDB:
+    seat = (await db.scalars(select(BotSeatDB).where(BotSeatDB.id == seat_id, BotSeatDB.world_id == world_id))).first()
     if seat is None:
         raise BotSeatError("Bot seat not found")
     return seat
 
 
-def rotate_token(db: Session, seat: BotSeatDB) -> str:
+async def rotate_token(db: AsyncSession, seat: BotSeatDB) -> str:
     if seat.revoked_at is not None:
         raise BotSeatError("This bot seat was removed")
     token = new_token()
     seat.token_hash = hash_token(token)
     seat.token_hint = token[:10]
-    db.flush()
+    await db.flush()
     return token
 
 
-def revoke_seat(db: Session, seat: BotSeatDB) -> BotSeatDB:
+async def revoke_seat(db: AsyncSession, seat: BotSeatDB) -> BotSeatDB:
     """Remove the bot: its token stops working and its federation goes back to being AI-run."""
     if seat.revoked_at is not None:
         return seat
     seat.revoked_at = _now()
-    player = db.get(PlayerDB, seat.player_id)
+    player = await db.get(PlayerDB, seat.player_id)
     if player is not None:
         player.is_active = False
         if player.federation_id:
-            fed = db.get(GameFederationDB, player.federation_id)
+            fed = await db.get(GameFederationDB, player.federation_id)
             if fed is not None:
                 fed.is_npc = True
-    user = db.get(UserDB, seat.user_id)
+    user = await db.get(UserDB, seat.user_id)
     if user is not None:
         user.is_active = False
-    db.flush()
+    await db.flush()
     return seat
 
 
-def describe(db: Session, seat: BotSeatDB) -> Dict[str, Any]:
-    player = db.get(PlayerDB, seat.player_id)
-    fed = db.get(GameFederationDB, player.federation_id) if player and player.federation_id else None
+async def describe(db: AsyncSession, seat: BotSeatDB) -> Dict[str, Any]:
+    player = await db.get(PlayerDB, seat.player_id)
+    fed = await db.get(GameFederationDB, player.federation_id) if player and player.federation_id else None
     return {
         "id": seat.id,
         "name": seat.name,
@@ -173,10 +173,10 @@ def describe(db: Session, seat: BotSeatDB) -> Dict[str, Any]:
 # Signing in with a token, and what it may do
 # ---------------------------------------------------------------------------
 
-def seat_for_token(db: Session, token: str) -> Optional[BotSeatDB]:
+async def seat_for_token(db: AsyncSession, token: str) -> Optional[BotSeatDB]:
     if not token or not token.startswith(TOKEN_PREFIX):
         return None
-    return db.scalars(select(BotSeatDB).where(BotSeatDB.token_hash == hash_token(token), BotSeatDB.revoked_at.is_(None))).first()
+    return (await db.scalars(select(BotSeatDB).where(BotSeatDB.token_hash == hash_token(token), BotSeatDB.revoked_at.is_(None)))).first()
 
 
 _ID = r"[^/]+"
@@ -224,7 +224,7 @@ def allowed(method: str, path: str, world_id: str, federation_id: Optional[str])
                for methods, pattern in _write_patterns(world_id, federation_id))
 
 
-def touch(db: Session, seat: BotSeatDB) -> None:
+def touch(db: AsyncSession, seat: BotSeatDB) -> None:
     seat.last_used_at = _now()
 
 
@@ -232,19 +232,19 @@ def touch(db: Session, seat: BotSeatDB) -> None:
 # The bot's own view: one compact read of where its promotion stands
 # ---------------------------------------------------------------------------
 
-def state(db: Session, seat: BotSeatDB) -> Dict[str, Any]:
+async def state(db: AsyncSession, seat: BotSeatDB) -> Dict[str, Any]:
     from game_service import promo_battle_service, turn_service
 
-    world = db.get(WorldDB, seat.world_id)
-    player = db.get(PlayerDB, seat.player_id)
-    fed = db.get(GameFederationDB, player.federation_id) if player and player.federation_id else None
+    world = await db.get(WorldDB, seat.world_id)
+    player = await db.get(PlayerDB, seat.player_id)
+    fed = await db.get(GameFederationDB, player.federation_id) if player and player.federation_id else None
     roster: List[Dict[str, Any]] = []
     shows: List[Dict[str, Any]] = []
     titles: List[Dict[str, Any]] = []
     if fed is not None:
-        contracts = list(db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.status == "active")).all())
+        contracts = list((await db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.status == "active"))).all())
         for c in contracts:
-            wr = db.get(GameWrestlerDB, c.wrestler_id)
+            wr = await db.get(GameWrestlerDB, c.wrestler_id)
             if wr is None:
                 continue
             roster.append({
@@ -253,18 +253,18 @@ def state(db: Session, seat: BotSeatDB) -> Dict[str, Any]:
                 "contract_ends": c.end_date,
             })
         roster.sort(key=lambda r: -(r["popularity"] or 0))
-        for s in db.scalars(select(ShowDB).where(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(False)).order_by(ShowDB.game_date).limit(5)):
+        for s in await db.scalars(select(ShowDB).where(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(False)).order_by(ShowDB.game_date).limit(5)):
             shows.append({"id": s.id, "name": s.name, "game_date": s.game_date})
-        for t in list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == fed.id)).all()):
-            holder = db.get(GameWrestlerDB, t.current_holder_id) if t.current_holder_id else None
+        for t in list((await db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == fed.id))).all()):
+            holder = await db.get(GameWrestlerDB, t.current_holder_id) if t.current_holder_id else None
             titles.append({"id": t.id, "name": t.name, "holder": holder.name if holder else None,
                            "holder_id": t.current_holder_id})
 
     my_ids = {r["id"] for r in roster}
-    waiting = [promo_battle_service.describe(db, b, seat.user_id)
-               for b in promo_battle_service.list_battles(db, seat.world_id)
+    waiting = [await promo_battle_service.describe(db, b, seat.user_id)
+               for b in await promo_battle_service.list_battles(db, seat.world_id)
                if b.status == "open" and b.opponent_wrestler_id in my_ids]
-    turn = turn_service.status(db, world, player) if world is not None else None
+    turn = await turn_service.status(db, world, player) if world is not None else None
     return {
         "bot": {"id": seat.id, "name": seat.name},
         "world": {"id": world.id, "name": world.name, "game_date": world.current_game_date,

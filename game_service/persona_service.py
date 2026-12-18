@@ -9,7 +9,6 @@ import random
 import logging
 from collections import defaultdict
 
-from sqlalchemy.orm import Session
 
 from models.game_models import (
     GameWrestlerDB, WrestlerBackstoryDB, GimmickHistoryDB,
@@ -17,6 +16,7 @@ from models.game_models import (
 )
 from game_service.ticker_query_helpers import get_active_gimmick, get_active_wrestlers
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -27,27 +27,27 @@ def _active_world_persona_stmt(model, world_id: str):
     ).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active)
 
 
-def load_world_backstories(db: Session, world_id: str) -> dict[str, WrestlerBackstoryDB]:
-    return {row.wrestler_id: row for row in db.scalars(_active_world_persona_stmt(WrestlerBackstoryDB, world_id)).all()}
+async def load_world_backstories(db: AsyncSession, world_id: str) -> dict[str, WrestlerBackstoryDB]:
+    return {row.wrestler_id: row for row in (await db.scalars(_active_world_persona_stmt(WrestlerBackstoryDB, world_id))).all()}
 
 
-def load_world_active_gimmicks(db: Session, world_id: str) -> dict[str, GimmickHistoryDB]:
+async def load_world_active_gimmicks(db: AsyncSession, world_id: str) -> dict[str, GimmickHistoryDB]:
     gimmicks = {}
-    for row in db.scalars(_active_world_persona_stmt(GimmickHistoryDB, world_id).where(GimmickHistoryDB.is_active)).all():
+    for row in (await db.scalars(_active_world_persona_stmt(GimmickHistoryDB, world_id).where(GimmickHistoryDB.is_active))).all():
         wrestler_id = row.wrestler_id
         # Legacy data may have multiple active gimmicks; keep the point lookup's choice.
-        gimmicks[wrestler_id] = get_active_gimmick(db, wrestler_id) if wrestler_id in gimmicks else row
+        gimmicks[wrestler_id] = await get_active_gimmick(db, wrestler_id) if wrestler_id in gimmicks else row
     return gimmicks
 
 
-def load_world_active_life_events(
-    db: Session, world_id: str, *, min_severity: int | None = None,
+async def load_world_active_life_events(
+    db: AsyncSession, world_id: str, *, min_severity: int | None = None,
 ) -> dict[str, list[LifeEventDB]]:
     stmt = _active_world_persona_stmt(LifeEventDB, world_id).where(LifeEventDB.is_active)
     if min_severity is not None:
         stmt = stmt.where(LifeEventDB.severity >= min_severity)
     events = defaultdict(list)
-    for row in db.scalars(stmt).all():
+    for row in (await db.scalars(stmt)).all():
         events[row.wrestler_id].append(row)
     return events
 
@@ -286,7 +286,7 @@ STRUGGLE_LABELS = {
 # Backstory generation
 # ---------------------------------------------------------------------------
 
-def generate_backstory(db: Session, wrestler: GameWrestlerDB) -> WrestlerBackstoryDB:
+async def generate_backstory(db: AsyncSession, wrestler: GameWrestlerDB) -> WrestlerBackstoryDB:
     """Create a WrestlerBackstoryDB with randomized but coherent origin."""
     hometown = wrestler.hometown or "parts unknown"
     motivation = random.choice(MOTIVATIONS)
@@ -329,7 +329,7 @@ def generate_backstory(db: Session, wrestler: GameWrestlerDB) -> WrestlerBacksto
         personal_life_stability=random.randint(50, 85),
     )
     db.add(backstory)
-    db.flush()
+    await db.flush()
     return backstory
 
 
@@ -364,7 +364,7 @@ def _pick_archetype(wrestler):
     return random.choices(archetypes, weights=w, k=1)[0]
 
 
-def generate_initial_gimmick(db: Session, wrestler: GameWrestlerDB,
+async def generate_initial_gimmick(db: AsyncSession, wrestler: GameWrestlerDB,
                              game_date: str) -> GimmickHistoryDB:
     """Create the initial GimmickHistoryDB from existing wrestler data."""
     archetype = _pick_archetype(wrestler)
@@ -396,7 +396,7 @@ def generate_initial_gimmick(db: Session, wrestler: GameWrestlerDB,
 
     # Update wrestler's character depth
     wrestler.character_depth = gimmick.depth_score
-    db.flush()
+    await db.flush()
     return gimmick
 
 
@@ -404,7 +404,7 @@ def generate_initial_gimmick(db: Session, wrestler: GameWrestlerDB,
 # Life events
 # ---------------------------------------------------------------------------
 
-def generate_life_event(db: Session, wrestler_id: str, world_id: str,
+async def generate_life_event(db: AsyncSession, wrestler_id: str, world_id: str,
                         game_date: str) -> LifeEventDB:
     """Randomly generate a life event (~3% chance per call).
 
@@ -413,11 +413,11 @@ def generate_life_event(db: Session, wrestler_id: str, world_id: str,
     if random.random() > 0.03:
         return None
 
-    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    wrestler = await db.get(GameWrestlerDB, wrestler_id)
     if not wrestler:
         return None
 
-    backstory = db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == wrestler_id)).first()
+    backstory = (await db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == wrestler_id))).first()
 
     # Weight event types by persona
     real_personality = (backstory.real_personality if backstory else {}) or {}
@@ -470,15 +470,15 @@ def generate_life_event(db: Session, wrestler_id: str, world_id: str,
             struggles.append(label)
             backstory.personal_struggles = struggles
 
-    db.flush()
+    await db.flush()
 
     logger.info("Life event '%s' for %s (public=%s)", event_type, wrestler.name, is_public)
     return event
 
 
-def process_life_event_effects(db: Session, event: LifeEventDB):
+async def process_life_event_effects(db: AsyncSession, event: LifeEventDB):
     """Apply morale/performance deltas from a life event to the wrestler."""
-    wrestler = db.get(GameWrestlerDB, event.wrestler_id)
+    wrestler = await db.get(GameWrestlerDB, event.wrestler_id)
     if not wrestler:
         return
 
@@ -489,7 +489,7 @@ def process_life_event_effects(db: Session, event: LifeEventDB):
         wrestler.morale = max(0, min(100, wrestler.morale + delta))
 
     # Update backstory stability
-    backstory = db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == wrestler.id)).first()
+    backstory = (await db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == wrestler.id))).first()
     if backstory:
         if event.severity >= 7:
             backstory.personal_life_stability = max(
@@ -510,7 +510,7 @@ def process_life_event_effects(db: Session, event: LifeEventDB):
         if label and label in (backstory.personal_struggles or []):
             # Only drop the label once no other active event of the same
             # type is still weighing on this wrestler.
-            still_active = db.scalars(select(LifeEventDB).where(LifeEventDB.wrestler_id == wrestler.id, LifeEventDB.event_type == event.event_type, LifeEventDB.is_active == True, LifeEventDB.id != event.id)).first()
+            still_active = (await db.scalars(select(LifeEventDB).where(LifeEventDB.wrestler_id == wrestler.id, LifeEventDB.event_type == event.event_type, LifeEventDB.is_active == True, LifeEventDB.id != event.id))).first()
             if not still_active:
                 backstory.personal_struggles = [
                     s for s in backstory.personal_struggles if s != label
@@ -521,10 +521,10 @@ def process_life_event_effects(db: Session, event: LifeEventDB):
 # Gimmick staleness & evolution
 # ---------------------------------------------------------------------------
 
-def tick_gimmick_staleness(db: Session, wrestler: GameWrestlerDB, game_date: str,
+async def tick_gimmick_staleness(db: AsyncSession, wrestler: GameWrestlerDB, game_date: str,
                            gimmick: GimmickHistoryDB = None):
     """Increase gimmick staleness over time."""
-    gimmick = gimmick or get_active_gimmick(db, wrestler.id)
+    gimmick = gimmick or await get_active_gimmick(db, wrestler.id)
     if not gimmick:
         return
 
@@ -550,10 +550,10 @@ def tick_gimmick_staleness(db: Session, wrestler: GameWrestlerDB, game_date: str
         gimmick.effectiveness = max(0, (gimmick.effectiveness or 50) - 1)
 
 
-def check_repackaging_pressure(db: Session, wrestler: GameWrestlerDB,
+async def check_repackaging_pressure(db: AsyncSession, wrestler: GameWrestlerDB,
                                gimmick: GimmickHistoryDB = None) -> dict:
     """Check if a wrestler needs a gimmick change. Returns pressure score and reason."""
-    gimmick = gimmick or get_active_gimmick(db, wrestler.id)
+    gimmick = gimmick or await get_active_gimmick(db, wrestler.id)
     if not gimmick:
         return {"pressure": 0, "reason": "no_gimmick"}
 
@@ -584,12 +584,12 @@ def check_repackaging_pressure(db: Session, wrestler: GameWrestlerDB,
     return {"pressure": min(100, pressure), "reason": reason}
 
 
-def execute_gimmick_change(db: Session, wrestler: GameWrestlerDB,
+async def execute_gimmick_change(db: AsyncSession, wrestler: GameWrestlerDB,
                            game_date: str, reason: str = None,
                            current: GimmickHistoryDB = None) -> GimmickHistoryDB:
     """Retire current gimmick and create a new one."""
     # Retire current gimmick
-    current = current or get_active_gimmick(db, wrestler.id)
+    current = current or await get_active_gimmick(db, wrestler.id)
 
     old_name = None
     old_archetype = None
@@ -628,7 +628,7 @@ def execute_gimmick_change(db: Session, wrestler: GameWrestlerDB,
     wrestler.character_depth = new_gimmick.depth_score
     wrestler.gimmick = new_gimmick.description
 
-    db.flush()
+    await db.flush()
 
     # Generate news about the change
     try:
@@ -645,10 +645,10 @@ def execute_gimmick_change(db: Session, wrestler: GameWrestlerDB,
     return new_gimmick
 
 
-def evolve_gimmick(db: Session, wrestler: GameWrestlerDB, game_date: str,
+async def evolve_gimmick(db: AsyncSession, wrestler: GameWrestlerDB, game_date: str,
                    gimmick: GimmickHistoryDB = None):
     """Subtle gimmick evolution: adjust depth and fan investment based on activity."""
-    gimmick = gimmick or get_active_gimmick(db, wrestler.id)
+    gimmick = gimmick or await get_active_gimmick(db, wrestler.id)
     if not gimmick:
         return
 
@@ -670,27 +670,27 @@ def evolve_gimmick(db: Session, wrestler: GameWrestlerDB, game_date: str,
 # Collision detection
 # ---------------------------------------------------------------------------
 
-def detect_collision_events(db: Session, wrestler: GameWrestlerDB,
+async def detect_collision_events(db: AsyncSession, wrestler: GameWrestlerDB,
                             game_date: str) -> list:
     """Detect when real life and kayfabe conflict for a wrestler.
 
     Returns list of collision dicts: {type, description, severity}.
     """
-    backstory = db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == wrestler.id)).first()
+    backstory = (await db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == wrestler.id))).first()
 
-    active_events = list(db.scalars(select(LifeEventDB).where(LifeEventDB.wrestler_id == wrestler.id, LifeEventDB.is_active, LifeEventDB.severity >= 7)).all())
+    active_events = list((await db.scalars(select(LifeEventDB).where(LifeEventDB.wrestler_id == wrestler.id, LifeEventDB.is_active, LifeEventDB.severity >= 7))).all())
 
-    def find_wrestler(wrestler_id):
-        return db.get(GameWrestlerDB, wrestler_id)
+    async def find_wrestler(wrestler_id):
+        return await db.get(GameWrestlerDB, wrestler_id)
 
     return _detect_collisions(
-        wrestler, backstory, active_events, _wrestler_relationships(db, wrestler.id), find_wrestler,
+        wrestler, backstory, active_events, await _wrestler_relationships(db, wrestler.id), find_wrestler,
     )
 
 
-def _wrestler_relationships(db: Session, wrestler_id: str):
-    return list(db.scalars(select(WrestlerRelationshipDB).where((WrestlerRelationshipDB.wrestler1_id == wrestler_id) |
-        (WrestlerRelationshipDB.wrestler2_id == wrestler_id))).all())
+async def _wrestler_relationships(db: AsyncSession, wrestler_id: str):
+    return list((await db.scalars(select(WrestlerRelationshipDB).where((WrestlerRelationshipDB.wrestler1_id == wrestler_id) |
+        (WrestlerRelationshipDB.wrestler2_id == wrestler_id)))).all())
 
 
 def _relationship_collision(relationship: WrestlerRelationshipDB):
@@ -702,15 +702,15 @@ def _relationship_collision(relationship: WrestlerRelationshipDB):
     return None
 
 
-def detect_world_collision_events(db: Session, world_id: str):
+async def detect_world_collision_events(db: AsyncSession, world_id: str):
     """Yield collision events in wrestler and legacy per-wrestler relationship order."""
-    wrestlers = get_active_wrestlers(db, world_id)
-    backstories = load_world_backstories(db, world_id)
-    events = load_world_active_life_events(db, world_id, min_severity=7)
+    wrestlers = await get_active_wrestlers(db, world_id)
+    backstories = await load_world_backstories(db, world_id)
+    events = await load_world_active_life_events(db, world_id, min_severity=7)
     rel = WrestlerRelationshipDB
     candidate_relationships = defaultdict(list)
     related_ids = set()
-    for wrestler_id, relationship in db.execute(select(GameWrestlerDB.id, rel).join(rel, (rel.wrestler1_id == GameWrestlerDB.id) | (rel.wrestler2_id == GameWrestlerDB.id)).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active)):
+    for wrestler_id, relationship in await db.execute(select(GameWrestlerDB.id, rel).join(rel, (rel.wrestler1_id == GameWrestlerDB.id) | (rel.wrestler2_id == GameWrestlerDB.id)).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active)):
         if _relationship_collision(relationship):
             candidate_relationships[wrestler_id].append(relationship)
             related_ids.update((relationship.wrestler1_id, relationship.wrestler2_id))
@@ -720,19 +720,21 @@ def detect_world_collision_events(db: Session, world_id: str):
     if missing_ids:
         # Opponents can be inactive; they still appear in the active wrestler's collision.
         wrestlers_by_id.update(
-            (w.id, w) for w in db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(missing_ids)))
+            (w.id, w) for w in await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(missing_ids)))
         )
 
+    results = []
     for wrestler in wrestlers:
         relationships = candidate_relationships.get(wrestler.id, ())
         if len(relationships) > 1:
             # Collision order determines which event gets each random roll in the ticker.
-            relationships = _wrestler_relationships(db, wrestler.id)
+            relationships = await _wrestler_relationships(db, wrestler.id)
         for collision in _detect_collisions(
             wrestler, backstories.get(wrestler.id), events.get(wrestler.id, ()),
             relationships, wrestlers_by_id.get,
         ):
-            yield wrestler, collision
+            results.append((wrestler, collision))
+    return results
 
 
 def _detect_collisions(wrestler, backstory, active_events, relationships, find_wrestler):
@@ -779,21 +781,21 @@ def _detect_collisions(wrestler, backstory, active_events, relationships, find_w
 # Migration
 # ---------------------------------------------------------------------------
 
-def migrate_existing_wrestlers(db: Session, world_id: str):
+async def migrate_existing_wrestlers(db: AsyncSession, world_id: str):
     """Populate backstory and gimmick for wrestlers that don't have them."""
-    wrestlers = list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active)).all())
+    wrestlers = list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active))).all())
 
     count = 0
     for wrestler in wrestlers:
-        backstory = db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == wrestler.id)).first()
+        backstory = (await db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == wrestler.id))).first()
         if not backstory:
-            generate_backstory(db, wrestler)
+            await generate_backstory(db, wrestler)
             count += 1
 
-        gimmick = get_active_gimmick(db, wrestler.id)
+        gimmick = await get_active_gimmick(db, wrestler.id)
         if not gimmick:
-            generate_initial_gimmick(db, wrestler, "migration")
+            await generate_initial_gimmick(db, wrestler, "migration")
 
-    db.flush()
+    await db.flush()
     logger.info("Migrated %d wrestlers with persona data in world %s", count, world_id)
     return count

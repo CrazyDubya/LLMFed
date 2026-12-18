@@ -6,10 +6,9 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session, sessionmaker
-from starlette.concurrency import run_in_threadpool
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from agent_service.database import get_db_sync
+from agent_service.database import get_db
 from api_gateway import websocket_hub
 from api_gateway.security import TokenData, get_current_user
 from game_service import advance_jobs, away_digest_service, turn_service
@@ -50,13 +49,13 @@ class AdvanceJobResponse(BaseModel):
 _tasks: set = set()
 
 
-def _world_and_player(db: Session, world_id: str, user: TokenData):
+async def _world_and_player(db: AsyncSession, world_id: str, user: TokenData):
     try:
-        world = get_world(db, world_id)
+        world = await get_world(db, world_id)
     except ValueError:
         raise HTTPException(status_code=404, detail="World not found")
     try:
-        player = get_player_for_user(db, user.user_id, world_id)
+        player = await get_player_for_user(db, user.user_id, world_id)
     except ValueError:
         if user.role != "admin":
             raise HTTPException(status_code=404, detail="No player in this world")
@@ -64,19 +63,19 @@ def _world_and_player(db: Session, world_id: str, user: TokenData):
     return world, player
 
 
-def _start(db: Session, world_id: str, data: AdvanceRequest, user: TokenData) -> advance_jobs.AdvanceJob:
-    world, player = _world_and_player(db, world_id, user)
+async def _start(db: AsyncSession, world_id: str, data: AdvanceRequest, user: TokenData) -> advance_jobs.AdvanceJob:
+    world, player = await _world_and_player(db, world_id, user)
     if player is None:
         raise HTTPException(status_code=404, detail="No player in this world")
     with get_world_lock(world_id):
-        db.refresh(world)
+        await db.refresh(world)
         if not turn_service.may_advance(world, user.user_id, user.role == "admin"):
             hint = " Mark yourself ready instead." if turn_service.tick_mode(world) == turn_service.READY else ""
             raise HTTPException(status_code=403, detail="Only the host can advance this world." + hint)
         days, ppv_name = data.days, None
         try:
             if data.until == advance_jobs.UNTIL_NEXT_PPV:
-                days, ppv_name = advance_jobs.days_to_next_ppv(db, player.federation_id, world.current_game_date)
+                days, ppv_name = await advance_jobs.days_to_next_ppv(db, player.federation_id, world.current_game_date)
             return advance_jobs.start(world_id, user.user_id, days, world.current_game_date,
                                       until=data.until, ppv_name=ppv_name)
         except advance_jobs.AdvanceBusy as e:
@@ -85,9 +84,10 @@ def _start(db: Session, world_id: str, data: AdvanceRequest, user: TokenData) ->
             raise HTTPException(status_code=400, detail=str(e))
 
 
-def _advance_one_day(sessions: sessionmaker, world_id: str) -> dict:
-    with sessions() as db, get_world_lock(world_id):
-        return WorldTicker(db, world_id).tick(1)
+async def _advance_one_day(sessions: async_sessionmaker[AsyncSession], world_id: str) -> dict:
+    async with sessions() as db:
+        with get_world_lock(world_id):
+            return await WorldTicker(db, world_id).tick(1)
 
 
 async def _publish(job: advance_jobs.AdvanceJob) -> None:
@@ -97,17 +97,17 @@ async def _publish(job: advance_jobs.AdvanceJob) -> None:
         logger.warning("Could not publish advance progress for world %s", job.world_id, exc_info=True)
 
 
-async def run_job(job: advance_jobs.AdvanceJob, sessions: sessionmaker) -> None:
+async def run_job(job: advance_jobs.AdvanceJob, sessions: async_sessionmaker[AsyncSession]) -> None:
     """Advance one day at a time until the job is done, stopped or fails."""
     try:
         while job.days_done < job.days_total:
             if job.stop_requested:
                 job.finish(advance_jobs.STOPPED)
                 break
-            result = await run_in_threadpool(_advance_one_day, sessions, job.world_id)
+            result = await _advance_one_day(sessions, job.world_id)
             job.day_done(result["new_game_date"])
             try:
-                await run_in_threadpool(_mark_seen, sessions, job)
+                await _mark_seen(sessions, job)
             except Exception:
                 logger.warning("Could not mark %s caught up in world %s", job.started_by, job.world_id, exc_info=True)
             try:
@@ -130,13 +130,13 @@ async def run_job(job: advance_jobs.AdvanceJob, sessions: sessionmaker) -> None:
     await _publish(job)
 
 
-def _mark_seen(sessions: sessionmaker, job: advance_jobs.AdvanceJob) -> None:
+async def _mark_seen(sessions: async_sessionmaker[AsyncSession], job: advance_jobs.AdvanceJob) -> None:
     """Whoever started the advance watched those days go by."""
-    with sessions() as db:
-        world = db.get(WorldDB, job.world_id)
+    async with sessions() as db:
+        world = await db.get(WorldDB, job.world_id)
         if world is not None:
-            away_digest_service.mark_seen_for(db, world.id, world.current_tick, job.started_by)
-            db.commit()
+            await away_digest_service.mark_seen_for(db, world.id, world.current_tick, job.started_by)
+            await db.commit()
 
 
 @router.post("/worlds/{world_id}/advance", response_model=AdvanceJobResponse, status_code=202)
@@ -144,15 +144,15 @@ async def api_start_advance(
     world_id: str,
     data: AdvanceRequest = AdvanceRequest(),
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Start advancing the world by N days, or to the day before your next PPV.
 
     Returns at once. Each day arrives over the world's WebSocket as a ``tick``
     message, with an ``advance`` message carrying the job's progress.
     """
-    job = await run_in_threadpool(_start, db, world_id, data, current_user)
-    sessions = sessionmaker(bind=db.get_bind(), autoflush=False)
+    job = await _start(db, world_id, data, current_user)
+    sessions = async_sessionmaker(bind=db.bind, class_=AsyncSession, expire_on_commit=False, autoflush=False)
     await _publish(job)
     task = asyncio.get_running_loop().create_task(run_job(job, sessions))
     _tasks.add(task)
@@ -161,13 +161,13 @@ async def api_start_advance(
 
 
 @router.get("/worlds/{world_id}/advance", response_model=Optional[AdvanceJobResponse])
-def api_get_advance(
+async def api_get_advance(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """The running advance, or the last one, if any. Players in the world only."""
-    _world_and_player(db, world_id, current_user)
+    await _world_and_player(db, world_id, current_user)
     job = advance_jobs.current(world_id)
     return job.to_dict() if job else None
 
@@ -176,10 +176,10 @@ def api_get_advance(
 async def api_stop_advance(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Stop the running advance after the day it's on. Whoever started it, or the host."""
-    world, player = _world_and_player(db, world_id, current_user)
+    world, player = await _world_and_player(db, world_id, current_user)
     running = advance_jobs.current(world_id)
     if running is None or running.status != advance_jobs.RUNNING:
         raise HTTPException(status_code=409, detail="Nothing is advancing.")

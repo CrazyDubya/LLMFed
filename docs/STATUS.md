@@ -33,7 +33,7 @@ This table resolves the recurring claims made by the reviews and proposals. “D
 | Rate limiting | **Implemented, coverage limited** | `slowapi` is configured and tested for registration, but behavior under sustained load is not established. |
 | WebSockets | **Implemented, not release-verified** | `websocket_hub.py` provides world connections, heartbeat handling, cleanup, and broadcast helpers. Client/server contract and authenticated subscriptions need integration tests. |
 | LLM abstraction | **Implemented; no live provider calls in CI** | `llm_abstraction/provider.py` provides OpenAI, Ollama, Anthropic, Gemini and fake providers, compatibility facades, fallback actions, JSON parsing, retries, and budgets. Each provider reads its own model setting. Tests use the fake provider; real-provider behavior is not verified in CI. |
-| Async architecture | **Partial** | Async database and LLM code exist, but legacy synchronous compatibility paths and mixed session/query usage remain. Do not claim a fully async system yet. |
+| Async architecture | **Implemented** | Database access across routes, services, background tasks, and CLI is consolidated on SQLAlchemy 2.0 `select()` and `AsyncSession` / `AsyncSessionLocal`, with legacy sync session factories removed and a CI AST guard preventing `.query()` regressions. |
 | Observability | **Partial** | Structured logging, request IDs, in-memory metrics, and OpenTelemetry setup exist; spans go to the console only with `LLMFED_TRACE_CONSOLE` on. External metric and trace export, durable dashboards, and alerting are future work. |
 | Caching | **Partial/optional** | Redis and `fastapi-cache2` are wired as optional startup infrastructure. Cache policy, cache coverage, and degraded-mode monitoring are not fully documented or tested. |
 | Frontends | **`web-ui/` selected as the supported candidate; release verification pending** | `frontend/` is legacy static UI. `web-ui/` is the current React/Vite client with auth and game routes; its production build/deployment and backend API hosting contract still need verification. |
@@ -50,7 +50,7 @@ The current repository has a substantial working foundation: world/domain models
 
 - Expand auth integration coverage across every protected game route and RBAC boundary.
 - Verify WebSocket authentication, subscription semantics, reconnect behavior, and frontend consumption.
-- Reconcile remaining async database usage and remove or isolate legacy synchronous paths.
+- Verify `AsyncSession` / async database behavior under sustained production concurrency and PostgreSQL workloads.
 - Confirm which LLM providers and response formats are officially supported.
 - Replace stale Markdown API examples with examples generated from the current OpenAPI contract.
 - Verify `web-ui/` as the supported frontend and document its build, proxy, and deployment path.

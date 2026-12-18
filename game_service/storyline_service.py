@@ -8,7 +8,6 @@ match at a PPV.
 
 import random
 import logging
-from sqlalchemy.orm import Session
 
 from game_service import divisions
 
@@ -18,6 +17,7 @@ from models.game_models import (
     LifeEventDB, WrestlerRelationshipDB, WorldDB,
 )
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -103,17 +103,17 @@ def validate_storyline_wrestler_ids(wrestler_ids: list[str]) -> set[str]:
     return participant_ids
 
 
-def create_storyline(db: Session, world_id: str, federation_id: str,
+async def create_storyline(db: AsyncSession, world_id: str, federation_id: str,
                      wrestler_ids: list, storyline_type: str = "feud",
                      name: str = None, description: str = None,
                      game_date: str = None,
                      kayfabe_level: int = 100) -> StorylineDB:
     """Create a new storyline between wrestlers."""
-    world = db.get(WorldDB, world_id)
+    world = await db.get(WorldDB, world_id)
     if world is None:
         raise ValueError("World not found")
     participant_ids = validate_storyline_wrestler_ids(wrestler_ids)
-    wrestlers = list(db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.id.in_(participant_ids))).all()) if participant_ids else []
+    wrestlers = list((await db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.id.in_(participant_ids)))).all()) if participant_ids else []
     if len(wrestlers) != len(participant_ids):
         raise ValueError("Wrestler not found in this world")
 
@@ -150,12 +150,12 @@ def create_storyline(db: Session, world_id: str, federation_id: str,
     # Apply their world's policy here, reusing an outer tick/route scope.
     from game_service import llm_policy
     if not authored_description:
-        with llm_policy.world_scope(db, world):
+        async with llm_policy.world_scope(db, world):
             if llm_policy.allowed("storyline_booker"):
                 try:
                     from game_service.character_agent import booker_decide_storyline
                     names = [w_names.get(wid, "Unknown") for wid in wrestler_ids[:2]]
-                    booker_result = booker_decide_storyline(
+                    booker_result = await booker_decide_storyline(
                         db, federation_id,
                         names[0] if names else "Unknown",
                         names[1] if len(names) > 1 else "Unknown",
@@ -182,7 +182,7 @@ def create_storyline(db: Session, world_id: str, federation_id: str,
         kayfabe_level=kayfabe_level,
     )
     db.add(storyline)
-    db.flush()
+    await db.flush()
 
     # Add participants
     roles = ["protagonist", "antagonist"] + ["ally"] * (len(wrestler_ids) - 2)
@@ -202,7 +202,7 @@ def create_storyline(db: Session, world_id: str, federation_id: str,
 # Storyline progression
 # ---------------------------------------------------------------------------
 
-def progress_storyline(db: Session, storyline: StorylineDB, event_type: str,
+async def progress_storyline(db: AsyncSession, storyline: StorylineDB, event_type: str,
                        heat_delta: int = 5, description: str = None):
     """Advance a storyline based on an event."""
     storyline.heat = max(0, min(100, storyline.heat + heat_delta))
@@ -214,7 +214,7 @@ def progress_storyline(db: Session, storyline: StorylineDB, event_type: str,
         storyline.status = "climax"
 
     if description:
-        world = db.get(WorldDB, storyline.world_id)
+        world = await db.get(WorldDB, storyline.world_id)
         db.add(GameNarrativeLogDB(
             world_id=storyline.world_id,
             game_date=world.current_game_date,
@@ -226,7 +226,7 @@ def progress_storyline(db: Session, storyline: StorylineDB, event_type: str,
         ))
 
 
-def resolve_storyline(db: Session, storyline: StorylineDB, resolution: str = None,
+def resolve_storyline(db: AsyncSession, storyline: StorylineDB, resolution: str = None,
                       game_date: str = None):
     """Mark a storyline as resolved."""
     storyline.status = "resolved"
@@ -273,7 +273,7 @@ def is_blowoff(storyline: StorylineDB, *, is_ppv: bool, is_main_event: bool,
     return False
 
 
-def blowoff_storyline(db: Session, storyline: StorylineDB, match: MatchDB,
+async def blowoff_storyline(db: AsyncSession, storyline: StorylineDB, match: MatchDB,
                       winner: GameWrestlerDB, loser: GameWrestlerDB,
                       game_date: str, venue: str | None = None) -> dict:
     """Settle a storyline with the match that just finished, and pay it off."""
@@ -291,14 +291,14 @@ def blowoff_storyline(db: Session, storyline: StorylineDB, match: MatchDB,
         loser.morale = max(0, (loser.morale or 75) - LOSER_MORALE_PENALTY)
 
     # The two have settled it, so their personal rivalry cools.
-    rel = db.scalars(select(WrestlerRelationshipDB).where(((WrestlerRelationshipDB.wrestler1_id == winner.id) & (WrestlerRelationshipDB.wrestler2_id == loser.id))
-        | ((WrestlerRelationshipDB.wrestler1_id == loser.id) & (WrestlerRelationshipDB.wrestler2_id == winner.id)))).first()
+    rel = (await db.scalars(select(WrestlerRelationshipDB).where(((WrestlerRelationshipDB.wrestler1_id == winner.id) & (WrestlerRelationshipDB.wrestler2_id == loser.id))
+        | ((WrestlerRelationshipDB.wrestler1_id == loser.id) & (WrestlerRelationshipDB.wrestler2_id == winner.id))))).first()
     if rel is not None and rel.rivalry_heat:
         rel.rivalry_heat = rel.rivalry_heat // 2
 
     if storyline.storyline_type == "championship_chase" and match.is_title_match:
         resolution = (f"{winner.name} won the title from {loser.name}"
-                      if _won_title(db, match, winner.id) else
+                      if await _won_title(db, match, winner.id) else
                       f"{winner.name} turned back {loser.name}'s title chase")
     else:
         resolution = f"{winner.name} beat {loser.name} to end it"
@@ -315,7 +315,7 @@ def blowoff_storyline(db: Session, storyline: StorylineDB, match: MatchDB,
     storyline.ai_notes = notes
     resolve_storyline(db, storyline, resolution, game_date=game_date)
 
-    world = db.get(WorldDB, storyline.world_id)
+    world = await db.get(WorldDB, storyline.world_id)
     db.add(GameNarrativeLogDB(
         world_id=storyline.world_id,
         game_date=game_date,
@@ -328,11 +328,11 @@ def blowoff_storyline(db: Session, storyline: StorylineDB, match: MatchDB,
     return notes["blowoff"]
 
 
-def _won_title(db: Session, match: MatchDB, wrestler_id: str) -> bool:
+async def _won_title(db: AsyncSession, match: MatchDB, wrestler_id: str) -> bool:
     if not match.championship_id:
         return False
     from models.game_models import ChampionshipDB
-    title = db.get(ChampionshipDB, match.championship_id)
+    title = await db.get(ChampionshipDB, match.championship_id)
     return bool(title and title.current_holder_id == wrestler_id)
 
 
@@ -342,14 +342,14 @@ def has_blowoff_stipulation(match: MatchDB) -> bool:
     return bool(stip) and stip.lower() not in ("title match", "briefcase cash-in")
 
 
-def _match_stage(db: Session, match: MatchDB) -> tuple[bool, bool, str | None]:
+async def _match_stage(db: AsyncSession, match: MatchDB) -> tuple[bool, bool, str | None]:
     """(is_ppv, is_main_event, show name) for the show a match ran on."""
     seg = match.segment
     show = seg.show if seg is not None else None
     if show is None:
         return False, False, None
     from models.game_models import ShowSegmentDB
-    last = db.execute(select(ShowSegmentDB.position).where(ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == "match").order_by(ShowSegmentDB.position.desc())).first()
+    last = (await db.execute(select(ShowSegmentDB.position).where(ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == "match").order_by(ShowSegmentDB.position.desc()))).first()
     is_main = last is not None and seg.position == last[0]
     return show.show_type == "ppv", is_main, show.name
 
@@ -358,23 +358,23 @@ def _match_stage(db: Session, match: MatchDB) -> tuple[bool, bool, str | None]:
 # Auto-generate storylines for NPC federations
 # ---------------------------------------------------------------------------
 
-def auto_generate_storylines(db: Session, world_id: str, game_date: str):
+async def auto_generate_storylines(db: AsyncSession, world_id: str, game_date: str):
     """Generate new storylines for NPC federations that need them.
 
     Called periodically from the world ticker.
     """
-    npc_feds = list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world_id, GameFederationDB.is_npc, GameFederationDB.is_active)).all())
+    npc_feds = list((await db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world_id, GameFederationDB.is_npc, GameFederationDB.is_active))).all())
 
     new_storylines = []
     for fed in npc_feds:
         # Count active storylines
-        active_count = (db.scalar(select(func.count()).select_from(StorylineDB).where(StorylineDB.federation_id == fed.id, StorylineDB.status.in_(["brewing", "active", "climax"]))) or 0)
+        active_count = (await db.scalar(select(func.count()).select_from(StorylineDB).where(StorylineDB.federation_id == fed.id, StorylineDB.status.in_(["brewing", "active", "climax"]))) or 0)
 
         if active_count >= 3:
             continue  # Enough storylines already
 
         # Get roster
-        contracts = list(db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.status == "active")).all())
+        contracts = list((await db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.status == "active"))).all())
         wrestler_ids = [c.wrestler_id for c in contracts]
 
         if len(wrestler_ids) < 2:
@@ -382,9 +382,9 @@ def auto_generate_storylines(db: Session, world_id: str, game_date: str):
 
         # Get wrestlers not already in active storylines
         in_storylines = set()
-        active_sl = list(db.scalars(select(StorylineDB).where(StorylineDB.federation_id == fed.id, StorylineDB.status.in_(["brewing", "active", "climax"]))).all())
+        active_sl = list((await db.scalars(select(StorylineDB).where(StorylineDB.federation_id == fed.id, StorylineDB.status.in_(["brewing", "active", "climax"])))).all())
         for sl in active_sl:
-            parts = list(db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id == sl.id)).all())
+            parts = list((await db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id == sl.id))).all())
             for p in parts:
                 in_storylines.add(p.wrestler_id)
 
@@ -393,11 +393,11 @@ def auto_generate_storylines(db: Session, world_id: str, game_date: str):
             continue
 
         # Pick two wrestlers for a new storyline, from one division unless the world mixes them
-        mixed = divisions.intergender(db.get(WorldDB, world_id))
+        mixed = divisions.intergender(await db.get(WorldDB, world_id))
         if mixed:
             pair = random.sample(available, 2)
         else:
-            people = {w.id: w for w in db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(available)))}
+            people = {w.id: w for w in await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(available)))}
             first = random.choice(available)
             partners = [wid for wid in available if wid != first
                         and divisions.can_face(people.get(first), people.get(wid), mixed)]
@@ -410,7 +410,7 @@ def auto_generate_storylines(db: Session, world_id: str, game_date: str):
             k=1,
         )[0]
 
-        sl = create_storyline(
+        sl = await create_storyline(
             db, world_id, fed.id, pair,
             storyline_type=stype,
             game_date=game_date,
@@ -424,12 +424,12 @@ def auto_generate_storylines(db: Session, world_id: str, game_date: str):
 # Match result → storyline trigger
 # ---------------------------------------------------------------------------
 
-def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
+async def check_match_storyline_triggers(db: AsyncSession, match: MatchDB, game_date: str):
     """After a match completes, check if it should spawn or progress storylines."""
     if not match.is_completed:
         return
 
-    participants = list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor")).all())
+    participants = list((await db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor"))).all())
 
     if len(participants) < 2:
         return
@@ -441,7 +441,7 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
         return
 
     # Check existing storyline between these wrestlers
-    existing = _find_storyline_between(db, winner.wrestler_id, loser.wrestler_id, match.world_id)
+    existing = await _find_storyline_between(db, winner.wrestler_id, loser.wrestler_id, match.world_id)
 
     if existing:
         # Progress existing storyline — heat scales with match quality
@@ -457,9 +457,9 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
             from models.game_models import ShowDB
             seg = match.segment
             if seg:
-                show = db.get(ShowDB, seg.show_id)
+                show = await db.get(ShowDB, seg.show_id)
                 if show:
-                    next_ppv = get_next_ppv(db, show.federation_id, show.game_date)
+                    next_ppv = await get_next_ppv(db, show.federation_id, show.game_date)
                     if next_ppv and is_build_window(show.game_date, next_ppv.scheduled_date):
                         if getattr(next_ppv, 'is_crown_jewel', False):
                             heat_delta = int(heat_delta * 2.0)  # Crown Jewel build: +100%
@@ -468,16 +468,16 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
         except Exception:
             pass  # PPV calendar system is optional
 
-        is_ppv, is_main, venue = _match_stage(db, match)
+        is_ppv, is_main, venue = await _match_stage(db, match)
         if is_blowoff(existing, is_ppv=is_ppv, is_main_event=is_main,
                       has_stipulation=has_blowoff_stipulation(match)):
-            w = db.get(GameWrestlerDB, winner.wrestler_id)
-            lo = db.get(GameWrestlerDB, loser.wrestler_id)
+            w = await db.get(GameWrestlerDB, winner.wrestler_id)
+            lo = await db.get(GameWrestlerDB, loser.wrestler_id)
             if w is not None and lo is not None:
-                blowoff_storyline(db, existing, match, w, lo, game_date, venue)
+                await blowoff_storyline(db, existing, match, w, lo, game_date, venue)
                 return
 
-        progress_storyline(
+        await progress_storyline(
             db, existing, "match_result", heat_delta,
             description=f"Their rivalry intensified after a {rating:.1f}-star match!",
         )
@@ -485,13 +485,15 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
         # Small chance a competitive match spawns a new feud
         if match.match_rating and match.match_rating >= 3.5 and random.random() < 0.25:
             # Get federation from show segment
-            segment = match.segment
-            fed_id = None
-            if segment and segment.show:
-                fed_id = segment.show.federation_id
+            from models.show_models import ShowDB, ShowSegmentDB
+            fed_id = await db.scalar(
+                select(ShowDB.federation_id)
+                .join(ShowSegmentDB, ShowSegmentDB.show_id == ShowDB.id)
+                .where(ShowSegmentDB.match_id == match.id)
+            )
 
             if fed_id:
-                create_storyline(
+                await create_storyline(
                     db, match.world_id, fed_id,
                     [winner.wrestler_id, loser.wrestler_id],
                     storyline_type="feud",
@@ -499,16 +501,16 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
                 )
 
 
-def _find_storyline_between(db: Session, w1_id: str, w2_id: str, world_id: str):
+async def _find_storyline_between(db: AsyncSession, w1_id: str, w2_id: str, world_id: str):
     """Find an active storyline involving both wrestlers."""
-    sl_ids_1 = {sp.storyline_id for sp in list(db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.wrestler_id == w1_id)).all())}
-    sl_ids_2 = {sp.storyline_id for sp in list(db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.wrestler_id == w2_id)).all())}
+    sl_ids_1 = {sp.storyline_id for sp in list((await db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.wrestler_id == w1_id))).all())}
+    sl_ids_2 = {sp.storyline_id for sp in list((await db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.wrestler_id == w2_id))).all())}
 
     common = sl_ids_1 & sl_ids_2
     if not common:
         return None
 
-    return db.scalars(select(StorylineDB).where(StorylineDB.world_id == world_id, StorylineDB.id.in_(common), StorylineDB.status.in_(["brewing", "active", "climax"]))).first()
+    return (await db.scalars(select(StorylineDB).where(StorylineDB.world_id == world_id, StorylineDB.id.in_(common), StorylineDB.status.in_(["brewing", "active", "climax"])))).first()
 
 
 # ---------------------------------------------------------------------------
@@ -528,7 +530,7 @@ WORKED_SHOOT_DESCRIPTIONS = [
 ]
 
 
-def check_life_event_storylines(db: Session, world_id: str, game_date: str):
+async def check_life_event_storylines(db: AsyncSession, world_id: str, game_date: str):
     """Check if any public life events should become worked-shoot storylines.
 
     Only fires for federations with low-to-medium kayfabe strictness.
@@ -536,19 +538,19 @@ def check_life_event_storylines(db: Session, world_id: str, game_date: str):
     new_storylines = []
 
     # Find public, storyline-potential life events not yet used
-    events = list(db.scalars(select(LifeEventDB).where(LifeEventDB.world_id == world_id, LifeEventDB.is_public, LifeEventDB.storyline_potential, LifeEventDB.was_used_in_storyline.is_(False), LifeEventDB.is_active)).all())
+    events = list((await db.scalars(select(LifeEventDB).where(LifeEventDB.world_id == world_id, LifeEventDB.is_public, LifeEventDB.storyline_potential, LifeEventDB.was_used_in_storyline.is_(False), LifeEventDB.is_active))).all())
 
     for event in events:
-        wrestler = db.get(GameWrestlerDB, event.wrestler_id)
+        wrestler = await db.get(GameWrestlerDB, event.wrestler_id)
         if not wrestler:
             continue
 
         # Find the wrestler's federation
-        contract = db.scalars(select(ContractDB).where(ContractDB.wrestler_id == wrestler.id, ContractDB.status == "active")).first()
+        contract = (await db.scalars(select(ContractDB).where(ContractDB.wrestler_id == wrestler.id, ContractDB.status == "active"))).first()
         if not contract:
             continue
 
-        fed = db.get(GameFederationDB, contract.federation_id)
+        fed = await db.get(GameFederationDB, contract.federation_id)
         if not fed:
             continue
 
@@ -563,14 +565,14 @@ def check_life_event_storylines(db: Session, world_id: str, game_date: str):
             continue
 
         # Find a foil — someone the wrestler has a relationship with
-        rel = db.scalars(select(WrestlerRelationshipDB).where((WrestlerRelationshipDB.wrestler1_id == wrestler.id) |
-             (WrestlerRelationshipDB.wrestler2_id == wrestler.id), WrestlerRelationshipDB.rivalry_heat > 30)).first()
+        rel = (await db.scalars(select(WrestlerRelationshipDB).where((WrestlerRelationshipDB.wrestler1_id == wrestler.id) |
+             (WrestlerRelationshipDB.wrestler2_id == wrestler.id), WrestlerRelationshipDB.rivalry_heat > 30))).first()
 
         if rel:
             foil_id = rel.wrestler2_id if rel.wrestler1_id == wrestler.id else rel.wrestler1_id
         else:
             # Pick a random roster member
-            roster = list(db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", ContractDB.wrestler_id != wrestler.id)).all())
+            roster = list((await db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", ContractDB.wrestler_id != wrestler.id))).all())
             if not roster:
                 continue
             foil_id = random.choice(roster).wrestler_id
@@ -578,7 +580,7 @@ def check_life_event_storylines(db: Session, world_id: str, game_date: str):
         # Determine kayfabe level based on how "real" the source material is
         kayfabe_level = max(10, 50 - event.severity * 4)
 
-        sl = create_storyline(
+        sl = await create_storyline(
             db, world_id, fed.id,
             [wrestler.id, foil_id],
             storyline_type="feud",
@@ -595,7 +597,7 @@ def check_life_event_storylines(db: Session, world_id: str, game_date: str):
     return new_storylines
 
 
-def check_relationship_collision_storylines(db: Session, world_id: str, game_date: str):
+async def check_relationship_collision_storylines(db: AsyncSession, world_id: str, game_date: str):
     """Check for real-vs-kayfabe relationship collisions that could become storylines.
 
     Detects: real friends booked as rivals, real enemies booked as allies.
@@ -603,7 +605,7 @@ def check_relationship_collision_storylines(db: Session, world_id: str, game_dat
     new_storylines = []
 
     # Find relationships where real and kayfabe are in tension
-    rels = list(db.scalars(select(WrestlerRelationshipDB).where(WrestlerRelationshipDB.world_id == world_id)).all())
+    rels = list((await db.scalars(select(WrestlerRelationshipDB).where(WrestlerRelationshipDB.world_id == world_id))).all())
 
     for rel in rels:
         real = rel.real_relationship
@@ -624,21 +626,21 @@ def check_relationship_collision_storylines(db: Session, world_id: str, game_dat
             continue
 
         # Check if they already have an active storyline
-        existing = _find_storyline_between(db, rel.wrestler1_id, rel.wrestler2_id, world_id)
+        existing = await _find_storyline_between(db, rel.wrestler1_id, rel.wrestler2_id, world_id)
         if existing:
             continue
 
         # Find federation
-        contract = db.scalars(select(ContractDB).where(ContractDB.wrestler_id == rel.wrestler1_id, ContractDB.status == "active")).first()
+        contract = (await db.scalars(select(ContractDB).where(ContractDB.wrestler_id == rel.wrestler1_id, ContractDB.status == "active"))).first()
         if not contract:
             continue
 
-        fed = db.get(GameFederationDB, contract.federation_id)
+        fed = await db.get(GameFederationDB, contract.federation_id)
         if not fed or (fed.kayfabe_strictness or 50) > 70:
             continue
 
         collision_type = "feud" if real == "enemies" else "betrayal"
-        sl = create_storyline(
+        sl = await create_storyline(
             db, world_id, fed.id,
             [rel.wrestler1_id, rel.wrestler2_id],
             storyline_type=collision_type,

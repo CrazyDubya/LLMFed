@@ -19,7 +19,6 @@ import gzip
 import json
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy.orm import Session
 
 from core_engine import match_rules
 from core_engine.match_engine import MatchParticipantState, MatchSimulator
@@ -28,6 +27,7 @@ from models.core_models import SnapshotDB
 from models.game_models import DreamMatchDB, GameWrestlerDB, PlayerDB, WorldDB, WrestlerStatsDB
 from models.ids import stable_key
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 FORMATS = {
     "singles": {"label": "Singles", "sizes": (2,)},
@@ -51,19 +51,19 @@ class DreamMatchError(ValueError):
 
 # -- where entrants come from ---------------------------------------------------------------
 
-def _worlds_for(db: Session, user_id: str) -> List[WorldDB]:
-    return list(db.scalars(select(WorldDB).join(PlayerDB, PlayerDB.world_id == WorldDB.id).where(PlayerDB.user_id == user_id).distinct().order_by(WorldDB.name, WorldDB.id)).all())
+async def _worlds_for(db: AsyncSession, user_id: str) -> List[WorldDB]:
+    return list((await db.scalars(select(WorldDB).join(PlayerDB, PlayerDB.world_id == WorldDB.id).where(PlayerDB.user_id == user_id).distinct().order_by(WorldDB.name, WorldDB.id))).all())
 
 
-def sources(db: Session, user_id: str, world_id: str) -> List[Dict[str, Any]]:
+async def sources(db: AsyncSession, user_id: str, world_id: str) -> List[Dict[str, Any]]:
     """Every world the person plays in (this one first), each with its checkpoints."""
-    worlds = _worlds_for(db, user_id)
+    worlds = await _worlds_for(db, user_id)
     worlds.sort(key=lambda w: (w.id != world_id, w.name or "", w.id))
     ids = [w.id for w in worlds]
     snaps: Dict[str, List[SnapshotDB]] = {}
     if ids:
         from sqlalchemy.orm import defer
-        for snap in db.scalars(select(SnapshotDB).options(defer(SnapshotDB.data)).where(SnapshotDB.world_id.in_(ids)).order_by(SnapshotDB.game_date.desc(), SnapshotDB.created_at.desc())):
+        for snap in await db.scalars(select(SnapshotDB).options(defer(SnapshotDB.data)).where(SnapshotDB.world_id.in_(ids)).order_by(SnapshotDB.game_date.desc(), SnapshotDB.created_at.desc())):
             snaps.setdefault(snap.world_id, []).append(snap)
     return [{
         "world_id": w.id,
@@ -93,34 +93,34 @@ class _Source:
         self.kind, self.world, self.label, self.as_of = kind, world, label, as_of
         self.snapshot_id, self._tables = snapshot_id, tables
 
-    def wrestlers(self, db: Session) -> List[Dict[str, Any]]:
+    async def wrestlers(self, db: AsyncSession) -> List[Dict[str, Any]]:
         if self._tables is not None:
             rows = self._tables.get("game_wrestlers", [])
             return sorted(({"id": r["id"], "name": r.get("name") or "?", "gender": r.get("gender"),
                             "is_active": r.get("is_active", True)} for r in rows),
                           key=lambda r: (r["name"], r["id"]))
-        rows = db.execute(
+        rows = (await db.execute(
             select(GameWrestlerDB.id, GameWrestlerDB.name, GameWrestlerDB.gender,
                    GameWrestlerDB.is_active).where(GameWrestlerDB.world_id == self.world.id).order_by(
                 GameWrestlerDB.name, GameWrestlerDB.id).limit(MAX_ROSTER)
-        ).all()
+        )).all()
         return [{"id": r.id, "name": r.name, "gender": r.gender, "is_active": r.is_active} for r in rows]
 
-    def load(self, db: Session, wrestler_id: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    async def load(self, db: AsyncSession, wrestler_id: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """The wrestler and their stats, as plain dicts."""
         if self._tables is not None:
             row = next((r for r in self._tables.get("game_wrestlers", []) if r.get("id") == wrestler_id), None)
             stats = next((r for r in self._tables.get("wrestler_stats", []) if r.get("wrestler_id") == wrestler_id),
                          None)
         else:
-            wrestler = db.get(GameWrestlerDB, wrestler_id)
+            wrestler = await db.get(GameWrestlerDB, wrestler_id)
             row = None
             if wrestler is not None and wrestler.world_id == self.world.id:
                 row = {"id": wrestler.id, "name": wrestler.name, "gender": wrestler.gender,
                        "finisher_name": wrestler.finisher_name, "alignment": wrestler.alignment,
                        "signature_moves": wrestler.signature_moves,
                        "personality_traits": wrestler.personality_traits}
-            stats_row = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id)).first()
+            stats_row = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id))).first()
             stats = {k: getattr(stats_row, k) for k in STAT_KEYS} if stats_row is not None and row else None
         if row is None:
             raise DreamMatchError(f"That wrestler isn't in {self.label}.")
@@ -129,15 +129,15 @@ class _Source:
         return row, stats
 
 
-def _open(db: Session, user_id: str, source: str) -> _Source:
+async def _open(db: AsyncSession, user_id: str, source: str) -> _Source:
     kind, ref = _parse(source)
     if kind == "world":
-        world = db.get(WorldDB, ref)
+        world = await db.get(WorldDB, ref)
         snapshot = None
     else:
-        snapshot = db.get(SnapshotDB, ref)
-        world = db.get(WorldDB, snapshot.world_id) if snapshot is not None else None
-    allowed = world is not None and db.execute(select(PlayerDB.id).where(PlayerDB.user_id == user_id, PlayerDB.world_id == world.id)).first() is not None
+        snapshot = await db.get(SnapshotDB, ref)
+        world = await db.get(WorldDB, snapshot.world_id) if snapshot is not None else None
+    allowed = world is not None and (await db.execute(select(PlayerDB.id).where(PlayerDB.user_id == user_id, PlayerDB.world_id == world.id))).first() is not None
     if not allowed:
         raise LookupError("You can only pick wrestlers from worlds you play in and their checkpoints.")
     if snapshot is None:
@@ -150,8 +150,8 @@ def _open(db: Session, user_id: str, source: str) -> _Source:
     return _Source("snapshot", world, label, snapshot.game_date, snapshot.id, state.get("tables") or {})
 
 
-def roster(db: Session, user_id: str, source: str) -> Dict[str, Any]:
-    src = _open(db, user_id, source)
+async def roster(db: AsyncSession, user_id: str, source: str) -> Dict[str, Any]:
+    src = await _open(db, user_id, source)
     return {"source": source, "label": src.label, "as_of": src.as_of, "wrestlers": src.wrestlers(db)}
 
 
@@ -205,10 +205,10 @@ def _check(match_type: str, count: int) -> None:
         raise DreamMatchError(f"A {label.lower()} dream match takes {sizes[0]} wrestlers.")
 
 
-def run(db: Session, user_id: str, world_id: str, match_type: str,
+async def run(db: AsyncSession, user_id: str, world_id: str, match_type: str,
         picks: List[Dict[str, str]]) -> DreamMatchDB:
     """Run an exhibition. Reads the entrants' worlds and checkpoints; writes only the dream match itself."""
-    world = db.get(WorldDB, world_id)
+    world = await db.get(WorldDB, world_id)
     if world is None:
         raise LookupError("World not found")
     _check(match_type, len(picks))
@@ -221,7 +221,7 @@ def run(db: Session, user_id: str, world_id: str, match_type: str,
         if (source, wrestler_id) in seen:
             raise DreamMatchError("Each wrestler can only be in the match once from the same world or checkpoint.")
         seen.add((source, wrestler_id))
-        src = opened.get(source) or opened.setdefault(source, _open(db, user_id, source))
+        src = opened.get(source) or opened.setdefault(source, await _open(db, user_id, source))
         row, stats = src.load(db, wrestler_id)
         entrant = {
             "key": f"e{i + 1}", "base_name": row.get("name") or "?", "source": source,
@@ -233,7 +233,7 @@ def run(db: Session, user_id: str, world_id: str, match_type: str,
     _names(entrants)
     states = [_state(e, row, stats) for e, (row, stats) in zip(entrants, states_in)]
 
-    number = (db.scalar(select(func.count()).select_from(select(DreamMatchDB.id).where(DreamMatchDB.world_id == world.id).subquery())) or 0)
+    number = (await db.scalar(select(func.count()).select_from(select(DreamMatchDB.id).where(DreamMatchDB.world_id == world.id).subquery())) or 0)
     label = "dream:{}:{}:{}".format(number, match_type, "|".join(
         f"{stable_key(e['world_id'])}/{e['snapshot_id'] or 'now'}/{stable_key(e['wrestler_id'])}" for e in entrants))
     with rng.seeded(rng.world_seed(world), label, world.id):
@@ -261,7 +261,7 @@ def run(db: Session, user_id: str, world_id: str, match_type: str,
         bout_order=result.order,
     )
     db.add(row)
-    db.flush()
+    await db.flush()
     return row
 
 
@@ -291,6 +291,6 @@ def serialize(row: DreamMatchDB, spots: bool = True) -> Dict[str, Any]:
     return out
 
 
-def history(db: Session, user_id: str, world_id: str) -> List[Dict[str, Any]]:
-    rows = list(db.scalars(select(DreamMatchDB).where(DreamMatchDB.world_id == world_id, DreamMatchDB.user_id == user_id).order_by(DreamMatchDB.created_at.desc(), DreamMatchDB.id.desc()).limit(HISTORY)).all())
+async def history(db: AsyncSession, user_id: str, world_id: str) -> List[Dict[str, Any]]:
+    rows = list((await db.scalars(select(DreamMatchDB).where(DreamMatchDB.world_id == world_id, DreamMatchDB.user_id == user_id).order_by(DreamMatchDB.created_at.desc(), DreamMatchDB.id.desc()).limit(HISTORY))).all())
     return [serialize(r, spots=False) for r in rows]

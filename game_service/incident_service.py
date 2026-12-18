@@ -24,11 +24,12 @@ same way every replay.
 
 from __future__ import annotations
 
+import inspect
+
 import random
 from datetime import date, timedelta
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy.orm import Session
 
 from game_service import rng
 from models.game_models import (
@@ -37,6 +38,7 @@ from models.game_models import (
 )
 from models.ids import stable_key
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 SETTING = "backstage_incidents"
 KINDS = ("fight", "no_show", "prank", "refusal")
@@ -103,33 +105,33 @@ def _after(game_date: str, days: int) -> str:
     return (date.fromisoformat(game_date) + timedelta(days=days)).isoformat()
 
 
-def _run_by_a_person(db: Session, world_id: str) -> List[GameFederationDB]:
-    return list(db.scalars(select(GameFederationDB).join(PlayerDB, PlayerDB.federation_id == GameFederationDB.id).where(GameFederationDB.world_id == world_id, GameFederationDB.is_npc.is_(False), PlayerDB.world_id == world_id, PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True)).distinct().order_by(GameFederationDB.id)).all())
+async def _run_by_a_person(db: AsyncSession, world_id: str) -> List[GameFederationDB]:
+    return list((await db.scalars(select(GameFederationDB).join(PlayerDB, PlayerDB.federation_id == GameFederationDB.id).where(GameFederationDB.world_id == world_id, GameFederationDB.is_npc.is_(False), PlayerDB.world_id == world_id, PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True)).distinct().order_by(GameFederationDB.id))).all())
 
 
-def _roster(db: Session, federation_id: str) -> List[GameWrestlerDB]:
+async def _roster(db: AsyncSession, federation_id: str) -> List[GameWrestlerDB]:
     """The AI-played wrestlers on the promotion's own roster, fit to be part of something."""
-    return list(db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == federation_id, ContractDB.status == "active", ContractDB.loan_deal_id.is_(None), GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_npc.isnot(False), GameWrestlerDB.is_injured.isnot(True)).distinct().order_by(GameWrestlerDB.id)).all())
+    return list((await db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == federation_id, ContractDB.status == "active", ContractDB.loan_deal_id.is_(None), GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_npc.isnot(False), GameWrestlerDB.is_injured.isnot(True)).distinct().order_by(GameWrestlerDB.id))).all())
 
 
-def open_incidents(db: Session, federation_id: str) -> List[BackstageIncidentDB]:
-    return list(db.scalars(select(BackstageIncidentDB).where(BackstageIncidentDB.federation_id == federation_id, BackstageIncidentDB.status == "open").order_by(BackstageIncidentDB.occurred_on, BackstageIncidentDB.id)).all())
+async def open_incidents(db: AsyncSession, federation_id: str) -> List[BackstageIncidentDB]:
+    return list((await db.scalars(select(BackstageIncidentDB).where(BackstageIncidentDB.federation_id == federation_id, BackstageIncidentDB.status == "open").order_by(BackstageIncidentDB.occurred_on, BackstageIncidentDB.id))).all())
 
 
-def _relationship(db: Session, world_id: str, a: str, b: str) -> Optional[WrestlerRelationshipDB]:
+async def _relationship(db: AsyncSession, world_id: str, a: str, b: str) -> Optional[WrestlerRelationshipDB]:
     first, second = sorted((a, b))
-    return db.scalars(select(WrestlerRelationshipDB).filter_by(world_id=world_id, wrestler1_id=first, wrestler2_id=second)).first()
+    return (await db.scalars(select(WrestlerRelationshipDB).filter_by(world_id=world_id, wrestler1_id=first, wrestler2_id=second))).first()
 
 
-def _relationship_or_new(db: Session, world_id: str, a: str, b: str) -> WrestlerRelationshipDB:
-    row = _relationship(db, world_id, a, b)
+async def _relationship_or_new(db: AsyncSession, world_id: str, a: str, b: str) -> WrestlerRelationshipDB:
+    row = await _relationship(db, world_id, a, b)
     if row is None:
         first, second = sorted((a, b))
         row = WrestlerRelationshipDB(world_id=world_id, wrestler1_id=first, wrestler2_id=second,
                                      matches_together=0, total_rating=0.0, chemistry_score=0.0,
                                      rivalry_heat=0, trust_level=50)
         db.add(row)
-        db.flush()
+        await db.flush()
     return row
 
 
@@ -138,14 +140,14 @@ def _morale(wrestler: Optional[GameWrestlerDB], change: int) -> None:
         wrestler.morale = max(0, min(100, (wrestler.morale if wrestler.morale is not None else 75) + change))
 
 
-def _spread(db: Session, incident: BackstageIncidentDB, changes: Tuple[int, int, int]) -> None:
+async def _spread(db: AsyncSession, incident: BackstageIncidentDB, changes: Tuple[int, int, int]) -> None:
     at_fault, other, rest = changes
-    _morale(db.get(GameWrestlerDB, incident.wrestler_id), at_fault)
+    _morale(await db.get(GameWrestlerDB, incident.wrestler_id), at_fault)
     if incident.other_id:
-        _morale(db.get(GameWrestlerDB, incident.other_id), other)
+        _morale(await db.get(GameWrestlerDB, incident.other_id), other)
     if rest:
         involved = {incident.wrestler_id, incident.other_id}
-        for wrestler in _roster(db, incident.federation_id):
+        for wrestler in await _roster(db, incident.federation_id):
             if wrestler.id not in involved:
                 _morale(wrestler, rest)
 
@@ -170,11 +172,11 @@ def _pick(roster: List[GameWrestlerDB], weights: Optional[List[float]] = None) -
     return random.choices(roster, weights=weights or [_weight(w) for w in roster])[0]
 
 
-def _bad_blood(db: Session, world_id: str, a: GameWrestlerDB, others: List[GameWrestlerDB]) -> GameWrestlerDB:
+async def _bad_blood(db: AsyncSession, world_id: str, a: GameWrestlerDB, others: List[GameWrestlerDB]) -> GameWrestlerDB:
     """Someone they don't get on with, more likely the less they trust them."""
     weights = []
     for other in others:
-        rel = _relationship(db, world_id, a.id, other.id)
+        rel = await _relationship(db, world_id, a.id, other.id)
         trust = rel.trust_level if rel is not None and rel.trust_level is not None else 50
         weights.append(1.0 + max(0, 60 - trust) / 5 + (5 if rel is not None and rel.real_relationship == "enemies"
                                                        else 0))
@@ -185,20 +187,20 @@ def _rookies(roster: List[GameWrestlerDB]) -> List[GameWrestlerDB]:
     return [w for w in roster if (w.experience_years or 0) <= ROOKIE_YEARS or w.career_phase == "rookie"]
 
 
-def _involved(db: Session, federation_id: str) -> set:
+async def _involved(db: AsyncSession, federation_id: str) -> set:
     """Everyone already part of an open incident at this promotion."""
     ids = set()
-    for row in open_incidents(db, federation_id):
+    for row in await open_incidents(db, federation_id):
         ids.update({row.wrestler_id, row.other_id} - {None})
     return ids
 
 
-def roll(db: Session, world: WorldDB, fed: GameFederationDB, game_date: str) -> Optional[BackstageIncidentDB]:
+async def roll(db: AsyncSession, world: WorldDB, fed: GameFederationDB, game_date: str) -> Optional[BackstageIncidentDB]:
     """Maybe something happens at this promotion today."""
-    if len(open_incidents(db, fed.id)) >= MAX_OPEN:
+    if len(await open_incidents(db, fed.id)) >= MAX_OPEN:
         return None
     with rng.seeded(rng.world_seed(world), f"incident:{stable_key(fed.id)}:{game_date}", world.id):
-        roster = [w for w in _roster(db, fed.id) if w.id not in _involved(db, fed.id)]
+        roster = [w for w in await _roster(db, fed.id) if w.id not in await _involved(db, fed.id)]
         if len(roster) < 2 or random.random() >= daily_chance(roster):
             return None
         kind = random.choice(KINDS)
@@ -215,63 +217,69 @@ def roll(db: Session, world: WorldDB, fed: GameFederationDB, game_date: str) -> 
             a, b = _pick(roster), None
         else:
             a = _pick(roster)
-            b = _bad_blood(db, world.id, a, [w for w in roster if w.id != a.id])
+            b = await _bad_blood(db, world.id, a, [w for w in roster if w.id != a.id])
         summary = random.choice(TEMPLATES[kind]).format(a=a.name, b=b.name if b else "")
         incident = BackstageIncidentDB(
             world_id=world.id, federation_id=fed.id, kind=kind, wrestler_id=a.id,
             other_id=b.id if b else None, occurred_on=game_date, summary=summary, status="open",
         )
         db.add(incident)
-        db.flush()
-    _spread(db, incident, ON_OCCUR[kind])
+        await db.flush()
+    await _spread(db, incident, ON_OCCUR[kind])
     if kind in ("fight", "refusal") and b is not None:
-        rel = _relationship_or_new(db, world.id, a.id, b.id)
+        rel = await _relationship_or_new(db, world.id, a.id, b.id)
         rel.trust_level = max(0, (rel.trust_level if rel.trust_level is not None else 50) - FIGHT_TRUST_HIT)
         if kind == "fight":
             rel.real_relationship = "enemies"
     return incident
 
 
-def _close_stale(db: Session, world: WorldDB, game_date: str) -> List[BackstageIncidentDB]:
+async def _close_stale(db: AsyncSession, world: WorldDB, game_date: str) -> List[BackstageIncidentDB]:
     """Void incidents whose people left; mark week-old ones ignored."""
     closed = []
     cutoff = _after(game_date, -IGNORED_AFTER_DAYS)
-    rows = list(db.scalars(select(BackstageIncidentDB).where(BackstageIncidentDB.world_id == world.id, BackstageIncidentDB.status == "open").order_by(BackstageIncidentDB.id)).all())
+    rows = list((await db.scalars(select(BackstageIncidentDB).where(BackstageIncidentDB.world_id == world.id, BackstageIncidentDB.status == "open").order_by(BackstageIncidentDB.id))).all())
     for row in rows:
-        on_roster = {w.id for w in db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == row.federation_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True)))}
+        on_roster = {w.id for w in await db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == row.federation_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True)))}
         if row.wrestler_id not in on_roster or (row.other_id and row.other_id not in on_roster):
             row.status, row.handled_on, row.outcome = "void", game_date, "Dropped: someone involved left."
             closed.append(row)
         elif row.occurred_on <= cutoff:
             row.status, row.handled_on = "ignored", game_date
             row.outcome = "Nothing was done. The locker room noticed."
-            _spread(db, row, ON_IGNORED)
+            await _spread(db, row, ON_IGNORED)
             closed.append(row)
     return closed
 
 
-def tick(db: Session, world: WorldDB, game_date: str, private_event: Callable) -> List[BackstageIncidentDB]:
+async def _emit_private(private_event: Callable, *args, **kwargs) -> None:
+    res = await _emit_private(private_event, *args, **kwargs)
+    if inspect.isawaitable(res):
+        await res
+
+
+async def tick(db: AsyncSession, world: WorldDB, game_date: str, private_event: Callable) -> List[BackstageIncidentDB]:
     """The day's backstage trouble: close what went stale, then maybe something new at each promotion."""
-    for row in _close_stale(db, world, game_date):
+    for row in await _close_stale(db, world, game_date):
         if row.status == "ignored":
-            private_event(f"[LOCKER ROOM] A week went by with nothing done about it: {row.summary}",
+            await _emit_private(private_event, f"[LOCKER ROOM] A week went by with nothing done about it: {row.summary}",
                           federation_ids=[row.federation_id])
     if not enabled(world):
         return []
     new = []
-    for fed in _run_by_a_person(db, world.id):
-        incident = roll(db, world, fed, game_date)
+    for fed in await _run_by_a_person(db, world.id):
+        incident = await roll(db, world, fed, game_date)
         if incident is not None:
             new.append(incident)
-            private_event(f"[LOCKER ROOM] {incident.summary} It's yours to handle.",
+            await _emit_private(private_event, f"[LOCKER ROOM] {incident.summary} It's yours to handle.",
                           federation_ids=[fed.id])
     return new
 
 
 # -- the promoter's call -------------------------------------------------------------------
 
-def fine_for(db: Session, incident: BackstageIncidentDB) -> float:
-    contract = db.scalars(select(ContractDB).where(ContractDB.wrestler_id == incident.wrestler_id, ContractDB.federation_id == incident.federation_id, ContractDB.status == "active")).first()
+async def fine_for(db: AsyncSession, incident: BackstageIncidentDB) -> float:
+    contract = (await db.scalars(select(ContractDB).where(ContractDB.wrestler_id == incident.wrestler_id, ContractDB.federation_id == incident.federation_id, ContractDB.status == "active"))).first()
     return max(MIN_FINE, round(contract.salary_weekly or 0)) if contract is not None else MIN_FINE
 
 
@@ -279,23 +287,23 @@ def allowed(incident: BackstageIncidentDB) -> List[str]:
     return [r for r in RESPONSES if r != "storyline" or (incident.kind in TWO_PERSON and incident.other_id)]
 
 
-def _storyline(db: Session, incident: BackstageIncidentDB, a: GameWrestlerDB, b: GameWrestlerDB,
+async def _storyline(db: AsyncSession, incident: BackstageIncidentDB, a: GameWrestlerDB, b: GameWrestlerDB,
                game_date: str) -> str:
     from game_service import storyline_service
-    world = db.get(WorldDB, incident.world_id)
+    world = await db.get(WorldDB, incident.world_id)
     with rng.seeded(rng.world_seed(world), f"incident-story:{stable_key(incident.id)}", world.id):
-        story = storyline_service.create_storyline(
+        story = await storyline_service.create_storyline(
             db, incident.world_id, incident.federation_id, [a.id, b.id], "feud",
             name=f"{a.name} vs. {b.name}: Bad Blood",
             description=f"It started backstage. {incident.summary} Now it's on TV.",
             game_date=game_date, kayfabe_level=60,
         )
-    rel = _relationship_or_new(db, incident.world_id, a.id, b.id)
+    rel = await _relationship_or_new(db, incident.world_id, a.id, b.id)
     rel.rivalry_heat = min(100, (rel.rivalry_heat or 0) + STORYLINE_HEAT)
     return story.id
 
 
-def respond(db: Session, incident: BackstageIncidentDB, response: str, game_date: str,
+async def respond(db: AsyncSession, incident: BackstageIncidentDB, response: str, game_date: str,
             weeks: int = 2) -> BackstageIncidentDB:
     """The promoter handles an open incident."""
     if incident.status != "open":
@@ -304,11 +312,11 @@ def respond(db: Session, incident: BackstageIncidentDB, response: str, game_date
         raise IncidentError(f"Respond with one of: {', '.join(RESPONSES)}.")
     if response not in allowed(incident):
         raise IncidentError("Only a fight, a prank or a refusal between two wrestlers can become a storyline.")
-    a = db.get(GameWrestlerDB, incident.wrestler_id)
-    b = db.get(GameWrestlerDB, incident.other_id) if incident.other_id else None
-    fed = db.get(GameFederationDB, incident.federation_id)
+    a = await db.get(GameWrestlerDB, incident.wrestler_id)
+    b = await db.get(GameWrestlerDB, incident.other_id) if incident.other_id else None
+    fed = await db.get(GameFederationDB, incident.federation_id)
     if response == "fine":
-        amount = fine_for(db, incident)
+        amount = await fine_for(db, incident)
         fed.budget = (fed.budget or 0) + amount
         incident.fine_amount = amount
         incident.outcome = f"{a.name} was fined ${amount:,.0f}."
@@ -328,33 +336,33 @@ def respond(db: Session, incident: BackstageIncidentDB, response: str, game_date
     elif response == "talk":
         incident.outcome = f"You had a quiet word with {a.name}" + (f" and {b.name}." if b else ".")
     else:
-        incident.storyline_id = _storyline(db, incident, a, b, game_date)
+        incident.storyline_id = await _storyline(db, incident, a, b, game_date)
         incident.outcome = f"{a.name} and {b.name} are taking it to TV."
     incident.status, incident.response, incident.handled_on = "handled", response, game_date
-    _spread(db, incident, ON_RESPONSE[response])
-    db.flush()
+    await _spread(db, incident, ON_RESPONSE[response])
+    await db.flush()
     return incident
 
 
-def check_booking(db: Session, federation_id: Optional[str], wrestler_ids: Sequence[str]) -> None:
+async def check_booking(db: AsyncSession, federation_id: Optional[str], wrestler_ids: Sequence[str]) -> None:
     """An open refusal keeps the two out of the same match."""
     if not federation_id or len(wrestler_ids) < 2:
         return
-    fed = db.get(GameFederationDB, federation_id)  # usually already loaded: no query
+    fed = await db.get(GameFederationDB, federation_id)  # usually already loaded: no query
     if fed is None or fed.is_npc is not False:
         return  # only promotions a person runs have incidents
     booked = set(wrestler_ids)
-    for row in db.scalars(select(BackstageIncidentDB).where(BackstageIncidentDB.federation_id == federation_id, BackstageIncidentDB.status == "open", BackstageIncidentDB.kind == "refusal")):
+    for row in await db.scalars(select(BackstageIncidentDB).where(BackstageIncidentDB.federation_id == federation_id, BackstageIncidentDB.status == "open", BackstageIncidentDB.kind == "refusal")):
         if row.wrestler_id in booked and row.other_id in booked:
-            a, b = db.get(GameWrestlerDB, row.wrestler_id), db.get(GameWrestlerDB, row.other_id)
+            a, b = await db.get(GameWrestlerDB, row.wrestler_id), await db.get(GameWrestlerDB, row.other_id)
             raise IncidentError(f"{a.name} refuses to work with {b.name}. Settle it backstage first.")
 
 
 # -- reading -------------------------------------------------------------------------------
 
-def serialize(db: Session, row: BackstageIncidentDB, game_date: Optional[str] = None) -> Dict:
-    a = db.get(GameWrestlerDB, row.wrestler_id)
-    b = db.get(GameWrestlerDB, row.other_id) if row.other_id else None
+async def serialize(db: AsyncSession, row: BackstageIncidentDB, game_date: Optional[str] = None) -> Dict:
+    a = await db.get(GameWrestlerDB, row.wrestler_id)
+    b = await db.get(GameWrestlerDB, row.other_id) if row.other_id else None
     out = {
         "id": row.id, "kind": row.kind, "label": LABELS.get(row.kind, row.kind),
         "wrestler": {"id": a.id, "name": a.name} if a else None,
@@ -365,17 +373,17 @@ def serialize(db: Session, row: BackstageIncidentDB, game_date: Optional[str] = 
     }
     if row.status == "open":
         out["responses"] = allowed(row)
-        out["fine_preview"] = fine_for(db, row)
+        out["fine_preview"] = await fine_for(db, row)
         if game_date:
             out["ignored_on"] = _after(row.occurred_on, IGNORED_AFTER_DAYS)
     return out
 
 
-def overview(db: Session, fed: GameFederationDB, game_date: str) -> Dict:
-    recent = list(db.scalars(select(BackstageIncidentDB).where(BackstageIncidentDB.federation_id == fed.id, BackstageIncidentDB.status != "open").order_by(BackstageIncidentDB.handled_on.desc(), BackstageIncidentDB.id.desc()).limit(20)).all())
+async def overview(db: AsyncSession, fed: GameFederationDB, game_date: str) -> Dict:
+    recent = list((await db.scalars(select(BackstageIncidentDB).where(BackstageIncidentDB.federation_id == fed.id, BackstageIncidentDB.status != "open").order_by(BackstageIncidentDB.handled_on.desc(), BackstageIncidentDB.id.desc()).limit(20))).all())
     return {
         "federation_id": fed.id, "game_date": game_date,
-        "open": [serialize(db, r, game_date) for r in open_incidents(db, fed.id)],
-        "recent": [serialize(db, r) for r in recent],
+        "open": [await serialize(db, r, game_date) for r in await open_incidents(db, fed.id)],
+        "recent": [await serialize(db, r) for r in recent],
         "suspend_weeks": list(SUSPEND_WEEKS),
     }

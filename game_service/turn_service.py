@@ -18,11 +18,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy.orm import Session
 
 from game_service import invite_service
 from models.core_models import PlayerDB, WorldDB, WorldStateDB
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 MODE_KEY = "tick_mode"
 HOST, READY = "host", "ready"
@@ -50,52 +50,52 @@ def may_advance(world: WorldDB, user_id: str, is_admin: bool = False) -> bool:
     return is_admin or not is_shared(world) or invite_service.is_host(world, user_id)
 
 
-def voters(db: Session, world_id: str) -> list[PlayerDB]:
+async def voters(db: AsyncSession, world_id: str) -> list[PlayerDB]:
     """The players whose readiness counts."""
-    return list(db.scalars(select(PlayerDB).where(PlayerDB.world_id == world_id, PlayerDB.is_active).order_by(PlayerDB.created_at, PlayerDB.id)).all())
+    return list((await db.scalars(select(PlayerDB).where(PlayerDB.world_id == world_id, PlayerDB.is_active).order_by(PlayerDB.created_at, PlayerDB.id))).all())
 
 
-def _state_row(db: Session, world_id: str) -> WorldStateDB | None:
-    return db.scalars(select(WorldStateDB).filter_by(world_id=world_id, key=STATE_KEY)).first()
+async def _state_row(db: AsyncSession, world_id: str) -> WorldStateDB | None:
+    return (await db.scalars(select(WorldStateDB).filter_by(world_id=world_id, key=STATE_KEY))).first()
 
 
-def ready_players(db: Session, world: WorldDB) -> dict[str, int]:
+async def ready_players(db: AsyncSession, world: WorldDB) -> dict[str, int]:
     """player_id -> days, for this tick only."""
-    row = _state_row(db, world.id)
+    row = await _state_row(db, world.id)
     value = row.value if row is not None else None
     if not isinstance(value, dict) or value.get("tick") != world.current_tick:
         return {}
     return {str(k): int(v) for k, v in (value.get("ready") or {}).items()}
 
 
-def _save(db: Session, world: WorldDB, ready: dict[str, int]) -> None:
+async def _save(db: AsyncSession, world: WorldDB, ready: dict[str, int]) -> None:
     value = {"tick": world.current_tick, "ready": ready}
-    row = _state_row(db, world.id)
+    row = await _state_row(db, world.id)
     if row is None:
         db.add(WorldStateDB(world_id=world.id, key=STATE_KEY, value=value))
     else:
         row.value = value
 
 
-def mark_ready(db: Session, world: WorldDB, player: PlayerDB, days: int) -> int | None:
+async def mark_ready(db: AsyncSession, world: WorldDB, player: PlayerDB, days: int) -> int | None:
     """Record the player as ready. Returns the days to advance if everyone now is."""
     if tick_mode(world) != READY or not is_shared(world):
         raise ValueError("This world doesn't use a ready check; its host advances the day.")
     if not 1 <= days <= 30:
         raise ValueError("days must be 1-30")
-    ready = ready_players(db, world)
+    ready = await ready_players(db, world)
     ready[player.id] = days
-    _save(db, world, ready)
-    everyone = [p.id for p in voters(db, world.id)]
+    await _save(db, world, ready)
+    everyone = [p.id for p in await voters(db, world.id)]
     if everyone and all(pid in ready for pid in everyone):
         return min(ready[pid] for pid in everyone)
     return None
 
 
-def unmark_ready(db: Session, world: WorldDB, player: PlayerDB) -> None:
-    ready = ready_players(db, world)
+async def unmark_ready(db: AsyncSession, world: WorldDB, player: PlayerDB) -> None:
+    ready = await ready_players(db, world)
     if ready.pop(player.id, None) is not None:
-        _save(db, world, ready)
+        await _save(db, world, ready)
 
 
 def _label(player: PlayerDB) -> str:
@@ -106,11 +106,11 @@ def _label(player: PlayerDB) -> str:
     return "A player"
 
 
-def status(db: Session, world: WorldDB, viewer: PlayerDB | None, is_admin: bool = False) -> dict[str, Any]:
+async def status(db: AsyncSession, world: WorldDB, viewer: PlayerDB | None, is_admin: bool = False) -> dict[str, Any]:
     from game_service import league_clock
 
-    ready = ready_players(db, world) if tick_mode(world) == READY else {}
-    players = voters(db, world.id)
+    ready = await ready_players(db, world) if tick_mode(world) == READY else {}
+    players = await voters(db, world.id)
     return {
         "league_clock": league_clock.status(world) if is_shared(world) else None,
         "world_id": world.id,

@@ -30,11 +30,13 @@ federation's promoter.
 
 from __future__ import annotations
 
+import inspect
+
 import random
 from typing import Callable, Dict, List, Optional
 
 from sqlalchemy import or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from game_service import contract_renewal_service as renewals
 from game_service import llm_policy
@@ -130,21 +132,21 @@ def _money(amount: float) -> str:
     return f"${amount:,.0f}"
 
 
-def _active_contract(db: Session, federation_id: str, wrestler_id: str) -> Optional[ContractDB]:
-    return db.scalars(select(ContractDB).filter_by(federation_id=federation_id, wrestler_id=wrestler_id, status="active").order_by(ContractDB.start_date.desc())).first()
+async def _active_contract(db: AsyncSession, federation_id: str, wrestler_id: str) -> Optional[ContractDB]:
+    return (await db.scalars(select(ContractDB).filter_by(federation_id=federation_id, wrestler_id=wrestler_id, status="active").order_by(ContractDB.start_date.desc()))).first()
 
 
-def _recent_matches(db: Session, federation_id: str, wrestler_id: str, since: str, until: str) -> List[MatchParticipantDB]:
-    return list(db.scalars(select(MatchParticipantDB).join(MatchDB, MatchDB.id == MatchParticipantDB.match_id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchParticipantDB.wrestler_id == wrestler_id, or_(MatchParticipantDB.role == "competitor", MatchParticipantDB.role.is_(None)), MatchDB.is_completed.is_(True), ShowDB.federation_id == federation_id, ShowDB.game_date >= since, ShowDB.game_date <= until)).all())
+async def _recent_matches(db: AsyncSession, federation_id: str, wrestler_id: str, since: str, until: str) -> List[MatchParticipantDB]:
+    return list((await db.scalars(select(MatchParticipantDB).join(MatchDB, MatchDB.id == MatchParticipantDB.match_id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchParticipantDB.wrestler_id == wrestler_id, or_(MatchParticipantDB.role == "competitor", MatchParticipantDB.role.is_(None)), MatchDB.is_completed.is_(True), ShowDB.federation_id == federation_id, ShowDB.game_date >= since, ShowDB.game_date <= until))).all())
 
 
-def grievance(db: Session, federation_id: str, wrestler: GameWrestlerDB, game_date: str) -> Optional[str]:
+async def grievance(db: AsyncSession, federation_id: str, wrestler: GameWrestlerDB, game_date: str) -> Optional[str]:
     """What's bothering the wrestler most, if anything: pay, bookings or losing."""
-    contract = _active_contract(db, federation_id, wrestler.id)
-    if contract is not None and (contract.salary_weekly or 0) < UNDERPAID_SHARE * renewals.market_salary(db, wrestler):
+    contract = await _active_contract(db, federation_id, wrestler.id)
+    if contract is not None and (contract.salary_weekly or 0) < UNDERPAID_SHARE * await renewals.market_salary(db, wrestler):
         return "pay"
     since = advance_game_date(game_date, -RECENT_DAYS)
-    matches = _recent_matches(db, federation_id, wrestler.id, since, game_date)
+    matches = await _recent_matches(db, federation_id, wrestler.id, since, game_date)
     if len(matches) < FEW_MATCHES:
         return "bookings"
     if len(matches) >= 3 and sum(1 for m in matches if m.is_winner) / len(matches) < LOSING_RATE:
@@ -152,21 +154,21 @@ def grievance(db: Session, federation_id: str, wrestler: GameWrestlerDB, game_da
     return None
 
 
-def _broke_a_promise_lately(db: Session, federation_id: str, wrestler_id: str, game_date: str) -> bool:
+async def _broke_a_promise_lately(db: AsyncSession, federation_id: str, wrestler_id: str, game_date: str) -> bool:
     since = advance_game_date(game_date, -DOUBT_DAYS)
-    return db.execute(select(BackstageTalkDB.id).where(BackstageTalkDB.federation_id == federation_id, BackstageTalkDB.wrestler_id == wrestler_id, BackstageTalkDB.promise_status == "broken", BackstageTalkDB.promise_closed_date >= since)).first() is not None
+    return (await db.execute(select(BackstageTalkDB.id).where(BackstageTalkDB.federation_id == federation_id, BackstageTalkDB.wrestler_id == wrestler_id, BackstageTalkDB.promise_status == "broken", BackstageTalkDB.promise_closed_date >= since))).first() is not None
 
 
-def open_promise(db: Session, federation_id: str, wrestler_id: str) -> Optional[BackstageTalkDB]:
-    return db.scalars(select(BackstageTalkDB).filter_by(federation_id=federation_id, wrestler_id=wrestler_id, promise_status="open")).first()
+async def open_promise(db: AsyncSession, federation_id: str, wrestler_id: str) -> Optional[BackstageTalkDB]:
+    return (await db.scalars(select(BackstageTalkDB).filter_by(federation_id=federation_id, wrestler_id=wrestler_id, promise_status="open"))).first()
 
 
-def last_talk(db: Session, federation_id: str, wrestler_id: str) -> Optional[BackstageTalkDB]:
-    return db.scalars(select(BackstageTalkDB).filter_by(federation_id=federation_id, wrestler_id=wrestler_id).order_by(BackstageTalkDB.talk_date.desc(), BackstageTalkDB.created_at.desc())).first()
+async def last_talk(db: AsyncSession, federation_id: str, wrestler_id: str) -> Optional[BackstageTalkDB]:
+    return (await db.scalars(select(BackstageTalkDB).filter_by(federation_id=federation_id, wrestler_id=wrestler_id).order_by(BackstageTalkDB.talk_date.desc(), BackstageTalkDB.created_at.desc()))).first()
 
 
-def next_talk_date(db: Session, federation_id: str, wrestler_id: str) -> Optional[str]:
-    last = last_talk(db, federation_id, wrestler_id)
+async def next_talk_date(db: AsyncSession, federation_id: str, wrestler_id: str) -> Optional[str]:
+    last = await last_talk(db, federation_id, wrestler_id)
     return advance_game_date(last.talk_date, COOLDOWN_DAYS) if last else None
 
 
@@ -176,8 +178,8 @@ def _set_morale(wrestler: GameWrestlerDB, change: int) -> int:
     return wrestler.morale - before
 
 
-def _title(db: Session, federation_id: str, wrestler: GameWrestlerDB, championship_id: Optional[str]) -> ChampionshipDB:
-    title = db.get(ChampionshipDB, championship_id) if championship_id else None
+async def _title(db: AsyncSession, federation_id: str, wrestler: GameWrestlerDB, championship_id: Optional[str]) -> ChampionshipDB:
+    title = await db.get(ChampionshipDB, championship_id) if championship_id else None
     if title is None or title.federation_id != federation_id or not title.is_active:
         raise ValueError("Pick one of your federation's active titles.")
     if title.is_tag_team:
@@ -199,7 +201,7 @@ def _reply_prompt(wrestler: GameWrestlerDB, fed: GameFederationDB, approach: str
     )
 
 
-def _voice(db: Session, wrestler: GameWrestlerDB, fed: GameFederationDB, approach: str, words: Optional[str],
+async def _voice(db: AsyncSession, wrestler: GameWrestlerDB, fed: GameFederationDB, approach: str, words: Optional[str],
            key: str, meaning: str, fill: Dict[str, str]) -> tuple[str, bool]:
     from game_service.character_agent import _llm_call
     from game_service.character_prompts import build_character_system_prompt
@@ -208,23 +210,23 @@ def _voice(db: Session, wrestler: GameWrestlerDB, fed: GameFederationDB, approac
     if not llm_policy.allowed(FEATURE):
         return fallback, False
     reply = _llm_call(
-        build_character_system_prompt(db, wrestler.id),
+        await build_character_system_prompt(db, wrestler.id),
         _reply_prompt(wrestler, fed, approach, words, meaning),
         fallback, temperature=0.8, max_tokens=180, feature=FEATURE,
     )
     return reply, reply != fallback
 
 
-def talk(db: Session, fed: GameFederationDB, wrestler: GameWrestlerDB, approach: str, game_date: str, *,
+async def talk(db: AsyncSession, fed: GameFederationDB, wrestler: GameWrestlerDB, approach: str, game_date: str, *,
          words: Optional[str] = None, championship_id: Optional[str] = None) -> BackstageTalkDB:
     """Hold one talk. Raises ValueError (with a reason to show) when it can't happen."""
     if approach not in APPROACHES:
         raise ValueError(f"Unknown approach: {approach}.")
     words = (words or "").strip()[:MAX_WORDS] or None
-    contract = _active_contract(db, fed.id, wrestler.id)
+    contract = await _active_contract(db, fed.id, wrestler.id)
     if contract is None or not wrestler.is_active:
         raise ValueError(f"{wrestler.name} isn't on your roster.")
-    upcoming = next_talk_date(db, fed.id, wrestler.id)
+    upcoming = await next_talk_date(db, fed.id, wrestler.id)
     if upcoming and upcoming > game_date:
         raise ValueError(f"You talked with {wrestler.name} lately. Your next talk can be on {upcoming}.")
 
@@ -237,7 +239,7 @@ def talk(db: Session, fed: GameFederationDB, wrestler: GameWrestlerDB, approach:
         meaning = ("Kind words don't fix things for you right now; you're polite at best."
                    if outcome == "unmoved" else "You're glad the boss noticed.")
     elif approach == "listen":
-        gripe = grievance(db, fed.id, wrestler, game_date)
+        gripe = await grievance(db, fed.id, wrestler, game_date)
         row.grievance = gripe or "none"
         outcome = "grievance" if gripe else "content"
         key, change = (f"grievance:{gripe}" if gripe else "content"), MORALE[outcome]
@@ -245,16 +247,16 @@ def talk(db: Session, fed: GameFederationDB, wrestler: GameWrestlerDB, approach:
                    if gripe else "You're happy with how things are going.")
     elif approach in PROMISE_APPROACHES:
         kind = PROMISE_APPROACHES[approach]
-        held = open_promise(db, fed.id, wrestler.id)
+        held = await open_promise(db, fed.id, wrestler.id)
         if held is not None:
             raise ValueError(f"You already promised {wrestler.name} a {held.promise_kind.replace('_', ' ')} "
                              f"by {held.promise_deadline}.")
         if kind == "title_shot":
-            title = _title(db, fed.id, wrestler, championship_id)
+            title = await _title(db, fed.id, wrestler, championship_id)
             row.championship_id, fill["title"] = title.id, title.name
         row.promise_kind, row.promise_status = kind, "open"
         row.promise_deadline = advance_game_date(game_date, PROMISE_DAYS[kind])
-        doubtful = _broke_a_promise_lately(db, fed.id, wrestler.id, game_date)
+        doubtful = await _broke_a_promise_lately(db, fed.id, wrestler.id, game_date)
         outcome = "doubtful" if doubtful else "promised"
         key = "doubtful" if doubtful else f"promised:{kind}"
         change = MORALE["doubtful"] if doubtful else MORALE[f"promised_{kind}"]
@@ -268,49 +270,55 @@ def talk(db: Session, fed: GameFederationDB, wrestler: GameWrestlerDB, approach:
         if contract.end_date > advance_game_date(game_date, CONTRACT_TALK_DAYS):
             raise ValueError(f"{wrestler.name}'s deal runs to {contract.end_date}. "
                              f"Talks can start {CONTRACT_TALK_DAYS} days before that.")
-        renewal = renewals.open_early(db, contract, wrestler, game_date)
+        renewal = await renewals.open_early(db, contract, wrestler, game_date)
         fill["ask"] = _money(renewal.ask_salary)
         outcome, key, change = "contract_talks", "contract_talks", MORALE["contract_talks"]
         meaning = f"You're glad to talk about a new deal. You want {fill['ask']} a week to stay."
 
-    row.reply, row.voiced_by_ai = _voice(db, wrestler, fed, approach, words, key, meaning, fill)
+    row.reply, row.voiced_by_ai = await _voice(db, wrestler, fed, approach, words, key, meaning, fill)
     row.outcome = outcome
     row.morale_change = _set_morale(wrestler, change)
     db.add(row)
-    db.flush()
+    await db.flush()
     return row
 
 
-def _kept(db: Session, row: BackstageTalkDB, game_date: str) -> bool:
-    for part in _recent_matches(db, row.federation_id, row.wrestler_id,
+async def _kept(db: AsyncSession, row: BackstageTalkDB, game_date: str) -> bool:
+    for part in await _recent_matches(db, row.federation_id, row.wrestler_id,
                                 advance_game_date(row.talk_date, 1), min(game_date, row.promise_deadline)):
         if row.promise_kind == "match":
             return True
-        match = db.get(MatchDB, part.match_id)
+        match = await db.get(MatchDB, part.match_id)
         if match.is_title_match and match.championship_id == row.championship_id:
             return True
     return False
 
 
-def check_promises(db: Session, world_id: str, game_date: str, private_event: Callable) -> None:
+async def _emit_private(private_event: Callable, *args, **kwargs) -> None:
+    res = await _emit_private(private_event, *args, **kwargs)
+    if inspect.isawaitable(res):
+        await res
+
+
+async def check_promises(db: AsyncSession, world_id: str, game_date: str, private_event: Callable) -> None:
     """Close open promises that were kept, broken, or can't be kept because the wrestler left."""
-    rows = list(db.scalars(select(BackstageTalkDB).where(BackstageTalkDB.world_id == world_id, BackstageTalkDB.promise_status == "open").order_by(BackstageTalkDB.promise_deadline, BackstageTalkDB.id)).all())
+    rows = list((await db.scalars(select(BackstageTalkDB).where(BackstageTalkDB.world_id == world_id, BackstageTalkDB.promise_status == "open").order_by(BackstageTalkDB.promise_deadline, BackstageTalkDB.id))).all())
     for row in rows:
-        wrestler = db.get(GameWrestlerDB, row.wrestler_id)
-        fed = db.get(GameFederationDB, row.federation_id)
+        wrestler = await db.get(GameWrestlerDB, row.wrestler_id)
+        fed = await db.get(GameFederationDB, row.federation_id)
         fed_name = (fed.short_name or fed.name) if fed else "the federation"
         what = "a title shot" if row.promise_kind == "title_shot" else "a match"
-        if wrestler is None or _active_contract(db, row.federation_id, row.wrestler_id) is None:
+        if wrestler is None or await _active_contract(db, row.federation_id, row.wrestler_id) is None:
             row.promise_status, row.promise_closed_date = "void", game_date
             continue
-        if _kept(db, row, game_date):
+        if await _kept(db, row, game_date):
             row.promise_status, row.promise_closed_date = "kept", game_date
             _set_morale(wrestler, KEPT_MORALE)
             db.add(WrestlerHistoryDB(
                 wrestler_id=wrestler.id, game_date=game_date, event_type="promise_kept",
                 description=f"{fed_name} kept its promise of {what}.", details={"talk_id": row.id},
             ))
-            private_event(f"[BACKSTAGE] You kept your promise to {wrestler.name}: {what}.",
+            await _emit_private(private_event, f"[BACKSTAGE] You kept your promise to {wrestler.name}: {what}.",
                           federation_ids=[row.federation_id])
         elif game_date > row.promise_deadline:
             row.promise_status, row.promise_closed_date = "broken", game_date
@@ -320,13 +328,13 @@ def check_promises(db: Session, world_id: str, game_date: str, private_event: Ca
                 description=f"{fed_name} promised {what} by {row.promise_deadline} and didn't deliver.",
                 details={"talk_id": row.id},
             ))
-            private_event(f"[BACKSTAGE] {wrestler.name} didn't get the {what.removeprefix('a ')} you promised by "
+            await _emit_private(private_event, f"[BACKSTAGE] {wrestler.name} didn't get the {what.removeprefix('a ')} you promised by "
                           f"{row.promise_deadline}, and won't forget it.", federation_ids=[row.federation_id])
 
 
-def serialize(db: Session, row: BackstageTalkDB) -> dict:
-    wrestler = db.get(GameWrestlerDB, row.wrestler_id)
-    title = db.get(ChampionshipDB, row.championship_id) if row.championship_id else None
+async def serialize(db: AsyncSession, row: BackstageTalkDB) -> dict:
+    wrestler = await db.get(GameWrestlerDB, row.wrestler_id)
+    title = await db.get(ChampionshipDB, row.championship_id) if row.championship_id else None
     return {
         "id": row.id,
         "wrestler_id": row.wrestler_id,
@@ -349,27 +357,27 @@ def serialize(db: Session, row: BackstageTalkDB) -> dict:
     }
 
 
-def roster(db: Session, fed: GameFederationDB) -> List[dict]:
+async def roster(db: AsyncSession, fed: GameFederationDB) -> List[dict]:
     """Who the promoter can talk to, with each wrestler's morale, next talk date and open promise."""
-    rows = list(db.execute(select(ContractDB, GameWrestlerDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True)).order_by(GameWrestlerDB.name, GameWrestlerDB.id)).all())
+    rows = list((await db.execute(select(ContractDB, GameWrestlerDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True)).order_by(GameWrestlerDB.name, GameWrestlerDB.id))).all())
     out, seen = [], set()
     for contract, wrestler in rows:
         if wrestler.id in seen:
             continue
         seen.add(wrestler.id)
-        promise = open_promise(db, fed.id, wrestler.id)
+        promise = await open_promise(db, fed.id, wrestler.id)
         out.append({
             "wrestler_id": wrestler.id,
             "name": wrestler.name,
             "morale": wrestler.morale,
             "contract_end": contract.end_date,
-            "contract_talks": renewals.talks_for(db, contract) is not None if contract.end_date else False,
-            "next_talk_date": next_talk_date(db, fed.id, wrestler.id),
-            "open_promise": serialize(db, promise) if promise else None,
+            "contract_talks": await renewals.talks_for(db, contract) is not None if contract.end_date else False,
+            "next_talk_date": await next_talk_date(db, fed.id, wrestler.id),
+            "open_promise": await serialize(db, promise) if promise else None,
         })
     return out
 
 
-def titles(db: Session, fed: GameFederationDB) -> List[dict]:
-    rows = list(db.scalars(select(ChampionshipDB).filter_by(federation_id=fed.id, is_active=True, is_tag_team=False).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.name)).all())
+async def titles(db: AsyncSession, fed: GameFederationDB) -> List[dict]:
+    rows = list((await db.scalars(select(ChampionshipDB).filter_by(federation_id=fed.id, is_active=True, is_tag_team=False).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.name))).all())
     return [{"id": t.id, "name": t.name, "holder_id": t.current_holder_id} for t in rows]

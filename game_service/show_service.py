@@ -14,7 +14,8 @@ import logging
 from datetime import date
 
 from sqlalchemy import and_, func, update, select
-from sqlalchemy.orm import Session, aliased, selectinload
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased, selectinload
 
 from game_service.lifecycle_constants import INTENT_MAX_MATCHES_PER_SHOW
 from game_service.world_service import calculate_venue_cost, lock_world_for_tick
@@ -28,7 +29,7 @@ from models.game_models import (
 logger = logging.getLogger(__name__)
 
 
-def lock_show_query(db: Session, stmt):
+async def lock_show_query(db: AsyncSession, stmt):
     """Lock matching shows through transaction end before reading their cards.
 
     SQLite ignores FOR UPDATE, so take its transaction-wide writer lock with
@@ -38,7 +39,7 @@ def lock_show_query(db: Session, stmt):
         upd = update(ShowDB).values(updated_at=ShowDB.updated_at).execution_options(synchronize_session=False)
         if stmt.whereclause is not None:
             upd = upd.where(stmt.whereclause)
-        db.execute(upd)
+        await db.execute(upd)
     return stmt.with_for_update()
 
 
@@ -81,22 +82,22 @@ GIMMICK_MATCH_CONFIG = {
 }
 
 
-def _get_next_segment_position(db: Session, show_id: str) -> int:
+async def _get_next_segment_position(db: AsyncSession, show_id: str) -> int:
     """Append after the last segment, even when the card has gaps."""
-    last_position = db.scalar(select(func.max(ShowSegmentDB.position)).filter_by(show_id=show_id))
+    last_position = await db.scalar(select(func.max(ShowSegmentDB.position)).filter_by(show_id=show_id))
     return max(last_position or 0, 0) + 1
 
 
-def _require_free_segment_position(db: Session, show_id: str, position: int | None) -> None:
-    if position is not None and db.execute(select(ShowSegmentDB.id).filter_by(show_id=show_id, position=position)).first():
+async def _require_free_segment_position(db: AsyncSession, show_id: str, position: int | None) -> None:
+    if position is not None and (await db.execute(select(ShowSegmentDB.id).filter_by(show_id=show_id, position=position))).first():
         raise ValueError(f"Card position {position} is already taken on this show")
 
 
-def _require_open_show(db: Session, show_id: str, *, action: str = "book", refresh: bool = True) -> ShowDB:
+async def _require_open_show(db: AsyncSession, show_id: str, *, action: str = "book", refresh: bool = True) -> ShowDB:
     stmt = select(ShowDB).where(ShowDB.id == show_id)
     if refresh:
         stmt = stmt.execution_options(populate_existing=True)
-    show = db.scalars(stmt).first()
+    show = (await db.scalars(stmt)).first()
     if not show:
         raise ValueError("Show not found")
     if show.is_completed:
@@ -106,15 +107,15 @@ def _require_open_show(db: Session, show_id: str, *, action: str = "book", refre
     return show
 
 
-def _require_editable_card(db: Session, show_id: str, *, action: str = "book") -> ShowDB:
-    show = db.get(ShowDB, show_id)
+async def _require_editable_card(db: AsyncSession, show_id: str, *, action: str = "book") -> ShowDB:
+    show = await db.get(ShowDB, show_id)
     if show is None:
         raise ValueError("Show not found")
-    lock_world_for_tick(db, show.world_id)
-    return _require_open_show(db, show_id, action=action)
+    await lock_world_for_tick(db, show.world_id)
+    return await _require_open_show(db, show_id, action=action)
 
 
-def booked_segment_counts(db: Session, show_ids) -> dict[str, int]:
+async def booked_segment_counts(db: AsyncSession, show_ids) -> dict[str, int]:
     """How many booked segments each show has. Empty preset slots don't count.
 
     A show with none is cancelled when its day comes, so the UI flags it.
@@ -122,13 +123,13 @@ def booked_segment_counts(db: Session, show_ids) -> dict[str, int]:
     ids = list(set(show_ids))
     if not ids:
         return {}
-    rows = list(db.execute(select(ShowSegmentDB.show_id, func.count()).where(ShowSegmentDB.show_id.in_(ids), ShowSegmentDB.slot.is_(None)).group_by(ShowSegmentDB.show_id)).all())
+    rows = list((await db.execute(select(ShowSegmentDB.show_id, func.count()).where(ShowSegmentDB.show_id.in_(ids), ShowSegmentDB.slot.is_(None)).group_by(ShowSegmentDB.show_id))).all())
     return {show_id: count for show_id, count in rows}
 
 
-def lock_pending_show(db: Session, show_id: str) -> bool:
+async def lock_pending_show(db: AsyncSession, show_id: str) -> bool:
     """Serialize removal and simulation, including on SQLite."""
-    return db.execute(update(ShowDB).where(ShowDB.id == show_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False)).values({ShowDB.updated_at: ShowDB.updated_at}).execution_options(synchronize_session=False)).rowcount == 1
+    return (await db.execute(update(ShowDB).where(ShowDB.id == show_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False)).values({ShowDB.updated_at: ShowDB.updated_at}).execution_options(synchronize_session=False))).rowcount == 1
 
 
 def _calculate_wrestler_score(wrestler, push_map, push_tiers, randomness=15):
@@ -152,7 +153,7 @@ _LLM_FINISHES = {
 _NON_TITLE_FINISHES = ("count_out", "disqualification")
 
 
-def _booker_finish(db: Session, show: ShowDB, contestants: list, winner, finish: str, *,
+async def _booker_finish(db: AsyncSession, show: ShowDB, contestants: list, winner, finish: str, *,
                    storyline=None, championship=None, keep_finish: bool = False):
     """Let the LLM booker pick the winner and finish of a storyline or title match.
 
@@ -184,7 +185,7 @@ def _booker_finish(db: Session, show: ShowDB, contestants: list, winner, finish:
         holder = next((w for w in contestants if w.id == championship.current_holder_id), None)
         context.append(f"Title match for the {championship.name}"
                        + (f"; {holder.name} is the champion" if holder else "; the title is vacant"))
-    decision = booker_decide_finish(
+    decision = await booker_decide_finish(
         db, show.federation_id, n1, n2,
         storyline_context=". ".join(context),
         is_ppv=show.show_type == "ppv",
@@ -205,9 +206,9 @@ def _note_booker_reasoning(segment: ShowSegmentDB, reasoning) -> None:
         segment.notes = f"Booker: {reasoning}"[:1000]
 
 
-def _get_available_wrestlers(db: Session, wrestler_ids: list):
+async def _get_available_wrestlers(db: AsyncSession, wrestler_ids: list):
     """Get active, non-injured wrestlers from a list of IDs."""
-    return list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids), GameWrestlerDB.is_active, GameWrestlerDB.is_injured.is_(False))).all())
+    return list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids), GameWrestlerDB.is_active, GameWrestlerDB.is_injured.is_(False)))).all())
 
 
 # ---------------------------------------------------------------------------
@@ -242,14 +243,14 @@ def show_market_fields(show_type: str, region: str | None, capacity: int) -> dic
     return {} if show_type == "ppv" or region is None else {"region": region, "venue_cost": cost}
 
 
-def create_show(db: Session, world_id: str, federation_id: str,
+async def create_show(db: AsyncSession, world_id: str, federation_id: str,
                 name: str, show_type: str = "weekly",
                 venue: str | None = "Arena", capacity: int = 5000,
                 game_date: str = None, *, ppv_event: PPVEventDB | None = None,
                 preset: ShowPresetDB | None = None, region: str | None = None,
                 brand_id: str | None = None) -> ShowDB:
     """Create a new show for a federation."""
-    world = db.get(WorldDB, world_id)
+    world = await db.get(WorldDB, world_id)
     current_game_date = world.current_game_date if world else None
     resolved_date = game_date if game_date is not None else (current_game_date or "2026-01-01")
     validate_show_date(resolved_date, current_game_date)
@@ -265,7 +266,7 @@ def create_show(db: Session, world_id: str, federation_id: str,
         **show_market_fields(show_type, region, capacity),
     )
     db.add(show)
-    db.flush()
+    await db.flush()
     if preset is not None:
         db.add_all(
             ShowSegmentDB(
@@ -275,40 +276,40 @@ def create_show(db: Session, world_id: str, federation_id: str,
             )
             for slot in preset.slots
         )
-        db.flush()
+        await db.flush()
     if ppv_event is not None:
         ppv_event.show_id = show.id
-        db.flush()
+        await db.flush()
     else:
-        link_ppv_show(db, show)
+        await link_ppv_show(db, show)
     return show
 
 
-def link_ppv_show(db: Session, show: ShowDB) -> None:
+async def link_ppv_show(db: AsyncSession, show: ShowDB) -> None:
     if show.show_type != "ppv":
         return
-    event = db.scalars(select(PPVEventDB).filter_by(world_id=show.world_id, federation_id=show.federation_id, name=show.name, scheduled_date=show.game_date, show_id=None, is_completed=False).order_by(PPVEventDB.created_at, PPVEventDB.id)).first()
+    event = (await db.scalars(select(PPVEventDB).filter_by(world_id=show.world_id, federation_id=show.federation_id, name=show.name, scheduled_date=show.game_date, show_id=None, is_completed=False).order_by(PPVEventDB.created_at, PPVEventDB.id))).first()
     if event:
         event.show_id = show.id
         if event.brand_id and not show.brand_id:
             show.brand_id = event.brand_id  # a brand-only PPV keeps to its brand
-        db.flush()
+        await db.flush()
 
 
-def create_ppv_show(db: Session, federation: GameFederationDB, event: PPVEventDB) -> ShowDB:
+async def create_ppv_show(db: AsyncSession, federation: GameFederationDB, event: PPVEventDB) -> ShowDB:
     from game_service.world_service import pick_venue
 
     capacity = event.capacity or 15000
     venue = event.venue or pick_venue(federation.home_region or "Northeast", capacity)
-    return create_show(
+    return await create_show(
         db, event.world_id, federation.id, event.name, "ppv",
         venue=venue, capacity=capacity, game_date=event.scheduled_date, ppv_event=event,
         brand_id=event.brand_id,
     )
 
 
-def save_show_preset(db: Session, show: ShowDB) -> ShowPresetDB:
-    rows = list(db.execute(select(ShowSegmentDB, MatchDB.match_type).outerjoin(MatchDB, and_(MatchDB.id == ShowSegmentDB.match_id, MatchDB.world_id == show.world_id)).where(ShowSegmentDB.show_id == show.id).order_by(ShowSegmentDB.position, ShowSegmentDB.id)).all())
+async def save_show_preset(db: AsyncSession, show: ShowDB) -> ShowPresetDB:
+    rows = list((await db.execute(select(ShowSegmentDB, MatchDB.match_type).outerjoin(MatchDB, and_(MatchDB.id == ShowSegmentDB.match_id, MatchDB.world_id == show.world_id)).where(ShowSegmentDB.show_id == show.id).order_by(ShowSegmentDB.position, ShowSegmentDB.id))).all())
     preset = ShowPresetDB(
         world_id=show.world_id, federation_id=show.federation_id,
         name=show.name, show_type=show.show_type, venue=show.venue, region=show.region, capacity=show.capacity,
@@ -323,13 +324,13 @@ def save_show_preset(db: Session, show: ShowDB) -> ShowPresetDB:
         ],
     )
     db.add(preset)
-    db.flush()
+    await db.flush()
     return preset
 
 
-def lock_open_show(db: Session, show_id: str) -> bool:
+async def lock_open_show(db: AsyncSession, show_id: str) -> bool:
     """Serialize card reads and slot fills until the show transaction ends."""
-    result = db.execute(
+    result = await db.execute(
         update(ShowDB.__table__).where(
             ShowDB.id == show_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
         ).values(is_completed=ShowDB.is_completed, updated_at=ShowDB.updated_at)
@@ -337,14 +338,14 @@ def lock_open_show(db: Session, show_id: str) -> bool:
     return result.rowcount == 1
 
 
-def _claim_card_slot(db: Session, show: ShowDB, slot_id: str, segment_type: str) -> tuple[ShowSegmentDB, dict]:
-    if not lock_open_show(db, show.id):
+async def _claim_card_slot(db: AsyncSession, show: ShowDB, slot_id: str, segment_type: str) -> tuple[ShowSegmentDB, dict]:
+    if not await lock_open_show(db, show.id):
         raise ValueError("Cannot book segments on a completed or canceled show")
-    segment = db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.id == slot_id, ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == segment_type, ShowSegmentDB.slot.is_not(None))).first()
+    segment = (await db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.id == slot_id, ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == segment_type, ShowSegmentDB.slot.is_not(None)))).first()
     if segment is None:
         raise ValueError("No open slot of this type on the show")
     slot = segment.slot
-    result = db.execute(
+    result = await db.execute(
         update(ShowSegmentDB).where(
             ShowSegmentDB.id == segment.id, ShowSegmentDB.show_id == show.id,
             ShowSegmentDB.slot.is_not(None),
@@ -368,7 +369,7 @@ def _normalize_match_type(match_type: str | MatchType) -> str:
     return value
 
 
-def book_match(db: Session, show_id: str, world_id: str,
+async def book_match(db: AsyncSession, show_id: str, world_id: str,
                wrestler_ids: list, match_type: str = "singles",
                stipulation: str = None, is_title_match: bool = False,
                championship_id: str = None,
@@ -382,10 +383,10 @@ def book_match(db: Session, show_id: str, world_id: str,
 
     title_federation_id lets the guest on a joint supershow defend its own titles.
     """
-    show = _require_editable_card(db, show_id)
+    show = await _require_editable_card(db, show_id)
     segment = None
     if slot_id is not None:
-        segment, slot = _claim_card_slot(db, show, slot_id, "match")
+        segment, slot = await _claim_card_slot(db, show, slot_id, "match")
         match_type = slot["match_type"] or match_type
     match_type = _normalize_match_type(match_type)
     if match_type in STANDARD_PARTICIPANT_COUNTS:
@@ -393,8 +394,8 @@ def book_match(db: Session, show_id: str, world_id: str,
         if len(wrestler_ids) != count:
             raise ValueError(f"{label} matches require exactly {count_word} wrestlers")
     if segment is None:
-        _require_free_segment_position(db, show_id, position)
-    return _book_match(
+        await _require_free_segment_position(db, show_id, position)
+    return await _book_match(
         db, show, world_id, wrestler_ids, match_type, stipulation,
         is_title_match, championship_id, planned_winner_id, planned_finish,
         position, planned_duration_minutes, segment=segment,
@@ -402,7 +403,7 @@ def book_match(db: Session, show_id: str, world_id: str,
     )
 
 
-def _book_match(db: Session, show: ShowDB, world_id: str,
+async def _book_match(db: AsyncSession, show: ShowDB, world_id: str,
                 wrestler_ids: list, match_type: str = "singles",
                 stipulation: str = None, is_title_match: bool = False,
                 championship_id: str = None,
@@ -418,7 +419,7 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
     if is_title_match and not championship_id:
         raise ValueError("A championship is required for a title match")
     if championship_id:
-        championship = db.scalars(select(ChampionshipDB).where(ChampionshipDB.id == championship_id, ChampionshipDB.world_id == show.world_id, ChampionshipDB.federation_id == (title_federation_id or show.federation_id), ChampionshipDB.is_active.is_(True))).first()
+        championship = (await db.scalars(select(ChampionshipDB).where(ChampionshipDB.id == championship_id, ChampionshipDB.world_id == show.world_id, ChampionshipDB.federation_id == (title_federation_id or show.federation_id), ChampionshipDB.is_active.is_(True)))).first()
         if not championship:
             raise ValueError("Championship must be active and belong to the show's world and federation")
 
@@ -433,16 +434,16 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
     if len(set(wrestler_ids)) != len(wrestler_ids):
         raise ValueError("Match participants must be distinct")
     wrestlers = {
-        w.id: w for w in db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids), GameWrestlerDB.world_id == world_id))
+        w.id: w for w in await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids), GameWrestlerDB.world_id == world_id))
     }
     missing = [wid for wid in wrestler_ids if wid not in wrestlers]
     if missing:
         raise ValueError(f"Wrestlers not found in this world: {', '.join(missing)}")
     from game_service import brand_service, briefcase_service, divisions, incident_service
-    brand_service.check_booking(db, show, wrestler_ids)
-    incident_service.check_booking(db, show.federation_id, wrestler_ids)
-    brand_service.check_title(db, show, championship if championship_id else None)
-    briefcase_service.check_booking(db, show, match_type, stipulation, len(wrestler_ids), is_title_match)
+    await brand_service.check_booking(db, show, wrestler_ids)
+    await incident_service.check_booking(db, show.federation_id, wrestler_ids)
+    await brand_service.check_title(db, show, championship if championship_id else None)
+    await briefcase_service.check_booking(db, show, match_type, stipulation, len(wrestler_ids), is_title_match)
     booked = [wrestlers[wid] for wid in wrestler_ids]
     if match_type == "mixed_tag":
         # A gimmick match: men and women share the ring even in a world that
@@ -450,7 +451,7 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
         divisions.check_mixed_tag(booked)
     divisions.check_match(
         booked,
-        match_type == "mixed_tag" or divisions.intergender(db.get(WorldDB, world_id)),
+        match_type == "mixed_tag" or divisions.intergender(await db.get(WorldDB, world_id)),
         championship if championship_id else None,
     )
     if not allow_inactive and any(not wrestler.is_active for wrestler in wrestlers.values()):
@@ -484,7 +485,7 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
         finish_type=planned_finish,
     )
     db.add(match)
-    db.flush()
+    await db.flush()
 
     # Add participants
     for i, wid in enumerate(wrestler_ids):
@@ -497,7 +498,7 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
 
     if segment is None:
         if position is None:
-            position = _get_next_segment_position(db, show_id)
+            position = await _get_next_segment_position(db, show_id)
         if planned_duration_minutes is None:
             planned_duration_minutes = 15 if match_type == "singles" else 20
         segment = ShowSegmentDB(
@@ -506,11 +507,11 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
         )
         db.add(segment)
     segment.match_id = match.id
-    db.flush()
+    await db.flush()
     return segment
 
 
-def book_promo_segment(db: Session, show_id: str,
+async def book_promo_segment(db: AsyncSession, show_id: str,
                        description: str = "Promo segment",
                        position: int = None,
                        wrestler_id: str = None,
@@ -522,10 +523,10 @@ def book_promo_segment(db: Session, show_id: str,
                        turn_alignment: str | None = None,
                        booked_by_federation_id: str | None = None) -> ShowSegmentDB:
     """Book a promo segment, creating a PromoDB record when a wrestler is identified."""
-    show = _require_editable_card(db, show_id)
+    show = await _require_editable_card(db, show_id)
     if slot_id is None:
-        _require_free_segment_position(db, show_id, position)
-    return _book_promo_segment(
+        await _require_free_segment_position(db, show_id, position)
+    return await _book_promo_segment(
         db, show, description, position, wrestler_id, target_wrestler_id,
         world_id, game_date, promo_type, slot_id=slot_id,
         turn_wrestler_id=turn_wrestler_id, turn_alignment=turn_alignment,
@@ -533,23 +534,23 @@ def book_promo_segment(db: Session, show_id: str,
     )
 
 
-def book_angle_segment(db: Session, show_id: str, kind: str, wrestler_id: str,
+async def book_angle_segment(db: AsyncSession, show_id: str, kind: str, wrestler_id: str,
                        target_wrestler_id: str | None = None, *, description: str | None = None,
                        position: int | None = None,
                        booked_by_federation_id: str | None = None) -> ShowSegmentDB:
     """Book a backstage confrontation, an interview or an attack onto an open card."""
     from game_service import angle_service, brand_service
-    show = _require_editable_card(db, show_id)
-    _require_free_segment_position(db, show_id, position)
+    show = await _require_editable_card(db, show_id)
+    await _require_free_segment_position(db, show_id, position)
     angle_service.validate(kind, wrestler_id, target_wrestler_id)
     ids = {wid for wid in (wrestler_id, target_wrestler_id) if wid}
-    wrestlers = {w.id: w for w in db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == show.world_id, GameWrestlerDB.id.in_(ids)))}
+    wrestlers = {w.id: w for w in await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == show.world_id, GameWrestlerDB.id.in_(ids)))}
     if len(wrestlers) != len(ids):
         raise ValueError("Wrestler not found in this world")
-    brand_service.check_booking(db, show, ids)
+    await brand_service.check_booking(db, show, ids)
     if position is None:
-        position = _get_next_segment_position(db, show.id)
-    return angle_service.add_to_card(
+        position = await _get_next_segment_position(db, show.id)
+    return await angle_service.add_to_card(
         db, show, kind, wrestlers[wrestler_id],
         wrestlers.get(target_wrestler_id) if target_wrestler_id else None,
         position=position, description=description,
@@ -557,20 +558,20 @@ def book_angle_segment(db: Session, show_id: str, kind: str, wrestler_id: str,
     )
 
 
-def promo_turn_eligibility_error(
-    db: Session, show: ShowDB, wrestler: GameWrestlerDB, alignment: str,
+async def promo_turn_eligibility_error(
+    db: AsyncSession, show: ShowDB, wrestler: GameWrestlerDB, alignment: str,
     *, booked_by_federation_id: str | None = None,
 ) -> str | None:
     if not wrestler.is_npc:
         return "Booked promo turns are for NPC wrestlers only"
     if wrestler.alignment == alignment:
         return "Wrestler already has that alignment"
-    if db.execute(select(ContractDB.id).filter_by(world_id=show.world_id, federation_id=booked_by_federation_id or show.federation_id, wrestler_id=wrestler.id, status="active")).first() is None:
+    if (await db.execute(select(ContractDB.id).filter_by(world_id=show.world_id, federation_id=booked_by_federation_id or show.federation_id, wrestler_id=wrestler.id, status="active"))).first() is None:
         return "Turn wrestler must be on this federation's roster"
     return None
 
 
-def _book_promo_segment(db: Session, show: ShowDB,
+async def _book_promo_segment(db: AsyncSession, show: ShowDB,
                         description: str = "Promo segment",
                         position: int = None,
                         wrestler_id: str = None,
@@ -589,11 +590,11 @@ def _book_promo_segment(db: Session, show: ShowDB,
 
     wrestler_ids = {wid for wid in (wrestler_id, target_wrestler_id) if wid is not None}
     if wrestler_ids:
-        wrestlers = {w.id: w for w in db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == show.world_id, GameWrestlerDB.id.in_(wrestler_ids)))}
+        wrestlers = {w.id: w for w in await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == show.world_id, GameWrestlerDB.id.in_(wrestler_ids)))}
         if len(wrestlers) != len(wrestler_ids):
             raise ValueError("Wrestler not found in this world")
         from game_service import brand_service
-        brand_service.check_booking(db, show, wrestler_ids)
+        await brand_service.check_booking(db, show, wrestler_ids)
 
     if turn_wrestler_id is not None or turn_alignment is not None:
         if not turn_wrestler_id or turn_alignment is None:
@@ -602,7 +603,7 @@ def _book_promo_segment(db: Session, show: ShowDB,
             raise ValueError("Turn alignment must be face or heel")
         if not wrestler_id or turn_wrestler_id not in wrestler_ids:
             raise ValueError("Turn wrestler must be the promo speaker or target")
-        error = promo_turn_eligibility_error(
+        error = await promo_turn_eligibility_error(
             db, show, wrestlers[turn_wrestler_id], turn_alignment, booked_by_federation_id=booked_by_federation_id,
         )
         if error:
@@ -612,7 +613,7 @@ def _book_promo_segment(db: Session, show: ShowDB,
     if slot_id is not None:
         if not wrestler_id:
             raise ValueError("A promo slot requires a speaker")
-        segment, _ = _claim_card_slot(db, show, slot_id, "promo")
+        segment, _ = await _claim_card_slot(db, show, slot_id, "promo")
 
     promo_id = None
     if wrestler_id:
@@ -628,12 +629,12 @@ def _book_promo_segment(db: Session, show: ShowDB,
             game_date=game_date or show.game_date,
         )
         db.add(promo)
-        db.flush()
+        await db.flush()
         promo_id = promo.id
 
     if segment is None:
         if position is None:
-            position = _get_next_segment_position(db, show.id)
+            position = await _get_next_segment_position(db, show.id)
         segment = ShowSegmentDB(
             show_id=show.id, position=position, segment_type="promo", planned_duration_minutes=10,
         )
@@ -643,17 +644,17 @@ def _book_promo_segment(db: Session, show: ShowDB,
     segment.promo_turn_alignment = turn_alignment
     segment.booked_by_federation_id = booked_by_federation_id
     segment.description = description
-    db.flush()
+    await db.flush()
     return segment
 
 
-def reorder_card(db: Session, show_id: str, segment_order: list):
+async def reorder_card(db: AsyncSession, show_id: str, segment_order: list):
     """Reorder segments on a show card.
 
     segment_order: list of segment IDs in desired order.
     """
-    _require_editable_card(db, show_id, action="reorder")
-    segments = list(db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.show_id == show_id)).all())
+    await _require_editable_card(db, show_id, action="reorder")
+    segments = list((await db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.show_id == show_id))).all())
     segments_by_id = {segment.id: segment for segment in segments}
     if len(segment_order) != len(segments) or set(segment_order) != set(segments_by_id):
         raise ValueError("Segment order must contain every show segment exactly once")
@@ -662,14 +663,14 @@ def reorder_card(db: Session, show_id: str, segment_order: list):
         segments_by_id[seg_id].position = i + 1
 
 
-def remove_segment(db: Session, show_id: str, segment_id: str) -> bool:
+async def remove_segment(db: AsyncSession, show_id: str, segment_id: str) -> bool:
     """Delete a booking and its linked records in the caller's transaction."""
     from game_service.promoter_tournament_service import remove_bout_booking
 
-    if not lock_pending_show(db, show_id):
-        _require_open_show(db, show_id, action="remove", refresh=True)
+    if not await lock_pending_show(db, show_id):
+        await _require_open_show(db, show_id, action="remove", refresh=True)
 
-    segment = db.scalars(select(ShowSegmentDB).filter_by(show_id=show_id, id=segment_id).execution_options(populate_existing=True)).first()
+    segment = (await db.scalars(select(ShowSegmentDB).filter_by(show_id=show_id, id=segment_id).execution_options(populate_existing=True))).first()
     if segment is None:
         return False
 
@@ -678,7 +679,7 @@ def remove_segment(db: Session, show_id: str, segment_id: str) -> bool:
         raise ValueError("Cannot remove a completed segment")
     show = segment.show
     if match is not None and show.show_type == "ppv":
-        db.refresh(show, ["live_state"])
+        await db.refresh(show, ["live_state"])
         state = show.live_state or {}
         if segment.id in state.get("done", ()) and segment.id not in state.get("scratched_match_ids", ()):
             raise ValueError("Cannot remove a match that has already run")
@@ -686,26 +687,26 @@ def remove_segment(db: Session, show_id: str, segment_id: str) -> bool:
     world_id = show.world_id
     if match is not None:
         from game_service import briefcase_service
-        briefcase_service.release(db, match.id)
-    db.delete(segment)
-    db.flush()
+        await briefcase_service.release(db, match.id)
+    await db.delete(segment)
+    await db.flush()
     if match is not None and match.world_id == world_id:
-        remove_bout_booking(db, segment.show, match.id)
-        db.delete(match)
+        await remove_bout_booking(db, segment.show, match.id)
+        await db.delete(match)
     if promo is not None and promo.world_id == world_id:
-        db.delete(promo)
+        await db.delete(promo)
     return True
 
 
-def get_show_card(db: Session, show_id: str) -> list:
+async def get_show_card(db: AsyncSession, show_id: str) -> list:
     """Get all segments for a show in order."""
-    return list(db.scalars(select(ShowSegmentDB).options(selectinload(ShowSegmentDB.match)
+    return list((await db.scalars(select(ShowSegmentDB).options(selectinload(ShowSegmentDB.match)
         .selectinload(MatchDB.participants)
-        .selectinload(MatchParticipantDB.wrestler)).where(ShowSegmentDB.show_id == show_id).order_by(ShowSegmentDB.position)).all())
+        .selectinload(MatchParticipantDB.wrestler)).where(ShowSegmentDB.show_id == show_id).order_by(ShowSegmentDB.position))).all())
 
 
-def get_card_promo_people(
-    db: Session, world_id: str, segments: list[ShowSegmentDB],
+async def get_card_promo_people(
+    db: AsyncSession, world_id: str, segments: list[ShowSegmentDB],
 ) -> dict[str, tuple[GameWrestlerDB, GameWrestlerDB | None]]:
     """Resolve speakers and optional targets for the card in a single query."""
     promo_ids = {s.promo_id for s in segments if s.segment_type == "promo" and s.promo_id}
@@ -716,7 +717,7 @@ def get_card_promo_people(
     target = aliased(GameWrestlerDB)
     return {
         promo_id: (speaker_wrestler, target_wrestler)
-        for promo_id, speaker_wrestler, target_wrestler in db.execute(select(PromoDB.id, speaker, target).join(speaker, and_(speaker.id == PromoDB.wrestler_id, speaker.world_id == world_id)).outerjoin(target, and_(target.id == PromoDB.target_wrestler_id, target.world_id == world_id)).where(PromoDB.id.in_(promo_ids), PromoDB.world_id == world_id))
+        for promo_id, speaker_wrestler, target_wrestler in await db.execute(select(PromoDB.id, speaker, target).join(speaker, and_(speaker.id == PromoDB.wrestler_id, speaker.world_id == world_id)).outerjoin(target, and_(target.id == PromoDB.target_wrestler_id, target.world_id == world_id)).where(PromoDB.id.in_(promo_ids), PromoDB.world_id == world_id))
     }
 
 
@@ -728,10 +729,10 @@ CARD_POSITIONS = ["opener", "midcard", "midcard", "semifinal", "main_event"]
 PUSH_TIERS = ["main_event", "upper_midcard", "midcard", "lower_card", "jobber"]
 
 
-def _sort_roster_by_style(db: Session, wrestlers: list, booking_style: str) -> list:
+async def _sort_roster_by_style(db: AsyncSession, wrestlers: list, booking_style: str) -> list:
     """Sort wrestlers for card placement based on federation booking style."""
     stats_by_id = {
-        s.wrestler_id: s for s in list(db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id.in_([w.id for w in wrestlers]))).all())
+        s.wrestler_id: s for s in list((await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id.in_([w.id for w in wrestlers])))).all())
     }
 
     if booking_style == "workrate":
@@ -762,7 +763,7 @@ def _sort_roster_by_style(db: Session, wrestlers: list, booking_style: str) -> l
         return sorted(wrestlers, key=lambda w: w.popularity, reverse=True)
 
 
-def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
+async def npc_book_card(db: AsyncSession, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     """Auto-generate a match card for an NPC federation show.
 
     Uses federation's booking style (ai_personality) to influence card composition.
@@ -776,7 +777,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
         raise ValueError("Cannot book segments on a completed show")
     if show.is_canceled:
         raise ValueError("Cannot book segments on a canceled show")
-    fed = db.get(GameFederationDB, show.federation_id)
+    fed = await db.get(GameFederationDB, show.federation_id)
     if not fed:
         return []
 
@@ -785,11 +786,11 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     booking_style = personality.get("booking_style", "default") if isinstance(personality, dict) else "default"
 
     # Get roster
-    contracts = list(db.scalars(select(ContractDB).join(GameWrestlerDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True))).all())
+    contracts = list((await db.scalars(select(ContractDB).join(GameWrestlerDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True)))).all())
     wrestler_ids = [c.wrestler_id for c in contracts]
     # A brand's show uses that brand's wrestlers (and anyone not on a brand yet).
     from game_service import brand_service
-    allowed = brand_service.show_roster_ids(db, show)
+    allowed = await brand_service.show_roster_ids(db, show)
     if allowed is not None:
         wrestler_ids = [wid for wid in wrestler_ids if wid in allowed]
 
@@ -797,33 +798,33 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
         return []
 
     # Get active, non-injured wrestlers
-    wrestlers = _get_available_wrestlers(db, wrestler_ids)
+    wrestlers = await _get_available_wrestlers(db, wrestler_ids)
 
     if len(wrestlers) < 2:
         return []
 
     # Sort by booking style for card placement (best wrestlers in main event)
-    wrestlers = _sort_roster_by_style(db, wrestlers, booking_style)
+    wrestlers = await _sort_roster_by_style(db, wrestlers, booking_style)
 
     # Championships for potential title matches
-    championships = brand_service.titles_for_show(show, list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active)).all()))
+    championships = brand_service.titles_for_show(show, list((await db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active))).all()))
 
     # Load push tiers for vision-aware booking
     from models.game_models import WrestlerPushDB
     push_map = {}
-    pushes = list(db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == fed.id)).all())
+    pushes = list((await db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == fed.id))).all())
     for p in pushes:
         push_map[p.wrestler_id] = p
 
-    show = _require_open_show(db, show.id)
+    show = await _require_open_show(db, show.id)
     from game_service import divisions
-    mixed = divisions.intergender(db.get(WorldDB, show.world_id))
+    mixed = divisions.intergender(await db.get(WorldDB, show.world_id))
 
     # If this is a PPV with planned matches, book those first
     if ppv_event and (ppv_event.planned_main_event or ppv_event.planned_matches):
-        return _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map, booking_style)
+        return await _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map, booking_style)
 
-    next_position = (db.scalar(select(func.count()).select_from(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id)) or 0) + 1
+    next_position = (await db.scalar(select(func.count()).select_from(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id)) or 0) + 1
     segments = []
     used = set()
     # Several booking sub-paths below each want a specific card slot (dark
@@ -837,13 +838,13 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
 
     # Storyline-aware booking: feuding wrestlers should face each other
     from models.game_models import StorylineDB, StorylineParticipantDB
-    active_storylines = list(db.scalars(select(StorylineDB).where(StorylineDB.federation_id == fed.id, StorylineDB.status.in_(["active", "climax"])).order_by(StorylineDB.heat.desc())).all())
+    active_storylines = list((await db.scalars(select(StorylineDB).where(StorylineDB.federation_id == fed.id, StorylineDB.status.in_(["active", "climax"])).order_by(StorylineDB.heat.desc()))).all())
 
     storyline_matches_booked = 0
     for sl in active_storylines:
         if storyline_matches_booked >= MAX_STORYLINE_MATCHES_PER_SHOW:
             break  # Max 2 storyline matches per weekly show
-        parts = list(db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id == sl.id)).all())
+        parts = list((await db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id == sl.id))).all())
         sl_wrestler_ids = [p.wrestler_id for p in parts]
         # Find available pairs from the storyline
         available = [wid for wid in sl_wrestler_ids
@@ -873,11 +874,11 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                     match_type = config["match_type"]
                     finish = config["finish"]
 
-                planned_winner, finish, reasoning = _booker_finish(
+                planned_winner, finish, reasoning = await _booker_finish(
                     db, show, [w1, w2], planned_winner, finish,
                     storyline=sl, keep_finish=stipulation is not None,
                 )
-                seg = _book_match(
+                seg = await _book_match(
                     db, show, show.world_id,
                     position=next_position + len(segments),
                     wrestler_ids=[w1.id, w2.id],
@@ -897,7 +898,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                 storyline_matches_booked += 1
 
     # Check for tag teams — book a tag match if available (30% chance)
-    tag_teams = list(db.scalars(select(TagTeamDB).where(TagTeamDB.world_id == show.world_id, TagTeamDB.is_active, TagTeamDB.wrestler1_id.in_(wrestler_ids), TagTeamDB.wrestler2_id.in_(wrestler_ids))).all())
+    tag_teams = list((await db.scalars(select(TagTeamDB).where(TagTeamDB.world_id == show.world_id, TagTeamDB.is_active, TagTeamDB.wrestler1_id.in_(wrestler_ids), TagTeamDB.wrestler2_id.in_(wrestler_ids)))).all())
 
     booked_tag = False
     if len(tag_teams) >= 2 and random.random() < TAG_TEAM_BOOKING_RATE:
@@ -915,7 +916,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
             else:
                 planned_winner = t2.wrestler1_id
 
-            seg = _book_match(
+            seg = await _book_match(
                 db, show, show.world_id,
                 position=next_position + len(segments),
                 wrestler_ids=tag_wrestlers,
@@ -934,13 +935,13 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     # agent challenges and title shots) get booked here, up to
     # INTENT_MAX_MATCHES_PER_SHOW per show and one per player per show.
     from game_service import intent_service
-    world = db.get(WorldDB, show.world_id)
+    world = await db.get(WorldDB, show.world_id)
     if world is not None:
-        intent_service.migrate_legacy_requests(db, world)
+        await intent_service.migrate_legacy_requests(db, world)
     player_match_booked = False
     intent_matches = 0
     champs_by_id = {c.id: c for c in championships}
-    for intent in intent_service.granted_match_intents(db, fed.id):
+    for intent in await intent_service.granted_match_intents(db, fed.id):
         if intent_matches >= INTENT_MAX_MATCHES_PER_SHOW:
             break
         if intent.source == "player" and player_match_booked:
@@ -996,10 +997,10 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                 requester, push_map, PUSH_TIERS) >= _calculate_wrestler_score(
                 opp, push_map, PUSH_TIERS) else opp
             if championship is not None:
-                planned_winner, planned_finish, reasoning = _booker_finish(
+                planned_winner, planned_finish, reasoning = await _booker_finish(
                     db, show, [requester, opp], planned_winner, planned_finish, championship=championship,
                 )
-        seg = _book_match(
+        seg = await _book_match(
             db, show, show.world_id,
             position=next_position + len(segments),
             wrestler_ids=[requester.id, opp.id],
@@ -1033,7 +1034,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                               and divisions.can_face(w, o, mixed)]
                 if candidates:
                     opp = random.choice(candidates)
-                    seg = _book_match(
+                    seg = await _book_match(
                         db, show, show.world_id,
                         position=next_position + len(segments),
                         wrestler_ids=[w.id, opp.id],
@@ -1088,7 +1089,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
             all_w = [w1, w2, w3]
             planned_winner = max(all_w, key=lambda w: _calculate_wrestler_score(w, push_map, PUSH_TIERS))
             position = actual_pos + 1
-            seg = _book_match(
+            seg = await _book_match(
                 db, show, show.world_id,
                 position=next_position + len(segments),
                 wrestler_ids=[w1.id, w2.id, w3.id],
@@ -1149,13 +1150,13 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
             finish = "pinfall"
         reasoning = None
         if is_title:
-            planned_winner, finish, reasoning = _booker_finish(
+            planned_winner, finish, reasoning = await _booker_finish(
                 db, show, [w1, w2], planned_winner, finish,
                 championship=champ,
             )
         position = actual_pos + 1
 
-        seg = _book_match(
+        seg = await _book_match(
             db, show, show.world_id,
             position=next_position + len(segments),
             wrestler_ids=[w1.id, w2.id],
@@ -1190,7 +1191,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
         available = [w for w in wrestlers if w.id not in used]
         promo_wrestler = available[0] if available else max(wrestlers, key=lambda w: w.popularity, default=None)
         if promo_wrestler:
-            _book_promo_segment(
+            await _book_promo_segment(
                 db, show,
                 description=f"{promo_wrestler.name} addresses the crowd",
                 position=promo_pos,
@@ -1199,12 +1200,12 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                 game_date=show.game_date,
             )
 
-    _npc_angle(db, show, segments, used)
-    db.flush()
+    await _npc_angle(db, show, segments, used)
+    await db.flush()
     return segments
 
 
-def _npc_angle(db: Session, show: ShowDB, segments: list, used: set) -> None:
+async def _npc_angle(db: AsyncSession, show: ShowDB, segments: list, used: set) -> None:
     """Put a backstage confrontation or attack for the hottest feud left off the matches just before the main event."""
     from game_service import angle_service
     from game_service import surprise_service
@@ -1212,34 +1213,34 @@ def _npc_angle(db: Session, show: ShowDB, segments: list, used: set) -> None:
         return
     main = max(segments, key=lambda seg: seg.position)
     position = main.position
-    pick = angle_service.npc_angle_for_card(db, show, set(used))
+    pick = await angle_service.npc_angle_for_card(db, show, set(used))
     if pick is not None:
         kind, a, b = pick
         from game_service import brand_service
         try:
-            brand_service.check_booking(db, show, {a.id, b.id})
+            await brand_service.check_booking(db, show, {a.id, b.id})
         except ValueError:
             pick = None
     main.position += 1
-    db.flush()
+    await db.flush()
     # Now and then the AI booker springs a debut or a return instead.
-    if surprise_service.npc_surprise(db, show, set(used), position) is not None:
+    if await surprise_service.npc_surprise(db, show, set(used), position) is not None:
         return
     if pick is None:
         main.position -= 1
-        db.flush()
+        await db.flush()
         return
-    angle_service.add_to_card(db, show, kind, a, b, position=position)
+    await angle_service.add_to_card(db, show, kind, a, b, position=position)
 
 
-def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map, booking_style):
+async def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map, booking_style):
     """Book a PPV card from the PPV event's planned matches.
 
     Uses planned_main_event and planned_matches from the PPV calendar,
     falling back to the regular booking logic for unplanned slots.
     """
     from game_service import briefcase_service, divisions
-    mixed = divisions.intergender(db.get(WorldDB, show.world_id))
+    mixed = divisions.intergender(await db.get(WorldDB, show.world_id))
     segments = []
     used = set()
     wrestler_map = {w.id: w for w in wrestlers}
@@ -1287,11 +1288,11 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
         winner = pick_winner(available)
         finish, reasoning = "pinfall", None
         if title_id and planned.get("match_type", "singles") == "singles":
-            winner, finish, reasoning = _booker_finish(
+            winner, finish, reasoning = await _booker_finish(
                 db, show, [wrestler_map[wid] for wid in available], winner, finish,
                 championship=champs_by_id.get(title_id),
             )
-        seg = _book_match(
+        seg = await _book_match(
             db, show, show.world_id,
             wrestler_ids=available,
             match_type=planned.get("match_type", "singles"),
@@ -1318,7 +1319,7 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
             title_id = None
         champ = None
         if title_id:
-            champ = db.get(ChampionshipDB, title_id)
+            champ = await db.get(ChampionshipDB, title_id)
 
         if champ and champ.current_holder_id in me_available:
             holder = wrestler_map[champ.current_holder_id]
@@ -1337,11 +1338,11 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
         me_type = "tag_team" if main_event.get("match_type") == "tag_team" else "singles"
         finish, reasoning = "pinfall", None
         if title_id and me_type == "singles":
-            planned_winner, finish, reasoning = _booker_finish(
+            planned_winner, finish, reasoning = await _booker_finish(
                 db, show, [wrestler_map[wid] for wid in me_available], planned_winner, finish,
                 championship=champ or champs_by_id.get(title_id),
             )
-        seg = _book_match(
+        seg = await _book_match(
             db, show, show.world_id,
             wrestler_ids=me_available,
             match_type=me_type,
@@ -1369,7 +1370,7 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
             used.add(wid)
         # Winner is most popular
         winner = max(br_wrestlers, key=lambda w: w.popularity + random.randint(-10, 10))
-        seg = _book_match(
+        seg = await _book_match(
             db, show, show.world_id,
             wrestler_ids=br_ids,
             match_type="battle_royal",
@@ -1380,14 +1381,14 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
         segments.append(seg)
         position += 1
         remaining = [w for w in remaining if w.id not in used]
-    elif len(group) >= briefcase_service.MIN_LADDER_SIZE + 1 and briefcase_service.npc_should_contest(
+    elif len(group) >= briefcase_service.MIN_LADDER_SIZE + 1 and await briefcase_service.npc_should_contest(
             db, show, fed, is_crown_jewel):
         # The year's briefcase ladder match takes the multi-person slot
         ladder = group[:briefcase_service.NPC_LADDER_SIZE]
         ladder_ids = [w.id for w in ladder]
         used.update(ladder_ids)
         winner = max(ladder, key=lambda w: _calculate_wrestler_score(w, push_map, PUSH_TIERS))
-        seg = _book_match(
+        seg = await _book_match(
             db, show, show.world_id,
             wrestler_ids=ladder_ids,
             match_type="ladder",
@@ -1408,7 +1409,7 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
             for wid in ffw_ids:
                 used.add(wid)
             winner = max(ffw, key=lambda w: w.popularity + random.randint(-10, 10))
-            seg = _book_match(
+            seg = await _book_match(
                 db, show, show.world_id,
                 wrestler_ids=ffw_ids,
                 match_type="fatal_four_way",
@@ -1436,7 +1437,7 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
         w2_score = w2.popularity + random.randint(-20, 20)
         planned_winner = w1 if w1_score >= w2_score else w2
 
-        seg = _book_match(
+        seg = await _book_match(
             db, show, show.world_id,
             wrestler_ids=[w1.id, w2.id],
             match_type="singles",
@@ -1450,7 +1451,7 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
     # Opening promo for PPV
     if wrestlers:
         top = sorted(wrestlers, key=lambda w: w.popularity, reverse=True)[0]
-        _book_promo_segment(
+        await _book_promo_segment(
             db, show,
             description=f"{top.name} opens {ppv_event.name} with a championship address",
             position=0,
@@ -1459,5 +1460,5 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
             game_date=show.game_date,
         )
 
-    db.flush()
+    await db.flush()
     return segments

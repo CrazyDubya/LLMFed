@@ -11,10 +11,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Dict, Iterable, List, Optional, Sequence
 
-from sqlalchemy.orm import Session
 
 from models.federation_models import GameFederationDB
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 OUTBID = "Another promotion made a better offer."
 
@@ -26,11 +26,11 @@ def offer_rank(salary: Optional[float], prestige: Optional[int], asked_at: Optio
     return (-(salary or 0.0), -(prestige or 0), asked_at or _EPOCH, tiebreak or "")
 
 
-def _prestige(db: Session, world_id: str, federation_ids: Iterable[Optional[str]]) -> Dict[str, int]:
+async def _prestige(db: AsyncSession, world_id: str, federation_ids: Iterable[Optional[str]]) -> Dict[str, int]:
     ids = {fed_id for fed_id in federation_ids if fed_id}
     if not ids:
         return {}
-    rows = list(db.execute(select(GameFederationDB.id, GameFederationDB.prestige).where(GameFederationDB.world_id == world_id, GameFederationDB.id.in_(ids))).all())
+    rows = list((await db.execute(select(GameFederationDB.id, GameFederationDB.prestige).where(GameFederationDB.world_id == world_id, GameFederationDB.id.in_(ids)))).all())
     return {fed_id: prestige or 0 for fed_id, prestige in rows}
 
 
@@ -48,7 +48,7 @@ def signing_target(action) -> Optional[str]:
     return (action.action_data or {}).get("wrestler_id")
 
 
-def order_actions(db: Session, world_id: str, actions: Sequence) -> List:
+async def order_actions(db: AsyncSession, world_id: str, actions: Sequence) -> List:
     """Put a day's queued player actions in the order they should run.
 
     Actions run in the order they were asked for, except that signings of the
@@ -64,7 +64,7 @@ def order_actions(db: Session, world_id: str, actions: Sequence) -> List:
     contested = [slots for slots in groups.values() if len(slots) > 1]
     if not contested:
         return ordered
-    prestige = _prestige(db, world_id, (
+    prestige = await _prestige(db, world_id, (
         (ordered[i].action_data or {}).get("federation_id") for slots in contested for i in slots
     ))
     for slots in contested:
@@ -76,12 +76,12 @@ def order_actions(db: Session, world_id: str, actions: Sequence) -> List:
     return ordered
 
 
-def rank_offers(db: Session, world_id: str, offers: Sequence) -> List:
+async def rank_offers(db: AsyncSession, world_id: str, offers: Sequence) -> List:
     """Talent offers grouped by wrestler, each group best offer first.
 
     Groups keep the order in which their wrestler first appears.
     """
-    prestige = _prestige(db, world_id, (offer.federation_id for offer in offers))
+    prestige = await _prestige(db, world_id, (offer.federation_id for offer in offers))
     first_seen: Dict[str, int] = {}
     for index, offer in enumerate(offers):
         first_seen.setdefault(offer.wrestler_id, index)

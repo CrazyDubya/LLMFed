@@ -24,9 +24,10 @@ involved. Public lines say who re-signed or is leaving, never for how much.
 
 from __future__ import annotations
 
+import inspect
+
 from typing import Callable, Optional
 
-from sqlalchemy.orm import Session
 
 from game_service import notification_service
 from game_service.audit_service import record_change
@@ -37,6 +38,7 @@ from models.game_models import (
     WrestlerStatsDB,
 )
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 RENEWAL_WINDOW_DAYS = 56  # talks open 8 weeks before a contract ends
 DEFAULT_LENGTH_WEEKS = 52
@@ -65,9 +67,9 @@ def _round(amount: float) -> float:
     return float(max(MIN_SALARY, int(round(amount / 50.0)) * 50))
 
 
-def market_salary(db: Session, wrestler: GameWrestlerDB) -> float:
+async def market_salary(db: AsyncSession, wrestler: GameWrestlerDB) -> float:
     """What the wrestler is worth on the open market, without noise or a budget cap."""
-    stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler.id)).first()
+    stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler.id))).first()
     ring, charisma = 50.0, 50
     if stats:
         ring = ((stats.power or 50) + (stats.speed or 50) + (stats.technical or 50) + (stats.psychology or 50)) / 4
@@ -79,20 +81,20 @@ def market_salary(db: Session, wrestler: GameWrestlerDB) -> float:
     ))
 
 
-def wrestler_ask(db: Session, contract: ContractDB, wrestler: GameWrestlerDB,
+async def wrestler_ask(db: AsyncSession, contract: ContractDB, wrestler: GameWrestlerDB,
                  game_date: Optional[str] = None) -> float:
     """The weekly salary the wrestler asks for to stay. Top merch sellers ask for more."""
     from game_service import merch_service
-    ask = market_salary(db, wrestler)
+    ask = await market_salary(db, wrestler)
     morale = wrestler.morale if wrestler.morale is not None else 50
     if morale >= LOYAL_MORALE:
         ask *= 0.95
     elif morale < UNHAPPY_MORALE:
         ask *= 1.10
-    ask *= 1 + merch_service.renewal_bonus(db, contract.federation_id, wrestler.id, game_date)
+    ask *= 1 + await merch_service.renewal_bonus(db, contract.federation_id, wrestler.id, game_date)
     # Raises and releases this federation refused make them ask for more.
     from game_service import career_asks
-    ask *= 1 + career_asks.grudge(db, wrestler.id, contract.federation_id, game_date)
+    ask *= 1 + await career_asks.grudge(db, wrestler.id, contract.federation_id, game_date)
     current = contract.salary_weekly or MIN_SALARY
     return _round(min(max(ask, current * ASK_FLOOR), current * ASK_CEILING))
 
@@ -106,21 +108,21 @@ def _wants_to_keep(fed: GameFederationDB, wrestler: GameWrestlerDB, salary: floa
     return bool(wrestler.is_active) and (wrestler.popularity or 0) >= KEEP_POPULARITY and salary <= federation_cap(fed)
 
 
-def _player(db: Session, world_id: str, **kw) -> Optional[PlayerDB]:
-    return db.scalars(select(PlayerDB).filter_by(world_id=world_id, is_active=True, **kw)).first()
+async def _player(db: AsyncSession, world_id: str, **kw) -> Optional[PlayerDB]:
+    return (await db.scalars(select(PlayerDB).filter_by(world_id=world_id, is_active=True, **kw))).first()
 
 
-def promoter_player(db: Session, renewal: ContractRenewalDB) -> Optional[PlayerDB]:
-    return _player(db, renewal.world_id, federation_id=renewal.federation_id)
+async def promoter_player(db: AsyncSession, renewal: ContractRenewalDB) -> Optional[PlayerDB]:
+    return await _player(db, renewal.world_id, federation_id=renewal.federation_id)
 
 
-def wrestler_player(db: Session, renewal: ContractRenewalDB) -> Optional[PlayerDB]:
-    return _player(db, renewal.world_id, wrestler_id=renewal.wrestler_id)
+async def wrestler_player(db: AsyncSession, renewal: ContractRenewalDB) -> Optional[PlayerDB]:
+    return await _player(db, renewal.world_id, wrestler_id=renewal.wrestler_id)
 
 
-def _names(db: Session, renewal: ContractRenewalDB) -> tuple[str, str]:
-    wrestler = db.get(GameWrestlerDB, renewal.wrestler_id)
-    fed = db.get(GameFederationDB, renewal.federation_id)
+async def _names(db: AsyncSession, renewal: ContractRenewalDB) -> tuple[str, str]:
+    wrestler = await db.get(GameWrestlerDB, renewal.wrestler_id)
+    fed = await db.get(GameFederationDB, renewal.federation_id)
     return (wrestler.name if wrestler else "Unknown",
             (fed.short_name or fed.name) if fed else "Unknown")
 
@@ -135,17 +137,17 @@ def _close(renewal: ContractRenewalDB, status: str, game_date: str, outcome: str
     renewal.outcome = outcome
 
 
-def _sign(db: Session, renewal: ContractRenewalDB, salary: float, game_date: str,
+async def _sign(db: AsyncSession, renewal: ContractRenewalDB, salary: float, game_date: str,
           log_event: Optional[Callable] = None) -> None:
-    contract = db.get(ContractDB, renewal.contract_id)
+    contract = await db.get(ContractDB, renewal.contract_id)
     if contract is None or contract.status != "active" or not contract.end_date:
         raise ValueError("The contract is no longer active.")
     old_end, old_salary = contract.end_date, contract.salary_weekly
     contract.end_date = advance_game_date(old_end, renewal.length_weeks * 7)
     contract.salary_weekly = salary
-    name, fed_name = _names(db, renewal)
+    name, fed_name = await _names(db, renewal)
     _close(renewal, "signed", game_date, f"Signed for {_money(salary)}, {renewal.length_weeks} weeks more.")
-    wrestler = db.get(GameWrestlerDB, renewal.wrestler_id)
+    wrestler = await db.get(GameWrestlerDB, renewal.wrestler_id)
     if wrestler is not None:
         wrestler.morale = min(100, (wrestler.morale or 50) + 5)
     for field, old, new in (("end_date", old_end, contract.end_date), ("salary_weekly", old_salary, salary)):
@@ -165,122 +167,128 @@ def _leaving_line(name: str, fed_name: str, status: str) -> str:
     return f"{name} has turned down a new deal and will leave {fed_name} when it ends."
 
 
-def _settle_npc(db: Session, renewal: ContractRenewalDB, wrestler: GameWrestlerDB, fed: GameFederationDB,
+async def _settle_npc(db: AsyncSession, renewal: ContractRenewalDB, wrestler: GameWrestlerDB, fed: GameFederationDB,
                 game_date: str, log_event: Callable) -> None:
-    name, fed_name = _names(db, renewal)
+    name, fed_name = await _names(db, renewal)
     if not _wants_to_keep(fed, wrestler, renewal.ask_salary):
         _close(renewal, "released", game_date, "The federation chose not to renew.")
     elif (wrestler.morale if wrestler.morale is not None else 50) < WALK_MORALE:
         _close(renewal, "walked", game_date, "The wrestler chose to leave.")
     else:
-        _sign(db, renewal, renewal.ask_salary, game_date, log_event)
+        await _sign(db, renewal, renewal.ask_salary, game_date, log_event)
         return
     log_event("contract_not_renewed", _leaving_line(name, fed_name, renewal.status),
               [renewal.wrestler_id, renewal.federation_id], importance=5)
 
 
-def _new_renewal(db: Session, contract: ContractDB, wrestler: GameWrestlerDB, game_date: str) -> ContractRenewalDB:
+async def _new_renewal(db: AsyncSession, contract: ContractDB, wrestler: GameWrestlerDB, game_date: str) -> ContractRenewalDB:
     renewal = ContractRenewalDB(
         world_id=contract.world_id, contract_id=contract.id, wrestler_id=wrestler.id,
         federation_id=contract.federation_id, status="open", current_salary=contract.salary_weekly or MIN_SALARY,
-        ask_salary=wrestler_ask(db, contract, wrestler, game_date), length_weeks=DEFAULT_LENGTH_WEEKS,
+        ask_salary=await wrestler_ask(db, contract, wrestler, game_date), length_weeks=DEFAULT_LENGTH_WEEKS,
         deadline=contract.end_date, opened_date=game_date,
     )
     db.add(renewal)
-    db.flush()
+    await db.flush()
     return renewal
 
 
-def talks_for(db: Session, contract: ContractDB) -> Optional[ContractRenewalDB]:
+async def talks_for(db: AsyncSession, contract: ContractDB) -> Optional[ContractRenewalDB]:
     """The talks about this contract's current end date, if any."""
-    return db.scalars(select(ContractRenewalDB).filter_by(contract_id=contract.id, deadline=contract.end_date)).first()
+    return (await db.scalars(select(ContractRenewalDB).filter_by(contract_id=contract.id, deadline=contract.end_date))).first()
 
 
-def open_early(db: Session, contract: ContractDB, wrestler: GameWrestlerDB, game_date: str) -> ContractRenewalDB:
+async def open_early(db: AsyncSession, contract: ContractDB, wrestler: GameWrestlerDB, game_date: str) -> ContractRenewalDB:
     """Open talks before the window, when a promoter raises the contract backstage."""
     if contract.status != "active" or not contract.end_date or contract.end_date <= game_date:
         raise ValueError(f"{wrestler.name} has no deal with an end date to talk about.")
     if contract.loan_deal_id:
         raise ValueError(f"{wrestler.name} is here on loan, so their contract isn't yours to talk about.")
-    if talks_for(db, contract) is not None:
+    if await talks_for(db, contract) is not None:
         raise ValueError(f"Contract talks with {wrestler.name} are already under way.")
-    return _new_renewal(db, contract, wrestler, game_date)
+    return await _new_renewal(db, contract, wrestler, game_date)
 
 
-def process_renewals(db: Session, world: WorldDB, game_date: str,
+async def _emit_private(private_event: Callable, *args, **kwargs) -> None:
+    res = await _emit_private(private_event, *args, **kwargs)
+    if inspect.isawaitable(res):
+        await res
+
+
+async def process_renewals(db: AsyncSession, world: WorldDB, game_date: str,
                      log_event: Callable, private_event: Callable) -> None:
     """Close talks whose contract ran out, then open talks for contracts entering the window."""
-    for renewal in list(db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.world_id == world.id, ContractRenewalDB.status.in_(OPEN), ContractRenewalDB.deadline <= game_date).order_by(ContractRenewalDB.deadline, ContractRenewalDB.id)).all()):
+    for renewal in list((await db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.world_id == world.id, ContractRenewalDB.status.in_(OPEN), ContractRenewalDB.deadline <= game_date).order_by(ContractRenewalDB.deadline, ContractRenewalDB.id))).all()):
         _close(renewal, "lapsed", game_date, "The contract ran out with no new deal.")
-        name, fed_name = _names(db, renewal)
-        private_event(f"[CONTRACT] {name}'s deal with {fed_name} ran out with no new deal.",
+        name, fed_name = await _names(db, renewal)
+        await _emit_private(private_event, f"[CONTRACT] {name}'s deal with {fed_name} ran out with no new deal.",
                       federation_ids=[renewal.federation_id], wrestler_ids=[renewal.wrestler_id])
 
     window_end = advance_game_date(game_date, RENEWAL_WINDOW_DAYS)
     # One talk per contract end date: a contract renewed last year comes up again.
-    opened = set(db.execute(select(ContractRenewalDB.contract_id, ContractRenewalDB.deadline).where(
-        ContractRenewalDB.world_id == world.id)).all())
-    due = list(db.execute(select(ContractDB, GameWrestlerDB, GameFederationDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id).join(GameFederationDB, GameFederationDB.id == ContractDB.federation_id).where(ContractDB.world_id == world.id, ContractDB.status == "active", ContractDB.loan_deal_id.is_(None), ContractDB.end_date.isnot(None), ContractDB.end_date > game_date, ContractDB.end_date <= window_end, GameWrestlerDB.is_active.is_(True), GameFederationDB.is_active.is_(True)).order_by(ContractDB.end_date, ContractDB.id)).all())
+    opened = set((await db.execute(select(ContractRenewalDB.contract_id, ContractRenewalDB.deadline).where(
+        ContractRenewalDB.world_id == world.id))).all())
+    due = list((await db.execute(select(ContractDB, GameWrestlerDB, GameFederationDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id).join(GameFederationDB, GameFederationDB.id == ContractDB.federation_id).where(ContractDB.world_id == world.id, ContractDB.status == "active", ContractDB.loan_deal_id.is_(None), ContractDB.end_date.isnot(None), ContractDB.end_date > game_date, ContractDB.end_date <= window_end, GameWrestlerDB.is_active.is_(True), GameFederationDB.is_active.is_(True)).order_by(ContractDB.end_date, ContractDB.id))).all())
     for contract, wrestler, fed in due:
         if (contract.id, contract.end_date) in opened:
             continue
-        renewal = _new_renewal(db, contract, wrestler, game_date)
-        promoter, talent = promoter_player(db, renewal), wrestler_player(db, renewal)
+        renewal = await _new_renewal(db, contract, wrestler, game_date)
+        promoter, talent = await promoter_player(db, renewal), await wrestler_player(db, renewal)
         if promoter is None and talent is None:
             continue  # settled below, in the last week
         fed_name = fed.short_name or fed.name
         if promoter is not None:
-            private_event(
+            await _emit_private(private_event, 
                 f"[CONTRACT] {wrestler.name}'s deal with {fed_name} ends {contract.end_date}. "
                 f"They ask {_money(renewal.ask_salary)} to stay (now {_money(renewal.current_salary)}).",
                 federation_ids=[fed.id],
             )
         if talent is not None and promoter is not None:
-            private_event(f"[CONTRACT] Your deal with {fed_name} ends {contract.end_date}. "
+            await _emit_private(private_event, f"[CONTRACT] Your deal with {fed_name} ends {contract.end_date}. "
                           f"Talks are open with your promoter.", wrestler_ids=[wrestler.id])
 
-    _offer_player_renewals(db, world, game_date, private_event)
-    _settle_ai_talks(db, world, game_date, log_event)
-    _ai_rival_bids(db, world, game_date, private_event)
+    await _offer_player_renewals(db, world, game_date, private_event)
+    await _settle_ai_talks(db, world, game_date, log_event)
+    await _ai_rival_bids(db, world, game_date, private_event)
 
 
-def _offer_player_renewals(db: Session, world: WorldDB, game_date: str, private_event: Callable) -> None:
-    talks = list(db.execute(select(ContractRenewalDB, GameWrestlerDB, GameFederationDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractRenewalDB.wrestler_id).join(GameFederationDB, GameFederationDB.id == ContractRenewalDB.federation_id).join(PlayerDB, PlayerDB.wrestler_id == ContractRenewalDB.wrestler_id).where(ContractRenewalDB.world_id == world.id, ContractRenewalDB.status == "open", ContractRenewalDB.deadline > game_date, PlayerDB.world_id == world.id, PlayerDB.is_active.is_(True), GameWrestlerDB.is_active.is_(True), GameFederationDB.is_active.is_(True)).order_by(ContractRenewalDB.deadline, ContractRenewalDB.id)).all())
+async def _offer_player_renewals(db: AsyncSession, world: WorldDB, game_date: str, private_event: Callable) -> None:
+    talks = list((await db.execute(select(ContractRenewalDB, GameWrestlerDB, GameFederationDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractRenewalDB.wrestler_id).join(GameFederationDB, GameFederationDB.id == ContractRenewalDB.federation_id).join(PlayerDB, PlayerDB.wrestler_id == ContractRenewalDB.wrestler_id).where(ContractRenewalDB.world_id == world.id, ContractRenewalDB.status == "open", ContractRenewalDB.deadline > game_date, PlayerDB.world_id == world.id, PlayerDB.is_active.is_(True), GameWrestlerDB.is_active.is_(True), GameFederationDB.is_active.is_(True)).order_by(ContractRenewalDB.deadline, ContractRenewalDB.id))).all())
     for renewal, wrestler, fed in talks:
-        if promoter_player(db, renewal) is not None:
+        if await promoter_player(db, renewal) is not None:
             continue
         fed_name = fed.short_name or fed.name
         offer = _round(min(renewal.ask_salary, federation_cap(fed)))
         if _wants_to_keep(fed, wrestler, offer):
             renewal.status, renewal.offer_salary, renewal.offers_made = "offered", offer, 1
-            private_event(
+            await _emit_private(private_event, 
                 f"[CONTRACT] {fed_name} offers {_money(offer)} for {renewal.length_weeks} more weeks. "
                 f"Your deal ends {renewal.deadline}.", wrestler_ids=[wrestler.id],
             )
-            _alert_wrestler_offer(db, renewal)
+            await _alert_wrestler_offer(db, renewal)
         else:
             _close(renewal, "released", game_date, "The federation chose not to renew.")
-            private_event(f"[CONTRACT] {fed_name} won't renew your deal, which ends {renewal.deadline}.",
+            await _emit_private(private_event, f"[CONTRACT] {fed_name} won't renew your deal, which ends {renewal.deadline}.",
                           wrestler_ids=[wrestler.id])
 
 
-def _alert(db: Session, world_id: str, kind: str, title: str, body: str, **kw) -> None:
-    notification_service.safely(notification_service.notify_players, db, world_id, kind, title, body, **kw)
+async def _alert(db: AsyncSession, world_id: str, kind: str, title: str, body: str, **kw) -> None:
+    await notification_service.safely(notification_service.notify_players, db, world_id, kind, title, body, **kw)
 
 
-def _alert_wrestler_offer(db: Session, renewal: ContractRenewalDB) -> None:
-    _, fed_name = _names(db, renewal)
-    _alert(db, renewal.world_id, "offer", f"{fed_name} offers {_money(renewal.offer_salary)} to keep you",
+async def _alert_wrestler_offer(db: AsyncSession, renewal: ContractRenewalDB) -> None:
+    _, fed_name = await _names(db, renewal)
+    await _alert(db, renewal.world_id, "offer", f"{fed_name} offers {_money(renewal.offer_salary)} to keep you",
            f"For {renewal.length_weeks} more weeks. Your deal ends {renewal.deadline}.",
            wrestler_ids=[renewal.wrestler_id], link=notification_service.WRESTLER,
            key=f"renewal-offer:{renewal.id}:{renewal.offers_made}")
 
 
-def _rival_bid_pending(db: Session, contract_id: str) -> bool:
-    return db.execute(select(TalentOfferDB.id).where(TalentOfferDB.source_contract_id == contract_id, TalentOfferDB.status == "pending", TalentOfferDB.buyout_fee.is_(None))).first() is not None
+async def _rival_bid_pending(db: AsyncSession, contract_id: str) -> bool:
+    return (await db.execute(select(TalentOfferDB.id).where(TalentOfferDB.source_contract_id == contract_id, TalentOfferDB.status == "pending", TalentOfferDB.buyout_fee.is_(None)))).first() is not None
 
 
-def _ai_rival_bids(db: Session, world: WorldDB, game_date: str, private_event: Callable) -> None:
+async def _ai_rival_bids(db: AsyncSession, world: WorldDB, game_date: str, private_event: Callable) -> None:
     """AI federations bid for a player promoter's AI wrestlers whose deals are about to end.
 
     A wrestler who draws gets one bid, from the most prestigious AI federation
@@ -289,16 +297,16 @@ def _ai_rival_bids(db: Session, world: WorldDB, game_date: str, private_event: C
     first. The promoter hears that a bid came in, not how much it was.
     """
     window_end = advance_game_date(game_date, OFFER_EXPIRY_DAYS)
-    for renewal in list(db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.world_id == world.id, ContractRenewalDB.status.in_(OPEN), ContractRenewalDB.deadline > game_date, ContractRenewalDB.deadline < window_end).order_by(ContractRenewalDB.deadline, ContractRenewalDB.id)).all()):
-        if promoter_player(db, renewal) is None or wrestler_player(db, renewal) is not None:
+    for renewal in list((await db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.world_id == world.id, ContractRenewalDB.status.in_(OPEN), ContractRenewalDB.deadline > game_date, ContractRenewalDB.deadline < window_end).order_by(ContractRenewalDB.deadline, ContractRenewalDB.id))).all()):
+        if await promoter_player(db, renewal) is None or await wrestler_player(db, renewal) is not None:
             continue
-        wrestler = db.get(GameWrestlerDB, renewal.wrestler_id)
+        wrestler = await db.get(GameWrestlerDB, renewal.wrestler_id)
         if wrestler is None or not wrestler.is_npc or (wrestler.popularity or 0) < KEEP_POPULARITY:
             continue
-        if db.execute(select(TalentOfferDB.id).where(TalentOfferDB.source_contract_id == renewal.contract_id, TalentOfferDB.buyout_fee.is_(None), TalentOfferDB.offered_date >= renewal.opened_date, TalentOfferDB.federation_id.in_(select(GameFederationDB.id).where(GameFederationDB.is_npc)))).first():
+        if (await db.execute(select(TalentOfferDB.id).where(TalentOfferDB.source_contract_id == renewal.contract_id, TalentOfferDB.buyout_fee.is_(None), TalentOfferDB.offered_date >= renewal.opened_date, TalentOfferDB.federation_id.in_(select(GameFederationDB.id).where(GameFederationDB.is_npc))))).first():
             continue  # one AI bid per renewal
         salary = _round(max(renewal.ask_salary, renewal.current_salary))
-        bidder = next((fed for fed in db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_npc, GameFederationDB.is_active, GameFederationDB.id != renewal.federation_id).order_by(GameFederationDB.prestige.desc(), GameFederationDB.id)) if federation_cap(fed) >= salary), None)
+        bidder = next((fed for fed in await db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_npc, GameFederationDB.is_active, GameFederationDB.id != renewal.federation_id).order_by(GameFederationDB.prestige.desc(), GameFederationDB.id)) if federation_cap(fed) >= salary), None)
         if bidder is None:
             continue
         db.add(TalentOfferDB(
@@ -307,37 +315,37 @@ def _ai_rival_bids(db: Session, world: WorldDB, game_date: str, private_event: C
             contract_length_weeks=DEFAULT_LENGTH_WEEKS, offered_date=game_date,
             expires_date=advance_game_date(game_date, OFFER_EXPIRY_DAYS),
         ))
-        db.flush()
-        _, fed_name = _names(db, renewal)
-        private_event(
+        await db.flush()
+        _, fed_name = await _names(db, renewal)
+        await _emit_private(private_event, 
             f"[CONTRACT] {bidder.short_name or bidder.name} has made {wrestler.name} an offer for when their deal "
             f"with {fed_name} ends on {renewal.deadline}. Sign them before then to keep them.",
             federation_ids=[renewal.federation_id],
         )
-        _alert(db, world.id, "offer", f"A rival made {wrestler.name} an offer",
+        await _alert(db, world.id, "offer", f"A rival made {wrestler.name} an offer",
                f"{bidder.short_name or bidder.name} wants them when their deal ends on {renewal.deadline}. "
                "Sign them before then to keep them.",
                federation_ids=[renewal.federation_id], link=notification_service.TALENT,
                key=f"rival-bid:{renewal.id}")
 
 
-def _settle_ai_talks(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> None:
+async def _settle_ai_talks(db: AsyncSession, world: WorldDB, game_date: str, log_event: Callable) -> None:
     """AI federations decide on AI wrestlers in the last week, unless another promoter has bid.
 
     A pending bid for the wrestler when the deal ends wins the wrestler's attention: the
     federation does not renew, and the bid is settled on the day the deal ends.
     """
     decide_by = advance_game_date(game_date, AI_DECIDE_DAYS)
-    for renewal in list(db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.world_id == world.id, ContractRenewalDB.status == "open", ContractRenewalDB.deadline <= decide_by).order_by(ContractRenewalDB.deadline, ContractRenewalDB.id)).all()):
-        if promoter_player(db, renewal) is not None or wrestler_player(db, renewal) is not None:
+    for renewal in list((await db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.world_id == world.id, ContractRenewalDB.status == "open", ContractRenewalDB.deadline <= decide_by).order_by(ContractRenewalDB.deadline, ContractRenewalDB.id))).all()):
+        if await promoter_player(db, renewal) is not None or await wrestler_player(db, renewal) is not None:
             continue
-        if _rival_bid_pending(db, renewal.contract_id):
+        if await _rival_bid_pending(db, renewal.contract_id):
             continue
-        wrestler = db.get(GameWrestlerDB, renewal.wrestler_id)
-        fed = db.get(GameFederationDB, renewal.federation_id)
+        wrestler = await db.get(GameWrestlerDB, renewal.wrestler_id)
+        fed = await db.get(GameFederationDB, renewal.federation_id)
         if wrestler is None or fed is None:
             continue
-        _settle_npc(db, renewal, wrestler, fed, game_date, log_event)
+        await _settle_npc(db, renewal, wrestler, fed, game_date, log_event)
 
 
 # ---------------------------------------------------------------------------
@@ -362,35 +370,35 @@ def _salary(amount: float) -> float:
     return float(amount)
 
 
-def _league_check(db: Session, renewal: ContractRenewalDB, salary: float) -> None:
+async def _league_check(db: AsyncSession, renewal: ContractRenewalDB, salary: float) -> None:
     """A raise mustn't take a player promotion over the league's salary cap."""
     from game_service import league_rules
-    contract = db.get(ContractDB, renewal.contract_id)
+    contract = await db.get(ContractDB, renewal.contract_id)
     current = (contract.salary_weekly or 0) if contract is not None else 0
-    league_rules.check(db, db.get(WorldDB, renewal.world_id), renewal.federation_id,
+    await league_rules.check(db, await db.get(WorldDB, renewal.world_id), renewal.federation_id,
                        add_salary=float(salary) - current)
 
 
-def promoter_offer(db: Session, renewal: ContractRenewalDB, salary: float, length_weeks: Optional[int],
+async def promoter_offer(db: AsyncSession, renewal: ContractRenewalDB, salary: float, length_weeks: Optional[int],
                    game_date: str, log_event: Callable) -> ContractRenewalDB:
     """The promoter offers terms. An AI wrestler answers at once; a wrestler player answers later."""
     _require(renewal, "open", "countered")
     salary, renewal.length_weeks = _salary(salary), _length(length_weeks)
-    _league_check(db, renewal, salary)
+    await _league_check(db, renewal, salary)
     renewal.offer_salary = salary
     renewal.offers_made = (renewal.offers_made or 0) + 1
-    if wrestler_player(db, renewal) is not None:
+    if await wrestler_player(db, renewal) is not None:
         renewal.status, renewal.outcome = "offered", None
-        _alert_wrestler_offer(db, renewal)
+        await _alert_wrestler_offer(db, renewal)
         return renewal
-    wrestler = db.get(GameWrestlerDB, renewal.wrestler_id)
+    wrestler = await db.get(GameWrestlerDB, renewal.wrestler_id)
     if salary >= renewal.ask_salary:
-        _sign(db, renewal, salary, game_date, log_event)
+        await _sign(db, renewal, salary, game_date, log_event)
     elif renewal.offers_made >= MAX_OFFERS:
         if wrestler is not None:
             wrestler.morale = max(0, (wrestler.morale or 50) - 5)
         _close(renewal, "walked", game_date, "Too many short offers; the wrestler will leave when the deal ends.")
-        name, fed_name = _names(db, renewal)
+        name, fed_name = await _names(db, renewal)
         log_event("contract_not_renewed", _leaving_line(name, fed_name, "walked"),
                   [renewal.wrestler_id, renewal.federation_id], importance=5)
     elif salary >= renewal.ask_salary * COUNTER_SHARE:
@@ -404,68 +412,68 @@ def promoter_offer(db: Session, renewal: ContractRenewalDB, salary: float, lengt
     return renewal
 
 
-def promoter_accept_counter(db: Session, renewal: ContractRenewalDB, game_date: str,
+async def promoter_accept_counter(db: AsyncSession, renewal: ContractRenewalDB, game_date: str,
                             log_event: Callable) -> ContractRenewalDB:
     _require(renewal, "countered")
-    _league_check(db, renewal, renewal.counter_salary)
-    _sign(db, renewal, renewal.counter_salary, game_date, log_event)
+    await _league_check(db, renewal, renewal.counter_salary)
+    await _sign(db, renewal, renewal.counter_salary, game_date, log_event)
     return renewal
 
 
-def promoter_release(db: Session, renewal: ContractRenewalDB, game_date: str,
+async def promoter_release(db: AsyncSession, renewal: ContractRenewalDB, game_date: str,
                      log_event: Callable) -> ContractRenewalDB:
     _require(renewal, *OPEN)
     _close(renewal, "released", game_date, "The federation chose not to renew.")
-    name, fed_name = _names(db, renewal)
+    name, fed_name = await _names(db, renewal)
     log_event("contract_not_renewed", _leaving_line(name, fed_name, "released"),
               [renewal.wrestler_id, renewal.federation_id], importance=5)
     return renewal
 
 
-def wrestler_accept(db: Session, renewal: ContractRenewalDB, game_date: str,
+async def wrestler_accept(db: AsyncSession, renewal: ContractRenewalDB, game_date: str,
                     log_event: Callable) -> ContractRenewalDB:
     _require(renewal, "offered")
-    _sign(db, renewal, renewal.offer_salary, game_date, log_event)
+    await _sign(db, renewal, renewal.offer_salary, game_date, log_event)
     return renewal
 
 
-def _agent_speaks(db: Session, renewal: ContractRenewalDB, salary: float) -> None:
+async def _agent_speaks(db: AsyncSession, renewal: ContractRenewalDB, salary: float) -> None:
     """The wrestler's agent, if they have one, says their piece. The words never change the deal."""
     from game_service import agent_voice
     from models.career_models import CareerProfileDB
-    world = db.get(WorldDB, renewal.world_id)
-    wrestler = db.get(GameWrestlerDB, renewal.wrestler_id)
+    world = await db.get(WorldDB, renewal.world_id)
+    wrestler = await db.get(GameWrestlerDB, renewal.wrestler_id)
     if world is None or wrestler is None:
         return
-    profile = db.scalars(select(CareerProfileDB).filter_by(wrestler_id=wrestler.id)).first()
+    profile = (await db.scalars(select(CareerProfileDB).filter_by(wrestler_id=wrestler.id))).first()
     style = (profile.agent if profile else None) or "none"
     renewal.agent_line, _ = agent_voice.line(db, world, renewal, wrestler, style, salary,
-                                             db.get(GameFederationDB, renewal.federation_id))
+                                             await db.get(GameFederationDB, renewal.federation_id))
 
 
-def wrestler_counter(db: Session, renewal: ContractRenewalDB, salary: float, game_date: str,
+async def wrestler_counter(db: AsyncSession, renewal: ContractRenewalDB, salary: float, game_date: str,
                      log_event: Callable) -> ContractRenewalDB:
     """A wrestler player asks for more. An AI federation decides at once; a player promoter later."""
     _require(renewal, "offered")
-    if renewal.counter_salary is not None and promoter_player(db, renewal) is None:
+    if renewal.counter_salary is not None and await promoter_player(db, renewal) is None:
         raise ValueError("They've given their final offer: accept it or walk.")
     salary = _salary(salary)
     renewal.counter_salary = salary
-    _agent_speaks(db, renewal, salary)
-    if promoter_player(db, renewal) is not None:
+    await _agent_speaks(db, renewal, salary)
+    if await promoter_player(db, renewal) is not None:
         renewal.status, renewal.outcome = "countered", None
-        name, _ = _names(db, renewal)
-        _alert(db, renewal.world_id, "offer", f"{name} wants {_money(salary)} to stay",
+        name, _ = await _names(db, renewal)
+        await _alert(db, renewal.world_id, "offer", f"{name} wants {_money(salary)} to stay",
                "Their counter is waiting in contract talks.", federation_ids=[renewal.federation_id],
                link=notification_service.TALENT, key=f"counter:{renewal.id}:{renewal.offers_made}")
         return renewal
     from game_service import career_service
-    fed = db.get(GameFederationDB, renewal.federation_id)
-    room, put_off, fee = career_service.counter_terms(
-        db, renewal.wrestler_id, db.get(WorldDB, renewal.world_id), NPC_COUNTER_ROOM)
+    fed = await db.get(GameFederationDB, renewal.federation_id)
+    room, put_off, fee = await career_service.counter_terms(
+        db, renewal.wrestler_id, await db.get(WorldDB, renewal.world_id), NPC_COUNTER_ROOM)
     if (not put_off and salary <= renewal.offer_salary * room and fed is not None
             and salary <= federation_cap(fed)):
-        _sign(db, renewal, salary, game_date, log_event)
+        await _sign(db, renewal, salary, game_date, log_event)
         renewal.outcome = (renewal.outcome or "") + career_service.agent_fee_line(fee, salary)
     elif put_off:
         renewal.outcome = (f"Your agent pushed too hard. They hold firm at {_money(renewal.offer_salary)}. "
@@ -475,18 +483,18 @@ def wrestler_counter(db: Session, renewal: ContractRenewalDB, salary: float, gam
     return renewal
 
 
-def wrestler_walk(db: Session, renewal: ContractRenewalDB, game_date: str,
+async def wrestler_walk(db: AsyncSession, renewal: ContractRenewalDB, game_date: str,
                   log_event: Callable) -> ContractRenewalDB:
     _require(renewal, *OPEN)
     _close(renewal, "walked", game_date, "You chose to leave when the deal ends.")
-    name, fed_name = _names(db, renewal)
+    name, fed_name = await _names(db, renewal)
     log_event("contract_not_renewed", _leaving_line(name, fed_name, "walked"),
               [renewal.wrestler_id, renewal.federation_id], importance=5)
     return renewal
 
 
-def serialize(db: Session, renewal: ContractRenewalDB) -> dict:
-    name, fed_name = _names(db, renewal)
+async def serialize(db: AsyncSession, renewal: ContractRenewalDB) -> dict:
+    name, fed_name = await _names(db, renewal)
     return {
         "id": renewal.id, "wrestler_id": renewal.wrestler_id, "wrestler_name": name,
         "federation_id": renewal.federation_id, "federation_name": fed_name,
@@ -497,5 +505,5 @@ def serialize(db: Session, renewal: ContractRenewalDB) -> dict:
         "deadline": renewal.deadline, "opened_date": renewal.opened_date,
         "closed_date": renewal.closed_date, "outcome": renewal.outcome, "agent_line": renewal.agent_line,
         # Another federation has bid for the wrestler for when this deal ends.
-        "rival_bid": renewal.status in OPEN and _rival_bid_pending(db, renewal.contract_id),
+        "rival_bid": renewal.status in OPEN and await _rival_bid_pending(db, renewal.contract_id),
     }

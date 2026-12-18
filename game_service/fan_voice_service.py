@@ -193,21 +193,21 @@ def _week_start(game_date: str) -> str:
     return (datetime.strptime(game_date, "%Y-%m-%d") - timedelta(days=6)).strftime("%Y-%m-%d")
 
 
-def _reviews_this_week(db, world_id: str, game_date: str) -> int:
-    return (db.scalar(select(func.count()).select_from(WorldNewsDB).where(WorldNewsDB.world_id == world_id, WorldNewsDB.category == "fan_review", WorldNewsDB.game_date >= _week_start(game_date), WorldNewsDB.game_date <= game_date)) or 0)
+async def _reviews_this_week(db, world_id: str, game_date: str) -> int:
+    return (await db.scalar(select(func.count()).select_from(WorldNewsDB).where(WorldNewsDB.world_id == world_id, WorldNewsDB.category == "fan_review", WorldNewsDB.game_date >= _week_start(game_date), WorldNewsDB.game_date <= game_date)) or 0)
 
 
 def _always_reviewed(show: ShowDB, fed: Optional[GameFederationDB]) -> bool:
     return show.show_type == "ppv" or bool(fed and not fed.is_npc)
 
 
-def write_fan_reviews(db, show: ShowDB, fed: Optional[GameFederationDB] = None) -> Optional[WorldNewsDB]:
+async def write_fan_reviews(db, show: ShowDB, fed: Optional[GameFederationDB] = None) -> Optional[WorldNewsDB]:
     """Add the show's fan reviews to the world news. Returns the article, if any."""
     segments = _segments(show)
     if not segments:
         return None
     if not _always_reviewed(show, fed) and \
-            _reviews_this_week(db, show.world_id, show.game_date) >= MAX_FAN_REVIEWS_PER_WEEK:
+            await _reviews_this_week(db, show.world_id, show.game_date) >= MAX_FAN_REVIEWS_PER_WEEK:
         return None
     reviews = _llm_reviews(show, segments, template_reviews(show, segments))
     article = WorldNewsDB(
@@ -232,14 +232,14 @@ def _is_big_match(show: ShowDB, match: MatchDB) -> bool:
     )
 
 
-def write_fan_mail(db, show: ShowDB) -> List[WorldNewsDB]:
+async def write_fan_mail(db, show: ShowDB) -> List[WorldNewsDB]:
     """Fan mail for player wrestlers who worked a big match on this show."""
-    rows = list(db.execute(select(MatchDB, GameWrestlerDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id).join(GameWrestlerDB, GameWrestlerDB.id == MatchParticipantDB.wrestler_id).where(ShowSegmentDB.show_id == show.id, MatchDB.is_completed.is_(True), MatchParticipantDB.role == "competitor", GameWrestlerDB.is_npc.is_(False))).all())
+    rows = list((await db.execute(select(MatchDB, GameWrestlerDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id).join(GameWrestlerDB, GameWrestlerDB.id == MatchParticipantDB.wrestler_id).where(ShowSegmentDB.show_id == show.id, MatchDB.is_completed.is_(True), MatchParticipantDB.role == "competitor", GameWrestlerDB.is_npc.is_(False)))).all())
     letters = []
     for match, wrestler in rows:
         if not _is_big_match(show, match):
             continue
-        opponent = db.execute(select(GameWrestlerDB.name).join(MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor", GameWrestlerDB.id != wrestler.id).order_by(MatchParticipantDB.id)).first()
+        opponent = (await db.execute(select(GameWrestlerDB.name).join(MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor", GameWrestlerDB.id != wrestler.id).order_by(MatchParticipantDB.id))).first()
         opponent_name = opponent[0] if opponent else "your opponent"
         alignment = wrestler.alignment if wrestler.alignment in FAN_MAIL_LINES else "face"
         rng = random.Random(f"fan-mail:{stable_key(match.id)}:{stable_key(wrestler.id)}")

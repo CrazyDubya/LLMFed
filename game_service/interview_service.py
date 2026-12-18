@@ -21,7 +21,6 @@ import random
 from datetime import date, timedelta
 from typing import Any, Callable, Dict, List, Optional
 
-from sqlalchemy.orm import Session
 
 from game_service import divisions, intent_service, promo_judge
 from models.game_models import (
@@ -29,6 +28,7 @@ from models.game_models import (
     MatchParticipantDB, PostMatchInterviewDB, ShowDB, ShowSegmentDB, WorldDB,
 )
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 FEATURE = "post_match"
 CALLS = ("none", "call_out", "title_shot", "turn_face", "turn_heel")
@@ -54,21 +54,21 @@ def _d(value: str) -> date:
     return date.fromisoformat(str(value)[:10])
 
 
-def _competitors(db: Session, match_id: str) -> List[MatchParticipantDB]:
-    return list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match_id, MatchParticipantDB.role == "competitor").order_by(MatchParticipantDB.id)).all())
+async def _competitors(db: AsyncSession, match_id: str) -> List[MatchParticipantDB]:
+    return list((await db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match_id, MatchParticipantDB.role == "competitor").order_by(MatchParticipantDB.id))).all())
 
 
-def _on_roster(db: Session, world_id: str, federation_id: str, wrestler_id: str) -> bool:
-    return db.execute(select(ContractDB.id).filter_by(world_id=world_id, federation_id=federation_id, wrestler_id=wrestler_id, status="active")).first() is not None
+async def _on_roster(db: AsyncSession, world_id: str, federation_id: str, wrestler_id: str) -> bool:
+    return (await db.execute(select(ContractDB.id).filter_by(world_id=world_id, federation_id=federation_id, wrestler_id=wrestler_id, status="active"))).first() is not None
 
 
-def _roster(db: Session, world_id: str, federation_id: str) -> List[GameWrestlerDB]:
-    return list(db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.world_id == world_id, ContractDB.federation_id == federation_id, ContractDB.status == "active").order_by(GameWrestlerDB.id)).all())
+async def _roster(db: AsyncSession, world_id: str, federation_id: str) -> List[GameWrestlerDB]:
+    return list((await db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.world_id == world_id, ContractDB.federation_id == federation_id, ContractDB.status == "active").order_by(GameWrestlerDB.id))).all())
 
 
-def _title_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWrestlerDB) -> Optional[ChampionshipDB]:
+async def _title_for(db: AsyncSession, world: WorldDB, federation_id: str, wrestler: GameWrestlerDB) -> Optional[ChampionshipDB]:
     """The best singles title the wrestler could challenge for: fits their division, held by someone else."""
-    titles = list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.world_id == world.id, ChampionshipDB.federation_id == federation_id, ChampionshipDB.is_active.is_(True), ChampionshipDB.is_tag_team.is_(False)).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.id)).all())
+    titles = list((await db.scalars(select(ChampionshipDB).where(ChampionshipDB.world_id == world.id, ChampionshipDB.federation_id == federation_id, ChampionshipDB.is_active.is_(True), ChampionshipDB.is_tag_team.is_(False)).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.id))).all())
     for title in titles:
         if title.current_holder_id == wrestler.id:
             continue
@@ -81,8 +81,8 @@ def _title_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWr
     return None
 
 
-def _segment_for(db: Session, show: ShowDB, match_id: str) -> Optional[ShowSegmentDB]:
-    return db.scalars(select(ShowSegmentDB).filter_by(show_id=show.id, match_id=match_id)).first()
+async def _segment_for(db: AsyncSession, show: ShowDB, match_id: str) -> Optional[ShowSegmentDB]:
+    return (await db.scalars(select(ShowSegmentDB).filter_by(show_id=show.id, match_id=match_id))).first()
 
 
 def _result_line(match: MatchDB, wrestler_id: str) -> str:
@@ -93,21 +93,21 @@ def _result_line(match: MatchDB, wrestler_id: str) -> str:
 
 # -- What can be interviewed ---------------------------------------------------
 
-def open_matches(db: Session, world: WorldDB, show: ShowDB) -> List[Dict[str, Any]]:
+async def open_matches(db: AsyncSession, world: WorldDB, show: ShowDB) -> List[Dict[str, Any]]:
     """Completed matches on this show and who could speak after each, with any interview already cut."""
     if show.world_id != world.id:
         return []
     out = []
-    segments = list(db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == "match", ShowSegmentDB.match_id.isnot(None)).order_by(ShowSegmentDB.position)).all())
+    segments = list((await db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == "match", ShowSegmentDB.match_id.isnot(None)).order_by(ShowSegmentDB.position))).all())
     window_open = _within_window(world, show)
     for seg in segments:
-        match = db.get(MatchDB, seg.match_id)
+        match = await db.get(MatchDB, seg.match_id)
         if match is None or not match.is_completed:
             continue
-        done = db.scalars(select(PostMatchInterviewDB).filter_by(match_id=match.id)).first()
+        done = (await db.scalars(select(PostMatchInterviewDB).filter_by(match_id=match.id))).first()
         speakers = []
-        for p in _competitors(db, match.id):
-            w = db.get(GameWrestlerDB, p.wrestler_id)
+        for p in await _competitors(db, match.id):
+            w = await db.get(GameWrestlerDB, p.wrestler_id)
             if w is not None:
                 speakers.append({"id": w.id, "name": w.name, "alignment": w.alignment,
                                  "result": _result_line(match, w.id)})
@@ -118,7 +118,7 @@ def open_matches(db: Session, world: WorldDB, show: ShowDB) -> List[Dict[str, An
             "match_type": match.match_type,
             "winner_id": match.winner_id,
             "speakers": speakers,
-            "interview": serialize(db, done) if done else None,
+            "interview": await serialize(db, done) if done else None,
             "can_interview": done is None and window_open and bool(speakers),
         })
     return out
@@ -131,28 +131,28 @@ def _within_window(world: WorldDB, show: ShowDB) -> bool:
         return True
 
 
-def call_targets(db: Session, world: WorldDB, show: ShowDB, wrestler: GameWrestlerDB) -> List[Dict[str, Any]]:
+async def call_targets(db: AsyncSession, world: WorldDB, show: ShowDB, wrestler: GameWrestlerDB) -> List[Dict[str, Any]]:
     """Who the speaker could call out: same roster, allowed to face them."""
     mixed = divisions.intergender(world)
-    return [{"id": w.id, "name": w.name} for w in _roster(db, world.id, show.federation_id)
+    return [{"id": w.id, "name": w.name} for w in await _roster(db, world.id, show.federation_id)
             if w.id != wrestler.id and divisions.can_face(wrestler, w, mixed)]
 
 
 # -- Cutting an interview -----------------------------------------------------
 
-def _check(db: Session, world: WorldDB, show: ShowDB, match: MatchDB, wrestler: GameWrestlerDB,
+async def _check(db: AsyncSession, world: WorldDB, show: ShowDB, match: MatchDB, wrestler: GameWrestlerDB,
            call: str, target: Optional[GameWrestlerDB]) -> None:
     if show.world_id != world.id or match.world_id != world.id:
         raise ValueError("That match isn't in this world")
-    if _segment_for(db, show, match.id) is None:
+    if await _segment_for(db, show, match.id) is None:
         raise ValueError("That match isn't on this show")
     if not match.is_completed:
         raise ValueError("The match hasn't happened yet")
     if not _within_window(world, show):
         raise ValueError(f"Interviews close {WINDOW_DAYS} days after the show")
-    if db.execute(select(PostMatchInterviewDB.id).filter_by(match_id=match.id)).first() is not None:
+    if (await db.execute(select(PostMatchInterviewDB.id).filter_by(match_id=match.id))).first() is not None:
         raise ValueError("Someone already spoke after this match")
-    if wrestler.id not in {p.wrestler_id for p in _competitors(db, match.id)}:
+    if wrestler.id not in {p.wrestler_id for p in await _competitors(db, match.id)}:
         raise ValueError("Only someone who was in the match can speak after it")
     if call not in CALLS:
         raise ValueError("Unknown call")
@@ -161,11 +161,11 @@ def _check(db: Session, world: WorldDB, show: ShowDB, match: MatchDB, wrestler: 
             raise ValueError("Pick who to call out")
         if target.id == wrestler.id:
             raise ValueError("A wrestler can't call themselves out")
-        if not _on_roster(db, world.id, show.federation_id, target.id):
+        if not await _on_roster(db, world.id, show.federation_id, target.id):
             raise ValueError("You can only call out someone on your own roster")
         if not divisions.can_face(wrestler, target, divisions.intergender(world)):
             raise ValueError("Those two can't face each other in this world")
-    if call == "title_shot" and _title_for(db, world, show.federation_id, wrestler) is None:
+    if call == "title_shot" and await _title_for(db, world, show.federation_id, wrestler) is None:
         raise ValueError("There's no title this wrestler could challenge for")
     if call in ("turn_face", "turn_heel"):
         alignment = "face" if call == "turn_face" else "heel"
@@ -173,18 +173,18 @@ def _check(db: Session, world: WorldDB, show: ShowDB, match: MatchDB, wrestler: 
             raise ValueError("A player's own wrestler turns on their own say")
         if wrestler.alignment == alignment:
             raise ValueError(f"{wrestler.name} is already a {alignment}")
-        if not _on_roster(db, world.id, show.federation_id, wrestler.id):
+        if not await _on_roster(db, world.id, show.federation_id, wrestler.id):
             raise ValueError("Only your own wrestlers can turn on your show")
 
 
-def _quality(db: Session, wrestler: GameWrestlerDB, content_score: float) -> float:
+async def _quality(db: AsyncSession, wrestler: GameWrestlerDB, content_score: float) -> float:
     from game_service.ticker_query_helpers import get_active_gimmick
     from models.game_models import WrestlerStatsDB
-    stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler.id)).first()
-    return promo_judge.combine(content_score, promo_judge.delivery_score(stats, get_active_gimmick(db, wrestler.id)))
+    stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler.id))).first()
+    return promo_judge.combine(content_score, promo_judge.delivery_score(stats, await get_active_gimmick(db, wrestler.id)))
 
 
-def _apply_call(db: Session, world: WorldDB, show: ShowDB, interview: PostMatchInterviewDB,
+async def _apply_call(db: AsyncSession, world: WorldDB, show: ShowDB, interview: PostMatchInterviewDB,
                 wrestler: GameWrestlerDB, target: Optional[GameWrestlerDB], *, source: str,
                 log_event: Callable) -> str:
     """Do what the interview asked for, and say what happened in one line."""
@@ -194,7 +194,7 @@ def _apply_call(db: Session, world: WorldDB, show: ShowDB, interview: PostMatchI
         quote = quote[:157].rstrip() + "..."
     reasoning = f"Said after their match at {show.name}: \"{quote}\""
     if call == "call_out" and target is not None:
-        intent = intent_service.create_intent(
+        intent = await intent_service.create_intent(
             db, world.id, wrestler.id, "challenge", world.current_game_date,
             federation_id=show.federation_id, target_wrestler_id=target.id,
             payload={"reasoning": reasoning, "interview_id": interview.id},
@@ -206,11 +206,11 @@ def _apply_call(db: Session, world: WorldDB, show: ShowDB, interview: PostMatchI
         return (f"{wrestler.name}'s challenge to {target.name} is in the Locker Room"
                 if intent else f"{wrestler.name} called out {target.name}, but already has too many open requests")
     if call == "title_shot":
-        title = _title_for(db, world, show.federation_id, wrestler)
+        title = await _title_for(db, world, show.federation_id, wrestler)
         if title is None:
             return "No title left to demand a shot at"
         interview.championship_id = title.id
-        intent = intent_service.create_intent(
+        intent = await intent_service.create_intent(
             db, world.id, wrestler.id, "title_shot", world.current_game_date,
             federation_id=show.federation_id, championship_id=title.id,
             payload={"reasoning": reasoning, "interview_id": interview.id},
@@ -229,7 +229,7 @@ def _apply_call(db: Session, world: WorldDB, show: ShowDB, interview: PostMatchI
     return ""
 
 
-def _settle(db: Session, interview: PostMatchInterviewDB, wrestler: GameWrestlerDB) -> None:
+def _settle(db: AsyncSession, interview: PostMatchInterviewDB, wrestler: GameWrestlerDB) -> None:
     if interview.quality is None:
         return
     if interview.quality >= GOOD_QUALITY:
@@ -238,7 +238,7 @@ def _settle(db: Session, interview: PostMatchInterviewDB, wrestler: GameWrestler
         wrestler.popularity = max(0, (wrestler.popularity or 0) + BAD_POP)
 
 
-def cut(db: Session, world: WorldDB, show: ShowDB, *, match_id: str, wrestler_id: str, content: str,
+async def cut(db: AsyncSession, world: WorldDB, show: ShowDB, *, match_id: str, wrestler_id: str, content: str,
         call: str = "none", target_wrestler_id: Optional[str] = None,
         log_event: Callable) -> PostMatchInterviewDB:
     """A promoter's interview after a match on their own show: judged, then acted on."""
@@ -247,26 +247,26 @@ def cut(db: Session, world: WorldDB, show: ShowDB, *, match_id: str, wrestler_id
         raise ValueError(f"Write at least {MIN_CHARS} characters")
     if len(content) > MAX_CHARS:
         raise ValueError(f"Keep it under {MAX_CHARS} characters")
-    match = db.get(MatchDB, match_id)
-    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    match = await db.get(MatchDB, match_id)
+    wrestler = await db.get(GameWrestlerDB, wrestler_id)
     if match is None or wrestler is None or wrestler.world_id != world.id:
         raise ValueError("That match or wrestler isn't in this world")
-    target = db.get(GameWrestlerDB, target_wrestler_id) if target_wrestler_id else None
+    target = await db.get(GameWrestlerDB, target_wrestler_id) if target_wrestler_id else None
     if target is not None and target.world_id != world.id:
         target = None
     call = call or "none"
-    _check(db, world, show, match, wrestler, call, target)
-    verdict = promo_judge.judge(content, promo_judge.build_context(db, wrestler, target))
+    await _check(db, world, show, match, wrestler, call, target)
+    verdict = promo_judge.judge(content, await promo_judge.build_context(db, wrestler, target))
     interview = PostMatchInterviewDB(
         world_id=world.id, federation_id=show.federation_id, show_id=show.id, match_id=match.id,
         wrestler_id=wrestler.id, call=call, target_wrestler_id=target.id if call == "call_out" else None,
-        content=content, content_score=verdict.score, quality=_quality(db, wrestler, verdict.score),
+        content=content, content_score=verdict.score, quality=await _quality(db, wrestler, verdict.score),
         verdict_reason=verdict.reason, written_by="player", game_date=str(world.current_game_date),
     )
     db.add(interview)
-    db.flush()
+    await db.flush()
     _settle(db, interview, wrestler)
-    interview.outcome = _apply_call(db, world, show, interview, wrestler, target,
+    interview.outcome = await _apply_call(db, world, show, interview, wrestler, target,
                                     source="player", log_event=log_event) or None
     log_event("post_match_interview",
               f"{wrestler.name} spoke after their match at {show.name} ({interview.quality:.1f} of 5)",
@@ -300,7 +300,7 @@ def _template(wrestler: GameWrestlerDB, match: MatchDB, call: str, target: Optio
     return line
 
 
-def _ai_words(db: Session, world: WorldDB, show: ShowDB, match: MatchDB, wrestler: GameWrestlerDB,
+def _ai_words(db: AsyncSession, world: WorldDB, show: ShowDB, match: MatchDB, wrestler: GameWrestlerDB,
               call: str, target: Optional[GameWrestlerDB], title: Optional[ChampionshipDB],
               pick: random.Random, *, use_llm: bool) -> tuple[str, bool]:
     """The interview text: the LLM when allowed (and use_llm), the template otherwise. Returns (text, from_llm)."""
@@ -331,19 +331,19 @@ def _ai_words(db: Session, world: WorldDB, show: ShowDB, match: MatchDB, wrestle
     return text[:MAX_CHARS], True
 
 
-def draft(db: Session, world: WorldDB, show: ShowDB, *, match_id: str, wrestler_id: str,
+async def draft(db: AsyncSession, world: WorldDB, show: ShowDB, *, match_id: str, wrestler_id: str,
           call: str = "none", target_wrestler_id: Optional[str] = None) -> Dict[str, Any]:
     """Words a promoter can edit before cutting the interview. Nothing is saved."""
-    match = db.get(MatchDB, match_id)
-    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    match = await db.get(MatchDB, match_id)
+    wrestler = await db.get(GameWrestlerDB, wrestler_id)
     if match is None or wrestler is None or wrestler.world_id != world.id:
         raise ValueError("That match or wrestler isn't in this world")
-    target = db.get(GameWrestlerDB, target_wrestler_id) if target_wrestler_id else None
+    target = await db.get(GameWrestlerDB, target_wrestler_id) if target_wrestler_id else None
     if target is not None and target.world_id != world.id:
         target = None
     call = call or "none"
-    _check(db, world, show, match, wrestler, call, target)
-    title = _title_for(db, world, show.federation_id, wrestler) if call == "title_shot" else None
+    await _check(db, world, show, match, wrestler, call, target)
+    title = await _title_for(db, world, show.federation_id, wrestler) if call == "title_shot" else None
     from models import ids
     pick = random.Random(":".join(ids.stable_key(v) for v in (show.id, match.id, wrestler.id)) + f":{call}")
     text, from_llm = _ai_words(db, world, show, match, wrestler, call, target, title, pick, use_llm=True)
@@ -358,55 +358,55 @@ def _ai_rng(world: WorldDB, show: ShowDB) -> random.Random:
     return random.Random(base) if base is not None else random.Random()
 
 
-def ai_after_show(db: Session, world: WorldDB, show: ShowDB, segments: List[ShowSegmentDB],
+async def ai_after_show(db: AsyncSession, world: WorldDB, show: ShowDB, segments: List[ShowSegmentDB],
                   log_event: Callable) -> Optional[PostMatchInterviewDB]:
     """An AI promotion's main-event winner sometimes speaks after the show."""
-    fed = db.get(GameFederationDB, show.federation_id)
+    fed = await db.get(GameFederationDB, show.federation_id)
     if fed is None or not fed.is_npc:
         return None
     match_segments = [s for s in segments if s.segment_type == "match" and s.match_id and s.is_completed]
     if not match_segments:
         return None
     main = max(match_segments, key=lambda s: s.position)
-    match = db.get(MatchDB, main.match_id)
+    match = await db.get(MatchDB, main.match_id)
     if match is None or not match.is_completed or not match.winner_id:
         return None
-    if db.execute(select(PostMatchInterviewDB.id).filter_by(match_id=match.id)).first() is not None:
+    if (await db.execute(select(PostMatchInterviewDB.id).filter_by(match_id=match.id))).first() is not None:
         return None
     pick = _ai_rng(world, show)
     if pick.random() >= AI_CHANCE:
         return None
-    wrestler = db.get(GameWrestlerDB, match.winner_id)
+    wrestler = await db.get(GameWrestlerDB, match.winner_id)
     if wrestler is None:
         return None
     call, target, title = "none", None, None
     if pick.random() < AI_TITLE_SHOT_CHANCE:
-        title = _title_for(db, world, show.federation_id, wrestler)
+        title = await _title_for(db, world, show.federation_id, wrestler)
         if title is not None and title.current_holder_id:
             call = "title_shot"
         else:
             title = None
     if call == "none":
         mixed = divisions.intergender(world)
-        others = [w for w in _roster(db, world.id, show.federation_id)
+        others = [w for w in await _roster(db, world.id, show.federation_id)
                   if w.id != wrestler.id and divisions.can_face(wrestler, w, mixed)]
         target = intent_service._pick_above(wrestler, others)
         if target is not None:
             call = "call_out"
     text, from_llm = _ai_words(db, world, show, match, wrestler, call, target, title, pick,
                                use_llm=show.show_type == "ppv")
-    verdict = promo_judge.rules_verdict(text, promo_judge.build_context(db, wrestler, target))
+    verdict = promo_judge.rules_verdict(text, await promo_judge.build_context(db, wrestler, target))
     interview = PostMatchInterviewDB(
         world_id=world.id, federation_id=show.federation_id, show_id=show.id, match_id=match.id,
         wrestler_id=wrestler.id, call=call, target_wrestler_id=target.id if target else None,
-        content=text, content_score=verdict.score, quality=_quality(db, wrestler, verdict.score),
+        content=text, content_score=verdict.score, quality=await _quality(db, wrestler, verdict.score),
         verdict_reason=verdict.reason, written_by="ai" if from_llm else "template",
         game_date=str(show.game_date),
     )
     db.add(interview)
-    db.flush()
+    await db.flush()
     _settle(db, interview, wrestler)
-    interview.outcome = _apply_call(db, world, show, interview, wrestler, target,
+    interview.outcome = await _apply_call(db, world, show, interview, wrestler, target,
                                     source="agent", log_event=log_event) or None
     quote = text if len(text) <= 200 else text[:197].rstrip() + "..."
     log_event("post_match_interview", f"{wrestler.name} after the main event at {show.name}: \"{quote}\"",
@@ -416,10 +416,10 @@ def ai_after_show(db: Session, world: WorldDB, show: ShowDB, segments: List[Show
 
 # -- Reading -------------------------------------------------------------------
 
-def serialize(db: Session, interview: PostMatchInterviewDB) -> Dict[str, Any]:
-    wrestler = db.get(GameWrestlerDB, interview.wrestler_id)
-    target = db.get(GameWrestlerDB, interview.target_wrestler_id) if interview.target_wrestler_id else None
-    title = db.get(ChampionshipDB, interview.championship_id) if interview.championship_id else None
+async def serialize(db: AsyncSession, interview: PostMatchInterviewDB) -> Dict[str, Any]:
+    wrestler = await db.get(GameWrestlerDB, interview.wrestler_id)
+    target = await db.get(GameWrestlerDB, interview.target_wrestler_id) if interview.target_wrestler_id else None
+    title = await db.get(ChampionshipDB, interview.championship_id) if interview.championship_id else None
     return {
         "id": interview.id,
         "show_id": interview.show_id,
@@ -440,6 +440,6 @@ def serialize(db: Session, interview: PostMatchInterviewDB) -> Dict[str, Any]:
     }
 
 
-def for_show(db: Session, show: ShowDB) -> List[Dict[str, Any]]:
-    rows = list(db.scalars(select(PostMatchInterviewDB).filter_by(show_id=show.id).order_by(PostMatchInterviewDB.created_at)).all())
-    return [serialize(db, r) for r in rows]
+async def for_show(db: AsyncSession, show: ShowDB) -> List[Dict[str, Any]]:
+    rows = list((await db.scalars(select(PostMatchInterviewDB).filter_by(show_id=show.id).order_by(PostMatchInterviewDB.created_at))).all())
+    return [await serialize(db, r) for r in rows]

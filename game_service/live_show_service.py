@@ -24,7 +24,6 @@ from __future__ import annotations
 import copy
 from typing import Callable, Dict, List, Optional
 
-from sqlalchemy.orm import Session
 
 from core_engine import match_rules
 from game_service import show_simulation_service as sim
@@ -34,6 +33,7 @@ from models.show_models import MatchDB, MatchEventDB, MatchParticipantDB, PromoD
 from models.wrestler_models import ContractDB, GameWrestlerDB
 from models.core_models import WorldDB
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 AUDIBLES = ("cut_short", "run_in", "change_finish")
 MAX_AUDIBLES = 3
@@ -54,79 +54,79 @@ def is_live(show: ShowDB) -> bool:
     return bool(show.live_state) and not show.is_completed and not show.is_canceled
 
 
-def _require_open(db: Session, show: ShowDB) -> None:
+async def _require_open(db: AsyncSession, show: ShowDB) -> None:
     if show.is_completed or show.is_canceled:
         raise LiveShowError("This show has already run or was called off")
-    if not lock_open_show(db, show.id):
+    if not await lock_open_show(db, show.id):
         raise LiveShowError("This show has already run or was called off")
 
 
-def start(db: Session, world: WorldDB, show: ShowDB) -> dict:
+async def start(db: AsyncSession, world: WorldDB, show: ShowDB) -> dict:
     """Take a show live. It has to be show day or later, with at least one segment booked."""
-    _require_open(db, show)
+    await _require_open(db, show)
     if show.live_state:
         raise LiveShowError("This show is already live")
     if str(show.game_date) > str(world.current_game_date):
         raise LiveShowError(f"This show is on {show.game_date}; it can go live on the night")
-    if not sim.card_segments(db, show):
+    if not await sim.card_segments(db, show):
         raise LiveShowError("Book at least one segment before going live")
     show.live_state = sim.fresh_state()
-    db.flush()
-    return view(db, show)
+    await db.flush()
+    return await view(db, show)
 
 
-def step(db: Session, world: WorldDB, show: ShowDB, log_event: Callable) -> dict:
+async def step(db: AsyncSession, world: WorldDB, show: ShowDB, log_event: Callable) -> dict:
     """Run the next segment. After the last one the show's totals are worked out and it's over."""
-    _require_open(db, show)
+    await _require_open(db, show)
     state = _state(show)
     if state is None:
         raise LiveShowError("This show isn't live")
-    segments = sim.card_segments(db, show)
+    segments = await sim.card_segments(db, show)
     seg = sim.next_segment(segments, state)
     events: List[str] = []
     if seg is not None:
-        seg_events, title_change = sim.run_segment(db, show, world, segments, seg, state, log_event)
+        seg_events, title_change = await sim.run_segment(db, show, world, segments, seg, state, log_event)
         events.extend(seg_events)
         if title_change is not None:
-            db.flush()
+            await db.flush()
             state["title_change_ids"] = list(state.get("title_change_ids", [])) + [title_change.id]
         state["log"] = list(state.get("log", [])) + events
         if state.pop("refresh_card", False):
-            segments = sim.card_segments(db, show)
+            segments = await sim.card_segments(db, show)
         show.live_state = state
     if seg is None or sim.next_segment(segments, state) is None:
         show.live_state = state
-        result = sim.finish_show(db, show, world, segments, state, log_event, [], [])
+        result = await sim.finish_show(db, show, world, segments, state, log_event, [], [])
         events.extend(e for e in result.get("events", []) if e not in events)
-    db.flush()
-    return view(db, show)
+    await db.flush()
+    return await view(db, show)
 
 
-def _next_match(db: Session, show: ShowDB, state: dict):
-    seg = sim.next_segment(sim.card_segments(db, show), state)
+async def _next_match(db: AsyncSession, show: ShowDB, state: dict):
+    seg = sim.next_segment(await sim.card_segments(db, show), state)
     if seg is None:
         raise LiveShowError("Nothing left to run")
     if seg.segment_type != "match" or not seg.match_id:
         raise LiveShowError("Audibles are for matches, and the next segment isn't one")
-    match = db.get(MatchDB, seg.match_id)
+    match = await db.get(MatchDB, seg.match_id)
     if match is None or match.is_completed:
         raise LiveShowError("The next match has already happened")
     return seg, match
 
 
-def _competitors(db: Session, match_id: str) -> List[MatchParticipantDB]:
-    return list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match_id, MatchParticipantDB.role == "competitor").order_by(MatchParticipantDB.id)).all())
+async def _competitors(db: AsyncSession, match_id: str) -> List[MatchParticipantDB]:
+    return list((await db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match_id, MatchParticipantDB.role == "competitor").order_by(MatchParticipantDB.id))).all())
 
 
-def _name(db: Session, wrestler_id: Optional[str]) -> str:
-    w = db.get(GameWrestlerDB, wrestler_id) if wrestler_id else None
+async def _name(db: AsyncSession, wrestler_id: Optional[str]) -> str:
+    w = await db.get(GameWrestlerDB, wrestler_id) if wrestler_id else None
     return w.name if w else "someone"
 
 
-def call_audible(db: Session, world: WorldDB, show: ShowDB, kind: str,
+async def call_audible(db: AsyncSession, world: WorldDB, show: ShowDB, kind: str,
                  wrestler_id: Optional[str] = None, for_wrestler_id: Optional[str] = None) -> dict:
     """Call an audible on the next match. One per match, three per show."""
-    _require_open(db, show)
+    await _require_open(db, show)
     state = _state(show)
     if state is None:
         raise LiveShowError("This show isn't live")
@@ -135,10 +135,10 @@ def call_audible(db: Session, world: WorldDB, show: ShowDB, kind: str,
     audibles = dict(state.get("audibles") or {})
     if len(audibles) >= MAX_AUDIBLES:
         raise LiveShowError(f"You've used all {MAX_AUDIBLES} audibles for this show")
-    seg, match = _next_match(db, show, state)
+    seg, match = await _next_match(db, show, state)
     if seg.id in audibles:
         raise LiveShowError("You've already called an audible on this match")
-    competitors = _competitors(db, match.id)
+    competitors = await _competitors(db, match.id)
     in_match = {p.wrestler_id for p in competitors}
     entry: Dict = {"kind": kind}
 
@@ -149,40 +149,40 @@ def call_audible(db: Session, world: WorldDB, show: ShowDB, kind: str,
             raise LiveShowError("Pick a wrestler in this match to go over")
         if wrestler_id == match.winner_id:
             raise LiveShowError("That's already the planned finish")
-        old = db.get(GameWrestlerDB, match.winner_id) if match.winner_id else None
+        old = await db.get(GameWrestlerDB, match.winner_id) if match.winner_id else None
         if old is not None:
             old.morale = max(0, (50 if old.morale is None else old.morale) - CHANGE_FINISH_MORALE)
         match.winner_id = wrestler_id
         entry.update(wrestler_id=wrestler_id, was=old.id if old else None,
-                     summary=f"Changed the finish: {_name(db, wrestler_id)} goes over"
+                     summary=f"Changed the finish: {await _name(db, wrestler_id)} goes over"
                      + (f" ({old.name} loses {CHANGE_FINISH_MORALE} morale)" if old else ""))
     else:  # run_in
         if for_wrestler_id not in in_match:
             raise LiveShowError("Pick who the run-in helps")
         if not wrestler_id or wrestler_id in in_match:
             raise LiveShowError("Pick a wrestler who isn't in this match to run in")
-        helper = db.get(GameWrestlerDB, wrestler_id)
-        signed = db.execute(select(ContractDB.id).where(ContractDB.wrestler_id == wrestler_id, ContractDB.federation_id == show.federation_id)).first()
+        helper = await db.get(GameWrestlerDB, wrestler_id)
+        signed = (await db.execute(select(ContractDB.id).where(ContractDB.wrestler_id == wrestler_id, ContractDB.federation_id == show.federation_id))).first()
         if helper is None or helper.world_id != world.id or not signed:
             raise LiveShowError("The run-in has to come from your own roster")
         if helper.is_injured or not helper.is_active:
             raise LiveShowError(f"{helper.name} can't run in tonight")
-        fed = db.get(GameFederationDB, show.federation_id)
+        fed = await db.get(GameFederationDB, show.federation_id)
         if fed is not None:
             if (fed.budget or 0) < RUN_IN_FEE:
                 raise LiveShowError(f"A run-in costs ${RUN_IN_FEE:,} and the budget can't cover it")
             fed.budget = (fed.budget or 0) - RUN_IN_FEE
         match.winner_id = for_wrestler_id
         entry.update(wrestler_id=wrestler_id, for_wrestler_id=for_wrestler_id, fee=RUN_IN_FEE,
-                     summary=f"{helper.name} runs in for {_name(db, for_wrestler_id)} (${RUN_IN_FEE:,})")
+                     summary=f"{helper.name} runs in for {await _name(db, for_wrestler_id)} (${RUN_IN_FEE:,})")
     audibles[seg.id] = entry
     state["audibles"] = audibles
     show.live_state = state
-    db.flush()
-    return view(db, show)
+    await db.flush()
+    return await view(db, show)
 
 
-def react(db: Session, show: ShowDB, user_id: str, segment_id: str, reaction: str) -> dict:
+async def react(db: AsyncSession, show: ShowDB, user_id: str, segment_id: str, reaction: str) -> dict:
     """React to a segment that has run. One reaction per person per segment; a new one replaces it."""
     state = _state(show)
     if state is None:
@@ -201,14 +201,14 @@ def react(db: Session, show: ShowDB, user_id: str, segment_id: str, reaction: st
     counts[reaction] = counts.get(reaction, 0) + 1
     reacted[key] = reaction
     show.live_state = state
-    db.flush()
-    return view(db, show, user_id)
+    await db.flush()
+    return await view(db, show, user_id)
 
 
-def _segment_title(db: Session, seg, names: Dict[str, str]) -> str:
+async def _segment_title(db: AsyncSession, seg, names: Dict[str, str]) -> str:
     if seg.segment_type == "match" and seg.match_id:
-        parts = _competitors(db, seg.match_id)
-        match = db.get(MatchDB, seg.match_id)
+        parts = await _competitors(db, seg.match_id)
+        match = await db.get(MatchDB, seg.match_id)
         sides: Dict = {}
         for p in parts:
             key = p.booked_team if match and match_rules.wins_as_side(match.match_type) and p.booked_team is not None \
@@ -219,25 +219,25 @@ def _segment_title(db: Session, seg, names: Dict[str, str]) -> str:
             title += " (title match)"
         return title
     if seg.segment_type == "promo" and seg.promo_id:
-        promo = db.get(PromoDB, seg.promo_id)
+        promo = await db.get(PromoDB, seg.promo_id)
         if promo is not None:
             return f"Promo: {names.get(promo.wrestler_id, 'Unknown')}"
     return (seg.description or seg.segment_type.replace("_", " ")).strip()[:80] or "Segment"
 
 
-def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
+async def view(db: AsyncSession, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
     """The live night as anyone following it sees it. Planned finishes of unplayed matches stay hidden."""
     state = show.live_state or {}
-    segments = sim.card_segments(db, show)
+    segments = await sim.card_segments(db, show)
     wrestler_ids = set()
     for seg in segments:
         if seg.match_id:
-            wrestler_ids |= {p.wrestler_id for p in _competitors(db, seg.match_id)}
+            wrestler_ids |= {p.wrestler_id for p in await _competitors(db, seg.match_id)}
         if seg.promo_id:
-            promo = db.get(PromoDB, seg.promo_id)
+            promo = await db.get(PromoDB, seg.promo_id)
             if promo is not None:
                 wrestler_ids.add(promo.wrestler_id)
-    names = dict(list(db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.id.in_(wrestler_ids))).all())) if wrestler_ids else {}
+    names = dict(list((await db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.id.in_(wrestler_ids)))).all())) if wrestler_ids else {}
     done = set(state.get("done", []))
     nxt = sim.next_segment(segments, state) if state and not show.is_completed else None
     audibles = state.get("audibles") or {}
@@ -249,7 +249,7 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
             "segment_id": seg.id,
             "position": seg.position,
             "type": seg.segment_type,
-            "title": _segment_title(db, seg, names),
+            "title": await _segment_title(db, seg, names),
             "status": "done" if ran else ("next" if nxt is not None and seg.id == nxt.id else "waiting"),
             "rating": pending_promos.get(seg.id, seg.rating) if ran else None,
             "crowd": seg.crowd_reaction if ran else None,
@@ -259,13 +259,13 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
         }
         if seg.match_id:
             row["entrants"] = [{"wrestler_id": p.wrestler_id, "name": names.get(p.wrestler_id, "Unknown")}
-                               for p in _competitors(db, seg.match_id)]
+                               for p in await _competitors(db, seg.match_id)]
         if ran and seg.match_id:
-            match = db.get(MatchDB, seg.match_id)
+            match = await db.get(MatchDB, seg.match_id)
             if match is not None and match.is_completed:
                 row["winner"] = names.get(match.winner_id) if match.winner_id else None
                 row["finish"] = match.finish_description
-                spots = list(db.scalars(select(MatchEventDB).where(MatchEventDB.match_id == match.id).order_by(MatchEventDB.heat_change.desc(), MatchEventDB.tick).limit(3)).all())
+                spots = list((await db.scalars(select(MatchEventDB).where(MatchEventDB.match_id == match.id).order_by(MatchEventDB.heat_change.desc(), MatchEventDB.tick).limit(3))).all())
                 row["highlights"] = [e.description for e in sorted(spots, key=lambda e: e.tick)]
         rows.append(row)
     if show.is_completed:
@@ -293,12 +293,12 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
     }
 
 
-def bench(db: Session, show: ShowDB) -> List[dict]:
+async def bench(db: AsyncSession, show: ShowDB) -> List[dict]:
     """Who on the promotion's roster could run in on the next match: fit, active, and not in it."""
     state = show.live_state or {}
-    seg = sim.next_segment(sim.card_segments(db, show), state) if state else None
-    busy = {p.wrestler_id for p in _competitors(db, seg.match_id)} if seg is not None and seg.match_id else set()
-    rows = list(db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == show.federation_id, GameWrestlerDB.world_id == show.world_id, GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_injured.is_(False)).order_by(GameWrestlerDB.name)).all())
+    seg = sim.next_segment(await sim.card_segments(db, show), state) if state else None
+    busy = {p.wrestler_id for p in await _competitors(db, seg.match_id)} if seg is not None and seg.match_id else set()
+    rows = list((await db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == show.federation_id, GameWrestlerDB.world_id == show.world_id, GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_injured.is_(False)).order_by(GameWrestlerDB.name))).all())
     seen, out = set(), []
     for wid, name in rows:
         if wid in busy or wid in seen:
@@ -308,14 +308,14 @@ def bench(db: Session, show: ShowDB) -> List[dict]:
     return out
 
 
-def tonight(db: Session, world: WorldDB, federation_id: Optional[str]) -> List[dict]:
+async def tonight(db: AsyncSession, world: WorldDB, federation_id: Optional[str]) -> List[dict]:
     """Shows that are live or could go live now: on or before today and not yet run."""
     stmt = select(ShowDB).where(
         ShowDB.world_id == world.id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
         ShowDB.game_date <= world.current_game_date,
     )
     out = []
-    for show in db.scalars(stmt.order_by(ShowDB.game_date, ShowDB.created_at)).all():
+    for show in (await db.scalars(stmt.order_by(ShowDB.game_date, ShowDB.created_at))).all():
         live = bool(show.live_state)
         yours = federation_id is not None and show.federation_id == federation_id
         if not live and not yours:
@@ -325,7 +325,7 @@ def tonight(db: Session, world: WorldDB, federation_id: Optional[str]) -> List[d
     return out
 
 
-def narrative_logger(db: Session, world: WorldDB) -> Callable:
+def narrative_logger(db: AsyncSession, world: WorldDB) -> Callable:
     """A ``log_event`` for steps run outside the day's tick, written like the ticker's."""
     from models.show_models import GameNarrativeLogDB
 

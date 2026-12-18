@@ -18,12 +18,12 @@ from __future__ import annotations
 
 import random
 
-from sqlalchemy.orm import Session
 
 from models.game_models import (
     GameWrestlerDB, WrestlerStatsDB, ShowDB, ShowSegmentDB, StorylineDB,
 )
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 ANGLE_KINDS = {"backstage", "interview", "attack"}
 SEGMENT_TYPE = {"backstage": "backstage", "interview": "interview", "attack": "angle"}
@@ -58,7 +58,7 @@ def validate(kind: str, wrestler_id: str | None, target_id: str | None) -> None:
         raise ValueError("An angle needs two different wrestlers")
 
 
-def add_to_card(db: Session, show: ShowDB, kind: str, wrestler: GameWrestlerDB,
+async def add_to_card(db: AsyncSession, show: ShowDB, kind: str, wrestler: GameWrestlerDB,
                 target: GameWrestlerDB | None, *, position: int,
                 description: str | None = None,
                 booked_by_federation_id: str | None = None) -> ShowSegmentDB:
@@ -72,20 +72,20 @@ def add_to_card(db: Session, show: ShowDB, kind: str, wrestler: GameWrestlerDB,
         booked_by_federation_id=booked_by_federation_id,
     )
     db.add(seg)
-    db.flush()
+    await db.flush()
     return seg
 
 
-def _talent(db: Session, w: GameWrestlerDB) -> float:
-    stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == w.id)).first()
+async def _talent(db: AsyncSession, w: GameWrestlerDB) -> float:
+    stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == w.id))).first()
     charisma = stats.charisma if stats and stats.charisma is not None else 50
     mic = stats.mic_skill if stats and stats.mic_skill is not None else 50
     pop = w.popularity if w.popularity is not None else 50
     return 0.4 * charisma + 0.35 * mic + 0.25 * pop
 
 
-def rate(db: Session, kind: str, a: GameWrestlerDB, b: GameWrestlerDB | None, feud_heat: int) -> float:
-    talents = [_talent(db, a)] + ([_talent(db, b)] if b else [])
+async def rate(db: AsyncSession, kind: str, a: GameWrestlerDB, b: GameWrestlerDB | None, feud_heat: int) -> float:
+    talents = [await _talent(db, a)] + ([await _talent(db, b)] if b else [])
     base = sum(talents) / len(talents)               # 0-100
     rating = 1.0 + base / 33.0                        # 50 -> ~2.5, 80 -> ~3.4
     rating += feud_heat / 100.0                       # a hot feud adds up to a star
@@ -95,20 +95,20 @@ def rate(db: Session, kind: str, a: GameWrestlerDB, b: GameWrestlerDB | None, fe
     return round(max(1.0, min(5.0, rating)), 2)
 
 
-def run(db: Session, seg: ShowSegmentDB, show: ShowDB, game_date: str, log_event) -> tuple[float, list[str]]:
+async def run(db: AsyncSession, seg: ShowSegmentDB, show: ShowDB, game_date: str, log_event) -> tuple[float, list[str]]:
     """Run an angle segment. Returns (rating, event lines)."""
     from game_service import storyline_service as sl_svc
     cast = seg.angle or {}
     kind = cast.get("kind") or KIND_FOR_SEGMENT.get(seg.segment_type, "interview")
-    a = db.get(GameWrestlerDB, cast.get("wrestler_id")) if cast.get("wrestler_id") else None
-    b = db.get(GameWrestlerDB, cast.get("target_wrestler_id")) if cast.get("target_wrestler_id") else None
+    a = await db.get(GameWrestlerDB, cast.get("wrestler_id")) if cast.get("wrestler_id") else None
+    b = await db.get(GameWrestlerDB, cast.get("target_wrestler_id")) if cast.get("target_wrestler_id") else None
     if a is None:
         seg.is_completed = True
         seg.rating = 1.0
         return 1.0, []
 
-    feud = sl_svc._find_storyline_between(db, a.id, b.id, show.world_id) if b else None
-    rating = rate(db, kind, a, b, feud.heat if feud else 0)
+    feud = await sl_svc._find_storyline_between(db, a.id, b.id, show.world_id) if b else None
+    rating = await rate(db, kind, a, b, feud.heat if feud else 0)
     lines = [seg.description or describe(kind, a, b)]
 
     if kind == "attack" and b is not None:
@@ -117,10 +117,10 @@ def run(db: Session, seg: ShowSegmentDB, show: ShowDB, game_date: str, log_event
     if b is not None:
         heat = round(FEUD_HEAT[kind] * (0.5 + rating / 5))
         if feud is not None:
-            sl_svc.progress_storyline(db, feud, kind, heat)
+            await sl_svc.progress_storyline(db, feud, kind, heat)
         # A legend is only in town for one night, so they start no new feud.
         elif (cast.get("surprise") or {}).get("type") != "legend" and random.random() < NEW_FEUD_CHANCE[kind]:
-            feud = sl_svc.create_storyline(
+            feud = await sl_svc.create_storyline(
                 db, show.world_id, show.federation_id, [a.id, b.id],
                 storyline_type="feud", game_date=game_date,
             )
@@ -137,14 +137,14 @@ def run(db: Session, seg: ShowSegmentDB, show: ShowDB, game_date: str, log_event
     return rating, lines
 
 
-def npc_angle_for_card(db: Session, show: ShowDB, booked_ids: set[str]) -> tuple | None:
+async def npc_angle_for_card(db: AsyncSession, show: ShowDB, booked_ids: set[str]) -> tuple | None:
     """The hottest feud whose two sides aren't already in a match tonight: (kind, a, b)."""
-    feuds = list(db.scalars(select(StorylineDB).where(StorylineDB.federation_id == show.federation_id, StorylineDB.status.in_(["active", "climax"]), StorylineDB.storyline_type.in_(sl_kinds())).order_by(StorylineDB.heat.desc())).all())
+    feuds = list((await db.scalars(select(StorylineDB).where(StorylineDB.federation_id == show.federation_id, StorylineDB.status.in_(["active", "climax"]), StorylineDB.storyline_type.in_(sl_kinds())).order_by(StorylineDB.heat.desc()))).all())
     for feud in feuds:
         ids = [p.wrestler_id for p in feud.participants[:2]]
         if len(ids) < 2 or set(ids) & booked_ids:
             continue
-        a, b = db.get(GameWrestlerDB, ids[0]), db.get(GameWrestlerDB, ids[1])
+        a, b = await db.get(GameWrestlerDB, ids[0]), await db.get(GameWrestlerDB, ids[1])
         if a is None or b is None or a.is_injured or b.is_injured:
             continue
         kind = "attack" if feud.status == "climax" else "backstage"

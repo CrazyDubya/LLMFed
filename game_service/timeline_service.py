@@ -13,7 +13,6 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy.orm import Session
 
 from game_service.memory_service import DRAW_FINISHES
 from game_service.snapshot_service import LINEAGE_KEY
@@ -33,6 +32,7 @@ from models.game_models import (
     WorldDB,
 )
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 MATCHED_BY_LINEAGE = "lineage"
 MATCHED_BY_NAME = "name"
@@ -73,11 +73,11 @@ class _Side:
         return self.names[table].get(local_id, default) if local_id else default
 
 
-def _load_side(db: Session, world: WorldDB, matched_by: str, origin_id: str) -> _Side:
+async def _load_side(db: AsyncSession, world: WorldDB, matched_by: str, origin_id: str) -> _Side:
     side = _Side(world)
     lineage = lineage_of(world)
     for table, model in _TABLE_MODELS.items():
-        rows = list(db.execute(select(model.id, model.name).where(model.world_id == world.id)).all())
+        rows = list((await db.execute(select(model.id, model.name).where(model.world_id == world.id))).all())
         side.names[table] = {row_id: name for row_id, name in rows}
         if matched_by == MATCHED_BY_NAME:
             counts = Counter(name for _, name in rows)
@@ -128,10 +128,10 @@ def _since(stmt, column, since: Optional[str]):
 # Sections
 # ---------------------------------------------------------------------------
 
-def _champions(db: Session, a: _Side, b: _Side) -> List[Dict[str, Any]]:
+async def _champions(db: AsyncSession, a: _Side, b: _Side) -> List[Dict[str, Any]]:
     by_key: Dict[str, Dict[str, Any]] = {}
     for label, side in (("a", a), ("b", b)):
-        for title in db.scalars(select(ChampionshipDB).where(ChampionshipDB.world_id == side.world.id, ChampionshipDB.is_active)):
+        for title in await db.scalars(select(ChampionshipDB).where(ChampionshipDB.world_id == side.world.id, ChampionshipDB.is_active)):
             row = by_key.setdefault(side.key("championships", title.id),
                                     {"title": title.name, "a": None, "b": None,
                                      "in_a": False, "in_b": False})
@@ -144,36 +144,36 @@ def _champions(db: Session, a: _Side, b: _Side) -> List[Dict[str, Any]]:
     return sorted(rows, key=lambda r: (r["same"], r["title"]))
 
 
-def _title_changes(db: Session, side: _Side, since: Optional[str]) -> List[Dict[str, str]]:
+async def _title_changes(db: AsyncSession, side: _Side, since: Optional[str]) -> List[Dict[str, str]]:
     stmt = (select(ChampionshipHistoryDB, ChampionshipDB.name)
             .join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id)
             .where(ChampionshipDB.world_id == side.world.id))
     stmt = _since(stmt, ChampionshipHistoryDB.reign_start, since)
     return [{"date": reign.reign_start, "title": title,
              "champion": side.name("game_wrestlers", reign.wrestler_id)}
-            for reign, title in db.execute(stmt.order_by(ChampionshipHistoryDB.reign_start,
-                                                         ChampionshipHistoryDB.id)).all()]
+            for reign, title in (await db.execute(stmt.order_by(ChampionshipHistoryDB.reign_start,
+                                                         ChampionshipHistoryDB.id))).all()]
 
 
-def _most_popular(db: Session, side: _Side) -> List[Dict[str, Any]]:
-    rows = (list(db.execute(select(GameWrestlerDB.name, GameWrestlerDB.popularity).where(GameWrestlerDB.world_id == side.world.id, GameWrestlerDB.is_active).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.name).limit(TOP_POPULAR)).all()))
+async def _most_popular(db: AsyncSession, side: _Side) -> List[Dict[str, Any]]:
+    rows = (list((await db.execute(select(GameWrestlerDB.name, GameWrestlerDB.popularity).where(GameWrestlerDB.world_id == side.world.id, GameWrestlerDB.is_active).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.name).limit(TOP_POPULAR))).all()))
     return [{"name": name, "popularity": popularity or 0} for name, popularity in rows]
 
 
-def _feuds(db: Session, side: _Side) -> List[Dict[str, Any]]:
-    feuds = (list(db.scalars(select(StorylineDB).where(StorylineDB.world_id == side.world.id, StorylineDB.storyline_type == "feud", StorylineDB.status == "active").order_by(StorylineDB.heat.desc(), StorylineDB.name)).all()))
+async def _feuds(db: AsyncSession, side: _Side) -> List[Dict[str, Any]]:
+    feuds = (list((await db.scalars(select(StorylineDB).where(StorylineDB.world_id == side.world.id, StorylineDB.storyline_type == "feud", StorylineDB.status == "active").order_by(StorylineDB.heat.desc(), StorylineDB.name))).all()))
     if not feuds:
         return []
     people: Dict[str, List[str]] = defaultdict(list)
-    for part in (db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id.in_([f.id for f in feuds]), StorylineParticipantDB.left_date.is_(None)).order_by(StorylineParticipantDB.id))):
+    for part in (await db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id.in_([f.id for f in feuds]), StorylineParticipantDB.left_date.is_(None)).order_by(StorylineParticipantDB.id))):
         people[part.storyline_id].append(side.name("game_wrestlers", part.wrestler_id))
     return [{"name": f.name, "heat": f.heat or 0, "wrestlers": people[f.id]} for f in feuds]
 
 
-def _federations(db: Session, a: _Side, b: _Side) -> List[Dict[str, Any]]:
+async def _federations(db: AsyncSession, a: _Side, b: _Side) -> List[Dict[str, Any]]:
     by_key: Dict[str, Dict[str, Any]] = {}
     for label, side in (("a", a), ("b", b)):
-        for fed in db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == side.world.id, GameFederationDB.is_active)):
+        for fed in await db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == side.world.id, GameFederationDB.is_active)):
             row = by_key.setdefault(side.key("game_federations", fed.id),
                                     {"name": fed.name, "a": None, "b": None})
             row[label] = {"budget": fed.budget or 0, "momentum": fed.momentum or 0,
@@ -200,7 +200,7 @@ def _result(winners: List[str], losers: List[str]) -> str:
     return f"{join(winners)} beat {join(losers)}" if losers else f"{join(winners)} won"
 
 
-def _bouts(db: Session, side: _Side, since: Optional[str]) -> List[_Bout]:
+async def _bouts(db: AsyncSession, side: _Side, since: Optional[str]) -> List[_Bout]:
     stmt = (select(MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB.position)
             .join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id)
             .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
@@ -209,8 +209,8 @@ def _bouts(db: Session, side: _Side, since: Optional[str]) -> List[_Bout]:
                    MatchParticipantDB.role == "competitor"))
     stmt = _since(stmt, ShowDB.game_date, since)
     grouped: Dict[str, Tuple[MatchDB, ShowDB, int, List[MatchParticipantDB]]] = {}
-    for match, part, show, position in db.execute(stmt.order_by(ShowDB.game_date, ShowSegmentDB.position,
-                                                                MatchDB.id, MatchParticipantDB.id)).all():
+    for match, part, show, position in (await db.execute(stmt.order_by(ShowDB.game_date, ShowSegmentDB.position,
+                                                                MatchDB.id, MatchParticipantDB.id))).all():
         grouped.setdefault(match.id, (match, show, position or 0, []))[3].append(part)
     bouts = []
     for match, show, position, parts in grouped.values():
@@ -313,16 +313,16 @@ def _first_divergence(bouts_a: List[_Bout], bouts_b: List[_Bout]) -> Optional[Di
     return None
 
 
-def _big_moments(db: Session, a: _Side, b: _Side, since: Optional[str]) -> Dict[str, List[Dict]]:
-    def moments(side: _Side) -> List[Dict[str, Any]]:
+async def _big_moments(db: AsyncSession, a: _Side, b: _Side, since: Optional[str]) -> Dict[str, List[Dict]]:
+    async def moments(side: _Side) -> List[Dict[str, Any]]:
         stmt = (select(GameNarrativeLogDB.game_date, GameNarrativeLogDB.description)
                 .where(GameNarrativeLogDB.world_id == side.world.id,
                        GameNarrativeLogDB.importance >= BIG_MOMENT))
         stmt = _since(stmt, GameNarrativeLogDB.game_date, since)
         return [{"date": day, "description": text}
-                for day, text in db.execute(stmt.order_by(GameNarrativeLogDB.game_date, GameNarrativeLogDB.id)).all()]
+                for day, text in (await db.execute(stmt.order_by(GameNarrativeLogDB.game_date, GameNarrativeLogDB.id))).all()]
 
-    ma, mb = moments(a), moments(b)
+    ma, mb = await moments(a), await moments(b)
     texts_a = {m["description"] for m in ma}
     texts_b = {m["description"] for m in mb}
     return {"only_in_a": [m for m in ma if m["description"] not in texts_b][:MAX_MOMENTS],
@@ -363,18 +363,18 @@ def recap_text(result: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def compare_worlds(db: Session, world_a_id: str, world_b_id: str) -> Dict[str, Any]:
+async def compare_worlds(db: AsyncSession, world_a_id: str, world_b_id: str) -> Dict[str, Any]:
     if world_a_id == world_b_id:
         raise ValueError("Pick two different worlds to compare")
-    world_a = db.get(WorldDB, world_a_id)
-    world_b = db.get(WorldDB, world_b_id)
+    world_a = await db.get(WorldDB, world_a_id)
+    world_b = await db.get(WorldDB, world_b_id)
     if world_a is None or world_b is None:
         raise LookupError("World not found")
 
     origin = origin_of(world_a)
     matched_by = MATCHED_BY_LINEAGE if origin == origin_of(world_b) else MATCHED_BY_NAME
-    a = _load_side(db, world_a, matched_by, origin)
-    b = _load_side(db, world_b, matched_by, origin)
+    a = await _load_side(db, world_a, matched_by, origin)
+    b = await _load_side(db, world_b, matched_by, origin)
     since = split_date(world_a, world_b)
 
     warnings = []
@@ -385,7 +385,7 @@ def compare_worlds(db: Session, world_a_id: str, world_b_id: str) -> Dict[str, A
             warnings.append("Some names are used more than once in a world, so those rows "
                             "may be matched to the wrong one.")
 
-    bouts_a, bouts_b = _bouts(db, a, since), _bouts(db, b, since)
+    bouts_a, bouts_b = await _bouts(db, a, since), await _bouts(db, b, since)
     result = {
         "world_a": {"id": world_a.id, "name": world_a.name, "game_date": world_a.current_game_date},
         "world_b": {"id": world_b.id, "name": world_b.name, "game_date": world_b.current_game_date},
@@ -394,25 +394,25 @@ def compare_worlds(db: Session, world_a_id: str, world_b_id: str) -> Dict[str, A
         "split_date": since,
         "warnings": warnings,
         "first_divergence": _first_divergence(bouts_a, bouts_b),
-        "champions": _champions(db, a, b),
-        "title_changes": {"a": _title_changes(db, a, since), "b": _title_changes(db, b, since)},
-        "most_popular": {"a": _most_popular(db, a), "b": _most_popular(db, b)},
-        "feuds": {"a": _feuds(db, a), "b": _feuds(db, b)},
-        "federations": _federations(db, a, b),
+        "champions": await _champions(db, a, b),
+        "title_changes": {"a": await _title_changes(db, a, since), "b": await _title_changes(db, b, since)},
+        "most_popular": {"a": await _most_popular(db, a), "b": await _most_popular(db, b)},
+        "feuds": {"a": await _feuds(db, a), "b": await _feuds(db, b)},
+        "federations": await _federations(db, a, b),
         "records": _records(a, b, bouts_a, bouts_b),
-        "big_moments": _big_moments(db, a, b, since),
+        "big_moments": await _big_moments(db, a, b, since),
     }
     result["recap"] = recap_text(result)
     return result
 
 
-def related_timelines(db: Session, user_id: str, world_id: str) -> List[Dict[str, Any]]:
+async def related_timelines(db: AsyncSession, user_id: str, world_id: str) -> List[Dict[str, Any]]:
     """The user's other worlds, those sharing this world's first world first."""
-    world = db.get(WorldDB, world_id)
+    world = await db.get(WorldDB, world_id)
     if world is None:
         raise LookupError("World not found")
     origin = origin_of(world)
-    rows = (list(db.scalars(select(WorldDB).join(PlayerDB, PlayerDB.world_id == WorldDB.id).where(PlayerDB.user_id == user_id, WorldDB.id != world_id).distinct()).all()))
+    rows = (list((await db.scalars(select(WorldDB).join(PlayerDB, PlayerDB.world_id == WorldDB.id).where(PlayerDB.user_id == user_id, WorldDB.id != world_id).distinct())).all()))
     out = []
     for other in rows:
         lineage = lineage_of(other) or {}

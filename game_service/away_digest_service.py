@@ -25,7 +25,8 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import or_, func, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from game_service import league_clock, llm_policy
 from models.core_models import PlayerDB, WorldDB
@@ -64,26 +65,26 @@ def _mark(player: PlayerDB, tick) -> None:
     player.away_digest = None
 
 
-def mark_seen_for(db: Session, world_id: str, tick: int, user_id: str) -> None:
+async def mark_seen_for(db: AsyncSession, world_id: str, tick: int, user_id: str) -> None:
     """Mark the user's player in this world as caught up to ``tick``, if they have one."""
-    player = db.scalars(select(PlayerDB).where(PlayerDB.world_id == world_id, PlayerDB.user_id == user_id)).one_or_none()
+    player = (await db.scalars(select(PlayerDB).where(PlayerDB.world_id == world_id, PlayerDB.user_id == user_id))).one_or_none()
     if player is not None:
         _mark(player, tick)
 
 
-def _names(db: Session, ids) -> Dict[str, str]:
+async def _names(db: AsyncSession, ids) -> Dict[str, str]:
     ids = {i for i in ids if i}
     if not ids:
         return {}
-    return dict(list(db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.id.in_(ids))).all()))
+    return dict(list((await db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.id.in_(ids)))).all()))
 
 
 def _money(amount: Optional[float]) -> str:
     return f"${amount:,.0f}" if amount is not None else "an unknown sum"
 
 
-def _show_lines(db: Session, world_id: str, federation_id: str, since: str, until: str) -> List[str]:
-    shows = list(db.scalars(select(ShowDB).where(ShowDB.world_id == world_id, ShowDB.federation_id == federation_id, ShowDB.is_completed.is_(True), ShowDB.game_date > since, ShowDB.game_date <= until).order_by(ShowDB.game_date, ShowDB.id)).all())
+async def _show_lines(db: AsyncSession, world_id: str, federation_id: str, since: str, until: str) -> List[str]:
+    shows = list((await db.scalars(select(ShowDB).where(ShowDB.world_id == world_id, ShowDB.federation_id == federation_id, ShowDB.is_completed.is_(True), ShowDB.game_date > since, ShowDB.game_date <= until).order_by(ShowDB.game_date, ShowDB.id))).all())
     lines = []
     for show in shows:
         parts = [f"{show.name} on {show.game_date}"]
@@ -95,8 +96,8 @@ def _show_lines(db: Session, world_id: str, federation_id: str, since: str, unti
     return lines
 
 
-def _match_lines(db: Session, world_id: str, wrestler_id: str, since: str, until: str) -> List[str]:
-    rows = list(db.execute(select(MatchDB, ShowDB, MatchParticipantDB).options(selectinload(MatchDB.participants)).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id).where(MatchDB.world_id == world_id, MatchDB.is_completed.is_(True), MatchParticipantDB.wrestler_id == wrestler_id, MatchParticipantDB.role == "competitor", ShowDB.game_date > since, ShowDB.game_date <= until).order_by(ShowDB.game_date, MatchDB.id)).all())
+async def _match_lines(db: AsyncSession, world_id: str, wrestler_id: str, since: str, until: str) -> List[str]:
+    rows = list((await db.execute(select(MatchDB, ShowDB, MatchParticipantDB).options(selectinload(MatchDB.participants)).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id).where(MatchDB.world_id == world_id, MatchDB.is_completed.is_(True), MatchParticipantDB.wrestler_id == wrestler_id, MatchParticipantDB.role == "competitor", ShowDB.game_date > since, ShowDB.game_date <= until).order_by(ShowDB.game_date, MatchDB.id))).all())
     opponents: Dict[str, List[str]] = {}
     for match, _show, participant in rows:
         opponents[match.id] = [
@@ -104,7 +105,7 @@ def _match_lines(db: Session, world_id: str, wrestler_id: str, since: str, until
             if other.role == "competitor" and other.wrestler_id != wrestler_id
             and (participant.team is None or other.team != participant.team)
         ]
-    names = _names(db, [w for ws in opponents.values() for w in ws])
+    names = await _names(db, [w for ws in opponents.values() for w in ws])
     lines = []
     for match, show, participant in rows:
         against = " and ".join(names.get(w, "someone") for w in opponents[match.id]) or "the field"
@@ -119,10 +120,10 @@ def _match_lines(db: Session, world_id: str, wrestler_id: str, since: str, until
     return lines
 
 
-def _lost_lines(db: Session, world_id: str, federation_id: str, since: str, until: str) -> List[str]:
-    renewals = list(db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.world_id == world_id, ContractRenewalDB.federation_id == federation_id, ContractRenewalDB.status.in_(("walked", "lapsed")), ContractRenewalDB.closed_date > since, ContractRenewalDB.closed_date <= until).order_by(ContractRenewalDB.closed_date, ContractRenewalDB.id)).all())
-    offers = list(db.scalars(select(TalentOfferDB).where(TalentOfferDB.world_id == world_id, TalentOfferDB.federation_id == federation_id, TalentOfferDB.status.in_(("rejected", "expired")), or_(TalentOfferDB.expires_date.is_(None), TalentOfferDB.expires_date > since), TalentOfferDB.offered_date <= until, or_(TalentOfferDB.offered_date > since, TalentOfferDB.expires_date <= until)).order_by(TalentOfferDB.offered_date, TalentOfferDB.id)).all())
-    names = _names(db, [r.wrestler_id for r in renewals] + [o.wrestler_id for o in offers])
+async def _lost_lines(db: AsyncSession, world_id: str, federation_id: str, since: str, until: str) -> List[str]:
+    renewals = list((await db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.world_id == world_id, ContractRenewalDB.federation_id == federation_id, ContractRenewalDB.status.in_(("walked", "lapsed")), ContractRenewalDB.closed_date > since, ContractRenewalDB.closed_date <= until).order_by(ContractRenewalDB.closed_date, ContractRenewalDB.id))).all())
+    offers = list((await db.scalars(select(TalentOfferDB).where(TalentOfferDB.world_id == world_id, TalentOfferDB.federation_id == federation_id, TalentOfferDB.status.in_(("rejected", "expired")), or_(TalentOfferDB.expires_date.is_(None), TalentOfferDB.expires_date > since), TalentOfferDB.offered_date <= until, or_(TalentOfferDB.offered_date > since, TalentOfferDB.expires_date <= until)).order_by(TalentOfferDB.offered_date, TalentOfferDB.id))).all())
+    names = await _names(db, [r.wrestler_id for r in renewals] + [o.wrestler_id for o in offers])
     lines = []
     for row in renewals:
         name = names.get(row.wrestler_id, "A wrestler")
@@ -137,14 +138,14 @@ def _lost_lines(db: Session, world_id: str, federation_id: str, since: str, unti
     return lines
 
 
-def _waiting_lines(db: Session, world_id: str, player: PlayerDB, today: str) -> List[str]:
+async def _waiting_lines(db: AsyncSession, world_id: str, player: PlayerDB, today: str) -> List[str]:
     lines = []
     if player.federation_id:
         fed_id = player.federation_id
-        renewals = list(db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.world_id == world_id, ContractRenewalDB.federation_id == fed_id, ContractRenewalDB.status.in_(RENEWAL_YOUR_MOVE)).order_by(ContractRenewalDB.deadline, ContractRenewalDB.id)).all())
-        requests = (db.scalar(select(func.count()).select_from(WrestlerIntentDB).where(WrestlerIntentDB.world_id == world_id, WrestlerIntentDB.federation_id == fed_id, WrestlerIntentDB.status == "pending")) or 0)
-        promises = list(db.scalars(select(BackstageTalkDB).where(BackstageTalkDB.world_id == world_id, BackstageTalkDB.federation_id == fed_id, BackstageTalkDB.promise_status == "open", BackstageTalkDB.promise_deadline <= _date_plus(today, PROMISE_SOON_DAYS)).order_by(BackstageTalkDB.promise_deadline, BackstageTalkDB.id)).all())
-        names = _names(db, [r.wrestler_id for r in renewals] + [p.wrestler_id for p in promises])
+        renewals = list((await db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.world_id == world_id, ContractRenewalDB.federation_id == fed_id, ContractRenewalDB.status.in_(RENEWAL_YOUR_MOVE)).order_by(ContractRenewalDB.deadline, ContractRenewalDB.id))).all())
+        requests = (await db.scalar(select(func.count()).select_from(WrestlerIntentDB).where(WrestlerIntentDB.world_id == world_id, WrestlerIntentDB.federation_id == fed_id, WrestlerIntentDB.status == "pending")) or 0)
+        promises = list((await db.scalars(select(BackstageTalkDB).where(BackstageTalkDB.world_id == world_id, BackstageTalkDB.federation_id == fed_id, BackstageTalkDB.promise_status == "open", BackstageTalkDB.promise_deadline <= _date_plus(today, PROMISE_SOON_DAYS)).order_by(BackstageTalkDB.promise_deadline, BackstageTalkDB.id))).all())
+        names = await _names(db, [r.wrestler_id for r in renewals] + [p.wrestler_id for p in promises])
         for row in renewals:
             what = "answered your offer" if row.status == "countered" else "is ready to talk about a new deal"
             lines.append(f"{names.get(row.wrestler_id, 'A wrestler')} {what}. Their contract ends on {row.deadline}.")
@@ -154,15 +155,15 @@ def _waiting_lines(db: Session, world_id: str, player: PlayerDB, today: str) -> 
             what = "a title shot" if talk.promise_kind == "title_shot" else "a match"
             lines.append(f"You promised {names.get(talk.wrestler_id, 'a wrestler')} {what} by {talk.promise_deadline}.")
     if player.wrestler_id:
-        offers = list(db.execute(select(TalentOfferDB, GameFederationDB.name).join(GameFederationDB, GameFederationDB.id == TalentOfferDB.federation_id).where(TalentOfferDB.world_id == world_id, TalentOfferDB.wrestler_id == player.wrestler_id, TalentOfferDB.status == "pending").order_by(TalentOfferDB.offered_date, TalentOfferDB.id)).all())
+        offers = list((await db.execute(select(TalentOfferDB, GameFederationDB.name).join(GameFederationDB, GameFederationDB.id == TalentOfferDB.federation_id).where(TalentOfferDB.world_id == world_id, TalentOfferDB.wrestler_id == player.wrestler_id, TalentOfferDB.status == "pending").order_by(TalentOfferDB.offered_date, TalentOfferDB.id))).all())
         for offer, fed_name in offers:
             until = f", open until {offer.expires_date}" if offer.expires_date else ""
             lines.append(f"{fed_name} offered you {_money(offer.salary_offered)} a week{until}.")
     return lines
 
 
-def _rival_lines(db: Session, world_id: str, mine: set, since_tick: int, until_tick: int) -> List[str]:
-    logs = list(db.scalars(select(GameNarrativeLogDB).where(GameNarrativeLogDB.world_id == world_id, GameNarrativeLogDB.tick > since_tick, GameNarrativeLogDB.tick <= until_tick, GameNarrativeLogDB.importance >= RIVAL_IMPORTANCE).order_by(GameNarrativeLogDB.importance.desc(), GameNarrativeLogDB.tick.desc(), GameNarrativeLogDB.id)).all())
+async def _rival_lines(db: AsyncSession, world_id: str, mine: set, since_tick: int, until_tick: int) -> List[str]:
+    logs = list((await db.scalars(select(GameNarrativeLogDB).where(GameNarrativeLogDB.world_id == world_id, GameNarrativeLogDB.tick > since_tick, GameNarrativeLogDB.tick <= until_tick, GameNarrativeLogDB.importance >= RIVAL_IMPORTANCE).order_by(GameNarrativeLogDB.importance.desc(), GameNarrativeLogDB.tick.desc(), GameNarrativeLogDB.id))).all())
     lines = []
     for log in logs:
         involved = set(log.involved_entities or [])
@@ -172,11 +173,11 @@ def _rival_lines(db: Session, world_id: str, mine: set, since_tick: int, until_t
     return lines
 
 
-def _mine(db: Session, world_id: str, player: PlayerDB) -> set:
+async def _mine(db: AsyncSession, world_id: str, player: PlayerDB) -> set:
     """The ids a narrative line names when it's about this player."""
     ids = {player.federation_id, player.wrestler_id}
     if player.federation_id:
-        ids |= {wid for (wid,) in db.execute(select(ContractDB.wrestler_id).where(ContractDB.federation_id == player.federation_id, ContractDB.status == "active"))}
+        ids |= {wid for (wid,) in await db.execute(select(ContractDB.wrestler_id).where(ContractDB.federation_id == player.federation_id, ContractDB.status == "active"))}
     ids.discard(None)
     return ids
 
@@ -226,7 +227,7 @@ def _ai_opener(days: int, sections: Dict[str, Dict[str, Any]], fallback: str) ->
     return text, text != fallback
 
 
-def build(db: Session, world: WorldDB, player: PlayerDB) -> Dict[str, Any]:
+async def build(db: AsyncSession, world: WorldDB, player: PlayerDB) -> Dict[str, Any]:
     """The digest since the player's last-seen tick. Changes nothing but its own cache."""
     if player.last_seen_tick is None or player.last_seen_tick > (world.current_tick or 0):
         # First look, or the world was rewound past it: they are caught up as of now.
@@ -247,19 +248,19 @@ def build(db: Session, world: WorldDB, player: PlayerDB) -> Dict[str, Any]:
 
     promoter = bool(player.federation_id)
     if promoter:
-        results = _show_lines(db, world.id, player.federation_id, since, today)
-        lost = _lost_lines(db, world.id, player.federation_id, since, today)
+        results = await _show_lines(db, world.id, player.federation_id, since, today)
+        lost = await _lost_lines(db, world.id, player.federation_id, since, today)
     elif player.wrestler_id:
-        results = _match_lines(db, world.id, player.wrestler_id, since, today)
+        results = await _match_lines(db, world.id, player.wrestler_id, since, today)
         lost = []
     else:
         results, lost = [], []
     sections = {
         "results": _capped(results),
         "lost": _capped(lost),
-        "waiting": _capped(_waiting_lines(db, world.id, player, today)),
-        "rivals": _capped(_rival_lines(db, world.id, _mine(db, world.id, player), since_tick, until_tick)),
-        "done_for_you": _capped(league_clock.log_lines(db, world.id, player.federation_id, since_tick, until_tick)
+        "waiting": _capped(await _waiting_lines(db, world.id, player, today)),
+        "rivals": _capped(await _rival_lines(db, world.id, await _mine(db, world.id, player), since_tick, until_tick)),
+        "done_for_you": _capped(await league_clock.log_lines(db, world.id, player.federation_id, since_tick, until_tick)
                                 if promoter else []),
     }
     fallback = _template_opener(days, sections, promoter)
@@ -267,7 +268,7 @@ def build(db: Session, world: WorldDB, player: PlayerDB) -> Dict[str, Any]:
     if cached.get("since_tick") == since_tick and cached.get("until_tick") == until_tick and cached.get("opener"):
         opener, by_ai = cached["opener"], bool(cached.get("written_by_ai"))
     else:
-        with llm_policy.world_scope(db, world):
+        async with llm_policy.world_scope(db, world):
             opener, by_ai = _ai_opener(days, sections, fallback)
         player.away_digest = {"since_tick": since_tick, "until_tick": until_tick,
                               "opener": opener, "written_by_ai": by_ai}

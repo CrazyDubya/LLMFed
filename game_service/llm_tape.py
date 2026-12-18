@@ -29,7 +29,7 @@ import contextvars
 import hashlib
 import json
 import re
-from contextlib import contextmanager
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
@@ -81,16 +81,16 @@ def chain(world) -> List[str]:
     return worlds
 
 
-def _load(db, worlds: List[str], seed: int, tick: int) -> Dict[Tuple[str, int], Optional[str]]:
+async def _load(db, worlds: List[str], seed: int, tick: int) -> Dict[Tuple[str, int], Optional[str]]:
     rank = {wid: i for i, wid in enumerate(worlds)}
     best: Dict[Tuple[str, int], Tuple[int, Optional[str]]] = {}
-    rows = db.execute(
+    rows = (await db.execute(
         select(
             LLMTapeDB.world_id, LLMTapeDB.prompt_key, LLMTapeDB.occurrence, LLMTapeDB.content,
         ).where(
             LLMTapeDB.world_id.in_(worlds), LLMTapeDB.seed == seed, LLMTapeDB.tick == tick,
         )
-    ).all()
+    )).all()
     for wid, key, n, content in rows:
         slot = (key, n)
         if slot not in best or rank[wid] < best[slot][0]:
@@ -98,14 +98,14 @@ def _load(db, worlds: List[str], seed: int, tick: int) -> Dict[Tuple[str, int], 
     return {slot: content for slot, (_, content) in best.items()}
 
 
-@contextmanager
-def day(db, world, seed: Optional[int], tick: int) -> Iterator[None]:
+@asynccontextmanager
+async def day(db, world, seed: Optional[int], tick: int) -> Iterator[None]:
     """Tape the LLM's part of one game day. Does nothing for an unseeded world."""
     if seed is None:
         yield
         return
     state = _Day(db=db, world_id=world.id, seed=seed, tick=tick,
-                 recorded=_load(db, chain(world), seed, tick))
+                 recorded=await _load(db, chain(world), seed, tick))
     token = _day.set(state)
     try:
         yield
@@ -162,17 +162,17 @@ def reply(feature: str, system: Optional[str], user: str, call: Callable[[], Opt
     return content
 
 
-def prune(db, world) -> int:
+async def prune(db, world) -> int:
     """Drop the rows of ``world``'s record that no checkpoint can replay. Returns how many."""
     from models.core_models import SnapshotDB
 
-    oldest = db.scalar(select(func.min(SnapshotDB.tick)).where(SnapshotDB.world_id == world.id))
+    oldest = await db.scalar(select(func.min(SnapshotDB.tick)).where(SnapshotDB.world_id == world.id))
     floor = oldest if oldest is not None else (world.current_tick or 0)
-    return db.execute(delete(LLMTapeDB).where(LLMTapeDB.world_id == world.id, LLMTapeDB.tick <= floor).execution_options(synchronize_session=False)).rowcount
+    return (await db.execute(delete(LLMTapeDB).where(LLMTapeDB.world_id == world.id, LLMTapeDB.tick <= floor).execution_options(synchronize_session=False))).rowcount
 
 
-def size(db, world_id: str) -> Dict[str, int]:
+async def size(db, world_id: str) -> Dict[str, int]:
     """How much of the record ``world_id`` keeps: replies, budget answers and bytes of text."""
-    rows, chars = db.execute(select(func.count(LLMTapeDB.id), func.coalesce(func.sum(func.length(LLMTapeDB.content)), 0)).where(LLMTapeDB.world_id == world_id, ~LLMTapeDB.prompt_key.startswith(ALLOW_PREFIX))).one()
-    days = db.scalar(select(func.count(func.distinct(LLMTapeDB.tick))).where(LLMTapeDB.world_id == world_id))
+    rows, chars = (await db.execute(select(func.count(LLMTapeDB.id), func.coalesce(func.sum(func.length(LLMTapeDB.content)), 0)).where(LLMTapeDB.world_id == world_id, ~LLMTapeDB.prompt_key.startswith(ALLOW_PREFIX)))).one()
+    days = await db.scalar(select(func.count(func.distinct(LLMTapeDB.tick))).where(LLMTapeDB.world_id == world_id))
     return {"replies": int(rows or 0), "days": int(days or 0), "text_bytes": int(chars or 0)}

@@ -7,7 +7,7 @@ import random
 from typing import Optional
 from datetime import datetime, timedelta
 from sqlalchemy import update, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.game_models import (
     WorldDB, WorldStateDB, PlayerDB,
@@ -326,7 +326,7 @@ def _generate_npc_wrestler(world_id: str, year: int = 2026, plan=None, *,
 # World creation
 # ---------------------------------------------------------------------------
 
-def create_world(db: Session, name: str, description: str = None,
+async def create_world(db: AsyncSession, name: str, description: str = None,
                  is_multiplayer: bool = False, max_players: int = 1,
                  world_config: dict = None, host_user_id: str = None,
                  premise: str = None, scenario: str = None, history_years: int = 0) -> WorldDB:
@@ -335,15 +335,15 @@ def create_world(db: Session, name: str, description: str = None,
     ``premise`` builds the world around a description (game_service.world_blueprint);
     ``scenario`` starts one of the hand-made scenarios (game_service.scenario_service).
     """
-    world = _stage_world(db, name, description, is_multiplayer, max_players, world_config, host_user_id,
+    world = await _stage_world(db, name, description, is_multiplayer, max_players, world_config, host_user_id,
                          premise=premise, scenario=scenario, history_years=history_years)
-    db.commit()
-    db.refresh(world)
+    await db.commit()
+    await db.refresh(world)
     logger.info("Created world '%s'", name)
     return world
 
 
-def _stage_world(db: Session, name: str, description: str = None,
+async def _stage_world(db: AsyncSession, name: str, description: str = None,
                  is_multiplayer: bool = False, max_players: int = 1,
                  world_config: dict = None, host_user_id: str = None,
                  premise: str = None, scenario: str = None, history_years: int = 0) -> WorldDB:
@@ -373,27 +373,27 @@ def _stage_world(db: Session, name: str, description: str = None,
         host_user_id=host_user_id,
     )
     db.add(world)
-    db.flush()  # Get world.id
+    await db.flush()  # Get world.id
 
     with rng.seeded(seed, "create", world_id=world.id):
-        blueprint = _blueprint_for(db, world, premise)
-        _populate_world(db, world, blueprint)
+        blueprint = await _blueprint_for(db, world, premise)
+        await _populate_world(db, world, blueprint)
     if history_years:
-        db.flush()
+        await db.flush()
         with rng.seeded(seed, "history", world_id=world.id):
-            history_service.chronicle(db, world, history_years)
+            await history_service.chronicle(db, world, history_years)
     if picked is not None:
         scenario_service.start(world, picked)
     return world
 
 
-def _blueprint_for(db: Session, world: WorldDB, premise: Optional[str]):
+async def _blueprint_for(db: AsyncSession, world: WorldDB, premise: Optional[str]):
     """The world's plan from its premise, or None for a classic random world."""
     from game_service import llm_policy, world_blueprint
 
     if not premise or not premise.strip():
         return None
-    with llm_policy.world_scope(db, world):
+    async with llm_policy.world_scope(db, world):
         blueprint = world_blueprint.build(premise, world.current_game_date or "2026-01-01")
     world.current_game_date = blueprint.start_date
     if not world.description:
@@ -404,7 +404,7 @@ def _blueprint_for(db: Session, world: WorldDB, premise: Optional[str]):
     return blueprint
 
 
-def _populate_world(db: Session, world: WorldDB, blueprint=None) -> None:
+async def _populate_world(db: AsyncSession, world: WorldDB, blueprint=None) -> None:
 
     # Initialize world state
     for key, value in [
@@ -425,7 +425,7 @@ def _populate_world(db: Session, world: WorldDB, blueprint=None) -> None:
     federations = []
     mixed = divisions.intergender(world)
     share = divisions.women_share(world)
-    taken = name_pool.taken_in_world(db, world.id)
+    taken = await name_pool.taken_in_world(db, world.id)
 
     for fed_name, short_name, plan in fed_plans:
         if plan is None:  # classic world: the same draws, in the same order, as always
@@ -454,7 +454,7 @@ def _populate_world(db: Session, world: WorldDB, blueprint=None) -> None:
             },
         )
         db.add(fed)
-        db.flush()
+        await db.flush()
         federations.append(fed)
 
         size_tier = "large" if fed.prestige >= 70 else "medium" if fed.prestige >= 45 else "small"
@@ -496,7 +496,7 @@ def _populate_world(db: Session, world: WorldDB, blueprint=None) -> None:
         plan = plans[i] if i < len(plans) else None
         wrestler, stats = _generate_npc_wrestler(world.id, year, plan, women_share=share, taken=taken)
         db.add(wrestler)
-        db.flush()
+        await db.flush()
         stats.wrestler_id = wrestler.id
         db.add(stats)
         if plan is not None:
@@ -526,24 +526,24 @@ def _populate_world(db: Session, world: WorldDB, blueprint=None) -> None:
             free_agents.append(wrestler)
 
     if blueprint is not None:
-        _stage_rivalries(db, world, blueprint, named, fed_by_name)
+        await _stage_rivalries(db, world, blueprint, named, fed_by_name)
 
     # Create structured goal records for each wrestler (Group 2)
-    all_wrestlers = list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id)).all())
+    all_wrestlers = list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id))).all())
     for w in all_wrestlers:
-        create_wrestler_goals(db, w, world.current_game_date)
+        await create_wrestler_goals(db, w, world.current_game_date)
 
     # Generate booking visions and PPV calendars for each federation
     from game_service.booking_vision_service import generate_federation_vision
     from game_service.ppv_calendar_service import generate_ppv_calendar
 
-    db.flush()  # Ensure all contracts are persisted
+    await db.flush()  # Ensure all contracts are persisted
 
     wrestlers_by_id = {w.id: w for w in all_wrestlers}
 
     for fed in federations:
         # Get the fed's roster
-        fed_contracts = list(db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.status == "active")).all())
+        fed_contracts = list((await db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.status == "active"))).all())
         fed_roster = [
             wrestlers_by_id[c.wrestler_id] for c in fed_contracts
             if c.wrestler_id in wrestlers_by_id
@@ -551,12 +551,12 @@ def _populate_world(db: Session, world: WorldDB, blueprint=None) -> None:
 
         if fed_roster:
             # Generate booking vision (push tiers, title pipeline, planned feuds)
-            generate_federation_vision(db, fed, fed_roster)
+            await generate_federation_vision(db, fed, fed_roster)
             # Generate PPV calendar for the year
-            generate_ppv_calendar(db, fed, world.current_game_date)
+            await generate_ppv_calendar(db, fed, world.current_game_date)
 
 
-def _stage_rivalries(db: Session, world: WorldDB, blueprint, named: dict, fed_by_name: dict) -> None:
+async def _stage_rivalries(db: AsyncSession, world: WorldDB, blueprint, named: dict, fed_by_name: dict) -> None:
     """Planned rivalries become feuds in the promotion both wrestlers work for."""
     from game_service.storyline_service import create_storyline
 
@@ -566,22 +566,22 @@ def _stage_rivalries(db: Session, world: WorldDB, blueprint, named: dict, fed_by
         if a is None or b is None or fed is None or fed_by_name.get(rivalry.b) is not fed:
             continue
         description = f"{a.name} and {b.name}: {rivalry.reason}" if rivalry.reason else None
-        create_storyline(db, world.id, fed.id, [a.id, b.id], "feud",
+        await create_storyline(db, world.id, fed.id, [a.id, b.id], "feud",
                          description=description, game_date=world.current_game_date)
 
 
-def create_new_game(db: Session, user_id: str, world_options: dict, player_options: dict) -> PlayerDB:
+async def create_new_game(db: AsyncSession, user_id: str, world_options: dict, player_options: dict) -> PlayerDB:
     """Create the world and its first player in one transaction."""
-    with db.begin():
-        world = _stage_world(db, **world_options, host_user_id=user_id)
-        player = stage_player(db, user_id, world.id, **player_options)
-        db.flush()
+    async with db.begin():
+        world = await _stage_world(db, **world_options, host_user_id=user_id)
+        player = await stage_player(db, user_id, world.id, **player_options)
+        await db.flush()
         from game_service import scenario_service
-        scenario_service.attach_player(db, world, player)
+        await scenario_service.attach_player(db, world, player)
     return player
 
 
-def join_world(db: Session, user_id: str, world_id: str, player_type: str,
+async def join_world(db: AsyncSession, user_id: str, world_id: str, player_type: str,
                invite_code: str = None, **kwargs) -> PlayerDB:
     """Join a world as its host, or with one of the host's invite codes.
 
@@ -590,21 +590,21 @@ def join_world(db: Session, user_id: str, world_id: str, player_type: str,
     """
     from game_service import invite_service
 
-    world = db.get(WorldDB, world_id)
+    world = await db.get(WorldDB, world_id)
     if not world:
         raise ValueError("World not found")
     try:
-        invite_service.check_join(db, world, user_id, invite_code)
-        player = stage_player(db, user_id, world_id, player_type, **kwargs)
+        await invite_service.check_join(db, world, user_id, invite_code)
+        player = await stage_player(db, user_id, world_id, player_type, **kwargs)
         if world.host_user_id == user_id:
             from game_service import scenario_service
-            db.flush()
-            scenario_service.attach_player(db, world, player)
+            await db.flush()
+            await scenario_service.attach_player(db, world, player)
     except Exception:
-        db.rollback()
+        await db.rollback()
         raise
-    db.commit()
-    db.refresh(player)
+    await db.commit()
+    await db.refresh(player)
     return player
 
 
@@ -612,29 +612,29 @@ def join_world(db: Session, user_id: str, world_id: str, player_type: str,
 # Player management
 # ---------------------------------------------------------------------------
 
-def create_player(db: Session, user_id: str, world_id: str, player_type: str,
+async def create_player(db: AsyncSession, user_id: str, world_id: str, player_type: str,
                   **kwargs) -> PlayerDB:
     """Create a player in a world (promoter or wrestler)."""
-    player = stage_player(db, user_id, world_id, player_type, **kwargs)
-    db.commit()
-    db.refresh(player)
+    player = await stage_player(db, user_id, world_id, player_type, **kwargs)
+    await db.commit()
+    await db.refresh(player)
     return player
 
 
-def stage_player(db: Session, user_id: str, world_id: str, player_type: str,
+async def stage_player(db: AsyncSession, user_id: str, world_id: str, player_type: str,
                  **kwargs) -> PlayerDB:
     """Add a player and their new character without committing."""
-    world = db.get(WorldDB, world_id)
+    world = await db.get(WorldDB, world_id)
     if not world:
         raise ValueError("World not found")
 
     # Check player limit
-    existing_count = (db.scalar(select(func.count()).select_from(PlayerDB).where(PlayerDB.world_id == world_id, PlayerDB.is_active)) or 0)
+    existing_count = (await db.scalar(select(func.count()).select_from(PlayerDB).where(PlayerDB.world_id == world_id, PlayerDB.is_active)) or 0)
     if existing_count >= world.max_players:
         raise ValueError("World is full")
 
     # Check user doesn't already have a player in this world
-    existing = db.scalars(select(PlayerDB).where(PlayerDB.user_id == user_id, PlayerDB.world_id == world_id)).first()
+    existing = (await db.scalars(select(PlayerDB).where(PlayerDB.user_id == user_id, PlayerDB.world_id == world_id))).first()
     if existing:
         raise ValueError("You already have a character in this world")
 
@@ -645,10 +645,10 @@ def stage_player(db: Session, user_id: str, world_id: str, player_type: str,
     )
 
     if player_type == "promoter":
-        fed = _create_player_federation(db, world_id, kwargs)
+        fed = await _create_player_federation(db, world_id, kwargs)
         player.federation_id = fed.id
     elif player_type == "wrestler":
-        wrestler = _create_player_wrestler(db, world, kwargs)
+        wrestler = await _create_player_wrestler(db, world, kwargs)
         player.wrestler_id = wrestler.id
     else:
         raise ValueError(f"Invalid player type: {player_type}")
@@ -657,7 +657,7 @@ def stage_player(db: Session, user_id: str, world_id: str, player_type: str,
     return player
 
 
-def _create_player_federation(db: Session, world_id: str, kwargs: dict) -> GameFederationDB:
+async def _create_player_federation(db: AsyncSession, world_id: str, kwargs: dict) -> GameFederationDB:
     """Create a player-owned federation."""
     name = kwargs.get("federation_name", "My Wrestling Federation")
     fed = GameFederationDB(
@@ -672,14 +672,14 @@ def _create_player_federation(db: Session, world_id: str, kwargs: dict) -> GameF
         style=kwargs.get("style", "Sports Entertainment"),
     )
     db.add(fed)
-    db.flush()
+    await db.flush()
 
     fed.fan_base_snapshot = fan_service.fan_base_to_json(
         fan_service.create_initial_fan_base(fed.id, federation_size="small")
     )
 
     # Starting championships: the top title and a women's title
-    world = db.get(WorldDB, world_id)
+    world = await db.get(WorldDB, world_id)
     db.add(ChampionshipDB(
         world_id=world_id,
         federation_id=fed.id,
@@ -694,16 +694,16 @@ def _create_player_federation(db: Session, world_id: str, kwargs: dict) -> GameF
         prestige=15,
         division=divisions.WOMEN,
     ))
-    db.flush()
+    await db.flush()
 
     # A suggested creative plan; it fills in once the roster is big enough.
     from game_service import creative_plan_service
-    creative_plan_service.sync_player_vision(db, fed, creative_plan_service.current_date(db, world_id))
+    await creative_plan_service.sync_player_vision(db, fed, await creative_plan_service.current_date(db, world_id))
 
     return fed
 
 
-def _create_player_wrestler(db: Session, world: WorldDB, kwargs: dict) -> GameWrestlerDB:
+async def _create_player_wrestler(db: AsyncSession, world: WorldDB, kwargs: dict) -> GameWrestlerDB:
     """Create a player-controlled wrestler."""
     name = kwargs.get("wrestler_name", "The Rookie")
     style = kwargs.get("wrestler_style", "allrounder")
@@ -729,8 +729,8 @@ def _create_player_wrestler(db: Session, world: WorldDB, kwargs: dict) -> GameWr
         career_goals=_generate_career_goals(age, player_controlled=True),
     )
     db.add(wrestler)
-    db.flush()
-    create_wrestler_goals(db, wrestler, world.current_game_date)
+    await db.flush()
+    await create_wrestler_goals(db, wrestler, world.current_game_date)
 
     # Stats based on chosen style
     style_bonuses = {
@@ -771,92 +771,92 @@ def _create_player_wrestler(db: Session, world: WorldDB, kwargs: dict) -> GameWr
 # World queries
 # ---------------------------------------------------------------------------
 
-def lock_world_for_tick(db: Session, world_id: str) -> WorldDB | None:
+async def lock_world_for_tick(db: AsyncSession, world_id: str) -> WorldDB | None:
     """Serialize show and calendar writes with the daily tick; hold until commit."""
     if db.get_bind().dialect.name == "sqlite":
         # SQLite ignores SELECT FOR UPDATE; acquire its write lock without changing the world.
-        db.execute(update(WorldDB).where(WorldDB.id == world_id).values(
+        await db.execute(update(WorldDB).where(WorldDB.id == world_id).values(
             current_tick=WorldDB.current_tick, updated_at=WorldDB.updated_at,
         ).execution_options(synchronize_session=False))
-    return db.scalars(select(WorldDB).filter_by(id=world_id).execution_options(populate_existing=True).with_for_update()).one_or_none()
+    return (await db.scalars(select(WorldDB).filter_by(id=world_id).execution_options(populate_existing=True).with_for_update())).one_or_none()
 
 
-def get_world(db: Session, world_id: str) -> WorldDB:
+async def get_world(db: AsyncSession, world_id: str) -> WorldDB:
     """Get a world by ID."""
-    world = db.get(WorldDB, world_id)
+    world = await db.get(WorldDB, world_id)
     if not world:
         raise ValueError("World not found")
     return world
 
 
-def get_player(db: Session, player_id: str) -> PlayerDB:
+async def get_player(db: AsyncSession, player_id: str) -> PlayerDB:
     """Get a player by ID."""
-    player = db.get(PlayerDB, player_id)
+    player = await db.get(PlayerDB, player_id)
     if not player:
         raise ValueError("Player not found")
     return player
 
 
-def get_player_for_user(db: Session, user_id: str, world_id: str) -> PlayerDB:
+async def get_player_for_user(db: AsyncSession, user_id: str, world_id: str) -> PlayerDB:
     """Get a user's player in a specific world."""
-    player = db.scalars(select(PlayerDB).where(PlayerDB.user_id == user_id, PlayerDB.world_id == world_id)).first()
+    player = (await db.scalars(select(PlayerDB).where(PlayerDB.user_id == user_id, PlayerDB.world_id == world_id))).first()
     if not player:
         raise ValueError("No player found in this world")
     return player
 
 
-def require_federation_owner(db: Session, user_id: str, federation_id: str) -> PlayerDB:
+async def require_federation_owner(db: AsyncSession, user_id: str, federation_id: str) -> PlayerDB:
     """Verify the user is the promoter player who controls this federation.
 
     Raises ValueError (federation doesn't exist — 404) or PermissionError
     (it exists but this user doesn't control it — 403).
     """
-    fed = db.get(GameFederationDB, federation_id)
+    fed = await db.get(GameFederationDB, federation_id)
     if not fed:
         raise ValueError("Federation not found")
-    player = db.scalars(select(PlayerDB).where(PlayerDB.user_id == user_id, PlayerDB.world_id == fed.world_id)).first()
+    player = (await db.scalars(select(PlayerDB).where(PlayerDB.user_id == user_id, PlayerDB.world_id == fed.world_id))).first()
     if not player or player.federation_id != federation_id:
         raise PermissionError("You do not control this federation")
     return player
 
 
-def get_federation(db: Session, federation_id: str) -> GameFederationDB:
+async def get_federation(db: AsyncSession, federation_id: str) -> GameFederationDB:
     """Get a federation by ID."""
-    fed = db.get(GameFederationDB, federation_id)
+    fed = await db.get(GameFederationDB, federation_id)
     if not fed:
         raise ValueError("Federation not found")
     return fed
 
 
-def get_roster(db: Session, federation_id: str) -> list:
+async def get_roster(db: AsyncSession, federation_id: str) -> list:
     """Get all wrestlers contracted to a federation."""
-    contracts = list(db.scalars(select(ContractDB).where(ContractDB.federation_id == federation_id, ContractDB.status == "active")).all())
+    contracts = list((await db.scalars(select(ContractDB).where(ContractDB.federation_id == federation_id, ContractDB.status == "active"))).all())
     wrestler_ids = [c.wrestler_id for c in contracts]
     if not wrestler_ids:
         return []
-    return list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids))).all())
+    return list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids)))).all())
 
 
-def get_free_agents(db: Session, world_id: str) -> list:
+async def get_free_agents(db: AsyncSession, world_id: str) -> list:
     """Get wrestlers not under any active contract."""
     contracted_ids = select(ContractDB.wrestler_id).where(ContractDB.status == "active").scalar_subquery()
-    return list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active, ~GameWrestlerDB.id.in_(contracted_ids))).all())
+    return list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active, ~GameWrestlerDB.id.in_(contracted_ids)))).all())
 
 
-def get_world_federations(db: Session, world_id: str) -> list:
+async def get_world_federations(db: AsyncSession, world_id: str) -> list:
     """Get all federations in a world."""
-    return list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world_id, GameFederationDB.is_active)).all())
+    return list((await db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world_id, GameFederationDB.is_active))).all())
 
 
-def get_world_wrestlers(db: Session, world_id: str, limit: int = 100) -> list:
+async def get_world_wrestlers(db: AsyncSession, world_id: str, limit: int = 100) -> list:
     """Get wrestlers in a world."""
-    return list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active).limit(limit)).all())
+    return list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active).limit(limit))).all())
 
 
-def get_wrestler_with_stats(db: Session, wrestler_id: str) -> tuple:
+async def get_wrestler_with_stats(db: AsyncSession, wrestler_id: str) -> tuple:
     """Get a wrestler with their stats."""
-    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    wrestler = await db.get(GameWrestlerDB, wrestler_id)
     if not wrestler:
         raise ValueError("Wrestler not found")
-    stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id)).first()
+    stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id))).first()
     return wrestler, stats

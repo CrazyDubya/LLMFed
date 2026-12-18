@@ -1,12 +1,12 @@
+from sqlalchemy.ext.asyncio import AsyncSession
 """Per-world LLM settings and spend: mode, daily budget and usage ledger."""
 
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
 
-from agent_service.database import get_db_sync
+from agent_service.database import get_db
 from api_gateway.dependencies import require_host_if_shared, require_world_read_access, require_world_write_access
 from api_gateway.security import TokenData, get_current_user
 from game_service import llm_policy
@@ -26,21 +26,21 @@ class LLMSettingsUpdate(BaseModel):
     overrides: Optional[Dict[str, bool]] = None
 
 
-def _world_or_404(db: Session, world_id: str):
+async def _world_or_404(db: AsyncSession, world_id: str):
     try:
-        return get_world(db, world_id)
+        return await get_world(db, world_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
 
 @router.get("/worlds/{world_id}/llm-settings")
-def api_get_llm_settings(
+async def api_get_llm_settings(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    require_world_read_access(db, current_user, world_id)
-    world = _world_or_404(db, world_id)
+    await require_world_read_access(db, current_user, world_id)
+    world = await _world_or_404(db, world_id)
     return {
         "world_id": world.id,
         "settings": llm_policy.get_settings(world),
@@ -52,15 +52,15 @@ def api_get_llm_settings(
 
 
 @router.put("/worlds/{world_id}/llm-settings")
-def api_update_llm_settings(
+async def api_update_llm_settings(
     world_id: str,
     data: LLMSettingsUpdate,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    world = _world_or_404(db, world_id)
-    require_world_write_access(db, current_user, world_id)
-    require_host_if_shared(db, current_user, world_id, "change AI settings")
+    world = await _world_or_404(db, world_id)
+    await require_world_write_access(db, current_user, world_id)
+    await require_host_if_shared(db, current_user, world_id, "change AI settings")
 
     if data.mode is not None and data.mode not in llm_policy.MODES:
         raise HTTPException(
@@ -80,21 +80,21 @@ def api_update_llm_settings(
     if data.overrides is not None:
         settings["overrides"] = data.overrides
     saved = llm_policy.set_settings(world, settings)
-    db.commit()
+    await db.commit()
     return {"world_id": world.id, "settings": saved, "server_enabled": llm_policy.env_enabled()}
 
 
 @router.get("/worlds/{world_id}/llm-usage")
-def api_get_llm_usage(
+async def api_get_llm_usage(
     world_id: str,
     days: int = 7,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
-    require_world_read_access(db, current_user, world_id)
-    world = _world_or_404(db, world_id)
+    await require_world_read_access(db, current_user, world_id)
+    world = await _world_or_404(db, world_id)
     if days < 1 or days > llm_policy.USAGE_HISTORY_DAYS:
         raise HTTPException(
             status_code=400, detail=f"days must be 1-{llm_policy.USAGE_HISTORY_DAYS}",
         )
-    return llm_policy.usage_report(db, world, days=days)
+    return await llm_policy.usage_report(db, world, days=days)

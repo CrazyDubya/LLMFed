@@ -16,7 +16,8 @@ from datetime import datetime, timezone
 from typing import Dict, Any, Iterable, List, Literal, Optional
 
 from sqlalchemy import inspect, select, delete, func
-from sqlalchemy.orm import Session, defer
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from game_service import rng
 from models import ids
@@ -84,9 +85,9 @@ def _serialize_row(row) -> Dict[str, Any]:
     return data
 
 
-def _serialize_table(db: Session, model_cls, world_id: str) -> List[Dict[str, Any]]:
+async def _serialize_table(db: AsyncSession, model_cls, world_id: str) -> List[Dict[str, Any]]:
     """Serialize all rows for a world from a given model."""
-    rows = db.scalars(select(model_cls).where(_world_scope(model_cls.__table__, world_id))).all()
+    rows = (await db.scalars(select(model_cls).where(_world_scope(model_cls.__table__, world_id)))).all()
     return [_serialize_row(r) for r in rows]
 
 
@@ -111,8 +112,8 @@ def _world_scope(table, world_id: str):
     return column.in_(select(parent).where(_world_scope(parent.table, world_id)))
 
 
-def create_snapshot(
-    db: Session,
+async def create_snapshot(
+    db: AsyncSession,
     world_id: str,
     description: str = "",
     snapshot_type: str = "manual",
@@ -128,7 +129,7 @@ def create_snapshot(
         world_stmt = select(WorldDB).where(WorldDB.id == world_id)
         if db.bind is not None and db.bind.dialect.name != "sqlite":
             world_stmt = world_stmt.with_for_update()
-        world = db.scalars(world_stmt).first()
+        world = (await db.scalars(world_stmt)).first()
         if world is None:
             raise ValueError(f"World '{world_id}' not found")
 
@@ -141,7 +142,7 @@ def create_snapshot(
         }
         for model_cls in tables_to_serialize:
             table_name = model_cls.__tablename__
-            state["tables"][table_name] = _serialize_table(db, model_cls, world_id)
+            state["tables"][table_name] = await _serialize_table(db, model_cls, world_id)
 
         # Metadata
         snapshot_id = str(uuid.uuid4())
@@ -205,8 +206,8 @@ class NewBranchRole:
     options: dict
 
 
-def save_snapshot(
-    db: Session,
+async def save_snapshot(
+    db: AsyncSession,
     world_id: str,
     name: str = "",
     description: str = "",
@@ -218,7 +219,7 @@ def save_snapshot(
     from models.core_models import SnapshotDB
 
     existing_count = (
-        (db.scalar(select(func.count()).select_from(select(SnapshotDB.id).where(SnapshotDB.world_id == world_id).subquery())) or 0)
+        (await db.scalar(select(func.count()).select_from(select(SnapshotDB.id).where(SnapshotDB.world_id == world_id).subquery())) or 0)
     )
     if existing_count >= max_per_world:
         raise SnapshotLimitError(
@@ -226,7 +227,7 @@ def save_snapshot(
             "Delete an older checkpoint before saving a new one."
         )
 
-    result = create_snapshot(
+    result = await create_snapshot(
         db,
         world_id=world_id,
         description=description,
@@ -250,12 +251,12 @@ def save_snapshot(
         created_at=datetime.fromisoformat(meta["created_at"]),
     )
     db.add(row)
-    db.commit()
-    db.refresh(row)
+    await db.commit()
+    await db.refresh(row)
     return row
 
 
-def list_snapshots(db: Session, world_ids: Iterable[str]) -> List[Any]:
+async def list_snapshots(db: AsyncSession, world_ids: Iterable[str]) -> List[Any]:
     """List persisted snapshots for the given worlds, newest first."""
     from models.core_models import SnapshotDB
 
@@ -263,27 +264,27 @@ def list_snapshots(db: Session, world_ids: Iterable[str]) -> List[Any]:
     if not ids:
         return []
     return (
-        list(db.scalars(select(SnapshotDB).options(defer(SnapshotDB.data)).where(SnapshotDB.world_id.in_(ids)).order_by(SnapshotDB.created_at.desc(), SnapshotDB.id.desc())).all())
+        list((await db.scalars(select(SnapshotDB).options(defer(SnapshotDB.data)).where(SnapshotDB.world_id.in_(ids)).order_by(SnapshotDB.created_at.desc(), SnapshotDB.id.desc()))).all())
     )
 
 
-def get_snapshot(db: Session, snapshot_id: str, include_data: bool = True):
+async def get_snapshot(db: AsyncSession, snapshot_id: str, include_data: bool = True):
     """Fetch a single persisted snapshot by id."""
     from models.core_models import SnapshotDB
 
     stmt = select(SnapshotDB)
     if not include_data:
         stmt = stmt.options(defer(SnapshotDB.data))
-    return db.scalars(stmt.where(SnapshotDB.id == snapshot_id)).first()
+    return (await db.scalars(stmt.where(SnapshotDB.id == snapshot_id))).first()
 
 
-def delete_snapshot(db: Session, snapshot_id: str) -> bool:
+async def delete_snapshot(db: AsyncSession, snapshot_id: str) -> bool:
     """Delete a persisted snapshot by id. Returns True if a row was deleted."""
     from models.core_models import SnapshotDB
 
-    deleted = db.execute(delete(SnapshotDB).where(SnapshotDB.id == snapshot_id).execution_options(synchronize_session=False)).rowcount
+    deleted = (await db.execute(delete(SnapshotDB).where(SnapshotDB.id == snapshot_id).execution_options(synchronize_session=False))).rowcount
     if deleted:
-        db.commit()
+        await db.commit()
         return True
     return False
 
@@ -312,8 +313,8 @@ def _model_classes_by_table() -> Dict[str, Any]:
     return result
 
 
-def restore_snapshot(
-    db: Session,
+async def restore_snapshot(
+    db: AsyncSession,
     snapshot_data: bytes,
     target_world_id: Optional[str] = None,
     create_new_world: bool = True,
@@ -429,12 +430,12 @@ def restore_snapshot(
         world_data.pop("host_user_id", None)
     player_links: List[tuple] = []
     if not create_new_world:
-        player_links = _detach_player_links(db, new_world_id)
-        _delete_existing_world_data(db, new_world_id, model_by_table)
+        player_links = await _detach_player_links(db, new_world_id)
+        await _delete_existing_world_data(db, new_world_id, model_by_table)
         if preserve_ids:
             _expunge_deleted_rows(db, model_by_table, set(id_map.values()))
-    _upsert_world_row(db, model_by_table["worlds"], world_data, DateTimeType)
-    db.flush()
+    await _upsert_world_row(db, model_by_table["worlds"], world_data, DateTimeType)
+    await db.flush()
 
     world_scoped_tables = set(model_by_table.keys())
 
@@ -483,24 +484,24 @@ def restore_snapshot(
             if not pk_is_string:
                 row.pop("id", None)  # let autoincrement assign
             _insert_row(db, model_cls, row, DateTimeType)
-        db.flush()
+        await db.flush()
 
     if player_links:
-        _reattach_player_links(db, player_links, tables, id_map)
+        await _reattach_player_links(db, player_links, tables, id_map)
 
     if create_new_world:
         lineage = _branch_lineage(state["world"], tables, id_map, snapshot_id)
-        world_row = db.get(model_by_table["worlds"], new_world_id)
+        world_row = await db.get(model_by_table["worlds"], new_world_id)
         world_row.world_config = {**(world_row.world_config or {}), LINEAGE_KEY: lineage}
         config[LINEAGE_KEY] = lineage
-        db.flush()
+        await db.flush()
 
     created_player_payload = None
     if create_new_world:
         try:
-            created_player = _setup_branch_player_and_npcs(db, new_world_id, tables, id_map, branch_player, branch_role)
+            created_player = await _setup_branch_player_and_npcs(db, new_world_id, tables, id_map, branch_player, branch_role)
         except (BranchPlayerMissingError, BranchRoleError):
-            db.rollback()
+            await db.rollback()
             raise
         if created_player is not None:
             created_player_payload = {
@@ -512,7 +513,7 @@ def restore_snapshot(
                 "wrestler_id": created_player.wrestler_id,
             }
 
-    db.commit()
+    await db.commit()
 
     logger.info(
         "Snapshot restored as world %s (%d tables)",
@@ -591,18 +592,18 @@ def _row_to_kwargs(model_cls, row: dict, datetime_type) -> dict:
     return kwargs
 
 
-def _insert_row(db: Session, model_cls, row: dict, datetime_type) -> None:
+def _insert_row(db: AsyncSession, model_cls, row: dict, datetime_type) -> None:
     """Construct and stage a fresh ORM row from a plain (already-remapped) dict."""
     db.add(model_cls(**_row_to_kwargs(model_cls, row, datetime_type)))
 
 
-def _upsert_world_row(db: Session, model_cls, row: dict, datetime_type) -> None:
+async def _upsert_world_row(db: AsyncSession, model_cls, row: dict, datetime_type) -> None:
     """Insert the restored world row, or update it in place if its id
     already exists (the overwrite path keeps the original world id, so a
     delete+insert here would collide with any already-loaded ORM object
     for that row still sitting in the session's identity map)."""
     kwargs = _row_to_kwargs(model_cls, row, datetime_type)
-    existing = db.scalars(select(model_cls).where(model_cls.id == kwargs["id"])).first()
+    existing = (await db.scalars(select(model_cls).where(model_cls.id == kwargs["id"]))).first()
     if existing:
         for key, val in kwargs.items():
             setattr(existing, key, val)
@@ -610,22 +611,22 @@ def _upsert_world_row(db: Session, model_cls, row: dict, datetime_type) -> None:
         db.add(model_cls(**kwargs))
 
 
-def _detach_player_links(db: Session, world_id: str) -> List[tuple]:
+async def _detach_player_links(db: AsyncSession, world_id: str) -> List[tuple]:
     """Record and clear world players' federation/wrestler links before overwrite."""
     from models.core_models import PlayerDB
 
-    players = list(db.scalars(select(PlayerDB).where(PlayerDB.world_id == world_id)).all())
+    players = list((await db.scalars(select(PlayerDB).where(PlayerDB.world_id == world_id))).all())
     links = [(player, player.federation_id, player.wrestler_id) for player in players]
     for player in players:
         player.federation_id = None
         player.wrestler_id = None
     if players:
-        db.flush()
+        await db.flush()
     return links
 
 
-def _reattach_player_links(
-    db: Session,
+async def _reattach_player_links(
+    db: AsyncSession,
     player_links: List[tuple],
     tables: Dict[str, List[Dict[str, Any]]],
     id_map: Dict[str, str],
@@ -644,11 +645,11 @@ def _reattach_player_links(
     for player, old_fed_id, old_wrestler_id in player_links:
         player.federation_id = fed_ids.get(old_fed_id) if old_fed_id else None
         player.wrestler_id = wrestler_ids.get(old_wrestler_id) if old_wrestler_id else None
-    db.flush()
+    await db.flush()
 
 
-def _setup_branch_player_and_npcs(
-    db: Session,
+async def _setup_branch_player_and_npcs(
+    db: AsyncSession,
     branch_world_id: str,
     tables: Dict[str, List[Dict[str, Any]]],
     id_map: Dict[str, str],
@@ -676,7 +677,7 @@ def _setup_branch_player_and_npcs(
         from game_service.world_service import stage_player
 
         try:
-            created_player = stage_player(db, branch_player.user_id, branch_world_id, **branch_role.options)
+            created_player = await stage_player(db, branch_player.user_id, branch_world_id, **branch_role.options)
         except ValueError as e:
             raise BranchRoleError("Cannot create a player in this branch") from e
     elif branch_player is not None:
@@ -685,11 +686,11 @@ def _setup_branch_player_and_npcs(
         if isinstance(branch_role, ExistingBranchRole):
             player_type = branch_role.player_type
             if player_type == "promoter":
-                claimed_fed_id = _claim_branch_entity(
+                claimed_fed_id = (await _claim_branch_entity(
                     db, branch_world_id, GameFederationDB, PlayerDB.federation_id, fed_ids.get(branch_role.entity_id),
-                ).id
+                )).id
             else:
-                wrestler = _claim_branch_entity(
+                wrestler = await _claim_branch_entity(
                     db, branch_world_id, GameWrestlerDB, PlayerDB.wrestler_id, wrestler_ids.get(branch_role.entity_id),
                 )
                 if not wrestler.is_active:
@@ -722,15 +723,15 @@ def _setup_branch_player_and_npcs(
         db.add(created_player)
 
     if created_player is not None:
-        db.flush()
+        await db.flush()
     claimed_fed_id = created_player.federation_id if created_player is not None else None
     claimed_wrestler_id = created_player.wrestler_id if created_player is not None else None
 
-    for fed in list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == branch_world_id, GameFederationDB.is_npc.is_(False))).all()):
+    for fed in list((await db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == branch_world_id, GameFederationDB.is_npc.is_(False)))).all()):
         if fed.id != claimed_fed_id:
             fed.is_npc = True
 
-    for wrestler in list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == branch_world_id, GameWrestlerDB.is_npc.is_(False))).all()):
+    for wrestler in list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == branch_world_id, GameWrestlerDB.is_npc.is_(False)))).all()):
         if wrestler.id != claimed_wrestler_id:
             wrestler.is_npc = True
             if isinstance(wrestler.personality_traits, dict) and wrestler.personality_traits.get("player_controlled"):
@@ -738,23 +739,23 @@ def _setup_branch_player_and_npcs(
                 traits["player_controlled"] = False
                 wrestler.personality_traits = traits
 
-    db.flush()
+    await db.flush()
     return created_player
 
 
-def _claim_branch_entity(db: Session, world_id: str, model, player_link, entity_id: str | None):
+async def _claim_branch_entity(db: AsyncSession, world_id: str, model, player_link, entity_id: str | None):
     from models.core_models import PlayerDB
 
-    entity = db.scalars(select(model).filter_by(world_id=world_id, id=entity_id)).first() if entity_id is not None else None
+    entity = (await db.scalars(select(model).filter_by(world_id=world_id, id=entity_id))).first() if entity_id is not None else None
     if entity is None:
         raise BranchRoleError("Selected role is not available in the snapshot")
-    if db.execute(select(PlayerDB.id).where(PlayerDB.world_id == world_id, player_link == entity.id)).first():
+    if (await db.execute(select(PlayerDB.id).where(PlayerDB.world_id == world_id, player_link == entity.id))).first():
         raise BranchRoleError("Selected role is already controlled in this world")
     entity.is_npc = False
     return entity
 
 
-def _expunge_deleted_rows(db: Session, model_by_table: dict, preserved_ids: set) -> None:
+def _expunge_deleted_rows(db: AsyncSession, model_by_table: dict, preserved_ids: set) -> None:
     """Evict deleted child-table ORM instances whose PKs will be re-inserted."""
     from models.core_models import WorldDB
 
@@ -766,7 +767,7 @@ def _expunge_deleted_rows(db: Session, model_by_table: dict, preserved_ids: set)
                 db.expunge(obj)
 
 
-def _delete_existing_world_data(db: Session, world_id: str, model_by_table: dict) -> None:
+async def _delete_existing_world_data(db: AsyncSession, world_id: str, model_by_table: dict) -> None:
     """Clear out a world's child-table rows before overwriting it in place.
 
     The world row itself is left alone here — see _upsert_world_row, which
@@ -777,8 +778,8 @@ def _delete_existing_world_data(db: Session, world_id: str, model_by_table: dict
     for model_cls in reversed(list(model_by_table.values())):
         if model_cls is WorldDB:
             continue
-        db.execute(delete(model_cls).where(_world_scope(model_cls.__table__, world_id)).execution_options(synchronize_session=False))
-    db.flush()
+        await db.execute(delete(model_cls).where(_world_scope(model_cls.__table__, world_id)).execution_options(synchronize_session=False))
+    await db.flush()
 
 
 def export_snapshot_to_file(snapshot: Dict[str, Any], filepath: str) -> str:
