@@ -28,12 +28,17 @@ it('refreshes the world date when the live feed reconnects without another tick'
   }));
   const sockets: TestSocket[] = [];
   class TestSocket {
+    url: string;
     onopen: (() => void) | null = null;
     onclose: (() => void) | null = null;
 
-    constructor() { sockets.push(this); }
+    constructor(url: string) {
+      this.url = url;
+      sockets.push(this);
+    }
     close() { this.onclose?.(); }
   }
+  const worldSockets = () => sockets.filter(socket => socket.url.includes('/ws/career-world'));
   vi.stubGlobal('WebSocket', TestSocket);
   Object.entries({ token: 'test-token', worldId: 'career-world', wrestlerId: 'career-wrestler', playerType: 'wrestler' })
     .forEach(([key, value]) => localStorage.setItem(key, value));
@@ -43,16 +48,16 @@ it('refreshes the world date when the live feed reconnects without another tick'
   // The dashboard and the checkpoints panel (for the world seed) each load the world once.
   const loads = getWorld.mock.calls.length;
   vi.useFakeTimers();
-  act(() => sockets[0].onopen?.());
+  act(() => worldSockets()[0].onopen?.());
   expect(screen.getByText('LIVE')).toBeDefined();
   expect(getWorld).toHaveBeenCalledTimes(loads);
 
-  act(() => sockets[0].close());
+  act(() => worldSockets()[0].close());
   expect(screen.getByText('OFFLINE')).toBeDefined();
   worldDate = after;
   act(() => vi.advanceTimersByTime(1000));
   expect(getWorld).toHaveBeenCalledTimes(loads);
-  await act(async () => sockets[1].onopen?.());
+  await act(async () => worldSockets()[1].onopen?.());
 
   expect(screen.getByText('LIVE')).toBeDefined();
   expect(screen.getByText(new RegExp(after))).toBeDefined();
@@ -237,7 +242,9 @@ async function renderRefreshDashboard() {
     onopen?: () => void;
     onclose?: () => void;
     onmessage?: (event: { data: string }) => void;
-    constructor() { Socket.current = this; }
+    constructor(url: string) {
+      if (url.includes('/ws/refresh-world')) Socket.current = this;
+    }
     close() {}
   }
   vi.stubGlobal('WebSocket', Socket);

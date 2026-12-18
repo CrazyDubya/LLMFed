@@ -302,7 +302,9 @@ it('loads reign history only when a title disclosure opens', async () => {
   class Socket {
     static current: Socket;
     onmessage?: (event: { data: string }) => void;
-    constructor() { Socket.current = this; }
+    constructor(url: string) {
+      if (url.includes('/ws/history-world')) Socket.current = this;
+    }
     close() {}
   }
   vi.stubGlobal('WebSocket', Socket);
@@ -613,8 +615,10 @@ it('shows written world news separately from the Live Feed', async () => {
   let emitLiveEvent: () => void;
   vi.stubGlobal('WebSocket', class {
     onmessage?: (event: { data: string }) => void;
-    constructor() {
-      emitLiveEvent = () => this.onmessage?.({ data: JSON.stringify({ type: 'show_completed', description: liveEvent }) });
+    constructor(url: string) {
+      if (url.includes('/ws/news-world')) {
+        emitLiveEvent = () => this.onmessage?.({ data: JSON.stringify({ type: 'show_completed', description: liveEvent }) });
+      }
     }
     close() {}
   });
@@ -758,7 +762,9 @@ async function renderRefreshDashboard() {
     onopen?: () => void;
     onclose?: () => void;
     onmessage?: (event: { data: string }) => void;
-    constructor() { Socket.current = this; }
+    constructor(url: string) {
+      if (url.includes('/ws/refresh-world')) Socket.current = this;
+    }
     close() {}
   }
   vi.stubGlobal('WebSocket', Socket);

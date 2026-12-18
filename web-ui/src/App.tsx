@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { GameProvider, useGame } from './context/GameContext';
+import { RealtimeProvider } from './context/RealtimeContext';
 import LoginPage from './pages/LoginPage';
 import GameSetupPage from './pages/GameSetupPage';
 import PromoterDashboard from './pages/PromoterDashboard';
@@ -96,7 +97,9 @@ export default function App() {
       <AuthProvider>
         <GameProvider>
           <BrowserRouter>
-            <AppRoutes />
+            <RealtimeProvider>
+              <AppRoutes />
+            </RealtimeProvider>
           </BrowserRouter>
         </GameProvider>
       </AuthProvider>

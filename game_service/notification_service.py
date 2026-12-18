@@ -20,7 +20,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
-from sqlalchemy import or_
+from sqlalchemy import event, or_
 from sqlalchemy.orm import Session
 
 from models.core_models import PlayerDB, WorldDB
@@ -86,6 +86,34 @@ def set_prefs(db: Session, user_id: str, kinds: Dict[str, Any]) -> Dict[str, boo
 
 # -- writing alerts -----------------------------------------------------------
 
+_PENDING_ALERTS_KEY = "_pending_ws_alerts"
+_HOOKED_KEY = "_ws_alert_hooks_attached"
+
+
+def _dispatch_committed_alerts(session: Session) -> None:
+    pending = session.info.pop(_PENDING_ALERTS_KEY, None)
+    if not pending:
+        return
+    try:
+        from api_gateway.websocket_hub import schedule_user_alert
+    except Exception:
+        return
+    for user_id, item in pending:
+        schedule_user_alert(user_id, item)
+
+
+def _clear_pending_alerts(session: Session) -> None:
+    session.info.pop(_PENDING_ALERTS_KEY, None)
+
+
+def _queue_alert_push(db: Session, row: NotificationDB) -> None:
+    if not db.info.get(_HOOKED_KEY):
+        event.listen(db, "after_commit", _dispatch_committed_alerts)
+        event.listen(db, "after_rollback", _clear_pending_alerts)
+        db.info[_HOOKED_KEY] = True
+    db.info.setdefault(_PENDING_ALERTS_KEY, []).append((row.user_id, serialize(row)))
+
+
 def notify(db: Session, user_id: str, kind: str, title: str, body: str = "", *,
            world_id: Optional[str] = None, link: Optional[str] = None,
            key: Optional[str] = None) -> Optional[NotificationDB]:
@@ -100,6 +128,7 @@ def notify(db: Session, user_id: str, kind: str, title: str, body: str = "", *,
                          body=(body or "")[:1000], link=link, dedupe_key=key)
     db.add(row)
     db.flush()
+    _queue_alert_push(db, row)
     return row
 
 
