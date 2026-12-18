@@ -24,7 +24,7 @@ router = APIRouter(tags=["monitoring"])
 # -------------------------------------------------------------------------
 
 @router.get("/metrics", summary="System metrics snapshot")
-async def get_metrics(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[str, Any]:
+def get_metrics(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[str, Any]:
     """Return a snapshot of runtime metrics for monitoring/alerting."""
     metrics: Dict[str, Any] = {"timestamp": time.time()}
 
@@ -69,7 +69,7 @@ async def get_metrics(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict
 # -------------------------------------------------------------------------
 
 @router.get("/health/llm", summary="LLM provider health probe")
-async def llm_health(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[str, Any]:
+def llm_health(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[str, Any]:
     """Probe the active LLM provider and return status + latency.
 
     Useful for load-balancer health checks and operator dashboards.

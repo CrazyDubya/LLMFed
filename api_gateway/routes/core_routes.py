@@ -482,7 +482,8 @@ async def list_proxy_models(current_user: TokenData = Depends(get_current_user))
     url = f"{base.rstrip('/')}/models"
     try:
         import httpx
-        resp = httpx.get(url)
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(url)
         resp.raise_for_status()
         return [m.get("id") for m in resp.json().get("data", [])]
     except Exception as e:
@@ -567,7 +568,7 @@ async def scheduler_resume_world(world_id: str):
 
 
 @router.get("/worlds/{world_id}/shows", summary="List all shows in a world", tags=["engine"])
-async def list_world_shows(
+def list_world_shows(
     world_id: str,
     limit: int = Query(50, ge=1, le=200),
     completed_only: bool = False,

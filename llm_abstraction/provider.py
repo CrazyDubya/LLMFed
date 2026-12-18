@@ -1092,18 +1092,36 @@ class LLMAbstraction:
 
     @property
     def provider(self) -> LLMProviderBase:
-        if getattr(self, "_provider_instance", None) is None:
-            with getattr(self, "_provider_lock", threading.Lock()):
-                if getattr(self, "_provider_instance", None) is None:
-                    try:
-                        self._provider_instance = self._initialize_provider()
-                    except Exception as e:
-                        raise LLMPermanentError(f"Failed to initialize provider: {e}") from e
-        return self._provider_instance
+        lock = getattr(self, "_provider_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._provider_lock = lock
+        with lock:
+            instance = getattr(self, "_provider_instance", None)
+        if instance is not None:
+            return instance
+
+        try:
+            initialized = self._initialize_provider()
+        except Exception as e:
+            raise LLMPermanentError(f"Failed to initialize provider: {e}") from e
+
+        with lock:
+            existing = getattr(self, "_provider_instance", None)
+            if existing is None:
+                self._provider_instance = initialized
+                self.model = getattr(initialized, "model", self.model)
+                return initialized
+            return existing
 
     @provider.setter
     def provider(self, value: LLMProviderBase) -> None:
-        self._provider_instance = value
+        lock = getattr(self, "_provider_lock", None)
+        if lock is not None:
+            with lock:
+                self._provider_instance = value
+        else:
+            self._provider_instance = value
 
     def _initialize_provider(self) -> LLMProviderBase:
         if self.provider_name == "auto":
@@ -1133,9 +1151,7 @@ class LLMAbstraction:
                 f"Available: {list(_PROVIDER_REGISTRY.keys())}"
             )
         model = getattr(self, "_model_override", None) or default_model(provider_name)
-        instance = cls(model, **self.config)
-        self.model = instance.model
-        return instance
+        return cls(model, **self.config)
 
     def _worst_case(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
         """The most this call could cost. A provider plugged in from outside may not
