@@ -11,6 +11,7 @@ import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo'
 import { formatSlot, matchFormatLabel } from '../utils/showSlots';
 import { formatSurprise, surpriseLeakNote, type SurpriseDetails } from '../utils/surprise';
 import { Skeleton } from '../components/ui';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 interface MatchFormatInfo {
   label: string;
@@ -161,6 +162,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const { worldId } = useGame();
 
   const [show, setShow] = useState<CardShow | null>(null);
+  useDocumentTitle('Card Builder', show?.name);
   const [brandName, setBrandName] = useState<string | null>(null);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [joint, setJoint] = useState<JointShowInfo | null>(null);

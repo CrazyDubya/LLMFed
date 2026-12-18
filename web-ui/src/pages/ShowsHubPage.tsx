@@ -17,6 +17,7 @@ import SchedulerControls from '../components/SchedulerControls';
 import PPVCalendarPanel from '../components/PPVCalendarPanel';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 const pageSize = 25;
 const pageButtonClass = 'rounded border border-gray-800 bg-panel px-3 py-1 text-gray-300 hover:border-gray-600 disabled:opacity-50';
@@ -42,6 +43,7 @@ export default function ShowsHubPage() {
 }
 
 function ShowsHub({ worldId }: { worldId: string }) {
+  useDocumentTitle('Shows Hub');
   const queryClient = useQueryClient();
   const { federationId, playerType } = useGame();
   const ownFederation = playerType === 'promoter' ? federationId : null;

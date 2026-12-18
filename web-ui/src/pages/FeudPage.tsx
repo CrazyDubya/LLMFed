@@ -6,6 +6,7 @@ import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 import { useGame } from '../context/GameContext';
 import WrestlerLink from '../components/WrestlerLink';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 const KIND_LABEL: Record<string, string> = {
   start: 'Start',
@@ -25,6 +26,7 @@ export default function FeudPage() {
     queryFn: ({ signal }) => api.getFeudStory(storylineId!, signal),
     enabled: !!storylineId,
   });
+  useDocumentTitle(story?.name, 'Feud');
 
   if (isLoading) return <div className="min-h-screen bg-surface p-6 text-gray-400">Loading the feud…</div>;
   if (error || !story) {

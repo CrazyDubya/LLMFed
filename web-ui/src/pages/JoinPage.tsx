@@ -1,8 +1,10 @@
 import { Link, useParams } from 'react-router-dom';
 import InviteJoin from '../components/InviteJoin';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 /** Where an invite link lands: /join/<code>. */
 export default function JoinPage() {
+  useDocumentTitle('Join World');
   const { code = '' } = useParams();
   return (
     <main className="min-h-screen bg-surface p-4 sm:p-8">
