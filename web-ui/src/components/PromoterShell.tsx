@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { cx } from './ui';
+import { SkipLink, cx } from './ui';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import {
   SCREEN_GROUPS, TAB_LABELS, groupOf, tabPath,
@@ -63,6 +63,7 @@ export default function PromoterShell({ tab, renderLabel, groupBadge = {}, heade
   if (wide) {
     return (
       <div className="min-h-screen bg-surface flex">
+        <SkipLink />
         <aside className="sticky top-0 h-screen w-56 shrink-0 overflow-y-auto border-r border-line bg-inset">
           <nav aria-label="Promoter screens" className="px-3 py-4">
             {SCREEN_GROUPS.map(group => (
@@ -87,7 +88,9 @@ export default function PromoterShell({ tab, renderLabel, groupBadge = {}, heade
         </aside>
         <div className="min-w-0 flex-1">
           {header}
-          {children}
+          <main id="main-content" tabIndex={-1} className="focus:outline-none focus-visible:outline-2">
+            {children}
+          </main>
         </div>
       </div>
     );
@@ -95,6 +98,7 @@ export default function PromoterShell({ tab, renderLabel, groupBadge = {}, heade
 
   return (
     <div className="min-h-screen bg-surface pb-20">
+      <SkipLink />
       {header}
       {current.screens.length > 1 && (
         <nav aria-label={`${current.label} screens`} className="flex gap-2 overflow-x-auto border-b border-line px-4 py-2">
@@ -104,7 +108,9 @@ export default function PromoterShell({ tab, renderLabel, groupBadge = {}, heade
           )))}
         </nav>
       )}
-      {children}
+      <main id="main-content" tabIndex={-1} className="focus:outline-none focus-visible:outline-2">
+        {children}
+      </main>
       <nav
         aria-label="Promoter sections"
         className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t-2 border-paper bg-inset pb-[env(safe-area-inset-bottom)]"

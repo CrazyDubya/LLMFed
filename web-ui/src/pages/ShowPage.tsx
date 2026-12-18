@@ -7,6 +7,7 @@ import { posterPng } from '../utils/poster';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 import { useGame } from '../context/GameContext';
+import { PageShell } from '../components/ui';
 
 function slug(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'show';
@@ -47,18 +48,18 @@ export default function ShowPage() {
     }
   };
 
-  if (isLoading) return <div className="min-h-screen bg-surface p-6 text-gray-400">Loading the show…</div>;
+  if (isLoading) return <PageShell mainClassName="p-6 text-gray-400">Loading the show…</PageShell>;
   if (error || !page) {
     return (
-      <div className="min-h-screen bg-surface p-6">
+      <PageShell mainClassName="p-6">
         <p role="alert" className="text-red-400 text-sm">{error ? getErrorMessage(error) : 'Show not found.'}</p>
-      </div>
+      </PageShell>
     );
   }
 
   const played = page.status === 'completed';
   return (
-    <div className="min-h-screen bg-surface">
+    <PageShell>
       <div className="max-w-4xl mx-auto px-4 py-6 sm:px-6 grid gap-6 md:grid-cols-2">
         <div className="space-y-3">
           <EventPoster ref={posterRef} poster={page.poster} />
@@ -130,6 +131,6 @@ export default function ShowPage() {
           <Link to={back.to} className="block text-sm text-gray-400 hover:text-gray-200">{back.label}</Link>
         </div>
       </div>
-    </div>
+    </PageShell>
   );
 }

@@ -9,6 +9,7 @@ import LiveShowPanel from '../components/LiveShowPanel';
 import SeasonPanel from '../components/SeasonPanel';
 import HistoryPanel from '../components/HistoryPanel';
 import { getErrorMessage } from '../utils/errors';
+import { PageShell } from '../components/ui';
 
 const archivePageSize = 10;
 const archiveButtonClass = 'rounded border border-gray-800 px-3 py-1 text-xs text-gray-300 hover:border-gray-600 disabled:opacity-50';
@@ -114,33 +115,38 @@ export default function WatchPage() {
   if (!worldId) return null;
   const articles = Array.isArray(news.data) ? news.data : [];
 
+  const header = (
+    <header className="px-8 pt-8">
+      <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div>
+          <p className="text-xs uppercase tracking-wide text-gray-500">Watching</p>
+          <h1 className="text-2xl font-bold text-amber-400">{world.data?.name ?? 'Shared world'}</h1>
+          {world.data && <p className="text-sm text-gray-400">{world.data.current_game_date}</p>}
+        </div>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => navigate('/setup')}
+            className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-200 text-sm rounded"
+          >
+            Back
+          </button>
+          <button
+            type="button"
+            onClick={stopWatching}
+            disabled={leaving}
+            className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 disabled:opacity-50 text-red-300 text-sm rounded"
+          >
+            {leaving ? 'Leaving...' : 'Stop watching'}
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+
   return (
-    <div className="min-h-screen bg-surface p-8">
+    <PageShell header={header} mainClassName="px-8 pb-8">
       <div className="max-w-4xl mx-auto">
-        <header className="flex flex-wrap items-center justify-between gap-3 mb-6">
-          <div>
-            <p className="text-xs uppercase tracking-wide text-gray-500">Watching</p>
-            <h1 className="text-2xl font-bold text-amber-400">{world.data?.name ?? 'Shared world'}</h1>
-            {world.data && <p className="text-sm text-gray-400">{world.data.current_game_date}</p>}
-          </div>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => navigate('/setup')}
-              className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-200 text-sm rounded"
-            >
-              Back
-            </button>
-            <button
-              type="button"
-              onClick={stopWatching}
-              disabled={leaving}
-              className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 disabled:opacity-50 text-red-300 text-sm rounded"
-            >
-              {leaving ? 'Leaving...' : 'Stop watching'}
-            </button>
-          </div>
-        </header>
 
         {world.isError && (
           <p role="alert" className="text-red-400 text-sm mb-4">
@@ -183,6 +189,6 @@ export default function WatchPage() {
           </div>
         </div>
       </div>
-    </div>
+    </PageShell>
   );
 }
