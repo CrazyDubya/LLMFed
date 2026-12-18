@@ -48,4 +48,17 @@ describe('BotSeatsPanel', () => {
     fireEvent.click(screen.getByRole('checkbox'));
     await waitFor(() => expect(api.setBotsUseWorldAI).toHaveBeenCalledWith('w1', true));
   });
+
+  it('announces both initial load errors and loaded-state errors via role=alert', async () => {
+    vi.spyOn(api, 'listBots').mockRejectedValueOnce(new Error('Service unavailable'));
+    const { unmount } = render(<BotSeatsPanel worldId="w1" />);
+    expect((await screen.findByRole('alert')).textContent).toContain('Service unavailable');
+    unmount();
+
+    vi.spyOn(api, 'listBots').mockResolvedValue({ max_bots: 4, uses_world_ai: false, bots: [seat] });
+    vi.spyOn(api, 'removeBot').mockRejectedValue(new Error('Could not revoke token'));
+    render(<BotSeatsPanel worldId="w1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Robo' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Could not revoke token');
+  });
 });

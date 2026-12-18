@@ -7,7 +7,7 @@ import { api, type Player, type PlayerOptions } from '../api/client';
 import InviteJoin from '../components/InviteJoin';
 import WorldStartPicker, { type WorldStart } from '../components/WorldStartPicker';
 import { HISTORY_CHOICES } from '../utils/history';
-import { EmptyState, Tabs, tabPanelProps } from '../components/ui';
+import { EmptyState, StatusBanner, Tabs, tabPanelProps } from '../components/ui';
 import { inviteCodeFrom } from '../utils/inviteLink';
 import { getErrorMessage } from '../utils/errors';
 
@@ -470,7 +470,7 @@ export default function GameSetupPage() {
                   placeholder="A new indie promotion focused on..."
                 />
               </div>
-              {error && <p className="text-red-400 text-sm">{error}</p>}
+              {error && <StatusBanner as="p" variant="inline" tone="error" className="text-sm">{error}</StatusBanner>}
               <button
                 onClick={() => startGame('promoter')}
                 disabled={loading}
@@ -549,7 +549,7 @@ export default function GameSetupPage() {
                   </select>
                 </div>
               </div>
-              {error && <p className="text-red-400 text-sm">{error}</p>}
+              {error && <StatusBanner as="p" variant="inline" tone="error" className="text-sm">{error}</StatusBanner>}
               <button
                 onClick={() => startGame('wrestler')}
                 disabled={loading}

@@ -69,7 +69,7 @@ it('keeps the loaded card on a transient refresh error but not when the show goe
   expect(screen.getByRole('heading', { name: 'Empty Show' })).toBeDefined();
 
   await refresh();
-  expect((await screen.findByRole('alert')).textContent).toBe('Show not found');
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Show not found'));
   expect(screen.getByRole('link', { name: 'Back to Shows Hub' })).toBeDefined();
   expect(screen.queryByRole('heading', { name: 'Empty Show' })).toBeNull();
   expect(screen.queryByText('No segments on this show yet.')).toBeNull();
@@ -525,4 +525,15 @@ it('splits the play-by-play into the parts of the match and sums up its story', 
   expect(screen.getByText('Heat')).toBeDefined();
   expect(screen.getByText('Finish')).toBeDefined();
   expect(screen.getByText('Hit a shine and heat, clean blowoff (+0.41 stars).')).toBeDefined();
+});
+
+it('exposes the top-level error banner via role=alert on a transient refresh error', async () => {
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(Response.json({ show: { name: 'Empty Show' }, segments: [] }))
+    .mockResolvedValueOnce(Response.json({ message: 'Temporary outage' }, { status: 503 })));
+  const queryClient = renderViewer('empty-show');
+  await screen.findByRole('heading', { name: 'Empty Show' });
+
+  await act(() => queryClient.invalidateQueries({ queryKey: ['show-card', 'empty-show'] }));
+  expect((await screen.findByRole('alert')).textContent).toBe('Temporary outage');
 });

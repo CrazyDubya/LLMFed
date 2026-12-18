@@ -1239,3 +1239,33 @@ it('keeps the shared-world panels on the World screen instead of under every scr
   // A solo world keeps the day buttons on every screen.
   expect(screen.getByRole('button', { name: 'Next Day' })).toBeTruthy();
 });
+
+it('exposes the top-level error banner via role=alert without moving focus and lets users dismiss it', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === '/game/worlds/alert-world/tick?days=1' && options?.method === 'POST') {
+      return Response.json({ message: 'Could not advance world' }, { status: 500 });
+    }
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'alert-user', username: 'promoter' },
+      '/game/federations/alert-fed': { name: 'Summit Wrestling', budget: 50000 },
+    };
+    return Response.json(responses[path] ?? (path.endsWith('/audience') ? { current: null, shows: [] } : []));
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'alert-world', federationId: 'alert-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  const nextDay = screen.getByRole('button', { name: 'Next Day' });
+  nextDay.focus();
+  fireEvent.click(nextDay);
+
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('Could not advance world');
+  expect(document.activeElement).toBe(nextDay);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss message' }));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
