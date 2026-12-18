@@ -1,11 +1,12 @@
 """Angles on the card: backstage confrontations, interviews and attacks book and run with a show."""
 
+from sqlalchemy.ext.asyncio import create_async_engine
 import random
 import uuid
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from game_service import angle_service
 from models.db_models import Base
@@ -17,15 +18,16 @@ from tests.test_booking_routes import booking_client  # noqa: F401 — shared fi
 
 
 @pytest.fixture
-def db():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(bind=engine)
-    session = sessionmaker(bind=engine)()
+async def db():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    session = async_sessionmaker(bind=engine, expire_on_commit=False)()
     yield session
-    session.close()
+    await session.close()
 
 
-def _world(db, *, charisma=60):
+async def _world(db, *, charisma=60):
     db.add(WorldDB(id="w1", name="W", current_game_date="2026-03-01", current_tick=3))
     fed = GameFederationDB(id="f1", world_id="w1", name="Fed", short_name="FED", is_npc=True,
                            prestige=50, budget=1000, is_active=True)
@@ -34,39 +36,39 @@ def _world(db, *, charisma=60):
     for name in ("Ace", "Brute", "Cole"):
         w = GameWrestlerDB(id=str(uuid.uuid4())[:8], world_id="w1", name=name, popularity=50, condition=90)
         db.add(w)
-        db.flush()
+        await db.flush()
         db.add(WrestlerStatsDB(wrestler_id=w.id, charisma=charisma, mic_skill=charisma))
         people.append(w)
     show = ShowDB(world_id="w1", federation_id="f1", name="Mayhem", show_type="weekly", game_date="2026-03-01")
     db.add(show)
-    db.flush()
+    await db.flush()
     return show, people
 
 
-def _feud(db, a, b, *, heat=60, status="active"):
+async def _feud(db, a, b, *, heat=60, status="active"):
     sl = StorylineDB(world_id="w1", federation_id="f1", name="Bad Blood", storyline_type="feud",
                      status=status, heat=heat)
     db.add(sl)
-    db.flush()
+    await db.flush()
     db.add_all([StorylineParticipantDB(storyline_id=sl.id, wrestler_id=a.id, role="protagonist"),
                 StorylineParticipantDB(storyline_id=sl.id, wrestler_id=b.id, role="antagonist")])
-    db.flush()
+    await db.flush()
     return sl
 
 
-def _run(db, show, seg):
+async def _run(db, show, seg):
     logged = []
     random.seed(7)
-    rating, lines = angle_service.run(db, seg, show, "2026-03-01",
+    rating, lines = await angle_service.run(db, seg, show, "2026-03-01",
                                       lambda *args, **kw: logged.append(args))
     return rating, lines, logged
 
 
-def test_attack_heats_the_feud_more_than_an_interview(db):
-    show, (ace, brute, _) = _world(db)
-    feud = _feud(db, ace, brute, heat=60)
-    attack = angle_service.add_to_card(db, show, "attack", ace, brute, position=1)
-    rating, lines, logged = _run(db, show, attack)
+async def test_attack_heats_the_feud_more_than_an_interview(db):
+    show, (ace, brute, _) = await _world(db)
+    feud = await _feud(db, ace, brute, heat=60)
+    attack = await angle_service.add_to_card(db, show, "attack", ace, brute, position=1)
+    rating, lines, logged = await _run(db, show, attack)
     attack_heat = feud.heat - 60
     assert attack.is_completed and attack.rating == rating
     assert attack.description == "Angle: Ace attacks Brute"
@@ -74,38 +76,39 @@ def test_attack_heats_the_feud_more_than_an_interview(db):
     assert logged[0][0] == "angle_attack"
 
     feud.heat = 60
-    talk = angle_service.add_to_card(db, show, "interview", ace, brute, position=2)
-    _run(db, show, talk)
+    talk = await angle_service.add_to_card(db, show, "interview", ace, brute, position=2)
+    await _run(db, show, talk)
     assert talk.description == "Interview: Ace calls out Brute"
     assert 0 < feud.heat - 60 < attack_heat
     assert brute.condition == 90 - angle_service.ATTACK_CONDITION_COST
 
 
-def test_attack_with_no_feud_starts_one(db):
-    show, (ace, _, cole) = _world(db)
-    seg = angle_service.add_to_card(db, show, "attack", ace, cole, position=1)
-    _, lines, _ = _run(db, show, seg)
-    feud = db.query(StorylineDB).one()
+async def test_attack_with_no_feud_starts_one(db):
+    show, (ace, _, cole) = await _world(db)
+    seg = await angle_service.add_to_card(db, show, "attack", ace, cole, position=1)
+    _, lines, _ = await _run(db, show, seg)
+    feud = (await db.scalars(select(StorylineDB))).one()
+    await db.refresh(feud, ["participants"])
     assert {p.wrestler_id for p in feud.participants} == {ace.id, cole.id}
     assert "score to settle" in lines[-1]
 
 
-def test_a_strong_solo_interview_lifts_the_speaker(db):
-    show, (ace, _, _) = _world(db, charisma=95)
+async def test_a_strong_solo_interview_lifts_the_speaker(db):
+    show, (ace, _, _) = await _world(db, charisma=95)
     ace.popularity = 90
-    seg = angle_service.add_to_card(db, show, "interview", ace, None, position=1)
-    rating, _, _ = _run(db, show, seg)
+    seg = await angle_service.add_to_card(db, show, "interview", ace, None, position=1)
+    rating, _, _ = await _run(db, show, seg)
     assert rating >= 3.5
     assert ace.popularity == 91
     assert seg.crowd_reaction == "pop"
 
 
-def test_hot_feud_left_off_the_matches_gets_the_npc_angle(db):
-    show, (ace, brute, cole) = _world(db)
-    _feud(db, ace, brute, heat=85, status="climax")
-    kind, a, b = angle_service.npc_angle_for_card(db, show, booked_ids={cole.id})
+async def test_hot_feud_left_off_the_matches_gets_the_npc_angle(db):
+    show, (ace, brute, cole) = await _world(db)
+    await _feud(db, ace, brute, heat=85, status="climax")
+    kind, a, b = await angle_service.npc_angle_for_card(db, show, booked_ids={cole.id})
     assert kind == "attack" and {a.id, b.id} == {ace.id, brute.id}
-    assert angle_service.npc_angle_for_card(db, show, booked_ids={ace.id}) is None
+    assert await angle_service.npc_angle_for_card(db, show, booked_ids={ace.id}) is None
 
 
 @pytest.mark.parametrize("kind, target, message", [
@@ -123,7 +126,7 @@ def test_angle_route_rejects_bad_casts(booking_client, kind, target, message):  
     assert message in response.json()["message"]
 
 
-def test_booked_attack_shows_on_the_card_and_runs_with_the_show(booking_client):  # noqa: F811
+async def test_booked_attack_shows_on_the_card_and_runs_with_the_show(booking_client):  # noqa: F811
     b = booking_client
     a_id, t_id = b.wrestler_ids
     show = b.client.post(f"/game/federations/{b.federation_id}/shows",
@@ -145,7 +148,7 @@ def test_booked_attack_shows_on_the_card_and_runs_with_the_show(booking_client):
     angle = next(s for s in card["segments"] if s["segment_type"] == "angle")
     assert angle["is_completed"] and angle["rating"] is not None
     assert angle["angle_kind"] == "attack" and angle["promo_target"]["name"]
-    with b.sessions() as db:
-        assert db.get(GameWrestlerDB, t_id).condition < 70
-        assert db.query(GameNarrativeLogDB).filter_by(event_type="angle_attack").count() == 1
-        assert db.query(ShowSegmentDB).filter_by(show_id=show["id"], segment_type="angle").one().angle["kind"] == "attack"
+    async with b.sessions() as db:
+        assert (await db.get(GameWrestlerDB, t_id)).condition < 70
+        assert (await db.scalar(select(func.count()).select_from(GameNarrativeLogDB).filter_by(event_type="angle_attack")) or 0) == 1
+        assert (await db.scalars(select(ShowSegmentDB).filter_by(show_id=show["id"], segment_type="angle"))).one().angle["kind"] == "attack"

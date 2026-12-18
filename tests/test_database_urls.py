@@ -10,14 +10,14 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _inspect_database_module(database_url: str) -> dict[str, str]:
+def _inspect_database_module(database_url: str) -> dict[str, object]:
     code = (
         "import json, agent_service.database as db; "
+        "exports = sorted(name for name in dir(db) if not name.startswith('_')); "
         "print(json.dumps({"
         "'async_url': db.DATABASE_URL, "
-        "'sync_url': db.SYNC_DATABASE_URL, "
         "'async_driver': db.engine.dialect.driver, "
-        "'sync_driver': db.sync_engine.dialect.driver"
+        "'has_sync_export': any('sync' in name.lower() and 'async' not in name.lower() for name in exports)"
         "}))"
     )
     result = subprocess.run(
@@ -38,13 +38,12 @@ def _inspect_database_module(database_url: str) -> dict[str, str]:
         "postgresql://llmfed:changeme@db:5432/llmfed",
     ],
 )
-def test_postgres_sync_engine_uses_psycopg2(raw_url):
+def test_postgres_async_engine_uses_asyncpg(raw_url):
     info = _inspect_database_module(raw_url)
 
     assert info["async_url"] == "postgresql+asyncpg://llmfed:changeme@db:5432/llmfed"
-    assert info["sync_url"] == "postgresql+psycopg2://llmfed:changeme@db:5432/llmfed"
     assert info["async_driver"] == "asyncpg"
-    assert info["sync_driver"] == "psycopg2"
+    assert info["has_sync_export"] is False
 
 
 @pytest.mark.parametrize(
@@ -54,10 +53,9 @@ def test_postgres_sync_engine_uses_psycopg2(raw_url):
         "sqlite+aiosqlite:///./example.db",
     ],
 )
-def test_sqlite_urls_keep_expected_drivers(raw_url):
+def test_sqlite_urls_keep_expected_async_driver(raw_url):
     info = _inspect_database_module(raw_url)
 
     assert info["async_url"] == "sqlite+aiosqlite:///./example.db"
-    assert info["sync_url"] == "sqlite:///./example.db"
     assert info["async_driver"] == "aiosqlite"
-    assert info["sync_driver"] == "pysqlite"
+    assert info["has_sync_export"] is False

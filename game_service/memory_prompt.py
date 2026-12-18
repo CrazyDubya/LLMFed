@@ -23,7 +23,6 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Dict, List, Optional, Tuple
 
-from sqlalchemy.orm import Session
 
 from models.game_models import (
     CareerHighlightDB,
@@ -38,6 +37,8 @@ from models.game_models import (
 )
 from models.memory_models import MEMORY_TIER_MONTH, MEMORY_TIER_YEAR
 from game_service import memory_service
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 TOKEN_BUDGET = 600
 RECENT_DAYS = 28
@@ -81,21 +82,14 @@ class _Record:
     h2h: Dict[str, _HeadToHead] = field(default_factory=dict)
 
 
-def _record(db: Session, wrestler_id: str) -> _Record:
+async def _record(db: AsyncSession, wrestler_id: str) -> _Record:
     """Every completed, dated match this wrestler competed in, with who they faced."""
     mine = (
-        db.query(MatchParticipantDB.match_id)
-        .filter(MatchParticipantDB.wrestler_id == wrestler_id, MatchParticipantDB.role == "competitor")
+        select(MatchParticipantDB.match_id)
+        .where(MatchParticipantDB.wrestler_id == wrestler_id, MatchParticipantDB.role == "competitor")
     )
     rows = (
-        db.query(MatchDB.id, MatchDB.is_title_match, MatchDB.finish_type, ShowDB.game_date,
-                 MatchParticipantDB.wrestler_id, MatchParticipantDB.team, MatchParticipantDB.is_winner)
-        .join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id)
-        .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
-        .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
-        .filter(MatchDB.id.in_(mine), MatchDB.is_completed, MatchParticipantDB.role == "competitor")
-        .order_by(ShowDB.game_date, MatchDB.id, MatchParticipantDB.id)
-        .all()
+        list((await db.execute(select(MatchDB.id, MatchDB.is_title_match, MatchDB.finish_type, ShowDB.game_date, MatchParticipantDB.wrestler_id, MatchParticipantDB.team, MatchParticipantDB.is_winner).join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchDB.id.in_(mine), MatchDB.is_completed, MatchParticipantDB.role == "competitor").order_by(ShowDB.game_date, MatchDB.id, MatchParticipantDB.id))).all())
     )
     grouped: Dict[str, dict] = {}
     for match_id, is_title, finish, day, wid, team, is_winner in rows:
@@ -137,13 +131,9 @@ def _h2h_text(h: _HeadToHead) -> str:
 # Sections
 # ---------------------------------------------------------------------------
 
-def _defining_moments(db: Session, wrestler_id: str) -> List[str]:
+async def _defining_moments(db: AsyncSession, wrestler_id: str) -> List[str]:
     highlights = (
-        db.query(CareerHighlightDB)
-        .filter(CareerHighlightDB.wrestler_id == wrestler_id, CareerHighlightDB.significance >= 7)
-        .order_by(CareerHighlightDB.significance.desc(), CareerHighlightDB.game_date.desc(), CareerHighlightDB.id)
-        .limit(3)
-        .all()
+        list((await db.scalars(select(CareerHighlightDB).where(CareerHighlightDB.wrestler_id == wrestler_id, CareerHighlightDB.significance >= 7).order_by(CareerHighlightDB.significance.desc(), CareerHighlightDB.game_date.desc(), CareerHighlightDB.id).limit(3))).all())
     )
     return [
         f"- {h.highlight_type.replace('_', ' ')}: {h.description or 'A moment that defined your career.'}"
@@ -182,11 +172,9 @@ def _relationship_words(rel: Optional[WrestlerRelationshipDB]) -> Tuple[List[str
     return words, weight
 
 
-def _people(db: Session, wrestler_id: str, record: _Record) -> List[str]:
-    rels = db.query(WrestlerRelationshipDB).filter(
-        (WrestlerRelationshipDB.wrestler1_id == wrestler_id)
-        | (WrestlerRelationshipDB.wrestler2_id == wrestler_id),
-    ).all()
+async def _people(db: AsyncSession, wrestler_id: str, record: _Record) -> List[str]:
+    rels = list((await db.scalars(select(WrestlerRelationshipDB).where((WrestlerRelationshipDB.wrestler1_id == wrestler_id)
+        | (WrestlerRelationshipDB.wrestler2_id == wrestler_id)))).all())
     by_other: Dict[str, WrestlerRelationshipDB] = {}
     for rel in rels:
         other = rel.wrestler2_id if rel.wrestler1_id == wrestler_id else rel.wrestler1_id
@@ -203,8 +191,7 @@ def _people(db: Session, wrestler_id: str, record: _Record) -> List[str]:
     scored.sort(key=lambda s: (s[0], s[1], s[2]))
 
     names = {
-        w.id: w.name for w in db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(
-            GameWrestlerDB.id.in_([s[2] for s in scored[:MAX_PEOPLE]]))
+        w.id: w.name for w in await db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.id.in_([s[2] for s in scored[:MAX_PEOPLE]])))
     }
     lines = []
     for _w, _m, other, words, h in scored[:MAX_PEOPLE]:
@@ -217,13 +204,13 @@ def _people(db: Session, wrestler_id: str, record: _Record) -> List[str]:
     return lines
 
 
-def _years(db: Session, wrestler_id: str) -> List[str]:
-    rows = memory_service.memories_for(db, wrestler_id, tier=MEMORY_TIER_YEAR, limit=MAX_YEARS)
+async def _years(db: AsyncSession, wrestler_id: str) -> List[str]:
+    rows = await memory_service.memories_for(db, wrestler_id, tier=MEMORY_TIER_YEAR, limit=MAX_YEARS)
     return [f"- {memory_service.period_label(r.tier, r.period_start)}: {r.summary}" for r in rows]
 
 
-def _last_month(db: Session, wrestler_id: str) -> Tuple[Optional[str], List[str]]:
-    rows = memory_service.memories_for(db, wrestler_id, tier=MEMORY_TIER_MONTH, limit=1)
+async def _last_month(db: AsyncSession, wrestler_id: str) -> Tuple[Optional[str], List[str]]:
+    rows = await memory_service.memories_for(db, wrestler_id, tier=MEMORY_TIER_MONTH, limit=1)
     if not rows:
         return None, []
     row = rows[0]
@@ -275,16 +262,16 @@ def _bout_line(bout: _Bout, names: Dict[str, str]) -> str:
     return f"{bout.day}: you lost to {who}{title}."
 
 
-def _recent(db: Session, wrestler_id: str, record: _Record, today: Optional[str]) -> List[str]:
+async def _recent(db: AsyncSession, wrestler_id: str, record: _Record, today: Optional[str]) -> List[str]:
     """The last four weeks in full: matches and history, oldest first."""
     since = None
     if today:
         since = (date.fromisoformat(today) - timedelta(days=RECENT_DAYS)).isoformat()
 
-    q = db.query(WrestlerHistoryDB).filter(WrestlerHistoryDB.wrestler_id == wrestler_id)
+    stmt = select(WrestlerHistoryDB).where(WrestlerHistoryDB.wrestler_id == wrestler_id)
     if since:
-        q = q.filter(WrestlerHistoryDB.game_date > since)
-    history = q.order_by(WrestlerHistoryDB.game_date.desc(), WrestlerHistoryDB.id.desc()).limit(15).all()
+        stmt = stmt.where(WrestlerHistoryDB.game_date > since)
+    history = list((await db.scalars(stmt.order_by(WrestlerHistoryDB.game_date.desc(), WrestlerHistoryDB.id.desc()).limit(15))).all())
 
     dated: List[Tuple[str, int, str]] = []
     for evt in history:
@@ -294,8 +281,7 @@ def _recent(db: Session, wrestler_id: str, record: _Record, today: Optional[str]
 
     bouts = [b for b in record.bouts if since is None or b.day > since][-MAX_RECENT:]
     ids = {o for b in bouts for o in b.opponents}
-    names = {w.id: w.name for w in db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(
-        GameWrestlerDB.id.in_(ids))} if ids else {}
+    names = {w.id: w.name for w in await db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.id.in_(ids)))} if ids else {}
     for b in bouts:
         dated.append((b.day, 0, _bout_line(b, names)))
 
@@ -307,23 +293,23 @@ def _recent(db: Session, wrestler_id: str, record: _Record, today: Optional[str]
 # Assembly
 # ---------------------------------------------------------------------------
 
-def _today(db: Session, wrestler: GameWrestlerDB) -> Optional[str]:
-    world = db.query(WorldDB.current_game_date).filter(WorldDB.id == wrestler.world_id).first()
+async def _today(db: AsyncSession, wrestler: GameWrestlerDB) -> Optional[str]:
+    world = (await db.execute(select(WorldDB.current_game_date).where(WorldDB.id == wrestler.world_id))).first()
     return world[0] if world and world[0] else None
 
 
-def memory_parts(db: Session, wrestler: GameWrestlerDB, budget: int = TOKEN_BUDGET) -> List[str]:
+async def memory_parts(db: AsyncSession, wrestler: GameWrestlerDB, budget: int = TOKEN_BUDGET) -> List[str]:
     """The memory section of the character prompt, as prompt parts, within ``budget`` tokens."""
     wrestler_id = wrestler.id
-    record = _record(db, wrestler_id)
-    month_label, month = _last_month(db, wrestler_id)
+    record = await _record(db, wrestler_id)
+    month_label, month = await _last_month(db, wrestler_id)
 
     sections = {
-        "moments": _defining_moments(db, wrestler_id),
-        "people": _people(db, wrestler_id, record),
-        "years": _years(db, wrestler_id),
+        "moments": await _defining_moments(db, wrestler_id),
+        "people": await _people(db, wrestler_id, record),
+        "years": await _years(db, wrestler_id),
         "month": month,
-        "recent": _recent(db, wrestler_id, record, _today(db, wrestler)),
+        "recent": await _recent(db, wrestler_id, record, await _today(db, wrestler)),
     }
     headings = {
         "moments": "YOUR DEFINING MOMENTS:",
@@ -358,9 +344,9 @@ def memory_parts(db: Session, wrestler: GameWrestlerDB, budget: int = TOKEN_BUDG
     return render()
 
 
-def career_record(db: Session, wrestler_id: str) -> Dict[str, int]:
+async def career_record(db: AsyncSession, wrestler_id: str) -> Dict[str, int]:
     """All-time wins, losses and draws in completed matches on a show."""
-    record = _record(db, wrestler_id)
+    record = await _record(db, wrestler_id)
     out = {"wins": 0, "losses": 0, "draws": 0, "matches": len(record.bouts)}
     for bout in record.bouts:
         out["draws" if bout.draw else "wins" if bout.won else "losses"] += 1

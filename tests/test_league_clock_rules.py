@@ -3,8 +3,7 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from game_service import league_clock
 from models.core_models import WorldDB
@@ -66,32 +65,33 @@ def test_on_with_no_deadline_on_record_is_due_at_once():
     assert league_clock.due(_world({league_clock.KEY: {"on": True}}), NOW)
 
 
-def test_one_failing_world_does_not_stop_the_others(monkeypatch):
-    engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
-    db = sessionmaker(bind=engine)()
+async def test_one_failing_world_does_not_stop_the_others(monkeypatch):
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    db = async_sessionmaker(bind=engine, expire_on_commit=False)()
     due_config = {league_clock.KEY: {"on": True, "next_at": (NOW - timedelta(hours=1)).isoformat()}}
     db.add_all([_world(due_config, id="bad"), _world(due_config, id="good"),
                 _world({league_clock.KEY: {"on": True, "next_at": (NOW + timedelta(hours=1)).isoformat()}},
                        id="later"),
                 _world(due_config, id="solo", shared=False)])
-    db.commit()
+    await db.commit()
     ran = []
 
-    def run_locked(_db, world, now=None):
+    async def run_locked(_db, world, now=None):
         ran.append(world.id)
         if world.id == "bad":
             raise RuntimeError("tick failed")
         return {"day_results": []} if world.id == "good" else None
 
     monkeypatch.setattr(league_clock, "run_locked", run_locked)
-    assert league_clock.run_due(db, NOW) == {"good": {"day_results": []}}
+    assert await league_clock.run_due(db, NOW) == {"good": {"day_results": []}}
     assert sorted(ran) == ["bad", "good"]
-    db.close()
-    engine.dispose()
+    await db.close()
+    await engine.dispose()
 
 
-def test_a_world_busy_with_a_background_advance_waits(monkeypatch):
+async def test_a_world_busy_with_a_background_advance_waits(monkeypatch):
     from game_service import advance_jobs
 
     world = _world({league_clock.KEY: {"on": True}})
@@ -102,4 +102,4 @@ def test_a_world_busy_with_a_background_advance_waits(monkeypatch):
 
     monkeypatch.setattr(advance_jobs, "is_busy", lambda world_id: True)
     monkeypatch.setattr(league_clock, "run_deadline", lambda *a, **k: pytest.fail("should wait"))
-    assert league_clock.run_locked(FakeDb(), world, NOW) is None
+    assert await league_clock.run_locked(FakeDb(), world, NOW) is None

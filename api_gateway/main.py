@@ -58,13 +58,13 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def credit_stored_tag_partner_wins() -> None:
+async def credit_stored_tag_partner_wins() -> None:
     """Correct tag matches stored before both winning partners were credited."""
-    from agent_service.database import SessionLocal
+    from agent_service.database import AsyncSessionLocal
     from game_service.maintenance_service import credit_tag_team_partners
     try:
-        with SessionLocal() as db:
-            credit_tag_team_partners(db)
+        async with AsyncSessionLocal() as db:
+            await credit_tag_team_partners(db)
     except Exception as e:
         logger.warning("Tag partner win backfill skipped: %s", e)
 
@@ -74,7 +74,7 @@ async def lifespan(app: FastAPI):
     """Manage startup and shutdown lifecycle."""
     # --- Startup ---
     validate_production_config()
-    credit_stored_tag_partner_wins()
+    await credit_stored_tag_partner_wins()
     start_reaper()
     from game_service import league_clock_watcher, notification_watcher
     league_clock_watcher.start()

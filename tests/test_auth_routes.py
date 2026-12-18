@@ -73,7 +73,7 @@ def test_auth_register_login_me_and_api_key_lifecycle():
         assert client.get("/game/auth/me", headers={"X-API-Key": api_key}).status_code == 401
 
 
-def test_inactive_user_cannot_use_existing_access_or_refresh_token():
+async def test_inactive_user_cannot_use_existing_access_or_refresh_token():
     credentials = _credentials()
     with patch("api_gateway.routes.auth_routes.get_password_hash", _fake_hash), patch(
         "api_gateway.routes.auth_routes.verify_password", _fake_verify
@@ -84,15 +84,10 @@ def test_inactive_user_cannot_use_existing_access_or_refresh_token():
         user_id = tokens["user"]["id"]
 
         # Disable the account using the same async database used by the app.
-        import asyncio
-
-        async def disable_user():
-            async with AsyncSessionLocal() as db:
-                user = await db.get(UserDB, user_id)
-                user.is_active = False
-                await db.commit()
-
-        asyncio.run(disable_user())
+        async with AsyncSessionLocal() as db:
+            user = await db.get(UserDB, user_id)
+            user.is_active = False
+            await db.commit()
 
         assert client.get(
             "/game/auth/me",

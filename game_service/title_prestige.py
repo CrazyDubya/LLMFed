@@ -15,9 +15,10 @@ higher, and winning a prestigious belt is worth more popularity.
 
 from __future__ import annotations
 
-from sqlalchemy.orm import Session
 
 from datetime import date
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def days_between(start: str, end: str) -> int:
@@ -92,22 +93,16 @@ def win_popularity(prestige: int | None, base_bonus: int) -> int:
     return max(1, round(base_bonus * (0.5 + p / 100)))
 
 
-def weekly_drift(db: Session, world_id: str, game_date: str) -> list[tuple]:
+async def weekly_drift(db: AsyncSession, world_id: str, game_date: str) -> list[tuple]:
     """Cost belts that sit undefended or vacant a point of prestige. Returns (title, change)."""
     from models.game_models import ChampionshipDB, MatchDB, ShowSegmentDB, ShowDB
     changed = []
-    titles = db.query(ChampionshipDB).filter(
-        ChampionshipDB.world_id == world_id, ChampionshipDB.is_active.is_(True),
-    ).all()
+    titles = list((await db.scalars(select(ChampionshipDB).where(ChampionshipDB.world_id == world_id, ChampionshipDB.is_active.is_(True)))).all())
     for title in titles:
         if title.current_holder_id is None:
             delta = apply(title, -1)
         else:
-            last = db.query(ShowDB.game_date).join(
-                ShowSegmentDB, ShowSegmentDB.show_id == ShowDB.id,
-            ).join(MatchDB, MatchDB.id == ShowSegmentDB.match_id).filter(
-                MatchDB.championship_id == title.id, MatchDB.is_completed.is_(True),
-            ).order_by(ShowDB.game_date.desc()).first()
+            last = (await db.execute(select(ShowDB.game_date).join(ShowSegmentDB, ShowSegmentDB.show_id == ShowDB.id).join(MatchDB, MatchDB.id == ShowSegmentDB.match_id).where(MatchDB.championship_id == title.id, MatchDB.is_completed.is_(True)).order_by(ShowDB.game_date.desc()))).first()
             since = last[0] if last else title.current_reign_start
             if not since or days_between(since, game_date) < STALE_DAYS:
                 continue

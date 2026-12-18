@@ -30,7 +30,8 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, List, Optional
 
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 logger = logging.getLogger(__name__)
@@ -287,24 +288,21 @@ def combine(content_score: float, delivery: float) -> float:
     return round(max(0.5, min(SCORE_MAX, value)), 1)
 
 
-def build_context(db: Session, wrestler, target=None) -> PromoContext:
+async def build_context(db: AsyncSession, wrestler, target=None) -> PromoContext:
     """Gather what the judge needs about the speaker, the rival and their story."""
     from models.game_models import ChampionshipDB, StorylineDB, StorylineParticipantDB
     from game_service.ticker_query_helpers import get_active_gimmick
 
-    gimmick = get_active_gimmick(db, wrestler.id)
+    gimmick = await get_active_gimmick(db, wrestler.id)
     ids = [wrestler.id] + ([target.id] if target is not None else [])
-    stories = (db.query(StorylineDB)
-               .join(StorylineParticipantDB, StorylineParticipantDB.storyline_id == StorylineDB.id)
-               .filter(StorylineParticipantDB.wrestler_id.in_(ids), StorylineDB.status == "active")
-               .all())
+    stories = (list((await db.scalars(select(StorylineDB).join(StorylineParticipantDB, StorylineParticipantDB.storyline_id == StorylineDB.id).where(StorylineParticipantDB.wrestler_id.in_(ids), StorylineDB.status == "active"))).all()))
     names = []
     for s in stories:
         if s.name and s.name not in names:
             names.append(s.name)
 
-    def holds(wid: str) -> bool:
-        return db.query(ChampionshipDB).filter(ChampionshipDB.current_holder_id == wid).first() is not None
+    async def holds(wid: str) -> bool:
+        return (await db.scalars(select(ChampionshipDB).where(ChampionshipDB.current_holder_id == wid))).first() is not None
 
     return PromoContext(
         speaker_name=wrestler.name,
@@ -315,17 +313,17 @@ def build_context(db: Session, wrestler, target=None) -> PromoContext:
         gimmick=(getattr(gimmick, "name", None) or wrestler.gimmick) if gimmick or wrestler.gimmick else None,
         target_name=target.name if target is not None else None,
         storyline_names=names,
-        holds_title=holds(wrestler.id),
-        target_holds_title=holds(target.id) if target is not None else False,
+        holds_title=await holds(wrestler.id),
+        target_holds_title=await holds(target.id) if target is not None else False,
     )
 
 
-def contested_storylines(db: Session, a_id: str, b_id: str) -> Iterable:
+async def contested_storylines(db: AsyncSession, a_id: str, b_id: str) -> Iterable:
     """Active storylines both wrestlers are in."""
     from models.game_models import StorylineDB, StorylineParticipantDB
-    a = {p.storyline_id for p in db.query(StorylineParticipantDB).filter_by(wrestler_id=a_id).all()}
-    b = {p.storyline_id for p in db.query(StorylineParticipantDB).filter_by(wrestler_id=b_id).all()}
+    a = {p.storyline_id for p in list((await db.scalars(select(StorylineParticipantDB).filter_by(wrestler_id=a_id))).all())}
+    b = {p.storyline_id for p in list((await db.scalars(select(StorylineParticipantDB).filter_by(wrestler_id=b_id))).all())}
     shared = a & b
     if not shared:
         return []
-    return db.query(StorylineDB).filter(StorylineDB.id.in_(shared), StorylineDB.status == "active").all()
+    return list((await db.scalars(select(StorylineDB).where(StorylineDB.id.in_(shared), StorylineDB.status == "active"))).all())

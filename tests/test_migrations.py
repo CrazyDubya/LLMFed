@@ -8,8 +8,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 import pytest
-from sqlalchemy import create_engine
-
+from sqlalchemy.ext.asyncio import create_async_engine
 
 ROOT = Path(__file__).resolve().parents[1]
 MASTER_HEAD = "3313c01b8b58"
@@ -61,20 +60,22 @@ def assert_at_single_head(db_url, db_path):
         "already-upgraded-offline", "character-memory-without-checkpoints",
     ],
 )
-def test_upgrade_from_presets_and_checkpoints(
+async def test_upgrade_from_presets_and_checkpoints(
     tmp_path, start, has_presets, has_checkpoints, offline,
 ):
     db_path = tmp_path / "integration.db"
-    db_url = f"sqlite:///{db_path}"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
     initial = CHECKPOINTS_REVISION if has_checkpoints else SHOW_CANCELLATION_REVISION
     alembic(db_url, "upgrade", initial)
     if has_presets:
         presets = ScriptDirectory(str(ROOT / "alembic")).get_revision(PRESETS_REVISION)
-        engine = create_engine(db_url)
-        with engine.begin() as conn:
-            with Operations.context(MigrationContext.configure(conn)):
-                presets.module.upgrade()
-        engine.dispose()
+        engine = create_async_engine(db_url)
+        async with engine.begin() as conn:
+            def _run_presets(sync_conn):
+                with Operations.context(MigrationContext.configure(sync_conn)):
+                    presets.module.upgrade()
+            await conn.run_sync(_run_presets)
+        await engine.dispose()
         if start is None:
             with sqlite3.connect(db_path) as db:
                 db.execute(
@@ -177,7 +178,7 @@ def test_upgrade_fresh_database(tmp_path, driver):
 
 def test_existing_worlds_are_hosted_by_whoever_joined_first(tmp_path):
     db_path = tmp_path / "hosts.db"
-    db_url = f"sqlite:///{db_path}"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
     alembic(db_url, "upgrade", REPAIR_REVISION)
     with sqlite3.connect(db_path) as db:
         for uid in ("first", "second"):
@@ -207,7 +208,7 @@ def test_existing_worlds_are_hosted_by_whoever_joined_first(tmp_path):
 
 def test_offline_audience_upgrade_renders_both_columns(tmp_path):
     db_path = tmp_path / "offline.db"
-    sql = alembic(f"sqlite:///{db_path}", "upgrade", f"{SHOW_CANCELLATION_REVISION}:{AUDIENCE_REVISION}", "--sql")
+    sql = alembic(f"sqlite+aiosqlite:///{db_path}", "upgrade", f"{SHOW_CANCELLATION_REVISION}:{AUDIENCE_REVISION}", "--sql")
 
     assert "ALTER TABLE shows ADD COLUMN audience_impact JSON;" in sql
     assert "ALTER TABLE game_federations ADD COLUMN fan_base_snapshot JSON;" in sql
@@ -217,7 +218,7 @@ def test_offline_audience_upgrade_renders_both_columns(tmp_path):
 @pytest.mark.parametrize("previous_head", [CHAINED_HEAD, MEMORY_REVISION])
 def test_downgrade_to_previous_release_preserves_checkpoints(tmp_path, previous_head):
     db_path = tmp_path / "previous-release.db"
-    db_url = f"sqlite:///{db_path}"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
     alembic(db_url, "upgrade", "head")
     with sqlite3.connect(db_path) as db:
         db.execute("INSERT INTO worlds (id, name) VALUES ('world', 'World')")
@@ -239,18 +240,20 @@ def test_downgrade_to_previous_release_preserves_checkpoints(tmp_path, previous_
 
 
 @pytest.mark.parametrize("revision", [MASTER_HEAD, LEGACY_HEAD, "heads"])
-def test_upgrade_master_database(tmp_path, revision):
+async def test_upgrade_master_database(tmp_path, revision):
     db_path = tmp_path / "existing.db"
-    db_url = f"sqlite:///{db_path}"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
     alembic(db_url, "upgrade", MASTER_HEAD)
     if revision == LEGACY_HEAD:
         # The original sibling revision had a nullable win_streak without a server default.
-        engine = create_engine(db_url)
-        with engine.begin() as connection:
-            ops = Operations(MigrationContext.configure(connection))
-            with ops.batch_alter_table("game_wrestlers") as batch:
-                batch.alter_column("win_streak", server_default=None)
-        engine.dispose()
+        engine = create_async_engine(db_url)
+        async with engine.begin() as connection:
+            def _drop_default(sync_conn):
+                ops = Operations(MigrationContext.configure(sync_conn))
+                with ops.batch_alter_table("game_wrestlers") as batch:
+                    batch.alter_column("win_streak", server_default=None)
+            await connection.run_sync(_drop_default)
+        await engine.dispose()
     if revision != MASTER_HEAD:
         targets = (MASTER_HEAD, LEGACY_HEAD) if revision == "heads" else (revision,)
         alembic(db_url, "stamp", "--purge", *targets)

@@ -1,10 +1,9 @@
+from tests.conftest import make_test_async_engine
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from agent_service.database import get_db_sync
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
 from models.db_models import Base
@@ -17,11 +16,12 @@ BASE = "/game/worlds/world/federations/fed/tournaments"
 
 
 @pytest.fixture
-def tournament_client(monkeypatch):
-    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-    sessions = sessionmaker(bind=engine, autoflush=False)
-    Base.metadata.create_all(engine)
-    with sessions.begin() as db:
+async def tournament_client(monkeypatch):
+    engine = make_test_async_engine()
+    sessions = async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    async with sessions.begin() as db:
         db.add_all([
             WorldDB(id="world", name="World"), WorldDB(id="away", name="Away"),
             GameFederationDB(id="fed", world_id="world", name="Fed"),
@@ -40,15 +40,15 @@ def tournament_client(monkeypatch):
             db.add(GameWrestlerDB(id=wrestler_id, world_id="world", name=wrestler_id.upper()))
             db.add(ContractDB(world_id="world", federation_id="fed", wrestler_id=wrestler_id, start_date="2026-01-01"))
 
-    def override_db():
-        with sessions() as db:
+    async def override_db():
+        async with sessions() as db:
             yield db
 
     user = TokenData(user_id="owner")
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_db)
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
     monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: user)
     yield TestClient(app, base_url="http://localhost"), user, sessions
-    engine.dispose()
+    await engine.dispose()
 
 
 def test_tournament_routes_scope_seeding_reads_and_show_bookings(tournament_client):
@@ -129,7 +129,7 @@ def test_round_robin_schedules_one_bout_per_pair_and_caps_entrants(tournament_cl
     (["a", "c", "b"], None, "abc"),
     ([None, "a", "a", "b", "b", None], None, "ab"),
 ])
-def test_round_robin_standings_and_decider(tournament_client, results, expected, tied):
+async def test_round_robin_standings_and_decider(tournament_client, results, expected, tied):
     client, _, sessions = tournament_client
     entrants = "abc" if len(results) == 3 else "abcd"
     created = client.post(BASE, json={"name": "League", "format": "round_robin", "wrestler_ids": list(entrants)})
@@ -141,18 +141,18 @@ def test_round_robin_standings_and_decider(tournament_client, results, expected,
         for bout in league["bouts"]
     }
 
-    def run_bout(bout, winner):
+    async def run_bout(bout, winner):
         booked = client.post(f"{detail}/bouts/{bout['match_id']}/book", json={"show_id": "home-show"})
         assert booked.status_code == 201, booked.text
         match_id = next(b["match_result_id"] for b in booked.json()["bouts"] if b["match_id"] == bout["match_id"])
-        with sessions.begin() as db:
-            match = db.get(MatchDB, match_id)
+        async with sessions.begin() as db:
+            match = await db.get(MatchDB, match_id)
             match.is_completed = True
             match.winner_id = winner
-            settle_bout(db, db.get(ShowDB, "home-show"), db.get(TournamentBoutBookingDB, match_id), match)
+            await settle_bout(db, await db.get(ShowDB, "home-show"), await db.get(TournamentBoutBookingDB, match_id), match)
 
     for pair, winner in zip(sorted(pairs), results):
-        run_bout(pairs[pair], winner)
+        await run_bout(pairs[pair], winner)
 
     league = client.get(detail).json()
     assert league["winner_id"] == expected
@@ -168,7 +168,7 @@ def test_round_robin_standings_and_decider(tournament_client, results, expected,
     decider, = [bout for bout in league["bouts"] if bout["stage"] == "decider"]
     assert sorted(decider["entrant_ids"]) == list(tied)
     assert decider["status"] == "ready"
-    run_bout(decider, tied[-1])
+    await run_bout(decider, tied[-1])
     finished = client.get(detail).json()
     assert finished["is_complete"] and finished["winner_id"] == tied[-1]
     assert finished["standings"][0]["wrestler_id"] == tied[-1]

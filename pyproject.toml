@@ -48,3 +48,7 @@ dev = [
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["api_gateway", "agent_service", "cli", "core_engine", "game_service", "llm_abstraction", "models"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

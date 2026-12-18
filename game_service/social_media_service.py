@@ -7,7 +7,6 @@ feud exchanges, and fan engagement tracking.
 
 import random
 import logging
-from sqlalchemy.orm import Session
 
 from models.game_models import (
     GameWrestlerDB, SocialMediaPostDB, GimmickHistoryDB, ContractDB, GameFederationDB,
@@ -15,6 +14,8 @@ from models.game_models import (
 )
 from game_service import llm_policy
 from game_service.ticker_query_helpers import get_wrestler_federation, get_active_gimmick
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -88,27 +89,23 @@ RESPONSE_POSTS = [
 # Post generation
 # ---------------------------------------------------------------------------
 
-def generate_social_post(db: Session, wrestler_id: str, world_id: str,
+async def generate_social_post(db: AsyncSession, wrestler_id: str, world_id: str,
                          game_date: str, context: str = None) -> SocialMediaPostDB:
     """Generate a social media post for a wrestler."""
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == wrestler_id,
-    ).first()
+    wrestler = await db.get(GameWrestlerDB, wrestler_id)
     if not wrestler:
         return None
 
-    gimmick = get_active_gimmick(db, wrestler_id)
+    gimmick = await get_active_gimmick(db, wrestler_id)
 
-    backstory = db.query(WrestlerBackstoryDB).filter(
-        WrestlerBackstoryDB.wrestler_id == wrestler_id,
-    ).first()
+    backstory = (await db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == wrestler_id))).first()
 
-    fed = get_wrestler_federation(db, wrestler_id)
-    return _create_social_post(db, wrestler, gimmick, backstory, fed, world_id, game_date)
+    fed = await get_wrestler_federation(db, wrestler_id)
+    return await _create_social_post(db, wrestler, gimmick, backstory, fed, world_id, game_date)
 
 
-def _create_social_post(
-    db: Session, wrestler: GameWrestlerDB, gimmick: GimmickHistoryDB | None,
+async def _create_social_post(
+    db: AsyncSession, wrestler: GameWrestlerDB, gimmick: GimmickHistoryDB | None,
     backstory: WrestlerBackstoryDB | None, fed: GameFederationDB | None,
     world_id: str, game_date: str,
 ) -> SocialMediaPostDB:
@@ -135,7 +132,7 @@ def _create_social_post(
         post_type = "shoot"
 
     # Generate content
-    content = _generate_post_content(wrestler, gimmick, backstory, post_type, db=db)
+    content = await _generate_post_content(wrestler, gimmick, backstory, post_type, db=db)
 
     # Platform selection
     platform = random.choices(
@@ -193,17 +190,17 @@ def _create_social_post(
         popularity_impact=0,
     )
     db.add(post)
-    db.flush()
+    await db.flush()
 
     # Check if it goes viral
     if check_viral_moment(post):
         post.is_viral = True
-        process_viral_fallout(db, post, game_date)
+        await process_viral_fallout(db, post, game_date)
 
     return post
 
 
-def _generate_post_content(wrestler, gimmick, backstory, post_type, db=None):
+async def _generate_post_content(wrestler, gimmick, backstory, post_type, db=None):
     """Generate post content based on type and persona."""
     hometown = wrestler.hometown or "the road"
 
@@ -227,7 +224,7 @@ def _generate_post_content(wrestler, gimmick, backstory, post_type, db=None):
     if db and llm_policy.allowed("social"):
         try:
             from game_service.character_agent import character_social_media_post
-            result = character_social_media_post(
+            result = await character_social_media_post(
                 db=db,
                 wrestler_id=wrestler.id,
                 platform="twitter",
@@ -245,40 +242,27 @@ def _generate_post_content(wrestler, gimmick, backstory, post_type, db=None):
 # Daily tick
 # ---------------------------------------------------------------------------
 
-def _load_post_context(db: Session, wrestler_ids: list[str]) -> tuple[
+async def _load_post_context(db: AsyncSession, wrestler_ids: list[str]) -> tuple[
     dict[str, GimmickHistoryDB], dict[str, WrestlerBackstoryDB],
     dict[str, ContractDB], dict[str, GameFederationDB],
 ]:
     """Batch post inputs, keeping the first matching row per wrestler."""
     gimmicks: dict[str, GimmickHistoryDB] = {}
-    for row in db.query(GimmickHistoryDB).filter(
-        GimmickHistoryDB.wrestler_id.in_(wrestler_ids),
-        GimmickHistoryDB.is_active == True,
-    ).all():
+    for row in list((await db.scalars(select(GimmickHistoryDB).where(GimmickHistoryDB.wrestler_id.in_(wrestler_ids), GimmickHistoryDB.is_active == True))).all()):
         gimmicks.setdefault(row.wrestler_id, row)
     backstories: dict[str, WrestlerBackstoryDB] = {}
-    for row in db.query(WrestlerBackstoryDB).filter(
-        WrestlerBackstoryDB.wrestler_id.in_(wrestler_ids),
-    ).all():
+    for row in list((await db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id.in_(wrestler_ids)))).all()):
         backstories.setdefault(row.wrestler_id, row)
     contracts: dict[str, ContractDB] = {}
-    for row in db.query(ContractDB).filter(
-        ContractDB.wrestler_id.in_(wrestler_ids),
-        ContractDB.status == "active",
-    ).all():
+    for row in list((await db.scalars(select(ContractDB).where(ContractDB.wrestler_id.in_(wrestler_ids), ContractDB.status == "active"))).all()):
         contracts.setdefault(row.wrestler_id, row)
-    federations = {row.id: row for row in db.query(GameFederationDB).filter(
-        GameFederationDB.id.in_([c.federation_id for c in contracts.values()]),
-    ).all()}
+    federations = {row.id: row for row in list((await db.scalars(select(GameFederationDB).where(GameFederationDB.id.in_([c.federation_id for c in contracts.values()])))).all())}
     return gimmicks, backstories, contracts, federations
 
 
-def tick_social_media(db: Session, world_id: str, game_date: str):
+async def tick_social_media(db: AsyncSession, world_id: str, game_date: str):
     """Daily social media tick. Each wrestler has a chance to post."""
-    wrestlers = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.world_id == world_id,
-        GameWrestlerDB.is_active,
-    ).all()
+    wrestlers = list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active))).all())
 
     post_context = None
     for wrestler in wrestlers:
@@ -297,33 +281,28 @@ def tick_social_media(db: Session, world_id: str, game_date: str):
 
         if random.random() < chance:
             if post_context is None:
-                post_context = _load_post_context(db, [w.id for w in wrestlers])
+                post_context = await _load_post_context(db, [w.id for w in wrestlers])
             gimmicks, backstories, contracts, federations = post_context
             contract = contracts.get(wrestler.id)
             fed = federations.get(contract.federation_id) if contract else None
-            _create_social_post(db, wrestler, gimmicks.get(wrestler.id),
+            await _create_social_post(db, wrestler, gimmicks.get(wrestler.id),
                                 backstories.get(wrestler.id), fed, world_id, game_date)
 
     # Check for feud exchanges (active storylines generate social media beef)
-    active_storylines = db.query(StorylineDB).filter(
-        StorylineDB.world_id == world_id,
-        StorylineDB.status.in_(["active", "climax"]),
-    ).all()
+    active_storylines = list((await db.scalars(select(StorylineDB).where(StorylineDB.world_id == world_id, StorylineDB.status.in_(["active", "climax"])))).all())
 
     for storyline in active_storylines:
         # 10% chance of a social media exchange per active storyline per day
         if random.random() > 0.10:
             continue
 
-        participants = db.query(StorylineParticipantDB).filter(
-            StorylineParticipantDB.storyline_id == storyline.id,
-        ).all()
+        participants = list((await db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id == storyline.id))).all())
         if len(participants) < 2:
             continue
 
         w1_id = participants[0].wrestler_id
         w2_id = participants[1].wrestler_id
-        generate_feud_exchange(
+        await generate_feud_exchange(
             db, w1_id, w2_id, world_id, game_date, storyline.id,
         )
 
@@ -348,7 +327,7 @@ def check_viral_moment(post: SocialMediaPostDB) -> bool:
     return random.random() < chance
 
 
-def process_viral_fallout(db: Session, post: SocialMediaPostDB, game_date: str):
+async def process_viral_fallout(db: AsyncSession, post: SocialMediaPostDB, game_date: str):
     """Handle the effects of a viral post.
 
     Viral posts now feed back into the gameplay loop:
@@ -356,9 +335,7 @@ def process_viral_fallout(db: Session, post: SocialMediaPostDB, game_date: str):
     - Storyline heat boosts when the post involves a rival
     - Narrative log events for high-controversy viral moments
     """
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == post.wrestler_id,
-    ).first()
+    wrestler = await db.get(GameWrestlerDB, post.wrestler_id)
     if not wrestler:
         return
 
@@ -375,14 +352,9 @@ def process_viral_fallout(db: Session, post: SocialMediaPostDB, game_date: str):
 
     # --- NEW: Storyline heat boost from viral posts ---
     # If the wrestler is in an active storyline, viral buzz heats the feud
-    storyline_participants = db.query(StorylineParticipantDB).filter(
-        StorylineParticipantDB.wrestler_id == wrestler.id,
-    ).all()
+    storyline_participants = list((await db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.wrestler_id == wrestler.id))).all())
     for sp in storyline_participants:
-        storyline = db.query(StorylineDB).filter(
-            StorylineDB.id == sp.storyline_id,
-            StorylineDB.status.in_(["active", "climax", "brewing"]),
-        ).first()
+        storyline = (await db.scalars(select(StorylineDB).where(StorylineDB.id == sp.storyline_id, StorylineDB.status.in_(["active", "climax", "brewing"])))).first()
         if storyline:
             heat_boost = random.randint(3, 5)
             if post.controversy_level >= 40:
@@ -408,7 +380,7 @@ def process_viral_fallout(db: Session, post: SocialMediaPostDB, game_date: str):
     # Generate news
     try:
         from game_service.news_service import generate_social_media_news
-        generate_social_media_news(db, post.world_id, game_date)
+        await generate_social_media_news(db, post.world_id, game_date)
     except Exception as e:
         logger.warning("Failed to generate social media news: %s", e)
 
@@ -419,7 +391,7 @@ def process_viral_fallout(db: Session, post: SocialMediaPostDB, game_date: str):
 # Buzz bonus for card draw
 # ---------------------------------------------------------------------------
 
-def get_viral_buzz_bonus(db: Session, world_id: str, game_date: str,
+async def get_viral_buzz_bonus(db: AsyncSession, world_id: str, game_date: str,
                          wrestler_ids: list) -> float:
     """Return a card draw multiplier bonus based on recent viral posts.
 
@@ -433,13 +405,7 @@ def get_viral_buzz_bonus(db: Session, world_id: str, game_date: str,
     except (ValueError, TypeError):
         return 0.0
 
-    viral_count = db.query(SocialMediaPostDB).filter(
-        SocialMediaPostDB.world_id == world_id,
-        SocialMediaPostDB.is_viral,
-        SocialMediaPostDB.game_date >= week_ago,
-        SocialMediaPostDB.game_date <= game_date,
-        SocialMediaPostDB.wrestler_id.in_(wrestler_ids),
-    ).count()
+    viral_count = (await db.scalar(select(func.count()).select_from(SocialMediaPostDB).where(SocialMediaPostDB.world_id == world_id, SocialMediaPostDB.is_viral, SocialMediaPostDB.game_date >= week_ago, SocialMediaPostDB.game_date <= game_date, SocialMediaPostDB.wrestler_id.in_(wrestler_ids))) or 0)
 
     return min(0.5, viral_count * 0.1)
 
@@ -448,12 +414,12 @@ def get_viral_buzz_bonus(db: Session, world_id: str, game_date: str,
 # Feud exchanges
 # ---------------------------------------------------------------------------
 
-def generate_feud_exchange(db: Session, wrestler1_id: str, wrestler2_id: str,
+async def generate_feud_exchange(db: AsyncSession, wrestler1_id: str, wrestler2_id: str,
                            world_id: str, game_date: str,
                            storyline_id: str = None) -> list:
     """Create a back-and-forth social media exchange between feuding wrestlers."""
-    w1 = db.query(GameWrestlerDB).filter(GameWrestlerDB.id == wrestler1_id).first()
-    w2 = db.query(GameWrestlerDB).filter(GameWrestlerDB.id == wrestler2_id).first()
+    w1 = await db.get(GameWrestlerDB, wrestler1_id)
+    w2 = await db.get(GameWrestlerDB, wrestler2_id)
     if not w1 or not w2:
         return []
 
@@ -465,7 +431,7 @@ def generate_feud_exchange(db: Session, wrestler1_id: str, wrestler2_id: str,
     if llm_policy.allowed("social"):
         try:
             from game_service.character_agent import character_social_media_post
-            llm_content = character_social_media_post(
+            llm_content = await character_social_media_post(
                 db, w1.id, platform, "kayfabe",
                 recent_event=f"feuding with {w2.name}",
             )
@@ -489,7 +455,7 @@ def generate_feud_exchange(db: Session, wrestler1_id: str, wrestler2_id: str,
     if llm_policy.allowed("social"):
         try:
             from game_service.character_agent import character_social_media_post
-            llm_content = character_social_media_post(
+            llm_content = await character_social_media_post(
                 db, w2.id, platform, "kayfabe",
                 recent_event=f"responding to {w1.name}'s callout",
             )
@@ -508,5 +474,5 @@ def generate_feud_exchange(db: Session, wrestler1_id: str, wrestler2_id: str,
     db.add(post2)
     posts.append(post2)
 
-    db.flush()
+    await db.flush()
     return posts

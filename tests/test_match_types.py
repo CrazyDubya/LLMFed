@@ -1,10 +1,11 @@
 """New match types: handicap, I Quit, Last Man Standing, and six and eight-way matches."""
 
+from sqlalchemy.ext.asyncio import create_async_engine
 import random
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from core_engine import match_rules
 from core_engine.match_engine import MatchParticipantState, MatchSimulator, simulate_match_from_db
@@ -100,63 +101,62 @@ def test_finish_rules_table():
 # -- booking and the full match path -----------------------------------------
 
 @pytest.fixture
-def db():
-    engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
-    session = sessionmaker(bind=engine)()
+async def db():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    session = async_sessionmaker(bind=engine, expire_on_commit=False)()
     try:
         yield session
     finally:
-        session.close()
-        engine.dispose()
+        await session.close()
+        await engine.dispose()
 
 
 @pytest.fixture
-def card(db):
-    world = create_world(db, "Match Types", world_config={"intergender": True, "seed": 5})
-    fed = db.query(GameFederationDB).filter_by(world_id=world.id).first()
-    show = create_show(db, world.id, fed.id, "Fight Night", game_date="2026-01-05")
-    wrestlers = db.query(GameWrestlerDB).filter_by(world_id=world.id, is_active=True) \
-        .order_by(GameWrestlerDB.id).limit(8).all()
+async def card(db):
+    world = await create_world(db, "Match Types", world_config={"intergender": True, "seed": 5})
+    fed = (await db.scalars(select(GameFederationDB).filter_by(world_id=world.id))).first()
+    show = await create_show(db, world.id, fed.id, "Fight Night", game_date="2026-01-05")
+    wrestlers = list((await db.scalars(select(GameWrestlerDB).filter_by(world_id=world.id, is_active=True).order_by(GameWrestlerDB.id).limit(8))).all())
     return world, show, [w.id for w in wrestlers]
 
 
-def test_booking_checks_sizes_sets_teams_and_fixes_the_finish(db, card):
+async def test_booking_checks_sizes_sets_teams_and_fixes_the_finish(db, card):
     world, show, ids = card
     with pytest.raises(ValueError, match="three or four"):
-        book_match(db, show.id, world.id, wrestler_ids=ids[:2], match_type="handicap")
+        await book_match(db, show.id, world.id, wrestler_ids=ids[:2], match_type="handicap")
     with pytest.raises(ValueError, match="exactly 2"):
-        book_match(db, show.id, world.id, wrestler_ids=ids[:3], match_type="i_quit")
+        await book_match(db, show.id, world.id, wrestler_ids=ids[:3], match_type="i_quit")
     with pytest.raises(ValueError, match="exactly 6"):
-        book_match(db, show.id, world.id, wrestler_ids=ids[:5], match_type="six_way")
+        await book_match(db, show.id, world.id, wrestler_ids=ids[:5], match_type="six_way")
 
-    seg = book_match(db, show.id, world.id, wrestler_ids=ids[:4], match_type="handicap",
+    seg = await book_match(db, show.id, world.id, wrestler_ids=ids[:4], match_type="handicap",
                      planned_winner_id=ids[2], planned_finish="pinfall")
-    teams = [p.team for p in db.query(MatchParticipantDB).filter_by(match_id=seg.match_id)
-             .order_by(MatchParticipantDB.id)]
+    teams = [p.team for p in await db.scalars(select(MatchParticipantDB).filter_by(match_id=seg.match_id).order_by(MatchParticipantDB.id))]
     assert sorted(teams) == [0, 1, 1, 1]
 
-    seg = book_match(db, show.id, world.id, wrestler_ids=ids[4:6], match_type="i_quit",
+    seg = await book_match(db, show.id, world.id, wrestler_ids=ids[4:6], match_type="i_quit",
                      planned_winner_id=ids[4], planned_finish="pinfall")
-    assert db.get(MatchDB, seg.match_id).finish_type == "i_quit"
+    assert (await db.get(MatchDB, seg.match_id)).finish_type == "i_quit"
 
 
-def test_a_booked_last_man_standing_match_runs_to_a_ten_count(db, card):
+async def test_a_booked_last_man_standing_match_runs_to_a_ten_count(db, card):
     world, show, ids = card
-    seg = book_match(db, show.id, world.id, wrestler_ids=ids[:2], match_type="last_man_standing",
+    seg = await book_match(db, show.id, world.id, wrestler_ids=ids[:2], match_type="last_man_standing",
                      planned_winner_id=ids[0])
-    match = db.get(MatchDB, seg.match_id)
+    match = await db.get(MatchDB, seg.match_id)
     random.seed(11)
-    simulate_match_from_db(db, match)
-    db.refresh(match)
+    await simulate_match_from_db(db, match)
+    await db.refresh(match)
     assert match.is_completed and match.finish_type == "ten_count" and match.winner_id in ids[:2]
 
 
-def test_an_eight_way_match_runs_through_the_full_path(db, card):
+async def test_an_eight_way_match_runs_through_the_full_path(db, card):
     world, show, ids = card
-    seg = book_match(db, show.id, world.id, wrestler_ids=ids[:8], match_type="eight_way")
-    match = db.get(MatchDB, seg.match_id)
+    seg = await book_match(db, show.id, world.id, wrestler_ids=ids[:8], match_type="eight_way")
+    match = await db.get(MatchDB, seg.match_id)
     random.seed(4)
-    simulate_match_from_db(db, match)
-    db.refresh(match)
+    await simulate_match_from_db(db, match)
+    await db.refresh(match)
     assert match.is_completed and match.finish_type in ("pinfall", "submission") and match.winner_id in ids

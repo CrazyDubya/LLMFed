@@ -20,7 +20,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 REPEAT_WINDOW_DAYS = 30
 REPEAT_FREE = 2              # the first two meetings in the window are fine
@@ -84,29 +85,23 @@ def is_hometown(wrestler, show) -> bool:
     return bool(region and show.region and region == show.region)
 
 
-def repeat_count(db: Session, match, wrestler_ids: list[str], game_date: str | None) -> int:
+async def repeat_count(db: AsyncSession, match, wrestler_ids: list[str], game_date: str | None) -> int:
     """How often this exact singles pairing ran in the last 30 days, before this match."""
     if len(wrestler_ids) != 2 or not game_date:
         return 0
     from models.game_models import MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB
     start = (date.fromisoformat(game_date[:10]) - timedelta(days=REPEAT_WINDOW_DAYS)).isoformat()
     a, b = wrestler_ids
-    rows = db.query(MatchDB.id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(
-        ShowDB, ShowDB.id == ShowSegmentDB.show_id,
-    ).filter(
-        MatchDB.world_id == match.world_id, MatchDB.id != match.id, MatchDB.is_completed.is_(True),
-        ShowDB.game_date >= start, ShowDB.game_date <= game_date,
-    ).all()
+    rows = list((await db.execute(select(MatchDB.id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchDB.world_id == match.world_id, MatchDB.id != match.id, MatchDB.is_completed.is_(True), ShowDB.game_date >= start, ShowDB.game_date <= game_date))).all())
     count = 0
     for (mid,) in rows:
-        people = {p for (p,) in db.query(MatchParticipantDB.wrestler_id).filter(
-            MatchParticipantDB.match_id == mid, MatchParticipantDB.role == "competitor")}
+        people = {p for (p,) in await db.execute(select(MatchParticipantDB.wrestler_id).where(MatchParticipantDB.match_id == mid, MatchParticipantDB.role == "competitor"))}
         if people == {a, b}:
             count += 1
     return count
 
 
-def read(db: Session, match, wrestlers: list, show, *, is_main_event: bool,
+async def read(db: AsyncSession, match, wrestlers: list, show, *, is_main_event: bool,
          game_date: str | None) -> CrowdRead:
     """What this crowd thinks of this match, before the bell."""
     out = CrowdRead()
@@ -128,7 +123,7 @@ def read(db: Session, match, wrestlers: list, show, *, is_main_event: bool,
         elif pop < UNKNOWN_POPULARITY:
             out.heat_delta += UNKNOWN_HEAT
 
-    out.repeat_count = repeat_count(db, match, [w.id for w in wrestlers], game_date)
+    out.repeat_count = await repeat_count(db, match, [w.id for w in wrestlers], game_date)
     stale = max(0, out.repeat_count - (REPEAT_FREE - 1))
     if stale:
         out.heat_delta -= REPEAT_HEAT_COST * stale
@@ -157,12 +152,12 @@ def read(db: Session, match, wrestlers: list, show, *, is_main_event: bool,
     return out
 
 
-def apply_rejection(db: Session, crowd: CrowdRead) -> None:
+async def apply_rejection(db: AsyncSession, crowd: CrowdRead) -> None:
     """A rejected face loses a little popularity and leans toward a heel turn."""
     if not crowd.rejected_id:
         return
     from models.game_models import GameWrestlerDB
-    w = db.get(GameWrestlerDB, crowd.rejected_id)
+    w = await db.get(GameWrestlerDB, crowd.rejected_id)
     if w is None:
         return
     w.popularity = max(0, (w.popularity or 50) - REJECTION_POPULARITY_COST)

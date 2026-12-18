@@ -1,6 +1,7 @@
 """Run against a checkout: python scripts/repro_championship_scope.py --repo PATH --label NAME."""
 
 import argparse
+import asyncio
 import os
 from pathlib import Path
 import subprocess
@@ -8,6 +9,7 @@ import sys
 import time
 
 import httpx
+from sqlalchemy import select
 
 
 def main():
@@ -17,20 +19,23 @@ def main():
     args = parser.parse_args()
     repo = args.repo.resolve()
     database = Path.home() / f"championship-{args.label}-{time.time_ns()}.db"
-    os.environ["DATABASE_URL"] = f"sqlite:///{database}"
+    os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{database}"
     os.environ["OTEL_SDK_DISABLED"] = "true"
     sys.path.insert(0, str(repo))
-    from agent_service.database import init_db_sync, SessionLocal
+    from agent_service.database import init_db, AsyncSessionLocal
     from api_gateway.security import create_access_token
     from game_service.world_ticker import advance_game_date
     from models.game_models import UserDB, ChampionshipDB, GameWrestlerDB
 
-    init_db_sync()
-    with SessionLocal() as db:
-        user = UserDB(username="scope-evidence", email="scope@example.test", password_hash="unused")
-        db.add(user)
-        db.commit()
-        token = create_access_token({"sub": user.id})
+    async def seed_user():
+        await init_db()
+        async with AsyncSessionLocal() as db:
+            user = UserDB(username="scope-evidence", email="scope@example.test", password_hash="unused")
+            db.add(user)
+            await db.commit()
+            return create_access_token({"sub": user.id})
+
+    token = asyncio.run(seed_user())
 
     log_path = Path.home() / f"championship-{args.label}-uvicorn.log"
     with log_path.open("w") as log:
@@ -62,11 +67,16 @@ def main():
                                                 "federation_name": "World B Promotion"})
                 show = post(f"/game/federations/{player['federation_id']}/shows",
                             {"name": "Scope Show", "game_date": advance_game_date(world_b["current_game_date"])})
-                with SessionLocal() as db:
-                    title = db.query(ChampionshipDB).filter_by(world_id=world_a["id"]).first()
-                    title_id, old_holder = title.id, title.current_holder_id
-                    wrestlers = db.query(GameWrestlerDB).filter_by(world_id=world_b["id"]).limit(2).all()
-                    participants = [w.id for w in wrestlers]
+
+                async def fetch_ids():
+                    async with AsyncSessionLocal() as db:
+                        title = (await db.scalars(select(ChampionshipDB).filter_by(world_id=world_a["id"]))).first()
+                        wrestlers = list((await db.scalars(
+                            select(GameWrestlerDB).filter_by(world_id=world_b["id"]).limit(2)
+                        )).all())
+                        return title.id, title.current_holder_id, [w.id for w in wrestlers]
+
+                title_id, old_holder, participants = asyncio.run(fetch_ids())
                 response = client.post(f"/game/shows/{show['id']}/matches", json={
                     "participant_ids": participants, "is_title_match": True,
                     "championship_id": title_id, "planned_winner_id": participants[0],
@@ -74,8 +84,12 @@ def main():
                 print(f"{args.label}: cross-world booking HTTP {response.status_code}")
                 if response.status_code == 201:
                     tick = client.post(f"/game/worlds/{world_b['id']}/tick")
-                    with SessionLocal() as db:
-                        holder = db.get(ChampionshipDB, title_id).current_holder_id
+
+                    async def get_holder():
+                        async with AsyncSessionLocal() as db:
+                            return (await db.get(ChampionshipDB, title_id)).current_holder_id
+
+                    holder = asyncio.run(get_holder())
                     print(f"{args.label}: tick HTTP {tick.status_code}; A title moved to B wrestler: "
                           f"{holder in participants and holder != old_holder}")
                 else:

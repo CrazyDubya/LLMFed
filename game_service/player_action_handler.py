@@ -6,6 +6,7 @@ player-submitted actions (sign wrestler, book show, train, cut promo,
 stable/manager/storyline management, match requests, etc.).
 """
 
+import inspect
 import logging
 import math
 import random
@@ -13,7 +14,6 @@ from datetime import datetime
 from typing import Callable
 
 from pydantic import ValidationError
-from sqlalchemy.orm import Session
 
 from game_service.show_service import link_ppv_show, show_market_fields, validate_show_date
 from models.game_models import (
@@ -22,6 +22,8 @@ from models.game_models import (
     GameFederationDB, PlayerDB, StableDB, ManagerDB, ManagerClientDB,
 )
 from models.game_schemas import ShowCreate
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -71,15 +73,15 @@ def _get_manager_service():
 # DRY helper for the repeated active-contract query
 # -----------------------------------------------------------------
 
-def get_active_contract(db: Session, wrestler_id: str, world_id: str = None):
+async def get_active_contract(db: AsyncSession, wrestler_id: str, world_id: str = None):
     """Return the active ContractDB for a wrestler, or None."""
-    query = db.query(ContractDB).filter(
+    stmt = select(ContractDB).where(
         ContractDB.wrestler_id == wrestler_id,
         ContractDB.status == "active",
     )
     if world_id is not None:
-        query = query.filter(ContractDB.world_id == world_id)
-    return query.first()
+        stmt = stmt.where(ContractDB.world_id == world_id)
+    return (await db.scalars(stmt)).first()
 
 
 def get_signing_salary(data: dict) -> float:
@@ -102,7 +104,7 @@ class PlayerActionHandler:
 
     Parameters
     ----------
-    db : Session
+    db : AsyncSession
         SQLAlchemy session.
     world : WorldDB
         The current game world being ticked.
@@ -111,7 +113,7 @@ class PlayerActionHandler:
         used to persist narrative log entries.  Typically ``WorldTicker._log_event``.
     """
 
-    def __init__(self, db: Session, world: WorldDB, log_event: Callable, *, earliest_show_date: str | None = None):
+    def __init__(self, db: AsyncSession, world: WorldDB, log_event: Callable, *, earliest_show_date: str | None = None):
         self.db = db
         self.world = world
         self._log_event = log_event
@@ -119,7 +121,7 @@ class PlayerActionHandler:
 
     # ---- dispatch ------------------------------------------------
 
-    def validate(self, action: PlayerActionDB):
+    async def validate(self, action: PlayerActionDB):
         """Validate every referenced entity before any handler can mutate state."""
         if action.world_id is not None and action.world_id != self.world.id:
             raise ValueError("Action not found in this world")
@@ -148,7 +150,7 @@ class PlayerActionHandler:
         personal_actions = ("train", "cut_promo", "request_match", "open_challenge")
         player = None
         if action.player_id is not None:
-            player = self.db.query(PlayerDB).filter_by(id=action.player_id, world_id=self.world.id).first()
+            player = (await self.db.scalars(select(PlayerDB).filter_by(id=action.player_id, world_id=self.world.id))).first()
             if player is None:
                 raise ValueError("Player not found in this world")
             if action.action_type in personal_actions:
@@ -179,7 +181,7 @@ class PlayerActionHandler:
                 ids = _get_storyline_service().validate_storyline_wrestler_ids(value)
             else:
                 ids = set(value) if field == "founding_member_ids" else {value}
-            targets = self.db.query(model).filter(model.id.in_(ids), model.world_id == self.world.id).all() if ids else []
+            targets = list((await self.db.scalars(select(model).where(model.id.in_(ids), model.world_id == self.world.id))).all()) if ids else []
             if len(targets) != len(ids):
                 raise ValueError(f"{label} not found in this world")
             entities[field] = targets
@@ -193,7 +195,7 @@ class PlayerActionHandler:
                 raise ValueError("You do not control this wrestler")
         else:
             # Preserve duplicate-signing rejection before checking the destination.
-            if action.action_type == "sign_wrestler" and get_active_contract(
+            if action.action_type == "sign_wrestler" and await get_active_contract(
                 self.db, data.get("wrestler_id"),
             ):
                 raise ValueError("Wrestler already under contract")
@@ -206,9 +208,7 @@ class PlayerActionHandler:
                     elif hasattr(target, "federation_id") and target.federation_id:
                         federation_ids.add(target.federation_id)
                     elif isinstance(target, ManagerClientDB):
-                        manager = self.db.query(ManagerDB).filter_by(
-                            id=target.manager_id, world_id=self.world.id,
-                        ).first()
+                        manager = (await self.db.scalars(select(ManagerDB).filter_by(id=target.manager_id, world_id=self.world.id))).first()
                         if manager is None:
                             raise ValueError("Manager not found in this world")
                         if manager.federation_id:
@@ -216,18 +216,14 @@ class PlayerActionHandler:
                     elif isinstance(target, GameWrestlerDB) and action.action_type != "sign_wrestler":
                         roster_ids.add(target.id)
             if roster_ids:
-                contracts = self.db.query(ContractDB).filter(
-                    ContractDB.wrestler_id.in_(roster_ids),
-                    ContractDB.world_id == self.world.id,
-                    ContractDB.status == "active",
-                ).all()
+                contracts = list((await self.db.scalars(select(ContractDB).where(ContractDB.wrestler_id.in_(roster_ids), ContractDB.world_id == self.world.id, ContractDB.status == "active"))).all())
                 federation_ids.update(contract.federation_id for contract in contracts)
             if player.player_type != "promoter" or any(fed != player.federation_id for fed in federation_ids):
                 raise ValueError("You do not control this federation")
 
-    def execute(self, action: PlayerActionDB) -> dict:
+    async def execute(self, action: PlayerActionDB) -> dict:
         """Execute a single player action.  Returns result dict."""
-        self.validate(action)
+        await self.validate(action)
         action_type = action.action_type
         data = action.action_data
 
@@ -252,33 +248,31 @@ class PlayerActionHandler:
         handler = dispatch.get(action_type)
         if handler is None:
             raise ValueError(f"Unsupported action type: {action_type}")
-        return handler(data)
+        res = handler(data)
+        return await res if inspect.isawaitable(res) else res
 
     # ---- individual action handlers ------------------------------
 
-    def _action_sign_wrestler(self, data: dict) -> dict:
+    async def _action_sign_wrestler(self, data: dict) -> dict:
         """Promoter signs a free agent."""
         wrestler_id = data.get("wrestler_id")
         federation_id = data.get("federation_id")
         salary = get_signing_salary(data)
 
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id,
-            GameWrestlerDB.world_id == self.world.id,
-        ).first()
+        wrestler = (await self.db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id == wrestler_id, GameWrestlerDB.world_id == self.world.id))).first()
         if not wrestler:
             raise ValueError("Wrestler not found")
 
         # Check not already signed
-        active_contract = get_active_contract(self.db, wrestler_id)
+        active_contract = await get_active_contract(self.db, wrestler_id)
         if active_contract:
             raise ValueError("Wrestler already under contract")
 
-        federation = self.db.query(GameFederationDB).filter_by(id=federation_id, world_id=self.world.id).first()
+        federation = (await self.db.scalars(select(GameFederationDB).filter_by(id=federation_id, world_id=self.world.id))).first()
         if not federation:
             raise ValueError("Federation not found in this world")
         from game_service import league_rules
-        league_rules.check(self.db, self.world, federation_id, add_wrestlers=1, add_salary=salary)
+        await league_rules.check(self.db, self.world, federation_id, add_wrestlers=1, add_salary=salary)
 
         contract = ContractDB(
             world_id=self.world.id,
@@ -289,14 +283,14 @@ class PlayerActionHandler:
             is_exclusive=True,
         )
         self.db.add(contract)
-        _get_manager_service().end_foreign_bonds(
+        await _get_manager_service().end_foreign_bonds(
             self.db, self.world.id, wrestler, federation_id, self.world.current_game_date,
         )
-        self.db.flush()
+        await self.db.flush()
         self._log_event("signing", f"{wrestler.name} signed with {federation.name}", [wrestler_id, federation_id])
         return {"contract_id": contract.id, "wrestler": wrestler.name}
 
-    def _action_book_show(self, data: dict) -> dict:
+    async def _action_book_show(self, data: dict) -> dict:
         """Promoter books a show."""
         game_date = validate_show_date(
             data.get("game_date", self.world.current_game_date),
@@ -322,20 +316,16 @@ class PlayerActionHandler:
             **show_market_fields(booking.show_type, booking.region, booking.capacity),
         )
         self.db.add(show)
-        self.db.flush()
-        link_ppv_show(self.db, show)
+        await self.db.flush()
+        await link_ppv_show(self.db, show)
         return {"show_id": show.id, "name": show.name, "date": show.game_date}
 
-    def _action_train(self, data: dict) -> dict:
+    async def _action_train(self, data: dict) -> dict:
         """Wrestler trains a stat."""
         wrestler_id = data.get("wrestler_id")
         stat_name = _trainable_stat(data)
 
-        stats = self.db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == wrestler_id
-        ).join(GameWrestlerDB, GameWrestlerDB.id == WrestlerStatsDB.wrestler_id).filter(
-            GameWrestlerDB.world_id == self.world.id,
-        ).first()
+        stats = (await self.db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id).join(GameWrestlerDB, GameWrestlerDB.id == WrestlerStatsDB.wrestler_id).where(GameWrestlerDB.world_id == self.world.id))).first()
         if not stats:
             raise ValueError("Wrestler stats not found")
 
@@ -346,7 +336,7 @@ class PlayerActionHandler:
         # Mentor bonus (Group 4)
         try:
             from game_service.wrestler_lifecycle_service import training_with_mentor
-            gain += training_with_mentor(self.db, wrestler_id, stat_name)
+            gain += await training_with_mentor(self.db, wrestler_id, stat_name)
         except (ValueError, AttributeError) as e:
             logger.debug("Mentor bonus skipped for %s: %s", wrestler_id, e)
 
@@ -354,29 +344,23 @@ class PlayerActionHandler:
         setattr(stats, stat_name, new_val)
 
         # Training fatigues the wrestler slightly
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id
-        ).first()
+        wrestler = await self.db.get(GameWrestlerDB, wrestler_id)
         if wrestler:
             wrestler.condition = max(0, wrestler.condition - random.randint(2, 5))
 
         return {"stat": stat_name, "old": current, "new": new_val, "gain": new_val - current}
 
-    def _action_cut_promo(self, data: dict) -> dict:
+    async def _action_cut_promo(self, data: dict) -> dict:
         """Wrestler cuts a promo -- gains popularity, boosts storyline heat."""
         wrestler_id = data.get("wrestler_id")
         target_id = data.get("target_wrestler_id")
         direction = data.get("direction", "")
 
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id
-        ).first()
+        wrestler = await self.db.get(GameWrestlerDB, wrestler_id)
         if not wrestler:
             raise ValueError("Wrestler not found")
 
-        stats = self.db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == wrestler_id
-        ).first()
+        stats = (await self.db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id))).first()
 
         # Promo quality based on charisma + mic skill
         charisma = stats.charisma if stats else 50
@@ -409,10 +393,10 @@ class PlayerActionHandler:
         # If targeting a rival, boost storyline heat
         if target_id:
             sl_svc = _get_storyline_service()
-            existing = sl_svc._find_storyline_between(self.db, wrestler_id, target_id, self.world.id)
+            existing = await sl_svc._find_storyline_between(self.db, wrestler_id, target_id, self.world.id)
             if existing:
                 heat_boost = 5 if quality >= 60 else 3
-                sl_svc.progress_storyline(
+                await sl_svc.progress_storyline(
                     self.db, existing, "promo", heat_boost,
                     description=f"{wrestler.name} cut a fiery promo targeting their rival!",
                 )
@@ -428,7 +412,7 @@ class PlayerActionHandler:
 
     # --- Match request / open challenge actions ---
 
-    def _action_request_match(self, data: dict) -> dict:
+    async def _action_request_match(self, data: dict) -> dict:
         """Player requests a match on the next show for their federation.
 
         Books the player into an opening slot on the next weekly show.
@@ -436,29 +420,27 @@ class PlayerActionHandler:
         Cooldown: 1 request per game week (7 ticks).
         """
         wrestler_id = data.get("wrestler_id")
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id
-        ).first()
+        wrestler = await self.db.get(GameWrestlerDB, wrestler_id)
         if not wrestler:
             raise ValueError("Wrestler not found")
 
         # Find wrestler's federation
-        contract = get_active_contract(self.db, wrestler_id, self.world.id)
+        contract = await get_active_contract(self.db, wrestler_id, self.world.id)
         if not contract:
             raise ValueError("Wrestler has no active contract")
 
         from game_service import intent_service
-        intent_service.migrate_legacy_requests(self.db, self.world)
+        await intent_service.migrate_legacy_requests(self.db, self.world)
         meta = dict(self.world.world_config or {})
         last_request_dates = dict(meta.get("last_match_request_dates", {}))
 
         # Check cooldown -- only 1 request per 7 days
         game_date = self.world.current_game_date
-        cooldown = self._match_request_cooldown(wrestler_id, last_request_dates.get(wrestler_id), game_date)
+        cooldown = await self._match_request_cooldown(wrestler_id, last_request_dates.get(wrestler_id), game_date)
         if cooldown:
             return {"message": f"Match request on cooldown ({cooldown} days remaining)"}
 
-        intent = self._file_player_request(
+        intent = await self._file_player_request(
             wrestler_id, contract.federation_id, "match_request", game_date,
             payload={"type": "request_match"},
         )
@@ -480,11 +462,11 @@ class PlayerActionHandler:
         return {"message": f"{wrestler.name}'s match request is with the booker",
                 "status": "pending", "intent_id": intent.id}
 
-    def _match_request_cooldown(self, wrestler_id: str, last_date: str | None, game_date: str) -> int:
+    async def _match_request_cooldown(self, wrestler_id: str, last_date: str | None, game_date: str) -> int:
         """Days left before this wrestler may ask again (0 when free)."""
         from game_service import intent_service
         dates = [last_date]
-        dates.extend(i.created_date for i in intent_service.list_intents(
+        dates.extend(i.created_date for i in await intent_service.list_intents(
             self.db, wrestler_id=wrestler_id, statuses=intent_service.OPEN_STATUSES,
         ))
         for value in dates:
@@ -497,62 +479,51 @@ class PlayerActionHandler:
                 return 7 - days_since
         return 0
 
-    def _file_player_request(self, wrestler_id: str, federation_id: str, intent_type: str,
+    async def _file_player_request(self, wrestler_id: str, federation_id: str, intent_type: str,
                              game_date: str, *, target_wrestler_id: str | None = None,
                              payload: dict | None = None):
         """Record a player wrestler's request. NPC-run federations grant it at once,
         so it makes the next show as before; a player-run federation's promoter answers it."""
         from game_service import intent_service
         # A new request replaces the player's own unbooked one, as the old queue did.
-        for old in intent_service.list_intents(self.db, wrestler_id=wrestler_id,
+        for old in await intent_service.list_intents(self.db, wrestler_id=wrestler_id,
                                                statuses=intent_service.OPEN_STATUSES):
             if old.source == "player":
                 old.status = "expired"
                 old.resolved_date = game_date
                 old.resolution_note = "Replaced by a newer request"
-        self.db.flush()
-        if intent_service.open_intent_count(self.db, wrestler_id) >= 1:
+        await self.db.flush()
+        if await intent_service.open_intent_count(self.db, wrestler_id) >= 1:
             return None  # An agent request is still open; one at a time.
-        intent = intent_service.create_intent(
+        intent = await intent_service.create_intent(
             self.db, self.world.id, wrestler_id, intent_type, game_date,
             federation_id=federation_id, target_wrestler_id=target_wrestler_id,
             payload=payload, source="player", enforce_caps=False,
         )
-        if not intent_service.is_player_run(self.db, federation_id):
-            intent_service.resolve_intent(self.db, intent, "grant", game_date,
+        if not await intent_service.is_player_run(self.db, federation_id):
+            await intent_service.resolve_intent(self.db, intent, "grant", game_date,
                                           note="The booker found a spot on the card")
         return intent
 
-    def _action_open_challenge(self, data: dict) -> dict:
+    async def _action_open_challenge(self, data: dict) -> dict:
         """Player issues an open challenge -- higher risk/reward than request_match.
 
         Matched against someone +/-10 popularity. Win = +4-6 pop, Loss = +0.
         Can spark a storyline if player popularity > 40.
         """
         wrestler_id = data.get("wrestler_id")
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id
-        ).first()
+        wrestler = await self.db.get(GameWrestlerDB, wrestler_id)
         if not wrestler:
             raise ValueError("Wrestler not found")
 
-        contract = get_active_contract(self.db, wrestler_id, self.world.id)
+        contract = await get_active_contract(self.db, wrestler_id, self.world.id)
         if not contract:
             raise ValueError("Wrestler has no active contract")
 
         # Find a suitable opponent: +/-10 popularity from same federation
-        roster_contracts = self.db.query(ContractDB).filter(
-            ContractDB.world_id == self.world.id,
-            ContractDB.federation_id == contract.federation_id,
-            ContractDB.status == "active",
-            ContractDB.wrestler_id != wrestler_id,
-        ).all()
+        roster_contracts = list((await self.db.scalars(select(ContractDB).where(ContractDB.world_id == self.world.id, ContractDB.federation_id == contract.federation_id, ContractDB.status == "active", ContractDB.wrestler_id != wrestler_id))).all())
 
-        roster_wrestlers = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.world_id == self.world.id,
-            GameWrestlerDB.id.in_([c.wrestler_id for c in roster_contracts]),
-            GameWrestlerDB.is_injured.is_(False),
-        ).all()
+        roster_wrestlers = list((await self.db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == self.world.id, GameWrestlerDB.id.in_([c.wrestler_id for c in roster_contracts]), GameWrestlerDB.is_injured.is_(False)))).all())
 
         candidates = [
             opp for opp in roster_wrestlers
@@ -569,8 +540,8 @@ class PlayerActionHandler:
         opponent = random.choice(candidates)
 
         from game_service import intent_service
-        intent_service.migrate_legacy_requests(self.db, self.world)
-        intent = self._file_player_request(
+        await intent_service.migrate_legacy_requests(self.db, self.world)
+        intent = await self._file_player_request(
             wrestler_id, contract.federation_id, "challenge", self.world.current_game_date,
             target_wrestler_id=opponent.id, payload={"type": "open_challenge"},
         )
@@ -591,7 +562,7 @@ class PlayerActionHandler:
 
     # --- Faction / stable actions ---
 
-    def _action_form_stable(self, data: dict) -> dict:
+    async def _action_form_stable(self, data: dict) -> dict:
         """Promoter forms a new stable/faction."""
         stable_svc = _get_stable_service()
         name = data.get("name", "New Faction")
@@ -603,11 +574,11 @@ class PlayerActionHandler:
             member_ids = [leader_id] + member_ids
 
         # Find federation from leader's contract
-        contract = get_active_contract(self.db, leader_id, self.world.id)
+        contract = await get_active_contract(self.db, leader_id, self.world.id)
         if not contract:
             raise ValueError("Leader has no active contract")
 
-        stable = stable_svc.create_stable(
+        stable = await stable_svc.create_stable(
             self.db, self.world.id, contract.federation_id,
             name=name, leader_id=leader_id,
             founding_member_ids=member_ids,
@@ -621,7 +592,7 @@ class PlayerActionHandler:
         )
         return {"stable_id": stable.id, "name": stable.name}
 
-    def _action_join_stable(self, data: dict) -> dict:
+    async def _action_join_stable(self, data: dict) -> dict:
         """Add a wrestler to an existing stable."""
         stable_svc = _get_stable_service()
         stable_id = data.get("stable_id")
@@ -629,23 +600,23 @@ class PlayerActionHandler:
         role = data.get("role", "recruit")
         if not stable_id or not wrestler_id:
             raise ValueError("stable_id and wrestler_id required")
-        member = stable_svc.add_member(
+        member = await stable_svc.add_member(
             self.db, stable_id, wrestler_id, role,
             game_date=self.world.current_game_date,
             commit=False,
         )
-        wrestler = self.db.query(GameWrestlerDB).filter_by(id=wrestler_id).first()
+        wrestler = await self.db.get(GameWrestlerDB, wrestler_id)
         return {"member_id": member.id, "role": member.role,
                 "wrestler_name": wrestler.name if wrestler else wrestler_id}
 
-    def _action_leave_stable(self, data: dict) -> dict:
+    async def _action_leave_stable(self, data: dict) -> dict:
         """Remove a wrestler from a stable."""
         stable_svc = _get_stable_service()
         stable_id = data.get("stable_id")
         wrestler_id = data.get("wrestler_id")
         if not stable_id or not wrestler_id:
             raise ValueError("stable_id and wrestler_id required")
-        result = stable_svc.remove_member(
+        result = await stable_svc.remove_member(
             self.db, stable_id, wrestler_id,
             game_date=self.world.current_game_date,
             commit=False,
@@ -654,29 +625,29 @@ class PlayerActionHandler:
             raise ValueError("Member not found in stable")
         return {"removed": True}
 
-    def _action_dissolve_stable(self, data: dict) -> dict:
+    async def _action_dissolve_stable(self, data: dict) -> dict:
         """Dissolve a stable entirely."""
         stable_svc = _get_stable_service()
         stable_id = data.get("stable_id")
         if not stable_id:
             raise ValueError("stable_id required")
         from models.game_models import StableDB
-        stable = self.db.query(StableDB).filter_by(id=stable_id).first()
+        stable = await self.db.get(StableDB, stable_id)
         if not stable:
             raise ValueError("Stable not found")
-        stable_svc.dissolve_stable(self.db, stable_id, game_date=self.world.current_game_date, commit=False)
+        await stable_svc.dissolve_stable(self.db, stable_id, game_date=self.world.current_game_date, commit=False)
         return {"dissolved": True, "name": stable.name}
 
     # --- Manager actions ---
 
-    def _action_assign_manager(self, data: dict) -> dict:
+    async def _action_assign_manager(self, data: dict) -> dict:
         """Assign a manager to a wrestler."""
         mgr_svc = _get_manager_service()
         manager_id = data.get("manager_id")
         client_id = data.get("client_wrestler_id")
         if not manager_id or not client_id:
             raise ValueError("manager_id and client_wrestler_id required")
-        bond = mgr_svc.assign_manager(
+        bond = await mgr_svc.assign_manager(
             self.db, self.world.id, manager_id, client_id,
             role=data.get("role", "manager"),
             specialization=data.get("specialization", "all_around"),
@@ -685,13 +656,13 @@ class PlayerActionHandler:
         )
         return {"bond_id": bond.id, "effectiveness": bond.effectiveness}
 
-    def _action_create_manager(self, data: dict) -> dict:
+    async def _action_create_manager(self, data: dict) -> dict:
         """Create a new manager character."""
         mgr_svc = _get_manager_service()
         name = data.get("name")
         if not name:
             raise ValueError("name required")
-        mgr = mgr_svc.create_manager(
+        mgr = await mgr_svc.create_manager(
             self.db, self.world.id, name=name,
             alignment=data.get("alignment", "heel"),
             archetype=data.get("archetype", "scheming_manager"),
@@ -701,13 +672,13 @@ class PlayerActionHandler:
         )
         return {"manager_id": mgr.id, "name": mgr.name}
 
-    def _action_remove_manager(self, data: dict) -> dict:
+    async def _action_remove_manager(self, data: dict) -> dict:
         """End a manager-client bond."""
         mgr_svc = _get_manager_service()
         bond_id = data.get("bond_id")
         if not bond_id:
             raise ValueError("bond_id required")
-        result = mgr_svc.remove_manager(
+        result = await mgr_svc.remove_manager(
             self.db, bond_id, game_date=self.world.current_game_date,
             commit=False,
         )
@@ -717,7 +688,7 @@ class PlayerActionHandler:
 
     # --- Storyline actions ---
 
-    def _action_create_storyline(self, data: dict) -> dict:
+    async def _action_create_storyline(self, data: dict) -> dict:
         """Promoter creates a storyline between wrestlers."""
         sl_svc = _get_storyline_service()
         wrestler_ids = data.get("wrestler_ids", [])
@@ -726,9 +697,9 @@ class PlayerActionHandler:
         federation_id = data.get("federation_id")
         if not federation_id:
             # Infer from first wrestler's contract
-            contract = get_active_contract(self.db, wrestler_ids[0], self.world.id)
+            contract = await get_active_contract(self.db, wrestler_ids[0], self.world.id)
             federation_id = contract.federation_id if contract else None
-        storyline = sl_svc.create_storyline(
+        storyline = await sl_svc.create_storyline(
             self.db, self.world.id, federation_id,
             wrestler_ids=wrestler_ids,
             storyline_type=data.get("storyline_type", "feud"),
@@ -738,12 +709,12 @@ class PlayerActionHandler:
         )
         return {"storyline_id": storyline.id, "name": storyline.name}
 
-    def _action_advance_storyline(self, data: dict) -> dict:
+    async def _action_advance_storyline(self, data: dict) -> dict:
         """Promoter manually advances a storyline's status or heat."""
         storyline_id = data.get("storyline_id")
         if not storyline_id:
             raise ValueError("storyline_id required")
-        storyline = self.db.query(StorylineDB).filter_by(id=storyline_id).first()
+        storyline = await self.db.get(StorylineDB, storyline_id)
         if not storyline:
             raise ValueError("Storyline not found")
 

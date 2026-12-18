@@ -20,10 +20,11 @@ import re
 from collections import Counter
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from sqlalchemy.orm import Session
 
 from models.core_models import WorldDB
 from models.game_models import ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, ShowDB
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 MAX_LOOKUPS = 4
 FAN_REVIEW_CHARS = 240
@@ -51,14 +52,12 @@ def _mentions(text: str, name: Optional[str]) -> bool:
     return bool(name) and re.search(rf"(?<![\w]){re.escape(name.lower())}(?![\w])", text) is not None
 
 
-def _world_wrestlers(db: Session, world_id: str) -> List[GameWrestlerDB]:
-    return db.query(GameWrestlerDB).filter(GameWrestlerDB.world_id == world_id,
-                                           GameWrestlerDB.is_active.isnot(False)).all()
+async def _world_wrestlers(db: AsyncSession, world_id: str) -> List[GameWrestlerDB]:
+    return list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active.isnot(False)))).all())
 
 
-def _world_titles(db: Session, world_id: str) -> List[ChampionshipDB]:
-    return db.query(ChampionshipDB).filter(ChampionshipDB.world_id == world_id,
-                                           ChampionshipDB.is_active.isnot(False)).all()
+async def _world_titles(db: AsyncSession, world_id: str) -> List[ChampionshipDB]:
+    return list((await db.scalars(select(ChampionshipDB).where(ChampionshipDB.world_id == world_id, ChampionshipDB.is_active.isnot(False)))).all())
 
 
 def _by_name(rows: Iterable, name: str):
@@ -68,10 +67,10 @@ def _by_name(rows: Iterable, name: str):
     return found[0] if len(found) == 1 else None
 
 
-def plan(db: Session, world: WorldDB, question: str, topics: List[str]) -> List[Pick]:
+async def plan(db: AsyncSession, world: WorldDB, question: str, topics: List[str]) -> List[Pick]:
     """The lookups a question calls for, found without the AI."""
     text = question.lower()
-    wrestlers = [w for w in _world_wrestlers(db, world.id) if _mentions(text, w.name)]
+    wrestlers = [w for w in await _world_wrestlers(db, world.id) if _mentions(text, w.name)]
     # A longer name wins over a shorter one inside it ("Big Vic Jr" over "Big Vic").
     wrestlers = [w for w in wrestlers
                  if not any(o is not w and w.name.lower() in o.name.lower() and len(o.name) > len(w.name)
@@ -81,7 +80,7 @@ def plan(db: Session, world: WorldDB, question: str, topics: List[str]) -> List[
     if len(wrestlers) >= 2:
         picks.append(("matchup", (wrestlers[0].id, wrestlers[1].id)))
     picks += [("wrestler", (w.id,)) for w in wrestlers]
-    picks += [("title", (t.id,)) for t in _world_titles(db, world.id) if _mentions(text, t.name)]
+    picks += [("title", (t.id,)) for t in await _world_titles(db, world.id) if _mentions(text, t.name)]
     picks += [(TOPIC_LOOKUPS[t], ()) for t in topics if t in TOPIC_LOOKUPS]
     return _dedupe(picks)
 
@@ -106,7 +105,7 @@ PICK_PROMPT = (
 )
 
 
-def parse_picks(db: Session, world: WorldDB, reply: str) -> List[Pick]:
+async def parse_picks(db: AsyncSession, world: WorldDB, reply: str) -> List[Pick]:
     """Turn the AI's lines into lookups, keeping only names that exist in this world."""
     wrestlers = titles = None
     picks: List[Pick] = []
@@ -119,39 +118,38 @@ def parse_picks(db: Session, world: WorldDB, reply: str) -> List[Pick]:
         if tool in ("rivals", "fans", "history"):
             picks.append((tool, ()))
         elif tool in ("wrestler", "matchup"):
-            wrestlers = wrestlers if wrestlers is not None else _world_wrestlers(db, world.id)
+            wrestlers = wrestlers if wrestlers is not None else await _world_wrestlers(db, world.id)
             found = [_by_name(wrestlers, a) for a in args[:2 if tool == "matchup" else 1]]
             if found and all(found) and (tool == "wrestler" or (len(found) == 2 and found[0] is not found[1])):
                 picks.append((tool, tuple(w.id for w in found)))
         elif tool == "title" and args:
-            titles = titles if titles is not None else _world_titles(db, world.id)
+            titles = titles if titles is not None else await _world_titles(db, world.id)
             t = _by_name(titles, args[0])
             if t:
                 picks.append(("title", (t.id,)))
     return picks
 
 
-def ai_picks(db: Session, world: WorldDB, question: str, feature: str) -> List[Pick]:
+async def ai_picks(db: AsyncSession, world: WorldDB, question: str, feature: str) -> List[Pick]:
     from game_service.character_agent import _llm_call
     q = re.sub(r"</?question>", "", question, flags=re.I)
     reply = _llm_call(PICK_PROMPT, f"<question>{q}</question>", "none", temperature=0.0, max_tokens=80,
                       feature=feature)
-    return parse_picks(db, world, reply)
+    return await parse_picks(db, world, reply)
 
 
 # ---------------------------------------------------------------------------
 # The lookups themselves
 # ---------------------------------------------------------------------------
 
-def _own_roster_ids(db: Session, fed_id: str) -> set:
-    return {c.wrestler_id for c in db.query(ContractDB.wrestler_id).filter(
-        ContractDB.federation_id == fed_id, ContractDB.status == "active")}
+async def _own_roster_ids(db: AsyncSession, fed_id: str) -> set:
+    return {c.wrestler_id for c in await db.execute(select(ContractDB.wrestler_id).where(ContractDB.federation_id == fed_id, ContractDB.status == "active"))}
 
 
-def _wrestler(db: Session, world: WorldDB, fed: GameFederationDB, wrestler_id: str) -> Dict[str, Any]:
+async def _wrestler(db: AsyncSession, world: WorldDB, fed: GameFederationDB, wrestler_id: str) -> Dict[str, Any]:
     from game_service import record_book
-    w = db.get(GameWrestlerDB, wrestler_id)
-    page = record_book.wrestler_page(db, w, world.current_game_date)
+    w = await db.get(GameWrestlerDB, wrestler_id)
+    page = await record_book.wrestler_page(db, w, world.current_game_date)
     rec = page["record"]
     where = f" of {page['federation']}" if page["federation"] else ", unsigned"
     lines = [f"{w.name}{where}: {w.alignment or 'no alignment'}, popularity {w.popularity}."]
@@ -177,14 +175,14 @@ def _wrestler(db: Session, world: WorldDB, fed: GameFederationDB, wrestler_id: s
         r = page["rivals"][0]
         lines.append(f"Biggest rivalry: {r['wrestler']} (heat {r['rivalry_heat']}, "
                      f"{r['record']['wins']}-{r['record']['losses']}).")
-    if wrestler_id in _own_roster_ids(db, fed.id):
-        lines += _own_wrestler_lines(db, world, fed, w)
+    if wrestler_id in await _own_roster_ids(db, fed.id):
+        lines += await _own_wrestler_lines(db, world, fed, w)
     elif page["is_injured"]:
         lines.append("Injured.")
     return {"label": w.name, "lines": lines}
 
 
-def _own_wrestler_lines(db: Session, world: WorldDB, fed: GameFederationDB, w: GameWrestlerDB) -> List[str]:
+async def _own_wrestler_lines(db: AsyncSession, world: WorldDB, fed: GameFederationDB, w: GameWrestlerDB) -> List[str]:
     from game_service import injuries, merch_service
     lines = [f"Morale {w.morale}, condition {w.condition}."]
     injury = injuries.current(w)
@@ -192,20 +190,19 @@ def _own_wrestler_lines(db: Session, world: WorldDB, fed: GameFederationDB, w: G
         back = f", back {w.injury_return_date}" if w.injury_return_date else ""
         detail = injuries.describe(injury) if injury.get("severity") else None
         lines.append(f"Injured{': ' + detail if detail else ''}{back}.")
-    contract = db.query(ContractDB).filter(ContractDB.federation_id == fed.id, ContractDB.wrestler_id == w.id,
-                                           ContractDB.status == "active").first()
+    contract = (await db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.wrestler_id == w.id, ContractDB.status == "active"))).first()
     if contract and contract.end_date:
         lines.append(f"Contract ends {contract.end_date}, ${contract.salary_weekly or 0:,.0f} a week.")
-    rank = merch_service.seller_rank(db, fed.id, w.id, world.current_game_date) if world.current_game_date else None
+    rank = await merch_service.seller_rank(db, fed.id, w.id, world.current_game_date) if world.current_game_date else None
     if rank:
         lines.append(f"Number {rank} in your merch sales lately.")
     return lines
 
 
-def _matchup(db: Session, world: WorldDB, fed: GameFederationDB, a_id: str, b_id: str) -> Dict[str, Any]:
+async def _matchup(db: AsyncSession, world: WorldDB, fed: GameFederationDB, a_id: str, b_id: str) -> Dict[str, Any]:
     from game_service.analytics_service import head_to_head
-    a, b = db.get(GameWrestlerDB, a_id), db.get(GameWrestlerDB, b_id)
-    h = head_to_head(db, world.id, a_id, b_id)
+    a, b = await db.get(GameWrestlerDB, a_id), await db.get(GameWrestlerDB, b_id)
+    h = await head_to_head(db, world.id, a_id, b_id)
     label = f"{a.name} vs {b.name}"
     if not h["total_matches"]:
         return {"label": label, "lines": [f"{a.name} and {b.name} have never been in a completed match together."]}
@@ -216,11 +213,11 @@ def _matchup(db: Session, world: WorldDB, fed: GameFederationDB, a_id: str, b_id
     return {"label": label, "lines": lines}
 
 
-def _title(db: Session, world: WorldDB, fed: GameFederationDB, title_id: str) -> Dict[str, Any]:
+async def _title(db: AsyncSession, world: WorldDB, fed: GameFederationDB, title_id: str) -> Dict[str, Any]:
     from game_service import title_prestige
-    t = db.get(ChampionshipDB, title_id)
-    owner = db.get(GameFederationDB, t.federation_id)
-    holder = db.get(GameWrestlerDB, t.current_holder_id) if t.current_holder_id else None
+    t = await db.get(ChampionshipDB, title_id)
+    owner = await db.get(GameFederationDB, t.federation_id)
+    holder = await db.get(GameWrestlerDB, t.current_holder_id) if t.current_holder_id else None
     lines = [f"{t.name} ({owner.name if owner else 'unknown promotion'}): prestige {t.prestige} "
              f"({title_prestige.label(t.prestige)})."]
     if holder:
@@ -233,9 +230,9 @@ def _title(db: Session, world: WorldDB, fed: GameFederationDB, title_id: str) ->
     return {"label": t.name, "lines": lines}
 
 
-def _rivals(db: Session, world: WorldDB, fed: GameFederationDB, viewer_user_id: Optional[str]) -> Dict[str, Any]:
+async def _rivals(db: AsyncSession, world: WorldDB, fed: GameFederationDB, viewer_user_id: Optional[str]) -> Dict[str, Any]:
     from game_service import promotion_war_service
-    board = promotion_war_service.scoreboard(db, world, viewer_user_id)
+    board = await promotion_war_service.scoreboard(db, world, viewer_user_id)
     others = [p for p in board["promotions"] if p["federation_id"] != fed.id]
     if not others:
         return {"label": "Rival promotions", "lines": ["No other promotions in this world."]}
@@ -244,9 +241,7 @@ def _rivals(db: Session, world: WorldDB, fed: GameFederationDB, viewer_user_id: 
         avg = f"average show {p['average_rating']:.1f}" if p["average_rating"] is not None else "no rated shows"
         lines.append(f"{p['name']}: market share {p['market_share'] * 100:.0f}%, momentum {p['momentum']}, "
                      f"{avg} over {board['weeks']} weeks, {p['weeks_won']} weeks won.")
-        stars = (db.query(GameWrestlerDB.name).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id)
-                 .filter(ContractDB.federation_id == p["federation_id"], ContractDB.status == "active")
-                 .order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.name).limit(3).all())
+        stars = (list((await db.execute(select(GameWrestlerDB.name).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == p["federation_id"], ContractDB.status == "active").order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.name).limit(3))).all()))
         if stars:
             lines.append(f"{p['name']}'s biggest names: {', '.join(n for (n,) in stars)}.")
     for h in board["head_to_head"]:
@@ -258,23 +253,20 @@ def _rivals(db: Session, world: WorldDB, fed: GameFederationDB, viewer_user_id: 
     return {"label": "Rival promotions", "lines": lines}
 
 
-def _fans(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
+async def _fans(db: AsyncSession, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
     from game_service import merch_service
     from models.game_models import WorldNewsDB
     from models.show_models import MatchDB, ShowSegmentDB
     lines = []
-    reviews = (db.query(WorldNewsDB).filter(WorldNewsDB.world_id == world.id, WorldNewsDB.category == "fan_review")
-               .order_by(WorldNewsDB.game_date.desc(), WorldNewsDB.id.desc()).limit(20).all())
+    reviews = (list((await db.scalars(select(WorldNewsDB).where(WorldNewsDB.world_id == world.id, WorldNewsDB.category == "fan_review").order_by(WorldNewsDB.game_date.desc(), WorldNewsDB.id.desc()).limit(20))).all()))
     mine = next((r for r in reviews if fed.id in (r.related_entities or [])), None)
     if mine:
         first = (mine.body or "").split("\n\n")[0]
         lines.append(f"Latest fan review ({mine.game_date}): {first[:FAN_REVIEW_CHARS]}")
-    shows = [s for (s,) in db.query(ShowDB.id).filter(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(True))
-             .order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).limit(3)]
+    shows = [s for (s,) in await db.execute(select(ShowDB.id).where(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(True)).order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).limit(3))]
     if shows:
         reactions, notes = Counter(), Counter()
-        for (match_notes,) in (db.query(MatchDB.notes).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
-                               .filter(ShowSegmentDB.show_id.in_(shows)).all()):
+        for (match_notes,) in (list((await db.execute(select(MatchDB.notes).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).where(ShowSegmentDB.show_id.in_(shows)))).all())):
             crowd = (match_notes or {}).get("crowd") if isinstance(match_notes, dict) else None
             if crowd:
                 reactions[crowd.get("reaction") or "mixed"] += 1
@@ -285,16 +277,16 @@ def _fans(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
         if notes:
             lines.append("What the crowd noticed: " + "; ".join(n for n, _ in notes.most_common(3)) + ".")
     if world.current_game_date:
-        top = merch_service.sellers(db, fed.id, merch_service._months_back(world.current_game_date, 3))[:3]
+        top = (await merch_service.sellers(db, fed.id, merch_service._months_back(world.current_game_date, 3)))[:3]
         if top:
             lines.append("Top merch sellers: " + ", ".join(t["wrestler"] for t in top) + ".")
     lines.append(f"Fan loyalty {fed.fanbase_loyalty if fed.fanbase_loyalty is not None else 50}/100.")
     return {"label": "The fans", "lines": lines}
 
 
-def _history(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
+async def _history(db: AsyncSession, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
     from game_service import record_book
-    book = record_book.record_book(db, world.id, world.current_game_date)
+    book = await record_book.record_book(db, world.id, world.current_game_date)
     lines = []
     if book["longest_reigns"]:
         r = book["longest_reigns"][0]
@@ -314,21 +306,21 @@ def _history(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, An
     return {"label": "Record book", "lines": lines or ["No matches on record yet."]}
 
 
-def run(db: Session, world: WorldDB, fed: GameFederationDB, picks: List[Pick],
+async def run(db: AsyncSession, world: WorldDB, fed: GameFederationDB, picks: List[Pick],
         viewer_user_id: Optional[str] = None) -> List[Dict[str, Any]]:
     out = []
     for tool, args in _dedupe(picks):
         if tool == "wrestler":
-            block = _wrestler(db, world, fed, *args)
+            block = await _wrestler(db, world, fed, *args)
         elif tool == "matchup":
-            block = _matchup(db, world, fed, *args)
+            block = await _matchup(db, world, fed, *args)
         elif tool == "title":
-            block = _title(db, world, fed, *args)
+            block = await _title(db, world, fed, *args)
         elif tool == "rivals":
-            block = _rivals(db, world, fed, viewer_user_id)
+            block = await _rivals(db, world, fed, viewer_user_id)
         elif tool == "fans":
-            block = _fans(db, world, fed)
+            block = await _fans(db, world, fed)
         else:
-            block = _history(db, world, fed)
+            block = await _history(db, world, fed)
         out.append({"tool": tool, **block})
     return out

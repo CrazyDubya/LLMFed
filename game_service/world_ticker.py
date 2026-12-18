@@ -5,6 +5,7 @@ Each tick processes player actions, AI decisions, scheduled shows,
 storyline progression, economy, and world events.
 """
 
+import inspect
 from models.game_models import (
     WorldDB, PlayerActionDB, GameFederationDB, GameWrestlerDB,
     WrestlerStatsDB, ContractDB, ShowDB, MatchDB,
@@ -37,7 +38,9 @@ import random
 import zlib
 from datetime import datetime, timedelta, timezone
 from typing import List
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 def _llm_generate(prompt: str, fallback: str, system_msg: str = None,
                   feature: str = "character_agency") -> str:
@@ -128,31 +131,38 @@ def get_day_of_week(date_str: str) -> int:
 class WorldTicker:
     """Advances a game world by one day per tick."""
 
-    def __init__(self, db: Session, world_id: str):
+    def __init__(self, db: AsyncSession, world_id: str):
         self.db = db
-        self.world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
-        if not self.world:
-            raise ValueError(f"World {world_id} not found")
+        self.world_id = world_id
+        self.world: WorldDB | None = None
         self.feed: list = []
         self.events: List[str] = tick_feed.PublicLines(self.feed)
 
-    def tick(self, days: int = 1) -> dict:
+    async def _ensure_world(self) -> WorldDB:
+        if self.world is None:
+            self.world = await self.db.get(WorldDB, self.world_id)
+            if not self.world:
+                raise ValueError(f"World {self.world_id} not found")
+        return self.world
+
+    async def tick(self, days: int = 1) -> dict:
         """Advance the world by N game days in one transaction."""
+        await self._ensure_world()
         results = []
         if days > 0:
-            world = lock_world_for_tick(self.db, self.world.id)
+            world = await lock_world_for_tick(self.db, self.world.id)
             if world is None:
                 raise ValueError("World not found")
             self.world = world
         # The world's LLM settings (mode, daily budget) apply to everything
         # the tick runs; its LLM spend is written to the world's ledger
         # before the commit below.
-        with llm_policy.world_scope(self.db, self.world):
+        async with llm_policy.world_scope(self.db, self.world):
             for _ in range(days):
-                results.append(self._tick_one_day())
-                self.db.flush()
+                results.append(await self._tick_one_day())
+                await self.db.flush()
         if results:
-            llm_tape.prune(self.db, self.world)
+            await llm_tape.prune(self.db, self.world)
             # A shared world on the league clock waits a full turn from whenever it last moved.
             from game_service import league_clock
             league_clock.restart(self.world)
@@ -164,19 +174,21 @@ class WorldTicker:
             "day_results": results,
         }
         if results:
-            self.db.commit()
+            await self.db.commit()
         return summary
 
-    def _tick_one_day(self) -> dict:
+    async def _tick_one_day(self) -> dict:
         """Process one game day, seeded from the world's seed and day number."""
+        await self._ensure_world()
         seed = rng.world_seed(self.world)
         tick = (self.world.current_tick or 0) + 1
-        with rng.seeded(seed, f"tick:{tick}", world_id=self.world.id), \
-                llm_tape.day(self.db, self.world, seed, tick):
-            return self._run_day()
+        with rng.seeded(seed, f"tick:{tick}", world_id=self.world.id):
+            async with llm_tape.day(self.db, self.world, seed, tick):
+                return await self._run_day()
 
-    def _run_day(self) -> dict:
+    async def _run_day(self) -> dict:
         """Process one game day."""
+        await self._ensure_world()
         self.feed = []  # every line in order, each for everyone or only some users
         self.events = tick_feed.PublicLines(self.feed)  # the public lines
         old_date = self.world.current_game_date
@@ -187,95 +199,95 @@ class WorldTicker:
         tick = self.world.current_tick
 
         # 1. Process player actions
-        self._process_player_actions(earliest_show_date=old_date)
+        await self._process_player_actions(earliest_show_date=old_date)
 
         # 1b. Brands: tidy rosters, draft week, the yearly draft
-        self._safe_tick("Brands", lambda: self._brand_tick(new_date))
+        await self._safe_tick("Brands", lambda: self._brand_tick(new_date))
 
         # 2. NPC AI decisions
-        self._npc_decisions()
-        self._create_due_promoter_ppvs(new_date)
-        self._player_vision_tick(new_date)
+        await self._npc_decisions()
+        await self._create_due_promoter_ppvs(new_date)
+        await self._player_vision_tick(new_date)
 
         # 3. Simulate shows scheduled for the outgoing or incoming day.
-        self._simulate_shows(old_date, new_date)
+        await self._simulate_shows(old_date, new_date)
 
         # 4. Advance storylines
-        self._advance_storylines()
+        await self._advance_storylines()
 
         # 4b. Belts that sit undefended or vacant lose a little prestige each week
         if get_day_of_week(new_date) == MONDAY:
             from game_service import title_prestige
-            self._safe_tick("Title prestige", lambda: title_prestige.weekly_drift(
+            await self._safe_tick("Title prestige", lambda: title_prestige.weekly_drift(
                 self.db, self.world.id, new_date))
 
         # 5. Economy tick
-        self._economy_tick()
+        await self._economy_tick()
 
         # 6. Random world events
-        self._world_events(new_date)
+        await self._world_events(new_date)
 
         # 7. Contract management. Deals first, so a loaned wrestler is home
         # before their contract is looked at.
-        self._safe_tick("Promoter deals", lambda: promoter_deal_service.process_deals(
+        await self._safe_tick("Promoter deals", lambda: promoter_deal_service.process_deals(
             self.db, self.world, new_date, self._log_event, self._private_event,
         ))
         # Then renewal talks, so a deal signed today
         # extends the contract before expiry looks at it.
-        self._safe_tick("Contract renewals", lambda: contract_renewal_service.process_renewals(
+        await self._safe_tick("Contract renewals", lambda: contract_renewal_service.process_renewals(
             self.db, self.world, new_date, self._log_event, self._private_event,
         ))
-        self._check_contracts(new_date)
+        await self._check_contracts(new_date)
         # 7b. Promises made in backstage talks: kept, broken, or void
-        self._safe_tick("Backstage promises", lambda: backstage_talk_service.check_promises(
+        await self._safe_tick("Backstage promises", lambda: backstage_talk_service.check_promises(
             self.db, self.world.id, new_date, self._private_event,
         ))
         # 7c. Trouble in the locker room at promotions a person runs
-        self._safe_tick("Backstage incidents", lambda: incident_service.tick(
+        await self._safe_tick("Backstage incidents", lambda: incident_service.tick(
             self.db, self.world, new_date, self._private_event,
         ))
 
         # 8. Wrestler condition recovery
-        self._recover_conditions()
+        await self._recover_conditions()
 
         # 9. Morale processing
-        self._process_morale(new_date)
+        await self._process_morale(new_date)
 
         # 10. Tag team management (Tuesdays)
-        self._manage_tag_teams(new_date)
+        await self._manage_tag_teams(new_date)
 
         # 11. Inter-federation dynamics
-        self._inter_federation_dynamics(new_date)
+        await self._inter_federation_dynamics(new_date)
 
         # 12. Weekly news generation (Sundays)
-        self._generate_weekly_news(new_date)
+        await self._generate_weekly_news(new_date)
         # 12b. The press: scoops settle, press conferences open and close, Sunday scoops
-        self._safe_tick("Press", lambda: self._press_tick(new_date))
-        self._safe_tick("Surprises", lambda: self._surprise_tick(new_date))
-        self._safe_tick("Hype packages", lambda: self._hype_tick(new_date))
+        await self._safe_tick("Press", lambda: self._press_tick(new_date))
+        await self._safe_tick("Surprises", lambda: self._surprise_tick(new_date))
+        await self._safe_tick("Hype packages", lambda: self._hype_tick(new_date))
         # 12c. Rival promoters: invasions resolve after their show, grudges cool, sore rivals strike
-        self._safe_tick("Rival promoters", lambda: self._rival_tick(new_date))
+        await self._safe_tick("Rival promoters", lambda: self._rival_tick(new_date))
 
         # 13. Wrestler lifecycle (Groups 1-6)
-        self._wrestler_lifecycle(new_date)
+        await self._wrestler_lifecycle(new_date)
 
         # 13b. Character memory: last month on the 1st, last year on Jan 1
-        self._safe_tick("Character memory", lambda: self._compact_memories(new_date))
+        await self._safe_tick("Character memory", lambda: self._compact_memories(new_date))
 
         # 14. Persona & social media (Group 7)
-        self._persona_tick(new_date)
+        await self._persona_tick(new_date)
 
         # 15. Stable/faction internal dynamics (Wednesdays + Saturdays)
-        self._stable_dynamics_tick(new_date)
+        await self._stable_dynamics_tick(new_date)
 
         # 16. Manager effectiveness tracking (Thursdays)
-        self._manager_tick(new_date)
+        await self._manager_tick(new_date)
 
         # 17. Character agency — LLM-driven wrestler decisions
-        self._character_agency_tick(new_date)
+        await self._character_agency_tick(new_date)
 
         # 17b. Scenario goal: won, lost, or still going
-        self._safe_tick("Scenario", lambda: self._scenario_tick(new_date))
+        await self._safe_tick("Scenario", lambda: self._scenario_tick(new_date))
 
         # 18. Reset daily LLM budget window and log spend
         self._reset_llm_budget()
@@ -287,10 +299,11 @@ class WorldTicker:
             "feed": self.feed,
         }
 
-    def _scenario_tick(self, new_date: str) -> None:
+    async def _scenario_tick(self, new_date: str) -> None:
+        await self._ensure_world()
         from game_service import scenario_service
 
-        line = scenario_service.check(self.db, self.world, new_date)
+        line = await scenario_service.check(self.db, self.world, new_date)
         if line:
             self.events.append(line)
 
@@ -298,25 +311,23 @@ class WorldTicker:
     # Phase 1: Process player action queue
     # ------------------------------------------------------------------
 
-    def _process_player_actions(self, *, earliest_show_date: str | None = None):
+    async def _process_player_actions(self, *, earliest_show_date: str | None = None):
         """Process pending player actions."""
+        await self._ensure_world()
         handler = PlayerActionHandler(self.db, self.world, self._log_event, earliest_show_date=earliest_show_date)
 
-        pending = self.db.query(PlayerActionDB).filter(
-            PlayerActionDB.world_id == self.world.id,
-            PlayerActionDB.status == "pending",
-        ).all()
+        pending = list((await self.db.scalars(select(PlayerActionDB).where(PlayerActionDB.world_id == self.world.id, PlayerActionDB.status == "pending"))).all())
 
         signed_today = {}  # wrestler id -> player who signed them this tick
-        for action in multiplayer_service.order_actions(self.db, self.world.id, pending):
+        for action in await multiplayer_service.order_actions(self.db, self.world.id, pending):
             target = multiplayer_service.signing_target(action)
             try:
                 action.status = "processing"
-                result = handler.execute(action)
+                result = await handler.execute(action)
                 action.status = "completed"
                 action.result = result
                 action.processed_at = datetime.now(timezone.utc)
-                self._private_event(f"Processed action: {action.action_type}", player_ids=[action.player_id])
+                await self._private_event(f"Processed action: {action.action_type}", player_ids=[action.player_id])
                 if target:
                     signed_today[target] = action.player_id
             except Exception as e:
@@ -332,7 +343,7 @@ class WorldTicker:
     # Phase 2: NPC AI decisions
     # ------------------------------------------------------------------
 
-    def _npc_decisions(self):
+    async def _npc_decisions(self):
         """AI-controlled federations and wrestlers make decisions.
 
         Uses the booking vision system to:
@@ -341,20 +352,15 @@ class WorldTicker:
         - Plan PPV cards when entering the build window
         - Adapt vision when circumstances change (hot/cold acts)
         """
+        await self._ensure_world()
         day_of_week = get_day_of_week(self.world.current_game_date)
         game_date = self.world.current_game_date
 
-        npc_feds = get_npc_federations(self.db, self.world.id)
+        npc_feds = await get_npc_federations(self.db, self.world.id)
         if not npc_feds:
             return
 
-        todays_ppvs = self.db.query(PPVEventDB).filter(
-            PPVEventDB.world_id == self.world.id,
-            PPVEventDB.federation_id.in_([fed.id for fed in npc_feds]),
-            PPVEventDB.scheduled_date == game_date,
-            PPVEventDB.is_completed.is_(False),
-            PPVEventDB.show_id.is_(None),
-        ).order_by(PPVEventDB.created_at, PPVEventDB.id).all()
+        todays_ppvs = list((await self.db.scalars(select(PPVEventDB).where(PPVEventDB.world_id == self.world.id, PPVEventDB.federation_id.in_([fed.id for fed in npc_feds]), PPVEventDB.scheduled_date == game_date, PPVEventDB.is_completed.is_(False), PPVEventDB.show_id.is_(None)).order_by(PPVEventDB.created_at, PPVEventDB.id))).all())
         ppv_by_fed = {}
         for ppv in todays_ppvs:
             ppv_by_fed.setdefault(ppv.federation_id, ppv)
@@ -363,7 +369,7 @@ class WorldTicker:
             # Check if today is a PPV day
             ppv = ppv_by_fed.get(fed.id)
             if ppv:
-                self._npc_book_ppv_show(fed, ppv)
+                await self._npc_book_ppv_show(fed, ppv)
             else:
                 # Regular weekly show on the fed's designated day. Uses a
                 # stable hash (not the builtin hash(), which is randomized
@@ -372,42 +378,34 @@ class WorldTicker:
                 # world's ids drop their world namespace here, so same-seed
                 # worlds share show days.
                 from game_service import brand_service
-                if brand_service.brands(self.db, fed.id):
+                if await brand_service.brands(self.db, fed.id):
                     # A split promotion airs each brand's show on that brand's day.
-                    for brand in brand_service.brand_for_today(self.db, fed.id, game_date):
-                        self._npc_book_weekly_show(fed, brand)
+                    for brand in await brand_service.brand_for_today(self.db, fed.id, game_date):
+                        await self._npc_book_weekly_show(fed, brand)
                 else:
                     show_day = zlib.crc32(ids.stable_key(fed.id).encode()) % 7
                     if day_of_week == show_day:
-                        self._npc_book_weekly_show(fed)
+                        await self._npc_book_weekly_show(fed)
 
             # Weekly vision check: plan upcoming PPV cards, adapt to hot/cold acts
             if day_of_week == MONDAY:  # Planning day
-                self._npc_vision_check(fed, game_date)
+                await self._npc_vision_check(fed, game_date)
 
-    def _create_due_promoter_ppvs(self, game_date: str):
-        events = self.db.query(PPVEventDB, GameFederationDB).join(
-            GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id,
-        ).filter(
-            PPVEventDB.world_id == self.world.id,
-            GameFederationDB.world_id == self.world.id,
-            GameFederationDB.is_active,
-            GameFederationDB.is_npc.is_(False),
-            PPVEventDB.scheduled_date == game_date,
-            PPVEventDB.is_completed.is_(False),
-        ).order_by(PPVEventDB.created_at, PPVEventDB.id).all()
+    async def _create_due_promoter_ppvs(self, game_date: str):
+        await self._ensure_world()
+        events = list((await self.db.execute(select(PPVEventDB, GameFederationDB).join(GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id).where(PPVEventDB.world_id == self.world.id, GameFederationDB.world_id == self.world.id, GameFederationDB.is_active, GameFederationDB.is_npc.is_(False), PPVEventDB.scheduled_date == game_date, PPVEventDB.is_completed.is_(False)).order_by(PPVEventDB.created_at, PPVEventDB.id))).all())
         for ppv, fed in events:
             if ppv.show_id is None:
-                _get_show_service().create_ppv_show(self.db, fed, ppv)
+                await _get_show_service().create_ppv_show(self.db, fed, ppv)
             ppv.is_completed = True
 
-    def _npc_book_ppv_show(self, fed: GameFederationDB, ppv: PPVEventDB):
+    async def _npc_book_ppv_show(self, fed: GameFederationDB, ppv: PPVEventDB):
         """Book and create a PPV show from the PPV calendar."""
         show_svc = _get_show_service()
-        show = show_svc.create_ppv_show(self.db, fed, ppv)
+        show = await show_svc.create_ppv_show(self.db, fed, ppv)
 
         # Book the card using planned matches from PPV + vision
-        segments = show_svc.npc_book_card(self.db, show, ppv_event=ppv)
+        segments = await show_svc.npc_book_card(self.db, show, ppv_event=ppv)
         ppv.is_completed = True
         self.db.add(ppv)
 
@@ -416,33 +414,39 @@ class WorldTicker:
                 f"PPV: {ppv.name} ({len(segments)} matches, capacity {ppv.capacity})"
             )
 
-    def _rival_tick(self, game_date: str):
+    async def _rival_tick(self, game_date: str):
+        await self._ensure_world()
         from game_service import rival_service
-        self.events.extend(rival_service.tick(self.db, self.world, game_date, self._private_event))
+        self.events.extend(await rival_service.tick(self.db, self.world, game_date, self._private_event))
 
-    def _press_tick(self, game_date: str):
+    async def _press_tick(self, game_date: str):
+        await self._ensure_world()
         from game_service import press_service
-        self.events.extend(press_service.tick(self.db, self.world, game_date, self._log_event))
+        self.events.extend(await press_service.tick(self.db, self.world, game_date, self._log_event))
 
-    def _surprise_tick(self, game_date: str):
+    async def _surprise_tick(self, game_date: str):
+        await self._ensure_world()
         from game_service import surprise_service
-        self.events.extend(surprise_service.tick(self.db, self.world, game_date, self._log_event))
+        self.events.extend(await surprise_service.tick(self.db, self.world, game_date, self._log_event))
 
-    def _hype_tick(self, game_date: str):
+    async def _hype_tick(self, game_date: str):
+        await self._ensure_world()
         from game_service import feud_story
-        self.events.extend(feud_story.tick(self.db, self.world, game_date))
+        self.events.extend(await feud_story.tick(self.db, self.world, game_date))
 
-    def _brand_tick(self, game_date: str):
+    async def _brand_tick(self, game_date: str):
+        await self._ensure_world()
         from game_service import brand_service
-        self.events.extend(brand_service.tick(self.db, self.world, game_date, self._log_event))
+        self.events.extend(await brand_service.tick(self.db, self.world, game_date, self._log_event))
 
-    def _npc_book_weekly_show(self, fed: GameFederationDB, brand=None):
+    async def _npc_book_weekly_show(self, fed: GameFederationDB, brand=None):
         """NPC federation auto-books a weekly show, building toward next PPV."""
+        await self._ensure_world()
         show_svc = _get_show_service()
 
         # Check if we're in a PPV build window
         from game_service.ppv_calendar_service import get_next_ppv, is_build_window, is_go_home_week
-        next_ppv = get_next_ppv(self.db, fed.id, self.world.current_game_date)
+        next_ppv = await get_next_ppv(self.db, fed.id, self.world.current_game_date)
 
         show_name = f"{fed.short_name or fed.name} Weekly"
         if next_ppv and is_go_home_week(self.world.current_game_date, next_ppv.scheduled_date):
@@ -463,7 +467,7 @@ class WorldTicker:
         weekly_cap = random.randint(2000, 10000)
         from game_service.world_service import pick_venue
         weekly_venue = pick_venue(fed.home_region or "Northeast", weekly_cap)
-        show = show_svc.create_show(
+        show = await show_svc.create_show(
             self.db, self.world.id, fed.id,
             name=show_name,
             show_type="weekly",
@@ -472,26 +476,24 @@ class WorldTicker:
             game_date=self.world.current_game_date,
             brand_id=brand.id if brand is not None else None,
         )
-        segments = show_svc.npc_book_card(self.db, show, next_ppv=next_ppv)
+        segments = await show_svc.npc_book_card(self.db, show, next_ppv=next_ppv)
         if segments:
             self.events.append(
                 f"{fed.short_name or fed.name} airs weekly show ({len(segments)} matches)"
             )
 
-    def _player_vision_tick(self, game_date: str):
+    async def _player_vision_tick(self, game_date: str):
         """Keep player federations' creative plans in step with their rosters."""
-        def _tick():
-            from game_service import creative_plan_service
-            for fed in self.db.query(GameFederationDB).filter(
-                GameFederationDB.world_id == self.world.id,
-                GameFederationDB.is_npc.is_(False),
-                GameFederationDB.is_active.is_(True),
-            ).all():
-                for line in creative_plan_service.sync_player_vision(self.db, fed, game_date):
-                    self._private_event(f"[CREATIVE] {fed.short_name}: {line}", federation_ids=[fed.id])
-        self._safe_tick("Player creative plan sync", _tick)
+        await self._ensure_world()
 
-    def _npc_vision_check(self, fed: GameFederationDB, game_date: str):
+        async def _tick():
+            from game_service import creative_plan_service
+            for fed in list((await self.db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == self.world.id, GameFederationDB.is_npc.is_(False), GameFederationDB.is_active.is_(True)))).all()):
+                for line in await creative_plan_service.sync_player_vision(self.db, fed, game_date):
+                    await self._private_event(f"[CREATIVE] {fed.short_name}: {line}", federation_ids=[fed.id])
+        await self._safe_tick("Player creative plan sync", _tick)
+
+    async def _npc_vision_check(self, fed: GameFederationDB, game_date: str):
         """Weekly strategic check — plan PPV cards and adapt to hot/cold acts."""
         from models.game_models import BookingVisionDB
         from game_service.ppv_calendar_service import (
@@ -502,18 +504,16 @@ class WorldTicker:
             adapt_vision_for_hot_act, adapt_vision_for_cold_act,
         )
 
-        vision = self.db.query(BookingVisionDB).filter(
-            BookingVisionDB.federation_id == fed.id,
-        ).first()
+        vision = (await self.db.scalars(select(BookingVisionDB).where(BookingVisionDB.federation_id == fed.id))).first()
         if not vision:
             return
 
         # Plan upcoming PPV card if entering build window
-        next_ppv = get_next_ppv(self.db, fed.id, game_date)
+        next_ppv = await get_next_ppv(self.db, fed.id, game_date)
         if next_ppv and is_build_window(game_date, next_ppv.scheduled_date):
             # Only plan once (check if matches already penciled)
             if not next_ppv.planned_main_event and not next_ppv.planned_matches:
-                plan_ppv_card_from_vision(self.db, next_ppv, vision)
+                await plan_ppv_card_from_vision(self.db, next_ppv, vision)
                 self.events.append(f"{fed.short_name}: PPV card planned for {next_ppv.name}")
 
         # Go-home week: convert the penciled card to ink — publicly
@@ -528,14 +528,10 @@ class WorldTicker:
 
         # Check for hot/cold acts — wrestlers whose popularity diverges from push tier
         from models.game_models import WrestlerPushDB
-        pushes = self.db.query(WrestlerPushDB).filter(
-            WrestlerPushDB.federation_id == fed.id,
-        ).all()
+        pushes = list((await self.db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == fed.id))).all())
 
         wrestlers_by_id = {
-            w.id: w for w in self.db.query(GameWrestlerDB).filter(
-                GameWrestlerDB.id.in_([push.wrestler_id for push in pushes]),
-            ).all()
+            w.id: w for w in list((await self.db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_([push.wrestler_id for push in pushes])))).all())
         }
 
         for push in pushes:
@@ -548,43 +544,42 @@ class WorldTicker:
             expected = PUSH_TIER_POPULARITY_EXPECTATIONS.get(push.push_tier, 40)
 
             if wrestler.popularity > expected + PUSH_HOT_ACT_MARGIN and push.direction != "rising":
-                adapt_vision_for_hot_act(self.db, vision, wrestler.id, game_date)
+                await adapt_vision_for_hot_act(self.db, vision, wrestler.id, game_date)
             elif (wrestler.popularity < expected - PUSH_COLD_ACT_MARGIN
                   and push.push_tier in ("main_event", "upper_midcard")):
-                adapt_vision_for_cold_act(self.db, vision, wrestler.id, game_date)
+                await adapt_vision_for_cold_act(self.db, vision, wrestler.id, game_date)
 
     # ------------------------------------------------------------------
     # Phase 3: Simulate shows
     # ------------------------------------------------------------------
 
-    def _simulate_shows(self, old_date: str, new_date: str):
+    async def _simulate_shows(self, old_date: str, new_date: str):
         """Simulate pending shows on either date of this tick."""
-        pending = self.db.query(ShowDB).filter(
+        await self._ensure_world()
+        pending = select(ShowDB).where(
             ShowDB.world_id == self.world.id,
             ShowDB.game_date.in_((old_date, new_date)),
             ShowDB.is_completed.is_(False),
             ShowDB.is_canceled.is_(False),
         )
-        shows = lock_show_query(pending).order_by(ShowDB.game_date, ShowDB.id).all()
+        shows = list((await self.db.scalars((await lock_show_query(self.db, pending)).order_by(ShowDB.game_date, ShowDB.id))).all())
 
         for show in shows:
-            result = simulate_show(self.db, show, self.world, self._log_event)
+            result = await simulate_show(self.db, show, self.world, self._log_event)
             self.events.extend(result.get("events", []))
 
     # ------------------------------------------------------------------
     # Phase 4: Storyline advancement
     # ------------------------------------------------------------------
 
-    def _advance_storylines(self):
+    async def _advance_storylines(self):
         """Progress active storylines and periodically generate new ones."""
+        await self._ensure_world()
         sl_svc = _get_storyline_service()
         game_date = self.world.current_game_date
         expired_cold_arcs = False
 
-        active = self.db.query(StorylineDB).filter(
-            StorylineDB.world_id == self.world.id,
-            StorylineDB.status.in_(LIVE_STORYLINE_STATUSES),
-        ).all()
+        active = list((await self.db.scalars(select(StorylineDB).where(StorylineDB.world_id == self.world.id, StorylineDB.status.in_(LIVE_STORYLINE_STATUSES)))).all())
 
         for storyline in active:
             # Storylines heat decays daily — unserviced storylines fade faster
@@ -614,11 +609,11 @@ class WorldTicker:
                     expired_cold_arcs = True
 
         if expired_cold_arcs:
-            self.db.flush()
+            await self.db.flush()
 
         # Weekly storyline generation (on Wednesdays)
         if get_day_of_week(game_date) == WEDNESDAY:
-            new_sls = sl_svc.auto_generate_storylines(self.db, self.world.id, game_date)
+            new_sls = await sl_svc.auto_generate_storylines(self.db, self.world.id, game_date)
             for sl in new_sls:
                 self.events.append(f"New storyline: {sl.name}")
 
@@ -626,21 +621,19 @@ class WorldTicker:
     # Phase 5: Economy
     # ------------------------------------------------------------------
 
-    def _economy_tick(self):
+    async def _economy_tick(self):
         """Weekly financial processing (on Sundays)."""
+        await self._ensure_world()
         if get_day_of_week(self.world.current_game_date) != SUNDAY:
             return
 
-        feds = get_active_federations(self.db, self.world.id)
-        briefcase_service.weekly(
+        feds = await get_active_federations(self.db, self.world.id)
+        await briefcase_service.weekly(
             self.db, self.world, notify=lambda line, fids: self._private_event(line, federation_ids=fids))
 
         for fed in feds:
             # Calculate weekly expenses (salaries)
-            contracts = self.db.query(ContractDB).filter(
-                ContractDB.federation_id == fed.id,
-                ContractDB.status == "active",
-            ).all()
+            contracts = list((await self.db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.status == "active"))).all())
             total_salary = sum(c.salary_weekly for c in contracts)
 
             # Add TV deal income
@@ -648,7 +641,7 @@ class WorldTicker:
             income = fed.tv_deal_value + fed.weekly_revenue
             expenses = total_salary + operations
             # The business office: sponsors, production, the TV contract's clause, last week's sheet.
-            office = business_office.settle_week(
+            office = await business_office.settle_week(
                 self.db, self.world, fed, salaries=total_salary, operations=operations,
                 shows_net=fed.weekly_revenue or 0.0,
                 notify=lambda line, fid=fed.id: self._private_event(line, federation_ids=[fid]),
@@ -670,19 +663,20 @@ class WorldTicker:
     # Phase 6: World events
     # ------------------------------------------------------------------
 
-    def _world_events(self, game_date: str):
+    async def _world_events(self, game_date: str):
         """Random events: injuries, retirements, etc."""
         # Small chance of random events per day
         if random.random() < 0.05:  # 5% per day
-            self._random_injury(game_date)
+            await self._random_injury(game_date)
 
         if random.random() < 0.01:  # 1% per day
-            self._random_retirement(game_date)
+            await self._random_retirement(game_date)
 
-    def _random_injury(self, game_date: str):
+    async def _random_injury(self, game_date: str):
         """Random wrestler injury."""
+        await self._ensure_world()
         wrestlers = [
-            w for w in get_active_wrestlers(self.db, self.world.id)
+            w for w in await get_active_wrestlers(self.db, self.world.id)
             if not w.is_injured
         ]
 
@@ -691,9 +685,7 @@ class WorldTicker:
 
         # Weight by injury_prone stat
         victim = random.choice(wrestlers)
-        stats = self.db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == victim.id
-        ).first()
+        stats = (await self.db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == victim.id))).first()
 
         injury_chance = (stats.injury_prone if stats else 30) / 100
         if random.random() > injury_chance:
@@ -715,40 +707,32 @@ class WorldTicker:
             self.db, self.world.id, victim, weeks_out, game_date,
         )
 
-        def _tick_vision_injury():
+        async def _tick_vision_injury():
             from models.game_models import BookingVisionDB
             from game_service.booking_vision_service import adapt_vision_for_injury
-            contract = self.db.query(ContractDB).filter(
-                ContractDB.wrestler_id == victim.id,
-                ContractDB.status == "active",
-            ).first()
+            contract = (await self.db.scalars(select(ContractDB).where(ContractDB.wrestler_id == victim.id, ContractDB.status == "active"))).first()
             if not contract:
                 return
-            vision = self.db.query(BookingVisionDB).filter(
-                BookingVisionDB.federation_id == contract.federation_id,
-            ).first()
+            vision = (await self.db.scalars(select(BookingVisionDB).where(BookingVisionDB.federation_id == contract.federation_id))).first()
             if vision:
-                adapt_vision_for_injury(self.db, vision, victim.id, weeks_out, game_date)
+                await adapt_vision_for_injury(self.db, vision, victim.id, weeks_out, game_date)
 
-        self._safe_tick("Vision adaptation for injury", _tick_vision_injury)
+        await self._safe_tick("Vision adaptation for injury", _tick_vision_injury)
 
-    def _random_retirement(self, game_date: str):
+    async def _random_retirement(self, game_date: str):
         """Pressure-based retirement (replaces flat random)."""
+        await self._ensure_world()
         from game_service.audit_service import record_change
         from game_service.wrestler_lifecycle_service import (
             calculate_retirement_pressure, retire_wrestler,
         )
 
-        wrestlers = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.world_id == self.world.id,
-            GameWrestlerDB.is_active,
-            GameWrestlerDB.age >= 34,
-        ).all()
+        wrestlers = list((await self.db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == self.world.id, GameWrestlerDB.is_active, GameWrestlerDB.age >= 34))).all())
 
         for w in wrestlers:
             pressure = calculate_retirement_pressure(w)
             if pressure > 0 and random.random() < pressure / 1000:
-                contracts, titles = retire_wrestler(self.db, w, game_date)
+                contracts, titles = await retire_wrestler(self.db, w, game_date)
                 self._log_event(
                     "retirement",
                     f"{w.name} announces retirement after {w.experience_years} years",
@@ -770,7 +754,7 @@ class WorldTicker:
                         action="terminate", actor_type="system", world_id=self.world.id,
                         reason="wrestler_retired",
                     )
-                    self._adapt_vision_for_departure(w.id, contract.federation_id, game_date)
+                    await self._adapt_vision_for_departure(w.id, contract.federation_id, game_date)
 
                 for title in titles:
                     self._log_event(
@@ -787,29 +771,20 @@ class WorldTicker:
     # Phase 7: Contract management
     # ------------------------------------------------------------------
 
-    def _check_contracts(self, game_date: str):
+    async def _check_contracts(self, game_date: str):
         """Expire due contracts and handle departures from a federation."""
+        await self._ensure_world()
         from game_service.audit_service import record_change
 
-        expiring = self.db.query(ContractDB).filter(
-            ContractDB.world_id == self.world.id,
-            ContractDB.status == "active",
-            ContractDB.loan_deal_id.is_(None),  # loans end in promoter_deal_service
-            ContractDB.end_date != None,
-            ContractDB.end_date <= game_date,
-        ).all()
+        expiring = list((await self.db.scalars(select(ContractDB).options(selectinload(ContractDB.wrestler), selectinload(ContractDB.federation)).where(ContractDB.world_id == self.world.id, ContractDB.status == "active", ContractDB.loan_deal_id.is_(None), ContractDB.end_date != None, ContractDB.end_date <= game_date))).all())
         if not expiring:
             return
 
         for contract in expiring:
             contract.status = "expired"
-        self.db.flush()
+        await self.db.flush()
 
-        active_pairs = set(self.db.query(ContractDB.wrestler_id, ContractDB.federation_id).filter(
-            ContractDB.world_id == self.world.id,
-            ContractDB.status == "active",
-            ContractDB.wrestler_id.in_({contract.wrestler_id for contract in expiring}),
-        ).all())
+        active_pairs = set(list((await self.db.execute(select(ContractDB.wrestler_id, ContractDB.federation_id).where(ContractDB.world_id == self.world.id, ContractDB.status == "active", ContractDB.wrestler_id.in_({contract.wrestler_id for contract in expiring})))).all()))
         signed_wrestlers = {wrestler_id for wrestler_id, _ in active_pairs}
         departures = {}
 
@@ -840,12 +815,12 @@ class WorldTicker:
         for contract in departures.values():
             wrestler, fed = contract.wrestler, contract.federation
             fed_name = fed.name if fed else "Unknown"
-            self._adapt_vision_for_departure(wrestler.id, contract.federation_id, contract.end_date)
-            titles = vacate_wrestler_titles(
+            await self._adapt_vision_for_departure(wrestler.id, contract.federation_id, contract.end_date)
+            titles = await vacate_wrestler_titles(
                 self.db, wrestler, contract.end_date, reason="vacated", federation_id=contract.federation_id,
             )
             if titles:
-                self._downgrade_pending_title_defenses(wrestler.id, contract.federation_id, [t.id for t in titles])
+                await self._downgrade_pending_title_defenses(wrestler.id, contract.federation_id, [t.id for t in titles])
             for title in titles:
                 self._log_event(
                     "title_vacated", f"The {title.name} is vacated after {wrestler.name} leaves {fed_name}",
@@ -854,47 +829,36 @@ class WorldTicker:
                 self.events.append(f"TITLE VACATED: {title.name}")
 
         # Same-day transfer settlement must see the vacancies even with autoflush disabled.
-        self.db.flush()
+        await self.db.flush()
 
-    def _downgrade_pending_title_defenses(self, wrestler_id: str, federation_id: str, title_ids: list[str]):
-        defenses = self.db.query(MatchDB).join(MatchDB.segment).join(ShowSegmentDB.show).filter(
-            MatchDB.world_id == self.world.id,
-            MatchDB.championship_id.in_(title_ids),
-            MatchDB.is_title_match.is_(True),
-            MatchDB.is_completed.is_(False),
-            ShowSegmentDB.is_completed.is_(False),
-            ShowDB.world_id == self.world.id,
-            ShowDB.federation_id == federation_id,
-            ShowDB.is_completed.is_(False),
-            ShowDB.is_canceled.is_(False),
-            MatchDB.participants.any(
+    async def _downgrade_pending_title_defenses(self, wrestler_id: str, federation_id: str, title_ids: list[str]):
+        await self._ensure_world()
+        defenses = list((await self.db.scalars(select(MatchDB).join(MatchDB.segment).join(ShowSegmentDB.show).where(MatchDB.world_id == self.world.id, MatchDB.championship_id.in_(title_ids), MatchDB.is_title_match.is_(True), MatchDB.is_completed.is_(False), ShowSegmentDB.is_completed.is_(False), ShowDB.world_id == self.world.id, ShowDB.federation_id == federation_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False), MatchDB.participants.any(
                 (MatchParticipantDB.wrestler_id == wrestler_id) & (MatchParticipantDB.role == "competitor"),
-            ),
-        ).all()
+            )))).all())
         for match in defenses:
             match.is_title_match = False
             match.championship_id = None
 
-    def _adapt_vision_for_departure(self, wrestler_id: str, federation_id: str, game_date: str):
+    async def _adapt_vision_for_departure(self, wrestler_id: str, federation_id: str, game_date: str):
         """Drop a departing wrestler from the federation's booking vision."""
-        def _tick_vision_departure():
+        async def _tick_vision_departure():
             from models.game_models import BookingVisionDB
             from game_service.booking_vision_service import adapt_vision_for_departure
-            vision = self.db.query(BookingVisionDB).filter(
-                BookingVisionDB.federation_id == federation_id,
-            ).first()
+            vision = (await self.db.scalars(select(BookingVisionDB).where(BookingVisionDB.federation_id == federation_id))).first()
             if vision:
-                adapt_vision_for_departure(self.db, vision, wrestler_id, game_date)
+                await adapt_vision_for_departure(self.db, vision, wrestler_id, game_date)
 
-        self._safe_tick("Vision adaptation for departure", _tick_vision_departure)
+        await self._safe_tick("Vision adaptation for departure", _tick_vision_departure)
 
     # ------------------------------------------------------------------
     # Phase 8: Recovery
     # ------------------------------------------------------------------
 
-    def _recover_conditions(self):
+    async def _recover_conditions(self):
         """Wrestlers recover condition daily."""
-        wrestlers = get_active_wrestlers(self.db, self.world.id)
+        await self._ensure_world()
+        wrestlers = await get_active_wrestlers(self.db, self.world.id)
 
         for w in wrestlers:
             if recover_injury(w, self.world.current_game_date):
@@ -907,18 +871,16 @@ class WorldTicker:
     # Phase 9: Morale processing
     # ------------------------------------------------------------------
 
-    def _process_morale(self, game_date: str):
+    async def _process_morale(self, game_date: str):
         """Update morale based on streaks, booking frequency, salary."""
+        await self._ensure_world()
         wrestlers = [
-            w for w in get_active_wrestlers(self.db, self.world.id)
+            w for w in await get_active_wrestlers(self.db, self.world.id)
             if not w.is_injured
         ]
 
         contracts_by_wrestler = {
-            c.wrestler_id: c for c in self.db.query(ContractDB).filter(
-                ContractDB.wrestler_id.in_([w.id for w in wrestlers]),
-                ContractDB.status == "active",
-            ).all()
+            c.wrestler_id: c for c in list((await self.db.scalars(select(ContractDB).where(ContractDB.wrestler_id.in_([w.id for w in wrestlers]), ContractDB.status == "active"))).all())
         }
 
         for w in wrestlers:
@@ -970,53 +932,45 @@ class WorldTicker:
             return False
         return self._days_between(game_date, wrestler.injury_return_date) / 7 > weeks_threshold
 
-    def _get_fed_roster_ids(self, fed: GameFederationDB) -> list:
+    async def _get_fed_roster_ids(self, fed: GameFederationDB) -> list:
         """Get all active wrestler IDs in a federation."""
-        contracts = self.db.query(ContractDB).filter(
-            ContractDB.federation_id == fed.id,
-            ContractDB.status == "active",
-        ).all()
+        contracts = list((await self.db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.status == "active"))).all())
         return [c.wrestler_id for c in contracts]
 
     # ------------------------------------------------------------------
     # Phase 10: Tag team management
     # ------------------------------------------------------------------
 
-    def _manage_tag_teams(self, game_date: str):
+    async def _manage_tag_teams(self, game_date: str):
         """Form tag teams per NPC federation and check dissolution world-wide (Tuesdays)."""
+        await self._ensure_world()
         if get_day_of_week(game_date) != TUESDAY:
             return
 
-        npc_feds = get_npc_federations(self.db, self.world.id)
+        npc_feds = await get_npc_federations(self.db, self.world.id)
 
         for fed in npc_feds:
-            self._npc_form_tag_teams(fed, game_date)
+            await self._npc_form_tag_teams(fed, game_date)
         if npc_feds:
-            self._check_tag_team_dissolution(game_date)
+            await self._check_tag_team_dissolution(game_date)
 
-    def _npc_form_tag_teams(self, fed: GameFederationDB, game_date: str):
+    async def _npc_form_tag_teams(self, fed: GameFederationDB, game_date: str):
         """Form tag teams from wrestlers with high chemistry."""
-        wrestler_ids = self._get_fed_roster_ids(fed)
+        await self._ensure_world()
+        wrestler_ids = await self._get_fed_roster_ids(fed)
 
         if len(wrestler_ids) < 4:  # Need at least 4 for tag teams to make sense
             return
 
         # Check existing teams
-        existing_teams = self.db.query(TagTeamDB).filter(
-            TagTeamDB.world_id == self.world.id,
-            TagTeamDB.is_active,
-        ).all()
+        existing_teams = list((await self.db.scalars(select(TagTeamDB).where(TagTeamDB.world_id == self.world.id, TagTeamDB.is_active))).all())
         teamed_ids = set()
         for t in existing_teams:
             teamed_ids.add(t.wrestler1_id)
             teamed_ids.add(t.wrestler2_id)
 
         # Look for high-chemistry pairs not already teamed
-        relationships = self.db.query(WrestlerRelationshipDB).filter(
-            WrestlerRelationshipDB.world_id == self.world.id,
-            WrestlerRelationshipDB.matches_together >= 3,
-            WrestlerRelationshipDB.chemistry_score >= 3.5,
-        ).order_by(WrestlerRelationshipDB.chemistry_score.desc()).all()
+        relationships = list((await self.db.scalars(select(WrestlerRelationshipDB).where(WrestlerRelationshipDB.world_id == self.world.id, WrestlerRelationshipDB.matches_together >= 3, WrestlerRelationshipDB.chemistry_score >= 3.5).order_by(WrestlerRelationshipDB.chemistry_score.desc()))).all())
 
         for rel in relationships:
             if rel.wrestler1_id in teamed_ids or rel.wrestler2_id in teamed_ids:
@@ -1025,14 +979,14 @@ class WorldTicker:
                 continue
 
             # Check compatible alignment
-            w1 = self.db.query(GameWrestlerDB).filter(GameWrestlerDB.id == rel.wrestler1_id).first()
-            w2 = self.db.query(GameWrestlerDB).filter(GameWrestlerDB.id == rel.wrestler2_id).first()
+            w1 = await self.db.get(GameWrestlerDB, rel.wrestler1_id)
+            w2 = await self.db.get(GameWrestlerDB, rel.wrestler2_id)
             if not w1 or not w2 or w1.is_injured or w2.is_injured:
                 continue
             if w1.alignment != w2.alignment and "tweener" not in (w1.alignment, w2.alignment):
                 continue
 
-            team_name, finisher_name = generate_tag_team_name(
+            team_name, finisher_name = await generate_tag_team_name(
                 self.db, self.world.id, w1, w2,
             )
             self.db.add(TagTeamDB(
@@ -1053,16 +1007,14 @@ class WorldTicker:
             self.events.append(f"New tag team: {team_name}")
             break  # One new team per week per fed max
 
-    def _check_tag_team_dissolution(self, game_date: str):
+    async def _check_tag_team_dissolution(self, game_date: str):
         """Dissolve tag teams where members have diverged."""
-        teams = self.db.query(TagTeamDB).filter(
-            TagTeamDB.world_id == self.world.id,
-            TagTeamDB.is_active,
-        ).all()
+        await self._ensure_world()
+        teams = list((await self.db.scalars(select(TagTeamDB).where(TagTeamDB.world_id == self.world.id, TagTeamDB.is_active))).all())
 
         for team in teams:
-            w1 = self.db.query(GameWrestlerDB).filter(GameWrestlerDB.id == team.wrestler1_id).first()
-            w2 = self.db.query(GameWrestlerDB).filter(GameWrestlerDB.id == team.wrestler2_id).first()
+            w1 = await self.db.get(GameWrestlerDB, team.wrestler1_id)
+            w2 = await self.db.get(GameWrestlerDB, team.wrestler2_id)
             if not w1 or not w2:
                 continue
 
@@ -1088,29 +1040,30 @@ class WorldTicker:
     # Phase 11: Inter-federation dynamics
     # ------------------------------------------------------------------
 
-    def _inter_federation_dynamics(self, game_date: str):
+    async def _inter_federation_dynamics(self, game_date: str):
         """Market share, talent poaching, federation momentum."""
         # Daily: update federation momentum
-        inter_federation_service.update_federation_momentum(
+        await self._ensure_world()
+        await inter_federation_service.update_federation_momentum(
             self.db, self.world, self.events, self._log_event, game_date,
         )
-        inter_federation_service.process_promoter_offers(
+        await inter_federation_service.process_promoter_offers(
             self.db, self.world, self.events, self._log_event, game_date,
             self._adapt_vision_for_departure,
         )
 
         # Weekly (Sundays): market share redistribution and talent offers
         if get_day_of_week(game_date) == SUNDAY:
-            inter_federation_service.redistribute_market_share(
+            await inter_federation_service.redistribute_market_share(
                 self.db, self.world, self.events, self._log_event,
             )
-            inter_federation_service.process_talent_offers(
+            await inter_federation_service.process_talent_offers(
                 self.db, self.world, self.events, self._log_event, game_date,
             )
-            inter_federation_service.generate_talent_offers(
+            await inter_federation_service.generate_talent_offers(
                 self.db, self.world, self.events, self._log_event, game_date,
             )
-            inter_federation_service.adjust_tv_deals(
+            await inter_federation_service.adjust_tv_deals(
                 self.db, self.world, self.events, self._log_event,
             )
 
@@ -1118,13 +1071,14 @@ class WorldTicker:
     # Phase 12: Weekly news
     # ------------------------------------------------------------------
 
-    def _generate_weekly_news(self, game_date: str):
+    async def _generate_weekly_news(self, game_date: str):
         """Generate weekly dirt sheet news on Sundays."""
+        await self._ensure_world()
         if get_day_of_week(game_date) != SUNDAY:
             return
         try:
             news_svc = _get_news_service()
-            news_svc.generate_weekly_dirt_sheet(self.db, self.world.id, game_date)
+            await news_svc.generate_weekly_dirt_sheet(self.db, self.world.id, game_date)
         except Exception as e:
             logger.error("Weekly news generation failed: %s", e, exc_info=True)
 
@@ -1132,73 +1086,76 @@ class WorldTicker:
     # Phase 13: Wrestler lifecycle (Groups 1-6)
     # ------------------------------------------------------------------
 
-    def _wrestler_lifecycle(self, game_date: str):
+    async def _wrestler_lifecycle(self, game_date: str):
         """Dispatch lifecycle processing by cadence: annual → seasonal → weekly → daily."""
-        self._lifecycle_annual(game_date)
-        self._lifecycle_seasonal(game_date)
-        self._lifecycle_weekly(game_date)
-        self._lifecycle_daily_ring_rust(game_date)
+        await self._lifecycle_annual(game_date)
+        await self._lifecycle_seasonal(game_date)
+        await self._lifecycle_weekly(game_date)
+        await self._lifecycle_daily_ring_rust(game_date)
 
-    def _lifecycle_annual(self, game_date: str):
+    async def _lifecycle_annual(self, game_date: str):
         """Jan 1: Age wrestlers and roll PPV calendars. Apr 1: Hall of Fame."""
+        await self._ensure_world()
         from game_service.wrestler_lifecycle_service import (
             age_wrestlers, hall_of_fame_ceremony,
         )
 
         if game_date.endswith("-01-01"):
-            age_wrestlers(self.db, self.world.id, game_date)
+            await age_wrestlers(self.db, self.world.id, game_date)
             self.events.append("Annual aging applied to all wrestlers")
             from game_service.ppv_calendar_service import rollover_ppv_calendar
-            for fed in get_active_federations(self.db, self.world.id):
-                new_ppvs = rollover_ppv_calendar(self.db, fed, game_date)
+            for fed in await get_active_federations(self.db, self.world.id):
+                new_ppvs = await rollover_ppv_calendar(self.db, fed, game_date)
                 if new_ppvs:
                     self.events.append(
                         f"{fed.short_name or fed.name}: {len(new_ppvs)} PPVs scheduled for new year"
                     )
 
         if game_date.endswith("-04-01"):
-            inductee = hall_of_fame_ceremony(self.db, self.world.id, game_date)
+            inductee = await hall_of_fame_ceremony(self.db, self.world.id, game_date)
             if inductee:
                 self.events.append(f"HALL OF FAME: {inductee.name} inducted!")
 
-    def _lifecycle_seasonal(self, game_date: str):
+    async def _lifecycle_seasonal(self, game_date: str):
         """Quarterly events: New Year (Jan 7), KOTR (Jun 1), Summer (Jul-Aug), Year-End (Dec 31)."""
+        await self._ensure_world()
         if game_date.endswith("-01-07"):
-            self._seasonal_new_year_resolution(game_date)
+            await self._seasonal_new_year_resolution(game_date)
         if game_date.endswith("-06-01"):
-            self._seasonal_king_of_the_ring(game_date)
+            await self._seasonal_king_of_the_ring(game_date)
 
         month = game_date[5:7]
         if month in ("07", "08") and get_day_of_week(game_date) == MONDAY:
-            for fed in get_active_federations(self.db, self.world.id):
+            for fed in await get_active_federations(self.db, self.world.id):
                 fed.momentum = min(100, (fed.momentum or 50) + 2)
 
         if game_date.endswith("-12-01"):
             from game_service import season_service
-            if season_service.nominate(self.db, self.world, game_date):
+            if await season_service.nominate(self.db, self.world, game_date):
                 self._log_event("award_nominees",
                                 f"The {game_date[:4]} award nominees are in. Voting is open until Dec 31.",
                                 [], importance=7)
                 self.events.append(f"Award nominees named for {game_date[:4]}")
 
         from game_service import season_service as _season
-        for ch in _season.check_challenges(self.db, self.world, game_date, self._log_event):
+        for ch in await _season.check_challenges(self.db, self.world, game_date, self._log_event):
             self.events.append(f"TROPHY: challenge met ({_season.CHALLENGES[ch.key]['title']})")
 
         from game_service import career_service
-        self.events.extend(career_service.tick(self.db, self.world, game_date, self._log_event))
+        self.events.extend(await career_service.tick(self.db, self.world, game_date, self._log_event))
 
         from game_service import injuries
-        self.events.extend(injuries.tick(self.db, self.world, game_date, self._log_event))
+        self.events.extend(await injuries.tick(self.db, self.world, game_date, self._log_event))
 
         from game_service import merch_service
-        self.events.extend(merch_service.monthly(self.db, self.world, game_date, self._log_event))
+        self.events.extend(await merch_service.monthly(self.db, self.world, game_date, self._log_event))
 
         if game_date.endswith("-12-31"):
-            self._generate_year_end_summary(game_date)
+            await self._generate_year_end_summary(game_date)
 
-    def _lifecycle_weekly(self, game_date: str):
+    async def _lifecycle_weekly(self, game_date: str):
         """Thursdays: goals, locker room dynamics, mentors, conditioning."""
+        await self._ensure_world()
         if get_day_of_week(game_date) != THURSDAY:
             return
 
@@ -1211,13 +1168,13 @@ class WorldTicker:
             update_conditioning, update_public_perception, load_conditioning_data,
         )
 
-        wrestlers = get_active_wrestlers(self.db, self.world.id)
-        goals_by_wrestler = load_career_goals_by_wrestler(self.db, self.world.id)
-        pushes_by_wrestler = load_pushes_by_wrestler(self.db, self.world.id)
+        wrestlers = await get_active_wrestlers(self.db, self.world.id)
+        goals_by_wrestler = await load_career_goals_by_wrestler(self.db, self.world.id)
+        pushes_by_wrestler = await load_pushes_by_wrestler(self.db, self.world.id)
         ppv_main_event_wrestlers = None
         for w in wrestlers:
             goals = goals_by_wrestler[w.id]
-            create_wrestler_goals(self.db, w, game_date, existing_goals=goals)
+            await create_wrestler_goals(self.db, w, game_date, existing_goals=goals)
             completed_types = {
                 goal.goal_type for goal in goals if goal.status == "completed" and goal.target_entity_id is None
             }
@@ -1230,9 +1187,9 @@ class WorldTicker:
                 else:
                     active_goals.append(goal)
             if ppv_main_event_wrestlers is None and any(goal.goal_type == "main_event_ppv" for goal in active_goals):
-                self.db.flush()
-                ppv_main_event_wrestlers = load_ppv_main_event_wrestlers(self.db, self.world.id)
-            completed = evaluate_goals(
+                await self.db.flush()
+                ppv_main_event_wrestlers = await load_ppv_main_event_wrestlers(self.db, self.world.id)
+            completed = await evaluate_goals(
                 self.db, w, game_date, active_goals=active_goals, pushes=pushes_by_wrestler[w.id],
                 ppv_main_event_wrestlers=ppv_main_event_wrestlers,
             )
@@ -1240,33 +1197,35 @@ class WorldTicker:
                 self.events.append(f"{w.name} achieved: {g}")
             update_public_perception(w)
 
-        feds = get_active_federations(self.db, self.world.id)
+        feds = await get_active_federations(self.db, self.world.id)
         for fed in feds:
-            update_locker_room_dynamics(self.db, fed, game_date)
+            await update_locker_room_dynamics(self.db, fed, game_date)
             if fed.is_npc:
-                auto_assign_mentors(self.db, fed, game_date)
+                await auto_assign_mentors(self.db, fed, game_date)
 
-        conditioning_data = load_conditioning_data(self.db, self.world.id, game_date)
+        conditioning_data = await load_conditioning_data(self.db, self.world.id, game_date)
         for w in wrestlers:
-            update_conditioning(self.db, w, game_date, conditioning_data=conditioning_data)
+            await update_conditioning(self.db, w, game_date, conditioning_data=conditioning_data)
 
         from game_service import school_service
-        self.events.extend(school_service.tick(self.db, self.world, game_date, self._log_event))
+        self.events.extend(await school_service.tick(self.db, self.world, game_date, self._log_event))
 
-    def _lifecycle_daily_ring_rust(self, game_date: str):
+    async def _lifecycle_daily_ring_rust(self, game_date: str):
         """Daily ring rust tracking — days since last booked."""
-        for w in get_active_wrestlers(self.db, self.world.id):
+        await self._ensure_world()
+        for w in await get_active_wrestlers(self.db, self.world.id):
             if w.last_booked_date:
                 try:
                     w.ring_rust_days = self._days_between(w.last_booked_date, game_date)
                 except (ValueError, TypeError):
                     pass
 
-    def _compact_memories(self, game_date: str):
+    async def _compact_memories(self, game_date: str):
         """Fold last month (and, on Jan 1, last year) into each wrestler's memory."""
+        await self._ensure_world()
         from game_service import memory_service
 
-        counts = memory_service.compact_due(self.db, self.world.id, game_date)
+        counts = await memory_service.compact_due(self.db, self.world.id, game_date)
         if counts["months"]:
             self.events.append(f"Character memory: {counts['months']} wrestlers remembered last month")
         if counts["years"]:
@@ -1278,33 +1237,36 @@ class WorldTicker:
     # Phase 14: Persona & Social Media (Group 7)
     # ------------------------------------------------------------------
 
-    def _safe_tick(self, label: str, fn):
+    async def _safe_tick(self, label: str, fn):
         """Run a tick function safely, logging errors without raising."""
         try:
-            fn()
+            res = fn()
+            if inspect.isawaitable(res):
+                await res
         except Exception as e:
             logger.error("%s failed: %s", label, e, exc_info=True)
 
-    def _persona_tick(self, game_date: str):
+    async def _persona_tick(self, game_date: str):
         """Persona duality processing: gimmick evolution, life events, social media."""
         # Weekly persona tick on Fridays
+        await self._ensure_world()
         if get_day_of_week(game_date) == FRIDAY:
-            def _tick_persona():
+            async def _tick_persona():
                 from game_service.wrestler_lifecycle_service import tick_persona
-                tick_persona(self.db, self.world.id, game_date)
+                await tick_persona(self.db, self.world.id, game_date)
                 self.events.append("Persona lifecycle tick processed")
 
-            def _tick_kayfabe():
+            async def _tick_kayfabe():
                 from game_service.storyline_service import (
                     check_life_event_storylines,
                     check_relationship_collision_storylines,
                 )
-                for sl in check_life_event_storylines(self.db, self.world.id, game_date):
+                for sl in await check_life_event_storylines(self.db, self.world.id, game_date):
                     self.events.append(f"Worked-shoot storyline '{sl.name}' created!")
-                for sl in check_relationship_collision_storylines(self.db, self.world.id, game_date):
+                for sl in await check_relationship_collision_storylines(self.db, self.world.id, game_date):
                     self.events.append(f"Collision storyline '{sl.name}' created!")
 
-            def _tick_persona_collisions():
+            async def _tick_persona_collisions():
                 # Surface where a wrestler's real life and kayfabe are
                 # colliding — a crisis during a push, or a facade cracking
                 # under low personal stability with a strict kayfabe
@@ -1312,7 +1274,7 @@ class WorldTicker:
                 # with _tick_kayfabe's storyline triggers, so this is
                 # throttled to avoid repeating the same note every week.
                 from game_service.persona_service import detect_world_collision_events
-                for wrestler, collision in detect_world_collision_events(self.db, self.world.id):
+                for wrestler, collision in await detect_world_collision_events(self.db, self.world.id):
                     if random.random() > 0.15:
                         continue
                     self.db.add(GameNarrativeLogDB(
@@ -1326,23 +1288,24 @@ class WorldTicker:
                     ))
                     self.events.append(collision["description"])
 
-            self._safe_tick("Persona tick", _tick_persona)
-            self._safe_tick("Kayfabe collision check", _tick_kayfabe)
-            self._safe_tick("Persona collision detection", _tick_persona_collisions)
+            await self._safe_tick("Persona tick", _tick_persona)
+            await self._safe_tick("Kayfabe collision check", _tick_kayfabe)
+            await self._safe_tick("Persona collision detection", _tick_persona_collisions)
 
         # Daily social media tick
-        def _tick_social():
+        async def _tick_social():
             from game_service import social_media_service
-            social_media_service.tick_social_media(self.db, self.world.id, game_date)
+            await social_media_service.tick_social_media(self.db, self.world.id, game_date)
 
-        self._safe_tick("Social media tick", _tick_social)
+        await self._safe_tick("Social media tick", _tick_social)
 
-    def _stable_dynamics_tick(self, game_date: str):
+    async def _stable_dynamics_tick(self, game_date: str):
         """Process internal faction politics for all active stables.
 
         Runs on Wednesdays and Saturdays — two chances per week for
         loyalty drift, influence jockeying, and auto-generated drama.
         """
+        await self._ensure_world()
         day_of_week = get_day_of_week(game_date)
         if day_of_week not in (WEDNESDAY, SATURDAY):
             return
@@ -1350,30 +1313,27 @@ class WorldTicker:
         try:
             stable_svc = _get_stable_service()
             from models.game_models import StableDB
-            stables = self.db.query(StableDB).filter_by(
-                world_id=self.world.id, is_active=True
-            ).all()
+            stables = list((await self.db.scalars(select(StableDB).filter_by(world_id=self.world.id, is_active=True))).all())
             for stable in stables:
-                stable_svc.tick_stable_dynamics(self.db, stable, game_date, commit=False)
+                await stable_svc.tick_stable_dynamics(self.db, stable, game_date, commit=False)
             if stables:
                 self.events.append(f"Faction dynamics processed for {len(stables)} stable(s)")
         except Exception as e:
             logger.error("Stable dynamics tick failed: %s", e, exc_info=True)
 
-    def _manager_tick(self, game_date: str):
+    async def _manager_tick(self, game_date: str):
         """Track manager effectiveness and bond evolution.
 
         Runs on Thursdays — manager bonds slowly grow in effectiveness
         as the pairing builds chemistry.
         """
+        await self._ensure_world()
         if get_day_of_week(game_date) != THURSDAY:
             return
 
         try:
             from models.game_models import ManagerClientDB
-            bonds = self.db.query(ManagerClientDB).filter_by(
-                world_id=self.world.id, is_active=True
-            ).all()
+            bonds = list((await self.db.scalars(select(ManagerClientDB).filter_by(world_id=self.world.id, is_active=True))).all())
             for bond in bonds:
                 # Effectiveness slowly grows over time (chemistry building)
                 if bond.effectiveness < 90:
@@ -1391,7 +1351,7 @@ class WorldTicker:
     # Phase 17: Character agency — LLM-driven wrestler decisions
     # ------------------------------------------------------------------
 
-    def _character_agency_tick(self, game_date: str):
+    async def _character_agency_tick(self, game_date: str):
         """LLM-driven characters make autonomous decisions.
 
         This is the core of 'LLMFed' — wrestlers are LLM-driven agents that
@@ -1399,31 +1359,32 @@ class WorldTicker:
         and generate in-character content. When the LLM is off for this world,
         template-based fallbacks drive the same mechanical effects.
         """
+        await self._ensure_world()
         try:
             from game_service import career_asks, intent_service
-            for ask in career_asks.tick(self.db, self.world, game_date):
-                self._private_event(
-                    f"[LOCKER ROOM] {intent_service.describe_new(self.db, ask)}",
+            for ask in await career_asks.tick(self.db, self.world, game_date):
+                await self._private_event(
+                    f"[LOCKER ROOM] {await intent_service.describe_new(self.db, ask)}",
                     federation_ids=[ask.federation_id], wrestler_ids=[ask.wrestler_id],
                 )
-            answered = intent_service.expire_intents(self.db, self.world.id, game_date)
-            answered += intent_service.resolve_npc_intents(self.db, self.world.id, game_date)
+            answered = await intent_service.expire_intents(self.db, self.world.id, game_date)
+            answered += await intent_service.resolve_npc_intents(self.db, self.world.id, game_date)
             for intent in answered:
-                self._private_event(
-                    intent_service.describe(self.db, intent),
+                await self._private_event(
+                    await intent_service.describe(self.db, intent),
                     federation_ids=[intent.federation_id], wrestler_ids=[intent.wrestler_id],
                 )
         except Exception as e:
             logger.error("Intent expiry failed: %s", e, exc_info=True)
         try:
             from game_service import promo_battle_service
-            for battle in promo_battle_service.expire_battles(self.db, self.world):
+            for battle in await promo_battle_service.expire_battles(self.db, self.world):
                 self.events.append(f"[PROMO] {battle.verdict}")
         except Exception as e:
             logger.error("Promo battle expiry failed: %s", e, exc_info=True)
         try:
             from game_service.character_agent import tick_character_agency
-            agent_events = tick_character_agency(
+            agent_events = await tick_character_agency(
                 self.db, self.world.id, game_date,
             )
             for evt in agent_events:
@@ -1461,9 +1422,10 @@ class WorldTicker:
     # Seasonal events
     # ------------------------------------------------------------------
 
-    def _seasonal_new_year_resolution(self, game_date: str):
+    async def _seasonal_new_year_resolution(self, game_date: str):
         """Q1 event: Wrestlers with unmet goals get a fresh-start morale boost."""
-        wrestlers = get_active_wrestlers(self.db, self.world.id)
+        await self._ensure_world()
+        wrestlers = await get_active_wrestlers(self.db, self.world.id)
 
         boosted = 0
         for w in wrestlers:
@@ -1479,26 +1441,23 @@ class WorldTicker:
             )
             self.events.append(f"New Year's Resolution: {boosted} wrestlers got a morale boost")
 
-    def _seasonal_king_of_the_ring(self, game_date: str):
+    async def _seasonal_king_of_the_ring(self, game_date: str):
         """Q2 event: King of the Ring tournament across all NPC feds.
 
         Picks top 8 by popularity per federation, runs a properly seeded
         single-elimination bracket via tournament_service, and crowns a
         winner with +10 popularity.
         """
+        await self._ensure_world()
         from game_service.tournament_service import (
             TournamentFormat, create_tournament, record_match_result,
         )
 
-        npc_feds = get_npc_federations(self.db, self.world.id)
+        npc_feds = await get_npc_federations(self.db, self.world.id)
 
         for fed in npc_feds:
-            wrestler_ids = self._get_fed_roster_ids(fed)
-            wrestlers = self.db.query(GameWrestlerDB).filter(
-                GameWrestlerDB.id.in_(wrestler_ids),
-                GameWrestlerDB.is_active,
-                GameWrestlerDB.is_injured.is_(False),
-            ).order_by(GameWrestlerDB.popularity.desc()).limit(8).all()
+            wrestler_ids = await self._get_fed_roster_ids(fed)
+            wrestlers = list((await self.db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids), GameWrestlerDB.is_active, GameWrestlerDB.is_injured.is_(False)).order_by(GameWrestlerDB.popularity.desc()).limit(8))).all())
 
             if len(wrestlers) < 4:
                 continue
@@ -1550,83 +1509,47 @@ class WorldTicker:
     # Year-end summary
     # ------------------------------------------------------------------
 
-    def _generate_year_end_summary(self, game_date: str):
+    async def _generate_year_end_summary(self, game_date: str):
         """Generate year-end awards and summary news. Fires on Dec 31."""
+        await self._ensure_world()
         year = game_date[:4]
 
         # Find all completed shows this year
         year_start = f"{year}-01-01"
-        shows = self.db.query(ShowDB).filter(
-            ShowDB.world_id == self.world.id,
-            ShowDB.is_completed,
-            ShowDB.game_date >= year_start,
-            ShowDB.game_date <= game_date,
-        ).all()
+        shows = list((await self.db.scalars(select(ShowDB).where(ShowDB.world_id == self.world.id, ShowDB.is_completed, ShowDB.game_date >= year_start, ShowDB.game_date <= game_date))).all())
 
         # Best show of the year
         rated = [s for s in shows if s.overall_rating is not None]
         best_show = max(rated, key=lambda s: (s.overall_rating, s.id)) if rated else None
 
         # Most popular wrestler (current popularity)
-        wrestlers = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.world_id == self.world.id,
-            GameWrestlerDB.is_active,
-        ).order_by(GameWrestlerDB.popularity.desc()).all()
+        wrestlers = list((await self.db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == self.world.id, GameWrestlerDB.is_active).order_by(GameWrestlerDB.popularity.desc()))).all())
         wrestler_of_year = wrestlers[0] if wrestlers else None
 
         # Best match of the year
         # Matches carry no date of their own; a match's date is its show's.
-        best_match = self.db.query(MatchDB).join(
-            ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id,
-        ).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).filter(
-            MatchDB.world_id == self.world.id,
-            MatchDB.is_completed,
-            MatchDB.match_rating != None,
-            ShowDB.game_date >= year_start,
-            ShowDB.game_date <= game_date,
-        ).order_by(MatchDB.match_rating.desc(), MatchDB.id).first()
+        best_match = (await self.db.scalars(select(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchDB.world_id == self.world.id, MatchDB.is_completed, MatchDB.match_rating != None, ShowDB.game_date >= year_start, ShowDB.game_date <= game_date).order_by(MatchDB.match_rating.desc(), MatchDB.id))).first()
 
         # Most dominant (highest win count)
         from sqlalchemy import func
         win_counts = (
-            self.db.query(
-                MatchParticipantDB.wrestler_id,
-                func.count(MatchParticipantDB.id).label("wins"),
-            )
-            .join(MatchDB)
-            .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
-            .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
-            .filter(
-                MatchDB.world_id == self.world.id,
-                MatchParticipantDB.is_winner,
-                MatchDB.is_completed,
-                ShowDB.game_date >= year_start,
-                ShowDB.game_date <= game_date,
-            )
-            .group_by(MatchParticipantDB.wrestler_id)
-            .order_by(func.count(MatchParticipantDB.id).desc(), MatchParticipantDB.wrestler_id)
-            .first()
+            (await self.db.execute(select(MatchParticipantDB.wrestler_id, func.count(MatchParticipantDB.id).label("wins")).join(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchDB.world_id == self.world.id, MatchParticipantDB.is_winner, MatchDB.is_completed, ShowDB.game_date >= year_start, ShowDB.game_date <= game_date).group_by(MatchParticipantDB.wrestler_id).order_by(func.count(MatchParticipantDB.id).desc(), MatchParticipantDB.wrestler_id))).first()
         )
 
         most_wins_wrestler = None
         most_wins_count = 0
         if win_counts:
-            most_wins_wrestler = self.db.query(GameWrestlerDB).filter(
-                GameWrestlerDB.id == win_counts[0]
-            ).first()
+            most_wins_wrestler = await self.db.get(GameWrestlerDB, win_counts[0])
             most_wins_count = win_counts[1]
 
         # Federation of the year (highest momentum)
-        feds = self.db.query(GameFederationDB).filter(
-            GameFederationDB.world_id == self.world.id,
-            GameFederationDB.is_active,
-        ).order_by(GameFederationDB.momentum.desc()).all()
+        feds = list((await self.db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == self.world.id, GameFederationDB.is_active).order_by(GameFederationDB.momentum.desc()))).all())
         fed_of_year = feds[0] if feds else None
 
         # Build summary. The voted awards come first; a category nobody could be
         # nominated for falls back to the year's numbers.
         from game_service import season_service
-        voted = season_service.announce(self.db, self.world, game_date)
+        voted = await season_service.announce(self.db, self.world, game_date)
         voted_categories = {a.category for a in voted}
         awards = season_service.award_lines(voted)
         if "wrestler" in voted_categories:
@@ -1640,9 +1563,7 @@ class WorldTicker:
         if wrestler_of_year:
             awards.append(f"Wrestler of the Year: {wrestler_of_year.name} (Popularity: {wrestler_of_year.popularity})")
         if best_show:
-            fed = self.db.query(GameFederationDB).filter(
-                GameFederationDB.id == best_show.federation_id
-            ).first()
+            fed = await self.db.get(GameFederationDB, best_show.federation_id)
             fed_name = (fed.short_name or fed.name) if fed else "Unknown"
             awards.append(f"Show of the Year: {best_show.name} by {fed_name} ({best_show.overall_rating:.1f} stars)")
         if best_match and best_match.match_rating:
@@ -1681,12 +1602,13 @@ class WorldTicker:
     # Helpers
     # ------------------------------------------------------------------
 
-    def _private_event(self, text: str, *, player_ids=(), federation_ids=(), wrestler_ids=()):
+    async def _private_event(self, text: str, *, player_ids=(), federation_ids=(), wrestler_ids=()):
         """A feed line about players' own plans: only they (and admins) see it.
 
         A line that touches no player (an NPC booker answering an NPC wrestler)
         stays public, as before.
         """
+        await self._ensure_world()
         filters = []
         if player_ids:
             filters.append(PlayerDB.id.in_([p for p in player_ids if p]))
@@ -1697,9 +1619,7 @@ class WorldTicker:
         users = set()
         if filters:
             from sqlalchemy import or_
-            users = {user_id for (user_id,) in self.db.query(PlayerDB.user_id).filter(
-                PlayerDB.world_id == self.world.id, PlayerDB.is_active.is_(True), or_(*filters),
-            )}
+            users = {user_id for (user_id,) in await self.db.execute(select(PlayerDB.user_id).where(PlayerDB.world_id == self.world.id, PlayerDB.is_active.is_(True), or_(*filters)))}
         if users:
             self.feed.append(tick_feed.entry(text, users))
         else:

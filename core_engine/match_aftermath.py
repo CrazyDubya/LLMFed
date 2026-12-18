@@ -7,8 +7,8 @@ wrestler relationships/chemistry, history entries, and storyline triggers.
 
 import random
 import logging
-from sqlalchemy import cast, String
-from sqlalchemy.orm import Session
+from sqlalchemy import cast, String, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.game_models import (
     MatchDB, MatchParticipantDB, GameWrestlerDB, WrestlerStatsDB,
@@ -102,10 +102,10 @@ STANDING_DOWNGRADE = {
 }
 
 
-def _get_wrestler(db: Session, wrestler_id: str):
+async def _get_wrestler(db: AsyncSession, wrestler_id: str):
     """Fetch a wrestler by ID.
 
-    Uses Session.get() rather than a filtered query: process_match_aftermath
+    Uses AsyncSession.get() rather than a filtered query: process_match_aftermath
     re-fetches the same one or two wrestlers repeatedly across its many
     sub-steps (title handling, popularity/morale, streaks, history,
     relationships, ...) — get() checks the session's identity map first,
@@ -113,30 +113,23 @@ def _get_wrestler(db: Session, wrestler_id: str):
     """
     if not wrestler_id:
         return None
-    return db.get(GameWrestlerDB, wrestler_id)
+    return await db.get(GameWrestlerDB, wrestler_id)
 
 
-def _get_relationship(db: Session, world_id: str, id1: str, id2: str):
+async def _get_relationship(db: AsyncSession, world_id: str, id1: str, id2: str):
     """Get a relationship between two wrestlers (order-independent)."""
     w1, w2 = sorted([id1, id2])
-    return db.query(WrestlerRelationshipDB).filter(
-        WrestlerRelationshipDB.world_id == world_id,
-        WrestlerRelationshipDB.wrestler1_id == w1,
-        WrestlerRelationshipDB.wrestler2_id == w2,
-    ).first()
+    return (await db.scalars(select(WrestlerRelationshipDB).where(WrestlerRelationshipDB.world_id == world_id, WrestlerRelationshipDB.wrestler1_id == w1, WrestlerRelationshipDB.wrestler2_id == w2))).first()
 
 
-def process_match_aftermath(
-    db: Session, match: MatchDB, game_date: str, *, alignment_turns: list[GameNarrativeLogDB] | None = None,
+async def process_match_aftermath(
+    db: AsyncSession, match: MatchDB, game_date: str, *, alignment_turns: list[GameNarrativeLogDB] | None = None,
 ) -> GameNarrativeLogDB | None:
     """Process all consequences of a completed match and return its title-change event, if any."""
     if not match.is_completed or not match.winner_id:
         return
 
-    participants = db.query(MatchParticipantDB).filter(
-        MatchParticipantDB.match_id == match.id,
-        MatchParticipantDB.role == "competitor",
-    ).all()
+    participants = list((await db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor"))).all())
 
     if len(participants) < 2:
         return
@@ -147,58 +140,55 @@ def process_match_aftermath(
     # 1. Title change handling
     title_change = None
     if match.is_title_match and match.championship_id:
-        title_change = _handle_title_result(db, match, winners, losers, game_date)
+        title_change = await _handle_title_result(db, match, winners, losers, game_date)
 
     # 2. Popularity & morale shifts
-    _update_popularity_morale(db, match, winners, losers)
+    await _update_popularity_morale(db, match, winners, losers)
 
     # 3. Win/loss streak tracking
-    _update_streaks(db, winners, losers)
+    await _update_streaks(db, winners, losers)
 
     # 4. Record last booked date
     for p in participants:
-        w = _get_wrestler(db, p.wrestler_id)
+        w = await _get_wrestler(db, p.wrestler_id)
         if w:
             w.last_booked_date = game_date
 
     # 5. Wrestler history entries
-    _record_history(db, match, winners, losers, game_date)
+    await _record_history(db, match, winners, losers, game_date)
 
     # 6. Update wrestler relationships / chemistry
-    _update_relationships(db, match, participants, game_date)
+    await _update_relationships(db, match, participants, game_date)
 
     # 7. Update tag team records
-    _update_tag_team_records(db, match, participants)
+    await _update_tag_team_records(db, match, participants)
 
     # 8. Alignment momentum shifts
-    turns = _update_alignment_momentum(db, match, winners, losers, game_date)
+    turns = await _update_alignment_momentum(db, match, winners, losers, game_date)
     if alignment_turns is not None:
         alignment_turns.extend(turns)
 
     # 9. Career highlights (Group 5) and specialization growth (Group 6)
-    _post_match_lifecycle(db, match, participants, game_date)
+    await _post_match_lifecycle(db, match, participants, game_date)
 
     # 10. Botch consequences — trust degradation, injury, history entries
-    _process_botch_consequences(db, match, game_date)
+    await _process_botch_consequences(db, match, game_date)
 
     # 11. Going-into-business consequences — discipline, locker room heat, trust destruction
-    _process_shoot_consequences(db, match, game_date)
+    await _process_shoot_consequences(db, match, game_date)
 
-    # _get_wrestler() now uses Session.get(), which (unlike the filtered
+    # _get_wrestler() now uses AsyncSession.get(), which (unlike the filtered
     # queries used elsewhere in this module) does not autoflush — flush
     # explicitly so every wrestler mutation above is visible to callers
     # that refresh() or re-query these rows before the caller commits.
-    db.flush()
+    await db.flush()
     return title_change
 
 
-def _handle_title_result(db: Session, match: MatchDB,
+async def _handle_title_result(db: AsyncSession, match: MatchDB,
                          winners: list, losers: list, game_date: str) -> GameNarrativeLogDB | None:
     """Handle championship title change or successful defense."""
-    champ = db.query(ChampionshipDB).filter(
-        ChampionshipDB.id == match.championship_id,
-        ChampionshipDB.world_id == match.world_id,
-    ).first()
+    champ = (await db.scalars(select(ChampionshipDB).where(ChampionshipDB.id == match.championship_id, ChampionshipDB.world_id == match.world_id))).first()
     if not champ:
         return
 
@@ -206,20 +196,16 @@ def _handle_title_result(db: Session, match: MatchDB,
     if not winner_id:
         return
 
-    winner = _get_wrestler(db, winner_id)
+    winner = await _get_wrestler(db, winner_id)
     winner_name = winner.name if winner else "Unknown"
 
     old_holder_id = champ.current_holder_id
     active_reign = None
     if old_holder_id:
-        active_reign = db.query(ChampionshipHistoryDB).filter(
-            ChampionshipHistoryDB.championship_id == champ.id,
-            ChampionshipHistoryDB.wrestler_id == old_holder_id,
-            ChampionshipHistoryDB.reign_end.is_(None),
-        ).first()
+        active_reign = (await db.scalars(select(ChampionshipHistoryDB).where(ChampionshipHistoryDB.championship_id == champ.id, ChampionshipHistoryDB.wrestler_id == old_holder_id, ChampionshipHistoryDB.reign_end.is_(None)))).first()
 
     from game_service import title_prestige
-    is_ppv, is_main = _match_stage(db, match)
+    is_ppv, is_main = await _match_stage(db, match)
     rating = match.match_rating or 0.0
 
     if old_holder_id == winner_id:
@@ -243,7 +229,7 @@ def _handle_title_result(db: Session, match: MatchDB,
         ))
     else:
         # Title change!
-        old_holder = _get_wrestler(db, old_holder_id) if old_holder_id else None
+        old_holder = await _get_wrestler(db, old_holder_id) if old_holder_id else None
 
         # End old reign
         if active_reign:
@@ -311,16 +297,14 @@ def _handle_title_result(db: Session, match: MatchDB,
         return title_change
 
 
-def _match_stage(db: Session, match: MatchDB) -> tuple[bool, bool]:
+async def _match_stage(db: AsyncSession, match: MatchDB) -> tuple[bool, bool]:
     """(is_ppv, is_main_event) for the show a match ran on."""
     from models.show_models import ShowSegmentDB, ShowDB
-    seg = db.query(ShowSegmentDB).filter(ShowSegmentDB.match_id == match.id).first()
+    seg = (await db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.match_id == match.id))).first()
     if seg is None:
         return False, False
-    show = db.get(ShowDB, seg.show_id)
-    last = db.query(ShowSegmentDB.position).filter(
-        ShowSegmentDB.show_id == seg.show_id, ShowSegmentDB.segment_type == "match",
-    ).order_by(ShowSegmentDB.position.desc()).first()
+    show = await db.get(ShowDB, seg.show_id)
+    last = (await db.execute(select(ShowSegmentDB.position).where(ShowSegmentDB.show_id == seg.show_id, ShowSegmentDB.segment_type == "match").order_by(ShowSegmentDB.position.desc()))).first()
     return bool(show and show.show_type == "ppv"), bool(last and last[0] == seg.position)
 
 
@@ -331,14 +315,14 @@ def _note_prestige(match: MatchDB, champ, moved: int) -> None:
     match.notes = notes
 
 
-def _update_popularity_morale(db: Session, match: MatchDB,
+async def _update_popularity_morale(db: AsyncSession, match: MatchDB,
                               winners: list, losers: list):
     """Shift popularity and morale based on match result."""
     rating = match.match_rating or DEFAULT_MATCH_RATING
     rating_factor = rating / MATCH_RATING_SCALE
 
     for wp in winners:
-        w = _get_wrestler(db, wp.wrestler_id)
+        w = await _get_wrestler(db, wp.wrestler_id)
         if not w:
             continue
         pop_gain = int(POP_WINNER_BASE + POP_WINNER_RATING_SCALE * rating_factor)
@@ -352,7 +336,7 @@ def _update_popularity_morale(db: Session, match: MatchDB,
         w.morale = min(100, w.morale + morale_gain)
 
     for lp in losers:
-        w = _get_wrestler(db, lp.wrestler_id)
+        w = await _get_wrestler(db, lp.wrestler_id)
         if not w:
             continue
         # Good matches soften the loss
@@ -363,20 +347,20 @@ def _update_popularity_morale(db: Session, match: MatchDB,
         w.morale = max(0, w.morale - morale_loss)
 
 
-def _update_streaks(db: Session, winners: list, losers: list):
+async def _update_streaks(db: AsyncSession, winners: list, losers: list):
     """Update win/loss streak counters."""
     for wp in winners:
-        w = _get_wrestler(db, wp.wrestler_id)
+        w = await _get_wrestler(db, wp.wrestler_id)
         if w:
             w.win_streak = max(0, w.win_streak) + 1  # Reset if was negative
 
     for lp in losers:
-        w = _get_wrestler(db, lp.wrestler_id)
+        w = await _get_wrestler(db, lp.wrestler_id)
         if w:
             w.win_streak = min(0, w.win_streak) - 1  # Reset if was positive
 
 
-def _record_history(db: Session, match: MatchDB, winners: list, losers: list,
+async def _record_history(db: AsyncSession, match: MatchDB, winners: list, losers: list,
                     game_date: str):
     """Create wrestler history entries for match results."""
     finish = match.finish_type or "pinfall"
@@ -386,7 +370,7 @@ def _record_history(db: Session, match: MatchDB, winners: list, losers: list,
         event_type = "match_win" if is_winner else "match_loss"
         desc = f"Defeated opponent via {finish}" if is_winner else f"Lost via {finish}"
         for p in participants:
-            if _get_wrestler(db, p.wrestler_id):
+            if await _get_wrestler(db, p.wrestler_id):
                 db.add(WrestlerHistoryDB(
                     wrestler_id=p.wrestler_id, game_date=game_date,
                     event_type=event_type,
@@ -395,19 +379,19 @@ def _record_history(db: Session, match: MatchDB, winners: list, losers: list,
                 ))
 
 
-def _update_relationships(db: Session, match: MatchDB,
+async def _update_relationships(db: AsyncSession, match: MatchDB,
                           participants: list, game_date: str):
     """Update or create relationship records between all match participants."""
     wrestler_ids = [p.wrestler_id for p in participants]
     rating = match.match_rating or DEFAULT_MATCH_RATING
 
     # Pre-fetch wrestler alignment data for rivalry_heat calculations
-    wrestlers_by_id = {wid: w for wid in wrestler_ids if (w := _get_wrestler(db, wid))}
+    wrestlers_by_id = {wid: w for wid in wrestler_ids if (w := await _get_wrestler(db, wid))}
 
     for i in range(len(wrestler_ids)):
         for j in range(i + 1, len(wrestler_ids)):
             w1, w2 = sorted([wrestler_ids[i], wrestler_ids[j]])
-            rel = _get_relationship(db, match.world_id, w1, w2)
+            rel = await _get_relationship(db, match.world_id, w1, w2)
 
             if rel:
                 rel.matches_together += 1
@@ -441,11 +425,7 @@ def _update_relationships(db: Session, match: MatchDB,
 
             # Active storyline involving both wrestlers
             if wr1 and wr2:
-                storyline_link = db.query(GameNarrativeLogDB).filter(
-                    GameNarrativeLogDB.world_id == match.world_id,
-                    cast(GameNarrativeLogDB.involved_entities, String).like(f'%"{w1}"%'),
-                    cast(GameNarrativeLogDB.involved_entities, String).like(f'%"{w2}"%'),
-                ).first()
+                storyline_link = (await db.scalars(select(GameNarrativeLogDB).where(GameNarrativeLogDB.world_id == match.world_id, cast(GameNarrativeLogDB.involved_entities, String).like(f'%"{w1}"%'), cast(GameNarrativeLogDB.involved_entities, String).like(f'%"{w2}"%')))).first()
                 if storyline_link:
                     heat_increase += HEAT_STORYLINE_LINK
 
@@ -456,7 +436,7 @@ def _update_relationships(db: Session, match: MatchDB,
                 rel.rivalry_heat = max(0, current_heat - HEAT_NATURAL_DECAY)
 
 
-def _update_tag_team_records(db: Session, match: MatchDB, participants: list):
+async def _update_tag_team_records(db: AsyncSession, match: MatchDB, participants: list):
     """Update tag team win/loss records if this was a tag match."""
     if match.match_type != "tag_team":
         return
@@ -466,11 +446,7 @@ def _update_tag_team_records(db: Session, match: MatchDB, participants: list):
 
     # Find tag teams involved
     all_ids = [p.wrestler_id for p in participants]
-    teams = db.query(TagTeamDB).filter(
-        TagTeamDB.is_active,
-        TagTeamDB.wrestler1_id.in_(all_ids),
-        TagTeamDB.wrestler2_id.in_(all_ids),
-    ).all()
+    teams = list((await db.scalars(select(TagTeamDB).where(TagTeamDB.is_active, TagTeamDB.wrestler1_id.in_(all_ids), TagTeamDB.wrestler2_id.in_(all_ids)))).all())
 
     for team in teams:
         members = {team.wrestler1_id, team.wrestler2_id}
@@ -482,7 +458,7 @@ def _update_tag_team_records(db: Session, match: MatchDB, participants: list):
             team.team_chemistry = min(TAG_CHEM_MAX, team.team_chemistry + TAG_CHEM_LOSS_BONUS)
 
 
-def _update_alignment_momentum(db: Session, match: MatchDB,
+async def _update_alignment_momentum(db: AsyncSession, match: MatchDB,
                                winners: list, losers: list, game_date: str) -> list[GameNarrativeLogDB]:
     """Shift alignment momentum based on how the match played out."""
     # Clean wins push toward face, dirty finishes push toward heel
@@ -490,7 +466,7 @@ def _update_alignment_momentum(db: Session, match: MatchDB,
     turns = []
 
     for wp in winners:
-        w = _get_wrestler(db, wp.wrestler_id)
+        w = await _get_wrestler(db, wp.wrestler_id)
         if not w:
             continue
         if is_clean:
@@ -502,7 +478,7 @@ def _update_alignment_momentum(db: Session, match: MatchDB,
             turns.append(turn)
 
     for lp in losers:
-        w = _get_wrestler(db, lp.wrestler_id)
+        w = await _get_wrestler(db, lp.wrestler_id)
         if not w:
             continue
         # Losing can push either way - sympathy (face) or bitterness (heel)
@@ -516,7 +492,7 @@ def _update_alignment_momentum(db: Session, match: MatchDB,
     return turns
 
 
-def execute_alignment_turn(db: Session, wrestler: GameWrestlerDB,
+def execute_alignment_turn(db: AsyncSession, wrestler: GameWrestlerDB,
                            new_alignment: str, game_date: str) -> GameNarrativeLogDB:
     """Execute an alignment turn — shared logic for face/heel transitions."""
     wrestler.alignment = new_alignment
@@ -545,7 +521,7 @@ def execute_alignment_turn(db: Session, wrestler: GameWrestlerDB,
     return event
 
 
-def _check_alignment_turn(db: Session, wrestler: GameWrestlerDB,
+def _check_alignment_turn(db: AsyncSession, wrestler: GameWrestlerDB,
                           game_date: str) -> GameNarrativeLogDB | None:
     """Check if alignment momentum has crossed the threshold for a turn."""
     momentum = wrestler.alignment_momentum or 0
@@ -557,15 +533,11 @@ def _check_alignment_turn(db: Session, wrestler: GameWrestlerDB,
     return None
 
 
-def get_chemistry_bonus(db: Session, world_id: str,
+async def get_chemistry_bonus(db: AsyncSession, world_id: str,
                         wrestler1_id: str, wrestler2_id: str) -> float:
     """Get chemistry bonus for a pair of wrestlers. Returns 0.0-1.0."""
     w1, w2 = sorted([wrestler1_id, wrestler2_id])
-    rel = db.query(WrestlerRelationshipDB).filter(
-        WrestlerRelationshipDB.world_id == world_id,
-        WrestlerRelationshipDB.wrestler1_id == w1,
-        WrestlerRelationshipDB.wrestler2_id == w2,
-    ).first()
+    rel = (await db.scalars(select(WrestlerRelationshipDB).where(WrestlerRelationshipDB.world_id == world_id, WrestlerRelationshipDB.wrestler1_id == w1, WrestlerRelationshipDB.wrestler2_id == w2))).first()
 
     if not rel or rel.matches_together < CHEMISTRY_MIN_MATCHES:
         return 0.0
@@ -573,7 +545,7 @@ def get_chemistry_bonus(db: Session, world_id: str,
     return min(CHEMISTRY_MAX, rel.chemistry_score * CHEMISTRY_SCALE)
 
 
-def _post_match_lifecycle(db: Session, match: MatchDB,
+async def _post_match_lifecycle(db: AsyncSession, match: MatchDB,
                           participants: list, game_date: str):
     """Post-match lifecycle hooks: career highlights and specialization growth."""
     try:
@@ -582,39 +554,24 @@ def _post_match_lifecycle(db: Session, match: MatchDB,
         )
 
         for p in participants:
-            check_match_highlights(db, match, p.wrestler_id, game_date)
+            await check_match_highlights(db, match, p.wrestler_id, game_date)
 
             # Grow specialization from stipulation matches
             if match.stipulation:
-                stats = db.query(WrestlerStatsDB).filter(
-                    WrestlerStatsDB.wrestler_id == p.wrestler_id
-                ).first()
+                stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == p.wrestler_id))).first()
                 if stats:
                     grow_specialization(stats, match.stipulation)
     except Exception as e:
         logger.warning(f"Lifecycle post-match hook failed: {e}")
 
 
-def compute_win_loss(db: Session, wrestler_id: str) -> dict:
+async def compute_win_loss(db: AsyncSession, wrestler_id: str) -> dict:
     """Compute win/loss/draw record from match participation."""
-    wins = db.query(MatchParticipantDB).filter(
-        MatchParticipantDB.wrestler_id == wrestler_id,
-        MatchParticipantDB.role == "competitor",
-        MatchParticipantDB.is_winner,
-    ).count()
+    wins = (await db.scalar(select(func.count()).select_from(MatchParticipantDB).where(MatchParticipantDB.wrestler_id == wrestler_id, MatchParticipantDB.role == "competitor", MatchParticipantDB.is_winner)) or 0)
 
-    total = db.query(MatchParticipantDB).join(MatchDB).filter(
-        MatchParticipantDB.wrestler_id == wrestler_id,
-        MatchParticipantDB.role == "competitor",
-        MatchDB.is_completed,
-    ).count()
+    total = (await db.scalar(select(func.count()).select_from(select(MatchParticipantDB).join(MatchDB).where(MatchParticipantDB.wrestler_id == wrestler_id, MatchParticipantDB.role == "competitor", MatchDB.is_completed).subquery())) or 0)
 
-    draws = db.query(MatchParticipantDB).join(MatchDB).filter(
-        MatchParticipantDB.wrestler_id == wrestler_id,
-        MatchParticipantDB.role == "competitor",
-        MatchDB.is_completed,
-        MatchDB.winner_id == None,
-    ).count()
+    draws = (await db.scalar(select(func.count()).select_from(select(MatchParticipantDB).join(MatchDB).where(MatchParticipantDB.wrestler_id == wrestler_id, MatchParticipantDB.role == "competitor", MatchDB.is_completed, MatchDB.winner_id == None).subquery())) or 0)
 
     losses = total - wins - draws
     return {"wins": wins, "losses": losses, "draws": draws}
@@ -624,7 +581,7 @@ def compute_win_loss(db: Session, wrestler_id: str) -> dict:
 # Botch consequences
 # ---------------------------------------------------------------------------
 
-def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
+async def _process_botch_consequences(db: AsyncSession, match: MatchDB, game_date: str):
     """Handle the aftermath of botched moves.
 
     Dangerous botches (severity 3):
@@ -652,13 +609,13 @@ def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
         victim_id = botch.get("defender")
         move_name = botch.get("move", "unknown move")
 
-        attacker = _get_wrestler(db, attacker_id)
-        victim = _get_wrestler(db, victim_id)
+        attacker = await _get_wrestler(db, attacker_id)
+        victim = await _get_wrestler(db, victim_id)
         if not attacker or not victim:
             continue
 
         # --- Trust degradation between these wrestlers ---
-        rel = _get_relationship(db, match.world_id, attacker_id, victim_id)
+        rel = await _get_relationship(db, match.world_id, attacker_id, victim_id)
         if rel:
             trust_drop = BOTCH_TRUST_DROP_MINOR if severity == 2 else BOTCH_TRUST_DROP_SEVERE
             rel.trust_level = max(0, (rel.trust_level or 50) - trust_drop)
@@ -687,9 +644,7 @@ def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
             ))
 
             # Injury check from dangerous botch
-            stats = db.query(WrestlerStatsDB).filter(
-                WrestlerStatsDB.wrestler_id == victim_id
-            ).first()
+            stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == victim_id))).first()
             injury_risk = BOTCH_BASE_INJURY_RISK + (stats.injury_prone if stats else 30) / BOTCH_INJURY_PRONE_DIVISOR
             if random.random() < injury_risk:
                 weeks_out = random.randint(*BOTCH_WEEKS_RANGE)
@@ -734,7 +689,7 @@ def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
 # Going-into-business consequences
 # ---------------------------------------------------------------------------
 
-def _process_shoot_consequences(db: Session, match: MatchDB, game_date: str):
+async def _process_shoot_consequences(db: AsyncSession, match: MatchDB, game_date: str):
     """Handle consequences when a wrestler goes into business for themselves.
 
     This is the nuclear option — a wrestler refused to do the planned job.
@@ -755,13 +710,13 @@ def _process_shoot_consequences(db: Session, match: MatchDB, game_date: str):
     shooter_id = shoot_spot.get("attacker")
     victim_id = shoot_spot.get("defender")
 
-    shooter = _get_wrestler(db, shooter_id)
-    victim = _get_wrestler(db, victim_id)
+    shooter = await _get_wrestler(db, shooter_id)
+    victim = await _get_wrestler(db, victim_id)
     if not shooter or not victim:
         return
 
     # --- Trust DESTROYED between these wrestlers ---
-    rel = _get_relationship(db, match.world_id, shooter_id, victim_id)
+    rel = await _get_relationship(db, match.world_id, shooter_id, victim_id)
     if rel:
         rel.trust_level = max(0, min(SHOOT_TRUST_MAX_AFTER, (rel.trust_level or 50) - SHOOT_TRUST_DROP))
         rel.rivalry_heat = min(HEAT_MAX, (rel.rivalry_heat or 0) + SHOOT_HEAT_INCREASE)
@@ -774,14 +729,9 @@ def _process_shoot_consequences(db: Session, match: MatchDB, game_date: str):
 
     # --- Federation discipline ---
     from models.game_models import ContractDB, GameFederationDB
-    contract = db.query(ContractDB).filter(
-        ContractDB.wrestler_id == shooter_id,
-        ContractDB.status == "active",
-    ).first()
+    contract = (await db.scalars(select(ContractDB).where(ContractDB.wrestler_id == shooter_id, ContractDB.status == "active"))).first()
     if contract:
-        fed = db.query(GameFederationDB).filter(
-            GameFederationDB.id == contract.federation_id
-        ).first()
+        fed = await db.get(GameFederationDB, contract.federation_id)
         if fed:
             fine = contract.salary_weekly * SHOOT_FINE_MULTIPLIER
             fed.budget += fine  # Federation collects the fine

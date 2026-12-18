@@ -1,13 +1,15 @@
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 """Tests for the fan service — dynamic audience simulation."""
 
 from datetime import datetime
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, null
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import null
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from agent_service.database import get_db_sync
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
 from game_service.fan_service import (
@@ -26,32 +28,34 @@ from models.game_models import GameFederationDB, ShowDB, UserDB, WorldDB
 
 
 @pytest.fixture
-def audience_game(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{tmp_path / 'audience.db'}")
-    Base.metadata.create_all(engine)
-    sessions = sessionmaker(bind=engine, autoflush=False)
+async def audience_game(tmp_path, monkeypatch):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'audience.db'}", poolclass=NullPool)
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
-    def override_db():
-        with sessions() as db:
+    async def override_db():
+        async with sessions() as db:
             yield db
 
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, override_db)
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
     monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(user_id="spectator", role="admin"))
     try:
-        with sessions() as db, TestClient(app, base_url="http://localhost") as client:
-            world = WorldDB(id="world", name="Audience World", current_game_date="2026-01-01")
-            legacy_world = WorldDB(id="legacy-world", name="Legacy World")
-            user = UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused")
-            db.add_all([world, legacy_world, user])
-            db.commit()
-            promoter = create_player(db, user.id, world.id, "promoter")
-            fed = db.get(GameFederationDB, promoter.federation_id)
-            yield db, client, world, fed
+        async with sessions() as db:
+            with TestClient(app, base_url="http://localhost") as client:
+                world = WorldDB(id="world", name="Audience World", current_game_date="2026-01-01")
+                legacy_world = WorldDB(id="legacy-world", name="Legacy World")
+                user = UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused")
+                db.add_all([world, legacy_world, user])
+                await db.commit()
+                promoter = await create_player(db, user.id, world.id, "promoter")
+                fed = await db.get(GameFederationDB, promoter.federation_id)
+                yield db, client, world, fed
     finally:
-        engine.dispose()
+        await engine.dispose()
 
 
-def test_audience_reports_seed_and_persisted_show_changes(audience_game):
+async def test_audience_reports_seed_and_persisted_show_changes(audience_game):
     db, client, world, fed = audience_game
     url = f"/game/worlds/{world.id}/federations/{fed.id}/audience"
     seeded = client.get(url)
@@ -64,12 +68,12 @@ def test_audience_reports_seed_and_persisted_show_changes(audience_game):
     assert seeded.json()["shows"] == []
     assert seeded.json()["next_cursor"] is None
 
-    old = create_show(db, world.id, fed.id, "Old Show", game_date="2026-01-01")
+    old = await create_show(db, world.id, fed.id, "Old Show", game_date="2026-01-01")
     old.is_completed = True
-    show = create_show(db, world.id, fed.id, "New Show", game_date="2026-01-02")
-    book_promo_segment(db, show.id, "Opening promo")
-    canceled = create_show(db, world.id, fed.id, "Canceled Show", game_date="2026-01-03")
-    create_show(db, world.id, fed.id, "Future Show", game_date="2026-01-04")
+    show = await create_show(db, world.id, fed.id, "New Show", game_date="2026-01-02")
+    await book_promo_segment(db, show.id, "Opening promo")
+    canceled = await create_show(db, world.id, fed.id, "Canceled Show", game_date="2026-01-03")
+    await create_show(db, world.id, fed.id, "Future Show", game_date="2026-01-04")
     fed.fan_base_snapshot = {
         **fed.fan_base_snapshot,
         "segments": {
@@ -77,10 +81,10 @@ def test_audience_reports_seed_and_persisted_show_changes(audience_game):
             for name, seg in fed.fan_base_snapshot["segments"].items()
         },
     }
-    db.commit()
-    simulate_show(db, show, world, lambda *args, **kwargs: None)
-    simulate_show(db, canceled, world, lambda *args, **kwargs: None)
-    db.commit()
+    await db.commit()
+    await simulate_show(db, show, world, lambda *args, **kwargs: None)
+    await simulate_show(db, canceled, world, lambda *args, **kwargs: None)
+    await db.commit()
 
     response = client.get(url)
     assert response.status_code == 200
@@ -100,14 +104,14 @@ def test_audience_reports_seed_and_persisted_show_changes(audience_game):
         assert change["satisfaction_delta"] == pytest.approx(after["satisfaction"] - 10.0)
 
 
-def test_audience_no_data_and_world_scope(audience_game):
+async def test_audience_no_data_and_world_scope(audience_game):
     db, client, world, fed = audience_game
     legacy = GameFederationDB(id="legacy", world_id="legacy-world", name="Old Promotion")
     db.add(legacy)
-    db.commit()
-    show = create_show(db, legacy.world_id, legacy.id, "Legacy Show", game_date="2026-01-01")
+    await db.commit()
+    show = await create_show(db, legacy.world_id, legacy.id, "Legacy Show", game_date="2026-01-01")
     show.is_completed = True
-    db.commit()
+    await db.commit()
 
     response = client.get("/game/worlds/legacy-world/federations/legacy/audience")
     assert response.status_code == 200
@@ -121,7 +125,7 @@ def test_audience_no_data_and_world_scope(audience_game):
     assert client.get(f"/game/worlds/{world.id}/federations/legacy/audience").status_code == 404
 
 
-def test_audience_pages_keep_date_creation_and_id_order(audience_game):
+async def test_audience_pages_keep_date_creation_and_id_order(audience_game):
     db, client, world, fed = audience_game
     url = f"/game/worlds/{world.id}/federations/{fed.id}/audience"
     newest_date, older_date = "2026-01-02", "2026-01-01"
@@ -140,7 +144,7 @@ def test_audience_pages_keep_date_creation_and_id_order(audience_game):
     add_show("legacy-null-a", created=null())
     add_show("earlier-date", date=older_date)
     add_show("pending", completed=False)
-    db.commit()
+    await db.commit()
 
     first = client.get(url).json()
     expected_first = [f"tie-{i:02d}" for i in range(20, 0, -1)]
@@ -150,7 +154,7 @@ def test_audience_pages_keep_date_creation_and_id_order(audience_game):
 
     # Completing a newer show between requests must not shift the older page.
     add_show("new-show", date="2026-01-03")
-    db.commit()
+    await db.commit()
     ids = []
     cursor = first["next_cursor"]
     while cursor:

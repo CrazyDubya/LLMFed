@@ -19,11 +19,12 @@ import random
 from datetime import date, timedelta
 from typing import Callable, Iterable, Optional
 
-from sqlalchemy.orm import Session
 
 from game_service import rng
 from models.game_models import GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB, WorldDB
 from models.ids import stable_key
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 BODY_PARTS = ("neck", "shoulder", "back", "ribs", "knee", "ankle", "head")
 PARTS_BY_MOVE = {
@@ -145,7 +146,7 @@ def _check_hurt(wrestler: GameWrestlerDB, today: str) -> dict:
     return injury
 
 
-def rush_back(db: Session, world: WorldDB, wrestler: GameWrestlerDB, log_event: Callable) -> dict:
+def rush_back(db: AsyncSession, world: WorldDB, wrestler: GameWrestlerDB, log_event: Callable) -> dict:
     """Clear them to work hurt until their return date. Each match before then risks making it worse."""
     today = world.current_game_date
     injury = dict(_check_hurt(wrestler, today) or {})
@@ -161,7 +162,7 @@ def rush_back(db: Session, world: WorldDB, wrestler: GameWrestlerDB, log_event: 
     return injury
 
 
-def write_off(db: Session, world: WorldDB, wrestler: GameWrestlerDB, federation_id: str,
+async def write_off(db: AsyncSession, world: WorldDB, wrestler: GameWrestlerDB, federation_id: str,
               blamed: Optional[GameWrestlerDB], log_event: Callable) -> dict:
     """Write them off TV: someone gets the blame and a feud, and their return gets a pop."""
     from game_service import storyline_service as sl_svc
@@ -174,11 +175,11 @@ def write_off(db: Session, world: WorldDB, wrestler: GameWrestlerDB, federation_
     injury.update(plan="written_off", blamed_id=blamed.id if blamed else None)
     wrestler.injury = injury
     if blamed is not None:
-        feud = sl_svc._find_storyline_between(db, wrestler.id, blamed.id, wrestler.world_id)
+        feud = await sl_svc._find_storyline_between(db, wrestler.id, blamed.id, wrestler.world_id)
         if feud is not None:
-            sl_svc.progress_storyline(db, feud, "attack", WRITE_OFF_HEAT)
+            await sl_svc.progress_storyline(db, feud, "attack", WRITE_OFF_HEAT)
         else:
-            sl_svc.create_storyline(db, wrestler.world_id, federation_id, [wrestler.id, blamed.id],
+            await sl_svc.create_storyline(db, wrestler.world_id, federation_id, [wrestler.id, blamed.id],
                                     storyline_type="feud", game_date=today)
         text = f"{blamed.name} took out {wrestler.name}. They'll be back for revenge."
     else:
@@ -208,27 +209,21 @@ def _roll(world: WorldDB, label: str) -> float:
         return random.random()
 
 
-def _matches_on(db: Session, wrestler_id: str, game_date: str) -> int:
-    return (db.query(MatchParticipantDB).join(MatchDB, MatchDB.id == MatchParticipantDB.match_id)
-            .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
-            .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
-            .filter(MatchParticipantDB.wrestler_id == wrestler_id, ShowDB.game_date == game_date,
-                    MatchDB.is_completed.is_(True)).count())
+async def _matches_on(db: AsyncSession, wrestler_id: str, game_date: str) -> int:
+    return ((await db.scalar(select(func.count()).select_from(select(MatchParticipantDB).join(MatchDB, MatchDB.id == MatchParticipantDB.match_id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchParticipantDB.wrestler_id == wrestler_id, ShowDB.game_date == game_date, MatchDB.is_completed.is_(True)).subquery())) or 0))
 
 
-def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> list[str]:
+async def tick(db: AsyncSession, world: WorldDB, game_date: str, log_event: Callable) -> list[str]:
     """After the day's shows: working hurt can make an injury worse, and healed rushes end."""
     events = []
-    rushed = [w for w in db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active.is_(True),
-        GameWrestlerDB.injury.isnot(None)).order_by(GameWrestlerDB.id).all()
+    rushed = [w for w in list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active.is_(True), GameWrestlerDB.injury.isnot(None)).order_by(GameWrestlerDB.id))).all())
         if (w.injury or {}).get("plan") == "rush"]
     for w in rushed:
         injury = dict(w.injury)
         if not injury.get("heals_on") or injury["heals_on"] <= game_date:
             w.injury = None
             continue
-        matches = _matches_on(db, w.id, game_date)
+        matches = await _matches_on(db, w.id, game_date)
         if not matches:
             continue
         injury["rushed_matches"] = injury.get("rushed_matches", 0) + matches

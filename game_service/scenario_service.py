@@ -14,9 +14,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.orm import Session
 
 from models.game_models import ContractDB, GameFederationDB, GameWrestlerDB, PlayerDB, WorldDB
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 CONFIG_KEY = "scenario"
 ACTIVE, WON, LOST = "active", "won", "lost"
@@ -114,7 +115,7 @@ def start(world: WorldDB, scenario: Scenario) -> None:
     })
 
 
-def attach_player(db: Session, world: WorldDB, player: PlayerDB) -> None:
+async def attach_player(db: AsyncSession, world: WorldDB, player: PlayerDB) -> None:
     """The host's promotion takes the scenario's starting position."""
     state = _state(world)
     if not state or state.get("federation_id"):
@@ -124,12 +125,12 @@ def attach_player(db: Session, world: WorldDB, player: PlayerDB) -> None:
         return
     if player.player_type != "promoter" or not player.federation_id:
         raise ValueError("Scenarios are played as a promoter")
-    fed = db.get(GameFederationDB, player.federation_id)
+    fed = await db.get(GameFederationDB, player.federation_id)
     fed.budget = scenario.start_budget
     fed.prestige = scenario.start_prestige
-    db.flush()
+    await db.flush()
     state["federation_id"] = fed.id
-    state["baseline"] = _value(db, world, fed, scenario.kind)
+    state["baseline"] = await _value(db, world, fed, scenario.kind)
     _save(world, state)
 
 
@@ -144,7 +145,7 @@ def _fans(fed: GameFederationDB) -> int:
         return 0
 
 
-def _value(db: Session, world: WorldDB, fed: GameFederationDB, kind: str) -> float:
+async def _value(db: AsyncSession, world: WorldDB, fed: GameFederationDB, kind: str) -> float:
     if kind == "budget":
         return round(float(fed.budget or 0), 2)
     if kind == "prestige":
@@ -152,17 +153,10 @@ def _value(db: Session, world: WorldDB, fed: GameFederationDB, kind: str) -> flo
     if kind == "fans_multiple":
         return float(_fans(fed))
     if kind == "prestige_rank":
-        higher = db.query(GameFederationDB).filter(
-            GameFederationDB.world_id == world.id, GameFederationDB.id != fed.id,
-            GameFederationDB.prestige >= (fed.prestige or 0),
-        ).count()
+        higher = (await db.scalar(select(func.count()).select_from(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.id != fed.id, GameFederationDB.prestige >= (fed.prestige or 0))) or 0)
         return float(higher + 1)
     if kind == "star":
-        top = db.query(GameWrestlerDB.popularity).join(
-            ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
-        ).filter(
-            ContractDB.federation_id == fed.id, ContractDB.status == "active",
-        ).order_by(GameWrestlerDB.popularity.desc()).first()
+        top = (await db.execute(select(GameWrestlerDB.popularity).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == fed.id, ContractDB.status == "active").order_by(GameWrestlerDB.popularity.desc()))).first()
         return float(top[0] if top and top[0] is not None else 0)
     raise ValueError(f"Unknown goal: {kind}")
 
@@ -192,14 +186,14 @@ def _fraction(state: Dict[str, Any], current: float) -> float:
     return max(0.0, min(1.0, (current - baseline) / (target - baseline)))
 
 
-def progress(db: Session, world: WorldDB) -> Optional[Dict[str, Any]]:
+async def progress(db: AsyncSession, world: WorldDB) -> Optional[Dict[str, Any]]:
     """Where the scenario stands, or None if the world has none."""
     state = _state(world)
     if not state:
         return None
     scenario = get(state.get("id"))
-    fed = db.get(GameFederationDB, state["federation_id"]) if state.get("federation_id") else None
-    current = _value(db, world, fed, state["kind"]) if fed is not None else None
+    fed = await db.get(GameFederationDB, state["federation_id"]) if state.get("federation_id") else None
+    current = await _value(db, world, fed, state["kind"]) if fed is not None else None
     today = world.current_game_date
     days_left = max(0, (datetime.strptime(state["deadline"], "%Y-%m-%d")
                         - datetime.strptime(today, "%Y-%m-%d")).days)
@@ -213,16 +207,16 @@ def progress(db: Session, world: WorldDB) -> Optional[Dict[str, Any]]:
     }
 
 
-def check(db: Session, world: WorldDB, today: str) -> Optional[str]:
+async def check(db: AsyncSession, world: WorldDB, today: str) -> Optional[str]:
     """Settle the scenario if today decides it. Returns a line for the day's feed, or None."""
     state = _state(world)
     if not state or state.get("status") != ACTIVE or not state.get("federation_id"):
         return None
-    fed = db.get(GameFederationDB, state["federation_id"])
+    fed = await db.get(GameFederationDB, state["federation_id"])
     if fed is None:
         return None
     scenario = get(state.get("id"))
-    current = _value(db, world, fed, state["kind"])
+    current = await _value(db, world, fed, state["kind"])
     if _met(state, current):
         state.update(status=WON, finished_on=today,
                      result=f"{fed.name} did it: {state['goal'].lower()} by {today}.")

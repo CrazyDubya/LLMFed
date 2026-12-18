@@ -10,8 +10,8 @@ import random
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional
 
-from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from game_service.booking_vision_service import PUSH_TIERS, generate_federation_vision
 from game_service.lifecycle_constants import (
@@ -31,6 +31,7 @@ from models.game_models import (
     WorldDB,
     WrestlerPushDB,
 )
+from sqlalchemy import delete, select
 
 TIER_LABELS = {
     "main_event": "Main event",
@@ -64,18 +65,13 @@ def _isolated_random() -> Iterator[None]:
         random.setstate(state)
 
 
-def get_vision(db: Session, federation_id: str) -> Optional[BookingVisionDB]:
-    return db.query(BookingVisionDB).filter(BookingVisionDB.federation_id == federation_id).first()
+async def get_vision(db: AsyncSession, federation_id: str) -> Optional[BookingVisionDB]:
+    return (await db.scalars(select(BookingVisionDB).where(BookingVisionDB.federation_id == federation_id))).first()
 
 
-def roster(db: Session, federation: GameFederationDB) -> List[GameWrestlerDB]:
+async def roster(db: AsyncSession, federation: GameFederationDB) -> List[GameWrestlerDB]:
     """Everyone under an active contract, injured wrestlers included."""
-    return db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
-        ContractDB.federation_id == federation.id,
-        ContractDB.world_id == federation.world_id,
-        ContractDB.status == "active",
-        GameWrestlerDB.is_active.is_(True),
-    ).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id).all()
+    return list((await db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == federation.id, ContractDB.world_id == federation.world_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True)).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id))).all())
 
 
 def _log(vision: BookingVisionDB, game_date: Optional[str], change: str, reason: str) -> None:
@@ -89,25 +85,24 @@ def _placed(vision: BookingVisionDB) -> Dict[str, str]:
     return {wid: tier for tier, ids in (vision.push_tiers or {}).items() for wid in (ids or [])}
 
 
-def draft_vision(db: Session, federation: GameFederationDB, game_date: Optional[str],
+async def draft_vision(db: AsyncSession, federation: GameFederationDB, game_date: Optional[str],
                  *, reason: str) -> BookingVisionDB:
     """(Re)draft a suggested plan from the current roster, replacing any old one."""
-    old = get_vision(db, federation.id)
+    old = await get_vision(db, federation.id)
     old_log = list(old.adaptation_log or []) if old else []
     if old is not None:
-        db.delete(old)
-    db.query(WrestlerPushDB).filter(WrestlerPushDB.federation_id == federation.id).delete(
-        synchronize_session=False)
-    db.flush()
+        await db.delete(old)
+    (await db.execute(delete(WrestlerPushDB).where(WrestlerPushDB.federation_id == federation.id).execution_options(synchronize_session=False))).rowcount
+    await db.flush()
     with _isolated_random():
-        vision = generate_federation_vision(db, federation, roster(db, federation))
+        vision = await generate_federation_vision(db, federation, await roster(db, federation))
     vision.adaptation_log = old_log
     _log(vision, game_date, reason, "drafted")
-    db.flush()
+    await db.flush()
     return vision
 
 
-def sync_player_vision(db: Session, federation: GameFederationDB, game_date: Optional[str]) -> List[str]:
+async def sync_player_vision(db: AsyncSession, federation: GameFederationDB, game_date: Optional[str]) -> List[str]:
     """Make sure a player federation has a plan that covers its roster.
 
     Drafts the plan if there is none, redrafts it the first time the roster
@@ -117,16 +112,16 @@ def sync_player_vision(db: Session, federation: GameFederationDB, game_date: Opt
     """
     if federation.is_npc:
         return []
-    vision = get_vision(db, federation.id)
-    wrestlers = roster(db, federation)
+    vision = await get_vision(db, federation.id)
+    wrestlers = await roster(db, federation)
     if vision is None:
         size = len(wrestlers)
-        draft_vision(db, federation, game_date,
+        await draft_vision(db, federation, game_date,
                      reason=f"Suggested plan drafted for a roster of {size}")
         return [f"Suggested creative plan drafted for a roster of {size}"] if size else []
     placed = _placed(vision)
     if not placed and len(wrestlers) >= VISION_MIN_ROSTER:
-        draft_vision(db, federation, game_date,
+        await draft_vision(db, federation, game_date,
                      reason=f"Roster reached {len(wrestlers)}; suggested plan redrafted")
         return [f"Roster reached {len(wrestlers)}, so a suggested creative plan is ready"]
     if not placed:
@@ -134,7 +129,7 @@ def sync_player_vision(db: Session, federation: GameFederationDB, game_date: Opt
     on_roster = {w.id for w in wrestlers}
     for wrestler in wrestlers:
         if wrestler.id not in placed:
-            _set_tier(db, federation, vision, wrestler, DEFAULT_TIER, game_date,
+            await _set_tier(db, federation, vision, wrestler, DEFAULT_TIER, game_date,
                       change=f"{wrestler.name} penciled in at {TIER_LABELS[DEFAULT_TIER].lower()} after signing",
                       reason="signing")
     gone = [wid for wid in placed if wid not in on_roster]
@@ -142,16 +137,14 @@ def sync_player_vision(db: Session, federation: GameFederationDB, game_date: Opt
         tiers = {tier: [wid for wid in ids if wid in on_roster] for tier, ids in (vision.push_tiers or {}).items()}
         vision.push_tiers = tiers
         flag_modified(vision, "push_tiers")
-    db.flush()
+    await db.flush()
     return []
 
 
 # -- Push tiers ------------------------------------------------------------------
 
-def _push_row(db: Session, federation: GameFederationDB, wrestler_id: str) -> WrestlerPushDB:
-    push = db.query(WrestlerPushDB).filter(
-        WrestlerPushDB.federation_id == federation.id, WrestlerPushDB.wrestler_id == wrestler_id,
-    ).first()
+async def _push_row(db: AsyncSession, federation: GameFederationDB, wrestler_id: str) -> WrestlerPushDB:
+    push = (await db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == federation.id, WrestlerPushDB.wrestler_id == wrestler_id))).first()
     if push is None:
         push = WrestlerPushDB(world_id=federation.world_id, federation_id=federation.id,
                               wrestler_id=wrestler_id, push_tier=DEFAULT_TIER, weeks_at_tier=0)
@@ -159,7 +152,7 @@ def _push_row(db: Session, federation: GameFederationDB, wrestler_id: str) -> Wr
     return push
 
 
-def _set_tier(db: Session, federation: GameFederationDB, vision: BookingVisionDB,
+async def _set_tier(db: AsyncSession, federation: GameFederationDB, vision: BookingVisionDB,
               wrestler: GameWrestlerDB, tier: str, game_date: Optional[str], *, change: str,
               reason: str = "promoter") -> None:
     old = _placed(vision).get(wrestler.id)
@@ -168,7 +161,7 @@ def _set_tier(db: Session, federation: GameFederationDB, vision: BookingVisionDB
     vision.push_tiers = tiers
     flag_modified(vision, "push_tiers")
 
-    push = _push_row(db, federation, wrestler.id)
+    push = await _push_row(db, federation, wrestler.id)
     if old in PUSH_TIERS and old != tier:
         push.direction = "rising" if PUSH_TIERS.index(tier) < PUSH_TIERS.index(old) else "cooling_off"
     elif push.direction is None:
@@ -181,10 +174,10 @@ def _set_tier(db: Session, federation: GameFederationDB, vision: BookingVisionDB
 
 # -- Title pipelines ---------------------------------------------------------------
 
-def add_title_challenger(db: Session, federation_id: str, championship_id: str, wrestler_id: str,
+async def add_title_challenger(db: AsyncSession, federation_id: str, championship_id: str, wrestler_id: str,
                          game_date: Optional[str]) -> bool:
     """Put a wrestler at the front of a title's next-challenger list (a granted title shot)."""
-    vision = get_vision(db, federation_id)
+    vision = await get_vision(db, federation_id)
     if vision is None or not championship_id:
         return False
     pipelines = {k: dict(v or {}) for k, v in (vision.title_pipelines or {}).items()}
@@ -193,10 +186,10 @@ def add_title_challenger(db: Session, federation_id: str, championship_id: str, 
     pipeline["next_challengers"] = ([wrestler_id] + challengers)[:VISION_MAX_NEXT_CHALLENGERS]
     vision.title_pipelines = pipelines
     flag_modified(vision, "title_pipelines")
-    name = db.query(GameWrestlerDB.name).filter(GameWrestlerDB.id == wrestler_id).scalar() or "A wrestler"
+    name = await db.scalar(select(GameWrestlerDB.name).where(GameWrestlerDB.id == wrestler_id)) or "A wrestler"
     _log(vision, game_date, f"{name} moved to the front of the title line after a granted title shot",
          "title_shot")
-    db.flush()
+    await db.flush()
     return True
 
 
@@ -226,28 +219,27 @@ def _drift_message(name: str, tier: str, popularity: int, kind: str) -> str:
 
 # -- Reading -------------------------------------------------------------------
 
-def _upcoming_ppvs(db: Session, federation: GameFederationDB, today: Optional[str]) -> List[PPVEventDB]:
-    query = db.query(PPVEventDB).filter(
+async def _upcoming_ppvs(db: AsyncSession, federation: GameFederationDB, today: Optional[str]) -> List[PPVEventDB]:
+    stmt = select(PPVEventDB).where(
         PPVEventDB.federation_id == federation.id, PPVEventDB.is_completed.is_(False),
     )
     if today:
-        query = query.filter(PPVEventDB.scheduled_date >= today)
-    return query.order_by(PPVEventDB.scheduled_date).all()
+        stmt = stmt.where(PPVEventDB.scheduled_date >= today)
+    return list((await db.scalars(stmt.order_by(PPVEventDB.scheduled_date))).all())
 
 
-def serialize(db: Session, federation: GameFederationDB, vision: BookingVisionDB,
+async def serialize(db: AsyncSession, federation: GameFederationDB, vision: BookingVisionDB,
               today: Optional[str]) -> Dict[str, Any]:
-    wrestlers = roster(db, federation)
+    wrestlers = await roster(db, federation)
     by_id = {w.id: w for w in wrestlers}
-    pushes = {p.wrestler_id: p for p in db.query(WrestlerPushDB).filter(
-        WrestlerPushDB.federation_id == federation.id)}
+    pushes = {p.wrestler_id: p for p in await db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == federation.id))}
     names = {w.id: w.name for w in wrestlers}
 
-    def name_of(wid: Optional[str]) -> Optional[str]:
+    async def name_of(wid: Optional[str]) -> Optional[str]:
         if not wid:
             return None
         if wid not in names:
-            names[wid] = db.query(GameWrestlerDB.name).filter(GameWrestlerDB.id == wid).scalar()
+            names[wid] = await db.scalar(select(GameWrestlerDB.name).where(GameWrestlerDB.id == wid))
         return names[wid]
 
     tiers, warnings = [], []
@@ -279,26 +271,24 @@ def serialize(db: Session, federation: GameFederationDB, vision: BookingVisionDB
         })
 
     trajectories = [
-        {"wrestler_id": wid, "name": name_of(wid), **{k: t.get(k) for k in
+        {"wrestler_id": wid, "name": await name_of(wid), **{k: t.get(k) for k in
                                                        ("direction", "target_tier", "notes", "status")}}
         for wid, t in (vision.trajectories or {}).items() if wid in by_id and isinstance(t, dict)
     ]
 
     pipelines = []
     pipeline_data = vision.title_pipelines or {}
-    for champ in db.query(ChampionshipDB).filter(
-            ChampionshipDB.federation_id == federation.id, ChampionshipDB.is_active.is_(True),
-    ).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.name):
+    for champ in await db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == federation.id, ChampionshipDB.is_active.is_(True)).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.name)):
         data = pipeline_data.get(champ.id) or {}
         pipelines.append({
             "championship_id": champ.id, "name": champ.name, "is_tag_team": bool(champ.is_tag_team),
-            "holder_id": champ.current_holder_id, "holder_name": name_of(champ.current_holder_id),
+            "holder_id": champ.current_holder_id, "holder_name": await name_of(champ.current_holder_id),
             "planned_reign_weeks": data.get("planned_reign_weeks"),
-            "next_challengers": [{"id": wid, "name": name_of(wid)}
+            "next_challengers": [{"id": wid, "name": await name_of(wid)}
                                  for wid in (data.get("next_challengers") or []) if wid in by_id],
         })
 
-    ppvs = _upcoming_ppvs(db, federation, today)
+    ppvs = await _upcoming_ppvs(db, federation, today)
     ppv_by_id = {p.id: p for p in ppvs}
     planned = []
     for i, entry in enumerate(vision.planned_storylines or []):
@@ -307,7 +297,7 @@ def serialize(db: Session, federation: GameFederationDB, vision: BookingVisionDB
         ppv = ppv_by_id.get(entry.get("target_ppv_id") or "")
         planned.append({
             "index": i, "type": entry.get("type"), "status": entry.get("status"), "notes": entry.get("notes"),
-            "wrestlers": [{"id": wid, "name": name_of(wid)} for wid in entry.get("wrestler_ids") or []],
+            "wrestlers": [{"id": wid, "name": await name_of(wid)} for wid in entry.get("wrestler_ids") or []],
             "target_ppv_id": entry.get("target_ppv_id"),
             "target_ppv_name": ppv.name if ppv else None,
             "target_ppv_date": ppv.scheduled_date if ppv else None,
@@ -331,9 +321,9 @@ def serialize(db: Session, federation: GameFederationDB, vision: BookingVisionDB
     }
 
 
-def public_identity(db: Session, federation: GameFederationDB) -> Dict[str, Any]:
+async def public_identity(db: AsyncSession, federation: GameFederationDB) -> Dict[str, Any]:
     """What a rival may see: the federation's identity and long-term goal, nothing else."""
-    vision = get_vision(db, federation.id)
+    vision = await get_vision(db, federation.id)
     return {
         "federation_id": federation.id,
         "name": federation.name,
@@ -355,7 +345,7 @@ def _text(value: Any, field: str) -> Optional[str]:
     return value or None
 
 
-def update_vision(db: Session, federation: GameFederationDB, vision: BookingVisionDB,
+async def update_vision(db: AsyncSession, federation: GameFederationDB, vision: BookingVisionDB,
                   changes: Dict[str, Any], today: Optional[str]) -> None:
     """Apply the promoter's edits. Everything is checked before anything changes.
 
@@ -366,7 +356,7 @@ def update_vision(db: Session, federation: GameFederationDB, vision: BookingVisi
     - ``title_pipelines``: {championship_id: {next_challengers: [ids], planned_reign_weeks}}
     - ``planned_storylines``: the full list of {wrestler_ids, type, status, notes, target_ppv_id}
     """
-    wrestlers = {w.id: w for w in roster(db, federation)}
+    wrestlers = {w.id: w for w in await roster(db, federation)}
 
     def on_roster(wid: Any, field: str) -> str:
         if not isinstance(wid, str) or wid not in wrestlers:
@@ -417,10 +407,7 @@ def update_vision(db: Session, federation: GameFederationDB, vision: BookingVisi
         if not isinstance(pipelines, dict):
             raise ValueError("title_pipelines must map championship ids to pipelines")
         for champ_id, data in pipelines.items():
-            champ = db.query(ChampionshipDB).filter(
-                ChampionshipDB.id == champ_id, ChampionshipDB.federation_id == federation.id,
-                ChampionshipDB.is_active.is_(True),
-            ).first()
+            champ = (await db.scalars(select(ChampionshipDB).where(ChampionshipDB.id == champ_id, ChampionshipDB.federation_id == federation.id, ChampionshipDB.is_active.is_(True)))).first()
             if champ is None:
                 raise ValueError(f"title_pipelines: {champ_id!r} isn't one of your active titles")
             if not isinstance(data, dict):
@@ -445,7 +432,7 @@ def update_vision(db: Session, federation: GameFederationDB, vision: BookingVisi
     if storylines is not None:
         if not isinstance(storylines, list) or len(storylines) > MAX_PLANNED_STORYLINES:
             raise ValueError(f"planned_storylines must be a list of up to {MAX_PLANNED_STORYLINES}")
-        ppv_ids = {p.id for p in _upcoming_ppvs(db, federation, today)}
+        ppv_ids = {p.id for p in await _upcoming_ppvs(db, federation, today)}
         cleaned = []
         for entry in storylines:
             if not isinstance(entry, dict):
@@ -477,7 +464,7 @@ def update_vision(db: Session, federation: GameFederationDB, vision: BookingVisi
             old = _placed(vision).get(key)
             if old != value:
                 before = TIER_LABELS.get(old, "unplaced").lower()
-                _set_tier(db, federation, vision, w, value, today,
+                await _set_tier(db, federation, vision, w, value, today,
                           change=f"{w.name} moved from {before} to {TIER_LABELS[value].lower()}")
         elif kind == "trajectory":
             trajs = dict(vision.trajectories or {})
@@ -499,8 +486,8 @@ def update_vision(db: Session, federation: GameFederationDB, vision: BookingVisi
             vision.planned_storylines = value
             flag_modified(vision, "planned_storylines")
     if plan:
-        db.flush()
+        await db.flush()
 
 
-def current_date(db: Session, world_id: str) -> Optional[str]:
-    return db.query(WorldDB.current_game_date).filter(WorldDB.id == world_id).scalar()
+async def current_date(db: AsyncSession, world_id: str) -> Optional[str]:
+    return await db.scalar(select(WorldDB.current_game_date).where(WorldDB.id == world_id))

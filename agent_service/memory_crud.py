@@ -5,7 +5,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.db_models import (
     Tier9ImmutableDB,
@@ -14,8 +15,8 @@ from models.db_models import (
 )
 
 
-def record_tier9_immutable(
-    db: Session,
+async def record_tier9_immutable(
+    db: AsyncSession,
     federation_id: str,
     card_id: str,
     card_date: date,
@@ -30,9 +31,9 @@ def record_tier9_immutable(
     """
     # Resolve attendance from CardRevenueDB if not passed
     if attendance is None:
-        rev = db.query(CardRevenueDB).filter(
-            CardRevenueDB.card_id == card_id
-        ).first()
+        rev = (await db.scalars(
+            select(CardRevenueDB).where(CardRevenueDB.card_id == card_id)
+        )).first()
         attendance = rev.attendance if rev else 0
 
     match_records: List[Dict[str, Any]] = []
@@ -49,15 +50,14 @@ def record_tier9_immutable(
         })
         if mr.get("title_changed") and mr.get("title_id") and mr.get("winner_id"):
             # Previous champion: reign that just ended for this title
-            prev_reign = (
-                db.query(ReignDB)
-                .filter(
+            prev_reign = (await db.scalars(
+                select(ReignDB)
+                .where(
                     ReignDB.title_id == mr["title_id"],
                     ReignDB.end_date.isnot(None),
                 )
                 .order_by(ReignDB.end_date.desc())
-                .first()
-            )
+            )).first()
             prev_champ = prev_reign.champion_id if prev_reign else None
             title_changes.append({
                 "title_id": mr["title_id"],
@@ -78,24 +78,26 @@ def record_tier9_immutable(
     db.add(row)
 
 
-def get_tier9_records(
-    db: Session,
+async def get_tier9_records(
+    db: AsyncSession,
     federation_id: str,
     since: Optional[date] = None,
     until: Optional[date] = None,
     limit: int = 500,
 ) -> List[Dict[str, Any]]:
     """Return Tier 9 immutable records for a federation, optionally filtered by date."""
-    q = db.query(Tier9ImmutableDB).filter(
+    stmt = select(Tier9ImmutableDB).where(
         Tier9ImmutableDB.federation_id == federation_id
     )
     if since:
         since_dt = datetime.combine(since, datetime.min.time(), tzinfo=timezone.utc)
-        q = q.filter(Tier9ImmutableDB.card_date >= since_dt)
+        stmt = stmt.where(Tier9ImmutableDB.card_date >= since_dt)
     if until:
         until_dt = datetime.combine(until, datetime.max.time(), tzinfo=timezone.utc)
-        q = q.filter(Tier9ImmutableDB.card_date <= until_dt)
-    rows = q.order_by(Tier9ImmutableDB.card_date.desc()).limit(limit).all()
+        stmt = stmt.where(Tier9ImmutableDB.card_date <= until_dt)
+    rows = (await db.scalars(
+        stmt.order_by(Tier9ImmutableDB.card_date.desc()).limit(limit)
+    )).all()
     return [
         {
             "card_id": r.card_id,
@@ -109,8 +111,8 @@ def get_tier9_records(
     ]
 
 
-def recall(
-    db: Session,
+async def recall(
+    db: AsyncSession,
     federation_id: str,
     tier: int = 9,
     *,
@@ -125,7 +127,7 @@ def recall(
     - actor_id: if set, filter to records involving this agent (participant or champion)
     """
     if tier == 9:
-        records = get_tier9_records(db, federation_id, since=since, until=until, limit=limit)
+        records = await get_tier9_records(db, federation_id, since=since, until=until, limit=limit)
         if actor_id:
             filtered = []
             for r in records:
@@ -151,7 +153,7 @@ def recall(
         since = date.today() - timedelta(days=28)
     elif tier == 1 and not since:
         since = date.today() - timedelta(days=365)
-    records = get_tier9_records(db, federation_id, since=since, until=until, limit=limit)
+    records = await get_tier9_records(db, federation_id, since=since, until=until, limit=limit)
     if actor_id:
         filtered = []
         for r in records:
@@ -173,8 +175,8 @@ def recall(
     return records
 
 
-def recall_context_for_prompt(
-    db: Session,
+async def recall_context_for_prompt(
+    db: AsyncSession,
     federation_id: str,
     *,
     actor_id: Optional[str] = None,
@@ -186,7 +188,7 @@ def recall_context_for_prompt(
     tiers = tiers or [9]
     parts = []
     for t in tiers:
-        recs = recall(db, federation_id, tier=t, actor_id=actor_id, limit=50)
+        recs = await recall(db, federation_id, tier=t, actor_id=actor_id, limit=50)
         if not recs:
             continue
         if t == 9:

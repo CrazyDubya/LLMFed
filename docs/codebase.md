@@ -110,7 +110,7 @@ This document provides an overview of the codebase structure, components, and fu
 *   **Key Functions/Classes:**
     *   `DATABASE_URL`: Configuration string for the database connection (reads from env variable or defaults to SQLite).
     *   `engine`: The SQLAlchemy engine instance connected to the database.
-    *   `SessionLocal`: A factory for creating new database session objects.
+    *   `AsyncSessionLocal`: A factory for creating new database session objects.
     *   `init_db()`: Function to create all database tables defined by models inheriting from `Base`.
     *   `get_db()`: A generator function used as a FastAPI dependency to provide a database session to endpoint functions, ensuring the session is closed afterwards.
 *   **Dependencies:**

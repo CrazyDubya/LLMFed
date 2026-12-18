@@ -8,7 +8,6 @@ import logging
 import random
 from typing import List
 
-from sqlalchemy.orm import Session
 
 from models.game_models import (
     GameWrestlerDB, WrestlerStatsDB, GameFederationDB, ContractDB,
@@ -24,16 +23,15 @@ from game_service.lifecycle_constants import (
     CREATIVE_CONTROL_THRESHOLD, CREATIVE_CONTROL_FINISHES,
     CREATIVE_CONTROL_ALTERNATIVES, CREATIVE_CONTROL_DIVISOR,
 )
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
 
-def _active_roster_ids(db: Session, federation_id: str) -> List[str]:
+async def _active_roster_ids(db: AsyncSession, federation_id: str) -> List[str]:
     """Return wrestler IDs with active contracts in a federation."""
-    contracts = db.query(ContractDB).filter(
-        ContractDB.federation_id == federation_id,
-        ContractDB.status == "active",
-    ).all()
+    contracts = list((await db.scalars(select(ContractDB).where(ContractDB.federation_id == federation_id, ContractDB.status == "active"))).all())
     return [c.wrestler_id for c in contracts]
 
 
@@ -50,23 +48,18 @@ def _classify_locker_room_standing(politics: int, work: int, popularity: int) ->
     return "neutral"
 
 
-def update_locker_room_dynamics(db: Session, federation: GameFederationDB, game_date: str):
+async def update_locker_room_dynamics(db: AsyncSession, federation: GameFederationDB, game_date: str):
     """Weekly locker room standing/influence calculation and morale contagion."""
-    wrestler_ids = _active_roster_ids(db, federation.id)
+    wrestler_ids = await _active_roster_ids(db, federation.id)
     if not wrestler_ids:
         return
 
-    wrestlers = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id.in_(wrestler_ids),
-        GameWrestlerDB.is_active,
-    ).all()
+    wrestlers = list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids), GameWrestlerDB.is_active))).all())
     if not wrestlers:
         return
 
     stats_by_wrestler = {}
-    for stats in db.query(WrestlerStatsDB).filter(
-        WrestlerStatsDB.wrestler_id.in_([w.id for w in wrestlers]),
-    ).all():
+    for stats in list((await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id.in_([w.id for w in wrestlers])))).all()):
         stats_by_wrestler.setdefault(stats.wrestler_id, stats)
 
     leaders = []
@@ -105,7 +98,7 @@ def update_locker_room_dynamics(db: Session, federation: GameFederationDB, game_
                 w.morale = max(0, (w.morale or 50) - toxic_count)
 
 
-def apply_politics_to_booking(db: Session, wrestler: GameWrestlerDB,
+def apply_politics_to_booking(db: AsyncSession, wrestler: GameWrestlerDB,
                               planned_finish: str) -> str:
     """Creative control: high-influence veterans may refuse clean losses.
     Returns potentially modified finish type."""

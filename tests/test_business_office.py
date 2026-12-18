@@ -1,12 +1,11 @@
 """The business office: ticket prices, production, TV talks with a network, and sponsors."""
 
+from tests.conftest import make_test_async_engine
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from agent_service.database import get_db_sync
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
 from game_service import business_office, llm_policy
@@ -19,22 +18,23 @@ OWNER, RIVAL = "owner", "rival"
 
 
 @pytest.fixture
-def api(monkeypatch):
+async def api(monkeypatch):
     monkeypatch.setenv("LLMFED_LEAGUE_CLOCK", "off")
     monkeypatch.setenv("LLMFED_USE_LLM", "false")
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    sessions = sessionmaker(bind=engine, autoflush=False)
-    with sessions.begin() as db:
+    engine = make_test_async_engine()
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    async with sessions.begin() as db:
         for uid in (OWNER, RIVAL):
             db.add(UserDB(id=uid, username=uid, email=f"{uid}@example.test", password_hash="unused"))
 
-    def get_db():
-        with sessions() as db:
+    async def _override_get_db():
+        async with sessions() as db:
             yield db
 
     who = {"id": OWNER}
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, get_db)
+    monkeypatch.setitem(app.dependency_overrides, get_db, _override_get_db)
     monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(user_id=who["id"]))
     try:
         with TestClient(app, base_url="http://localhost", raise_server_exceptions=False) as client:
@@ -43,7 +43,7 @@ def api(monkeypatch):
                 return client
             yield as_user, sessions
     finally:
-        engine.dispose()
+        await engine.dispose()
 
 
 def _world(as_user, user=OWNER, seed=5):
@@ -75,33 +75,33 @@ def test_the_office_belongs_to_its_promoter_alone(api):
     assert as_user(RIVAL).post(f"/game/federations/{fid}/business/tv", json={"move": "open"}).status_code == 403
 
 
-def test_ticket_prices_trade_seats_for_money(api):
+async def test_ticket_prices_trade_seats_for_money(api):
     as_user, sessions = api
     wid, fid = _world(as_user)
     from game_service import viewership_service as vs
 
-    with sessions() as db:
-        fed = db.get(GameFederationDB, fid)
+    async with sessions() as db:
+        fed = await db.get(GameFederationDB, fid)
         show = ShowDB(world_id=wid, federation_id=fid, name="Test", show_type="weekly", game_date="2025-01-01",
                       capacity=5000)
         fed.prestige = 40  # leave room above and below the fill rate
 
-        def gate():
+        async def gate():
             import random
             random.seed(1)
-            return vs.calculate_attendance(db, show, fed, 50.0)
+            return await vs.calculate_attendance(db, show, fed, 50.0)
 
-        standard = gate()
-        business_office.set_levers(db, fed, "cheap", None)
-        cheap = gate()
-        business_office.set_levers(db, fed, "premium", None)
-        premium = gate()
+        standard = await gate()
+        await business_office.set_levers(db, fed, "cheap", None)
+        cheap = await gate()
+        await business_office.set_levers(db, fed, "premium", None)
+        premium = await gate()
 
     assert cheap[0] > standard[0] > premium[0]  # seats filled
     assert cheap[1] < standard[1] < premium[1]  # price per head
 
 
-def test_lavish_production_lifts_a_show_and_costs_money_each_sunday(api):
+async def test_lavish_production_lifts_a_show_and_costs_money_each_sunday(api):
     as_user, sessions = api
     wid, fid = _world(as_user)
     assert as_user(OWNER).put(f"/game/federations/{fid}/business/levers",
@@ -109,17 +109,17 @@ def test_lavish_production_lifts_a_show_and_costs_money_each_sunday(api):
     bad = as_user(OWNER).put(f"/game/federations/{fid}/business/levers", json={"ticket_level": "free"})
     assert bad.status_code == 422
 
-    with sessions() as db:
-        assert business_office.production_lift(db, fid) == 0.2
-        world = db.get(WorldDB, wid)
-        fed = db.get(GameFederationDB, fid)
-        extra = business_office.settle_week(db, world, fed, salaries=1000, operations=5000, shows_net=0)
+    async with sessions() as db:
+        assert await business_office.production_lift(db, fid) == 0.2
+        world = await db.get(WorldDB, wid)
+        fed = await db.get(GameFederationDB, fid)
+        extra = await business_office.settle_week(db, world, fed, salaries=1000, operations=5000, shows_net=0)
         assert extra == {"income": 0, "expense": 9000.0}
-        sheet = business_office.row(db, fid).last_week
+        sheet = (await business_office.row(db, fid)).last_week
         assert sheet["costs"]["production"] == 9000.0 and sheet["net"] == -15000.0
 
 
-def test_tv_talks_open_counter_and_sign(api):
+async def test_tv_talks_open_counter_and_sign(api):
     as_user, sessions = api
     wid, fid = _world(as_user)
     tv = f"/game/federations/{fid}/business/tv"
@@ -141,9 +141,9 @@ def test_tv_talks_open_counter_and_sign(api):
         signed = countered
     deal = signed["tv_contract"]
     assert deal["weekly_fee"] >= offer and deal["days_left"] == business_office.CONTRACT_DAYS
-    with sessions() as db:
-        assert db.get(GameFederationDB, fid).tv_deal_value == deal["weekly_fee"]
-        assert business_office.has_contract(db, fid)
+    async with sessions() as db:
+        assert (await db.get(GameFederationDB, fid)).tv_deal_value == deal["weekly_fee"]
+        assert await business_office.has_contract(db, fid)
 
 
 def test_greedy_asks_end_talks_and_the_networks_wait(api):
@@ -159,44 +159,44 @@ def test_greedy_asks_end_talks_and_the_networks_wait(api):
     assert again.status_code == 409
 
 
-def test_three_weak_ratings_trigger_the_clause(api):
+async def test_three_weak_ratings_trigger_the_clause(api):
     as_user, sessions = api
     wid, fid = _world(as_user)
     tv = f"/game/federations/{fid}/business/tv"
     as_user(OWNER).post(tv, json={"move": "open"})
     fee = as_user(OWNER).post(tv, json={"move": "accept"}).json()["tv_contract"]["weekly_fee"]
 
-    with sessions() as db:
-        world = db.get(WorldDB, wid)
-        fed = db.get(GameFederationDB, fid)
+    async with sessions() as db:
+        world = await db.get(WorldDB, wid)
+        fed = await db.get(GameFederationDB, fid)
         for i in range(3):
             db.add(ShowDB(world_id=wid, federation_id=fid, name=f"Flop {i}", show_type="weekly",
                           game_date=f"2099-01-0{i + 1}", is_completed=True, tv_rating=0.1, overall_rating=1.0))
-        db.flush()
+        await db.flush()
         notes = []
-        business_office.settle_week(db, world, fed, salaries=0, operations=0, shows_net=0, notify=notes.append)
-        contract = business_office.row(db, fid).tv_contract
+        await business_office.settle_week(db, world, fed, salaries=0, operations=0, shows_net=0, notify=notes.append)
+        contract = (await business_office.row(db, fid)).tv_contract
         assert contract["weekly_fee"] == round(fee - round(fee * 0.2, -2), -2)
         assert contract["strikes"] == 0
         assert fed.tv_deal_value == contract["weekly_fee"]
         assert any("ratings clause" in n for n in notes)
 
 
-def test_sponsors_come_with_conditions(api):
+async def test_sponsors_come_with_conditions(api):
     as_user, sessions = api
     wid, fid = _world(as_user)
 
-    with sessions() as db:
-        world = db.get(WorldDB, wid)
-        fed = db.get(GameFederationDB, fid)
-        office = business_office.get_or_create(db, fed)
+    async with sessions() as db:
+        world = await db.get(WorldDB, wid)
+        fed = await db.get(GameFederationDB, fid)
+        office = await business_office.get_or_create(db, fed)
         office.sponsors = [
             {"id": "fam", "name": "Sunny Valley Cereal", "kind": "family", "weekly": 5000, "status": "offered",
              "condition": "No hardcore", "misses": 0},
             {"id": "rat", "name": "Voltage Energy Drink", "kind": "ratings", "weekly": 4000, "status": "offered",
              "condition": "3 stars", "min_rating": 3.0, "misses": 0},
         ]
-        db.commit()
+        await db.commit()
 
     sponsors = f"/game/federations/{fid}/business/sponsors"
     for sid in ("fam", "rat"):
@@ -204,17 +204,17 @@ def test_sponsors_come_with_conditions(api):
     assert as_user(OWNER).post(sponsors, json={"sponsor_id": "fam", "action": "accept"}).status_code == 409
     assert as_user(OWNER).post(sponsors, json={"sponsor_id": "nope", "action": "end"}).status_code == 409
 
-    with sessions() as db:
-        world = db.get(WorldDB, wid)
-        fed = db.get(GameFederationDB, fid)
+    async with sessions() as db:
+        world = await db.get(WorldDB, wid)
+        fed = await db.get(GameFederationDB, fid)
         show = ShowDB(world_id=wid, federation_id=fid, name="Carnage", show_type="weekly", game_date="2099-02-01",
                       is_completed=True, overall_rating=2.0, tv_rating=2.0)
         db.add(show)
-        db.flush()
-        business_office.after_show(db, show, [MatchDB(world_id=wid, match_type="cage")])
-        extra = business_office.settle_week(db, world, fed, salaries=0, operations=0, shows_net=0)
+        await db.flush()
+        await business_office.after_show(db, show, [MatchDB(world_id=wid, match_type="cage")])
+        extra = await business_office.settle_week(db, world, fed, salaries=0, operations=0, shows_net=0)
         assert extra["income"] == 4000  # the family sponsor left before Sunday
-        office = business_office.row(db, fid)
+        office = await business_office.row(db, fid)
         by_id = {s["id"]: s for s in office.sponsors}
         assert by_id["fam"]["status"] == "left"
         assert by_id["rat"]["misses"] == 1 and by_id["rat"]["status"] == "signed"
@@ -222,24 +222,24 @@ def test_sponsors_come_with_conditions(api):
 
         db.add(ShowDB(world_id=wid, federation_id=fid, name="Dull", show_type="weekly", game_date="2099-02-08",
                       is_completed=True, overall_rating=2.1, tv_rating=2.0))
-        db.flush()
-        business_office.settle_week(db, world, fed, salaries=0, operations=0, shows_net=0)
-        by_id = {s["id"]: s for s in business_office.row(db, fid).sponsors}
+        await db.flush()
+        await business_office.settle_week(db, world, fed, salaries=0, operations=0, shows_net=0)
+        by_id = {s["id"]: s for s in (await business_office.row(db, fid)).sponsors}
         assert by_id["rat"]["status"] == "left"
 
 
-def test_an_untouched_office_changes_nothing_about_a_week(api):
+async def test_an_untouched_office_changes_nothing_about_a_week(api):
     as_user, sessions = api
     wid, fid = _world(as_user)
-    with sessions() as db:
-        assert business_office.row(db, fid) is None
-        WorldTicker(db, wid).tick(7)
-        db.commit()
+    async with sessions() as db:
+        assert await business_office.row(db, fid) is None
+        await WorldTicker(db, wid).tick(7)
+        await db.commit()
         # No office was opened, so the ticker made no row and paid nothing extra.
-        assert business_office.row(db, fid) is None
+        assert await business_office.row(db, fid) is None
 
 
-def test_the_exec_line_uses_the_ai_only_when_the_world_allows_it(api, monkeypatch):
+async def test_the_exec_line_uses_the_ai_only_when_the_world_allows_it(api, monkeypatch):
     as_user, sessions = api
     wid, fid = _world(as_user)
     calls = []
@@ -249,8 +249,8 @@ def test_the_exec_line_uses_the_ai_only_when_the_world_allows_it(api, monkeypatc
         return "\"Big number, big expectations.\""
 
     monkeypatch.setattr("game_service.character_agent._llm_call", fake_call)
-    with sessions() as db:
-        fed = db.get(GameFederationDB, fid)
+    async with sessions() as db:
+        fed = await db.get(GameFederationDB, fid)
         line, from_ai = business_office._exec_line(fed, "Blacktop TV", 30000)
         assert not from_ai and calls == []  # LLM is off in tests
         monkeypatch.setattr(llm_policy, "allowed", lambda feature: feature == "business_exec")

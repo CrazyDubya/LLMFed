@@ -1,10 +1,11 @@
 """Salary calculator: weights, morale discounts, noise, bounds and the budget cap."""
 
+from sqlalchemy.ext.asyncio import create_async_engine
 import random
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from game_service import salary_calculator as sc
 from game_service.world_service import create_world
@@ -66,47 +67,48 @@ def test_no_contract_is_more_than_five_percent_of_the_budget():
 
 
 @pytest.fixture
-def db():
-    engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
-    session = sessionmaker(bind=engine)()
+async def db():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    session = async_sessionmaker(bind=engine, expire_on_commit=False)()
     try:
         yield session
     finally:
-        session.close()
-        engine.dispose()
+        await session.close()
+        await engine.dispose()
 
 
-def test_from_db_reads_stats_streak_and_budget(db, monkeypatch):
+async def test_from_db_reads_stats_streak_and_budget(db, monkeypatch):
     monkeypatch.setattr(random, "uniform", lambda a, b: 1.0)
-    world = create_world(db, "Pay", world_config={"seed": 3})
-    fed = db.query(GameFederationDB).filter_by(world_id=world.id).first()
-    wrestler = db.query(GameWrestlerDB).filter_by(world_id=world.id).first()
+    world = await create_world(db, "Pay", world_config={"seed": 3})
+    fed = (await db.scalars(select(GameFederationDB).filter_by(world_id=world.id))).first()
+    wrestler = (await db.scalars(select(GameWrestlerDB).filter_by(world_id=world.id))).first()
     wrestler.popularity, wrestler.morale, wrestler.win_streak = 70, 60, 4
-    stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=wrestler.id).first()
+    stats = (await db.scalars(select(WrestlerStatsDB).filter_by(wrestler_id=wrestler.id))).first()
     stats.power, stats.speed, stats.technical, stats.psychology, stats.charisma = 80, 60, 70, 90, 65
     fed.budget = 10_000_000
-    db.flush()
+    await db.flush()
     expected = sc.calculate_salary(70, 65, 75.0, 0.7, 0, 60, federation_budget=10_000_000)
-    assert sc.calculate_salary_from_db(db, wrestler.id, fed.id) == expected
+    assert await sc.calculate_salary_from_db(db, wrestler.id, fed.id) == expected
 
     fed.budget = 50_000
-    assert sc.calculate_salary_from_db(db, wrestler.id, fed.id) == 2_500
+    assert await sc.calculate_salary_from_db(db, wrestler.id, fed.id) == 2_500
 
 
-def test_from_db_takes_zero_morale_and_popularity_at_face_value(db, monkeypatch):
+async def test_from_db_takes_zero_morale_and_popularity_at_face_value(db, monkeypatch):
     monkeypatch.setattr(random, "uniform", lambda a, b: 1.0)
-    world = create_world(db, "Pay", world_config={"seed": 3})
-    wrestler = db.query(GameWrestlerDB).filter_by(world_id=world.id).first()
+    world = await create_world(db, "Pay", world_config={"seed": 3})
+    wrestler = (await db.scalars(select(GameWrestlerDB).filter_by(world_id=world.id))).first()
     wrestler.morale = 50
     wrestler.popularity = 40
-    db.flush()
-    content = sc.calculate_salary_from_db(db, wrestler.id)
+    await db.flush()
+    content = await sc.calculate_salary_from_db(db, wrestler.id)
     wrestler.morale = 0
-    assert sc.calculate_salary_from_db(db, wrestler.id) < content
+    assert await sc.calculate_salary_from_db(db, wrestler.id) < content
     wrestler.morale, wrestler.popularity = 50, 0
-    assert sc.calculate_salary_from_db(db, wrestler.id) < content
+    assert await sc.calculate_salary_from_db(db, wrestler.id) < content
 
 
-def test_from_db_with_an_unknown_wrestler_offers_the_minimum(db):
-    assert sc.calculate_salary_from_db(db, "nobody") == sc.MIN_SALARY
+async def test_from_db_with_an_unknown_wrestler_offers_the_minimum(db):
+    assert await sc.calculate_salary_from_db(db, "nobody") == sc.MIN_SALARY

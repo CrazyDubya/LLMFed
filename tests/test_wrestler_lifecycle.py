@@ -9,10 +9,11 @@ Group 5: Legacy, Hall of Fame & Nostalgia
 Group 6: Physical Identity, Match Specialization, Conditioning
 """
 
+from sqlalchemy.ext.asyncio import create_async_engine
 import random
 import pytest
-from sqlalchemy import create_engine, event
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import event, func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from models.db_models import Base
 from models.game_models import (
@@ -24,36 +25,37 @@ from models.game_models import (
 
 
 @pytest.fixture
-def db():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    Session = sessionmaker(bind=engine)
+async def db():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    Session = async_sessionmaker(bind=engine, expire_on_commit=False)
     session = Session()
     yield session
-    session.close()
+    await session.close()
 
 
 @pytest.fixture
-def world(db):
+async def world(db):
     w = WorldDB(name="Test", current_game_date="2026-06-15")
     db.add(w)
-    db.flush()
+    await db.flush()
     return w
 
 
 @pytest.fixture
-def federation(db, world):
+async def federation(db, world):
     f = GameFederationDB(
         world_id=world.id, name="Test Fed", short_name="TF",
         prestige=60, is_npc=True,
         ai_personality={"booking_style": "workrate", "risk_tolerance": 50},
     )
     db.add(f)
-    db.flush()
+    await db.flush()
     return f
 
 
-def _make_wrestler(db, world, name="Test Wrestler", age=28, popularity=50,
+async def _make_wrestler(db, world, name="Test Wrestler", age=28, popularity=50,
                    morale=70, alignment="face", **kwargs):
     w = GameWrestlerDB(
         world_id=world.id, name=name, is_npc=True, age=age,
@@ -70,7 +72,7 @@ def _make_wrestler(db, world, name="Test Wrestler", age=28, popularity=50,
         **kwargs,
     )
     db.add(w)
-    db.flush()
+    await db.flush()
     stats = WrestlerStatsDB(
         wrestler_id=w.id,
         power=kwargs.get("power", 60), speed=kwargs.get("speed", 55),
@@ -85,7 +87,7 @@ def _make_wrestler(db, world, name="Test Wrestler", age=28, popularity=50,
         conditioning_level=kwargs.get("conditioning_level", 70),
     )
     db.add(stats)
-    db.flush()
+    await db.flush()
     return w
 
 
@@ -94,43 +96,39 @@ def _make_wrestler(db, world, name="Test Wrestler", age=28, popularity=50,
 # ===========================================================================
 
 class TestAging:
-    def test_age_wrestlers_increments_age(self, db, world):
+    async def test_age_wrestlers_increments_age(self, db, world):
         from game_service.wrestler_lifecycle_service import age_wrestlers
-        w = _make_wrestler(db, world, age=30)
-        age_wrestlers(db, world.id, "2027-01-01")
+        w = await _make_wrestler(db, world, age=30)
+        await age_wrestlers(db, world.id, "2027-01-01")
         assert w.age == 31
         assert w.experience_years == 13  # 30-18 + 1
 
-    def test_stat_decline_past_peak(self, db, world):
+    async def test_stat_decline_past_peak(self, db, world):
         from game_service.wrestler_lifecycle_service import age_wrestlers
-        w = _make_wrestler(db, world, age=35, peak_age=28)
-        stats = db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == w.id
-        ).first()
+        w = await _make_wrestler(db, world, age=35, peak_age=28)
+        stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == w.id))).first()
         old_speed = stats.speed
         old_aerial = stats.aerial
         random.seed(42)
-        age_wrestlers(db, world.id, "2027-01-01")
+        await age_wrestlers(db, world.id, "2027-01-01")
         # Physical stats should have declined
         assert stats.speed <= old_speed
         assert stats.aerial <= old_aerial
 
-    def test_mental_stats_improve_with_age(self, db, world):
+    async def test_mental_stats_improve_with_age(self, db, world):
         from game_service.wrestler_lifecycle_service import age_wrestlers
-        w = _make_wrestler(db, world, age=35, peak_age=28)
-        stats = db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == w.id
-        ).first()
+        w = await _make_wrestler(db, world, age=35, peak_age=28)
+        stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == w.id))).first()
         old_psych = stats.psychology
         # Run aging many times to beat randomness
         random.seed(1)
         for year in range(5):
-            age_wrestlers(db, world.id, f"{2027+year}-01-01")
+            await age_wrestlers(db, world.id, f"{2027+year}-01-01")
         assert stats.psychology >= old_psych
 
-    def test_career_phase_transitions(self, db, world):
+    async def test_career_phase_transitions(self, db, world):
         from game_service.wrestler_lifecycle_service import update_career_phase
-        w = _make_wrestler(db, world, age=20, peak_age=28)
+        w = await _make_wrestler(db, world, age=20, peak_age=28)
         w.experience_years = 1
         update_career_phase(w)
         assert w.career_phase == "rookie"
@@ -154,22 +152,22 @@ class TestAging:
 
 
 class TestRetirement:
-    def test_retirement_pressure_increases_for_declining(self, db, world):
+    async def test_retirement_pressure_increases_for_declining(self, db, world):
         from game_service.wrestler_lifecycle_service import calculate_retirement_pressure
-        w = _make_wrestler(db, world, age=40, career_phase="declining", morale=20)
+        w = await _make_wrestler(db, world, age=40, career_phase="declining", morale=20)
         pressure = calculate_retirement_pressure(w)
         assert pressure >= 25  # declining (10) + low morale (15)
 
-    def test_retirement_pressure_zero_for_prime(self, db, world):
+    async def test_retirement_pressure_zero_for_prime(self, db, world):
         from game_service.wrestler_lifecycle_service import calculate_retirement_pressure
-        w = _make_wrestler(db, world, age=28, career_phase="prime", morale=70)
+        w = await _make_wrestler(db, world, age=28, career_phase="prime", morale=70)
         pressure = calculate_retirement_pressure(w)
         assert pressure == 0
 
-    def test_retirement_ends_contract_and_vacates_title(self, db, world, federation, monkeypatch):
+    async def test_retirement_ends_contract_and_vacates_title(self, db, world, federation, monkeypatch):
         import game_service.world_ticker as ticker_module
         from game_service.world_ticker import WorldTicker
-        champion = _make_wrestler(db, world, name="Old Champ", age=41,
+        champion = await _make_wrestler(db, world, name="Old Champ", age=41,
                                   career_phase="declining", morale=10)
         contract = ContractDB(world_id=world.id, wrestler_id=champion.id,
                               federation_id=federation.id, salary_weekly=5000,
@@ -178,18 +176,18 @@ class TestRetirement:
                               name="World Title", current_holder_id=champion.id,
                               current_reign_start="2026-01-01", defenses=4)
         db.add_all([contract, belt])
-        db.flush()
+        await db.flush()
         reign = ChampionshipHistoryDB(championship_id=belt.id, wrestler_id=champion.id,
                                       reign_start="2026-01-01", defenses=4)
         db.add(reign)
-        db.flush()
+        await db.flush()
         monkeypatch.setattr(ticker_module.random, "random", lambda: 0.0)
         monkeypatch.setattr(ticker_module.random, "uniform", lambda a, b: 0.0)
         ticker = WorldTicker(db, world.id)
 
-        ticker._random_retirement("2026-06-14")
+        await ticker._random_retirement("2026-06-14")
         world.current_game_date = "2026-06-14"  # Sunday: weekly payroll
-        ticker._economy_tick()
+        await ticker._economy_tick()
 
         assert champion.is_active is False
         assert (contract.status, contract.end_date) == ("terminated", "2026-06-14")
@@ -199,15 +197,15 @@ class TestRetirement:
 
 
 class TestRingRust:
-    def test_ring_rust_modifier_no_rust(self, db, world):
+    async def test_ring_rust_modifier_no_rust(self, db, world):
         from game_service.wrestler_lifecycle_service import calculate_ring_rust_modifier
-        w = _make_wrestler(db, world)
+        w = await _make_wrestler(db, world)
         w.ring_rust_days = 7
         assert calculate_ring_rust_modifier(w) == 1.0
 
-    def test_ring_rust_modifier_heavy_rust(self, db, world):
+    async def test_ring_rust_modifier_heavy_rust(self, db, world):
         from game_service.wrestler_lifecycle_service import calculate_ring_rust_modifier
-        w = _make_wrestler(db, world)
+        w = await _make_wrestler(db, world)
         w.ring_rust_days = 200
         mod = calculate_ring_rust_modifier(w)
         assert mod < 1.0
@@ -263,22 +261,20 @@ class TestSpeedStat:
 # ===========================================================================
 
 class TestCareerGoals:
-    def test_goals_created_from_career_goals_field(self, db, world):
+    async def test_goals_created_from_career_goals_field(self, db, world):
         from game_service.wrestler_lifecycle_service import create_wrestler_goals
-        w = _make_wrestler(db, world, career_goals=["become_champion", "earn_respect"])
-        create_wrestler_goals(db, w, "2026-01-01")
-        db.flush()
-        goals = db.query(WrestlerGoalDB).filter(
-            WrestlerGoalDB.wrestler_id == w.id
-        ).all()
+        w = await _make_wrestler(db, world, career_goals=["become_champion", "earn_respect"])
+        await create_wrestler_goals(db, w, "2026-01-01")
+        await db.flush()
+        goals = list((await db.scalars(select(WrestlerGoalDB).where(WrestlerGoalDB.wrestler_id == w.id))).all())
         assert len(goals) == 2
         assert {g.goal_type for g in goals} == {"become_champion", "earn_respect"}
 
-    def test_goal_completed_when_holding_title(self, db, world, federation):
+    async def test_goal_completed_when_holding_title(self, db, world, federation):
         from game_service.wrestler_lifecycle_service import create_wrestler_goals, evaluate_goals
-        w = _make_wrestler(db, world, career_goals=["become_champion"])
-        create_wrestler_goals(db, w, "2026-01-01")
-        db.flush()
+        w = await _make_wrestler(db, world, career_goals=["become_champion"])
+        await create_wrestler_goals(db, w, "2026-01-01")
+        await db.flush()
 
         # Give wrestler a title
         champ = ChampionshipDB(
@@ -286,53 +282,51 @@ class TestCareerGoals:
             name="World Title", current_holder_id=w.id,
         )
         db.add(champ)
-        db.flush()
+        await db.flush()
 
-        completed = evaluate_goals(db, w, "2026-06-15")
+        completed = await evaluate_goals(db, w, "2026-06-15")
         assert "become_champion" in completed
         assert w.satisfaction > 50  # Satisfaction increased
 
     @pytest.mark.parametrize("autoflush", [False, True])
-    def test_thursday_pays_career_goal_only_once(self, db, world, federation, autoflush):
+    async def test_thursday_pays_career_goal_only_once(self, db, world, federation, autoflush):
         from game_service.goal_service import create_wrestler_goals
         from game_service.lifecycle_constants import GOAL_COMPLETE_MORALE_BONUS, GOAL_COMPLETE_SATISFACTION_BONUS
         from game_service.world_ticker import WorldTicker
 
-        wrestler = _make_wrestler(db, world, satisfaction=40)
+        wrestler = await _make_wrestler(db, world, satisfaction=40)
         db.add(ChampionshipDB(
             world_id=world.id, federation_id=federation.id, name="World Title", current_holder_id=wrestler.id,
         ))
         db.autoflush = autoflush
-        create_wrestler_goals(db, wrestler, "2026-06-15")
-        db.commit()
+        await create_wrestler_goals(db, wrestler, "2026-06-15")
+        await db.commit()
         ticker = WorldTicker(db, world.id)
         morale = wrestler.morale + GOAL_COMPLETE_MORALE_BONUS
         satisfaction = wrestler.satisfaction + GOAL_COMPLETE_SATISFACTION_BONUS
         first_thursday = "2026-06-18"
 
-        ticker._lifecycle_weekly(first_thursday)
-        db.commit()
+        await ticker._lifecycle_weekly(first_thursday)
+        await db.commit()
         assert (wrestler.morale, wrestler.satisfaction) == (morale, satisfaction)
         for thursday in ("2026-06-25", "2026-07-02", "2026-07-09"):
-            ticker._lifecycle_weekly(thursday)
-            db.commit()
+            await ticker._lifecycle_weekly(thursday)
+            await db.commit()
 
         assert wrestler.satisfaction == satisfaction
         assert wrestler.morale == morale
-        goals = db.query(WrestlerGoalDB).filter_by(wrestler_id=wrestler.id).all()
+        goals = list((await db.scalars(select(WrestlerGoalDB).filter_by(wrestler_id=wrestler.id))).all())
         assert [(g.goal_type, g.status, g.completed_date) for g in goals] == [
             ("become_champion", "completed", first_thursday),
         ]
-        history = db.query(WrestlerHistoryDB).filter_by(
-            wrestler_id=wrestler.id, event_type="goal_completed",
-        ).all()
+        history = list((await db.scalars(select(WrestlerHistoryDB).filter_by(wrestler_id=wrestler.id, event_type="goal_completed"))).all())
         assert [entry.game_date for entry in history] == [first_thursday]
 
-    def test_thursday_does_not_pay_a_duplicate_already_created(self, db, world, federation):
+    async def test_thursday_does_not_pay_a_duplicate_already_created(self, db, world, federation):
         from game_service.world_ticker import WorldTicker
 
-        wrestler = _make_wrestler(db, world, satisfaction=55)
-        rival = _make_wrestler(db, world, name="Rival", career_goals=[])
+        wrestler = await _make_wrestler(db, world, satisfaction=55)
+        rival = await _make_wrestler(db, world, name="Rival", career_goals=[])
         duplicate = WrestlerGoalDB(wrestler_id=wrestler.id, goal_type="become_champion", set_date="2026-06-25")
         targeted = WrestlerGoalDB(wrestler_id=wrestler.id, goal_type="defeat_rival", target_entity_id=rival.id)
         db.add_all([
@@ -345,22 +339,20 @@ class TestCareerGoals:
             WrestlerGoalDB(wrestler_id=wrestler.id, goal_type="defeat_rival", status="completed"),
             duplicate, targeted,
         ])
-        db.commit()
+        await db.commit()
         db.autoflush = False
         ticker = WorldTicker(db, world.id)
-        ticker._lifecycle_weekly("2026-07-02")
-        db.commit()
+        await ticker._lifecycle_weekly("2026-07-02")
+        await db.commit()
 
         assert wrestler.satisfaction == 55
         assert ticker.events == []
         assert duplicate.status == "abandoned"
         assert targeted.status == "active"
-        assert db.query(WrestlerGoalDB).filter_by(
-            wrestler_id=wrestler.id, goal_type="become_champion", status="completed",
-        ).count() == 1
+        assert (await db.scalar(select(func.count()).select_from(WrestlerGoalDB).filter_by(wrestler_id=wrestler.id, goal_type="become_champion", status="completed")) or 0) == 1
 
     @pytest.mark.parametrize("weekly", [False, True], ids=["direct", "weekly"])
-    def test_ppv_goal_credits_only_last_completed_bout_competitors(self, db, world, federation, weekly):
+    async def test_ppv_goal_credits_only_last_completed_bout_competitors(self, db, world, federation, weekly):
         from game_service.goal_service import evaluate_goals
         from game_service.world_ticker import WorldTicker
 
@@ -370,10 +362,10 @@ class TestCareerGoals:
             game_date=game_date, is_completed=True,
         )
         db.add(show)
-        db.flush()
+        await db.flush()
 
         wrestlers = {
-            name: _make_wrestler(db, world, name=name, career_goals=[])
+            name: await _make_wrestler(db, world, name=name, career_goals=[])
             for name in ("Opener", "Headliner", "Unplayed", "Manager")
         }
         goals = {
@@ -384,7 +376,7 @@ class TestCareerGoals:
         for position, name, played in [(2, "Headliner", True), (1, "Opener", True), (4, "Unplayed", False)]:
             match = MatchDB(world_id=world.id, is_completed=played)
             db.add(match)
-            db.flush()
+            await db.flush()
             db.add_all([
                 ShowSegmentDB(
                     show_id=show.id, match_id=match.id, position=position,
@@ -395,14 +387,14 @@ class TestCareerGoals:
             if name == "Headliner":
                 db.add(MatchParticipantDB(match_id=match.id, wrestler_id=wrestlers["Manager"].id, role="manager"))
         db.add(ShowSegmentDB(show_id=show.id, position=3, segment_type="promo", is_completed=True))
-        db.commit()
+        await db.commit()
         db.autoflush = False
 
         if weekly:
-            WorldTicker(db, world.id)._lifecycle_weekly(game_date)
+            await WorldTicker(db, world.id)._lifecycle_weekly(game_date)
         else:
             for wrestler in wrestlers.values():
-                evaluate_goals(db, wrestler, game_date)
+                await evaluate_goals(db, wrestler, game_date)
 
         assert {name: (goal.status, goal.progress) for name, goal in goals.items()} == {
             "Opener": ("active", 0),
@@ -410,31 +402,28 @@ class TestCareerGoals:
             "Unplayed": ("active", 0),
             "Manager": ("active", 0),
         }
-        db.flush()
-        history = db.query(WrestlerHistoryDB).filter_by(event_type="goal_completed").all()
+        await db.flush()
+        history = list((await db.scalars(select(WrestlerHistoryDB).filter_by(event_type="goal_completed"))).all())
         assert [entry.wrestler_id for entry in history] == [wrestlers["Headliner"].id]
 
-    def test_frustration_grows_when_blocked(self, db, world):
+    async def test_frustration_grows_when_blocked(self, db, world):
         from game_service.wrestler_lifecycle_service import create_wrestler_goals, evaluate_goals
-        w = _make_wrestler(db, world, career_goals=["become_champion"])
-        create_wrestler_goals(db, w, "2026-01-01")
-        db.flush()
+        w = await _make_wrestler(db, world, career_goals=["become_champion"])
+        await create_wrestler_goals(db, w, "2026-01-01")
+        await db.flush()
 
         # No title — frustration should grow
         for _ in range(5):
-            evaluate_goals(db, w, "2026-06-15")
+            await evaluate_goals(db, w, "2026-06-15")
 
-        goal = db.query(WrestlerGoalDB).filter(
-            WrestlerGoalDB.wrestler_id == w.id,
-            WrestlerGoalDB.goal_type == "become_champion",
-        ).first()
+        goal = (await db.scalars(select(WrestlerGoalDB).where(WrestlerGoalDB.wrestler_id == w.id, WrestlerGoalDB.goal_type == "become_champion"))).first()
         assert goal.frustration >= 5
 
-    def test_glass_ceiling_increases_frustration(self, db, world, federation):
+    async def test_glass_ceiling_increases_frustration(self, db, world, federation):
         from game_service.wrestler_lifecycle_service import create_wrestler_goals, evaluate_goals
-        w = _make_wrestler(db, world, career_goals=["become_champion"])
-        create_wrestler_goals(db, w, "2026-01-01")
-        db.flush()
+        w = await _make_wrestler(db, world, career_goals=["become_champion"])
+        await create_wrestler_goals(db, w, "2026-01-01")
+        await db.flush()
 
         # Create push record stuck for 30 weeks
         push = WrestlerPushDB(
@@ -442,27 +431,24 @@ class TestCareerGoals:
             wrestler_id=w.id, push_tier="midcard", weeks_at_tier=30,
         )
         db.add(push)
-        db.flush()
+        await db.flush()
 
-        evaluate_goals(db, w, "2026-06-15")
-        goal = db.query(WrestlerGoalDB).filter(
-            WrestlerGoalDB.wrestler_id == w.id,
-            WrestlerGoalDB.goal_type == "become_champion",
-        ).first()
+        await evaluate_goals(db, w, "2026-06-15")
+        goal = (await db.scalars(select(WrestlerGoalDB).where(WrestlerGoalDB.wrestler_id == w.id, WrestlerGoalDB.goal_type == "become_champion"))).first()
         assert goal.frustration >= 4  # Base 1 + glass ceiling 3
 
-    def test_satisfaction_affects_morale(self, db, world):
+    async def test_satisfaction_affects_morale(self, db, world):
         from game_service.wrestler_lifecycle_service import evaluate_goals, create_wrestler_goals
-        w = _make_wrestler(db, world, satisfaction=20, morale=60,
+        w = await _make_wrestler(db, world, satisfaction=20, morale=60,
                            career_goals=["become_champion"])
-        create_wrestler_goals(db, w, "2026-01-01")
-        db.flush()
+        await create_wrestler_goals(db, w, "2026-01-01")
+        await db.flush()
         old_morale = w.morale
-        evaluate_goals(db, w, "2026-06-15")
+        await evaluate_goals(db, w, "2026-06-15")
         assert w.morale < old_morale  # Low satisfaction drags morale
 
     @pytest.mark.parametrize("weekly", [False, True])
-    def test_goal_evaluation_reuses_pushes(self, db, world, federation, weekly):
+    async def test_goal_evaluation_reuses_pushes(self, db, world, federation, weekly):
         from game_service.goal_service import evaluate_goals
         from game_service.lifecycle_constants import (
             GLASS_CEILING_FRUSTRATION_BONUS, GLASS_CEILING_WEEKS, GOAL_FRUSTRATION_PER_WEEK,
@@ -470,10 +456,10 @@ class TestCareerGoals:
         from game_service.world_ticker import WorldTicker
 
         other_fed = GameFederationDB(world_id=world.id, name="Other Fed", is_active=False)
-        veteran = _make_wrestler(db, world, name="Veteran", career_goals=[])
-        rookie = _make_wrestler(db, world, name="Rookie", career_goals=[])
+        veteran = await _make_wrestler(db, world, name="Veteran", career_goals=[])
+        rookie = await _make_wrestler(db, world, name="Rookie", career_goals=[])
         db.add(other_fed)
-        db.flush()
+        await db.flush()
         db.add_all([
             WrestlerPushDB(world_id=world.id, federation_id=other_fed.id, wrestler_id=veteran.id,
                            push_tier="midcard", weeks_at_tier=GLASS_CEILING_WEEKS + 1),
@@ -484,7 +470,7 @@ class TestCareerGoals:
         main_event = WrestlerGoalDB(wrestler_id=veteran.id, goal_type="make_it_to_main_event")
         rookie_title = WrestlerGoalDB(wrestler_id=rookie.id, goal_type="become_champion")
         db.add_all([title, main_event, rookie_title])
-        db.commit()
+        await db.commit()
         db.autoflush = False
         ticker = WorldTicker(db, world.id)
         push_selects = []
@@ -493,14 +479,14 @@ class TestCareerGoals:
             if statement.startswith("SELECT") and "FROM wrestler_pushes" in statement:
                 push_selects.append(statement)
 
-        event.listen(db.bind, "before_cursor_execute", count_pushes)
+        event.listen(db.bind._proxied, "before_cursor_execute", count_pushes)
         try:
             if weekly:
-                ticker._lifecycle_weekly("2026-06-18")
+                await ticker._lifecycle_weekly("2026-06-18")
             else:
-                assert evaluate_goals(db, veteran, "2026-06-18") == ["make_it_to_main_event"]
+                assert await evaluate_goals(db, veteran, "2026-06-18") == ["make_it_to_main_event"]
         finally:
-            event.remove(db.bind, "before_cursor_execute", count_pushes)
+            event.remove(db.bind._proxied, "before_cursor_execute", count_pushes)
 
         assert len(push_selects) == 1
         assert main_event.status == "completed"
@@ -511,21 +497,21 @@ class TestCareerGoals:
             assert rookie_title.frustration == GOAL_FRUSTRATION_PER_WEEK
 
     @pytest.mark.parametrize("autoflush", [False, True])
-    def test_thursday_loads_goals_once_without_changing_progress(self, db, world, autoflush):
+    async def test_thursday_loads_goals_once_without_changing_progress(self, db, world, autoflush):
         from game_service.world_ticker import WorldTicker
 
-        veteran = _make_wrestler(
+        veteran = await _make_wrestler(
             db, world, name="Veteran", popularity=65, morale=55,
             career_goals=["earn_respect", "prove_myself"],
         )
-        rookie = _make_wrestler(
+        rookie = await _make_wrestler(
             db, world, name="Rookie", popularity=65, career_goals=["prove_myself", "earn_respect"],
         )
-        retired = _make_wrestler(db, world, is_active=False)
+        retired = await _make_wrestler(db, world, is_active=False)
         other_world = WorldDB(name="Other world")
         db.add(other_world)
-        db.flush()
-        outsider = _make_wrestler(db, other_world)
+        await db.flush()
+        outsider = await _make_wrestler(db, other_world)
         blocked = WrestlerGoalDB(wrestler_id=rookie.id, goal_type="unmet", frustration=91)
         excluded = [WrestlerGoalDB(wrestler_id=w.id, goal_type="unmet") for w in (retired, outsider)]
         db.add_all([
@@ -534,7 +520,7 @@ class TestCareerGoals:
             WrestlerGoalDB(wrestler_id=rookie.id, goal_type="earn_respect", status="completed"),
             blocked, *excluded,
         ])
-        db.flush()
+        await db.flush()
         db.autoflush = autoflush
         ticker = WorldTicker(db, world.id)
         goal_selects = []
@@ -543,22 +529,22 @@ class TestCareerGoals:
             if statement.startswith("SELECT") and "FROM wrestler_goals" in statement:
                 goal_selects.append(statement)
 
-        event.listen(db.bind, "before_cursor_execute", count_goals)
+        event.listen(db.bind._proxied, "before_cursor_execute", count_goals)
         try:
-            ticker._lifecycle_weekly("2026-06-18")
+            await ticker._lifecycle_weekly("2026-06-18")
         finally:
-            event.remove(db.bind, "before_cursor_execute", count_goals)
-        db.flush()
+            event.remove(db.bind._proxied, "before_cursor_execute", count_goals)
+        await db.flush()
 
         expected = ["Veteran achieved: prove_myself", "Veteran achieved: earn_respect"]
         if autoflush:
             expected.append("Rookie achieved: prove_myself")
         assert ticker.events == expected
-        assert db.query(WrestlerHistoryDB).filter_by(event_type="goal_completed").count() == len(expected)
+        assert (await db.scalar(select(func.count()).select_from(WrestlerHistoryDB).filter_by(event_type="goal_completed")) or 0) == len(expected)
         assert (veteran.morale, veteran.satisfaction) == (76, 80)
         assert blocked.frustration == 92
         assert [goal.frustration for goal in excluded] == [0, 0]
-        new_goal = db.query(WrestlerGoalDB).filter_by(wrestler_id=rookie.id, set_date="2026-06-18").one()
+        new_goal = (await db.scalars(select(WrestlerGoalDB).filter_by(wrestler_id=rookie.id, set_date="2026-06-18"))).one()
         assert new_goal.goal_type == "prove_myself"
         assert new_goal.status == ("completed" if autoflush else "active")
         assert len(goal_selects) == 1
@@ -569,50 +555,44 @@ class TestCareerGoals:
 # ===========================================================================
 
 class TestBackstagePolitics:
-    def test_creative_influence_calculated(self, db, world, federation):
+    async def test_creative_influence_calculated(self, db, world, federation):
         from game_service.wrestler_lifecycle_service import update_locker_room_dynamics
-        w = _make_wrestler(db, world, popularity=80)
-        stats = db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == w.id
-        ).first()
+        w = await _make_wrestler(db, world, popularity=80)
+        stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == w.id))).first()
         stats.backstage_politics = 80
         db.add(ContractDB(
             world_id=world.id, wrestler_id=w.id,
             federation_id=federation.id, status="active",
             salary_weekly=5000, start_date="2026-01-01",
         ))
-        db.flush()
-        update_locker_room_dynamics(db, federation, "2026-06-15")
+        await db.flush()
+        await update_locker_room_dynamics(db, federation, "2026-06-15")
         assert w.creative_influence > 0
 
-    def test_leader_standing(self, db, world, federation):
+    async def test_leader_standing(self, db, world, federation):
         from game_service.wrestler_lifecycle_service import update_locker_room_dynamics
-        w = _make_wrestler(db, world, popularity=85)
-        stats = db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == w.id
-        ).first()
+        w = await _make_wrestler(db, world, popularity=85)
+        stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == w.id))).first()
         stats.backstage_politics = 90
         db.add(ContractDB(
             world_id=world.id, wrestler_id=w.id,
             federation_id=federation.id, status="active",
             salary_weekly=5000, start_date="2026-01-01",
         ))
-        db.flush()
-        update_locker_room_dynamics(db, federation, "2026-06-15")
+        await db.flush()
+        await update_locker_room_dynamics(db, federation, "2026-06-15")
         assert w.locker_room_standing == "leader"
 
-    def test_toxic_drags_morale(self, db, world, federation):
+    async def test_toxic_drags_morale(self, db, world, federation):
         from game_service.wrestler_lifecycle_service import update_locker_room_dynamics
         # Create a toxic wrestler
-        toxic = _make_wrestler(db, world, name="Toxic Guy", popularity=60, morale=60)
-        toxic_stats = db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == toxic.id
-        ).first()
+        toxic = await _make_wrestler(db, world, name="Toxic Guy", popularity=60, morale=60)
+        toxic_stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == toxic.id))).first()
         toxic_stats.backstage_politics = 85
         toxic_stats.work_ethic = 20  # High politics + low work ethic = toxic
 
         # Create a normal wrestler
-        normal = _make_wrestler(db, world, name="Normal", popularity=50, morale=70)
+        normal = await _make_wrestler(db, world, name="Normal", popularity=50, morale=70)
 
         for w in [toxic, normal]:
             db.add(ContractDB(
@@ -620,13 +600,13 @@ class TestBackstagePolitics:
                 federation_id=federation.id, status="active",
                 salary_weekly=3000, start_date="2026-01-01",
             ))
-        db.flush()
-        update_locker_room_dynamics(db, federation, "2026-06-15")
+        await db.flush()
+        await update_locker_room_dynamics(db, federation, "2026-06-15")
         assert normal.morale < 70  # Morale dragged down by toxic
 
-    def test_politics_modifier_in_booking(self, db, world):
+    async def test_politics_modifier_in_booking(self, db, world):
         from game_service.wrestler_lifecycle_service import apply_politics_to_booking
-        w = _make_wrestler(db, world)
+        w = await _make_wrestler(db, world)
         w.creative_influence = 10
         # Low influence: should not modify finish
         finish = apply_politics_to_booking(db, w, "pinfall")
@@ -638,74 +618,66 @@ class TestBackstagePolitics:
 # ===========================================================================
 
 class TestDevelopmental:
-    def test_mentor_assignment(self, db, world, federation):
+    async def test_mentor_assignment(self, db, world, federation):
         from game_service.wrestler_lifecycle_service import assign_mentor
-        veteran = _make_wrestler(db, world, name="Vet", age=38, career_phase="veteran")
-        vet_stats = db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == veteran.id
-        ).first()
+        veteran = await _make_wrestler(db, world, name="Vet", age=38, career_phase="veteran")
+        vet_stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == veteran.id))).first()
         vet_stats.psychology = 80
         vet_stats.work_ethic = 70
 
-        rookie = _make_wrestler(db, world, name="Rookie", age=20, career_phase="rookie")
-        db.flush()
+        rookie = await _make_wrestler(db, world, name="Rookie", age=20, career_phase="rookie")
+        await db.flush()
 
-        m = assign_mentor(db, federation, rookie, veteran, "2026-01-01")
+        m = await assign_mentor(db, federation, rookie, veteran, "2026-01-01")
         assert m is not None
         assert m.mentor_bonus > 0.5
         assert m.skill_focus is not None
 
-    def test_mentor_rejected_if_low_psychology(self, db, world, federation):
+    async def test_mentor_rejected_if_low_psychology(self, db, world, federation):
         from game_service.wrestler_lifecycle_service import assign_mentor
-        bad_mentor = _make_wrestler(db, world, name="BadMentor", age=38)
-        bad_stats = db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == bad_mentor.id
-        ).first()
+        bad_mentor = await _make_wrestler(db, world, name="BadMentor", age=38)
+        bad_stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == bad_mentor.id))).first()
         bad_stats.psychology = 30  # Too low to mentor
 
-        rookie = _make_wrestler(db, world, name="Rookie", age=20)
-        db.flush()
+        rookie = await _make_wrestler(db, world, name="Rookie", age=20)
+        await db.flush()
 
-        m = assign_mentor(db, federation, rookie, bad_mentor, "2026-01-01")
+        m = await assign_mentor(db, federation, rookie, bad_mentor, "2026-01-01")
         assert m is None
 
-    def test_debut_readiness_check(self, db, world, federation):
+    async def test_debut_readiness_check(self, db, world, federation):
         from game_service.wrestler_lifecycle_service import check_debut_readiness
-        rookie = _make_wrestler(db, world, name="DevRookie", age=21)
+        rookie = await _make_wrestler(db, world, name="DevRookie", age=21)
         db.add(WrestlerPushDB(
             world_id=world.id, federation_id=federation.id,
             wrestler_id=rookie.id, push_tier="developmental",
             weeks_at_tier=10,
         ))
-        stats = db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == rookie.id
-        ).first()
+        stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == rookie.id))).first()
         stats.psychology = 40
-        db.flush()
+        await db.flush()
 
-        assert check_debut_readiness(db, rookie) is True
+        assert await check_debut_readiness(db, rookie) is True
 
-    def test_debut_not_ready_too_soon(self, db, world, federation):
+    async def test_debut_not_ready_too_soon(self, db, world, federation):
         from game_service.wrestler_lifecycle_service import check_debut_readiness
-        rookie = _make_wrestler(db, world, name="TooNew", age=19)
+        rookie = await _make_wrestler(db, world, name="TooNew", age=19)
         db.add(WrestlerPushDB(
             world_id=world.id, federation_id=federation.id,
             wrestler_id=rookie.id, push_tier="developmental",
             weeks_at_tier=3,  # Only 3 weeks
         ))
-        db.flush()
-        assert check_debut_readiness(db, rookie) is False
+        await db.flush()
+        assert await check_debut_readiness(db, rookie) is False
 
-    def test_training_with_mentor_bonus(self, db, world, federation):
+    async def test_training_with_mentor_bonus(self, db, world, federation):
         from game_service.wrestler_lifecycle_service import training_with_mentor
-        veteran = _make_wrestler(db, world, name="MentorVet", age=38)
-        vet_stats = db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == veteran.id
-        ).first()
+        veteran = await _make_wrestler(db, world, name="MentorVet", age=38)
+        vet_stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == veteran.id))).first()
         vet_stats.psychology = 80
         vet_stats.work_ethic = 70
 
-        rookie = _make_wrestler(db, world, name="MentorRookie", age=20)
+        rookie = await _make_wrestler(db, world, name="MentorRookie", age=20)
         veteran.finisher_type = "technical"
 
         db.add(MentorshipDB(
@@ -717,12 +689,12 @@ class TestDevelopmental:
             mentor_bonus=0.75,
             is_active=True,
         ))
-        db.flush()
+        await db.flush()
 
-        bonus = training_with_mentor(db, rookie.id, "technical")
+        bonus = await training_with_mentor(db, rookie.id, "technical")
         assert bonus >= 1  # Should get bonus for mentor's specialty
 
-        no_bonus = training_with_mentor(db, rookie.id, "power")
+        no_bonus = await training_with_mentor(db, rookie.id, "power")
         assert no_bonus == 0  # No bonus for non-specialty, non-psychology
 
 
@@ -731,35 +703,33 @@ class TestDevelopmental:
 # ===========================================================================
 
 class TestLegacy:
-    def test_career_highlight_recorded(self, db, world, federation):
+    async def test_career_highlight_recorded(self, db, world, federation):
         from game_service.wrestler_lifecycle_service import check_match_highlights
-        w = _make_wrestler(db, world)
+        w = await _make_wrestler(db, world)
         match = MatchDB(
             world_id=world.id, match_rating=4.7, is_completed=True,
             winner_id=w.id,
         )
         db.add(match)
-        db.flush()
+        await db.flush()
 
-        check_match_highlights(db, match, w.id, "2026-06-15")
-        db.flush()
+        await check_match_highlights(db, match, w.id, "2026-06-15")
+        await db.flush()
 
-        highlights = db.query(CareerHighlightDB).filter(
-            CareerHighlightDB.wrestler_id == w.id,
-        ).all()
+        highlights = list((await db.scalars(select(CareerHighlightDB).where(CareerHighlightDB.wrestler_id == w.id))).all())
         assert len(highlights) >= 1
         assert highlights[0].highlight_type == "5_star_classic"
 
-    def test_legacy_score_computed(self, db, world, federation):
+    async def test_legacy_score_computed(self, db, world, federation):
         from game_service.wrestler_lifecycle_service import compute_legacy_score
-        w = _make_wrestler(db, world, age=35)
+        w = await _make_wrestler(db, world, age=35)
         # Add a title reign
         champ = ChampionshipDB(
             world_id=world.id, federation_id=federation.id,
             name="World Title",
         )
         db.add(champ)
-        db.flush()
+        await db.flush()
         db.add(ChampionshipHistoryDB(
             championship_id=champ.id, wrestler_id=w.id,
             reign_start="2026-01-01",
@@ -768,15 +738,15 @@ class TestLegacy:
             wrestler_id=w.id, highlight_type="title_win",
             description="Won title", game_date="2026-01-01",
         ))
-        db.flush()
+        await db.flush()
 
-        score = compute_legacy_score(db, w.id)
+        score = await compute_legacy_score(db, w.id)
         assert score > 0  # Should have points from reign + highlight + years
 
-    def test_hall_of_fame_induction(self, db, world, federation):
+    async def test_hall_of_fame_induction(self, db, world, federation):
         from game_service.wrestler_lifecycle_service import hall_of_fame_ceremony, compute_legacy_score
         # Create a retired legend
-        legend = _make_wrestler(db, world, name="The Legend", age=42)
+        legend = await _make_wrestler(db, world, name="The Legend", age=42)
         legend.is_active = False
         legend.retirement_date = "2025-12-01"
 
@@ -787,7 +757,7 @@ class TestLegacy:
                 name=f"Title {i}",
             )
             db.add(champ)
-            db.flush()
+            await db.flush()
             db.add(ChampionshipHistoryDB(
                 championship_id=champ.id, wrestler_id=legend.id,
                 reign_start=f"202{i}-01-01",
@@ -798,28 +768,28 @@ class TestLegacy:
                 description=f"Classic {i}", game_date=f"202{i}-06-01",
                 significance=8,
             ))
-        db.flush()
+        await db.flush()
 
-        score = compute_legacy_score(db, legend.id)
+        score = await compute_legacy_score(db, legend.id)
         assert score > 50
 
-        inductee = hall_of_fame_ceremony(db, world.id, "2026-04-01")
+        inductee = await hall_of_fame_ceremony(db, world.id, "2026-04-01")
         assert inductee is not None
         assert inductee.id == legend.id
         assert legend.is_hall_of_famer is True
 
-    def test_nostalgia_pop(self, db, world):
+    async def test_nostalgia_pop(self, db, world):
         from game_service.wrestler_lifecycle_service import apply_nostalgia_pop
-        w = _make_wrestler(db, world, popularity=50)
+        w = await _make_wrestler(db, world, popularity=50)
         w.legacy_score = 60
 
         bonus = apply_nostalgia_pop(w, "2026-06-15", "2026-01-01")
         assert bonus > 0
         assert w.popularity > 50
 
-    def test_no_nostalgia_pop_for_short_absence(self, db, world):
+    async def test_no_nostalgia_pop_for_short_absence(self, db, world):
         from game_service.wrestler_lifecycle_service import apply_nostalgia_pop
-        w = _make_wrestler(db, world, popularity=50)
+        w = await _make_wrestler(db, world, popularity=50)
         w.legacy_score = 60
 
         bonus = apply_nostalgia_pop(w, "2026-06-15", "2026-06-01")
@@ -834,18 +804,18 @@ class TestPhysicalIdentity:
     @pytest.mark.parametrize("autoflush", [False, True])
     @pytest.mark.parametrize("size", [0, 1, 12])
     @pytest.mark.parametrize("game_date", ["2026-06-18", "invalid", None])
-    def test_conditioning_batch_matches_individual_with_two_selects(
+    async def test_conditioning_batch_matches_individual_with_two_selects(
         self, db, world, federation, autoflush, size, game_date,
     ):
         from game_service.wrestler_lifecycle_service import load_conditioning_data, update_conditioning
 
-        wrestlers = [_make_wrestler(db, world, name=f"Worker {i}") for i in range(size)]
-        retired = _make_wrestler(db, world, is_active=False)
+        wrestlers = [await _make_wrestler(db, world, name=f"Worker {i}") for i in range(size)]
+        retired = await _make_wrestler(db, world, is_active=False)
         other_world = WorldDB(name="Other")
         db.add(other_world)
-        db.flush()
-        outsider = _make_wrestler(db, other_world)
-        stats = {w.id: db.query(WrestlerStatsDB).filter_by(wrestler_id=w.id).one()
+        await db.flush()
+        outsider = await _make_wrestler(db, other_world)
+        stats = {w.id: (await db.scalars(select(WrestlerStatsDB).filter_by(wrestler_id=w.id))).one()
                  for w in wrestlers}
         for i, w in enumerate(wrestlers):
             w.is_injured = i % 3 == 0
@@ -856,35 +826,35 @@ class TestPhysicalIdentity:
                 show = ShowDB(world_id=world.id, federation_id=federation.id, name="Show", game_date=date)
                 match = MatchDB(world_id=world.id, is_completed=completed)
                 db.add_all([show, match])
-                db.flush()
+                await db.flush()
                 db.add(MatchParticipantDB(match_id=match.id, wrestler_id=w.id))
                 # Preserve COUNT(*) semantics when a match is linked more than once.
                 db.add_all([ShowSegmentDB(show_id=show.id, match_id=match.id, position=n, segment_type="match")
                             for n in range(2)])
         if wrestlers:
-            db.delete(stats.pop(wrestlers[-1].id))
-        db.flush()
+            await db.delete(stats.pop(wrestlers[-1].id))
+        await db.flush()
         db.autoflush = autoflush
         original = {key: row.conditioning_level for key, row in stats.items()}
         for w in wrestlers:
-            update_conditioning(db, w, game_date)
+            await update_conditioning(db, w, game_date)
         expected = {key: row.conditioning_level for key, row in stats.items()}
         for key, row in stats.items():
             row.conditioning_level = original[key]
-        db.flush()
+        await db.flush()
         selects = []
 
         def count_sql(conn, cursor, statement, parameters, context, executemany):
             if statement.startswith("SELECT"):
                 selects.append(statement)
 
-        event.listen(db.bind, "before_cursor_execute", count_sql)
+        event.listen(db.bind._proxied, "before_cursor_execute", count_sql)
         try:
-            data = load_conditioning_data(db, world.id, game_date)
+            data = await load_conditioning_data(db, world.id, game_date)
             for w in wrestlers:
-                update_conditioning(db, w, game_date, conditioning_data=data)
+                await update_conditioning(db, w, game_date, conditioning_data=data)
         finally:
-            event.remove(db.bind, "before_cursor_execute", count_sql)
+            event.remove(db.bind._proxied, "before_cursor_execute", count_sql)
         assert len(selects) == (2 if game_date == "2026-06-18" else 1)
         assert {key: row.conditioning_level for key, row in stats.items()} == expected
         assert retired.id not in data[0]
@@ -941,16 +911,14 @@ class TestSpecialization:
         grow_specialization(stats, "cage")
         assert stats.cage_specialist == 12
 
-    def test_conditioning_cycle(self, db, world):
+    async def test_conditioning_cycle(self, db, world):
         from game_service.wrestler_lifecycle_service import update_conditioning
-        w = _make_wrestler(db, world)
-        stats = db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == w.id
-        ).first()
+        w = await _make_wrestler(db, world)
+        stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == w.id))).first()
         stats.conditioning_level = 70
-        db.flush()
+        await db.flush()
         # No matches = recovery
-        update_conditioning(db, w, "2026-06-15")
+        await update_conditioning(db, w, "2026-06-15")
         assert stats.conditioning_level > 70  # Should recover
 
 
@@ -959,14 +927,12 @@ class TestSpecialization:
 # ===========================================================================
 
 class TestMatchEngineIntegration:
-    def test_ring_rust_reduces_stats(self, db, world):
+    async def test_ring_rust_reduces_stats(self, db, world):
         """Ring rust should reduce effective stats in match simulation."""
-        w = _make_wrestler(db, world)
+        w = await _make_wrestler(db, world)
         w.ring_rust_days = 200
         w.condition = 90
-        stats = db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == w.id
-        ).first()
+        stats = (await db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == w.id))).first()
         stats.conditioning_level = 50  # Low conditioning
 
         # Stats should be reduced by both ring rust and conditioning modifiers
@@ -977,26 +943,24 @@ class TestMatchEngineIntegration:
         effective_power = int(stats.power * base_mod * rust_mod * cond_mod)
         assert effective_power < stats.power  # Should be reduced
 
-    def test_post_match_highlights_recorded(self, db, world):
+    async def test_post_match_highlights_recorded(self, db, world):
         """Career highlights should be recorded after great matches."""
         from core_engine.match_aftermath import _post_match_lifecycle
-        w = _make_wrestler(db, world)
+        w = await _make_wrestler(db, world)
         match = MatchDB(
             world_id=world.id, match_rating=4.8, is_completed=True,
             winner_id=w.id,
         )
         db.add(match)
-        db.flush()
+        await db.flush()
         p = MatchParticipantDB(match_id=match.id, wrestler_id=w.id)
         db.add(p)
-        db.flush()
+        await db.flush()
 
-        _post_match_lifecycle(db, match, [p], "2026-06-15")
-        db.flush()
+        await _post_match_lifecycle(db, match, [p], "2026-06-15")
+        await db.flush()
 
-        highlights = db.query(CareerHighlightDB).filter(
-            CareerHighlightDB.wrestler_id == w.id,
-        ).all()
+        highlights = list((await db.scalars(select(CareerHighlightDB).where(CareerHighlightDB.wrestler_id == w.id))).all())
         assert len(highlights) >= 1
 
 

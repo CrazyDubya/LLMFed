@@ -6,19 +6,20 @@ import logging
 import uuid
 from typing import Optional, Dict, Any
 
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.db_models import VenueDB
 
 logger = logging.getLogger(__name__)
 
 
-def get_venue(db: Session, venue_id: str) -> Optional[VenueDB]:
+async def get_venue(db: AsyncSession, venue_id: str) -> Optional[VenueDB]:
     """Fetch venue by ID."""
     if not venue_id:
         return None
     try:
-        return db.query(VenueDB).filter(VenueDB.venue_id == venue_id).first()
+        return await db.get(VenueDB, venue_id)
     except Exception as e:
         logger.warning("get_venue %s: %s", venue_id, e)
         return None
@@ -39,22 +40,20 @@ def venue_to_hint(v: VenueDB) -> Dict[str, Any]:
     }
 
 
-def get_default_venue_for_federation(db: Session, federation_id: str) -> Optional[VenueDB]:
+async def get_default_venue_for_federation(db: AsyncSession, federation_id: str) -> Optional[VenueDB]:
     """Return first venue for federation, or None. Caller can create one if needed."""
     try:
-        return (
-            db.query(VenueDB)
-            .filter(VenueDB.federation_id == federation_id)
-            .first()
-        )
+        return (await db.scalars(
+            select(VenueDB).where(VenueDB.federation_id == federation_id)
+        )).first()
     except Exception as e:
         logger.warning("get_default_venue_for_federation: %s", e)
         return None
 
 
-def ensure_default_venue(db: Session, federation_id: str) -> Optional[str]:
+async def ensure_default_venue(db: AsyncSession, federation_id: str) -> Optional[str]:
     """Ensure federation has at least one venue; return venue_id. Creates one if none exist."""
-    v = get_default_venue_for_federation(db, federation_id)
+    v = await get_default_venue_for_federation(db, federation_id)
     if v:
         return v.venue_id
     try:
@@ -69,9 +68,9 @@ def ensure_default_venue(db: Session, federation_id: str) -> Optional[str]:
             ppv_capable=False,
         )
         db.add(new_venue)
-        db.commit()
+        await db.commit()
         return new_venue.venue_id
     except Exception as e:
         logger.warning("ensure_default_venue: %s", e)
-        db.rollback()
+        await db.rollback()
         return None

@@ -17,11 +17,12 @@ gates are settled before the first bell.
 
 from __future__ import annotations
 
-from sqlalchemy.orm import Session
 
 from models.game_models import (
     GameWrestlerDB, MatchParticipantDB, PromoDB, ShowDB, ShowSegmentDB,
 )
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 VIEWERS_PER_POINT = 1_000_000
 MAX_SWING = 0.12          # no single segment moves the audience more than 12%
@@ -31,20 +32,19 @@ MIN_SWING_FOR_NUDGE = 0.02
 REACTION_SHIFT = {"pop": 0.02, "heat": 0.015, "mixed": 0.0, "silence": -0.03, "rejected": -0.04}
 
 
-def segment_people(db: Session, seg: ShowSegmentDB) -> list[str]:
+async def segment_people(db: AsyncSession, seg: ShowSegmentDB) -> list[str]:
     if seg.match_id:
-        return [p.wrestler_id for p in db.query(MatchParticipantDB).filter_by(match_id=seg.match_id)
-                .order_by(MatchParticipantDB.id)]
+        return [p.wrestler_id for p in await db.scalars(select(MatchParticipantDB).filter_by(match_id=seg.match_id).order_by(MatchParticipantDB.id))]
     if seg.promo_id:
-        promo = db.get(PromoDB, seg.promo_id)
+        promo = await db.get(PromoDB, seg.promo_id)
         return [w for w in (promo.wrestler_id, promo.target_wrestler_id) if w] if promo else []
     angle = getattr(seg, "angle", None) or {}
     return [w for w in (angle.get("wrestler_id"), angle.get("target_wrestler_id")) if w]
 
 
-def _label(db: Session, seg: ShowSegmentDB, people: list[str]) -> str:
+async def _label(db: AsyncSession, seg: ShowSegmentDB, people: list[str]) -> str:
     if seg.match_id and people:
-        by_id = {w.id: w.name for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(people))}
+        by_id = {w.id: w.name for w in await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(people)))}
         names = [by_id[w] for w in people if w in by_id]
         return " vs ".join(names) if seg.segment_type == "match" else ", ".join(names)
     return seg.description or seg.segment_type.capitalize()
@@ -66,7 +66,7 @@ def swing(seg: ShowSegmentDB, star: int, index: int, total: int) -> float:
     return max(-MAX_SWING, min(MAX_SWING, change))
 
 
-def build(db: Session, show: ShowDB, segments: list[ShowSegmentDB]) -> list[dict] | None:
+async def build(db: AsyncSession, show: ShowDB, segments: list[ShowSegmentDB]) -> list[dict] | None:
     if not show.tv_rating:
         return None
     ran = [s for s in sorted(segments, key=lambda s: s.position) if s.is_completed and s.rating is not None]
@@ -74,12 +74,12 @@ def build(db: Session, show: ShowDB, segments: list[ShowSegmentDB]) -> list[dict
         return None
     rows, level, minute = [], 1.0, 0
     for i, seg in enumerate(ran):
-        people = segment_people(db, seg)
-        pops = [w.popularity or 0 for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(people))] \
+        people = await segment_people(db, seg)
+        pops = [w.popularity or 0 for w in await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(people)))] \
             if people else []
         change = swing(seg, max(pops, default=50), i, len(ran))
         level *= 1 + change
-        rows.append({"segment_id": seg.id, "position": seg.position, "label": _label(db, seg, people),
+        rows.append({"segment_id": seg.id, "position": seg.position, "label": await _label(db, seg, people),
                      "segment_type": seg.segment_type, "minute": minute, "level": level,
                      "change": round(change, 3), "wrestler_ids": people})
         minute += seg.actual_duration_minutes or seg.planned_duration_minutes or 10
@@ -101,8 +101,8 @@ def build(db: Session, show: ShowDB, segments: list[ShowSegmentDB]) -> list[dict
     return rows
 
 
-def apply(db: Session, show: ShowDB, segments: list[ShowSegmentDB], events: list[str]) -> None:
-    rows = build(db, show, segments)
+async def apply(db: AsyncSession, show: ShowDB, segments: list[ShowSegmentDB], events: list[str]) -> None:
+    rows = await build(db, show, segments)
     show.quarter_hours = rows
     if not rows:
         return
@@ -111,7 +111,7 @@ def apply(db: Session, show: ShowDB, segments: list[ShowSegmentDB], events: list
         if mark is None or abs(row["change"]) < MIN_SWING_FOR_NUDGE:
             continue
         nudge = POPULARITY_NUDGE if mark == "gained_most" else -POPULARITY_NUDGE
-        for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(row["wrestler_ids"])):
+        for w in await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(row["wrestler_ids"]))):
             w.popularity = max(0, min(100, (w.popularity or 50) + nudge))
         verb = "drew" if mark == "gained_most" else "lost"
         events.append(f"{row['label']} {verb} the most viewers ({row['delta']:+,}).")

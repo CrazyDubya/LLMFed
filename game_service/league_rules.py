@@ -26,8 +26,8 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.game_models import ContractDB, GameFederationDB, GameNarrativeLogDB, PlayerDB, WorldDB
 
@@ -113,26 +113,20 @@ def configure(world: WorldDB, **changes: Any) -> Dict[str, Any]:
     return rules(world)
 
 
-def player_run(db: Session, world_id: str, federation_id: Optional[str]) -> bool:
+async def player_run(db: AsyncSession, world_id: str, federation_id: Optional[str]) -> bool:
     """Whether a person runs this promotion (the rules bind only those)."""
     if not federation_id:
         return False
-    return db.query(PlayerDB.id).join(GameFederationDB, GameFederationDB.id == PlayerDB.federation_id).filter(
-        PlayerDB.world_id == world_id, PlayerDB.federation_id == federation_id,
-        PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True),
-        GameFederationDB.is_npc.is_(False),
-    ).first() is not None
+    return (await db.execute(select(PlayerDB.id).join(GameFederationDB, GameFederationDB.id == PlayerDB.federation_id).where(PlayerDB.world_id == world_id, PlayerDB.federation_id == federation_id, PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True), GameFederationDB.is_npc.is_(False)))).first() is not None
 
 
-def applies(db: Session, world: Optional[WorldDB], federation_id: Optional[str]) -> bool:
-    return bool(world is not None and rules(world)["on"] and player_run(db, world.id, federation_id))
+async def applies(db: AsyncSession, world: Optional[WorldDB], federation_id: Optional[str]) -> bool:
+    return bool(world is not None and rules(world)["on"] and await player_run(db, world.id, federation_id))
 
 
-def standing(db: Session, federation_id: str) -> Tuple[int, float]:
+async def standing(db: AsyncSession, federation_id: str) -> Tuple[int, float]:
     """(wrestlers under contract, weekly payroll). A loaned-out wrestler counts where they are."""
-    count, payroll = db.query(func.count(ContractDB.id), func.coalesce(func.sum(ContractDB.salary_weekly), 0.0)).filter(
-        ContractDB.federation_id == federation_id, ContractDB.status == "active",
-    ).one()
+    count, payroll = (await db.execute(select(func.count(ContractDB.id), func.coalesce(func.sum(ContractDB.salary_weekly), 0.0)).where(ContractDB.federation_id == federation_id, ContractDB.status == "active"))).one()
     return int(count or 0), float(payroll or 0.0)
 
 
@@ -140,19 +134,19 @@ def _money(amount: float) -> str:
     return f"${amount:,.0f}"
 
 
-def _fed_name(db: Session, federation_id: str) -> str:
-    fed = db.get(GameFederationDB, federation_id)
+async def _fed_name(db: AsyncSession, federation_id: str) -> str:
+    fed = await db.get(GameFederationDB, federation_id)
     return (fed.short_name or fed.name) if fed else "That promotion"
 
 
-def check(db: Session, world: Optional[WorldDB], federation_id: Optional[str], *,
+async def check(db: AsyncSession, world: Optional[WorldDB], federation_id: Optional[str], *,
           add_wrestlers: int = 0, add_salary: float = 0.0) -> None:
     """Refuse a move that would break the rules for this promotion. Moves that only help pass."""
-    if not applies(db, world, federation_id):
+    if not await applies(db, world, federation_id):
         return
     r = rules(world)
-    count, payroll = standing(db, federation_id)
-    name = _fed_name(db, federation_id)
+    count, payroll = await standing(db, federation_id)
+    name = await _fed_name(db, federation_id)
     if add_wrestlers > 0 and r["roster_max"] is not None and count + add_wrestlers > r["roster_max"]:
         raise LeagueRuleError(
             f"League rules: {name} would have {count + add_wrestlers} wrestlers, and the most is {r['roster_max']}.")
@@ -190,12 +184,12 @@ def check_window(world: Optional[WorldDB], game_date: Optional[str] = None) -> N
             "Trades and loans open again on Jan 1.")
 
 
-def check_deal(db: Session, world: WorldDB, kind: str, proposer_id: str, partner_id: str,
+async def check_deal(db: AsyncSession, world: WorldDB, kind: str, proposer_id: str, partner_id: str,
                terms: Dict[str, Any]) -> None:
     """A trade or loan, as it would leave both promotions."""
     if kind not in ("loan", "trade") or not rules(world)["on"]:
         return
-    if not (player_run(db, world.id, proposer_id) or player_run(db, world.id, partner_id)):
+    if not (await player_run(db, world.id, proposer_id) or await player_run(db, world.id, partner_id)):
         return
     check_window(world)
     changes: Dict[str, List[float]] = {proposer_id: [0, 0.0], partner_id: [0, 0.0]}
@@ -211,49 +205,43 @@ def check_deal(db: Session, world: WorldDB, kind: str, proposer_id: str, partner
         changes[proposer_id] = [len(get) - len(give), in_]
         changes[partner_id] = [len(give) - len(get), -in_]
     for federation_id, (wrestlers, salary) in changes.items():
-        check(db, world, federation_id, add_wrestlers=int(wrestlers), add_salary=salary)
+        await check(db, world, federation_id, add_wrestlers=int(wrestlers), add_salary=salary)
 
 
 # -- host veto -----------------------------------------------------------------------------
 
-def host_federation_ids(db: Session, world: WorldDB) -> List[str]:
+async def host_federation_ids(db: AsyncSession, world: WorldDB) -> List[str]:
     if not world.host_user_id:
         return []
-    return [row[0] for row in db.query(PlayerDB.federation_id).filter(
-        PlayerDB.world_id == world.id, PlayerDB.user_id == world.host_user_id,
-        PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True), PlayerDB.federation_id.isnot(None),
-    )]
+    return [row[0] for row in await db.execute(select(PlayerDB.federation_id).where(PlayerDB.world_id == world.id, PlayerDB.user_id == world.host_user_id, PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True), PlayerDB.federation_id.isnot(None)))]
 
 
-def needs_host(db: Session, world: WorldDB, kind: str, federation_ids: Iterable[str]) -> bool:
+async def needs_host(db: AsyncSession, world: WorldDB, kind: str, federation_ids: Iterable[str]) -> bool:
     """A trade or loan between two other promoters, with the veto on, waits for the host."""
     r = rules(world)
     if not (r["on"] and r["host_veto"] and kind in ("loan", "trade") and world.host_user_id):
         return False
-    return not set(federation_ids) & set(host_federation_ids(db, world))
+    return not set(federation_ids) & set(await host_federation_ids(db, world))
 
 
 # -- the log and the page -------------------------------------------------------------------
 
-def league_federation_ids(db: Session, world_id: str) -> List[str]:
-    return [row[0] for row in db.query(PlayerDB.federation_id).join(
-        GameFederationDB, GameFederationDB.id == PlayerDB.federation_id,
-    ).filter(
-        PlayerDB.world_id == world_id, PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True),
-        GameFederationDB.is_npc.is_(False),
-    ).distinct()]
+async def league_federation_ids(db: AsyncSession, world_id: str) -> List[str]:
+    return [row[0] for row in await db.execute(select(PlayerDB.federation_id).join(GameFederationDB, GameFederationDB.id == PlayerDB.federation_id).where(PlayerDB.world_id == world_id, PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True), GameFederationDB.is_npc.is_(False)).distinct())]
 
 
-def log(db: Session, world: WorldDB, limit: int = 50) -> List[Dict[str, Any]]:
+async def log(db: AsyncSession, world: WorldDB, limit: int = 50) -> List[Dict[str, Any]]:
     """Signings, deals and releases that touched a player-run promotion, newest first."""
-    feds = set(league_federation_ids(db, world.id))
+    feds = set(await league_federation_ids(db, world.id))
     if not feds:
         return []
     out: List[Dict[str, Any]] = []
-    rows = db.query(GameNarrativeLogDB).filter(
-        GameNarrativeLogDB.world_id == world.id, GameNarrativeLogDB.event_type.in_(LOG_TYPES),
-    ).order_by(GameNarrativeLogDB.game_date.desc(), GameNarrativeLogDB.tick.desc(),
-               GameNarrativeLogDB.id.desc()).limit(limit * 5)
+    rows = (await db.scalars(
+        select(GameNarrativeLogDB).where(
+            GameNarrativeLogDB.world_id == world.id, GameNarrativeLogDB.event_type.in_(LOG_TYPES),
+        ).order_by(GameNarrativeLogDB.game_date.desc(), GameNarrativeLogDB.tick.desc(),
+                   GameNarrativeLogDB.id.desc()).limit(limit * 5)
+    )).all()
     for row in rows:
         involved = set(row.involved_entities or [])
         if not involved & feds:
@@ -265,7 +253,7 @@ def log(db: Session, world: WorldDB, limit: int = 50) -> List[Dict[str, Any]]:
     return out
 
 
-def view(db: Session, world: WorldDB, viewer_federation_id: Optional[str], is_host: bool) -> Dict[str, Any]:
+async def view(db: AsyncSession, world: WorldDB, viewer_federation_id: Optional[str], is_host: bool) -> Dict[str, Any]:
     """The league page: the rules, where each promotion stands, the log, and what waits on the host.
 
     Payroll is shown only for the viewer's own promotion; rivals show their roster size.
@@ -273,11 +261,11 @@ def view(db: Session, world: WorldDB, viewer_federation_id: Optional[str], is_ho
     from game_service import promoter_deal_service as deals
     r = rules(world)
     teams = []
-    for federation_id in league_federation_ids(db, world.id):
-        count, payroll = standing(db, federation_id)
+    for federation_id in await league_federation_ids(db, world.id):
+        count, payroll = await standing(db, federation_id)
         mine = federation_id == viewer_federation_id
         teams.append({
-            "federation_id": federation_id, "name": _fed_name(db, federation_id), "roster": count, "yours": mine,
+            "federation_id": federation_id, "name": await _fed_name(db, federation_id), "roster": count, "yours": mine,
             "payroll": round(payroll, 2) if mine else None,
             "cap_room": round(r["salary_cap"] - payroll, 2) if mine and r["salary_cap"] is not None else None,
         })
@@ -285,12 +273,10 @@ def view(db: Session, world: WorldDB, viewer_federation_id: Optional[str], is_ho
     waiting = []
     if is_host:
         from models.game_models import PromoterDealDB
-        for deal in db.query(PromoterDealDB).filter(
-            PromoterDealDB.world_id == world.id, PromoterDealDB.status == "awaiting_host",
-        ).order_by(PromoterDealDB.decided_on, PromoterDealDB.id):
-            waiting.append(deals.host_view(db, deal))
+        for deal in await db.scalars(select(PromoterDealDB).where(PromoterDealDB.world_id == world.id, PromoterDealDB.status == "awaiting_host").order_by(PromoterDealDB.decided_on, PromoterDealDB.id)):
+            waiting.append(await deals.host_view(db, deal))
     return {
         "shared": is_shared(world), "rules": r, "is_host": is_host,
-        "deadline_passed": deadline_passed(world), "teams": teams, "log": log(db, world),
+        "deadline_passed": deadline_passed(world), "teams": teams, "log": await log(db, world),
         "awaiting_host": waiting,
     }

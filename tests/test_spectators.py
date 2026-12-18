@@ -1,12 +1,13 @@
 """Watching a world without playing in it."""
 
+from tests.conftest import make_test_async_engine
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from agent_service.database import get_db_sync
+
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
 from models.core_models import PlayerDB, UserDB, WorldDB
@@ -16,20 +17,21 @@ HOST, GUEST, FAN, STRANGER = "host", "guest", "fan", "stranger"
 
 
 @pytest.fixture
-def world(monkeypatch):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    sessions = sessionmaker(bind=engine, autoflush=False)
-    with sessions.begin() as db:
+async def world(monkeypatch):
+    engine = make_test_async_engine()
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    async with sessions.begin() as db:
         for uid in (HOST, GUEST, FAN, STRANGER):
             db.add(UserDB(id=uid, username=uid, email=f"{uid}@example.test", password_hash="unused"))
 
-    def get_db():
-        with sessions() as db:
+    async def _override_get_db():
+        async with sessions() as db:
             yield db
 
     who = {"id": HOST}
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, get_db)
+    monkeypatch.setitem(app.dependency_overrides, get_db, _override_get_db)
     monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(user_id=who["id"]))
     try:
         with TestClient(app, base_url="http://localhost", raise_server_exceptions=False) as client:
@@ -44,7 +46,7 @@ def world(monkeypatch):
             assert response.status_code == 201, response.text
             yield as_user, sessions, response.json()["world_id"], response.json()["federation_id"]
     finally:
-        engine.dispose()
+        await engine.dispose()
 
 
 def _invite(as_user, world_id, role, **extra):
@@ -84,7 +86,7 @@ def test_invites_are_for_playing_or_watching_not_both(world):
     assert as_user(HOST).post(f"/game/worlds/{world_id}/spectators", json={"invite_code": watch}).status_code == 409
 
 
-def test_watchers_take_no_seat_and_have_no_say(world):
+async def test_watchers_take_no_seat_and_have_no_say(world):
     as_user, sessions, world_id, fed_id = world
     for fan in (FAN, STRANGER):
         code = _invite(as_user, world_id, "watch")
@@ -108,8 +110,8 @@ def test_watchers_take_no_seat_and_have_no_say(world):
     assert fan.get(f"/game/federations/{fed_id}/scouting-shortlist").status_code == 404
     assert fan.get(f"/game/worlds/{world_id}/llm-settings").status_code == 404
     assert fan.get(f"/game/federations/{fed_id}").json()["budget"] is None
-    with sessions() as db:
-        assert db.query(PlayerDB).filter_by(world_id=world_id).count() == 2
+    async with sessions() as db:
+        assert (await db.scalar(select(func.count()).select_from(PlayerDB).filter_by(world_id=world_id)) or 0) == 2
 
 
 def test_leaving_and_being_removed(world):
@@ -126,7 +128,7 @@ def test_leaving_and_being_removed(world):
     assert as_user(HOST).delete(f"/game/worlds/{world_id}/spectators/{STRANGER}").status_code == 404
 
 
-def test_a_checkpoint_branch_starts_with_no_watchers(world):
+async def test_a_checkpoint_branch_starts_with_no_watchers(world):
     as_user, sessions, world_id, _ = world
     code = _invite(as_user, world_id, "watch")
     as_user(FAN).post(f"/game/worlds/{world_id}/spectators", json={"invite_code": code})
@@ -137,6 +139,6 @@ def test_a_checkpoint_branch_starts_with_no_watchers(world):
     assert branch.status_code in (200, 201), branch.text
     new_world = branch.json()["world_id"]
     assert as_user(HOST).get(f"/game/worlds/{new_world}/spectators").json() == []
-    with sessions() as db:
-        assert db.get(WorldDB, new_world) is not None
+    async with sessions() as db:
+        assert await db.get(WorldDB, new_world) is not None
     assert [w["world_id"] for w in as_user(FAN).get("/game/watching").json()] == [world_id]

@@ -9,14 +9,14 @@ import logging
 import math
 from typing import Dict, Any, List, Optional
 
-from sqlalchemy import Integer, case, cast, func
-from sqlalchemy.orm import Session
+from sqlalchemy import Integer, case, cast, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
 
-def wrestler_performance(
-    db: Session,
+async def wrestler_performance(
+    db: AsyncSession,
     world_id: str,
     wrestler_id: str,
     limit: int = 50,
@@ -25,25 +25,13 @@ def wrestler_performance(
     from models.show_models import MatchDB, MatchParticipantDB
     from models.game_models import GameWrestlerDB
 
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == wrestler_id,
-        GameWrestlerDB.world_id == world_id,
-    ).first()
+    wrestler = (await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id == wrestler_id, GameWrestlerDB.world_id == world_id))).first()
     if not wrestler:
         return None
 
     # Recent match history
     participations = (
-        db.query(MatchParticipantDB, MatchDB)
-        .join(MatchDB, MatchParticipantDB.match_id == MatchDB.id)
-        .filter(
-            MatchParticipantDB.wrestler_id == wrestler_id,
-            MatchDB.world_id == world_id,
-            MatchDB.is_completed,
-        )
-        .order_by(MatchDB.created_at.desc())
-        .limit(limit)
-        .all()
+        list((await db.execute(select(MatchParticipantDB, MatchDB).join(MatchDB, MatchParticipantDB.match_id == MatchDB.id).where(MatchParticipantDB.wrestler_id == wrestler_id, MatchDB.world_id == world_id, MatchDB.is_completed).order_by(MatchDB.created_at.desc()).limit(limit))).all())
     )
 
     matches = []
@@ -84,8 +72,8 @@ def wrestler_performance(
     }
 
 
-def federation_health(
-    db: Session,
+async def federation_health(
+    db: AsyncSession,
     world_id: str,
     federation_id: str,
 ) -> Optional[Dict[str, Any]]:
@@ -93,31 +81,14 @@ def federation_health(
     from models.game_models import GameFederationDB, ContractDB
     from models.show_models import ShowDB
 
-    fed = db.query(GameFederationDB).filter(
-        GameFederationDB.id == federation_id,
-        GameFederationDB.world_id == world_id,
-    ).first()
+    fed = (await db.scalars(select(GameFederationDB).where(GameFederationDB.id == federation_id, GameFederationDB.world_id == world_id))).first()
     if not fed:
         return None
 
     # Roster size
-    roster_count = db.query(func.count(ContractDB.id)).filter(
-        ContractDB.federation_id == federation_id,
-        ContractDB.world_id == world_id,
-        ContractDB.status == "active",
-    ).scalar() or 0
+    roster_count = await db.scalar(select(func.count(ContractDB.id)).where(ContractDB.federation_id == federation_id, ContractDB.world_id == world_id, ContractDB.status == "active")) or 0
 
-    shows_completed, avg_show_rating, avg_tv_rating, avg_gate_revenue, total_gate_revenue = db.query(
-        func.count(ShowDB.id),
-        func.avg(func.nullif(ShowDB.overall_rating, 0)),
-        func.avg(func.nullif(ShowDB.tv_rating, 0)),
-        func.avg(func.nullif(ShowDB.gate_revenue, 0)),
-        func.sum(ShowDB.gate_revenue),
-    ).filter(
-        ShowDB.federation_id == federation_id,
-        ShowDB.world_id == world_id,
-        ShowDB.is_completed,
-    ).one()
+    shows_completed, avg_show_rating, avg_tv_rating, avg_gate_revenue, total_gate_revenue = (await db.execute(select(func.count(ShowDB.id), func.avg(func.nullif(ShowDB.overall_rating, 0)), func.avg(func.nullif(ShowDB.tv_rating, 0)), func.avg(func.nullif(ShowDB.gate_revenue, 0)), func.sum(ShowDB.gate_revenue)).where(ShowDB.federation_id == federation_id, ShowDB.world_id == world_id, ShowDB.is_completed))).one()
 
     return {
         "federation_id": federation_id,
@@ -132,8 +103,8 @@ def federation_health(
     }
 
 
-def match_quality_distribution(
-    db: Session,
+async def match_quality_distribution(
+    db: AsyncSession,
     world_id: str,
     federation_id: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -141,18 +112,18 @@ def match_quality_distribution(
     from models.show_models import MatchDB, ShowDB, ShowSegmentDB
 
     rating = MatchDB.match_rating
-    query = db.query(rating).filter(
+    stmt = select(rating).where(
         MatchDB.world_id == world_id,
         rating.isnot(None),
     )
     if federation_id:
         # Matches don't carry a federation_id directly — join through the
         # show segment that books them to reach the owning show's federation.
-        query = (
-            query
+        stmt = (
+            stmt
             .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
             .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
-            .filter(ShowDB.federation_id == federation_id)
+            .where(ShowDB.federation_id == federation_id)
         )
 
     doubled = rating * 2
@@ -165,9 +136,11 @@ def match_quality_distribution(
         (fraction > 0.5, 1),
         else_=func.abs(lower % 2),
     )).label("rating_bucket")
-    groups = query.with_entities(
-        bucket, func.count(), func.sum(rating), func.min(rating), func.max(rating),
-    ).group_by(bucket).all()
+    groups = (await db.execute(
+        stmt.with_only_columns(
+            bucket, func.count(), func.sum(rating), func.min(rating), func.max(rating),
+        ).group_by(bucket)
+    )).all()
 
     if not groups:
         return {"total_matches": 0, "distribution": {}}
@@ -182,7 +155,11 @@ def match_quality_distribution(
     # Only stream ratings when accumulated error could change the displayed cent.
     error = 4 * total * math.ulp(1.0) * max(abs(minimum), abs(maximum))
     if round(average - error, 2) != round(average + error, 2):
-        average = sum(value for (value,) in query.yield_per(1000)) / total
+        stream_result = await db.stream(stmt.execution_options(yield_per=1000))
+        running_sum = 0.0
+        async for (value,) in stream_result:
+            running_sum += value
+        average = running_sum / total
 
     return {
         "total_matches": total,
@@ -193,8 +170,8 @@ def match_quality_distribution(
     }
 
 
-def head_to_head(
-    db: Session,
+async def head_to_head(
+    db: AsyncSession,
     world_id: str,
     wrestler_a_id: str,
     wrestler_b_id: str,
@@ -202,30 +179,15 @@ def head_to_head(
     """Head-to-head comparison between two wrestlers."""
     from models.show_models import MatchDB, MatchParticipantDB
 
-    a_matches = db.query(MatchParticipantDB.match_id).filter(MatchParticipantDB.wrestler_id == wrestler_a_id)
-    b_matches = db.query(MatchParticipantDB.match_id).filter(MatchParticipantDB.wrestler_id == wrestler_b_id)
+    a_matches = select(MatchParticipantDB.match_id).where(MatchParticipantDB.wrestler_id == wrestler_a_id)
+    b_matches = select(MatchParticipantDB.match_id).where(MatchParticipantDB.wrestler_id == wrestler_b_id)
 
     rating = func.nullif(MatchDB.match_rating, 0)
     winner = MatchDB.winner_id
-    a_credited = (winner == wrestler_a_id) | MatchDB.id.in_(a_matches.filter(MatchParticipantDB.is_winner))
-    b_credited = (winner == wrestler_b_id) | MatchDB.id.in_(b_matches.filter(MatchParticipantDB.is_winner))
+    a_credited = (winner == wrestler_a_id) | MatchDB.id.in_(a_matches.where(MatchParticipantDB.is_winner))
+    b_credited = (winner == wrestler_b_id) | MatchDB.id.in_(b_matches.where(MatchParticipantDB.is_winner))
     total_matches, a_wins, b_wins, draws, other_wins, avg_rating, best_rating = (
-        db.query(
-            func.count(MatchDB.id),
-            func.count(case((winner.isnot(None) & a_credited, 1))),
-            func.count(case((winner.isnot(None) & b_credited, 1))),
-            func.count(case((winner.is_(None), 1))),
-            func.count(case((winner.isnot(None) & ~a_credited & ~b_credited, 1))),
-            func.avg(rating),
-            func.max(rating),
-        )
-        .filter(
-            MatchDB.id.in_(a_matches),
-            MatchDB.id.in_(b_matches),
-            MatchDB.world_id == world_id,
-            MatchDB.is_completed,
-        )
-        .one()
+        (await db.execute(select(func.count(MatchDB.id), func.count(case((winner.isnot(None) & a_credited, 1))), func.count(case((winner.isnot(None) & b_credited, 1))), func.count(case((winner.is_(None), 1))), func.count(case((winner.isnot(None) & ~a_credited & ~b_credited, 1))), func.avg(rating), func.max(rating)).where(MatchDB.id.in_(a_matches), MatchDB.id.in_(b_matches), MatchDB.world_id == world_id, MatchDB.is_completed))).one()
     )
 
     return {
@@ -255,8 +217,8 @@ def llm_usage_summary() -> Dict[str, Any]:
         return {"error": str(e), "total_cost": 0, "total_calls": 0}
 
 
-def top_performers(
-    db: Session,
+async def top_performers(
+    db: AsyncSession,
     world_id: str,
     metric: str = "win_rate",
     limit: int = 10,
@@ -265,25 +227,11 @@ def top_performers(
     from models.show_models import MatchDB, MatchParticipantDB
     from models.game_models import GameWrestlerDB
 
-    wrestlers = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.world_id == world_id
-    ).all()
+    wrestlers = list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id))).all())
 
     is_win = MatchDB.winner_id.isnot(None) & MatchParticipantDB.is_winner
     stats = (
-        db.query(
-            MatchParticipantDB.wrestler_id,
-            func.count(MatchParticipantDB.id),
-            func.count(case((is_win, 1))),
-            func.avg(func.nullif(MatchDB.match_rating, 0)),
-        )
-        .join(MatchDB, MatchParticipantDB.match_id == MatchDB.id)
-        .filter(
-            MatchDB.world_id == world_id,
-            MatchDB.is_completed,
-        )
-        .group_by(MatchParticipantDB.wrestler_id)
-        .all()
+        list((await db.execute(select(MatchParticipantDB.wrestler_id, func.count(MatchParticipantDB.id), func.count(case((is_win, 1))), func.avg(func.nullif(MatchDB.match_rating, 0))).join(MatchDB, MatchParticipantDB.match_id == MatchDB.id).where(MatchDB.world_id == world_id, MatchDB.is_completed).group_by(MatchParticipantDB.wrestler_id))).all())
     )
     stats_by_wrestler = {wrestler_id: row for wrestler_id, *row in stats}
 
@@ -308,8 +256,8 @@ def top_performers(
     return leaderboard[:limit]
 
 
-def world_summary(
-    db: Session,
+async def world_summary(
+    db: AsyncSession,
     world_id: str,
 ) -> Dict[str, Any]:
     """High-level summary stats for a world."""
@@ -319,7 +267,7 @@ def world_summary(
     from models.show_models import ShowDB, MatchDB
     from models.social_models import StorylineDB
 
-    world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
+    world = await db.get(WorldDB, world_id)
     if not world:
         return {"error": "World not found"}
 
@@ -328,22 +276,10 @@ def world_summary(
         "name": world.name,
         "game_date": getattr(world, "current_game_date", "?"),
         "tick": getattr(world, "current_tick", 0),
-        "federations": db.query(func.count(GameFederationDB.id)).filter(
-            GameFederationDB.world_id == world_id
-        ).scalar() or 0,
-        "wrestlers": db.query(func.count(GameWrestlerDB.id)).filter(
-            GameWrestlerDB.world_id == world_id
-        ).scalar() or 0,
-        "active_contracts": db.query(func.count(ContractDB.id)).filter(
-            ContractDB.world_id == world_id, ContractDB.status == "active"
-        ).scalar() or 0,
-        "shows_completed": db.query(func.count(ShowDB.id)).filter(
-            ShowDB.world_id == world_id, ShowDB.is_completed
-        ).scalar() or 0,
-        "total_matches": db.query(func.count(MatchDB.id)).filter(
-            MatchDB.world_id == world_id
-        ).scalar() or 0,
-        "active_storylines": db.query(func.count(StorylineDB.id)).filter(
-            StorylineDB.world_id == world_id, StorylineDB.status == "active"
-        ).scalar() or 0,
+        "federations": await db.scalar(select(func.count(GameFederationDB.id)).where(GameFederationDB.world_id == world_id)) or 0,
+        "wrestlers": await db.scalar(select(func.count(GameWrestlerDB.id)).where(GameWrestlerDB.world_id == world_id)) or 0,
+        "active_contracts": await db.scalar(select(func.count(ContractDB.id)).where(ContractDB.world_id == world_id, ContractDB.status == "active")) or 0,
+        "shows_completed": await db.scalar(select(func.count(ShowDB.id)).where(ShowDB.world_id == world_id, ShowDB.is_completed)) or 0,
+        "total_matches": await db.scalar(select(func.count(MatchDB.id)).where(MatchDB.world_id == world_id)) or 0,
+        "active_storylines": await db.scalar(select(func.count(StorylineDB.id)).where(StorylineDB.world_id == world_id, StorylineDB.status == "active")) or 0,
     }

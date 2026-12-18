@@ -1,11 +1,12 @@
 """Matches that tell a story: shine, heat, hope, comeback and a finish that fits."""
 
+from sqlalchemy.ext.asyncio import create_async_engine
 import random
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from core_engine import match_story as story
 from core_engine.match_db_integration import _story_stakes, simulate_match_from_db
@@ -19,12 +20,13 @@ from tests.test_match_engine import _make_participant
 
 
 @pytest.fixture
-def db():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(bind=engine)
-    session = sessionmaker(bind=engine)()
+async def db():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    session = async_sessionmaker(bind=engine, expire_on_commit=False)()
     yield session
-    session.close()
+    await session.close()
 
 
 def _spot(tick, attacker, defender, *, phase, near_fall=False, reversed_=False, finish=False):
@@ -155,56 +157,56 @@ def test_multi_person_matches_have_no_story():
     assert all(spot.phase == "" for spot in result.spots)
 
 
-def test_stakes_come_from_the_feud_between_the_two(db):
-    _, match, ace, brute = _setup(db)   # climax feud, main event
+async def test_stakes_come_from_the_feud_between_the_two(db):
+    _, match, ace, brute = await _setup(db)   # climax feud, main event
     cast = [SimpleNamespace(wrestler_id=ace.id), SimpleNamespace(wrestler_id=brute.id)]
-    assert _story_stakes(db, match, cast) == story.BLOWOFF
+    assert await _story_stakes(db, match, cast) == story.BLOWOFF
 
 
-def test_an_early_card_feud_match_keeps_it_going(db):
-    _, match, ace, brute = _setup(db, status="active", main_event=False, segments=3)
+async def test_an_early_card_feud_match_keeps_it_going(db):
+    _, match, ace, brute = await _setup(db, status="active", main_event=False, segments=3)
     cast = [SimpleNamespace(wrestler_id=ace.id), SimpleNamespace(wrestler_id=brute.id)]
-    assert _story_stakes(db, match, cast) == story.FEUD
+    assert await _story_stakes(db, match, cast) == story.FEUD
 
 
-def test_no_feud_no_stakes(db):
-    _, match, ace, brute = _setup(db, stype="alliance")
+async def test_no_feud_no_stakes(db):
+    _, match, ace, brute = await _setup(db, stype="alliance")
     cast = [SimpleNamespace(wrestler_id=ace.id), SimpleNamespace(wrestler_id=brute.id)]
-    assert _story_stakes(db, match, cast) is None
-    assert _story_stakes(db, match, cast + [SimpleNamespace(wrestler_id="x")]) is None
+    assert await _story_stakes(db, match, cast) is None
+    assert await _story_stakes(db, match, cast + [SimpleNamespace(wrestler_id="x")]) is None
 
 
-def test_the_story_is_saved_with_the_match(db, monkeypatch):
+async def test_the_story_is_saved_with_the_match(db, monkeypatch):
     monkeypatch.setenv("LLMFED_USE_LLM", "false")
-    world = create_world(db, "Story world")
-    fed = db.query(GameFederationDB).filter_by(world_id=world.id).first()
-    show = create_show(db, world.id, fed.id, "Story show")
-    a, b = db.query(GameWrestlerDB).filter_by(world_id=world.id).limit(2).all()
-    segment = book_match(db, show.id, world.id, [a.id, b.id], planned_winner_id=a.id)
-    db.commit()
-    match = db.get(MatchDB, segment.match_id)
+    world = await create_world(db, "Story world")
+    fed = (await db.scalars(select(GameFederationDB).filter_by(world_id=world.id))).first()
+    show = await create_show(db, world.id, fed.id, "Story show")
+    a, b = list((await db.scalars(select(GameWrestlerDB).filter_by(world_id=world.id).limit(2))).all())
+    segment = await book_match(db, show.id, world.id, [a.id, b.id], planned_winner_id=a.id)
+    await db.commit()
+    match = await db.get(MatchDB, segment.match_id)
     random.seed(11)
-    simulate_match_from_db(db, match)
-    db.refresh(match)
+    await simulate_match_from_db(db, match)
+    await db.refresh(match)
     assert isinstance(match.simulation_log, list)
     assert {entry.get("phase") for entry in match.simulation_log} <= set(story.PHASES)
     assert match.simulation_log[0]["phase"] == "shine"
     assert set(match.notes["story"]) == {"beats", "finish_fit", "rating_change"}
 
 
-def test_the_play_by_play_carries_the_story(db, monkeypatch):
+async def test_the_play_by_play_carries_the_story(db, monkeypatch):
     from api_gateway.routes.booking_routes import api_get_play_by_play
     monkeypatch.setenv("LLMFED_USE_LLM", "false")
-    world = create_world(db, "Story replay")
-    fed = db.query(GameFederationDB).filter_by(world_id=world.id).first()
-    show = create_show(db, world.id, fed.id, "Replay show")
-    a, b = db.query(GameWrestlerDB).filter_by(world_id=world.id).limit(2).all()
-    segment = book_match(db, show.id, world.id, [a.id, b.id], planned_winner_id=a.id)
-    db.commit()
-    match = db.get(MatchDB, segment.match_id)
+    world = await create_world(db, "Story replay")
+    fed = (await db.scalars(select(GameFederationDB).filter_by(world_id=world.id))).first()
+    show = await create_show(db, world.id, fed.id, "Replay show")
+    a, b = list((await db.scalars(select(GameWrestlerDB).filter_by(world_id=world.id).limit(2))).all())
+    segment = await book_match(db, show.id, world.id, [a.id, b.id], planned_winner_id=a.id)
+    await db.commit()
+    match = await db.get(MatchDB, segment.match_id)
     random.seed(5)
-    simulate_match_from_db(db, match)
-    db.commit()
-    data = api_get_play_by_play(match.id, current_user=None, db=db)
+    await simulate_match_from_db(db, match)
+    await db.commit()
+    data = await api_get_play_by_play(match.id, current_user=None, db=db)
     assert data["story"] == match.notes["story"]
     assert data["spots"][0]["phase"] == "shine"

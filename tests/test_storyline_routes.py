@@ -1,12 +1,13 @@
 """HTTP regression tests for storyline routes."""
 
+from tests.conftest import make_test_async_engine
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy import event, func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from agent_service.database import get_db_sync
+
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
 from models.db_models import Base
@@ -17,39 +18,38 @@ from models.game_models import (
 
 
 @pytest.fixture
-def storyline_api():
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool,
-    )
-    Base.metadata.create_all(engine)
-    sessions = sessionmaker(bind=engine)
-    with sessions() as db:
+async def storyline_api():
+    engine = make_test_async_engine()
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(bind=engine, expire_on_commit=False)
+    async with sessions() as db:
         db.add(WorldDB(id="story-world", name="Story World"))
         db.add(GameWrestlerDB(id="hero", world_id="story-world", name="The Hero"))
         db.add(GameWrestlerDB(id="villain", world_id="story-world", name="The Villain"))
         db.add(PlayerDB(id="story-player", user_id="story-user", world_id="story-world",
                         player_type="wrestler", wrestler_id="hero"))
-        db.commit()
+        await db.commit()
 
-    def get_db():
-        with sessions() as db:
+    async def _override_get_db():
+        async with sessions() as db:
             yield db
 
     overrides = app.dependency_overrides.copy()
-    app.dependency_overrides[get_db_sync] = get_db
+    app.dependency_overrides[get_db] = _override_get_db
     app.dependency_overrides[get_current_user] = lambda: TokenData(user_id="story-user")
     try:
         yield TestClient(app, base_url="http://localhost", raise_server_exceptions=False), sessions, engine
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(overrides)
-        engine.dispose()
+        await engine.dispose()
 
 
 @pytest.mark.parametrize("count,with_participants", [(0, False), (1, False), (5, False), (1, True), (5, True)])
-def test_list_storylines_batches_participants(storyline_api, count, with_participants):
+async def test_list_storylines_batches_participants(storyline_api, count, with_participants):
     client, sessions, engine = storyline_api
-    with sessions() as db:
+    async with sessions() as db:
         for index in range(count):
             storyline_id = f"story-{index}"
             db.add(StorylineDB(id=storyline_id, world_id="story-world", name=f"Story {index}", heat=60 + index))
@@ -57,7 +57,7 @@ def test_list_storylines_batches_participants(storyline_api, count, with_partici
                 db.add(StorylineParticipantDB(
                     storyline_id=storyline_id, wrestler_id="hero", role="protagonist",
                 ))
-        db.commit()
+        await db.commit()
 
     selects = []
 
@@ -65,11 +65,11 @@ def test_list_storylines_batches_participants(storyline_api, count, with_partici
         if statement.lstrip().upper().startswith("SELECT"):
             selects.append(statement)
 
-    event.listen(engine, "before_cursor_execute", count_selects)
+    event.listen(engine._proxied, "before_cursor_execute", count_selects)
     try:
         response = client.get("/game/worlds/story-world/storylines")
     finally:
-        event.remove(engine, "before_cursor_execute", count_selects)
+        event.remove(engine._proxied, "before_cursor_execute", count_selects)
     print(f"storylines={count} participants={with_participants} SELECTs={len(selects)}")
     print(f"HTTP {response.status_code} {response.text}")
     assert response.status_code == 200, response.text
@@ -88,9 +88,9 @@ def test_list_storylines_invalid_limit(storyline_api):
     assert response.status_code == 422
 
 
-def test_list_storylines_filters_by_federation_before_limiting(storyline_api):
+async def test_list_storylines_filters_by_federation_before_limiting(storyline_api):
     client, sessions, _ = storyline_api
-    with sessions.begin() as db:
+    async with sessions.begin() as db:
         db.add_all([
             StorylineDB(id="own", world_id="story-world", federation_id="home-fed",
                         name="Home Rivalry", status="active", heat=40),
@@ -118,9 +118,9 @@ def test_create_storyline_missing_world(storyline_api):
     assert response.json()["message"] == "World not found"
 
 
-def test_create_storyline_rejects_wrestler_from_another_world(storyline_api):
+async def test_create_storyline_rejects_wrestler_from_another_world(storyline_api):
     client, sessions, _ = storyline_api
-    with sessions.begin() as db:
+    async with sessions.begin() as db:
         db.add(WorldDB(id="other-world", name="Other World"))
         db.add(GameWrestlerDB(id="visitor", world_id="other-world", name="The Visitor"))
 
@@ -134,17 +134,17 @@ def test_create_storyline_rejects_wrestler_from_another_world(storyline_api):
     assert response.status_code == 400, response.text
     assert response.json()["message"] == "Wrestler not found in this world"
     assert detail.json()["active_storylines"] == []
-    with sessions() as db:
-        assert db.query(StorylineDB).count() == 0
+    async with sessions() as db:
+        assert (await db.scalar(select(func.count()).select_from(StorylineDB)) or 0) == 0
 
 
-def test_create_storyline_returns_saved_body(storyline_api):
+async def test_create_storyline_returns_saved_body(storyline_api):
     client, sessions, _ = storyline_api
     response = client.post("/game/worlds/story-world/storylines", json={
         "name": "Bad Blood", "description": "A rivalry", "wrestler_ids": ["hero", "villain"],
     })
-    with sessions() as db:
-        saved = db.query(StorylineDB).one()
+    async with sessions() as db:
+        saved = (await db.scalars(select(StorylineDB))).one()
         saved_id = saved.id
         assert saved.name == "Bad Blood"
     assert response.status_code == 201, response.text
@@ -159,11 +159,11 @@ def test_create_storyline_returns_saved_body(storyline_api):
 
 
 @pytest.fixture
-def promoter_storyline_api(storyline_api):
+async def promoter_storyline_api(storyline_api):
     client, sessions, _ = storyline_api
-    with sessions.begin() as db:
+    async with sessions.begin() as db:
         db.add(GameFederationDB(id="story-fed", world_id="story-world", name="Story Fed", is_npc=False))
-        player = db.get(PlayerDB, "story-player")
+        player = await db.get(PlayerDB, "story-player")
         player.player_type = "promoter"
         player.wrestler_id = None
         player.federation_id = "story-fed"
@@ -174,7 +174,7 @@ def promoter_storyline_api(storyline_api):
 
 
 @pytest.mark.parametrize("queued", [False, True], ids=["direct", "queued"])
-def test_create_storyline_rejects_duplicate_wrestlers(promoter_storyline_api, queued):
+async def test_create_storyline_rejects_duplicate_wrestlers(promoter_storyline_api, queued):
     client, sessions = promoter_storyline_api
     data = {"wrestler_ids": ["hero", "hero"], "federation_id": "story-fed", "storyline_type": "feud"}
     path = "/game/worlds/story-world"
@@ -185,13 +185,13 @@ def test_create_storyline_rejects_duplicate_wrestlers(promoter_storyline_api, qu
 
     assert response.status_code == 400, response.text
     assert response.json()["message"] == "Storyline wrestler IDs must be unique"
-    with sessions() as db:
-        assert db.query(PlayerActionDB).count() == 0
-        assert db.query(StorylineDB).count() == 0
-        assert db.query(StorylineParticipantDB).count() == 0
+    async with sessions() as db:
+        assert (await db.scalar(select(func.count()).select_from(PlayerActionDB)) or 0) == 0
+        assert (await db.scalar(select(func.count()).select_from(StorylineDB)) or 0) == 0
+        assert (await db.scalar(select(func.count()).select_from(StorylineParticipantDB)) or 0) == 0
 
 
-def test_promoter_creates_storyline_with_distinct_wrestlers(promoter_storyline_api):
+async def test_promoter_creates_storyline_with_distinct_wrestlers(promoter_storyline_api):
     client, sessions = promoter_storyline_api
     response = client.post("/game/worlds/story-world/storylines", json={
         "wrestler_ids": ["villain", "hero"], "federation_id": "story-fed", "storyline_type": "feud",
@@ -199,22 +199,22 @@ def test_promoter_creates_storyline_with_distinct_wrestlers(promoter_storyline_a
     assert response.status_code == 201, response.text
     expected = [("villain", "protagonist"), ("hero", "antagonist")]
     assert [(row["wrestler_id"], row["role"]) for row in response.json()["participants"]] == expected
-    with sessions() as db:
-        assert db.query(StorylineDB).count() == 1
-        assert {(row.wrestler_id, row.role) for row in db.query(StorylineParticipantDB)} == set(expected)
+    async with sessions() as db:
+        assert (await db.scalar(select(func.count()).select_from(StorylineDB)) or 0) == 1
+        assert {(row.wrestler_id, row.role) for row in await db.scalars(select(StorylineParticipantDB))} == set(expected)
 
 
 @pytest.mark.parametrize("with_participants", [False, True])
-def test_update_storyline_returns_saved_status(storyline_api, with_participants):
+async def test_update_storyline_returns_saved_status(storyline_api, with_participants):
     client, sessions, _ = storyline_api
-    with sessions() as db:
+    async with sessions() as db:
         db.add(StorylineDB(id="story", world_id="story-world", name="Bad Blood"))
         if with_participants:
             db.add(StorylineParticipantDB(storyline_id="story", wrestler_id="hero", role="protagonist"))
-        db.commit()
+        await db.commit()
     response = client.patch("/game/storylines/story", json={"status": "climax"})
-    with sessions() as db:
-        assert db.get(StorylineDB, "story").status == "climax"
+    async with sessions() as db:
+        assert (await db.get(StorylineDB, "story")).status == "climax"
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "climax"
     assert response.json()["participants"] == ([{
@@ -223,7 +223,7 @@ def test_update_storyline_returns_saved_status(storyline_api, with_participants)
 
 
 @pytest.mark.parametrize("live_status", ["brewing", "active", "climax"])
-def test_wrestler_active_storylines_excludes_resolved_feud(storyline_api, live_status):
+async def test_wrestler_active_storylines_excludes_resolved_feud(storyline_api, live_status):
     client, sessions, _ = storyline_api
     wrestler_ids = ["hero", "villain"]
     created = client.post("/game/worlds/story-world/storylines", json={
@@ -244,8 +244,8 @@ def test_wrestler_active_storylines_excludes_resolved_feud(storyline_api, live_s
     resolved = client.patch(f"/game/storylines/{storyline_id}", json={"status": "resolved"})
     assert resolved.status_code == 200, resolved.text
     assert resolved.json()["status"] == "resolved"
-    with sessions() as db:
-        participants = db.query(StorylineParticipantDB).filter_by(storyline_id=storyline_id).all()
+    async with sessions() as db:
+        participants = list((await db.scalars(select(StorylineParticipantDB).filter_by(storyline_id=storyline_id))).all())
         assert {(row.wrestler_id, row.left_date) for row in participants} == {
             ("hero", None), ("villain", None),
         }
@@ -263,9 +263,9 @@ def test_update_storyline_missing(storyline_api):
     assert response.json()["message"] == "Storyline not found"
 
 
-def test_wrestler_active_storylines_excludes_abandoned_and_left_storylines(storyline_api):
+async def test_wrestler_active_storylines_excludes_abandoned_and_left_storylines(storyline_api):
     client, sessions, _ = storyline_api
-    with sessions.begin() as db:
+    async with sessions.begin() as db:
         db.add_all([
             StorylineDB(id="abandoned", world_id="story-world", name="Abandoned", status="abandoned"),
             StorylineDB(id="left", world_id="story-world", name="Departed", status="active"),
@@ -278,10 +278,10 @@ def test_wrestler_active_storylines_excludes_abandoned_and_left_storylines(story
     assert detail.json()["active_storylines"] == []
 
 
-def test_promo_storyline_news_carries_world_date_and_tick(storyline_api):
+async def test_promo_storyline_news_carries_world_date_and_tick(storyline_api):
     client, sessions, _ = storyline_api
-    with sessions() as db:
-        world = db.get(WorldDB, "story-world")
+    async with sessions() as db:
+        world = await db.get(WorldDB, "story-world")
         world.current_game_date = "2026-03-14"
         world.current_tick = 72
         db.add(StorylineDB(id="rivalry", world_id="story-world", name="Rivalry", heat=40))
@@ -289,7 +289,7 @@ def test_promo_storyline_news_carries_world_date_and_tick(storyline_api):
             StorylineParticipantDB(storyline_id="rivalry", wrestler_id="hero", role="protagonist"),
             StorylineParticipantDB(storyline_id="rivalry", wrestler_id="villain", role="antagonist"),
         ])
-        db.commit()
+        await db.commit()
 
     action = client.post("/game/worlds/story-world/actions", json={
         "action_type": "cut_promo",
@@ -305,6 +305,6 @@ def test_promo_storyline_news_carries_world_date_and_tick(storyline_api):
     storyline_rows = [row for row in narrative.json() if row["event_type"] == "storyline"]
     print(f"HTTP {narrative.status_code} storyline rows: {storyline_rows}")
     assert [row["game_date"] for row in storyline_rows] == ["2026-03-15"]
-    with sessions() as db:
-        log = db.query(GameNarrativeLogDB).filter_by(event_type="storyline").one()
+    async with sessions() as db:
+        log = (await db.scalars(select(GameNarrativeLogDB).filter_by(event_type="storyline"))).one()
         assert log.tick == 73

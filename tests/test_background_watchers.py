@@ -49,7 +49,7 @@ def test_clock_loop_publishes_each_world_that_moved_and_survives_a_failure(monke
     published = []
     results = iter([RuntimeError("database away"), {"w1": {"day_results": []}}, {}])
 
-    def check_once():
+    async def check_once():
         result = next(results)
         if isinstance(result, Exception):
             raise result
@@ -69,7 +69,7 @@ def test_clock_loop_publishes_each_world_that_moved_and_survives_a_failure(monke
 def test_alert_loop_keeps_going_after_a_failure(monkeypatch):
     runs = []
 
-    def run_once():
+    async def run_once():
         runs.append(1)
         if len(runs) == 1:
             raise RuntimeError("push service down")
@@ -81,44 +81,54 @@ def test_alert_loop_keeps_going_after_a_failure(monkeypatch):
     assert len(runs) == 3
 
 
-def test_alert_step_writes_reminders_then_sends_push(monkeypatch):
+async def test_alert_step_writes_reminders_then_sends_push(monkeypatch):
     import agent_service.database as database
     from game_service import notification_service
 
     order = []
 
     class Session:
-        def __enter__(self):
+        async def __aenter__(self):
             return self
 
-        def __exit__(self, *exc):
+        async def __aexit__(self, *exc):
             return False
 
-        def commit(self):
+        async def commit(self):
             order.append("commit")
 
-    monkeypatch.setattr(database, "SessionLocal", Session)
-    monkeypatch.setattr(notification_service, "deadline_reminders", lambda db: order.append("remind") or 2)
-    monkeypatch.setattr(notification_service, "deliver_pending",
-                        lambda db: order.append("push") or {"sent": 1, "none": 0, "off": 0, "failed": 0})
-    assert alerts.run_once() == {"reminders": 2, "sent": 1, "none": 0, "off": 0, "failed": 0}
+    async def fake_reminders(db):
+        order.append("remind")
+        return 2
+
+    async def fake_deliver(db):
+        order.append("push")
+        return {"sent": 1, "none": 0, "off": 0, "failed": 0}
+
+    monkeypatch.setattr(database, "AsyncSessionLocal", Session)
+    monkeypatch.setattr(notification_service, "deadline_reminders", fake_reminders)
+    monkeypatch.setattr(notification_service, "deliver_pending", fake_deliver)
+    assert await alerts.run_once() == {"reminders": 2, "sent": 1, "none": 0, "off": 0, "failed": 0}
     assert order == ["remind", "commit", "push", "commit"]
 
 
-def test_clock_check_runs_due_worlds_in_its_own_session(monkeypatch):
+async def test_clock_check_runs_due_worlds_in_its_own_session(monkeypatch):
     import agent_service.database as database
     from game_service import league_clock
 
     class Session:
-        def __enter__(self):
+        async def __aenter__(self):
             return "db"
 
-        def __exit__(self, *exc):
+        async def __aexit__(self, *exc):
             return False
 
-    monkeypatch.setattr(database, "SessionLocal", Session)
-    monkeypatch.setattr(league_clock, "run_due", lambda db: {"seen": db})
-    assert clock._check_once() == {"seen": "db"}
+    async def fake_run_due(db):
+        return {"seen": db}
+
+    monkeypatch.setattr(database, "AsyncSessionLocal", Session)
+    monkeypatch.setattr(league_clock, "run_due", fake_run_due)
+    assert await clock._check_once() == {"seen": "db"}
 
 
 @pytest.mark.parametrize("module,switch,_poll", WATCHERS)

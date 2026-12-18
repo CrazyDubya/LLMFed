@@ -36,12 +36,13 @@ from __future__ import annotations
 import contextvars
 import logging
 import os
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, Optional
 
 from game_service import llm_tape
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -335,23 +336,19 @@ def _register_listener() -> None:
 _register_listener()
 
 
-def _load_usage(db, world_id: str) -> Dict[str, Any]:
+async def _load_usage(db, world_id: str) -> Dict[str, Any]:
     from models.core_models import WorldStateDB
 
-    row = db.query(WorldStateDB).filter(
-        WorldStateDB.world_id == world_id, WorldStateDB.key == USAGE_KEY,
-    ).first()
+    row = (await db.scalars(select(WorldStateDB).where(WorldStateDB.world_id == world_id, WorldStateDB.key == USAGE_KEY))).first()
     return dict(row.value) if row and isinstance(row.value, dict) else {}
 
 
-def _flush(db, scope: _Scope) -> None:
+async def _flush(db, scope: _Scope) -> None:
     if scope.pending["calls"] == 0 and not scope.pending.get("refused_calls"):
         return
     from models.core_models import WorldStateDB
 
-    row = db.query(WorldStateDB).filter(
-        WorldStateDB.world_id == scope.world_id, WorldStateDB.key == USAGE_KEY,
-    ).first()
+    row = (await db.scalars(select(WorldStateDB).where(WorldStateDB.world_id == scope.world_id, WorldStateDB.key == USAGE_KEY))).first()
     usage = dict(row.value) if row and isinstance(row.value, dict) else {}
     day = usage.get(scope.date) or _empty_day()
     prev_day = day
@@ -387,13 +384,13 @@ def _flush(db, scope: _Scope) -> None:
         db.add(WorldStateDB(world_id=scope.world_id, key=USAGE_KEY, value=usage))
     else:
         row.value = usage
-    db.flush()
+    await db.flush()
     scope.spent_before += scope.pending["cost_usd"]
     scope.pending = _empty_day()
 
 
-@contextmanager
-def world_scope(db, world) -> Iterator[None]:
+@asynccontextmanager
+async def world_scope(db, world) -> Iterator[None]:
     """Apply ``world``'s LLM settings to everything run inside the block.
 
     Spend recorded inside the block is written to the world's ledger on the
@@ -405,7 +402,7 @@ def world_scope(db, world) -> Iterator[None]:
         yield
         return
     date = _today()
-    usage = _load_usage(db, world.id)
+    usage = await _load_usage(db, world.id)
     spent = float((usage.get(date) or {}).get("cost_usd", 0.0))
     scope = _Scope(world_id=world.id, settings=get_settings(world), date=date, spent_before=spent,
                    bots_allowed=bool((getattr(world, "world_config", None) or {}).get("bots_use_world_ai")))
@@ -415,7 +412,7 @@ def world_scope(db, world) -> Iterator[None]:
     finally:
         _current.reset(token)
         try:
-            _flush(db, scope)
+            await _flush(db, scope)
         except Exception as exc:  # never let bookkeeping break a tick
             logger.warning("Could not record LLM spend for world %s: %s", world.id, exc)
 
@@ -502,10 +499,10 @@ def provider_status() -> Dict[str, Any]:
         return {"available": False, "reason": "no_provider", "detail": str(exc)}
 
 
-def usage_report(db, world, days: int = 7) -> Dict[str, Any]:
+async def usage_report(db, world, days: int = 7) -> Dict[str, Any]:
     """Settings, today's spend and recent history for one world."""
     settings = get_settings(world)
-    usage = _load_usage(db, world.id)
+    usage = await _load_usage(db, world.id)
     today = _today()
     today_entry = usage.get(today) or _empty_day()
     budget = settings["daily_budget_usd"]

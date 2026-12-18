@@ -9,10 +9,11 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from agent_service.database import SessionLocal
+from agent_service.database import AsyncSessionLocal
 from api_gateway.main import app  # noqa: E402
 from api_gateway.security import TokenData, get_current_user
 from models.game_models import GameFederationDB, ShowDB, WorldDB
+from sqlalchemy import select
 
 # Table creation for the agent-service tables happens once per session via
 # the autouse fixture in tests/conftest.py (init_db() is async and can't be
@@ -74,23 +75,21 @@ def _unique(prefix: str = "") -> str:
 
 
 class TestWorldShows:
-    def test_promotion_scope_before_pagination_and_across_counts(self, listing_url):
+    async def test_promotion_scope_before_pagination_and_across_counts(self, listing_url):
         world_id = listing_url.split("/")[2]
         rival_id = _unique("rival-")
-        with SessionLocal.begin() as db:
-            federation = db.query(GameFederationDB).filter_by(world_id=world_id).one()
+        async with AsyncSessionLocal.begin() as db:
+            federation = (await db.scalars(select(GameFederationDB).filter_by(world_id=world_id))).one()
             fed_id = federation.id
-            other_fed_id = db.query(GameFederationDB).filter_by(name="Other Wrestling").filter(
-                GameFederationDB.world_id != world_id,
-            ).order_by(GameFederationDB.id).first().id
+            other_fed_id = (await db.scalars(select(GameFederationDB).filter_by(name="Other Wrestling").where(GameFederationDB.world_id != world_id).order_by(GameFederationDB.id))).first().id
             db.add(GameFederationDB(id=rival_id, world_id=world_id, name="Rival Wrestling"))
-            db.flush()
+            await db.flush()
             db.add_all([
                 ShowDB(world_id=world_id, federation_id=rival_id, name=f"Rival {i}",
                        game_date="2026-03-01", is_completed=i < 20)
                 for i in range(42)
             ])
-            db.query(ShowDB).filter_by(world_id=world_id, name="Show 205").one().is_canceled = True
+            (await db.scalars(select(ShowDB).filter_by(world_id=world_id, name="Show 205"))).one().is_canceled = True
 
         for status, offset, expected in (
             ("all", 0, range(205, 180, -1)),
@@ -117,19 +116,19 @@ class TestWorldShows:
             assert response.json()["message"] == "Federation not found in this world"
 
     @pytest.fixture
-    def listing_url(self):
+    async def listing_url(self):
         world_id = _unique("shows-")
         other_id = _unique("other-")
         fed_id = _unique("fed-")
         other_fed = _unique("fed-")
-        with SessionLocal.begin() as db:
+        async with AsyncSessionLocal.begin() as db:
             db.add_all([WorldDB(id=world_id, name=world_id), WorldDB(id=other_id, name=other_id)])
-            db.flush()
+            await db.flush()
             db.add_all([
                 GameFederationDB(id=fed_id, world_id=world_id, name="Summit Wrestling"),
                 GameFederationDB(id=other_fed, world_id=other_id, name="Other Wrestling"),
             ])
-            db.flush()
+            await db.flush()
             db.add_all([
                 ShowDB(id=f"{world_id}-{i:03}", world_id=world_id, federation_id=fed_id,
                        name=f"Show {i}", game_date="2026-02-01" if i > 104 else "2026-01-01",
@@ -168,9 +167,9 @@ class TestWorldShows:
         assert len(legacy.json()) == 104
         assert all(row["is_completed"] for row in legacy.json())
 
-    def test_canceled_show_is_only_in_all(self, listing_url):
-        with SessionLocal.begin() as db:
-            show = db.query(ShowDB).filter_by(world_id=listing_url.split("/")[2], name="Show 205").one()
+    async def test_canceled_show_is_only_in_all(self, listing_url):
+        async with AsyncSessionLocal.begin() as db:
+            show = (await db.scalars(select(ShowDB).filter_by(world_id=listing_url.split("/")[2], name="Show 205"))).one()
             show.is_canceled = True
 
         for status in ("all", "upcoming", "completed"):

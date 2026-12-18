@@ -1,12 +1,11 @@
 """The promotion war scoreboard: market share, ratings and weeks won."""
 
+from tests.conftest import make_test_async_engine
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from agent_service.database import get_db_sync
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
 from models.core_models import PlayerDB, UserDB, WorldDB
@@ -17,22 +16,23 @@ HOST, GUEST, FAN = "host", "guest", "fan"
 
 
 @pytest.fixture
-def world(monkeypatch):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    sessions = sessionmaker(bind=engine, autoflush=False)
-    with sessions.begin() as db:
+async def world(monkeypatch):
+    engine = make_test_async_engine()
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    async with sessions.begin() as db:
         for uid in (HOST, GUEST, FAN):
             db.add(UserDB(id=uid, username=uid, email=f"{uid}@example.test", password_hash="unused"))
         db.add(WorldDB(id="w", name="War", current_game_date="2026-03-11", is_multiplayer=True, host_user_id=HOST))
-        db.flush()
+        await db.flush()
         db.add_all([
             GameFederationDB(id="a", world_id="w", name="Apex", market_share=40.0, prestige=60),
             GameFederationDB(id="b", world_id="w", name="Blaze", market_share=35.0, prestige=55),
             GameFederationDB(id="npc", world_id="w", name="Old Guard", market_share=25.0),
             GameFederationDB(id="gone", world_id="w", name="Gone", is_active=False),
         ])
-        db.flush()
+        await db.flush()
         db.add_all([
             PlayerDB(user_id=HOST, world_id="w", player_type="promoter", federation_id="a"),
             PlayerDB(user_id=GUEST, world_id="w", player_type="promoter", federation_id="b"),
@@ -55,19 +55,19 @@ def world(monkeypatch):
         show("a", "2026-03-11", 5.0, is_canceled=True)
         db.add(ShowDB(world_id="w", federation_id="a", name="Upcoming", game_date="2026-03-14", is_completed=False))
 
-    def get_db():
-        with sessions() as db:
+    async def _override_get_db():
+        async with sessions() as db:
             yield db
 
     who = {"id": HOST}
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, get_db)
+    monkeypatch.setitem(app.dependency_overrides, get_db, _override_get_db)
     monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(user_id=who["id"]))
     with TestClient(app, base_url="http://localhost", raise_server_exceptions=False) as client:
         def as_user(user_id):
             who["id"] = user_id
             return client
         yield as_user, sessions
-    engine.dispose()
+    await engine.dispose()
 
 
 def test_the_scoreboard_ranks_promotions_by_market_share(world):

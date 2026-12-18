@@ -1,15 +1,16 @@
 """Contract and manager bond behavior when wrestlers sign."""
 
+from tests.conftest import make_test_async_engine
 import json
 from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from agent_service.database import get_db_sync
+
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
 from game_service.player_action_handler import PlayerActionHandler
@@ -21,12 +22,11 @@ from models.game_models import (
 
 
 @pytest.fixture
-def db():
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool,
-    )
-    Base.metadata.create_all(engine)
-    with sessionmaker(bind=engine, autoflush=False)() as session:
+async def db():
+    engine = make_test_async_engine()
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    async with async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)() as session:
         session.add_all([
             WorldDB(id="world", name="Signing", current_game_date="2026-01-04"),
             GameFederationDB(id="fed", world_id="world", name="Fed", is_npc=False),
@@ -34,24 +34,24 @@ def db():
             PlayerDB(id="player", user_id="user", world_id="world",
                      player_type="promoter", federation_id="fed"),
         ])
-        session.commit()
+        await session.commit()
         yield session
-    engine.dispose()
+    await engine.dispose()
 
 
 @pytest.fixture
 def signing_api(db, monkeypatch):
-    def get_db():
-        with sessionmaker(bind=db.bind, autoflush=False)() as session:
+    async def _override_get_db():
+        async with async_sessionmaker(bind=db.bind, autoflush=False, expire_on_commit=False)() as session:
             yield session
 
-    monkeypatch.setitem(app.dependency_overrides, get_db_sync, get_db)
+    monkeypatch.setitem(app.dependency_overrides, get_db, _override_get_db)
     monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(user_id="user"))
     return TestClient(app, base_url="http://localhost", raise_server_exceptions=False)
 
 
 @pytest.mark.parametrize("salary", [-100000, "-100000", float("inf"), float("nan"), "NaN"])
-def test_submit_signing_rejects_invalid_salary(db, signing_api, salary):
+async def test_submit_signing_rejects_invalid_salary(db, signing_api, salary):
     response = signing_api.post(
         "/game/worlds/world/actions",
         content=json.dumps({
@@ -63,33 +63,33 @@ def test_submit_signing_rejects_invalid_salary(db, signing_api, salary):
 
     assert response.status_code == 400, response.text
     assert "salary_weekly" in response.json()["message"]
-    assert db.query(PlayerActionDB).count() == 0
+    assert (await db.scalar(select(func.count()).select_from(PlayerActionDB)) or 0) == 0
 
 
-def test_submit_and_process_signing_allows_zero_salary(db, signing_api):
+async def test_submit_and_process_signing_allows_zero_salary(db, signing_api):
     response = signing_api.post("/game/worlds/world/actions", json={
         "action_type": "sign_wrestler",
         "action_data": {"wrestler_id": "wrestler", "federation_id": "fed", "salary_weekly": 0},
     })
 
     assert response.status_code == 202, response.text
-    WorldTicker(db, "world")._process_player_actions()
-    assert db.query(ContractDB).one().salary_weekly == 0
+    await WorldTicker(db, "world")._process_player_actions()
+    assert (await db.scalars(select(ContractDB))).one().salary_weekly == 0
 
 
-def test_signing_narrative_names_destination_federation(db, signing_api):
-    federation = db.get(GameFederationDB, "fed")
+async def test_signing_narrative_names_destination_federation(db, signing_api):
+    federation = await db.get(GameFederationDB, "fed")
     federation.name = "Pacific Coast Wrestling"
     federation.short_name = "PCW"
-    db.commit()
+    await db.commit()
 
     response = signing_api.post("/game/worlds/world/actions", json={
         "action_type": "sign_wrestler",
         "action_data": {"wrestler_id": "wrestler", "federation_id": "fed"},
     })
     assert response.status_code == 202, response.text
-    WorldTicker(db, "world")._process_player_actions()
-    db.commit()
+    await WorldTicker(db, "world")._process_player_actions()
+    await db.commit()
 
     response = signing_api.get("/game/worlds/world/narrative")
     assert response.status_code == 200, response.text
@@ -99,94 +99,94 @@ def test_signing_narrative_names_destination_federation(db, signing_api):
 
 
 @pytest.mark.parametrize("salary", [-100000, float("inf"), float("nan")])
-def test_pending_signing_with_invalid_salary_creates_no_contract(db, salary):
+async def test_pending_signing_with_invalid_salary_creates_no_contract(db, salary):
     action = PlayerActionDB(
         world_id="world", player_id="player", action_type="sign_wrestler",
         action_data={"wrestler_id": "wrestler", "federation_id": "fed", "salary_weekly": salary},
     )
     db.add(action)
-    db.commit()
+    await db.commit()
 
-    WorldTicker(db, "world")._process_player_actions()
-    db.commit()
+    await WorldTicker(db, "world")._process_player_actions()
+    await db.commit()
 
     assert action.status == "failed"
     assert "salary_weekly" in action.result["error"]
-    assert db.query(ContractDB).count() == 0
+    assert (await db.scalar(select(func.count()).select_from(ContractDB)) or 0) == 0
 
 
 @pytest.mark.parametrize("federation_id", ["fed", "other-fed"])
-def test_duplicate_queued_signings_only_create_one_contract(db, federation_id):
+async def test_duplicate_queued_signings_only_create_one_contract(db, federation_id):
     db.add(GameFederationDB(id="other-fed", world_id="world", name="Other Fed", is_npc=False))
     actions = [PlayerActionDB(
         world_id="world", player_id="player", action_type="sign_wrestler",
         action_data={"wrestler_id": "wrestler", "federation_id": fed, "salary_weekly": 1000},
     ) for fed in ["fed", federation_id]]
     db.add_all(actions)
-    db.commit()
+    await db.commit()
 
     ticker = WorldTicker(db, "world")
-    ticker._process_player_actions()
-    db.commit()
+    await ticker._process_player_actions()
+    await db.commit()
 
     assert sorted(a.status for a in actions) == ["completed", "failed"]
     completed = next(a for a in actions if a.status == "completed")
     failed = next(a for a in actions if a.status == "failed")
     assert failed.result == {"error": "Wrestler already under contract"}
-    contracts = db.query(ContractDB).filter_by(status="active").all()
+    contracts = list((await db.scalars(select(ContractDB).filter_by(status="active"))).all())
     assert len(contracts) == 1
     assert completed.result["contract_id"] == contracts[0].id
-    assert db.query(GameNarrativeLogDB).filter_by(event_type="signing").count() == 1
+    assert (await db.scalar(select(func.count()).select_from(GameNarrativeLogDB).filter_by(event_type="signing")) or 0) == 1
     assert sum(c.salary_weekly for c in contracts) == 1000
     with patch("game_service.world_ticker.random.uniform", return_value=5000):
-        ticker._economy_tick()
-    assert sum(f.weekly_expenses for f in db.query(GameFederationDB).all()) == 11000
+        await ticker._economy_tick()
+    assert sum(f.weekly_expenses for f in list((await db.scalars(select(GameFederationDB))).all())) == 11000
 
 
-def test_signing_returns_persisted_contract_without_committing(db):
-    world = db.get(WorldDB, "world")
+async def test_signing_returns_persisted_contract_without_committing(db):
+    world = await db.get(WorldDB, "world")
     handler = PlayerActionHandler(db, world, lambda *args: None)
-    result = handler.execute(PlayerActionDB(
+    result = await handler.execute(PlayerActionDB(
         action_type="sign_wrestler",
         action_data={"wrestler_id": "wrestler", "federation_id": "fed"},
     ))
     assert result["contract_id"] is not None
-    contract = db.query(ContractDB).one()
+    contract = (await db.scalars(select(ContractDB))).one()
     assert result == {"contract_id": contract.id, "wrestler": "Free Agent"}
     assert contract.salary_weekly == 1000
-    db.rollback()
-    assert db.query(ContractDB).count() == 0
+    await db.rollback()
+    assert (await db.scalar(select(func.count()).select_from(ContractDB)) or 0) == 0
 
 
-def test_signing_missing_wrestler_does_not_create_contract(db):
-    handler = PlayerActionHandler(db, db.get(WorldDB, "world"), lambda *args: None)
+async def test_signing_missing_wrestler_does_not_create_contract(db):
+    handler = PlayerActionHandler(db, await db.get(WorldDB, "world"), lambda *args: None)
     with pytest.raises(ValueError, match="Wrestler not found"):
-        handler.execute(PlayerActionDB(action_type="sign_wrestler", action_data={}))
-    db.commit()
-    assert db.query(ContractDB).count() == 0
+        await handler.execute(PlayerActionDB(action_type="sign_wrestler", action_data={}))
+    await db.commit()
+    assert (await db.scalar(select(func.count()).select_from(ContractDB)) or 0) == 0
 
 
 @pytest.mark.parametrize("via_talent_offer", [False, True], ids=["promoter-signing", "talent-offer"])
-def test_signing_ends_only_rival_manager_bonds(db, signing_api, via_talent_offer):
+async def test_signing_ends_only_rival_manager_bonds(db, signing_api, via_talent_offer):
     db.add(GameFederationDB(id="rival", world_id="world", name="Rival Fed", is_npc=False))
-    db.flush()
+    await db.flush()
     for label, federation in [("rival", "rival"), ("home", "fed"), ("independent", None)]:
         db.add(ManagerDB(id=f"{label}-manager", world_id="world", name=f"{label.title()} Manager",
                          federation_id=federation))
-        db.flush()
+        await db.flush()
         db.add(ManagerClientDB(id=f"{label}-bond", world_id="world", manager_id=f"{label}-manager",
                                client_wrestler_id="wrestler"))
 
     if via_talent_offer:
-        db.get(WorldDB, "world").current_game_date = "2026-01-03"
-        db.get(GameWrestlerDB, "wrestler").is_npc = True
+        (await db.get(WorldDB, "world")).current_game_date = "2026-01-03"
+        (await db.get(GameWrestlerDB, "wrestler")).is_npc = True
         db.add_all([
             ContractDB(world_id="world", wrestler_id="wrestler", federation_id="rival",
                        start_date="2026-01-01"),
             TalentOfferDB(world_id="world", wrestler_id="wrestler", federation_id="fed",
                           offered_date="2026-01-03", salary_offered=2500),
         ])
-    db.commit()
+    await db.commit()
 
     if not via_talent_offer:
         response = signing_api.post("/game/worlds/world/actions", json={
@@ -199,16 +199,16 @@ def test_signing_ends_only_rival_manager_bonds(db, signing_api, via_talent_offer
         tick = signing_api.post("/game/worlds/world/tick")
     assert tick.status_code == 200, tick.text
     signing_date = tick.json()["current_game_date"]
-    assert db.query(ContractDB).filter_by(status="active").one().federation_id == "fed"
+    assert (await db.scalars(select(ContractDB).filter_by(status="active"))).one().federation_id == "fed"
     if via_talent_offer:
-        assert db.query(TalentOfferDB).one().status == "accepted"
+        assert (await db.scalars(select(TalentOfferDB))).one().status == "accepted"
 
     bonds = signing_api.get("/game/worlds/world/manager-bonds")
     assert bonds.status_code == 200, bonds.text
     assert {bond["id"] for bond in bonds.json()} == {"home-bond", "independent-bond"}
-    rival_bond = db.get(ManagerClientDB, "rival-bond")
+    rival_bond = await db.get(ManagerClientDB, "rival-bond")
     assert rival_bond.is_active is False
     assert rival_bond.contract_ended == signing_date
-    event = db.query(GameNarrativeLogDB).filter_by(event_type="manager_removed").one()
+    event = (await db.scalars(select(GameNarrativeLogDB).filter_by(event_type="manager_removed"))).one()
     assert event.game_date == signing_date
     assert event.description == "Rival Manager has parted ways with Free Agent!"

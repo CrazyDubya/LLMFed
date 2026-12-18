@@ -29,24 +29,23 @@ def enabled() -> bool:
     return os.getenv("LLMFED_NOTIFY", "on").lower() not in ("0", "off", "false", "no")
 
 
-def run_once() -> dict:
-    from agent_service.database import SessionLocal
+async def run_once() -> dict:
+    from agent_service.database import AsyncSessionLocal
     from game_service import notification_service
 
-    with SessionLocal() as db:
-        reminders = notification_service.deadline_reminders(db)
-        db.commit()
-        pushed = notification_service.deliver_pending(db)
-        db.commit()
+    async with AsyncSessionLocal() as db:
+        reminders = await notification_service.deadline_reminders(db)
+        await db.commit()
+        pushed = await notification_service.deliver_pending(db)
+        await db.commit()
     return {"reminders": reminders, **pushed}
 
 
 async def _loop() -> None:
-    loop = asyncio.get_running_loop()
     while True:
         try:
             await asyncio.sleep(_poll_seconds())
-            await loop.run_in_executor(None, run_once)
+            await run_once()
         except asyncio.CancelledError:
             break
         except Exception:

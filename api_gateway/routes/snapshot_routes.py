@@ -9,9 +9,8 @@ from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy.orm import Session
 
-from agent_service.database import get_db_sync
+from agent_service.database import get_db
 from api_gateway.dependencies import require_host_if_shared
 from api_gateway.security import get_current_user, TokenData
 from game_service.snapshot_service import (
@@ -32,6 +31,8 @@ from game_service.world_service import get_player_for_user
 from models.core_models import SnapshotDB
 from models.game_models import PlayerDB
 from models.game_schemas import PlayerOptions
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -108,9 +109,9 @@ class SnapshotDiff(BaseModel):
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _require_world_access(db: Session, user_id: str, world_id: str) -> PlayerDB:
+async def _require_world_access(db: AsyncSession, user_id: str, world_id: str) -> PlayerDB:
     try:
-        return get_player_for_user(db, user_id, world_id)
+        return await get_player_for_user(db, user_id, world_id)
     except ValueError:
         raise HTTPException(status_code=404, detail="No player in this world")
 
@@ -137,16 +138,16 @@ def _to_snapshot_meta(snap: SnapshotDB) -> SnapshotMeta:
 # ---------------------------------------------------------------------------
 
 @router.post("", response_model=SnapshotMeta, status_code=201)
-def api_create_snapshot(
+async def api_create_snapshot(
     body: SnapshotCreate,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Create and persist a named checkpoint of the current world state."""
-    _require_world_access(db, current_user.user_id, body.world_id)
-    require_host_if_shared(db, current_user, body.world_id, "save checkpoints")
+    await _require_world_access(db, current_user.user_id, body.world_id)
+    await require_host_if_shared(db, current_user, body.world_id, "save checkpoints")
     try:
-        snap = save_snapshot(
+        snap = await save_snapshot(
             db,
             world_id=body.world_id,
             name=body.name.strip(),
@@ -163,21 +164,21 @@ def api_create_snapshot(
 
 
 @router.get("", response_model=List[SnapshotMeta])
-def api_list_snapshots(
+async def api_list_snapshots(
     world_id: Optional[str] = Query(None),
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """List saved checkpoints in worlds the user can access."""
     if world_id is not None:
-        _require_world_access(db, current_user.user_id, world_id)
+        await _require_world_access(db, current_user.user_id, world_id)
         accessible_worlds = [world_id]
     else:
         accessible_worlds = [
             player_world_id
-            for (player_world_id,) in db.query(PlayerDB.world_id).filter(PlayerDB.user_id == current_user.user_id)
+            for (player_world_id,) in await db.execute(select(PlayerDB.world_id).where(PlayerDB.user_id == current_user.user_id))
         ]
-    return [_to_snapshot_meta(snap) for snap in list_snapshots(db, accessible_worlds)]
+    return [_to_snapshot_meta(snap) for snap in await list_snapshots(db, accessible_worlds)]
 
 
 class TapeSize(BaseModel):
@@ -187,47 +188,47 @@ class TapeSize(BaseModel):
 
 
 @router.get("/tape", response_model=TapeSize)
-def api_tape_size(
+async def api_tape_size(
     world_id: str = Query(...),
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """How many AI replies the world keeps so a replay branch can read them back."""
-    _require_world_access(db, current_user.user_id, world_id)
-    return TapeSize(**llm_tape.size(db, world_id))
+    await _require_world_access(db, current_user.user_id, world_id)
+    return TapeSize(**await llm_tape.size(db, world_id))
 
 
 @router.delete("/{snapshot_id}", status_code=204)
-def api_delete_snapshot(
+async def api_delete_snapshot(
     snapshot_id: str,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Delete a saved checkpoint from a world the user can access."""
-    snap = get_snapshot(db, snapshot_id, include_data=False)
+    snap = await get_snapshot(db, snapshot_id, include_data=False)
     if snap is None:
         raise HTTPException(status_code=404, detail="Snapshot not found")
-    _require_world_access(db, current_user.user_id, snap.world_id)
-    require_host_if_shared(db, current_user, snap.world_id, "delete checkpoints")
-    delete_snapshot(db, snapshot_id)
+    await _require_world_access(db, current_user.user_id, snap.world_id)
+    await require_host_if_shared(db, current_user, snap.world_id, "delete checkpoints")
+    await delete_snapshot(db, snapshot_id)
     return Response(status_code=204)
 
 
 @router.post("/restore")
-def api_restore_snapshot(
+async def api_restore_snapshot(
     body: SnapshotRestore,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Restore a world from a previously saved checkpoint."""
-    snap = get_snapshot(db, body.snapshot_id)
+    snap = await get_snapshot(db, body.snapshot_id)
     if snap is None:
         raise HTTPException(status_code=404, detail="Snapshot not found")
-    source_player = _require_world_access(db, current_user.user_id, snap.world_id)
+    source_player = await _require_world_access(db, current_user.user_id, snap.world_id)
     if not body.create_new_world and advance_jobs.is_busy(snap.world_id):
         raise HTTPException(status_code=409, detail="The world is advancing. Stop it before you rewind.")
     # A rewind moves everyone back, and a branch copies every promotion's private plans.
-    require_host_if_shared(db, current_user, snap.world_id, "restore or branch checkpoints")
+    await require_host_if_shared(db, current_user, snap.world_id, "restore or branch checkpoints")
 
     branch_name = None
     branch_role = None
@@ -243,7 +244,7 @@ def api_restore_snapshot(
             branch_role = NewBranchRole(body.role.model_dump(exclude={"mode"}, exclude_none=True))
 
     try:
-        return restore_snapshot(
+        return await restore_snapshot(
             db,
             snapshot_data=snap.data,
             create_new_world=body.create_new_world,
@@ -261,19 +262,19 @@ def api_restore_snapshot(
 
 
 @router.get("/compare", response_model=List[SnapshotDiff])
-def api_compare_snapshots(
+async def api_compare_snapshots(
     snapshot_a: str = Query(..., description="First snapshot ID"),
     snapshot_b: str = Query(..., description="Second snapshot ID"),
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db_sync),
+    db: AsyncSession = Depends(get_db),
 ):
     """Compare table counts between two snapshots to visualize divergence."""
-    a = get_snapshot(db, snapshot_a, include_data=False)
-    b = get_snapshot(db, snapshot_b, include_data=False)
+    a = await get_snapshot(db, snapshot_a, include_data=False)
+    b = await get_snapshot(db, snapshot_b, include_data=False)
     if a is None or b is None:
         raise HTTPException(status_code=404, detail="One or both snapshots not found")
     for world_id in {a.world_id, b.world_id}:
-        _require_world_access(db, current_user.user_id, world_id)
+        await _require_world_access(db, current_user.user_id, world_id)
 
     counts_a = a.table_counts or {}
     counts_b = b.table_counts or {}

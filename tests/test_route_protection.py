@@ -13,16 +13,18 @@ seeded once per module; the promoter's destructive calls run last.
 
 from __future__ import annotations
 
+from tests.conftest import make_test_async_engine
 import re
 from typing import Any, Dict, List, Tuple
 
 import pytest
+import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from agent_service.database import get_db_sync
+
+from agent_service.database import get_db
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
 from game_service import advance_jobs
@@ -159,51 +161,48 @@ class World:
         return response.json() if response.content else None
 
 
-@pytest.fixture(scope="module")
-def world():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    sessions = sessionmaker(bind=engine, autoflush=False)
-    with sessions.begin() as db:
+@pytest_asyncio.fixture(scope="module", loop_scope="module")
+async def world():
+    engine = make_test_async_engine()
+    async with engine.begin() as _conn:
+        await _conn.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    async with sessions.begin() as db:
         for uid in (OWNER, OUTSIDER):
             db.add(UserDB(id=uid, username=uid, email=f"{uid}@example.test", password_hash="unused"))
 
-    def get_db():
-        with sessions() as db:
+    async def _override_get_db():
+        async with sessions() as db:
             yield db
 
     who = {"id": OWNER}
-    app.dependency_overrides[get_db_sync] = get_db
+    app.dependency_overrides[get_db] = _override_get_db
     app.dependency_overrides[get_current_user] = lambda: TokenData(user_id=who["id"])
     try:
         with TestClient(app, base_url="http://localhost", raise_server_exceptions=False) as client:
             w = World(client, sessions, who)
-            _seed(w)
+            await _seed(w)
             yield w
     finally:
-        app.dependency_overrides.pop(get_db_sync, None)
+        app.dependency_overrides.pop(get_db, None)
         app.dependency_overrides.pop(get_current_user, None)
-        engine.dispose()
+        await engine.dispose()
 
 
-def _hand_over_talent(w: World, wid: str, fid: str) -> None:
+async def _hand_over_talent(w: World, wid: str, fid: str) -> None:
     """A new promotion starts empty: give it eight wrestlers and a title from an NPC one."""
-    with w.sessions.begin() as db:
-        contracts = (db.query(ContractDB)
-                     .join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id)
-                     .filter(GameWrestlerDB.world_id == wid, ContractDB.status == "active",
-                             ContractDB.federation_id != fid)
-                     .order_by(ContractDB.federation_id, ContractDB.id).limit(10).all())
+    async with w.sessions.begin() as db:
+        contracts = (list((await db.scalars(select(ContractDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id).where(GameWrestlerDB.world_id == wid, ContractDB.status == "active", ContractDB.federation_id != fid).order_by(ContractDB.federation_id, ContractDB.id).limit(10))).all()))
         donor = contracts[0].federation_id
         for contract in contracts:
             contract.federation_id = fid
-        if not db.query(ChampionshipDB).filter_by(federation_id=fid).count():
-            title = db.query(ChampionshipDB).filter_by(world_id=wid, federation_id=donor).first()
+        if not (await db.scalar(select(func.count()).select_from(ChampionshipDB).filter_by(federation_id=fid)) or 0):
+            title = (await db.scalars(select(ChampionshipDB).filter_by(world_id=wid, federation_id=donor))).first()
             title.federation_id = fid
             title.current_holder_id = None
 
 
-def _seed(w: World) -> None:
+async def _seed(w: World) -> None:
     ids = w.ids
     c = w.as_user(OUTSIDER)
     w.ok(c.post("/game/new-game", json={
@@ -217,7 +216,7 @@ def _seed(w: World) -> None:
     wid, fid = player["world_id"], player["federation_id"]
     ids.update(world_id=wid, federation_id=fid)
     w.ok(c.post(f"/game/worlds/{wid}/tick", params={"days": 8}))
-    _hand_over_talent(w, wid, fid)
+    await _hand_over_talent(w, wid, fid)
 
     roster = w.ok(c.get(f"/game/federations/{fid}/roster"))
     wrestlers = [r["id"] for r in roster]
@@ -227,35 +226,34 @@ def _seed(w: World) -> None:
     titles = w.ok(c.get(f"/game/federations/{fid}/championships"))
     ids["championship_id"] = titles[0]["id"]
 
-    with w.sessions.begin() as db:
+    async with w.sessions.begin() as db:
         action = PlayerActionDB(
             world_id=wid, player_id=player["id"], action_type="train", action_data={}, status="completed",
         )
         db.add(action)
-        db.flush()
+        await db.flush()
         ids["action_id"] = action.id
 
-    with w.sessions() as db:
-        today = db.get(WorldDB, wid).current_game_date
-        match = (db.query(MatchDB).filter(MatchDB.world_id == wid, MatchDB.is_completed).first())
+    async with w.sessions() as db:
+        today = (await db.get(WorldDB, wid)).current_game_date
+        match = ((await db.scalars(select(MatchDB).where(MatchDB.world_id == wid, MatchDB.is_completed))).first())
         ids["match_id"] = match.id
-        intent = create_intent(db, wid, wrestlers[0], "title_shot", today,
+        intent = await create_intent(db, wid, wrestlers[0], "title_shot", today,
                                federation_id=fid, source="player", enforce_caps=False)
-        contract = db.query(ContractDB).filter_by(world_id=wid, wrestler_id=wrestlers[0]).first()
+        contract = (await db.scalars(select(ContractDB).filter_by(world_id=wid, wrestler_id=wrestlers[0]))).first()
         renewal = ContractRenewalDB(
             world_id=wid, contract_id=contract.id, wrestler_id=wrestlers[0], federation_id=fid,
             status="open", current_salary=contract.salary_weekly or 1000.0,
             ask_salary=contract.salary_weekly or 1000.0, deadline=today, opened_date=today)
         db.add(renewal)
-        db.commit()
-        other = db.query(GameFederationDB).filter(
-            GameFederationDB.world_id == wid, GameFederationDB.id != fid).first()
+        await db.commit()
+        other = (await db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == wid, GameFederationDB.id != fid))).first()
         deal = PromoterDealDB(
             world_id=wid, kind="trade", proposer_federation_id=fid, partner_federation_id=other.id,
             terms={"give_wrestler_ids": [], "get_wrestler_ids": [], "cash": 0, "salaries": {}},
             proposed_on=today, respond_by=today)
         db.add(deal)
-        db.commit()
+        await db.commit()
         ids["intent_id"] = intent.id
         ids["renewal_id"] = renewal.id
         ids["deal_id"] = deal.id
@@ -294,31 +292,30 @@ def _seed(w: World) -> None:
         "name": "Test PPV", "scheduled_date": ids["later"]}), 200, 201)
     ids["ppv_id"] = ppv["id"]
 
-    with w.sessions() as db:
-        rival = db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.world_id == wid, GameWrestlerDB.id.notin_(wrestlers)).first()
+    async with w.sessions() as db:
+        rival = (await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == wid, GameWrestlerDB.id.notin_(wrestlers)))).first()
         ids["rival_wrestler_id"] = rival.id
     battle = w.ok(c.post(f"/game/worlds/{wid}/promo-battles", json={
         "challenger_wrestler_id": wrestlers[5], "opponent_wrestler_id": ids["rival_wrestler_id"],
         "content": "Route test promo for the record."}), 201)
     ids["battle_id"] = battle["id"]
 
-    with w.sessions() as db:
+    async with w.sessions() as db:
         from game_service import season_service
-        world_row = db.get(WorldDB, wid)
-        award = season_service.nominate(db, world_row, world_row.current_game_date)[0]
+        world_row = await db.get(WorldDB, wid)
+        award = (await season_service.nominate(db, world_row, world_row.current_game_date))[0]
         ids["award_id"], ids["nominee_id"] = award.id, award.nominees[0]["id"]
-        db.commit()
+        await db.commit()
     season = w.ok(c.post(f"/game/worlds/{wid}/season/challenges", json={"key": "ten_shows"}))
     ids["challenge_id"] = season["challenges"]["mine"][0]["challenge_id"]
-    with w.sessions.begin() as db:
+    async with w.sessions.begin() as db:
         from models.game_models import CareerMoveDB
         pitch = CareerMoveDB(world_id=wid, wrestler_id=wrestlers[7], federation_id=fid, kind="pitch",
                              status="pending", move_date=today,
                              detail={"gimmick_name": "Route Test", "archetype": "legacy",
                                      "alignment": "face", "pitch": "A route test character."})
         db.add(pitch)
-        db.flush()
+        await db.flush()
         ids["move_id"] = pitch.id
 
     bot = w.ok(c.post(f"/game/worlds/{wid}/bots", json={"name": "Route Bot"}), 201)
@@ -330,55 +327,55 @@ def _seed(w: World) -> None:
         {"name": "Red", "show_name": "Route Monday", "show_day": 0},
         {"name": "Blue", "show_name": "Route Friday", "show_day": 4}]}))
     ids["brand_id"] = split["brands"][0]["id"]
-    with w.sessions.begin() as db:
+    async with w.sessions.begin() as db:
         from game_service import press_service
         from models.game_models import PressConferenceDB, ShowDB
-        world_row = db.get(WorldDB, wid)
-        press_service.ensure_reporters(db, world_row)
-        ids["reporter_id"] = press_service.reporters(db, wid)[0].id
+        world_row = await db.get(WorldDB, wid)
+        await press_service.ensure_reporters(db, world_row)
+        ids["reporter_id"] = (await press_service.reporters(db, wid))[0].id
         show = ShowDB(world_id=wid, federation_id=fid, name="Route PPV", show_type="ppv", game_date=today,
                       is_completed=True)
         db.add(show)
-        db.flush()
+        await db.flush()
         conf = PressConferenceDB(world_id=wid, federation_id=fid, show_id=show.id, game_date=today,
                                  expires_date=today, status="open", answers={}, effects=[], questions=[
                                      {"id": "heckle", "reporter_id": ids["reporter_id"], "text": "Route?",
                                       "subject": {}, "choices": [press_service.NO_COMMENT]}])
         db.add(conf)
-        db.flush()
+        await db.flush()
         ids["conference_id"] = conf.id
-    with w.sessions.begin() as db:
+    async with w.sessions.begin() as db:
         from game_service import rival_service
         from models.game_models import InvasionDB
-        world_row = db.get(WorldDB, wid)
-        rival_service.ensure_rivals(db, world_row)
-        rival_fed = rival_service._ai_feds(db, wid)[0]
+        world_row = await db.get(WorldDB, wid)
+        await rival_service.ensure_rivals(db, world_row)
+        rival_fed = (await rival_service._ai_feds(db, wid))[0]
         ids["rival_id"] = rival_fed.id
         invasion = InvasionDB(world_id=wid, invader_federation_id=rival_fed.id, target_federation_id=fid,
                               show_id=ids["show_id"], wrestler_ids=[], planned_date=today,
                               show_date=ids["later"], reason="grudge", status="planned")
         db.add(invasion)
-        db.flush()
+        await db.flush()
         ids["invasion_id"] = invasion.id
         from models.game_models import BackstageIncidentDB
         incident = BackstageIncidentDB(world_id=wid, federation_id=fid, kind="fight", wrestler_id=ids["wrestlers"][0],
                                        other_id=ids["wrestlers"][1], occurred_on=today, summary="Route test.",
                                        status="open")
         db.add(incident)
-        db.flush()
+        await db.flush()
         ids["incident_id"] = incident.id
         from models.game_models import DreamMatchDB
         dream = DreamMatchDB(world_id=wid, user_id=OWNER, match_type="singles", entrants=[], winner_keys=[], spots=[])
         db.add(dream)
-        db.flush()
+        await db.flush()
         ids["dream_id"] = dream.id
     ids["bot_token"] = bot["token"]
 
     invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)
     ids["invite_id"] = invite["id"]
-    with w.sessions.begin() as db:
+    async with w.sessions.begin() as db:
         db.add(UserDB(id="watcher-user", username="watcher", email="watcher@example.test", password_hash="unused"))
-        db.flush()
+        await db.flush()
         db.add(WorldSpectatorDB(world_id=wid, user_id="watcher-user"))
     ids["spectator_user_id"] = "watcher-user"
 
@@ -411,13 +408,13 @@ def _value(name: str, ids: Dict[str, Any]) -> Any:
     return None
 
 
-def _sample(schema: Dict[str, Any], comps: Dict[str, Any], ids: Dict[str, Any], name: str = "") -> Any:
+async def _sample(schema: Dict[str, Any], comps: Dict[str, Any], ids: Dict[str, Any], name: str = "") -> Any:
     if "$ref" in schema:
-        return _sample(comps[schema["$ref"].split("/")[-1]], comps, ids, name)
+        return await _sample(comps[schema["$ref"].split("/")[-1]], comps, ids, name)
     for key in ("anyOf", "oneOf", "allOf"):
         if key in schema:
-            options = [s for s in schema[key] if s.get("type") != "null"]
-            return _sample(options[0], comps, ids, name) if options else None
+            options = [s for s in schema[key] if await s.get("type") != "null"]
+            return await _sample(options[0], comps, ids, name) if options else None
     known = _value(name, ids)
     if known is not None:
         return known
@@ -431,7 +428,7 @@ def _sample(schema: Dict[str, Any], comps: Dict[str, Any], ids: Dict[str, Any], 
     kind = schema.get("type")
     if kind == "object":
         props = schema.get("properties", {})
-        return {k: _sample(v, comps, ids, k) for k, v in props.items() if k in schema.get("required", [])}
+        return {k: await _sample(v, comps, ids, k) for k, v in props.items() if k in schema.get("required", [])}
     if kind == "array":
         return []
     if kind == "integer":
@@ -455,7 +452,7 @@ BODY_OVERRIDES: Dict[Tuple[str, str], Any] = {
 }
 
 
-def _request(method: str, path: str, ids: Dict[str, Any]) -> Tuple[str, Dict, Any]:
+async def _request(method: str, path: str, ids: Dict[str, Any]) -> Tuple[str, Dict, Any]:
     spec = app.openapi()
     op = spec["paths"][path][method.lower()]
     comps = spec["components"]["schemas"]
@@ -470,20 +467,20 @@ def _request(method: str, path: str, ids: Dict[str, Any]) -> Tuple[str, Dict, An
     params = {}
     for param in op.get("parameters", []):
         if param["in"] == "query" and param.get("required"):
-            params[param["name"]] = _value(param["name"], ids) or _sample(param["schema"], comps, ids)
+            params[param["name"]] = _value(param["name"], ids) or await _sample(param["schema"], comps, ids)
     body = None
     if (method, path) in BODY_OVERRIDES:
         body = BODY_OVERRIDES[(method, path)](ids)
     elif op.get("requestBody"):
         schema = op["requestBody"]["content"]["application/json"]["schema"]
-        body = _sample(schema, comps, ids)
+        body = await _sample(schema, comps, ids)
     if path in ("/game/snapshots",) and method == "GET":
         params["world_id"] = ids["world_id"]
     return url, params, body
 
 
-def _call(w: World, user: str, method: str, path: str):
-    url, params, body = _request(method, path, w.ids)
+async def _call(w: World, user: str, method: str, path: str):
+    url, params, body = await _request(method, path, w.ids)
     client = w.as_user(user)
     return client.request(method, url, params=params, json=body)
 
@@ -493,10 +490,10 @@ def _call(w: World, user: str, method: str, path: str):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("method,path", ROUTES, ids=[f"{m} {p}" for m, p in ROUTES])
-def test_an_outsider_is_turned_away(world, method, path):
+async def test_an_outsider_is_turned_away(world, method, path):
     if (method, path) in OPEN_ON_PURPOSE:
         pytest.skip(OPEN_ON_PURPOSE[(method, path)])
-    response = _call(world, OUTSIDER, method, path)
+    response = await _call(world, OUTSIDER, method, path)
     if (method, path) in SPECTATOR_READS:
         assert response.status_code == 200, (
             f"{method} {path} should be watchable, gave {response.status_code}: {response.text[:300]}")
@@ -506,10 +503,10 @@ def test_an_outsider_is_turned_away(world, method, path):
 
 
 @pytest.mark.parametrize("method,path", OWNER_ORDER, ids=[f"{m} {p}" for m, p in OWNER_ORDER])
-def test_the_worlds_own_promoter_gets_past_the_door(world, method, path):
+async def test_the_worlds_own_promoter_gets_past_the_door(world, method, path):
     if (method, path) in NOT_FOR_A_PROMOTER:
         pytest.skip(NOT_FOR_A_PROMOTER[(method, path)])
-    response = _call(world, OWNER, method, path)
+    response = await _call(world, OWNER, method, path)
     # A day advance runs in the background; let it finish before the next call uses the world.
     job = advance_jobs.current(world.ids["world_id"])
     if job is not None:
@@ -526,9 +523,9 @@ def test_every_open_route_is_still_a_route():
 
 
 @pytest.mark.parametrize("method,path", sorted(SHOWS_FEDERATIONS), ids=[f"{m} {p}" for m, p in sorted(SHOWS_FEDERATIONS)])
-def test_an_outsider_never_sees_a_federations_money(world, method, path):
-    outsider = _call(world, OUTSIDER, method, path).json()
-    owner = _call(world, OWNER, method, path).json()
+async def test_an_outsider_never_sees_a_federations_money(world, method, path):
+    outsider = (await _call(world, OUTSIDER, method, path)).json()
+    owner = (await _call(world, OWNER, method, path)).json()
     for fed in outsider if isinstance(outsider, list) else [outsider]:
         assert all(fed[field] is None for field in FEDERATION_MONEY), fed
     for fed in owner if isinstance(owner, list) else [owner]:
