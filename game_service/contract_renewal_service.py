@@ -238,7 +238,8 @@ async def process_renewals(db: AsyncSession, world: WorldDB, game_date: str,
             continue  # settled below, in the last week
         fed_name = fed.short_name or fed.name
         if promoter is not None:
-            await _emit_private(private_event, 
+            await _emit_private(
+                private_event,
                 f"[CONTRACT] {wrestler.name}'s deal with {fed_name} ends {contract.end_date}. "
                 f"They ask {_money(renewal.ask_salary)} to stay (now {_money(renewal.current_salary)}).",
                 federation_ids=[fed.id],
@@ -261,9 +262,11 @@ async def _offer_player_renewals(db: AsyncSession, world: WorldDB, game_date: st
         offer = _round(min(renewal.ask_salary, federation_cap(fed)))
         if _wants_to_keep(fed, wrestler, offer):
             renewal.status, renewal.offer_salary, renewal.offers_made = "offered", offer, 1
-            await _emit_private(private_event, 
+            await _emit_private(
+                private_event,
                 f"[CONTRACT] {fed_name} offers {_money(offer)} for {renewal.length_weeks} more weeks. "
-                f"Your deal ends {renewal.deadline}.", wrestler_ids=[wrestler.id],
+                f"Your deal ends {renewal.deadline}.",
+                wrestler_ids=[wrestler.id],
             )
             await _alert_wrestler_offer(db, renewal)
         else:
@@ -317,7 +320,8 @@ async def _ai_rival_bids(db: AsyncSession, world: WorldDB, game_date: str, priva
         ))
         await db.flush()
         _, fed_name = await _names(db, renewal)
-        await _emit_private(private_event, 
+        await _emit_private(
+            private_event,
             f"[CONTRACT] {bidder.short_name or bidder.name} has made {wrestler.name} an offer for when their deal "
             f"with {fed_name} ends on {renewal.deadline}. Sign them before then to keep them.",
             federation_ids=[renewal.federation_id],

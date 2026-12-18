@@ -16,6 +16,22 @@ def test_load_production_packages_reads_pyproject():
     ]
 
 
+def test_load_production_packages_fallback_without_tomllib(monkeypatch):
+    import scripts.check_sqlalchemy_queries as guard
+
+    monkeypatch.setattr(guard, "tomllib", None)
+    packages = guard.load_production_packages()
+    assert packages == [
+        "api_gateway",
+        "agent_service",
+        "cli",
+        "core_engine",
+        "game_service",
+        "llm_abstraction",
+        "models",
+    ]
+
+
 def test_scan_source_flags_legacy_query_and_future_import():
     code = (
         "from sqlalchemy.future import select\n"

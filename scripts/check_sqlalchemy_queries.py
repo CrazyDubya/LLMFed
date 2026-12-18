@@ -44,11 +44,13 @@ def load_production_packages(pyproject_path: pathlib.Path | None = None) -> list
         )
     else:
         text = path.read_text(encoding="utf-8")
-        match = re.search(
-            r"\[tool\.setuptools\.packages\.find\][^\[]*?include\s*=\s*(\[[^\]]*\])",
+        section_match = re.search(
+            r"^\[tool\.setuptools\.packages\.find\]\s*$(.*?)(?=^\[|\Z)",
             text,
-            re.DOTALL,
+            re.MULTILINE | re.DOTALL,
         )
+        section_text = section_match.group(1) if section_match else ""
+        match = re.search(r"^\s*include\s*=\s*(\[[^\]]*\])", section_text, re.MULTILINE)
         packages = ast.literal_eval(match.group(1)) if match else []
     if not packages:
         raise RuntimeError(f"No production packages found in {path}")

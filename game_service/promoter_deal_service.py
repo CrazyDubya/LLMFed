@@ -599,7 +599,8 @@ async def _settle_supershow(db: AsyncSession, deal: PromoterDealDB, game_date: s
     deal.terms = {**terms, "gate": gate, "guest_cut": cut}
     _close(deal, "completed", game_date, f"The gate was {_money(gate)}; {_money(cut)} went to the guest.")
     if host is not None and guest is not None:
-        await _emit_private(private_event, 
+        await _emit_private(
+            private_event,
             f"[DEAL] {show.name} drew {_money(gate)} at the gate. {_fed_name(guest)}'s share is {_money(cut)}.",
             federation_ids=feds,
         )
