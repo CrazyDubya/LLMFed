@@ -211,30 +211,36 @@ def _result(winners: List[str], losers: List[str]) -> str:
 
 
 def _bouts(db: Session, side: _Side, since: Optional[str]) -> List[_Bout]:
-    query = (db.query(MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB.position)
+    query = (db.query(MatchDB.id, MatchDB.finish_type,
+                      MatchParticipantDB.wrestler_id, MatchParticipantDB.is_winner,
+                      ShowDB.game_date, ShowDB.name, ShowDB.federation_id,
+                      ShowSegmentDB.position)
              .join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id)
              .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
              .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
              .filter(MatchDB.world_id == side.world.id, MatchDB.is_completed,
                      MatchParticipantDB.role == "competitor"))
     query = _since(query, ShowDB.game_date, since)
-    grouped: Dict[str, Tuple[MatchDB, ShowDB, int, List[MatchParticipantDB]]] = {}
-    for match, part, show, position in query.order_by(ShowDB.game_date, ShowSegmentDB.position,
-                                                      MatchDB.id, MatchParticipantDB.id):
-        grouped.setdefault(match.id, (match, show, position or 0, []))[3].append(part)
+    grouped: Dict[str, Tuple[Optional[str], str, str, Optional[str], int, List[Tuple[str, bool]]]] = {}
+    for (match_id, finish_type, wrestler_id, is_winner,
+         game_date, show_name, federation_id, position) in query.order_by(
+             ShowDB.game_date, ShowSegmentDB.position, MatchDB.id, MatchParticipantDB.id):
+        grouped.setdefault(
+            match_id, (finish_type, game_date, show_name, federation_id, position or 0, [])
+        )[5].append((wrestler_id, bool(is_winner)))
     bouts = []
-    for match, show, position, parts in grouped.values():
-        draw = (match.finish_type or "").lower() in DRAW_FINISHES or not any(p.is_winner for p in parts)
-        won = [p for p in parts if p.is_winner and not draw]
-        lost = [p for p in parts if p not in won]
-        name = lambda p: side.name("game_wrestlers", p.wrestler_id)  # noqa: E731
+    for match_id, (finish_type, game_date, show_name, federation_id, position, parts) in grouped.items():
+        draw = (finish_type or "").lower() in DRAW_FINISHES or not any(is_winner for _, is_winner in parts)
+        won = [wid for wid, is_winner in parts if is_winner and not draw]
+        lost = [wid for wid, is_winner in parts if not (is_winner and not draw)]
+        name = lambda wid: side.name("game_wrestlers", wid)  # noqa: E731
         bouts.append(_Bout(
-            date=show.game_date, show=show.name,
-            show_key=(show.game_date, side.key("game_federations", show.federation_id)),
-            order=(position, match.id),
-            signature=frozenset(side.key("game_wrestlers", p.wrestler_id) for p in parts),
-            winners=frozenset(side.key("game_wrestlers", p.wrestler_id) for p in won),
-            result=_result([name(p) for p in won], [name(p) for p in lost]),
+            date=game_date, show=show_name,
+            show_key=(game_date, side.key("game_federations", federation_id)),
+            order=(position, match_id),
+            signature=frozenset(side.key("game_wrestlers", wid) for wid, _ in parts),
+            winners=frozenset(side.key("game_wrestlers", wid) for wid in won),
+            result=_result([name(wid) for wid in won], [name(wid) for wid in lost]),
         ))
     return bouts
 
@@ -324,19 +330,27 @@ def _first_divergence(bouts_a: List[_Bout], bouts_b: List[_Bout]) -> Optional[Di
 
 
 def _big_moments(db: Session, a: _Side, b: _Side, since: Optional[str]) -> Dict[str, List[Dict]]:
-    def moments(side: _Side) -> List[Dict[str, Any]]:
-        query = (db.query(GameNarrativeLogDB.game_date, GameNarrativeLogDB.description)
-                 .filter(GameNarrativeLogDB.world_id == side.world.id,
-                         GameNarrativeLogDB.importance >= BIG_MOMENT))
+    def moments_only_in(side: _Side, other: _Side) -> List[Dict[str, Any]]:
+        other_descriptions = (
+            db.query(GameNarrativeLogDB.description)
+            .filter(GameNarrativeLogDB.world_id == other.world.id,
+                    GameNarrativeLogDB.importance >= BIG_MOMENT)
+        )
+        other_descriptions = _since(other_descriptions, GameNarrativeLogDB.game_date, since)
+        query = (
+            db.query(GameNarrativeLogDB.game_date, GameNarrativeLogDB.description)
+            .filter(GameNarrativeLogDB.world_id == side.world.id,
+                    GameNarrativeLogDB.importance >= BIG_MOMENT,
+                    ~GameNarrativeLogDB.description.in_(other_descriptions.scalar_subquery()))
+        )
         query = _since(query, GameNarrativeLogDB.game_date, since)
-        return [{"date": day, "description": text}
-                for day, text in query.order_by(GameNarrativeLogDB.game_date, GameNarrativeLogDB.id)]
+        rows = (query.order_by(GameNarrativeLogDB.game_date, GameNarrativeLogDB.id)
+                .limit(MAX_MOMENTS)
+                .all())
+        return [{"date": day, "description": text} for day, text in rows]
 
-    ma, mb = moments(a), moments(b)
-    texts_a = {m["description"] for m in ma}
-    texts_b = {m["description"] for m in mb}
-    return {"only_in_a": [m for m in ma if m["description"] not in texts_b][:MAX_MOMENTS],
-            "only_in_b": [m for m in mb if m["description"] not in texts_a][:MAX_MOMENTS]}
+    return {"only_in_a": moments_only_in(a, b),
+            "only_in_b": moments_only_in(b, a)}
 
 
 # ---------------------------------------------------------------------------
