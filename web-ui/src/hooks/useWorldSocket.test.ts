@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useWorldSocket } from './useWorldSocket';
+import {
+  useLatestAdvanceEvent,
+  useWorldEventLog,
+  useWorldSocket,
+} from './useWorldSocket';
 
 const auth = vi.hoisted(() => ({ token: 'jwt' as string | null }));
 vi.mock('../context/AuthContext', () => ({ useAuth: () => auth }));
@@ -167,5 +171,112 @@ describe('world feed heartbeat', () => {
     act(() => vi.advanceTimersByTime(25000));
     expect(second.send).toHaveBeenCalledTimes(1);
     expect(third.send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('world event store isolation', () => {
+  it('causes 0 parent renders across 60 tick and advance frames while notifying selective subscribers', () => {
+    let parentRenders = 0;
+    const parent = renderHook(() => {
+      parentRenders++;
+      return useWorldSocket('world-1');
+    });
+
+    const ws = MockWebSocket.instances[0];
+    act(() => ws.open());
+    const parentRendersAfterOpen = parentRenders;
+
+    const eventStore = parent.result.current.eventStore;
+    let logRenders = 0;
+    let advanceRenders = 0;
+
+    const logSub = renderHook(() => {
+      logRenders++;
+      return useWorldEventLog(eventStore);
+    });
+    const advanceSub = renderHook(() => {
+      advanceRenders++;
+      return useLatestAdvanceEvent(eventStore);
+    });
+
+    const initialLogRenders = logRenders;
+    const initialAdvanceRenders = advanceRenders;
+
+    // Dispatch 30 tick frames + 30 advance frames (60 total) plus pong heartbeats
+    for (let i = 1; i <= 30; i++) {
+      act(() => {
+        ws.onmessage?.({ data: JSON.stringify({ type: 'tick', world_id: 'world-1', tick: i }) });
+      });
+      act(() => {
+        ws.onmessage?.({ data: JSON.stringify({ type: 'advance', world_id: 'world-1', job: { id: 'j1', days_done: i } }) });
+      });
+      act(() => {
+        ws.onmessage?.({ data: '{"type":"pong"}' });
+      });
+    }
+
+    // Parent hook consumer renders 0 times after open
+    expect(parentRenders - parentRendersAfterOpen).toBe(0);
+    // useLatestAdvanceEvent renders only on the 30 advance frames
+    expect(advanceRenders - initialAdvanceRenders).toBe(30);
+    // useWorldEventLog renders on all 60 non-pong frames (0 on pong)
+    expect(logRenders - initialLogRenders).toBe(60);
+
+    expect(logSub.result.current).toHaveLength(60);
+    expect(advanceSub.result.current).toEqual({
+      type: 'advance',
+      world_id: 'world-1',
+      job: { id: 'j1', days_done: 30 },
+    });
+    expect(parent.result.current.eventLog).toHaveLength(60);
+    expect(parent.result.current.lastEvent).toEqual({
+      type: 'advance',
+      world_id: 'world-1',
+      job: { id: 'j1', days_done: 30 },
+    });
+  });
+
+  it('clears eventLog, lastEvent, and lastAdvanceEvent when worldId changes and notifies subscribers', () => {
+    const parent = renderHook(({ world }) => useWorldSocket(world), {
+      initialProps: { world: 'world-a' as string | null },
+    });
+    const ws = MockWebSocket.instances[0];
+    const store = parent.result.current.eventStore;
+
+    const logSub = renderHook(() => useWorldEventLog(store));
+    const advanceSub = renderHook(() => useLatestAdvanceEvent(store));
+
+    act(() => {
+      ws.open();
+      ws.onmessage?.({ data: JSON.stringify({ type: 'tick', world_id: 'world-a', tick: 1 }) });
+      ws.onmessage?.({ data: JSON.stringify({ type: 'advance', world_id: 'world-a', job: { id: 'j1', days_done: 2 } }) });
+    });
+
+    expect(logSub.result.current).toHaveLength(2);
+    expect(advanceSub.result.current).not.toBeNull();
+
+    // Switch world
+    parent.rerender({ world: 'world-b' });
+
+    expect(logSub.result.current).toEqual([]);
+    expect(advanceSub.result.current).toBeNull();
+    expect(parent.result.current.eventLog).toEqual([]);
+    expect(parent.result.current.lastEvent).toBeNull();
+  });
+
+  it('delivers buffered events immediately when a LiveFeed subscriber mounts late', () => {
+    const parent = renderHook(() => useWorldSocket('world-late'));
+    const ws = MockWebSocket.instances[0];
+
+    act(() => {
+      ws.open();
+      ws.onmessage?.({ data: JSON.stringify({ type: 'tick', world_id: 'world-late', tick: 1 }) });
+      ws.onmessage?.({ data: JSON.stringify({ type: 'tick', world_id: 'world-late', tick: 2 }) });
+    });
+
+    const lateSub = renderHook(() => useWorldEventLog(parent.result.current.eventStore));
+    expect(lateSub.result.current).toHaveLength(2);
+    expect(lateSub.result.current[0].tick).toBe(2);
+    expect(lateSub.result.current[1].tick).toBe(1);
   });
 });

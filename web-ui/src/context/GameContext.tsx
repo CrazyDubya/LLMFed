@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import type { Player } from '../api/client';
 import { useAuth } from './AuthContext';
 
@@ -42,15 +42,16 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const savedWorldKey = user ? `savedWorldId:${user.id}` : null;
   const savedWorldsKey = user ? `savedWorldIds:${user.id}` : null;
-  const [state, setState] = useState<GameState>({
+  const [state, setState] = useState<GameState>(() => ({
     worldId: localStorage.getItem('worldId'),
     playerId: localStorage.getItem('playerId'),
     playerType: localStorage.getItem('playerType') as 'promoter' | 'wrestler' | null,
     federationId: localStorage.getItem('federationId'),
     wrestlerId: localStorage.getItem('wrestlerId'),
-  });
+  }));
+  const [storageRevision, setStorageRevision] = useState(0);
 
-  const rememberWorldIds = (idsToAdd: Array<string | null | undefined>) => {
+  const rememberWorldIds = useCallback((idsToAdd: Array<string | null | undefined>) => {
     if (!savedWorldsKey) return;
     const existing = readSavedWorldIds(savedWorldsKey, savedWorldKey);
     const next = [...existing];
@@ -58,9 +59,9 @@ export function GameProvider({ children }: { children: ReactNode }) {
       if (id && !next.includes(id)) next.push(id);
     }
     localStorage.setItem(savedWorldsKey, JSON.stringify(next));
-  };
+  }, [savedWorldsKey, savedWorldKey]);
 
-  const setGame = (worldId: string, player: Player, extraWorldIds?: string[]) => {
+  const setGame = useCallback((worldId: string, player: Player, extraWorldIds?: string[]) => {
     rememberWorldIds([state.worldId, worldId, ...(extraWorldIds ?? [])]);
     const game: GameState = {
       worldId,
@@ -74,9 +75,10 @@ export function GameProvider({ children }: { children: ReactNode }) {
       else localStorage.setItem(key, value);
     }
     setState(game);
-  };
+    setStorageRevision(revision => revision + 1);
+  }, [rememberWorldIds, state.worldId]);
 
-  const clearGame = () => {
+  const clearGame = useCallback(() => {
     if (savedWorldKey && state.worldId && state.playerId) {
       localStorage.setItem(savedWorldKey, state.worldId);
       rememberWorldIds([state.worldId]);
@@ -85,12 +87,24 @@ export function GameProvider({ children }: { children: ReactNode }) {
       localStorage.removeItem(k)
     );
     setState({ worldId: null, playerId: null, playerType: null, federationId: null, wrestlerId: null });
-  };
+    setStorageRevision(revision => revision + 1);
+  }, [rememberWorldIds, savedWorldKey, state.worldId, state.playerId]);
 
-  const savedWorldId = savedWorldKey ? localStorage.getItem(savedWorldKey) : null;
-  const savedWorldIds = readSavedWorldIds(savedWorldsKey, savedWorldKey);
+  const { savedWorldId, savedWorldIds } = useMemo(() => {
+    void storageRevision;
+    return {
+      savedWorldId: savedWorldKey ? localStorage.getItem(savedWorldKey) : null,
+      savedWorldIds: readSavedWorldIds(savedWorldsKey, savedWorldKey),
+    };
+  }, [savedWorldKey, savedWorldsKey, storageRevision]);
+
+  const value = useMemo<GameContextType>(
+    () => ({ ...state, savedWorldId, savedWorldIds, setGame, clearGame }),
+    [state, savedWorldId, savedWorldIds, setGame, clearGame],
+  );
+
   return (
-    <GameContext.Provider value={{ ...state, savedWorldId, savedWorldIds, setGame, clearGame }}>
+    <GameContext.Provider value={value}>
       {children}
     </GameContext.Provider>
   );

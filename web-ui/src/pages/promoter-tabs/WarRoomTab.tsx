@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import { api } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
 import { AlignmentBadge, HeatBar } from '../../components/ui';
@@ -20,13 +21,36 @@ interface WarRoomTabProps {
   setTab: (tab: TabKey) => void;
 }
 
-export default function WarRoomTab({
+const WarRoomTab = memo(function WarRoomTab({
   roster, stables, managerBonds, storylines,
   stableMemberMap, managerMap,
   loadData, setError,
   setShowStableForm, setShowManagerForm, setShowStorylineForm, setShowAssignForm,
   setFormData, setTab,
 }: WarRoomTabProps) {
+  const activeStorylines = useMemo(
+    () => storylines
+      .filter(s => s.status !== 'resolved')
+      .sort((a: any, b: any) => b.heat - a.heat),
+    [storylines],
+  );
+  const injuredCount = useMemo(
+    () => roster.filter(w => w.is_injured).length,
+    [roster],
+  );
+  const unaffiliatedRoster = useMemo(
+    () => roster.filter(w => !stableMemberMap[w.id] && !managerMap[w.id]),
+    [roster, stableMemberMap, managerMap],
+  );
+  const lowLoyaltyMembersByStable = useMemo(() => {
+    const map = new Map<string, any[]>();
+    for (const s of stables) {
+      const lowLoyalty = (s.members || []).filter((m: any) => m.loyalty < 40);
+      if (lowLoyalty.length > 0) map.set(s.id, lowLoyalty);
+    }
+    return map;
+  }, [stables]);
+
   return (
     <div className="space-y-6">
       {/* Quick Stats Row */}
@@ -44,11 +68,11 @@ export default function WarRoomTab({
           <div className="text-xs text-gray-400">Manager Bonds</div>
         </div>
         <div className="bg-panel rounded-lg border border-gray-800 p-4 text-center">
-          <div className="text-2xl text-red-400 font-bold">{storylines.filter(s => s.status !== 'resolved').length}</div>
+          <div className="text-2xl text-red-400 font-bold">{activeStorylines.length}</div>
           <div className="text-xs text-gray-400">Active Storylines</div>
         </div>
         <div className="bg-panel rounded-lg border border-gray-800 p-4 text-center">
-          <div className="text-2xl text-green-400 font-bold">{roster.filter(w => w.is_injured).length}</div>
+          <div className="text-2xl text-green-400 font-bold">{injuredCount}</div>
           <div className="text-xs text-gray-400">Injured</div>
         </div>
       </div>
@@ -61,6 +85,7 @@ export default function WarRoomTab({
             {stables.map((s: any) => {
               const isFragile = s.cohesion < 40;
               const isCritical = s.cohesion < 20;
+              const lowLoyaltyMembers = lowLoyaltyMembersByStable.get(s.id);
               return (
                 <div key={s.id} className={`p-3 rounded border ${isCritical ? 'border-red-700 bg-red-900/10' : isFragile ? 'border-yellow-700 bg-yellow-900/10' : 'border-gray-700'}`}>
                   <div className="flex items-center justify-between mb-2">
@@ -83,9 +108,9 @@ export default function WarRoomTab({
                     <span className="text-xs text-gray-400 w-8">{s.cohesion}%</span>
                   </div>
                   {/* Members with low loyalty */}
-                  {(s.members || []).filter((m: any) => m.loyalty < 40).length > 0 && (
+                  {lowLoyaltyMembers && (
                     <div className="mt-2 flex flex-wrap gap-2">
-                      {(s.members || []).filter((m: any) => m.loyalty < 40).map((m: any) => (
+                      {lowLoyaltyMembers.map((m: any) => (
                         <span key={m.wrestler_id} className="text-xs px-2 py-0.5 bg-red-900/30 border border-red-800/50 rounded text-red-300">
                           {m.wrestler_name}: loyalty {m.loyalty}
                         </span>
@@ -100,11 +125,11 @@ export default function WarRoomTab({
       )}
 
       {/* Storyline Heat Tracker */}
-      {storylines.filter(s => s.status !== 'resolved').length > 0 && (
+      {activeStorylines.length > 0 && (
         <div className="bg-panel rounded-lg border border-gray-800 p-5">
           <h3 className="text-white font-semibold mb-4">Storyline Heat Tracker</h3>
           <div className="space-y-2">
-            {storylines.filter(s => s.status !== 'resolved').sort((a: any, b: any) => b.heat - a.heat).map((sl: any) => (
+            {activeStorylines.map((sl: any) => (
               <div key={sl.id} className="flex items-center gap-3 p-2 rounded hover:bg-surface/50">
                 <span className={`px-2 py-0.5 rounded text-xs ${
                   sl.status === 'climax' ? 'bg-red-900/50 text-red-300' :
@@ -172,7 +197,7 @@ export default function WarRoomTab({
           <h3 className="text-white font-semibold mb-3">Unaffiliated Talent</h3>
           <p className="text-xs text-gray-500 mb-3">Wrestlers not in a faction or without a manager — potential recruits or storyline targets.</p>
           <div className="space-y-1 max-h-48 overflow-y-auto">
-            {roster.filter(w => !stableMemberMap[w.id] && !managerMap[w.id]).map(w => (
+            {unaffiliatedRoster.map(w => (
               <div key={w.id} className="flex items-center justify-between py-1 px-2 rounded hover:bg-surface/50">
                 <span className="text-sm text-gray-300">{w.name}</span>
                 <div className="flex items-center gap-2">
@@ -181,7 +206,7 @@ export default function WarRoomTab({
                 </div>
               </div>
             ))}
-            {roster.filter(w => !stableMemberMap[w.id] && !managerMap[w.id]).length === 0 && (
+            {unaffiliatedRoster.length === 0 && (
               <p className="text-gray-500 text-sm">Everyone is affiliated!</p>
             )}
           </div>
@@ -211,4 +236,6 @@ export default function WarRoomTab({
       </div>
     </div>
   );
-}
+});
+
+export default WarRoomTab;
