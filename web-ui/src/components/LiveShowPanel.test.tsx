@@ -68,3 +68,31 @@ it('lets a watcher react', async () => {
   await waitFor(() => expect(react).toHaveBeenCalledWith('w1', 's1', 'g1', 'fire'));
   expect(screen.queryByRole('button', { name: 'Run next segment' })).toBeNull();
 });
+
+it('renders waiting segments without opacity-60 and uses accessible primary CTA styling', async () => {
+  vi.spyOn(api, 'getLiveTonight').mockResolvedValue({
+    shows: [{ show_id: 's1', name: 'Fight Night', game_date: '2026-03-02', status: 'live', yours: true }],
+  });
+  vi.spyOn(api, 'getLiveShow').mockResolvedValue({
+    ...base,
+    segments: [
+      ...base.segments,
+      {
+        segment_id: 'g3', position: 3, type: 'match', title: 'Eve vs Faye', status: 'waiting', rating: null,
+        crowd: null, audible: null, reactions: {}, your_reaction: null,
+        entrants: [{ wrestler_id: 'e', name: 'Eve' }, { wrestler_id: 'f', name: 'Faye' }],
+      },
+    ],
+  });
+  render(<LiveShowPanel worldId="w1" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'LIVE · Fight Night' }));
+
+  const cta = await screen.findByRole('button', { name: 'Run next segment' });
+  expect(cta.className).toContain('bg-accent');
+  expect(cta.className).toContain('text-white');
+  expect(cta.className).not.toContain('text-black');
+
+  const waitingTitle = screen.getByText('Eve vs Faye');
+  expect(waitingTitle.className).toContain('text-gray-500');
+  expect(waitingTitle.closest('li')?.className).not.toContain('opacity-60');
+});

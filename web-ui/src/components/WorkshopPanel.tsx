@@ -4,6 +4,7 @@ import {
   type WorkshopWrestler,
 } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { Button } from './ui';
 
 interface WorkshopPanelProps {
   federationId: string;
@@ -13,7 +14,6 @@ interface WorkshopPanelProps {
 
 const field = 'w-full bg-surface border border-gray-700 rounded px-2 py-1 text-sm text-gray-100';
 const button = 'px-3 py-1 rounded border border-gray-700 text-xs text-gray-200 hover:border-amber-500 disabled:opacity-40';
-const primary = 'px-3 py-1 rounded bg-amber-600 text-xs font-semibold text-black hover:bg-amber-500 disabled:opacity-40';
 
 const STAT_LABELS: Record<string, string> = {
   power: 'Power', speed: 'Speed', technical: 'Technical', aerial: 'Aerial', brawling: 'Brawling',
@@ -123,9 +123,9 @@ function CreateForm({ view, onCreate, busy }: {
           ))}
         </div>
       </fieldset>
-      <button type="submit" className={primary} disabled={busy || full || left < 0 || !form.name.trim()}>
+      <Button type="submit" variant="primary" size="xs" disabled={busy || full || left < 0 || !form.name.trim()}>
         Create wrestler
-      </button>
+      </Button>
     </form>
   );
 }
@@ -179,7 +179,7 @@ function WrestlerRow({ wrestler, view, busy, onSave }: {
             <textarea className={field} rows={2} maxLength={view.rules.text_limits.gimmick} value={draft.gimmick} onChange={set('gimmick')} />
           </label>
           <div className="flex gap-2 sm:col-span-2">
-            <button type="submit" className={primary} disabled={busy}>Save changes</button>
+            <Button type="submit" variant="primary" size="xs" disabled={busy}>Save changes</Button>
             <button type="button" className={button} onClick={() => setEditing(false)}>Cancel</button>
           </div>
         </form>
@@ -240,7 +240,7 @@ function TitleRow({ title, view, busy, onSave, onRetire }: {
             </select>
           </label>
           <div className="flex gap-2 sm:col-span-3">
-            <button type="submit" className={primary} disabled={busy}>Save title</button>
+            <Button type="submit" variant="primary" size="xs" disabled={busy}>Save title</Button>
             <button type="button" className={button} onClick={() => setEditing(false)}>Cancel</button>
           </div>
         </form>
@@ -383,9 +383,9 @@ export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelPro
               {rules.title_divisions.map(d => <option key={d} value={d}>{d}</option>)}
             </select>
           </label>
-          <button type="submit" className={primary} disabled={busy || rules.titles >= rules.max_titles || !newTitle.trim()}>
+          <Button type="submit" variant="primary" size="xs" disabled={busy || rules.titles >= rules.max_titles || !newTitle.trim()}>
             Create title
-          </button>
+          </Button>
         </form>
       </section>
 

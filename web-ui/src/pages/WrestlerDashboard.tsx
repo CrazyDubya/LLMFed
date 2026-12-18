@@ -23,7 +23,7 @@ import MultiplayerPanel from '../components/MultiplayerPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import PromoBattlePanel from '../components/PromoBattlePanel';
 import HistoryPanel from '../components/HistoryPanel';
-import { Tabs, tabPanelProps } from '../components/ui';
+import { Button, Tabs, tabPanelProps } from '../components/ui';
 import NotificationBell from '../components/NotificationBell';
 
 const goalLabels = new Map([
@@ -191,13 +191,13 @@ export default function WrestlerDashboard() {
             </span>
             {canAdvance && (
               <>
-                <button
+                <Button
+                  variant="primary"
                   onClick={() => advanceManually(1)}
                   disabled={dayActionPending}
-                  className="px-3 sm:px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white rounded text-sm transition-colors"
                 >
                   {advancing ? 'Advancing...' : 'Next Day'}
-                </button>
+                </Button>
                 <button
                   onClick={() => advanceManually(7)}
                   disabled={dayActionPending}
@@ -334,13 +334,14 @@ export default function WrestlerDashboard() {
                 <option value="selling">Selling</option>
               </optgroup>
             </select>
-            <button
+            <Button
+              variant="primary"
+              size="lg"
               onClick={trainStat}
               disabled={dayActionPending || (wrestler?.condition || 0) < 10}
-              className="w-full py-3 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white font-semibold rounded transition-colors"
             >
               {wrestler?.condition < 10 ? 'Too Tired to Train' : 'Train!'}
-            </button>
+            </Button>
             {stats && (
               <p className="text-gray-500 text-xs mt-2">
                 Current {trainingStat}: {stats[trainingStat] ?? '?'} | Condition: {wrestler?.condition}%

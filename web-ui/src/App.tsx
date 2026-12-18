@@ -17,6 +17,7 @@ import TitlePage from './pages/TitlePage';
 import FeudPage from './pages/FeudPage';
 import WrestlerPage from './pages/WrestlerPage';
 import RecordsPage from './pages/RecordsPage';
+import { Button } from './components/ui';
 
 const queryClient = new QueryClient();
 
@@ -47,13 +48,12 @@ function AppRoutes() {
           <h1 className="text-xl font-semibold text-white">Could not check your session</h1>
           <p role="alert" className="mt-2 text-gray-400">Your sign-in is saved. Try again to continue.</p>
           <div className="mt-5 flex flex-wrap justify-center gap-3">
-            <button
-              type="button"
+            <Button
+              variant="primary"
               onClick={retrySessionCheck}
-              className="rounded bg-amber-600 px-4 py-2 font-semibold text-white hover:bg-amber-500"
             >
               Try again
-            </button>
+            </Button>
             <button
               type="button"
               onClick={logout}

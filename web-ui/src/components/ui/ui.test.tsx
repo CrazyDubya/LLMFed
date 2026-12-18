@@ -19,7 +19,27 @@ it('Button keeps the primary look the app already uses', () => {
   render(<Button>Go</Button>);
   const cls = screen.getByRole('button').className;
   expect(cls).toContain('bg-accent');
+  expect(cls).toContain('hover:bg-accent-hover');
   expect(cls).toContain('text-white');
+});
+
+it('Button supports semantic success and info variants with accessible tokens', () => {
+  render(
+    <>
+      <Button variant="success" size="xs">Accept</Button>
+      <Button variant="info">Create Manager</Button>
+    </>,
+  );
+  const successCls = screen.getByRole('button', { name: 'Accept' }).className;
+  expect(successCls).toContain('bg-success');
+  expect(successCls).toContain('hover:bg-success-hover');
+  expect(successCls).toContain('text-white');
+  expect(successCls).toContain('text-xs');
+
+  const infoCls = screen.getByRole('button', { name: 'Create Manager' }).className;
+  expect(infoCls).toContain('bg-info');
+  expect(infoCls).toContain('hover:bg-info-hover');
+  expect(infoCls).toContain('text-white');
 });
 
 it('Card with a title is a labelled region', () => {

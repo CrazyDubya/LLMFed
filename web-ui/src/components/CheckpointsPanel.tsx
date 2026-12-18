@@ -6,6 +6,7 @@ import { getErrorMessage } from '../utils/errors';
 import { parseSeedInput } from '../utils/seed';
 import TimelineCompareDrawer from './TimelineCompareDrawer';
 import DreamMatchDrawer from './DreamMatchDrawer';
+import { Button } from './ui';
 
 interface CheckpointsPanelProps {
   worldId: string;
@@ -226,13 +227,15 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
         <p id="checkpoint-name-help" className="text-xs text-gray-500">
           Name a checkpoint (1-100 chars) to reopen later as a what-if branch.
         </p>
-        <button
+        <Button
           type="submit"
+          variant="primary"
+          size="sm"
           disabled={!canSave}
-          className="w-full px-3 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-800 disabled:text-gray-500 text-white text-sm font-medium rounded transition"
+          className="w-full"
         >
           {saving ? 'Saving...' : 'Save Checkpoint'}
-        </button>
+        </Button>
       </form>
 
       {checkpoints.length > 0 && (

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type ContractRenewal } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { RENEWAL_STATUS_LABELS, money } from './RenewalsPanel';
+import { Button } from './ui';
 
 /**
  * A wrestler's own contract talks: the federation's offer, and accept,
@@ -68,14 +69,14 @@ export default function ContractTalksPanel({ wrestlerId, dayKey }: { wrestlerId:
           {renewal.outcome && <p className="mt-1 text-xs text-amber-300">{renewal.outcome}</p>}
           {renewal.status === 'offered' && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <button
-                type="button"
+              <Button
+                variant="success"
+                size="xs"
                 disabled={busy}
                 onClick={() => { void act(() => api.answerRenewal(renewal.id, 'accept')); }}
-                className="rounded bg-green-700 px-3 py-1.5 text-xs text-white hover:bg-green-600 disabled:opacity-50"
               >
                 Accept
-              </button>
+              </Button>
               <label className="text-xs text-gray-400" htmlFor="renewal-counter">Ask for per week</label>
               <input
                 id="renewal-counter"

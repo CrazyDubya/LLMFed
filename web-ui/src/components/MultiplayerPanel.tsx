@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { inviteLink } from '../utils/inviteLink';
 import { api, type InviteRole, type LeagueClock, type TickMode, type TurnStatus, type WorldInvite } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { Button } from './ui';
 
 interface MultiplayerPanelProps {
   worldId: string;
@@ -212,14 +213,14 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
                   {[1, 2, 3, 7].map(d => <option key={d} value={d}>{d}</option>)}
                 </select>
               </label>
-              <button
-                type="button"
+              <Button
+                variant="primary"
+                size="xs"
                 onClick={markReady}
                 disabled={busy !== null}
-                className={`${smallButton} bg-amber-600 hover:bg-amber-500 text-white`}
               >
                 I'm ready
-              </button>
+              </Button>
             </>
           )}
         </div>
