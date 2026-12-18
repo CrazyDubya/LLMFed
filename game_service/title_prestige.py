@@ -17,11 +17,7 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from datetime import date
-
-
-def days_between(start: str, end: str) -> int:
-    return (date.fromisoformat(end[:10]) - date.fromisoformat(start[:10])).days
+from game_service.dates import days_between_prefix as days_between
 
 PRESTIGE_MIN = 10
 PRESTIGE_MAX = 100

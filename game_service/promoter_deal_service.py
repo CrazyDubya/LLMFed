@@ -26,6 +26,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set
 from sqlalchemy.orm import Session
 
 from game_service import league_rules
+from game_service.formatting import format_usd
 from game_service.inter_federation_service import advance_game_date
 from models.game_models import (
     ChampionshipDB, ContractDB, ContractRenewalDB, GameFederationDB, GameWrestlerDB, MatchParticipantDB,
@@ -49,10 +50,6 @@ MIN_GUEST_SHARE = 10
 MAX_GUEST_SHARE = 90
 
 RENEWAL_OPEN = ("open", "offered", "countered")
-
-
-def _money(amount: float) -> str:
-    return f"${amount:,.0f}"
 
 
 def _fed_name(fed: GameFederationDB) -> str:
@@ -215,7 +212,7 @@ def _money_in(amount: Optional[float], what: str) -> float:
     except (TypeError, ValueError, OverflowError):
         raise ValueError(f"The {what} must be a number.")
     if abs(value) > MAX_MONEY:
-        raise ValueError(f"The {what} can be at most {_money(MAX_MONEY)}.")
+        raise ValueError(f"The {what} can be at most {format_usd(MAX_MONEY)}.")
     return value
 
 
@@ -421,7 +418,7 @@ def _pay(payer: GameFederationDB, payee: GameFederationDB, amount: float, what: 
     if amount <= 0:
         return
     if (payer.budget or 0) < amount:
-        raise ValueError(f"{_fed_name(payer)} can't cover the {_money(amount)} {what} right now.")
+        raise ValueError(f"{_fed_name(payer)} can't cover the {format_usd(amount)} {what} right now.")
     payer.budget = (payer.budget or 0) - amount
     payee.budget = (payee.budget or 0) + amount
 
@@ -609,10 +606,10 @@ def _settle_supershow(db: Session, deal: PromoterDealDB, game_date: str, private
         host.weekly_revenue = (host.weekly_revenue or 0) - cut
         guest.weekly_revenue = (guest.weekly_revenue or 0) + cut
     deal.terms = {**terms, "gate": gate, "guest_cut": cut}
-    _close(deal, "completed", game_date, f"The gate was {_money(gate)}; {_money(cut)} went to the guest.")
+    _close(deal, "completed", game_date, f"The gate was {format_usd(gate)}; {format_usd(cut)} went to the guest.")
     if host is not None and guest is not None:
         private_event(
-            f"[DEAL] {show.name} drew {_money(gate)} at the gate. {_fed_name(guest)}'s share is {_money(cut)}.",
+            f"[DEAL] {show.name} drew {format_usd(gate)} at the gate. {_fed_name(guest)}'s share is {format_usd(cut)}.",
             federation_ids=feds,
         )
 

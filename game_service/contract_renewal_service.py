@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from game_service import notification_service
 from game_service.audit_service import record_change
+from game_service.formatting import format_usd
 from game_service.inter_federation_service import OFFER_EXPIRY_DAYS, advance_game_date
 from game_service.salary_calculator import MAX_BUDGET_FRACTION, MIN_SALARY, calculate_salary
 from models.game_models import (
@@ -124,10 +125,6 @@ def _names(db: Session, renewal: ContractRenewalDB) -> tuple[str, str]:
             (fed.short_name or fed.name) if fed else "Unknown")
 
 
-def _money(amount: float) -> str:
-    return f"${amount:,.0f}/week"
-
-
 def _close(renewal: ContractRenewalDB, status: str, game_date: str, outcome: str) -> None:
     renewal.status = status
     renewal.closed_date = game_date
@@ -143,7 +140,8 @@ def _sign(db: Session, renewal: ContractRenewalDB, salary: float, game_date: str
     contract.end_date = advance_game_date(old_end, renewal.length_weeks * 7)
     contract.salary_weekly = salary
     name, fed_name = _names(db, renewal)
-    _close(renewal, "signed", game_date, f"Signed for {_money(salary)}, {renewal.length_weeks} weeks more.")
+    _close(renewal, "signed", game_date,
+           f"Signed for {format_usd(salary, suffix='/week')}, {renewal.length_weeks} weeks more.")
     wrestler = db.get(GameWrestlerDB, renewal.wrestler_id)
     if wrestler is not None:
         wrestler.morale = min(100, (wrestler.morale or 50) + 5)
@@ -246,7 +244,8 @@ def process_renewals(db: Session, world: WorldDB, game_date: str,
         if promoter is not None:
             private_event(
                 f"[CONTRACT] {wrestler.name}'s deal with {fed_name} ends {contract.end_date}. "
-                f"They ask {_money(renewal.ask_salary)} to stay (now {_money(renewal.current_salary)}).",
+                f"They ask {format_usd(renewal.ask_salary, suffix='/week')} to stay "
+                f"(now {format_usd(renewal.current_salary, suffix='/week')}).",
                 federation_ids=[fed.id],
             )
         if talent is not None and promoter is not None:
@@ -280,7 +279,8 @@ def _offer_player_renewals(db: Session, world: WorldDB, game_date: str, private_
         if _wants_to_keep(fed, wrestler, offer):
             renewal.status, renewal.offer_salary, renewal.offers_made = "offered", offer, 1
             private_event(
-                f"[CONTRACT] {fed_name} offers {_money(offer)} for {renewal.length_weeks} more weeks. "
+                f"[CONTRACT] {fed_name} offers {format_usd(offer, suffix='/week')} for "
+                f"{renewal.length_weeks} more weeks. "
                 f"Your deal ends {renewal.deadline}.", wrestler_ids=[wrestler.id],
             )
             _alert_wrestler_offer(db, renewal)
@@ -296,7 +296,8 @@ def _alert(db: Session, world_id: str, kind: str, title: str, body: str, **kw) -
 
 def _alert_wrestler_offer(db: Session, renewal: ContractRenewalDB) -> None:
     _, fed_name = _names(db, renewal)
-    _alert(db, renewal.world_id, "offer", f"{fed_name} offers {_money(renewal.offer_salary)} to keep you",
+    _alert(db, renewal.world_id, "offer",
+           f"{fed_name} offers {format_usd(renewal.offer_salary, suffix='/week')} to keep you",
            f"For {renewal.length_weeks} more weeks. Your deal ends {renewal.deadline}.",
            wrestler_ids=[renewal.wrestler_id], link=notification_service.WRESTLER,
            key=f"renewal-offer:{renewal.id}:{renewal.offers_made}")
@@ -405,7 +406,7 @@ def _length(length_weeks: Optional[int]) -> int:
 
 def _salary(amount: float) -> float:
     if amount is None or amount < MIN_SALARY:
-        raise ValueError(f"Salary must be at least {_money(MIN_SALARY)}.")
+        raise ValueError(f"Salary must be at least {format_usd(MIN_SALARY, suffix='/week')}.")
     return float(amount)
 
 
@@ -442,7 +443,7 @@ def promoter_offer(db: Session, renewal: ContractRenewalDB, salary: float, lengt
                   [renewal.wrestler_id, renewal.federation_id], importance=5)
     elif salary >= renewal.ask_salary * COUNTER_SHARE:
         renewal.status, renewal.counter_salary = "countered", renewal.ask_salary
-        renewal.outcome = f"Close. They'll sign for {_money(renewal.ask_salary)}."
+        renewal.outcome = f"Close. They'll sign for {format_usd(renewal.ask_salary, suffix='/week')}."
     else:
         if wrestler is not None:
             wrestler.morale = max(0, (wrestler.morale or 50) - 3)
@@ -502,7 +503,7 @@ def wrestler_counter(db: Session, renewal: ContractRenewalDB, salary: float, gam
     if promoter_player(db, renewal) is not None:
         renewal.status, renewal.outcome = "countered", None
         name, _ = _names(db, renewal)
-        _alert(db, renewal.world_id, "offer", f"{name} wants {_money(salary)} to stay",
+        _alert(db, renewal.world_id, "offer", f"{name} wants {format_usd(salary, suffix='/week')} to stay",
                "Their counter is waiting in contract talks.", federation_ids=[renewal.federation_id],
                link=notification_service.TALENT, key=f"counter:{renewal.id}:{renewal.offers_made}")
         return renewal
@@ -515,10 +516,14 @@ def wrestler_counter(db: Session, renewal: ContractRenewalDB, salary: float, gam
         _sign(db, renewal, salary, game_date, log_event)
         renewal.outcome = (renewal.outcome or "") + career_service.agent_fee_line(fee, salary)
     elif put_off:
-        renewal.outcome = (f"Your agent pushed too hard. They hold firm at {_money(renewal.offer_salary)}. "
-                           "That's their final offer.")
+        renewal.outcome = (
+            f"Your agent pushed too hard. They hold firm at {format_usd(renewal.offer_salary, suffix='/week')}. "
+            "That's their final offer."
+        )
     else:
-        renewal.outcome = f"They hold firm at {_money(renewal.offer_salary)}. That's their final offer."
+        renewal.outcome = (
+            f"They hold firm at {format_usd(renewal.offer_salary, suffix='/week')}. That's their final offer."
+        )
     return renewal
 
 

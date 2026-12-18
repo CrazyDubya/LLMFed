@@ -91,3 +91,37 @@ def seeded(seed: Optional[int], label: str, world_id: Optional[str] = None) -> I
                     yield
         finally:
             random.setstate(saved)
+
+
+def roll(world: Any, label: str) -> float:
+    """Draw a float in [0.0, 1.0) inside the world's seeded RNG context."""
+    with seeded(world_seed(world), label, getattr(world, "id", None)):
+        return random.random()
+
+
+def isolated_roll(
+    world: Any,
+    label: str,
+    *,
+    unseeded_fallback: str = "global",
+) -> float:
+    """Draw a float in [0.0, 1.0) from a local ``random.Random`` stream.
+
+    Unlike :func:`roll`, a seeded draw never touches Python's global ``random``
+    state. When ``world`` has no seed:
+
+    * ``unseeded_fallback="global"`` draws from Python's global ``random.random()``.
+    * ``unseeded_fallback="derive"`` derives a local stream from seed ``0`` and
+      ``f"{label}:{world.id}"`` (or ``f"{label}:"`` when ``world`` is ``None``),
+      leaving global ``random`` untouched while keeping unseeded worlds distinct.
+    """
+    seed = world_seed(world) if world is not None else None
+    if seed is None:
+        if unseeded_fallback == "derive":
+            world_id = getattr(world, "id", "") if world is not None else ""
+            return random.Random(derive(0, f"{label}:{world_id}")).random()
+        if unseeded_fallback == "global":
+            return random.random()
+        raise ValueError(f"Unknown unseeded_fallback: {unseeded_fallback!r}")
+    return random.Random(derive(seed, label)).random()
+

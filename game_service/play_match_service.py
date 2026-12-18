@@ -21,7 +21,6 @@ has run the match, the calls are spent.
 
 from __future__ import annotations
 
-import random
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -143,14 +142,6 @@ def _label(call: dict, w: GameWrestlerDB) -> str:
     return call["label"].replace("{finisher}", w.finisher_name or "your finisher")
 
 
-def _roll(world: WorldDB, show: ShowDB, w: GameWrestlerDB, beat: str) -> float:
-    """The beat's roll, from the world seed and things a replay keeps the same (not row ids)."""
-    seed = rng.world_seed(world)
-    if seed is None:
-        return random.random()
-    return random.Random(rng.derive(seed, f"play:{show.game_date}:{show.name}:{w.name}:{beat}")).random()
-
-
 def _chance(db: Session, w: GameWrestlerDB, opp: Optional[GameWrestlerDB], call: dict) -> float:
     if call.get("cheat"):
         # The referee misses it more often for a wrestler who knows how to work.
@@ -222,7 +213,10 @@ def call(db: Session, world: WorldDB, wrestler_id: str, match_id: str, key: str)
     if chosen.get("mine", 1) is SAFE:
         success, (edge, crowd) = None, chosen["win"]
     else:
-        success = _roll(world, show, w, beat["key"]) < _chance(db, w, opp, chosen)
+        success = rng.isolated_roll(
+            world,
+            f"play:{show.game_date}:{show.name}:{w.name}:{beat['key']}",
+        ) < _chance(db, w, opp, chosen)
         edge, crowd = chosen["win"] if success else chosen["lose"]
     beats.append({"beat": beat["key"], "title": beat["title"], "call": chosen["key"], "label": _label(chosen, w),
                   "success": success, "edge": edge, "crowd": crowd,

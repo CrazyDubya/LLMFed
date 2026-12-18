@@ -6,11 +6,11 @@ that hasn't run shows its card and poster, never its planned finishes.
 
 from __future__ import annotations
 
-from datetime import date
 from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service.dates import safe_days_between
 from game_service.live_show_service import _competitors, _segment_title
 from models.game_models import (
     ChampionshipDB, ChampionshipHistoryDB, GameFederationDB, GameWrestlerDB, MatchDB, ShowDB,
@@ -25,13 +25,6 @@ def _names(db: Session, ids) -> Dict[str, str]:
     if not ids:
         return {}
     return {w.id: w.name for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(ids)).all()}
-
-
-def _days(start: Optional[str], end: Optional[str]) -> Optional[int]:
-    try:
-        return (date.fromisoformat(end) - date.fromisoformat(start)).days if start and end else None
-    except ValueError:
-        return None
 
 
 def _status(show: ShowDB) -> str:
@@ -124,7 +117,7 @@ def title_page(db: Session, championship: ChampionshipDB, today: Optional[str]) 
         rows.append({
             "wrestler_id": r.wrestler_id, "wrestler": names.get(r.wrestler_id, "Unknown"),
             "reign_start": r.reign_start, "reign_end": r.reign_end,
-            "days": _days(r.reign_start, r.reign_end or today), "current": r.reign_end is None,
+            "days": safe_days_between(r.reign_start, r.reign_end or today), "current": r.reign_end is None,
             "defenses": r.defenses or 0, "how_won": r.how_won,
         })
     longest = max((r for r in rows if r["days"] is not None), key=lambda r: r["days"], default=None)

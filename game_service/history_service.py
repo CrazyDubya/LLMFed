@@ -22,6 +22,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from game_service.dates import days_between
 from models.game_models import (
     CareerHighlightDB, ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB,
     GameNarrativeLogDB, GameWrestlerDB, HallOfFameDB, PlayerDB, WorldDB, WrestlerMemoryDB,
@@ -53,10 +54,6 @@ class _Career:
 
 def _day_in(year: int) -> str:
     return (date(year, 1, 1) + timedelta(days=random.randint(0, 364))).isoformat()
-
-
-def _days(a: str, b: str) -> int:
-    return (date.fromisoformat(b) - date.fromisoformat(a)).days
 
 
 def _make_legends(db: Session, world: WorldDB, feds: list[GameFederationDB], start: int, today_year: int,
@@ -157,7 +154,7 @@ def _lineage(db: Session, title: ChampionshipDB, careers: list[_Career], start: 
                           else reigns[-1]["start"], how_lost="vacated")
     for r in reigns:
         end = r["end"] or world_start
-        r["defenses"] = max(0, min(25, _days(r["start"], end) // 45 + random.randint(-1, 2)))
+        r["defenses"] = max(0, min(25, days_between(r["start"], end) // 45 + random.randint(-1, 2)))
         db.add(ChampionshipHistoryDB(championship_id=title.id, wrestler_id=r["career"].wrestler.id,
                                      reign_start=r["start"], reign_end=r["end"], defenses=r["defenses"],
                                      how_won=r["how_won"], how_lost=r["how_lost"]))
@@ -338,7 +335,7 @@ def view(db: Session, world: WorldDB) -> dict:
             "championship_id": title.id, "name": title.name, "reigns": len(rows),
             "recent": [{"wrestler_id": r.wrestler_id, "name": names[r.wrestler_id].name if r.wrestler_id in names
                         else "", "start": r.reign_start, "end": r.reign_end,
-                        "days": _days(r.reign_start, r.reign_end or today) if today else None,
+                        "days": days_between(r.reign_start, r.reign_end or today) if today else None,
                         "how_won": r.how_won} for r in rows[:6]],
         })
     reigns_by = {}

@@ -12,6 +12,7 @@ from models.game_models import (
     GameNarrativeLogDB, WorldNewsDB, WrestlerRelationshipDB,
     TagTeamDB, PPVEventDB, ShowSegmentDB,
 )
+from game_service.dates import abs_days_between
 from game_service.show_service import lock_show_query
 from game_service.show_simulation_service import simulate_show
 from game_service.tag_team_data import generate_tag_team_name
@@ -934,7 +935,7 @@ class WorldTicker:
 
             # Not booked recently
             if w.last_booked_date:
-                days_since = self._days_between(w.last_booked_date, game_date)
+                days_since = abs_days_between(w.last_booked_date, game_date)
                 if days_since >= 14:
                     morale_change -= 3  # Feeling buried
 
@@ -955,20 +956,11 @@ class WorldTicker:
                 )
                 self.events.append(f"{w.name} requests release!")
 
-    def _days_between(self, date1: str, date2: str) -> int:
-        """Calculate days between two YYYY-MM-DD strings."""
-        try:
-            d1 = datetime.strptime(date1, "%Y-%m-%d")
-            d2 = datetime.strptime(date2, "%Y-%m-%d")
-            return abs((d2 - d1).days)
-        except (ValueError, TypeError):
-            return 0
-
     def _is_long_term_injured(self, wrestler, game_date: str, weeks_threshold: int = 8) -> bool:
         """Check if a wrestler is injured for more than threshold weeks."""
         if not wrestler.is_injured or not wrestler.injury_return_date:
             return False
-        return self._days_between(game_date, wrestler.injury_return_date) / 7 > weeks_threshold
+        return abs_days_between(game_date, wrestler.injury_return_date) / 7 > weeks_threshold
 
     def _get_fed_roster_ids(self, fed: GameFederationDB) -> list:
         """Get all active wrestler IDs in a federation."""
@@ -1258,7 +1250,7 @@ class WorldTicker:
         for w in get_active_wrestlers(self.db, self.world.id):
             if w.last_booked_date:
                 try:
-                    w.ring_rust_days = self._days_between(w.last_booked_date, game_date)
+                    w.ring_rust_days = abs_days_between(w.last_booked_date, game_date)
                 except (ValueError, TypeError):
                     pass
 
