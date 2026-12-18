@@ -192,6 +192,7 @@ class SnapshotDB(Base):
     tick = Column(Integer, nullable=False, default=0)
     size_bytes = Column(Integer, nullable=False, default=0)
     table_counts = Column(JSON, nullable=False, default=dict)
+    wrestler_index = Column(JSON, nullable=True, default=None)
     data = Column(LargeBinary, nullable=False)
     created_at = Column(DateTime, nullable=False, default=_utc_now, index=True)
 
