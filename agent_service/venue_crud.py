@@ -6,6 +6,7 @@ import logging
 import uuid
 from typing import Optional, Dict, Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from models.db_models import VenueDB
@@ -18,7 +19,7 @@ def get_venue(db: Session, venue_id: str) -> Optional[VenueDB]:
     if not venue_id:
         return None
     try:
-        return db.query(VenueDB).filter(VenueDB.venue_id == venue_id).first()
+        return db.get(VenueDB, venue_id)
     except Exception as e:
         logger.warning("get_venue %s: %s", venue_id, e)
         return None
@@ -42,11 +43,9 @@ def venue_to_hint(v: VenueDB) -> Dict[str, Any]:
 def get_default_venue_for_federation(db: Session, federation_id: str) -> Optional[VenueDB]:
     """Return first venue for federation, or None. Caller can create one if needed."""
     try:
-        return (
-            db.query(VenueDB)
-            .filter(VenueDB.federation_id == federation_id)
-            .first()
-        )
+        return db.scalars(
+            select(VenueDB).where(VenueDB.federation_id == federation_id)
+        ).first()
     except Exception as e:
         logger.warning("get_default_venue_for_federation: %s", e)
         return None

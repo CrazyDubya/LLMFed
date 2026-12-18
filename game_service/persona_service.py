@@ -16,23 +16,24 @@ from models.game_models import (
     LifeEventDB, WrestlerRelationshipDB,
 )
 from game_service.ticker_query_helpers import get_active_gimmick, get_active_wrestlers
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
 
-def _active_world_persona_rows(db: Session, model, world_id: str):
-    return db.query(model).join(
+def _active_world_persona_stmt(model, world_id: str):
+    return select(model).join(
         GameWrestlerDB, GameWrestlerDB.id == model.wrestler_id,
-    ).filter(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active)
+    ).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active)
 
 
 def load_world_backstories(db: Session, world_id: str) -> dict[str, WrestlerBackstoryDB]:
-    return {row.wrestler_id: row for row in _active_world_persona_rows(db, WrestlerBackstoryDB, world_id)}
+    return {row.wrestler_id: row for row in db.scalars(_active_world_persona_stmt(WrestlerBackstoryDB, world_id)).all()}
 
 
 def load_world_active_gimmicks(db: Session, world_id: str) -> dict[str, GimmickHistoryDB]:
     gimmicks = {}
-    for row in _active_world_persona_rows(db, GimmickHistoryDB, world_id).filter(GimmickHistoryDB.is_active):
+    for row in db.scalars(_active_world_persona_stmt(GimmickHistoryDB, world_id).where(GimmickHistoryDB.is_active)).all():
         wrestler_id = row.wrestler_id
         # Legacy data may have multiple active gimmicks; keep the point lookup's choice.
         gimmicks[wrestler_id] = get_active_gimmick(db, wrestler_id) if wrestler_id in gimmicks else row
@@ -42,11 +43,11 @@ def load_world_active_gimmicks(db: Session, world_id: str) -> dict[str, GimmickH
 def load_world_active_life_events(
     db: Session, world_id: str, *, min_severity: int | None = None,
 ) -> dict[str, list[LifeEventDB]]:
-    query = _active_world_persona_rows(db, LifeEventDB, world_id).filter(LifeEventDB.is_active)
+    stmt = _active_world_persona_stmt(LifeEventDB, world_id).where(LifeEventDB.is_active)
     if min_severity is not None:
-        query = query.filter(LifeEventDB.severity >= min_severity)
+        stmt = stmt.where(LifeEventDB.severity >= min_severity)
     events = defaultdict(list)
-    for row in query:
+    for row in db.scalars(stmt).all():
         events[row.wrestler_id].append(row)
     return events
 
@@ -412,15 +413,11 @@ def generate_life_event(db: Session, wrestler_id: str, world_id: str,
     if random.random() > 0.03:
         return None
 
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == wrestler_id,
-    ).first()
+    wrestler = db.get(GameWrestlerDB, wrestler_id)
     if not wrestler:
         return None
 
-    backstory = db.query(WrestlerBackstoryDB).filter(
-        WrestlerBackstoryDB.wrestler_id == wrestler_id,
-    ).first()
+    backstory = db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == wrestler_id)).first()
 
     # Weight event types by persona
     real_personality = (backstory.real_personality if backstory else {}) or {}
@@ -481,9 +478,7 @@ def generate_life_event(db: Session, wrestler_id: str, world_id: str,
 
 def process_life_event_effects(db: Session, event: LifeEventDB):
     """Apply morale/performance deltas from a life event to the wrestler."""
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == event.wrestler_id,
-    ).first()
+    wrestler = db.get(GameWrestlerDB, event.wrestler_id)
     if not wrestler:
         return
 
@@ -494,9 +489,7 @@ def process_life_event_effects(db: Session, event: LifeEventDB):
         wrestler.morale = max(0, min(100, wrestler.morale + delta))
 
     # Update backstory stability
-    backstory = db.query(WrestlerBackstoryDB).filter(
-        WrestlerBackstoryDB.wrestler_id == wrestler.id,
-    ).first()
+    backstory = db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == wrestler.id)).first()
     if backstory:
         if event.severity >= 7:
             backstory.personal_life_stability = max(
@@ -517,12 +510,7 @@ def process_life_event_effects(db: Session, event: LifeEventDB):
         if label and label in (backstory.personal_struggles or []):
             # Only drop the label once no other active event of the same
             # type is still weighing on this wrestler.
-            still_active = db.query(LifeEventDB).filter(
-                LifeEventDB.wrestler_id == wrestler.id,
-                LifeEventDB.event_type == event.event_type,
-                LifeEventDB.is_active == True,
-                LifeEventDB.id != event.id,
-            ).first()
+            still_active = db.scalars(select(LifeEventDB).where(LifeEventDB.wrestler_id == wrestler.id, LifeEventDB.event_type == event.event_type, LifeEventDB.is_active == True, LifeEventDB.id != event.id)).first()
             if not still_active:
                 backstory.personal_struggles = [
                     s for s in backstory.personal_struggles if s != label
@@ -688,18 +676,12 @@ def detect_collision_events(db: Session, wrestler: GameWrestlerDB,
 
     Returns list of collision dicts: {type, description, severity}.
     """
-    backstory = db.query(WrestlerBackstoryDB).filter(
-        WrestlerBackstoryDB.wrestler_id == wrestler.id,
-    ).first()
+    backstory = db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == wrestler.id)).first()
 
-    active_events = db.query(LifeEventDB).filter(
-        LifeEventDB.wrestler_id == wrestler.id,
-        LifeEventDB.is_active,
-        LifeEventDB.severity >= 7,
-    ).all()
+    active_events = list(db.scalars(select(LifeEventDB).where(LifeEventDB.wrestler_id == wrestler.id, LifeEventDB.is_active, LifeEventDB.severity >= 7)).all())
 
     def find_wrestler(wrestler_id):
-        return db.query(GameWrestlerDB).filter(GameWrestlerDB.id == wrestler_id).first()
+        return db.get(GameWrestlerDB, wrestler_id)
 
     return _detect_collisions(
         wrestler, backstory, active_events, _wrestler_relationships(db, wrestler.id), find_wrestler,
@@ -707,10 +689,8 @@ def detect_collision_events(db: Session, wrestler: GameWrestlerDB,
 
 
 def _wrestler_relationships(db: Session, wrestler_id: str):
-    return db.query(WrestlerRelationshipDB).filter(
-        (WrestlerRelationshipDB.wrestler1_id == wrestler_id) |
-        (WrestlerRelationshipDB.wrestler2_id == wrestler_id),
-    ).all()
+    return list(db.scalars(select(WrestlerRelationshipDB).where((WrestlerRelationshipDB.wrestler1_id == wrestler_id) |
+        (WrestlerRelationshipDB.wrestler2_id == wrestler_id))).all())
 
 
 def _relationship_collision(relationship: WrestlerRelationshipDB):
@@ -730,9 +710,7 @@ def detect_world_collision_events(db: Session, world_id: str):
     rel = WrestlerRelationshipDB
     candidate_relationships = defaultdict(list)
     related_ids = set()
-    for wrestler_id, relationship in db.query(GameWrestlerDB.id, rel).join(
-        rel, (rel.wrestler1_id == GameWrestlerDB.id) | (rel.wrestler2_id == GameWrestlerDB.id),
-    ).filter(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active):
+    for wrestler_id, relationship in db.execute(select(GameWrestlerDB.id, rel).join(rel, (rel.wrestler1_id == GameWrestlerDB.id) | (rel.wrestler2_id == GameWrestlerDB.id)).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active)):
         if _relationship_collision(relationship):
             candidate_relationships[wrestler_id].append(relationship)
             related_ids.update((relationship.wrestler1_id, relationship.wrestler2_id))
@@ -742,7 +720,7 @@ def detect_world_collision_events(db: Session, world_id: str):
     if missing_ids:
         # Opponents can be inactive; they still appear in the active wrestler's collision.
         wrestlers_by_id.update(
-            (w.id, w) for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(missing_ids))
+            (w.id, w) for w in db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(missing_ids)))
         )
 
     for wrestler in wrestlers:
@@ -803,16 +781,11 @@ def _detect_collisions(wrestler, backstory, active_events, relationships, find_w
 
 def migrate_existing_wrestlers(db: Session, world_id: str):
     """Populate backstory and gimmick for wrestlers that don't have them."""
-    wrestlers = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.world_id == world_id,
-        GameWrestlerDB.is_active,
-    ).all()
+    wrestlers = list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active)).all())
 
     count = 0
     for wrestler in wrestlers:
-        backstory = db.query(WrestlerBackstoryDB).filter(
-            WrestlerBackstoryDB.wrestler_id == wrestler.id,
-        ).first()
+        backstory = db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == wrestler.id)).first()
         if not backstory:
             generate_backstory(db, wrestler)
             count += 1

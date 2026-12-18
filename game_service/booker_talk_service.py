@@ -31,6 +31,7 @@ from models import ids
 from models.game_models import (
     BookerTalkDB, ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, WorldDB, WrestlerIntentDB,
 )
+from sqlalchemy import select
 
 FEATURE = "booker_talk"
 ASKS = {
@@ -80,12 +81,11 @@ def _today(world: WorldDB) -> date:
 
 
 def _contract(db: Session, world: WorldDB, wrestler_id: str) -> Optional[ContractDB]:
-    return db.query(ContractDB).filter_by(world_id=world.id, wrestler_id=wrestler_id, status="active").first()
+    return db.scalars(select(ContractDB).filter_by(world_id=world.id, wrestler_id=wrestler_id, status="active")).first()
 
 
 def last_talk(db: Session, wrestler_id: str) -> Optional[BookerTalkDB]:
-    return db.query(BookerTalkDB).filter_by(wrestler_id=wrestler_id) \
-        .order_by(BookerTalkDB.talk_date.desc(), BookerTalkDB.created_at.desc()).first()
+    return db.scalars(select(BookerTalkDB).filter_by(wrestler_id=wrestler_id).order_by(BookerTalkDB.talk_date.desc(), BookerTalkDB.created_at.desc())).first()
 
 
 def next_talk_date(db: Session, wrestler_id: str) -> Optional[str]:
@@ -96,9 +96,7 @@ def next_talk_date(db: Session, wrestler_id: str) -> Optional[str]:
 
 
 def _open_request(db: Session, wrestler_id: str) -> Optional[WrestlerIntentDB]:
-    return db.query(WrestlerIntentDB).filter(
-        WrestlerIntentDB.wrestler_id == wrestler_id, WrestlerIntentDB.status.in_(intent_service.OPEN_STATUSES),
-    ).order_by(WrestlerIntentDB.created_date.desc()).first()
+    return db.scalars(select(WrestlerIntentDB).where(WrestlerIntentDB.wrestler_id == wrestler_id, WrestlerIntentDB.status.in_(intent_service.OPEN_STATUSES)).order_by(WrestlerIntentDB.created_date.desc())).first()
 
 
 def _title_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWrestlerDB,
@@ -119,10 +117,7 @@ def _title_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWr
 
 
 def titles_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWrestlerDB) -> List[ChampionshipDB]:
-    rows = db.query(ChampionshipDB).filter(
-        ChampionshipDB.world_id == world.id, ChampionshipDB.federation_id == federation_id,
-        ChampionshipDB.is_active.is_(True), ChampionshipDB.is_tag_team.is_(False),
-    ).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.id).all()
+    rows = list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.world_id == world.id, ChampionshipDB.federation_id == federation_id, ChampionshipDB.is_active.is_(True), ChampionshipDB.is_tag_team.is_(False)).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.id)).all())
     return [t for t in rows if t.current_holder_id != wrestler.id and divisions.fits_title(wrestler, t)]
 
 
@@ -283,10 +278,7 @@ def view(db: Session, world: WorldDB, wrestler: GameWrestlerDB) -> Dict[str, Any
     roster = []
     titles = []
     if fid:
-        others = db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
-            ContractDB.world_id == world.id, ContractDB.federation_id == fid, ContractDB.status == "active",
-            GameWrestlerDB.id != wrestler.id, GameWrestlerDB.is_active.is_(True),
-        ).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id).all()
+        others = list(db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.world_id == world.id, ContractDB.federation_id == fid, ContractDB.status == "active", GameWrestlerDB.id != wrestler.id, GameWrestlerDB.is_active.is_(True)).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id)).all())
         mixed = divisions.intergender(world)
         roster = [{"id": o.id, "name": o.name, "popularity": o.popularity,
                    "can_face": divisions.can_face(wrestler, o, mixed)} for o in others]
@@ -301,7 +293,6 @@ def view(db: Session, world: WorldDB, wrestler: GameWrestlerDB) -> Dict[str, Any
         blocked = f"You talked to the booker lately. Your next talk can be on {upcoming}."
     elif open_req is not None:
         blocked = "An earlier request of yours is still with the booker."
-    talks = db.query(BookerTalkDB).filter_by(wrestler_id=wrestler.id) \
-        .order_by(BookerTalkDB.talk_date.desc(), BookerTalkDB.created_at.desc()).limit(10).all()
+    talks = list(db.scalars(select(BookerTalkDB).filter_by(wrestler_id=wrestler.id).order_by(BookerTalkDB.talk_date.desc(), BookerTalkDB.created_at.desc()).limit(10)).all())
     return {"asks": list(ASKS), "roster": roster, "titles": titles, "can_talk": blocked is None,
             "blocked_by": blocked, "max_chars": MAX_CHARS, "talks": [serialize(db, t) for t in talks]}

@@ -27,6 +27,7 @@ from models.game_models import (
     GameNarrativeLogDB, GameWrestlerDB, HallOfFameDB, PlayerDB, WorldDB, WrestlerMemoryDB,
     WrestlerRelationshipDB,
 )
+from sqlalchemy import select
 
 HISTORY_CHOICES = (0, 10, 20, 30)
 CONFIG_KEY = "history"
@@ -90,11 +91,9 @@ def _make_legends(db: Session, world: WorldDB, feds: list[GameFederationDB], sta
 
 
 def _today_careers(db: Session, world: WorldDB, today_year: int) -> list[_Career]:
-    contracts = {c.wrestler_id: c.federation_id for c in db.query(ContractDB).filter(
-        ContractDB.world_id == world.id, ContractDB.status == "active").all()}
+    contracts = {c.wrestler_id: c.federation_id for c in list(db.scalars(select(ContractDB).where(ContractDB.world_id == world.id, ContractDB.status == "active")).all())}
     out = []
-    for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active).order_by(
-            GameWrestlerDB.id).all():
+    for w in list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active).order_by(GameWrestlerDB.id)).all()):
         first = today_year - max(0, w.experience_years or 0)
         if first < today_year:
             out.append(_Career(w, contracts.get(w.id), first, today_year, w.popularity or 50))
@@ -177,7 +176,7 @@ def _log(db: Session, world: WorldDB, game_date: str, text: str, involved: list[
 
 def _relate(db: Session, world: WorldDB, a: GameWrestlerDB, b: GameWrestlerDB, heat: int, last: str) -> None:
     w1, w2 = sorted((a.id, b.id))
-    rel = db.query(WrestlerRelationshipDB).filter_by(world_id=world.id, wrestler1_id=w1, wrestler2_id=w2).first()
+    rel = db.scalars(select(WrestlerRelationshipDB).filter_by(world_id=world.id, wrestler1_id=w1, wrestler2_id=w2)).first()
     matches = random.randint(4, 16)
     rating = round(random.uniform(2.8, 4.4), 2)
     if rel is None:
@@ -217,15 +216,12 @@ def chronicle(db: Session, world: WorldDB, years: int) -> dict:
     world_start = world.current_game_date or "2026-01-01"
     today_year = int(world_start[:4])
     start = today_year - years
-    player_feds = {p.federation_id for p in db.query(PlayerDB).filter(PlayerDB.world_id == world.id).all()
+    player_feds = {p.federation_id for p in list(db.scalars(select(PlayerDB).where(PlayerDB.world_id == world.id)).all())
                    if p.federation_id}
-    feds = [f for f in db.query(GameFederationDB).filter(GameFederationDB.world_id == world.id).order_by(
-        GameFederationDB.id).all() if f.id not in player_feds]
+    feds = [f for f in list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id).order_by(GameFederationDB.id)).all()) if f.id not in player_feds]
     legends = _make_legends(db, world, feds, start, today_year, max(6, years * 2))
     careers = legends + _today_careers(db, world, today_year)
-    titles = db.query(ChampionshipDB).filter(ChampionshipDB.world_id == world.id,
-                                             ChampionshipDB.federation_id.in_([f.id for f in feds])).order_by(
-        ChampionshipDB.id).all()
+    titles = list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.world_id == world.id, ChampionshipDB.federation_id.in_([f.id for f in feds])).order_by(ChampionshipDB.id)).all())
 
     memories: dict = {}
     feuds = 0
@@ -247,7 +243,7 @@ def chronicle(db: Session, world: WorldDB, years: int) -> dict:
                 _remember(memories, c, year, f"Won the {title.name} ({r['how_won']}).", "titles_won", title.name)
     # The feud of each year in each promotion: the title change that stung most.
     for title in titles:
-        rows = db.query(ChampionshipHistoryDB).filter(ChampionshipHistoryDB.championship_id == title.id).all()
+        rows = list(db.scalars(select(ChampionshipHistoryDB).where(ChampionshipHistoryDB.championship_id == title.id)).all())
         by_id = {c.wrestler.id: c for c in careers}
         by_year: dict = {}
         for prev, nxt in zip(sorted(rows, key=lambda r: r.reign_start), sorted(rows, key=lambda r: r.reign_start)[1:]):
@@ -326,12 +322,10 @@ def view(db: Session, world: WorldDB) -> dict:
     """The world's past: title lineages, legends, the Hall of Fame and the great feuds."""
     today = world.current_game_date or ""
     summary = (world.world_config or {}).get(CONFIG_KEY)
-    names = {w.id: w for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.world_id == world.id).all()}
+    names = {w.id: w for w in list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id)).all())}
     lineages = []
-    for title in db.query(ChampionshipDB).filter(ChampionshipDB.world_id == world.id).order_by(
-            ChampionshipDB.prestige.desc(), ChampionshipDB.name).all():
-        rows = db.query(ChampionshipHistoryDB).filter(ChampionshipHistoryDB.championship_id == title.id).order_by(
-            ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc()).all()
+    for title in list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.world_id == world.id).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.name)).all()):
+        rows = list(db.scalars(select(ChampionshipHistoryDB).where(ChampionshipHistoryDB.championship_id == title.id).order_by(ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc())).all())
         if not rows:
             continue
         lineages.append({
@@ -342,16 +336,12 @@ def view(db: Session, world: WorldDB) -> dict:
                         "how_won": r.how_won} for r in rows[:6]],
         })
     reigns_by = {}
-    for r in db.query(ChampionshipHistoryDB).join(ChampionshipDB).filter(ChampionshipDB.world_id == world.id).all():
+    for r in list(db.scalars(select(ChampionshipHistoryDB).join(ChampionshipDB).where(ChampionshipDB.world_id == world.id)).all()):
         reigns_by[r.wrestler_id] = reigns_by.get(r.wrestler_id, 0) + 1
     retired = sorted((w for w in names.values() if not w.is_active and w.retirement_date),
                      key=lambda w: (-(w.legacy_score or 0), w.name))
-    hof = db.query(HallOfFameDB).filter(HallOfFameDB.world_id == world.id).order_by(
-        HallOfFameDB.inducted_date.desc()).all()
-    feuds = db.query(GameNarrativeLogDB).filter(
-        GameNarrativeLogDB.world_id == world.id, GameNarrativeLogDB.event_type == "history",
-        GameNarrativeLogDB.description.like("Feud of %"),
-    ).order_by(GameNarrativeLogDB.game_date.desc()).limit(12).all()
+    hof = list(db.scalars(select(HallOfFameDB).where(HallOfFameDB.world_id == world.id).order_by(HallOfFameDB.inducted_date.desc())).all())
+    feuds = list(db.scalars(select(GameNarrativeLogDB).where(GameNarrativeLogDB.world_id == world.id, GameNarrativeLogDB.event_type == "history", GameNarrativeLogDB.description.like("Feud of %")).order_by(GameNarrativeLogDB.game_date.desc()).limit(12)).all())
     veterans = sorted(((w, reigns_by.get(w.id, 0)) for w in names.values() if w.is_active and reigns_by.get(w.id)),
                       key=lambda t: (-t[1], t[0].name))[:10]
     return {

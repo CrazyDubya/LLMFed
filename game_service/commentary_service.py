@@ -46,6 +46,7 @@ from models.game_models import (
     StorylineDB,
     StorylineParticipantDB,
 )
+from sqlalchemy import select, update
 
 logger = logging.getLogger(__name__)
 
@@ -113,15 +114,10 @@ def team_for_federation(fed: GameFederationDB) -> Dict[str, Dict[str, str]]:
 
 def match_show(db, match: MatchDB) -> Tuple[Optional[ShowDB], Optional[GameFederationDB]]:
     """The show a match was on, and its federation, if the match is on a card."""
-    show = db.query(ShowDB).join(
-        ShowSegmentDB, ShowSegmentDB.show_id == ShowDB.id,
-    ).filter(ShowSegmentDB.match_id == match.id).first()
+    show = db.scalars(select(ShowDB).join(ShowSegmentDB, ShowSegmentDB.show_id == ShowDB.id).where(ShowSegmentDB.match_id == match.id)).first()
     if show is None:
         return None, None
-    fed = db.query(GameFederationDB).filter(
-        GameFederationDB.id == show.federation_id,
-        GameFederationDB.world_id == match.world_id,
-    ).first()
+    fed = db.scalars(select(GameFederationDB).where(GameFederationDB.id == show.federation_id, GameFederationDB.world_id == match.world_id)).first()
     return show, fed
 
 
@@ -156,35 +152,24 @@ class _Context:
 
 
 def _competitors(db, match: MatchDB) -> List[GameWrestlerDB]:
-    return db.query(GameWrestlerDB).join(
-        MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id,
-    ).filter(
-        MatchParticipantDB.match_id == match.id,
-        MatchParticipantDB.role == "competitor",
-    ).order_by(MatchParticipantDB.id).all()
+    return list(db.scalars(select(GameWrestlerDB).join(MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor").order_by(MatchParticipantDB.id)).all())
 
 
 def _shared_storyline(db, match: MatchDB, a: str, b: str) -> Optional[StorylineDB]:
-    a_ids = {row[0] for row in db.query(StorylineParticipantDB.storyline_id).filter(
-        StorylineParticipantDB.wrestler_id == a)}
-    b_ids = {row[0] for row in db.query(StorylineParticipantDB.storyline_id).filter(
-        StorylineParticipantDB.wrestler_id == b)}
+    a_ids = {row[0] for row in db.execute(select(StorylineParticipantDB.storyline_id).where(StorylineParticipantDB.wrestler_id == a))}
+    b_ids = {row[0] for row in db.execute(select(StorylineParticipantDB.storyline_id).where(StorylineParticipantDB.wrestler_id == b))}
     shared = a_ids & b_ids
     if not shared:
         return None
-    return db.query(StorylineDB).filter(
-        StorylineDB.id.in_(shared),
-        StorylineDB.world_id == match.world_id,
-        StorylineDB.status.in_(LIVE_STORYLINE_STATUSES),
-    ).order_by(StorylineDB.heat.desc()).first()
+    return db.scalars(select(StorylineDB).where(StorylineDB.id.in_(shared), StorylineDB.world_id == match.world_id, StorylineDB.status.in_(LIVE_STORYLINE_STATUSES)).order_by(StorylineDB.heat.desc())).first()
 
 
 def _last_meeting(db, match: MatchDB, a: str, b: str) -> Optional[MatchDB]:
-    a_matches = db.query(MatchParticipantDB.match_id).filter(
+    a_matches = select(MatchParticipantDB.match_id).where(
         MatchParticipantDB.wrestler_id == a, MatchParticipantDB.role == "competitor")
-    b_matches = db.query(MatchParticipantDB.match_id).filter(
+    b_matches = select(MatchParticipantDB.match_id).where(
         MatchParticipantDB.wrestler_id == b, MatchParticipantDB.role == "competitor")
-    query = db.query(MatchDB).filter(
+    stmt = select(MatchDB).where(
         MatchDB.id.in_(a_matches.scalar_subquery()),
         MatchDB.id.in_(b_matches.scalar_subquery()),
         MatchDB.id != match.id,
@@ -192,8 +177,8 @@ def _last_meeting(db, match: MatchDB, a: str, b: str) -> Optional[MatchDB]:
         MatchDB.is_completed.is_(True),
     )
     if match.created_at is not None:
-        query = query.filter(MatchDB.created_at <= match.created_at)
-    return query.order_by(MatchDB.created_at.desc()).first()
+        stmt = stmt.where(MatchDB.created_at <= match.created_at)
+    return db.scalars(stmt.order_by(MatchDB.created_at.desc())).first()
 
 
 def build_context(db, match: MatchDB, show: Optional[ShowDB] = None) -> _Context:
@@ -210,10 +195,7 @@ def build_context(db, match: MatchDB, show: Optional[ShowDB] = None) -> _Context
         duration=match.duration_minutes,
     )
     if match.championship_id:
-        title = db.query(ChampionshipDB).filter(
-            ChampionshipDB.id == match.championship_id,
-            ChampionshipDB.world_id == match.world_id,
-        ).first()
+        title = db.scalars(select(ChampionshipDB).where(ChampionshipDB.id == match.championship_id, ChampionshipDB.world_id == match.world_id)).first()
         if title:
             ctx.title_name = title.name
             if match.winner_id and title.current_holder_id == match.winner_id:
@@ -570,14 +552,12 @@ def ensure_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
     if not match.is_completed:
         return None
     with _lock_for(match.id):
-        stored = db.query(MatchDB.commentary).filter(MatchDB.id == match.id).scalar()
+        stored = db.scalar(select(MatchDB.commentary).where(MatchDB.id == match.id))
         if stored:
             db.expire(match, ["commentary"])
             return match.commentary
         data = build_commentary(db, match, show=show, fed=fed, allow_llm=allow_llm)
-        written = db.query(MatchDB).filter(
-            MatchDB.id == match.id, MatchDB.commentary.is_(None),
-        ).update({MatchDB.commentary: data}, synchronize_session=False)
+        written = db.execute(update(MatchDB).where(MatchDB.id == match.id, MatchDB.commentary.is_(None)).values({MatchDB.commentary: data}).execution_options(synchronize_session=False)).rowcount
         if not written:
             logger.debug("Commentary for match %s was written elsewhere first", match.id)
         db.expire(match, ["commentary"])

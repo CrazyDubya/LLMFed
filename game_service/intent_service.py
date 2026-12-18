@@ -46,6 +46,7 @@ from models.game_models import (
     WrestlerPushDB,
     WrestlerStatsDB,
 )
+from sqlalchemy import func, select
 
 logger = logging.getLogger(__name__)
 
@@ -83,44 +84,25 @@ def _days_before(date: str, days: int) -> str:
 
 
 def active_federation_id(db: Session, world_id: str, wrestler_id: str) -> Optional[str]:
-    contract = db.query(ContractDB).filter(
-        ContractDB.world_id == world_id,
-        ContractDB.wrestler_id == wrestler_id,
-        ContractDB.status == "active",
-    ).first()
+    contract = db.scalars(select(ContractDB).where(ContractDB.world_id == world_id, ContractDB.wrestler_id == wrestler_id, ContractDB.status == "active")).first()
     return contract.federation_id if contract else None
 
 
 def roster(db: Session, world_id: str, federation_id: str) -> List[GameWrestlerDB]:
     """Active, uninjured wrestlers under contract with the federation."""
-    ids = [c.wrestler_id for c in db.query(ContractDB.wrestler_id).filter(
-        ContractDB.world_id == world_id,
-        ContractDB.federation_id == federation_id,
-        ContractDB.status == "active",
-    ).all()]
+    ids = [c.wrestler_id for c in list(db.execute(select(ContractDB.wrestler_id).where(ContractDB.world_id == world_id, ContractDB.federation_id == federation_id, ContractDB.status == "active")).all())]
     if not ids:
         return []
-    return db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id.in_(ids),
-        GameWrestlerDB.is_active,
-        GameWrestlerDB.is_injured.is_(False),
-    ).order_by(GameWrestlerDB.id).all()
+    return list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(ids), GameWrestlerDB.is_active, GameWrestlerDB.is_injured.is_(False)).order_by(GameWrestlerDB.id)).all())
 
 
 def open_intent_count(db: Session, wrestler_id: str) -> int:
-    return db.query(WrestlerIntentDB).filter(
-        WrestlerIntentDB.wrestler_id == wrestler_id,
-        WrestlerIntentDB.status.in_(OPEN_STATUSES),
-    ).count()
+    return (db.scalar(select(func.count()).select_from(WrestlerIntentDB).where(WrestlerIntentDB.wrestler_id == wrestler_id, WrestlerIntentDB.status.in_(OPEN_STATUSES))) or 0)
 
 
 def weekly_count(db: Session, federation_id: str, game_date: str) -> int:
     since = _days_before(game_date, 6)
-    return db.query(WrestlerIntentDB).filter(
-        WrestlerIntentDB.federation_id == federation_id,
-        WrestlerIntentDB.created_date >= since,
-        WrestlerIntentDB.created_date <= game_date,
-    ).count()
+    return (db.scalar(select(func.count()).select_from(WrestlerIntentDB).where(WrestlerIntentDB.federation_id == federation_id, WrestlerIntentDB.created_date >= since, WrestlerIntentDB.created_date <= game_date)) or 0)
 
 
 def create_intent(
@@ -205,12 +187,7 @@ def _alert_wrestler(db: Session, intent: WrestlerIntentDB, decision: str) -> Non
 
 def _top_title_for(db: Session, world_id: str, federation_id: str,
                    wrestler: GameWrestlerDB) -> Optional[ChampionshipDB]:
-    titles = db.query(ChampionshipDB).filter(
-        ChampionshipDB.world_id == world_id,
-        ChampionshipDB.federation_id == federation_id,
-        ChampionshipDB.is_active.is_(True),
-        ChampionshipDB.is_tag_team.is_(False),
-    ).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.id).all()
+    titles = list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.world_id == world_id, ChampionshipDB.federation_id == federation_id, ChampionshipDB.is_active.is_(True), ChampionshipDB.is_tag_team.is_(False)).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.id)).all())
     for title in titles:
         if title.current_holder_id == wrestler.id:
             continue
@@ -303,11 +280,7 @@ def intent_from_action(
 def expire_intents(db: Session, world_id: str, game_date: str) -> List[WrestlerIntentDB]:
     """Mark pending requests older than INTENT_EXPIRY_DAYS as expired."""
     cutoff = _days_before(game_date, INTENT_EXPIRY_DAYS)
-    stale = db.query(WrestlerIntentDB).filter(
-        WrestlerIntentDB.world_id == world_id,
-        WrestlerIntentDB.status == "pending",
-        WrestlerIntentDB.created_date <= cutoff,
-    ).order_by(WrestlerIntentDB.created_date, WrestlerIntentDB.id).all()
+    stale = list(db.scalars(select(WrestlerIntentDB).where(WrestlerIntentDB.world_id == world_id, WrestlerIntentDB.status == "pending", WrestlerIntentDB.created_date <= cutoff).order_by(WrestlerIntentDB.created_date, WrestlerIntentDB.id)).all())
     for intent in stale:
         intent.status = "expired"
         intent.resolved_date = game_date
@@ -328,14 +301,14 @@ def expire_intents(db: Session, world_id: str, game_date: str) -> List[WrestlerI
 def list_intents(db: Session, *, federation_id: Optional[str] = None,
                  wrestler_id: Optional[str] = None,
                  statuses: Optional[Iterable[str]] = None) -> List[WrestlerIntentDB]:
-    query = db.query(WrestlerIntentDB)
+    stmt = select(WrestlerIntentDB)
     if federation_id:
-        query = query.filter(WrestlerIntentDB.federation_id == federation_id)
+        stmt = stmt.where(WrestlerIntentDB.federation_id == federation_id)
     if wrestler_id:
-        query = query.filter(WrestlerIntentDB.wrestler_id == wrestler_id)
+        stmt = stmt.where(WrestlerIntentDB.wrestler_id == wrestler_id)
     if statuses:
-        query = query.filter(WrestlerIntentDB.status.in_(list(statuses)))
-    return query.order_by(WrestlerIntentDB.created_date.desc(), WrestlerIntentDB.id).all()
+        stmt = stmt.where(WrestlerIntentDB.status.in_(list(statuses)))
+    return list(db.scalars(stmt.order_by(WrestlerIntentDB.created_date.desc(), WrestlerIntentDB.id)).all())
 
 
 def serialize(intent: WrestlerIntentDB, names: Optional[Dict[str, str]] = None) -> dict:
@@ -396,11 +369,11 @@ def _history(db: Session, intent: WrestlerIntentDB, wrestler: GameWrestlerDB,
 
 def deny_morale_cost(db: Session, wrestler: GameWrestlerDB) -> int:
     """Morale lost on a denial: a little for everyone, more for big egos and politicians."""
-    backstory = db.query(WrestlerBackstoryDB).filter_by(wrestler_id=wrestler.id).first()
+    backstory = db.scalars(select(WrestlerBackstoryDB).filter_by(wrestler_id=wrestler.id)).first()
     ego = ((backstory.real_personality or {}).get("ego") if backstory else None)
     if not isinstance(ego, (int, float)):
         ego = 50
-    stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=wrestler.id).first()
+    stats = db.scalars(select(WrestlerStatsDB).filter_by(wrestler_id=wrestler.id)).first()
     politics = stats.backstage_politics if stats and stats.backstage_politics is not None else 50
     return (INTENT_DENY_MORALE_BASE
             + int(ego) // INTENT_DENY_MORALE_EGO_DIVISOR
@@ -515,19 +488,17 @@ def evaluate_intent(db: Session, intent: WrestlerIntentDB) -> tuple:
     if intent.source == "player" and intent.intent_type in ("match_request", "challenge"):
         # NPC bookers have always found a spot for a player's match request.
         return "grant", INTENT_GRANT_THRESHOLD, "The booker found a spot on the card"
-    push = db.query(WrestlerPushDB).filter_by(
-        federation_id=intent.federation_id, wrestler_id=wrestler.id,
-    ).first()
+    push = db.scalars(select(WrestlerPushDB).filter_by(federation_id=intent.federation_id, wrestler_id=wrestler.id)).first()
     tier = push.push_tier if push else "midcard"
     score = INTENT_PUSH_SCORES.get(tier, INTENT_PUSH_SCORES["midcard"])
     score += (wrestler.popularity or 0) // 4
-    stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=wrestler.id).first()
+    stats = db.scalars(select(WrestlerStatsDB).filter_by(wrestler_id=wrestler.id)).first()
     politics = stats.backstage_politics if stats and stats.backstage_politics is not None else 50
     score += politics // 10
 
     if intent.intent_type == "title_shot":
         score -= INTENT_TITLE_SHOT_PENALTY
-        vision = db.query(BookingVisionDB).filter_by(federation_id=intent.federation_id).first()
+        vision = db.scalars(select(BookingVisionDB).filter_by(federation_id=intent.federation_id)).first()
         pipeline = ((vision.title_pipelines or {}) if vision else {}).get(intent.championship_id or "", {})
         if wrestler.id in (pipeline.get("next_challengers") or []):
             score += INTENT_PIPELINE_BONUS
@@ -554,10 +525,7 @@ def is_player_run(db: Session, federation_id: str) -> bool:
 
 def resolve_npc_intents(db: Session, world_id: str, game_date: str) -> List[WrestlerIntentDB]:
     """Answer pending requests in NPC-run federations. Player-run ones wait for the promoter."""
-    pending = db.query(WrestlerIntentDB).filter(
-        WrestlerIntentDB.world_id == world_id,
-        WrestlerIntentDB.status == "pending",
-    ).order_by(WrestlerIntentDB.created_date, WrestlerIntentDB.id).all()
+    pending = list(db.scalars(select(WrestlerIntentDB).where(WrestlerIntentDB.world_id == world_id, WrestlerIntentDB.status == "pending").order_by(WrestlerIntentDB.created_date, WrestlerIntentDB.id)).all())
     resolved = []
     player_run: Dict[str, bool] = {}
     for intent in pending:
@@ -581,11 +549,7 @@ def granted_match_intents(db: Session, federation_id: str) -> List[WrestlerInten
 
     Player requests come before agent ones.
     """
-    rows = db.query(WrestlerIntentDB).filter(
-        WrestlerIntentDB.federation_id == federation_id,
-        WrestlerIntentDB.status == "granted",
-        WrestlerIntentDB.intent_type.in_(MATCH_TYPES),
-    ).order_by(WrestlerIntentDB.resolved_date, WrestlerIntentDB.created_date, WrestlerIntentDB.id).all()
+    rows = list(db.scalars(select(WrestlerIntentDB).where(WrestlerIntentDB.federation_id == federation_id, WrestlerIntentDB.status == "granted", WrestlerIntentDB.intent_type.in_(MATCH_TYPES)).order_by(WrestlerIntentDB.resolved_date, WrestlerIntentDB.created_date, WrestlerIntentDB.id)).all())
     return sorted(rows, key=lambda i: 0 if i.source == "player" else 1)
 
 
@@ -605,8 +569,8 @@ def migrate_legacy_requests(db: Session, world) -> List[WrestlerIntentDB]:
     if legacy is None:
         return []
     made = []
-    fed_ids = {f.id for f in db.query(GameFederationDB.id).filter(GameFederationDB.world_id == world.id)}
-    wrestler_ids = {w.id for w in db.query(GameWrestlerDB.id).filter(GameWrestlerDB.world_id == world.id)}
+    fed_ids = {f.id for f in db.execute(select(GameFederationDB.id).where(GameFederationDB.world_id == world.id))}
+    wrestler_ids = {w.id for w in db.execute(select(GameWrestlerDB.id).where(GameWrestlerDB.world_id == world.id))}
     for req in legacy if isinstance(legacy, list) else []:
         if not isinstance(req, dict):
             continue

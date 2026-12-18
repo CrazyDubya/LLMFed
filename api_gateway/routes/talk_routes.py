@@ -14,6 +14,7 @@ from game_service import incident_service as incidents
 from game_service import llm_policy
 from game_service.world_service import get_federation, lock_world_for_tick
 from models.game_models import BackstageIncidentDB, BackstageTalkDB, GameFederationDB, GameWrestlerDB, WorldDB
+from sqlalchemy import select
 
 router = APIRouter(prefix="/game", tags=["game-talks"])
 
@@ -50,9 +51,7 @@ def api_list_talks(
     """The roster to talk with, the federation's titles, and recent talks. Its promoter only."""
     federation = _federation(db, current_user, federation_id)
     world = db.get(WorldDB, federation.world_id)
-    recent = db.query(BackstageTalkDB).filter(BackstageTalkDB.federation_id == federation_id).order_by(
-        BackstageTalkDB.talk_date.desc(), BackstageTalkDB.created_at.desc(),
-    ).limit(30).all()
+    recent = list(db.scalars(select(BackstageTalkDB).where(BackstageTalkDB.federation_id == federation_id).order_by(BackstageTalkDB.talk_date.desc(), BackstageTalkDB.created_at.desc()).limit(30)).all())
     return {
         "federation_id": federation_id,
         "game_date": world.current_game_date,

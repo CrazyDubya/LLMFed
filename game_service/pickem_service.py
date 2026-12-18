@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-from sqlalchemy import func
+from sqlalchemy import func, delete, select
 from sqlalchemy.orm import Session
 
 from core_engine import match_rules
@@ -30,10 +30,7 @@ class PickemError(ValueError):
 
 
 def _competitors(db: Session, match_id: str) -> List[MatchParticipantDB]:
-    return db.query(MatchParticipantDB).filter(
-        MatchParticipantDB.match_id == match_id,
-        MatchParticipantDB.role == "competitor",
-    ).order_by(MatchParticipantDB.id).all()
+    return list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match_id, MatchParticipantDB.role == "competitor").order_by(MatchParticipantDB.id)).all())
 
 
 def _sides(match: MatchDB, competitors: List[MatchParticipantDB]) -> List[List[MatchParticipantDB]]:
@@ -47,15 +44,14 @@ def _sides(match: MatchDB, competitors: List[MatchParticipantDB]) -> List[List[M
 
 
 def _popularity(db: Session, wrestler_ids: List[str]) -> Dict[str, int]:
-    rows = db.query(GameWrestlerDB.id, GameWrestlerDB.popularity).filter(
-        GameWrestlerDB.id.in_(wrestler_ids)).all()
+    rows = list(db.execute(select(GameWrestlerDB.id, GameWrestlerDB.popularity).where(GameWrestlerDB.id.in_(wrestler_ids))).all())
     return {r.id: (r.popularity or 0) for r in rows}
 
 
 def _names(db: Session, wrestler_ids: List[str]) -> Dict[str, str]:
     if not wrestler_ids:
         return {}
-    return dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(GameWrestlerDB.id.in_(wrestler_ids)).all())
+    return dict(list(db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.id.in_(wrestler_ids))).all()))
 
 
 def _is_underdog(db: Session, sides: List[List[MatchParticipantDB]], wrestler_id: str) -> bool:
@@ -71,12 +67,7 @@ def _is_underdog(db: Session, sides: List[List[MatchParticipantDB]], wrestler_id
 
 def books_show(db: Session, user_id: str, show: ShowDB) -> bool:
     """True when this user is the promoter running the show's federation."""
-    return db.query(PlayerDB.id).filter(
-        PlayerDB.user_id == user_id,
-        PlayerDB.world_id == show.world_id,
-        PlayerDB.federation_id == show.federation_id,
-        PlayerDB.player_type == "promoter",
-    ).first() is not None
+    return db.execute(select(PlayerDB.id).where(PlayerDB.user_id == user_id, PlayerDB.world_id == show.world_id, PlayerDB.federation_id == show.federation_id, PlayerDB.player_type == "promoter")).first() is not None
 
 
 def _open(show: ShowDB) -> bool:
@@ -85,18 +76,14 @@ def _open(show: ShowDB) -> bool:
 
 
 def _show(db: Session, world_id: str, show_id: str) -> ShowDB:
-    show = db.query(ShowDB).filter(ShowDB.id == show_id, ShowDB.world_id == world_id).first()
+    show = db.scalars(select(ShowDB).where(ShowDB.id == show_id, ShowDB.world_id == world_id)).first()
     if show is None:
         raise PickemError("Show not found")
     return show
 
 
 def _show_matches(db: Session, show: ShowDB) -> List[MatchDB]:
-    return db.query(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).filter(
-        ShowSegmentDB.show_id == show.id,
-        ShowSegmentDB.segment_type == "match",
-        ShowSegmentDB.slot.is_(None),
-    ).order_by(ShowSegmentDB.position).all()
+    return list(db.scalars(select(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).where(ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == "match", ShowSegmentDB.slot.is_(None)).order_by(ShowSegmentDB.position)).all())
 
 
 def make_pick(db: Session, world_id: str, user_id: str, show_id: str, match_id: str, wrestler_id: str) -> PickemPickDB:
@@ -119,8 +106,7 @@ def make_pick(db: Session, world_id: str, user_id: str, show_id: str, match_id: 
         raise PickemError("This match doesn't have two sides yet")
     underdog = _is_underdog(db, sides, wrestler_id)
 
-    pick = db.query(PickemPickDB).filter(
-        PickemPickDB.match_id == match.id, PickemPickDB.user_id == user_id).first()
+    pick = db.scalars(select(PickemPickDB).where(PickemPickDB.match_id == match.id, PickemPickDB.user_id == user_id)).first()
     if pick is None:
         pick = PickemPickDB(world_id=world_id, show_id=show.id, match_id=match.id, user_id=user_id)
         db.add(pick)
@@ -136,10 +122,7 @@ def clear_pick(db: Session, world_id: str, user_id: str, show_id: str, match_id:
     show = _show(db, world_id, show_id)
     if not _open(show):
         raise PickemError("Picks are closed: this show has already run or was called off")
-    deleted = db.query(PickemPickDB).filter(
-        PickemPickDB.show_id == show.id, PickemPickDB.match_id == match_id,
-        PickemPickDB.user_id == user_id, PickemPickDB.result.is_(None),
-    ).delete(synchronize_session=False)
+    deleted = db.execute(delete(PickemPickDB).where(PickemPickDB.show_id == show.id, PickemPickDB.match_id == match_id, PickemPickDB.user_id == user_id, PickemPickDB.result.is_(None)).execution_options(synchronize_session=False)).rowcount
     return deleted > 0
 
 
@@ -147,8 +130,7 @@ def settle_show(db: Session, show: ShowDB) -> int:
     """Score every open pick on a show that has run or was called off. Safe to call again."""
     if not show.is_completed and not show.is_canceled:
         return 0
-    picks = db.query(PickemPickDB).filter(
-        PickemPickDB.show_id == show.id, PickemPickDB.result.is_(None)).all()
+    picks = list(db.scalars(select(PickemPickDB).where(PickemPickDB.show_id == show.id, PickemPickDB.result.is_(None))).all())
     if not picks:
         return 0
     winners: Dict[str, set] = {}
@@ -172,11 +154,7 @@ def settle_show(db: Session, show: ShowDB) -> int:
 
 def settle_world(db: Session, world_id: str) -> int:
     """Score open picks on any show in the world that has run or was called off."""
-    shows = db.query(ShowDB).join(PickemPickDB, PickemPickDB.show_id == ShowDB.id).filter(
-        PickemPickDB.world_id == world_id,
-        PickemPickDB.result.is_(None),
-        (ShowDB.is_completed.is_(True)) | (ShowDB.is_canceled.is_(True)),
-    ).distinct().all()
+    shows = list(db.scalars(select(ShowDB).join(PickemPickDB, PickemPickDB.show_id == ShowDB.id).where(PickemPickDB.world_id == world_id, PickemPickDB.result.is_(None), (ShowDB.is_completed.is_(True)) | (ShowDB.is_canceled.is_(True))).distinct()).all())
     return sum(settle_show(db, show) for show in shows)
 
 
@@ -185,12 +163,9 @@ def card(db: Session, world_id: str, show_id: str, user_id: str) -> Dict:
     show = _show(db, world_id, show_id)
     settle_show(db, show)
     matches = _show_matches(db, show)
-    mine = {p.match_id: p for p in db.query(PickemPickDB).filter(
-        PickemPickDB.show_id == show.id, PickemPickDB.user_id == user_id)}
+    mine = {p.match_id: p for p in db.scalars(select(PickemPickDB).where(PickemPickDB.show_id == show.id, PickemPickDB.user_id == user_id))}
     counts: Dict[str, Dict[str, int]] = {}
-    for match_id, wrestler_id, n in db.query(
-            PickemPickDB.match_id, PickemPickDB.wrestler_id, func.count()).filter(
-            PickemPickDB.show_id == show.id).group_by(PickemPickDB.match_id, PickemPickDB.wrestler_id):
+    for match_id, wrestler_id, n in db.execute(select(PickemPickDB.match_id, PickemPickDB.wrestler_id, func.count()).where(PickemPickDB.show_id == show.id).group_by(PickemPickDB.match_id, PickemPickDB.wrestler_id)):
         counts.setdefault(match_id, {})[wrestler_id] = n
     open_show = _open(show)
     rows = []
@@ -236,17 +211,13 @@ def card(db: Session, world_id: str, show_id: str, user_id: str) -> Dict:
 
 def upcoming(db: Session, world_id: str, user_id: str, limit: int = 6) -> List[Dict]:
     """Shows still open for picks, soonest first, with how many of their matches this user has called."""
-    shows = db.query(ShowDB).filter(
-        ShowDB.world_id == world_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
-        ShowDB.live_state.is_(None),
-    ).order_by(ShowDB.game_date, ShowDB.created_at).limit(limit * 3).all()
+    shows = list(db.scalars(select(ShowDB).where(ShowDB.world_id == world_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False), ShowDB.live_state.is_(None)).order_by(ShowDB.game_date, ShowDB.created_at).limit(limit * 3)).all())
     out = []
     for show in shows:
         matches = [m for m in _show_matches(db, show) if not m.is_completed]
         if not matches:
             continue
-        picked = db.query(func.count(PickemPickDB.id)).filter(
-            PickemPickDB.show_id == show.id, PickemPickDB.user_id == user_id).scalar() or 0
+        picked = db.scalar(select(func.count(PickemPickDB.id)).where(PickemPickDB.show_id == show.id, PickemPickDB.user_id == user_id)) or 0
         out.append({
             "show_id": show.id, "name": show.name, "game_date": show.game_date,
             "matches": len(matches), "picked": picked, "you_book_it": books_show(db, user_id, show),
@@ -259,16 +230,8 @@ def upcoming(db: Session, world_id: str, user_id: str, limit: int = 6) -> List[D
 def leaderboard(db: Session, world_id: str, user_id: Optional[str] = None) -> Dict:
     """The world's pick'em table: points, then right calls, then fewest picks."""
     settle_world(db, world_id)
-    rows = db.query(
-        PickemPickDB.user_id,
-        func.sum(PickemPickDB.points),
-        func.sum(func.cast(PickemPickDB.result == "right", type_=PickemPickDB.points.type)),
-        func.sum(func.cast(PickemPickDB.result == "wrong", type_=PickemPickDB.points.type)),
-        func.sum(func.cast((PickemPickDB.result == "right") & PickemPickDB.underdog,
-                           type_=PickemPickDB.points.type)),
-    ).filter(
-        PickemPickDB.world_id == world_id, PickemPickDB.result.in_(("right", "wrong")),
-    ).group_by(PickemPickDB.user_id).all()
+    rows = list(db.execute(select(PickemPickDB.user_id, func.sum(PickemPickDB.points), func.sum(func.cast(PickemPickDB.result == "right", type_=PickemPickDB.points.type)), func.sum(func.cast(PickemPickDB.result == "wrong", type_=PickemPickDB.points.type)), func.sum(func.cast((PickemPickDB.result == "right") & PickemPickDB.underdog,
+                           type_=PickemPickDB.points.type))).where(PickemPickDB.world_id == world_id, PickemPickDB.result.in_(("right", "wrong"))).group_by(PickemPickDB.user_id)).all())
     table = []
     for uid, points, right, wrong, upsets in rows:
         right, wrong = int(right or 0), int(wrong or 0)
@@ -277,7 +240,7 @@ def leaderboard(db: Session, world_id: str, user_id: Optional[str] = None) -> Di
             "upsets": int(upsets or 0), "accuracy": round(right / (right + wrong), 2) if right + wrong else None,
         })
     table.sort(key=lambda r: (-r["points"], -r["right"], r["right"] + r["wrong"]))
-    users = {u.id: u for u in db.query(UserDB).filter(UserDB.id.in_([r["user_id"] for r in table]))} if table else {}
+    users = {u.id: u for u in db.scalars(select(UserDB).where(UserDB.id.in_([r["user_id"] for r in table])))} if table else {}
     ranked, you = [], None
     for i, row in enumerate(table, start=1):
         user = users.get(row["user_id"])

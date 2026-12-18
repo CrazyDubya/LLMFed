@@ -36,6 +36,7 @@ from models.game_models import (
     GameWrestlerDB,
     WrestlerIntentDB,
 )
+from sqlalchemy import func, select
 
 logger = logging.getLogger(__name__)
 
@@ -105,17 +106,17 @@ def _days_between(start: str, end: str) -> Optional[int]:
 
 
 def active_contract(db: Session, wrestler_id: str, federation_id: Optional[str] = None) -> Optional[ContractDB]:
-    query = db.query(ContractDB).filter(
+    stmt = select(ContractDB).where(
         ContractDB.wrestler_id == wrestler_id, ContractDB.status == "active",
         ContractDB.loan_deal_id.is_(None),
     )
     if federation_id:
-        query = query.filter(ContractDB.federation_id == federation_id)
-    return query.order_by(ContractDB.start_date.desc()).first()
+        stmt = stmt.where(ContractDB.federation_id == federation_id)
+    return db.scalars(stmt.order_by(ContractDB.start_date.desc())).first()
 
 
 def _holds_title(db: Session, wrestler_id: str) -> bool:
-    return db.query(ChampionshipDB).filter(ChampionshipDB.current_holder_id == wrestler_id).first() is not None
+    return db.scalars(select(ChampionshipDB).where(ChampionshipDB.current_holder_id == wrestler_id)).first() is not None
 
 
 # -- what they want -------------------------------------------------------------
@@ -149,11 +150,7 @@ def want(db: Session, wrestler: GameWrestlerDB, contract: ContractDB,
 
 
 def _career_asks_this_week(db: Session, federation_id: str, game_date: str) -> int:
-    return db.query(WrestlerIntentDB).filter(
-        WrestlerIntentDB.federation_id == federation_id,
-        WrestlerIntentDB.intent_type.in_(ASK_TYPES),
-        WrestlerIntentDB.created_date > _after(game_date, -7),
-    ).count()
+    return (db.scalar(select(func.count()).select_from(WrestlerIntentDB).where(WrestlerIntentDB.federation_id == federation_id, WrestlerIntentDB.intent_type.in_(ASK_TYPES), WrestlerIntentDB.created_date > _after(game_date, -7))) or 0)
 
 
 def _roll(world, label: str) -> float:
@@ -165,15 +162,7 @@ def tick(db: Session, world, game_date: str) -> List[WrestlerIntentDB]:
     """Each day a few unhappy, tired, unused or underpaid wrestlers ask for something."""
     from game_service import intent_service
 
-    rows = db.query(GameWrestlerDB, ContractDB).join(
-        ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
-    ).filter(
-        GameWrestlerDB.world_id == world.id,
-        GameWrestlerDB.is_active == True,  # noqa: E712
-        GameWrestlerDB.is_npc != False,  # noqa: E712
-        ContractDB.status == "active",
-        ContractDB.loan_deal_id.is_(None),
-    ).order_by(GameWrestlerDB.id).all()
+    rows = list(db.execute(select(GameWrestlerDB, ContractDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active == True, GameWrestlerDB.is_npc != False, ContractDB.status == "active", ContractDB.loan_deal_id.is_(None)).order_by(GameWrestlerDB.id)).all())
     created: List[WrestlerIntentDB] = []
     seen = set()
     for wrestler, contract in rows:
@@ -235,10 +224,7 @@ def grant(db: Session, intent: WrestlerIntentDB, wrestler: GameWrestlerDB, game_
         contract.end_date = game_date  # the next day's contract check lets them go
         from game_service import contract_renewal_service as renewals
         from models.game_models import ContractRenewalDB
-        for talk in db.query(ContractRenewalDB).filter(
-            ContractRenewalDB.contract_id == contract.id,
-            ContractRenewalDB.status.in_(renewals.OPEN),
-        ).all():
+        for talk in list(db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.contract_id == contract.id, ContractRenewalDB.status.in_(renewals.OPEN))).all()):
             renewals._close(talk, "released", game_date, "Released at their own request.")
         payload.update(released_on=game_date)
     elif kind == "time_off":
@@ -285,11 +271,7 @@ def ignored(db: Session, intent: WrestlerIntentDB, wrestler: GameWrestlerDB) -> 
 def _allies(db: Session, wrestler: GameWrestlerDB) -> List[str]:
     from game_service import record_book
     from models.game_models import WrestlerRelationshipDB as Rel
-    rows = db.query(Rel).filter(
-        Rel.world_id == wrestler.world_id,
-        Rel.kayfabe_alignment.in_(record_book.ALLY_KINDS),
-        (Rel.wrestler1_id == wrestler.id) | (Rel.wrestler2_id == wrestler.id),
-    ).order_by(Rel.id).all()
+    rows = list(db.scalars(select(Rel).where(Rel.world_id == wrestler.world_id, Rel.kayfabe_alignment.in_(record_book.ALLY_KINDS), (Rel.wrestler1_id == wrestler.id) | (Rel.wrestler2_id == wrestler.id)).order_by(Rel.id)).all())
     out = []
     for row in rows:
         other = row.wrestler2_id if row.wrestler1_id == wrestler.id else row.wrestler1_id
@@ -300,16 +282,16 @@ def _allies(db: Session, wrestler: GameWrestlerDB) -> List[str]:
 
 def grudge(db: Session, wrestler_id: str, federation_id: str, game_date: Optional[str] = None) -> float:
     """How much more they ask at renewal for raises and releases this federation refused."""
-    query = db.query(WrestlerIntentDB).filter(
+    stmt = select(WrestlerIntentDB).where(
         WrestlerIntentDB.wrestler_id == wrestler_id,
         WrestlerIntentDB.federation_id == federation_id,
         WrestlerIntentDB.intent_type.in_(("raise_request", "release_request")),
         WrestlerIntentDB.status.in_(("denied", "expired")),
     )
     if game_date:
-        query = query.filter(WrestlerIntentDB.created_date > _after(game_date, -GRUDGE_DAYS))
+        stmt = stmt.where(WrestlerIntentDB.created_date > _after(game_date, -GRUDGE_DAYS))
     total = 0.0
-    for intent in query.all():
+    for intent in db.scalars(stmt).all():
         total += RELEASE_GRUDGE if intent.intent_type == "release_request" else RAISE_GRUDGE
     return min(total, GRUDGE_CAP)
 

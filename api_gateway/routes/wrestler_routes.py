@@ -20,6 +20,7 @@ from game_service.world_service import (
 )
 from game_service import intent_service, manager_service, memory_prompt, memory_service, stable_service
 from models.memory_models import MEMORY_TIER_MONTH, MEMORY_TIER_YEAR
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -60,22 +61,13 @@ def api_get_wrestler(
     try:
         wrestler, stats = get_wrestler_with_stats(db, wrestler_id)
         # Get current federation
-        contract = db.query(ContractDB).filter(
-            ContractDB.wrestler_id == wrestler_id,
-            ContractDB.status == "active",
-        ).first()
+        contract = db.scalars(select(ContractDB).where(ContractDB.wrestler_id == wrestler_id, ContractDB.status == "active")).first()
 
         # Get championships
-        champs = db.query(ChampionshipDB).filter(
-            ChampionshipDB.current_holder_id == wrestler_id,
-        ).all()
+        champs = list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.current_holder_id == wrestler_id)).all())
 
         # Get active storylines
-        storyline_parts = db.query(StorylineParticipantDB).join(StorylineParticipantDB.storyline).filter(
-            StorylineParticipantDB.wrestler_id == wrestler_id,
-            StorylineParticipantDB.left_date == None,
-            StorylineDB.status.in_(LIVE_STORYLINE_STATUSES),
-        ).all()
+        storyline_parts = list(db.scalars(select(StorylineParticipantDB).join(StorylineParticipantDB.storyline).where(StorylineParticipantDB.wrestler_id == wrestler_id, StorylineParticipantDB.left_date == None, StorylineDB.status.in_(LIVE_STORYLINE_STATUSES))).all())
 
         # Compute win/loss record
         from core_engine.match_aftermath import compute_win_loss
@@ -100,20 +92,11 @@ def api_get_wrestler_goals(
     db: Session = Depends(get_db_sync),
 ):
     """Get the saved progress of the signed-in player's active career goals."""
-    player = db.query(PlayerDB).join(PlayerDB.wrestler).filter(
-        GameWrestlerDB.id == wrestler_id,
-        GameWrestlerDB.world_id == PlayerDB.world_id,
-        PlayerDB.user_id == current_user.user_id,
-        PlayerDB.player_type == "wrestler",
-        PlayerDB.is_active,
-    ).first()
+    player = db.scalars(select(PlayerDB).join(PlayerDB.wrestler).where(GameWrestlerDB.id == wrestler_id, GameWrestlerDB.world_id == PlayerDB.world_id, PlayerDB.user_id == current_user.user_id, PlayerDB.player_type == "wrestler", PlayerDB.is_active)).first()
     if player is None:
         raise HTTPException(status_code=404, detail="Wrestler not found")
 
-    return db.query(WrestlerGoalDB).filter(
-        WrestlerGoalDB.wrestler_id == wrestler_id,
-        WrestlerGoalDB.status == "active",
-    ).order_by(WrestlerGoalDB.id).all()
+    return list(db.scalars(select(WrestlerGoalDB).where(WrestlerGoalDB.wrestler_id == wrestler_id, WrestlerGoalDB.status == "active").order_by(WrestlerGoalDB.id)).all())
 
 
 @router.get("/wrestlers/{wrestler_id}/career")
@@ -130,9 +113,7 @@ def api_get_wrestler_career(
     wrestler = db.get(GameWrestlerDB, wrestler_id)
     if wrestler is None:
         raise HTTPException(status_code=404, detail="Wrestler not found")
-    player = db.query(PlayerDB).filter(
-        PlayerDB.user_id == current_user.user_id, PlayerDB.world_id == wrestler.world_id,
-    ).first()
+    player = db.scalars(select(PlayerDB).where(PlayerDB.user_id == current_user.user_id, PlayerDB.world_id == wrestler.world_id)).first()
     allowed = current_user.role == "admin" or (player is not None and player.wrestler_id == wrestler_id)
     if not allowed and player is not None and player.federation_id:
         allowed = intent_service.active_federation_id(db, wrestler.world_id, wrestler_id) == player.federation_id

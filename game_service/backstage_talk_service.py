@@ -33,7 +33,7 @@ from __future__ import annotations
 import random
 from typing import Callable, Dict, List, Optional
 
-from sqlalchemy import or_
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from game_service import contract_renewal_service as renewals
@@ -131,24 +131,11 @@ def _money(amount: float) -> str:
 
 
 def _active_contract(db: Session, federation_id: str, wrestler_id: str) -> Optional[ContractDB]:
-    return db.query(ContractDB).filter_by(
-        federation_id=federation_id, wrestler_id=wrestler_id, status="active",
-    ).order_by(ContractDB.start_date.desc()).first()
+    return db.scalars(select(ContractDB).filter_by(federation_id=federation_id, wrestler_id=wrestler_id, status="active").order_by(ContractDB.start_date.desc())).first()
 
 
 def _recent_matches(db: Session, federation_id: str, wrestler_id: str, since: str, until: str) -> List[MatchParticipantDB]:
-    return db.query(MatchParticipantDB).join(
-        MatchDB, MatchDB.id == MatchParticipantDB.match_id,
-    ).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(
-        ShowDB, ShowDB.id == ShowSegmentDB.show_id,
-    ).filter(
-        MatchParticipantDB.wrestler_id == wrestler_id,
-        or_(MatchParticipantDB.role == "competitor", MatchParticipantDB.role.is_(None)),
-        MatchDB.is_completed.is_(True),
-        ShowDB.federation_id == federation_id,
-        ShowDB.game_date >= since,
-        ShowDB.game_date <= until,
-    ).all()
+    return list(db.scalars(select(MatchParticipantDB).join(MatchDB, MatchDB.id == MatchParticipantDB.match_id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchParticipantDB.wrestler_id == wrestler_id, or_(MatchParticipantDB.role == "competitor", MatchParticipantDB.role.is_(None)), MatchDB.is_completed.is_(True), ShowDB.federation_id == federation_id, ShowDB.game_date >= since, ShowDB.game_date <= until)).all())
 
 
 def grievance(db: Session, federation_id: str, wrestler: GameWrestlerDB, game_date: str) -> Optional[str]:
@@ -167,24 +154,15 @@ def grievance(db: Session, federation_id: str, wrestler: GameWrestlerDB, game_da
 
 def _broke_a_promise_lately(db: Session, federation_id: str, wrestler_id: str, game_date: str) -> bool:
     since = advance_game_date(game_date, -DOUBT_DAYS)
-    return db.query(BackstageTalkDB.id).filter(
-        BackstageTalkDB.federation_id == federation_id,
-        BackstageTalkDB.wrestler_id == wrestler_id,
-        BackstageTalkDB.promise_status == "broken",
-        BackstageTalkDB.promise_closed_date >= since,
-    ).first() is not None
+    return db.execute(select(BackstageTalkDB.id).where(BackstageTalkDB.federation_id == federation_id, BackstageTalkDB.wrestler_id == wrestler_id, BackstageTalkDB.promise_status == "broken", BackstageTalkDB.promise_closed_date >= since)).first() is not None
 
 
 def open_promise(db: Session, federation_id: str, wrestler_id: str) -> Optional[BackstageTalkDB]:
-    return db.query(BackstageTalkDB).filter_by(
-        federation_id=federation_id, wrestler_id=wrestler_id, promise_status="open",
-    ).first()
+    return db.scalars(select(BackstageTalkDB).filter_by(federation_id=federation_id, wrestler_id=wrestler_id, promise_status="open")).first()
 
 
 def last_talk(db: Session, federation_id: str, wrestler_id: str) -> Optional[BackstageTalkDB]:
-    return db.query(BackstageTalkDB).filter_by(
-        federation_id=federation_id, wrestler_id=wrestler_id,
-    ).order_by(BackstageTalkDB.talk_date.desc(), BackstageTalkDB.created_at.desc()).first()
+    return db.scalars(select(BackstageTalkDB).filter_by(federation_id=federation_id, wrestler_id=wrestler_id).order_by(BackstageTalkDB.talk_date.desc(), BackstageTalkDB.created_at.desc())).first()
 
 
 def next_talk_date(db: Session, federation_id: str, wrestler_id: str) -> Optional[str]:
@@ -316,9 +294,7 @@ def _kept(db: Session, row: BackstageTalkDB, game_date: str) -> bool:
 
 def check_promises(db: Session, world_id: str, game_date: str, private_event: Callable) -> None:
     """Close open promises that were kept, broken, or can't be kept because the wrestler left."""
-    rows = db.query(BackstageTalkDB).filter(
-        BackstageTalkDB.world_id == world_id, BackstageTalkDB.promise_status == "open",
-    ).order_by(BackstageTalkDB.promise_deadline, BackstageTalkDB.id).all()
+    rows = list(db.scalars(select(BackstageTalkDB).where(BackstageTalkDB.world_id == world_id, BackstageTalkDB.promise_status == "open").order_by(BackstageTalkDB.promise_deadline, BackstageTalkDB.id)).all())
     for row in rows:
         wrestler = db.get(GameWrestlerDB, row.wrestler_id)
         fed = db.get(GameFederationDB, row.federation_id)
@@ -375,11 +351,7 @@ def serialize(db: Session, row: BackstageTalkDB) -> dict:
 
 def roster(db: Session, fed: GameFederationDB) -> List[dict]:
     """Who the promoter can talk to, with each wrestler's morale, next talk date and open promise."""
-    rows = db.query(ContractDB, GameWrestlerDB).join(
-        GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id,
-    ).filter(
-        ContractDB.federation_id == fed.id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True),
-    ).order_by(GameWrestlerDB.name, GameWrestlerDB.id).all()
+    rows = list(db.execute(select(ContractDB, GameWrestlerDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True)).order_by(GameWrestlerDB.name, GameWrestlerDB.id)).all())
     out, seen = [], set()
     for contract, wrestler in rows:
         if wrestler.id in seen:
@@ -399,6 +371,5 @@ def roster(db: Session, fed: GameFederationDB) -> List[dict]:
 
 
 def titles(db: Session, fed: GameFederationDB) -> List[dict]:
-    rows = db.query(ChampionshipDB).filter_by(federation_id=fed.id, is_active=True, is_tag_team=False).order_by(
-        ChampionshipDB.prestige.desc(), ChampionshipDB.name).all()
+    rows = list(db.scalars(select(ChampionshipDB).filter_by(federation_id=fed.id, is_active=True, is_tag_team=False).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.name)).all())
     return [{"id": t.id, "name": t.name, "holder_id": t.current_holder_id} for t in rows]

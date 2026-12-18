@@ -3,7 +3,7 @@
 import logging
 from typing import List, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import and_, case, or_
+from sqlalchemy import and_, case, or_, delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -94,10 +94,7 @@ def api_get_roster(
 
 
 def _audience_current(db: Session, world_id: str, federation_id: str) -> dict | None:
-    fed = db.query(GameFederationDB.fan_base_snapshot).filter(
-        GameFederationDB.id == federation_id,
-        GameFederationDB.world_id == world_id,
-    ).one_or_none()
+    fed = db.execute(select(GameFederationDB.fan_base_snapshot).where(GameFederationDB.id == federation_id, GameFederationDB.world_id == world_id)).one_or_none()
     if fed is None:
         raise HTTPException(status_code=404, detail="Federation not found in this world")
 
@@ -135,15 +132,17 @@ def api_get_federation_audience(
     """Get current audience estimates and one page of completed shows, newest first."""
     require_federation_read_access(db, current_user, world_id, federation_id)
     current = _audience_current(db, world_id, federation_id)
-    completed = db.query(ShowDB.id, ShowDB.name, ShowDB.game_date, ShowDB.audience_impact).filter(
+    completed = select(ShowDB.id, ShowDB.name, ShowDB.game_date, ShowDB.audience_impact).where(
         ShowDB.world_id == world_id,
         ShowDB.federation_id == federation_id,
         ShowDB.is_completed.is_(True),
         ShowDB.is_canceled.is_(False),
     )
     if cursor is not None:
-        boundary = completed.with_entities(ShowDB.game_date, ShowDB.created_at).filter(
-            ShowDB.id == cursor,
+        boundary = db.execute(
+            completed.with_only_columns(ShowDB.game_date, ShowDB.created_at).where(
+                ShowDB.id == cursor,
+            )
         ).one_or_none()
         if boundary is None:
             raise HTTPException(status_code=400, detail="Invalid audience history cursor")
@@ -158,14 +157,16 @@ def api_get_federation_audience(
             older_on_date = or_(ShowDB.created_at < created_at, same_timestamp)
             if not nulls_first:
                 older_on_date = or_(older_on_date, ShowDB.created_at.is_(None))
-        completed = completed.filter(or_(
+        completed = completed.where(or_(
             ShowDB.game_date < date,
             and_(ShowDB.game_date == date, older_on_date),
         ))
 
-    shows = completed.order_by(ShowDB.game_date.desc(), ShowDB.created_at.desc(), ShowDB.id.desc()).limit(
-        limit + 1,
-    ).all()
+    shows = list(db.execute(
+        completed.order_by(ShowDB.game_date.desc(), ShowDB.created_at.desc(), ShowDB.id.desc()).limit(
+            limit + 1,
+        )
+    ).all())
     return {"current": current, "shows": shows[:limit], "next_cursor": shows[limit - 1].id if len(shows) > limit else None}
 
 
@@ -223,7 +224,7 @@ def _scouting_federation(db: Session, federation_id: str) -> GameFederationDB:
 
 
 def _scouting_wrestler(db: Session, wrestler_id: str, world_id: str) -> GameWrestlerDB:
-    wrestler = db.query(GameWrestlerDB).filter_by(id=wrestler_id, world_id=world_id).first()
+    wrestler = db.scalars(select(GameWrestlerDB).filter_by(id=wrestler_id, world_id=world_id)).first()
     if wrestler is None:
         raise HTTPException(status_code=404, detail="Wrestler not found in this world")
     return wrestler
@@ -238,8 +239,8 @@ def api_list_scouting_shortlist(
     """List a federation's prospects and their current availability. Not for rivals or outsiders."""
     federation = _scouting_federation(db, federation_id)
     require_federation_read_access(db, current_user, federation.world_id, federation.id)
-    rows = (
-        db.query(GameWrestlerDB.id, GameWrestlerDB.name, GameWrestlerDB.is_active, GameFederationDB.name)
+    rows = db.execute(
+        select(GameWrestlerDB.id, GameWrestlerDB.name, GameWrestlerDB.is_active, GameFederationDB.name)
         .select_from(ScoutingShortlistEntryDB)
         .join(GameWrestlerDB, GameWrestlerDB.id == ScoutingShortlistEntryDB.wrestler_id)
         .outerjoin(ContractDB, and_(
@@ -251,12 +252,12 @@ def api_list_scouting_shortlist(
             GameFederationDB.id == ContractDB.federation_id,
             GameFederationDB.world_id == federation.world_id,
         ))
-        .filter(
+        .where(
             ScoutingShortlistEntryDB.federation_id == federation_id,
             GameWrestlerDB.world_id == federation.world_id,
         )
         .order_by(ScoutingShortlistEntryDB.created_at, GameWrestlerDB.id, ContractDB.start_date.desc(), ContractDB.id)
-    )
+    ).all()
     prospects = {}
     for wrestler_id, name, is_active, signed_by in rows:
         if wrestler_id not in prospects:
@@ -280,12 +281,10 @@ def api_add_scouting_prospect(
     federation = _scouting_federation(db, federation_id)
     require_world_write_access(db, current_user, federation.world_id, federation_id)
     wrestler = _scouting_wrestler(db, data.wrestler_id, federation.world_id)
-    entry = db.query(ScoutingShortlistEntryDB).filter_by(federation_id=federation_id, wrestler_id=wrestler.id)
-    if entry.first() is not None:
+    entry_stmt = select(ScoutingShortlistEntryDB).filter_by(federation_id=federation_id, wrestler_id=wrestler.id)
+    if db.scalars(entry_stmt).first() is not None:
         return Response(status_code=204)
-    contracted = db.query(ContractDB.id).filter_by(
-        wrestler_id=wrestler.id, world_id=federation.world_id, status="active",
-    ).first()
+    contracted = db.execute(select(ContractDB.id).filter_by(wrestler_id=wrestler.id, world_id=federation.world_id, status="active")).first()
     if not wrestler.is_active or contracted:
         raise HTTPException(status_code=409, detail="Only free agents can be added to the scouting shortlist")
 
@@ -294,7 +293,7 @@ def api_add_scouting_prospect(
         db.commit()
     except IntegrityError:
         db.rollback()
-        if entry.first() is None:
+        if db.scalars(entry_stmt).first() is None:
             raise
     return Response(status_code=204)
 
@@ -310,7 +309,7 @@ def api_remove_scouting_prospect(
     federation = _scouting_federation(db, federation_id)
     require_world_write_access(db, current_user, federation.world_id, federation_id)
     _scouting_wrestler(db, wrestler_id, federation.world_id)
-    db.query(ScoutingShortlistEntryDB).filter_by(federation_id=federation_id, wrestler_id=wrestler_id).delete()
+    db.execute(delete(ScoutingShortlistEntryDB).filter_by(federation_id=federation_id, wrestler_id=wrestler_id)).rowcount
     db.commit()
     return Response(status_code=204)
 
@@ -328,15 +327,15 @@ def api_list_shows(
     db: Session = Depends(get_db_sync),
 ):
     """List federation shows. Booking order puts upcoming, unfinished shows first, soonest first."""
-    query = db.query(ShowDB).filter(ShowDB.federation_id == federation_id)
+    stmt = select(ShowDB).where(ShowDB.federation_id == federation_id)
     if order == "booking":
-        query = query.join(WorldDB, WorldDB.id == ShowDB.world_id)
+        stmt = stmt.join(WorldDB, WorldDB.id == ShowDB.world_id)
         bookable = (
             ShowDB.is_completed.is_(False)
             & ShowDB.is_canceled.is_(False)
             & (ShowDB.game_date >= WorldDB.current_game_date)
         )
-        query = query.order_by(
+        stmt = stmt.order_by(
             case((bookable, 0), else_=1),
             case((bookable, ShowDB.game_date)).asc(),
             ShowDB.game_date.desc(),
@@ -344,8 +343,8 @@ def api_list_shows(
             ShowDB.id.desc(),
         )
     else:
-        query = query.order_by(ShowDB.game_date.desc())
-    shows = query.limit(limit).all()
+        stmt = stmt.order_by(ShowDB.game_date.desc())
+    shows = list(db.scalars(stmt.limit(limit)).all())
     counts = booked_segment_counts(db, [s.id for s in shows])
     return [
         ShowResponse.model_validate(s).model_copy(update={"booked_segments": counts.get(s.id, 0)})
@@ -364,10 +363,7 @@ def api_list_championships(
     db: Session = Depends(get_db_sync),
 ):
     """List championships for a federation."""
-    champs = db.query(ChampionshipDB).filter(
-        ChampionshipDB.federation_id == federation_id,
-        ChampionshipDB.is_active,
-    ).all()
+    champs = list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == federation_id, ChampionshipDB.is_active)).all())
     return [ChampionshipResponse.model_validate(c) for c in champs]
 
 
@@ -379,15 +375,10 @@ def api_championship_history(
     db: Session = Depends(get_db_sync),
 ):
     """List a championship's reigns, newest first."""
-    if not db.query(ChampionshipDB.id).filter(ChampionshipDB.id == championship_id).first():
+    if not db.execute(select(ChampionshipDB.id).where(ChampionshipDB.id == championship_id)).first():
         raise HTTPException(status_code=404, detail="Championship not found")
     rows = (
-        db.query(ChampionshipHistoryDB, GameWrestlerDB.name)
-        .outerjoin(GameWrestlerDB, GameWrestlerDB.id == ChampionshipHistoryDB.wrestler_id)
-        .filter(ChampionshipHistoryDB.championship_id == championship_id)
-        .order_by(ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc())
-        .limit(limit)
-        .all()
+        list(db.execute(select(ChampionshipHistoryDB, GameWrestlerDB.name).outerjoin(GameWrestlerDB, GameWrestlerDB.id == ChampionshipHistoryDB.wrestler_id).where(ChampionshipHistoryDB.championship_id == championship_id).order_by(ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc()).limit(limit)).all())
     )
     return [
         ChampionshipReignResponse(

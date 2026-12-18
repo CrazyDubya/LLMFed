@@ -21,7 +21,7 @@ import re
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from game_service import divisions, promo_judge
@@ -84,11 +84,11 @@ def _clean(field: str, value: Any, *, required: bool = False) -> Optional[str]:
 
 
 def _name_taken(db: Session, world_id: str, name: str, except_id: Optional[str] = None) -> bool:
-    q = db.query(GameWrestlerDB.id).filter(
+    stmt = select(GameWrestlerDB.id).where(
         GameWrestlerDB.world_id == world_id, func.lower(GameWrestlerDB.name) == name.lower())
     if except_id:
-        q = q.filter(GameWrestlerDB.id != except_id)
-    return q.first() is not None
+        stmt = stmt.where(GameWrestlerDB.id != except_id)
+    return db.execute(stmt).first() is not None
 
 
 def check_stats(stats: Dict[str, Any]) -> Dict[str, int]:
@@ -127,9 +127,7 @@ def _today(world: WorldDB) -> date:
 
 def _created_this_week(db: Session, world: WorldDB, fed: GameFederationDB) -> int:
     since = (_today(world) - timedelta(days=6)).isoformat()
-    rows = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.world_id == world.id, GameWrestlerDB.debut_date >= since,
-    ).all()
+    rows = list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id, GameWrestlerDB.debut_date >= since)).all())
     return sum(1 for w in rows if (w.personality_traits or {}).get("created_by") == fed.id
                and not (w.personality_traits or {}).get("imported"))
 
@@ -141,7 +139,7 @@ def imports_allowed(world: WorldDB) -> bool:
 
 
 def rules(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
-    titles = db.query(ChampionshipDB).filter_by(world_id=world.id, federation_id=fed.id, is_active=True).count()
+    titles = (db.scalar(select(func.count()).select_from(ChampionshipDB).filter_by(world_id=world.id, federation_id=fed.id, is_active=True)) or 0)
     return {
         "stats": list(STATS),
         "stat_min": STAT_MIN, "stat_max": STAT_MAX, "stat_budget": STAT_BUDGET,
@@ -249,8 +247,7 @@ def create_wrestler(db: Session, world: WorldDB, fed: GameFederationDB, data: Di
 
 
 def _on_roster(db: Session, world: WorldDB, fed: GameFederationDB, wrestler_id: str) -> bool:
-    return db.query(ContractDB.id).filter_by(world_id=world.id, federation_id=fed.id,
-                                             wrestler_id=wrestler_id, status="active").first() is not None
+    return db.execute(select(ContractDB.id).filter_by(world_id=world.id, federation_id=fed.id, wrestler_id=wrestler_id, status="active")).first() is not None
 
 
 def edit_wrestler(db: Session, world: WorldDB, fed: GameFederationDB, wrestler: GameWrestlerDB,
@@ -302,16 +299,16 @@ def _title_fields(data: Dict[str, Any], *, partial: bool) -> Dict[str, Any]:
 
 
 def _title_name_taken(db: Session, fed: GameFederationDB, name: str, except_id: Optional[str] = None) -> bool:
-    q = db.query(ChampionshipDB.id).filter(
+    stmt = select(ChampionshipDB.id).where(
         ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active.is_(True),
         func.lower(ChampionshipDB.name) == name.lower())
     if except_id:
-        q = q.filter(ChampionshipDB.id != except_id)
-    return q.first() is not None
+        stmt = stmt.where(ChampionshipDB.id != except_id)
+    return db.execute(stmt).first() is not None
 
 
 def create_title(db: Session, world: WorldDB, fed: GameFederationDB, data: Dict[str, Any]) -> ChampionshipDB:
-    if db.query(ChampionshipDB).filter_by(world_id=world.id, federation_id=fed.id, is_active=True).count() >= MAX_TITLES:
+    if (db.scalar(select(func.count()).select_from(ChampionshipDB).filter_by(world_id=world.id, federation_id=fed.id, is_active=True)) or 0) >= MAX_TITLES:
         raise ValueError(f"A promotion can have at most {MAX_TITLES} titles")
     fields = _title_fields(data, partial=False)
     if _title_name_taken(db, fed, fields["name"]):
@@ -349,10 +346,7 @@ def edit_title(db: Session, world: WorldDB, fed: GameFederationDB, title: Champi
 
 
 def _booked_unrun(db: Session, title: ChampionshipDB) -> bool:
-    return db.query(MatchDB.id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(
-        ShowDB, ShowDB.id == ShowSegmentDB.show_id,
-    ).filter(MatchDB.championship_id == title.id, MatchDB.is_completed.is_(False),
-             ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False)).first() is not None
+    return db.execute(select(MatchDB.id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchDB.championship_id == title.id, MatchDB.is_completed.is_(False), ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False))).first() is not None
 
 
 def retire_title(db: Session, world: WorldDB, fed: GameFederationDB, title: ChampionshipDB,
@@ -373,15 +367,13 @@ def retire_title(db: Session, world: WorldDB, fed: GameFederationDB, title: Cham
 # -- Export and import -------------------------------------------------------
 
 def _roster(db: Session, world: WorldDB, fed: GameFederationDB) -> List[GameWrestlerDB]:
-    return db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
-        ContractDB.world_id == world.id, ContractDB.federation_id == fed.id, ContractDB.status == "active",
-    ).order_by(GameWrestlerDB.name, GameWrestlerDB.id).all()
+    return list(db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.world_id == world.id, ContractDB.federation_id == fed.id, ContractDB.status == "active").order_by(GameWrestlerDB.name, GameWrestlerDB.id)).all())
 
 
 def export(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
     wrestlers = []
     for w in _roster(db, world, fed):
-        stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=w.id).first()
+        stats = db.scalars(select(WrestlerStatsDB).filter_by(wrestler_id=w.id)).first()
         wrestlers.append({
             "name": w.name, "gender": divisions.gender_of(w), "alignment": w.alignment,
             "weight_class": w.weight_class, "age": w.age, "hometown": w.hometown, "gimmick": w.gimmick,
@@ -391,8 +383,7 @@ def export(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]
         })
     titles = [{"name": t.name, "division": t.division or divisions.OPEN, "weight_class": t.weight_class,
                "is_tag_team": bool(t.is_tag_team)}
-              for t in db.query(ChampionshipDB).filter_by(world_id=world.id, federation_id=fed.id, is_active=True)
-              .order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.name)]
+              for t in db.scalars(select(ChampionshipDB).filter_by(world_id=world.id, federation_id=fed.id, is_active=True).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.name))]
     return {"format": FORMAT, "version": VERSION, "promotion": fed.name, "exported_on": str(world.current_game_date),
             "wrestlers": wrestlers, "titles": titles}
 
@@ -448,7 +439,7 @@ def _num(stats: Optional[Dict[str, Any]], key: str) -> int:
 
 
 def serialize_wrestler(db: Session, w: GameWrestlerDB) -> Dict[str, Any]:
-    stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=w.id).first()
+    stats = db.scalars(select(WrestlerStatsDB).filter_by(wrestler_id=w.id)).first()
     return {
         "id": w.id, "name": w.name, "gender": divisions.gender_of(w), "alignment": w.alignment,
         "weight_class": w.weight_class, "age": w.age, "hometown": w.hometown, "gimmick": w.gimmick,
@@ -467,8 +458,7 @@ def serialize_title(db: Session, t: ChampionshipDB) -> Dict[str, Any]:
 
 
 def workshop(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
-    titles = db.query(ChampionshipDB).filter_by(world_id=world.id, federation_id=fed.id, is_active=True) \
-        .order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.name).all()
+    titles = list(db.scalars(select(ChampionshipDB).filter_by(world_id=world.id, federation_id=fed.id, is_active=True).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.name)).all())
     return {"rules": rules(db, world, fed),
             "wrestlers": [serialize_wrestler(db, w) for w in _roster(db, world, fed)],
             "titles": [serialize_title(db, t) for t in titles]}

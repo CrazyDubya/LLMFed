@@ -24,16 +24,14 @@ from game_service.lifecycle_constants import (
     CREATIVE_CONTROL_THRESHOLD, CREATIVE_CONTROL_FINISHES,
     CREATIVE_CONTROL_ALTERNATIVES, CREATIVE_CONTROL_DIVISOR,
 )
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
 
 def _active_roster_ids(db: Session, federation_id: str) -> List[str]:
     """Return wrestler IDs with active contracts in a federation."""
-    contracts = db.query(ContractDB).filter(
-        ContractDB.federation_id == federation_id,
-        ContractDB.status == "active",
-    ).all()
+    contracts = list(db.scalars(select(ContractDB).where(ContractDB.federation_id == federation_id, ContractDB.status == "active")).all())
     return [c.wrestler_id for c in contracts]
 
 
@@ -56,17 +54,12 @@ def update_locker_room_dynamics(db: Session, federation: GameFederationDB, game_
     if not wrestler_ids:
         return
 
-    wrestlers = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id.in_(wrestler_ids),
-        GameWrestlerDB.is_active,
-    ).all()
+    wrestlers = list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids), GameWrestlerDB.is_active)).all())
     if not wrestlers:
         return
 
     stats_by_wrestler = {}
-    for stats in db.query(WrestlerStatsDB).filter(
-        WrestlerStatsDB.wrestler_id.in_([w.id for w in wrestlers]),
-    ).all():
+    for stats in list(db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id.in_([w.id for w in wrestlers]))).all()):
         stats_by_wrestler.setdefault(stats.wrestler_id, stats)
 
     leaders = []

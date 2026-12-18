@@ -22,6 +22,7 @@ from models.game_models import (
     GameFederationDB, PlayerDB, StableDB, ManagerDB, ManagerClientDB,
 )
 from models.game_schemas import ShowCreate
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -73,13 +74,13 @@ def _get_manager_service():
 
 def get_active_contract(db: Session, wrestler_id: str, world_id: str = None):
     """Return the active ContractDB for a wrestler, or None."""
-    query = db.query(ContractDB).filter(
+    stmt = select(ContractDB).where(
         ContractDB.wrestler_id == wrestler_id,
         ContractDB.status == "active",
     )
     if world_id is not None:
-        query = query.filter(ContractDB.world_id == world_id)
-    return query.first()
+        stmt = stmt.where(ContractDB.world_id == world_id)
+    return db.scalars(stmt).first()
 
 
 def get_signing_salary(data: dict) -> float:
@@ -148,7 +149,7 @@ class PlayerActionHandler:
         personal_actions = ("train", "cut_promo", "request_match", "open_challenge")
         player = None
         if action.player_id is not None:
-            player = self.db.query(PlayerDB).filter_by(id=action.player_id, world_id=self.world.id).first()
+            player = self.db.scalars(select(PlayerDB).filter_by(id=action.player_id, world_id=self.world.id)).first()
             if player is None:
                 raise ValueError("Player not found in this world")
             if action.action_type in personal_actions:
@@ -179,7 +180,7 @@ class PlayerActionHandler:
                 ids = _get_storyline_service().validate_storyline_wrestler_ids(value)
             else:
                 ids = set(value) if field == "founding_member_ids" else {value}
-            targets = self.db.query(model).filter(model.id.in_(ids), model.world_id == self.world.id).all() if ids else []
+            targets = list(self.db.scalars(select(model).where(model.id.in_(ids), model.world_id == self.world.id)).all()) if ids else []
             if len(targets) != len(ids):
                 raise ValueError(f"{label} not found in this world")
             entities[field] = targets
@@ -206,9 +207,7 @@ class PlayerActionHandler:
                     elif hasattr(target, "federation_id") and target.federation_id:
                         federation_ids.add(target.federation_id)
                     elif isinstance(target, ManagerClientDB):
-                        manager = self.db.query(ManagerDB).filter_by(
-                            id=target.manager_id, world_id=self.world.id,
-                        ).first()
+                        manager = self.db.scalars(select(ManagerDB).filter_by(id=target.manager_id, world_id=self.world.id)).first()
                         if manager is None:
                             raise ValueError("Manager not found in this world")
                         if manager.federation_id:
@@ -216,11 +215,7 @@ class PlayerActionHandler:
                     elif isinstance(target, GameWrestlerDB) and action.action_type != "sign_wrestler":
                         roster_ids.add(target.id)
             if roster_ids:
-                contracts = self.db.query(ContractDB).filter(
-                    ContractDB.wrestler_id.in_(roster_ids),
-                    ContractDB.world_id == self.world.id,
-                    ContractDB.status == "active",
-                ).all()
+                contracts = list(self.db.scalars(select(ContractDB).where(ContractDB.wrestler_id.in_(roster_ids), ContractDB.world_id == self.world.id, ContractDB.status == "active")).all())
                 federation_ids.update(contract.federation_id for contract in contracts)
             if player.player_type != "promoter" or any(fed != player.federation_id for fed in federation_ids):
                 raise ValueError("You do not control this federation")
@@ -262,10 +257,7 @@ class PlayerActionHandler:
         federation_id = data.get("federation_id")
         salary = get_signing_salary(data)
 
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id,
-            GameWrestlerDB.world_id == self.world.id,
-        ).first()
+        wrestler = self.db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id == wrestler_id, GameWrestlerDB.world_id == self.world.id)).first()
         if not wrestler:
             raise ValueError("Wrestler not found")
 
@@ -274,7 +266,7 @@ class PlayerActionHandler:
         if active_contract:
             raise ValueError("Wrestler already under contract")
 
-        federation = self.db.query(GameFederationDB).filter_by(id=federation_id, world_id=self.world.id).first()
+        federation = self.db.scalars(select(GameFederationDB).filter_by(id=federation_id, world_id=self.world.id)).first()
         if not federation:
             raise ValueError("Federation not found in this world")
         from game_service import league_rules
@@ -331,11 +323,7 @@ class PlayerActionHandler:
         wrestler_id = data.get("wrestler_id")
         stat_name = _trainable_stat(data)
 
-        stats = self.db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == wrestler_id
-        ).join(GameWrestlerDB, GameWrestlerDB.id == WrestlerStatsDB.wrestler_id).filter(
-            GameWrestlerDB.world_id == self.world.id,
-        ).first()
+        stats = self.db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id).join(GameWrestlerDB, GameWrestlerDB.id == WrestlerStatsDB.wrestler_id).where(GameWrestlerDB.world_id == self.world.id)).first()
         if not stats:
             raise ValueError("Wrestler stats not found")
 
@@ -354,9 +342,7 @@ class PlayerActionHandler:
         setattr(stats, stat_name, new_val)
 
         # Training fatigues the wrestler slightly
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id
-        ).first()
+        wrestler = self.db.get(GameWrestlerDB, wrestler_id)
         if wrestler:
             wrestler.condition = max(0, wrestler.condition - random.randint(2, 5))
 
@@ -368,15 +354,11 @@ class PlayerActionHandler:
         target_id = data.get("target_wrestler_id")
         direction = data.get("direction", "")
 
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id
-        ).first()
+        wrestler = self.db.get(GameWrestlerDB, wrestler_id)
         if not wrestler:
             raise ValueError("Wrestler not found")
 
-        stats = self.db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == wrestler_id
-        ).first()
+        stats = self.db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id)).first()
 
         # Promo quality based on charisma + mic skill
         charisma = stats.charisma if stats else 50
@@ -436,9 +418,7 @@ class PlayerActionHandler:
         Cooldown: 1 request per game week (7 ticks).
         """
         wrestler_id = data.get("wrestler_id")
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id
-        ).first()
+        wrestler = self.db.get(GameWrestlerDB, wrestler_id)
         if not wrestler:
             raise ValueError("Wrestler not found")
 
@@ -530,9 +510,7 @@ class PlayerActionHandler:
         Can spark a storyline if player popularity > 40.
         """
         wrestler_id = data.get("wrestler_id")
-        wrestler = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == wrestler_id
-        ).first()
+        wrestler = self.db.get(GameWrestlerDB, wrestler_id)
         if not wrestler:
             raise ValueError("Wrestler not found")
 
@@ -541,18 +519,9 @@ class PlayerActionHandler:
             raise ValueError("Wrestler has no active contract")
 
         # Find a suitable opponent: +/-10 popularity from same federation
-        roster_contracts = self.db.query(ContractDB).filter(
-            ContractDB.world_id == self.world.id,
-            ContractDB.federation_id == contract.federation_id,
-            ContractDB.status == "active",
-            ContractDB.wrestler_id != wrestler_id,
-        ).all()
+        roster_contracts = list(self.db.scalars(select(ContractDB).where(ContractDB.world_id == self.world.id, ContractDB.federation_id == contract.federation_id, ContractDB.status == "active", ContractDB.wrestler_id != wrestler_id)).all())
 
-        roster_wrestlers = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.world_id == self.world.id,
-            GameWrestlerDB.id.in_([c.wrestler_id for c in roster_contracts]),
-            GameWrestlerDB.is_injured.is_(False),
-        ).all()
+        roster_wrestlers = list(self.db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == self.world.id, GameWrestlerDB.id.in_([c.wrestler_id for c in roster_contracts]), GameWrestlerDB.is_injured.is_(False))).all())
 
         candidates = [
             opp for opp in roster_wrestlers
@@ -634,7 +603,7 @@ class PlayerActionHandler:
             game_date=self.world.current_game_date,
             commit=False,
         )
-        wrestler = self.db.query(GameWrestlerDB).filter_by(id=wrestler_id).first()
+        wrestler = self.db.get(GameWrestlerDB, wrestler_id)
         return {"member_id": member.id, "role": member.role,
                 "wrestler_name": wrestler.name if wrestler else wrestler_id}
 
@@ -661,7 +630,7 @@ class PlayerActionHandler:
         if not stable_id:
             raise ValueError("stable_id required")
         from models.game_models import StableDB
-        stable = self.db.query(StableDB).filter_by(id=stable_id).first()
+        stable = self.db.get(StableDB, stable_id)
         if not stable:
             raise ValueError("Stable not found")
         stable_svc.dissolve_stable(self.db, stable_id, game_date=self.world.current_game_date, commit=False)
@@ -743,7 +712,7 @@ class PlayerActionHandler:
         storyline_id = data.get("storyline_id")
         if not storyline_id:
             raise ValueError("storyline_id required")
-        storyline = self.db.query(StorylineDB).filter_by(id=storyline_id).first()
+        storyline = self.db.get(StorylineDB, storyline_id)
         if not storyline:
             raise ValueError("Storyline not found")
 

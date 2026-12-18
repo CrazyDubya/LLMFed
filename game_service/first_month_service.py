@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from models.game_models import (
     BackstageTalkDB, ContractDB, GameFederationDB, GameWrestlerDB, PressConferenceDB, ShowDB, StorylineDB, WorldDB,
 )
+from sqlalchemy import func, select
 
 CONFIG_KEY = "first_month"
 DAYS = 30
@@ -52,16 +53,15 @@ def _days_between(a: str, b: str) -> int:
 
 
 def _counts(db: Session, world_id: str, fed_id: str) -> dict:
-    shows = db.query(ShowDB).filter(ShowDB.world_id == world_id, ShowDB.federation_id == fed_id,
-                                    ~ShowDB.is_canceled)
+    shows = select(func.count()).select_from(ShowDB).where(
+        ShowDB.world_id == world_id, ShowDB.federation_id == fed_id, ~ShowDB.is_canceled,
+    )
     return {
-        "book_show": shows.count(),
-        "run_show": shows.filter(ShowDB.is_completed).count(),
-        "sign": db.query(ContractDB).filter(ContractDB.world_id == world_id, ContractDB.federation_id == fed_id).count(),
-        "storyline": db.query(StorylineDB).filter(StorylineDB.world_id == world_id,
-                                                  StorylineDB.federation_id == fed_id).count(),
-        "talk": db.query(BackstageTalkDB).filter(BackstageTalkDB.world_id == world_id,
-                                                 BackstageTalkDB.federation_id == fed_id).count(),
+        "book_show": db.scalar(shows) or 0,
+        "run_show": db.scalar(shows.where(ShowDB.is_completed)) or 0,
+        "sign": (db.scalar(select(func.count()).select_from(ContractDB).where(ContractDB.world_id == world_id, ContractDB.federation_id == fed_id)) or 0),
+        "storyline": (db.scalar(select(func.count()).select_from(StorylineDB).where(StorylineDB.world_id == world_id, StorylineDB.federation_id == fed_id)) or 0),
+        "talk": (db.scalar(select(func.count()).select_from(BackstageTalkDB).where(BackstageTalkDB.world_id == world_id, BackstageTalkDB.federation_id == fed_id)) or 0),
     }
 
 
@@ -107,17 +107,14 @@ def dismiss(world: WorldDB, fed_id: str) -> None:
 def _nudges(db: Session, world: WorldDB, fed: GameFederationDB) -> list[dict]:
     today = world.current_game_date
     out = []
-    conf = db.query(PressConferenceDB).filter(PressConferenceDB.federation_id == fed.id,
-                                              PressConferenceDB.status == "open").first()
+    conf = db.scalars(select(PressConferenceDB).where(PressConferenceDB.federation_id == fed.id, PressConferenceDB.status == "open")).first()
     if conf is not None:
         show = db.get(ShowDB, conf.show_id)
         out.append({"key": "press", "screen": "news", "urgent": True,
                     "text": f"The press wants your answers after {show.name if show else 'the show'}, "
                             f"by {conf.expires_date}. They're on the News screen."})
     soon = (date.fromisoformat(today) + timedelta(days=CONTRACT_SOON_DAYS)).isoformat()
-    ending = db.query(ContractDB, GameWrestlerDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id) \
-        .filter(ContractDB.federation_id == fed.id, ContractDB.status == "active", ContractDB.end_date.isnot(None),
-                ContractDB.end_date >= today, ContractDB.end_date <= soon).order_by(ContractDB.end_date).first()
+    ending = db.execute(select(ContractDB, GameWrestlerDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", ContractDB.end_date.isnot(None), ContractDB.end_date >= today, ContractDB.end_date <= soon).order_by(ContractDB.end_date)).first()
     if ending is not None:
         c, w = ending
         out.append({"key": "renewal", "screen": "talent", "urgent": True,
@@ -127,9 +124,7 @@ def _nudges(db: Session, world: WorldDB, fed: GameFederationDB) -> list[dict]:
     if ppv is not None and _days_between(today, ppv.scheduled_date) <= PPV_SOON_DAYS:
         out.append({"key": "ppv", "screen": "shows", "urgent": False,
                     "text": f"{ppv.name} is on {ppv.scheduled_date}. Build its card on the Shows screen."})
-    sad = db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
-        ContractDB.federation_id == fed.id, ContractDB.status == "active",
-        GameWrestlerDB.morale < UNHAPPY_MORALE).order_by(GameWrestlerDB.morale, GameWrestlerDB.id).first()
+    sad = db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", GameWrestlerDB.morale < UNHAPPY_MORALE).order_by(GameWrestlerDB.morale, GameWrestlerDB.id)).first()
     if sad is not None:
         out.append({"key": "morale", "screen": "talent", "urgent": False,
                     "text": f"{sad.name} is unhappy. A backstage talk could help."})

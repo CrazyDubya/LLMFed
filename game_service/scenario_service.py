@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from models.game_models import ContractDB, GameFederationDB, GameWrestlerDB, PlayerDB, WorldDB
+from sqlalchemy import func, select
 
 CONFIG_KEY = "scenario"
 ACTIVE, WON, LOST = "active", "won", "lost"
@@ -152,17 +153,10 @@ def _value(db: Session, world: WorldDB, fed: GameFederationDB, kind: str) -> flo
     if kind == "fans_multiple":
         return float(_fans(fed))
     if kind == "prestige_rank":
-        higher = db.query(GameFederationDB).filter(
-            GameFederationDB.world_id == world.id, GameFederationDB.id != fed.id,
-            GameFederationDB.prestige >= (fed.prestige or 0),
-        ).count()
+        higher = (db.scalar(select(func.count()).select_from(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.id != fed.id, GameFederationDB.prestige >= (fed.prestige or 0))) or 0)
         return float(higher + 1)
     if kind == "star":
-        top = db.query(GameWrestlerDB.popularity).join(
-            ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
-        ).filter(
-            ContractDB.federation_id == fed.id, ContractDB.status == "active",
-        ).order_by(GameWrestlerDB.popularity.desc()).first()
+        top = db.execute(select(GameWrestlerDB.popularity).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == fed.id, ContractDB.status == "active").order_by(GameWrestlerDB.popularity.desc())).first()
         return float(top[0] if top and top[0] is not None else 0)
     raise ValueError(f"Unknown goal: {kind}")
 

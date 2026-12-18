@@ -26,7 +26,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from models.game_models import ContractDB, GameFederationDB, GameNarrativeLogDB, PlayerDB, WorldDB
@@ -117,11 +117,7 @@ def player_run(db: Session, world_id: str, federation_id: Optional[str]) -> bool
     """Whether a person runs this promotion (the rules bind only those)."""
     if not federation_id:
         return False
-    return db.query(PlayerDB.id).join(GameFederationDB, GameFederationDB.id == PlayerDB.federation_id).filter(
-        PlayerDB.world_id == world_id, PlayerDB.federation_id == federation_id,
-        PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True),
-        GameFederationDB.is_npc.is_(False),
-    ).first() is not None
+    return db.execute(select(PlayerDB.id).join(GameFederationDB, GameFederationDB.id == PlayerDB.federation_id).where(PlayerDB.world_id == world_id, PlayerDB.federation_id == federation_id, PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True), GameFederationDB.is_npc.is_(False))).first() is not None
 
 
 def applies(db: Session, world: Optional[WorldDB], federation_id: Optional[str]) -> bool:
@@ -130,9 +126,7 @@ def applies(db: Session, world: Optional[WorldDB], federation_id: Optional[str])
 
 def standing(db: Session, federation_id: str) -> Tuple[int, float]:
     """(wrestlers under contract, weekly payroll). A loaned-out wrestler counts where they are."""
-    count, payroll = db.query(func.count(ContractDB.id), func.coalesce(func.sum(ContractDB.salary_weekly), 0.0)).filter(
-        ContractDB.federation_id == federation_id, ContractDB.status == "active",
-    ).one()
+    count, payroll = db.execute(select(func.count(ContractDB.id), func.coalesce(func.sum(ContractDB.salary_weekly), 0.0)).where(ContractDB.federation_id == federation_id, ContractDB.status == "active")).one()
     return int(count or 0), float(payroll or 0.0)
 
 
@@ -219,10 +213,7 @@ def check_deal(db: Session, world: WorldDB, kind: str, proposer_id: str, partner
 def host_federation_ids(db: Session, world: WorldDB) -> List[str]:
     if not world.host_user_id:
         return []
-    return [row[0] for row in db.query(PlayerDB.federation_id).filter(
-        PlayerDB.world_id == world.id, PlayerDB.user_id == world.host_user_id,
-        PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True), PlayerDB.federation_id.isnot(None),
-    )]
+    return [row[0] for row in db.execute(select(PlayerDB.federation_id).where(PlayerDB.world_id == world.id, PlayerDB.user_id == world.host_user_id, PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True), PlayerDB.federation_id.isnot(None)))]
 
 
 def needs_host(db: Session, world: WorldDB, kind: str, federation_ids: Iterable[str]) -> bool:
@@ -236,12 +227,7 @@ def needs_host(db: Session, world: WorldDB, kind: str, federation_ids: Iterable[
 # -- the log and the page -------------------------------------------------------------------
 
 def league_federation_ids(db: Session, world_id: str) -> List[str]:
-    return [row[0] for row in db.query(PlayerDB.federation_id).join(
-        GameFederationDB, GameFederationDB.id == PlayerDB.federation_id,
-    ).filter(
-        PlayerDB.world_id == world_id, PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True),
-        GameFederationDB.is_npc.is_(False),
-    ).distinct()]
+    return [row[0] for row in db.execute(select(PlayerDB.federation_id).join(GameFederationDB, GameFederationDB.id == PlayerDB.federation_id).where(PlayerDB.world_id == world_id, PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True), GameFederationDB.is_npc.is_(False)).distinct())]
 
 
 def log(db: Session, world: WorldDB, limit: int = 50) -> List[Dict[str, Any]]:
@@ -250,10 +236,12 @@ def log(db: Session, world: WorldDB, limit: int = 50) -> List[Dict[str, Any]]:
     if not feds:
         return []
     out: List[Dict[str, Any]] = []
-    rows = db.query(GameNarrativeLogDB).filter(
-        GameNarrativeLogDB.world_id == world.id, GameNarrativeLogDB.event_type.in_(LOG_TYPES),
-    ).order_by(GameNarrativeLogDB.game_date.desc(), GameNarrativeLogDB.tick.desc(),
-               GameNarrativeLogDB.id.desc()).limit(limit * 5)
+    rows = db.scalars(
+        select(GameNarrativeLogDB).where(
+            GameNarrativeLogDB.world_id == world.id, GameNarrativeLogDB.event_type.in_(LOG_TYPES),
+        ).order_by(GameNarrativeLogDB.game_date.desc(), GameNarrativeLogDB.tick.desc(),
+                   GameNarrativeLogDB.id.desc()).limit(limit * 5)
+    ).all()
     for row in rows:
         involved = set(row.involved_entities or [])
         if not involved & feds:
@@ -285,9 +273,7 @@ def view(db: Session, world: WorldDB, viewer_federation_id: Optional[str], is_ho
     waiting = []
     if is_host:
         from models.game_models import PromoterDealDB
-        for deal in db.query(PromoterDealDB).filter(
-            PromoterDealDB.world_id == world.id, PromoterDealDB.status == "awaiting_host",
-        ).order_by(PromoterDealDB.decided_on, PromoterDealDB.id):
+        for deal in db.scalars(select(PromoterDealDB).where(PromoterDealDB.world_id == world.id, PromoterDealDB.status == "awaiting_host").order_by(PromoterDealDB.decided_on, PromoterDealDB.id)):
             waiting.append(deals.host_view(db, deal))
     return {
         "shared": is_shared(world), "rules": r, "is_host": is_host,

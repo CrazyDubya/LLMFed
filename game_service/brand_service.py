@@ -36,6 +36,7 @@ from models.game_models import (
     PPVEventDB, ShowDB, ShowSegmentDB, TagTeamDB, WorldDB,
 )
 from models.ids import stable_key
+from sqlalchemy import delete, select
 
 MIN_BRANDS, MAX_BRANDS = 2, 3
 MIN_PER_BRAND = 4  # a brand needs at least this many wrestlers at the split
@@ -61,27 +62,23 @@ def _weekday(game_date: str) -> int:
 
 
 def _fed(db: Session, world: WorldDB, federation_id: str) -> GameFederationDB:
-    fed = db.query(GameFederationDB).filter_by(id=federation_id, world_id=world.id).first()
+    fed = db.scalars(select(GameFederationDB).filter_by(id=federation_id, world_id=world.id)).first()
     if fed is None:
         raise ValueError("Federation not found")
     return fed
 
 
 def brands(db: Session, federation_id: str) -> List[BrandDB]:
-    return db.query(BrandDB).filter(BrandDB.federation_id == federation_id).order_by(BrandDB.position).all()
+    return list(db.scalars(select(BrandDB).where(BrandDB.federation_id == federation_id).order_by(BrandDB.position)).all())
 
 
 def _signed(db: Session, federation_id: str) -> List[GameWrestlerDB]:
     """Active wrestlers on an active contract with this promotion, in a stable order."""
-    return db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
-        ContractDB.federation_id == federation_id,
-        ContractDB.status == "active",
-        GameWrestlerDB.is_active.is_(True),
-    ).order_by(GameWrestlerDB.id).all()
+    return list(db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == federation_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True)).order_by(GameWrestlerDB.id)).all())
 
 
 def _assignments(db: Session, federation_id: str) -> Dict[str, BrandRosterDB]:
-    rows = db.query(BrandRosterDB).filter(BrandRosterDB.federation_id == federation_id).all()
+    rows = list(db.scalars(select(BrandRosterDB).where(BrandRosterDB.federation_id == federation_id)).all())
     return {row.wrestler_id: row for row in rows}
 
 
@@ -99,9 +96,7 @@ def _value(w: GameWrestlerDB) -> float:
 
 
 def _champions(db: Session, federation_id: str) -> Set[str]:
-    return {c.current_holder_id for c in db.query(ChampionshipDB).filter(
-        ChampionshipDB.federation_id == federation_id, ChampionshipDB.is_active.is_(True),
-    ) if c.current_holder_id}
+    return {c.current_holder_id for c in db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == federation_id, ChampionshipDB.is_active.is_(True))) if c.current_holder_id}
 
 
 def _units(db: Session, world_id: str, pool: List[GameWrestlerDB]) -> List[List[GameWrestlerDB]]:
@@ -109,9 +104,7 @@ def _units(db: Session, world_id: str, pool: List[GameWrestlerDB]) -> List[List[
     by_id = {w.id: w for w in pool}
     taken: Set[str] = set()
     units = []
-    for team in db.query(TagTeamDB).filter(TagTeamDB.world_id == world_id, TagTeamDB.is_active.is_(True)).order_by(
-        TagTeamDB.id,
-    ):
+    for team in db.scalars(select(TagTeamDB).where(TagTeamDB.world_id == world_id, TagTeamDB.is_active.is_(True)).order_by(TagTeamDB.id)):
         a, b = by_id.get(team.wrestler1_id), by_id.get(team.wrestler2_id)
         if a and b and a.id not in taken and b.id not in taken:
             units.append([a, b])
@@ -198,14 +191,14 @@ def unify(db: Session, world: WorldDB, federation_id: str, log_event: Callable) 
     if not existing:
         raise ValueError("This promotion has no brands.")
     ids = [b.id for b in existing]
-    for show in db.query(ShowDB).filter(ShowDB.brand_id.in_(ids), ShowDB.is_completed.is_(False)):
+    for show in db.scalars(select(ShowDB).where(ShowDB.brand_id.in_(ids), ShowDB.is_completed.is_(False))):
         show.brand_id = None
-    for title in db.query(ChampionshipDB).filter(ChampionshipDB.brand_id.in_(ids)):
+    for title in db.scalars(select(ChampionshipDB).where(ChampionshipDB.brand_id.in_(ids))):
         title.brand_id = None
-    for event in db.query(PPVEventDB).filter(PPVEventDB.brand_id.in_(ids)):
+    for event in db.scalars(select(PPVEventDB).where(PPVEventDB.brand_id.in_(ids))):
         event.brand_id = None
-    db.query(BrandRosterDB).filter(BrandRosterDB.federation_id == fed.id).delete(synchronize_session=False)
-    db.query(BrandDraftDB).filter(BrandDraftDB.federation_id == fed.id).delete(synchronize_session=False)
+    db.execute(delete(BrandRosterDB).where(BrandRosterDB.federation_id == fed.id).execution_options(synchronize_session=False)).rowcount
+    db.execute(delete(BrandDraftDB).where(BrandDraftDB.federation_id == fed.id).execution_options(synchronize_session=False)).rowcount
     for b in existing:
         db.delete(b)
     db.flush()
@@ -213,7 +206,7 @@ def unify(db: Session, world: WorldDB, federation_id: str, log_event: Callable) 
 
 
 def _brand(db: Session, fed: GameFederationDB, brand_id: str) -> BrandDB:
-    brand = db.query(BrandDB).filter(BrandDB.id == brand_id, BrandDB.federation_id == fed.id).first()
+    brand = db.scalars(select(BrandDB).where(BrandDB.id == brand_id, BrandDB.federation_id == fed.id)).first()
     if brand is None:
         raise ValueError("Brand not found")
     return brand
@@ -247,9 +240,7 @@ def update(db: Session, world: WorldDB, federation_id: str, brand_id: str, *, na
 
 
 def open_draft(db: Session, federation_id: str) -> Optional[BrandDraftDB]:
-    return db.query(BrandDraftDB).filter(
-        BrandDraftDB.federation_id == federation_id, BrandDraftDB.status == "open",
-    ).first()
+    return db.scalars(select(BrandDraftDB).where(BrandDraftDB.federation_id == federation_id, BrandDraftDB.status == "open")).first()
 
 
 def _signed_wrestler(db: Session, fed: GameFederationDB, wrestler_id: str) -> GameWrestlerDB:
@@ -392,9 +383,7 @@ def _npc_split(db: Session, world: WorldDB, fed: GameFederationDB, log_event: Ca
 def _npc_brand_titles(db: Session, fed: GameFederationDB) -> None:
     """An AI promotion's brands each get the titles their champions hold; the top title per division stays shared."""
     rows = _assignments(db, fed.id)
-    titles = db.query(ChampionshipDB).filter(
-        ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active.is_(True),
-    ).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.id).all()
+    titles = list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active.is_(True)).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.id)).all())
     seen: Set[tuple] = set()
     for title in titles:
         group = (title.division or "open", bool(title.is_tag_team))
@@ -418,9 +407,7 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> Li
     events: List[str] = []
     year = _year(game_date)
     opens, draft_day = _day(year, DRAFT_WEEK_OPENS), _day(year, DRAFT_DAY)
-    feds = db.query(GameFederationDB).filter(
-        GameFederationDB.world_id == world.id, GameFederationDB.is_active.is_(True),
-    ).order_by(GameFederationDB.id).all()
+    feds = list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_active.is_(True)).order_by(GameFederationDB.id)).all())
     for fed in feds:
         fed_brands = brands(db, fed.id)
         if not fed_brands:
@@ -430,7 +417,7 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> Li
             continue
         sync(db, fed.id)
         titles_follow_champions(db, fed.id)  # a new champion from another brand takes the title home
-        draft = db.query(BrandDraftDB).filter_by(federation_id=fed.id, year=year).first()
+        draft = db.scalars(select(BrandDraftDB).filter_by(federation_id=fed.id, year=year)).first()
         if draft is None and opens <= game_date < draft_day and _eligible(fed_brands, year):
             draft = BrandDraftDB(world_id=world.id, federation_id=fed.id, year=year, status="open",
                                  opened_date=game_date, draft_date=draft_day, picks=[], trades=[])
@@ -474,10 +461,7 @@ def titles_follow_champions(db: Session, federation_id: str) -> List[str]:
     """A brand title goes where its champion goes. Returns the titles that moved."""
     rows = _assignments(db, federation_id)
     moved = []
-    for title in db.query(ChampionshipDB).filter(
-        ChampionshipDB.federation_id == federation_id, ChampionshipDB.brand_id.isnot(None),
-        ChampionshipDB.current_holder_id.isnot(None),
-    ):
+    for title in db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == federation_id, ChampionshipDB.brand_id.isnot(None), ChampionshipDB.current_holder_id.isnot(None))):
         row = rows.get(title.current_holder_id)
         if row is not None and row.brand_id != title.brand_id:
             title.brand_id = row.brand_id
@@ -508,10 +492,7 @@ def set_title_brand(db: Session, world: WorldDB, federation_id: str, championshi
                     brand_id: Optional[str]) -> ChampionshipDB:
     """Make a title one brand's, or promotion-wide again with ``brand_id`` None."""
     fed = _fed(db, world, federation_id)
-    title = db.query(ChampionshipDB).filter(
-        ChampionshipDB.id == championship_id, ChampionshipDB.federation_id == fed.id,
-        ChampionshipDB.is_active.is_(True),
-    ).first()
+    title = db.scalars(select(ChampionshipDB).where(ChampionshipDB.id == championship_id, ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active.is_(True))).first()
     if title is None:
         raise ValueError("Title not found")
     if brand_id is None:
@@ -526,11 +507,7 @@ def set_title_brand(db: Session, world: WorldDB, federation_id: str, championshi
             other = db.get(BrandDB, row.brand_id)
             raise ValueError(f"{holder.name if holder else 'The champion'} works for "
                              f"{other.name if other else 'another brand'}. A title stays with its champion's brand.")
-    booked = db.query(ShowDB.name).join(ShowSegmentDB, ShowSegmentDB.show_id == ShowDB.id).filter(
-        ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(False),
-        ShowDB.brand_id.isnot(None), ShowDB.brand_id != brand.id,
-        ShowSegmentDB.match_id.in_(_title_match_ids(db, title.id)),
-    ).first()
+    booked = db.execute(select(ShowDB.name).join(ShowSegmentDB, ShowSegmentDB.show_id == ShowDB.id).where(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(False), ShowDB.brand_id.isnot(None), ShowDB.brand_id != brand.id, ShowSegmentDB.match_id.in_(_title_match_ids(db, title.id)))).first()
     if booked is not None:
         raise ValueError(f"The {title.name} is booked on {booked[0]}, another brand's show. Change that match first.")
     title.brand_id = brand.id
@@ -540,14 +517,14 @@ def set_title_brand(db: Session, world: WorldDB, federation_id: str, championshi
 
 def _title_match_ids(db: Session, championship_id: str):
     from models.game_models import MatchDB
-    return db.query(MatchDB.id).filter(MatchDB.championship_id == championship_id)
+    return select(MatchDB.id).where(MatchDB.championship_id == championship_id)
 
 
 def set_ppv_brand(db: Session, world: WorldDB, federation_id: str, ppv_id: str,
                   brand_id: Optional[str]) -> PPVEventDB:
     """Make an upcoming PPV one brand's, or the whole roster's again with ``brand_id`` None."""
     fed = _fed(db, world, federation_id)
-    event = db.query(PPVEventDB).filter(PPVEventDB.id == ppv_id, PPVEventDB.federation_id == fed.id).first()
+    event = db.scalars(select(PPVEventDB).where(PPVEventDB.id == ppv_id, PPVEventDB.federation_id == fed.id)).first()
     if event is None:
         raise ValueError("PPV not found")
     if event.is_completed or event.scheduled_date < world.current_game_date:
@@ -558,7 +535,7 @@ def set_ppv_brand(db: Session, world: WorldDB, federation_id: str, ppv_id: str,
     if show is not None:
         if show.is_completed:
             raise ValueError("That PPV has already happened.")
-        if show.brand_id != brand_id and db.query(ShowSegmentDB.id).filter_by(show_id=show.id).first():
+        if show.brand_id != brand_id and db.execute(select(ShowSegmentDB.id).filter_by(show_id=show.id)).first():
             raise ValueError("The card for that PPV is already booked. Clear it first to change its brand.")
         show.brand_id = brand_id
     event.brand_id = brand_id
@@ -587,9 +564,7 @@ def view(db: Session, world: WorldDB, federation_id: str) -> dict:
 
     by_name = sorted(roster, key=lambda w: (-(w.popularity or 0), w.name))
     draft = open_draft(db, fed.id)
-    last = db.query(BrandDraftDB).filter(
-        BrandDraftDB.federation_id == fed.id, BrandDraftDB.status == "done",
-    ).order_by(BrandDraftDB.year.desc()).first()
+    last = db.scalars(select(BrandDraftDB).where(BrandDraftDB.federation_id == fed.id, BrandDraftDB.status == "done").order_by(BrandDraftDB.year.desc())).first()
     names = {w.id: w.name for w in roster}
     brand_names = {b.id: b.name for b in fed_brands}
     out = {
@@ -617,15 +592,10 @@ def view(db: Session, world: WorldDB, federation_id: str) -> dict:
             "id": t.id, "name": t.name, "brand_id": t.brand_id,
             "holder": names.get(t.current_holder_id) if t.current_holder_id else None,
             "holder_brand_id": rows[t.current_holder_id].brand_id if t.current_holder_id in rows else None,
-        } for t in db.query(ChampionshipDB).filter(
-            ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active.is_(True),
-        ).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.name)]
+        } for t in db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active.is_(True)).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.name))]
         out["ppvs"] = [{
             "id": e.id, "name": e.name, "date": e.scheduled_date, "brand_id": e.brand_id,
-        } for e in db.query(PPVEventDB).filter(
-            PPVEventDB.federation_id == fed.id, PPVEventDB.is_completed.is_(False),
-            PPVEventDB.scheduled_date >= world.current_game_date,
-        ).order_by(PPVEventDB.scheduled_date, PPVEventDB.id).limit(8)]
+        } for e in db.scalars(select(PPVEventDB).where(PPVEventDB.federation_id == fed.id, PPVEventDB.is_completed.is_(False), PPVEventDB.scheduled_date >= world.current_game_date).order_by(PPVEventDB.scheduled_date, PPVEventDB.id).limit(8))]
     if draft is not None:
         out["draft_week"] = {"year": draft.year, "opened": draft.opened_date, "draft_day": draft.draft_date,
                              "trades": len(draft.trades or [])}

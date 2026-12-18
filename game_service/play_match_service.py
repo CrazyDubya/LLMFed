@@ -30,6 +30,7 @@ from game_service import rng
 from models.game_models import (
     GameWrestlerDB, MatchDB, MatchParticipantDB, PlayedMatchDB, ShowDB, ShowSegmentDB, WorldDB, WrestlerStatsDB,
 )
+from sqlalchemy import select
 
 EDGE_TO_MOMENTUM = 3
 MAX_MOMENTUM_SWING = 30
@@ -91,7 +92,7 @@ def _clamp(v: float, lo: float, hi: float) -> float:
 
 
 def _stats(db: Session, wrestler_id: str) -> Optional[WrestlerStatsDB]:
-    return db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == wrestler_id).first()
+    return db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id)).first()
 
 
 def _stat(db: Session, w: GameWrestlerDB, name: str) -> int:
@@ -106,26 +107,17 @@ def _stat(db: Session, w: GameWrestlerDB, name: str) -> int:
 
 
 def _competitors(db: Session, match: MatchDB) -> list[GameWrestlerDB]:
-    return db.query(GameWrestlerDB).join(
-        MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id,
-    ).filter(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor").order_by(
-        MatchParticipantDB.id).all()
+    return list(db.scalars(select(GameWrestlerDB).join(MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor").order_by(MatchParticipantDB.id)).all())
 
 
 def _show(db: Session, match: MatchDB) -> Optional[ShowDB]:
-    seg = db.query(ShowSegmentDB).filter(ShowSegmentDB.match_id == match.id).first()
+    seg = db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.match_id == match.id)).first()
     return db.get(ShowDB, seg.show_id) if seg else None
 
 
 def next_match(db: Session, world: WorldDB, wrestler_id: str) -> Optional[tuple[MatchDB, ShowDB]]:
     """The wrestler's next booked match on a show that hasn't run yet."""
-    rows = db.query(MatchDB, ShowDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(
-        ShowDB, ShowDB.id == ShowSegmentDB.show_id).join(
-        MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id).filter(
-        MatchDB.world_id == world.id, MatchParticipantDB.wrestler_id == wrestler_id,
-        MatchParticipantDB.role == "competitor", ~MatchDB.is_completed, ~ShowDB.is_completed,
-        ~ShowDB.is_canceled, ShowDB.game_date >= world.current_game_date).order_by(
-        ShowDB.game_date, ShowDB.id, ShowSegmentDB.position).all()
+    rows = list(db.execute(select(MatchDB, ShowDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id).where(MatchDB.world_id == world.id, MatchParticipantDB.wrestler_id == wrestler_id, MatchParticipantDB.role == "competitor", ~MatchDB.is_completed, ~ShowDB.is_completed, ~ShowDB.is_canceled, ShowDB.game_date >= world.current_game_date).order_by(ShowDB.game_date, ShowDB.id, ShowSegmentDB.position)).all())
     return rows[0] if rows else None
 
 
@@ -135,8 +127,7 @@ def _opponent(db: Session, match: MatchDB, wrestler_id: str) -> Optional[GameWre
 
 
 def played(db: Session, match_id: str, wrestler_id: str) -> Optional[PlayedMatchDB]:
-    return db.query(PlayedMatchDB).filter(PlayedMatchDB.match_id == match_id,
-                                          PlayedMatchDB.wrestler_id == wrestler_id).first()
+    return db.scalars(select(PlayedMatchDB).where(PlayedMatchDB.match_id == match_id, PlayedMatchDB.wrestler_id == wrestler_id)).first()
 
 
 def _label(call: dict, w: GameWrestlerDB) -> str:
@@ -244,8 +235,7 @@ def rating_swing(crowd: int) -> float:
 
 def for_match(db: Session, match: MatchDB) -> list[PlayedMatchDB]:
     """Unspent calls for a match about to run, one row per wrestler who played it."""
-    rows = db.query(PlayedMatchDB).filter(PlayedMatchDB.match_id == match.id, ~PlayedMatchDB.used).order_by(
-        PlayedMatchDB.id).all()
+    rows = list(db.scalars(select(PlayedMatchDB).where(PlayedMatchDB.match_id == match.id, ~PlayedMatchDB.used).order_by(PlayedMatchDB.id)).all())
     return [row for row in rows if row.beats]
 
 

@@ -4,7 +4,7 @@ from typing import Any, Callable, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import case
+from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
@@ -75,9 +75,7 @@ def api_list_renewals(
         raise HTTPException(status_code=404, detail=str(e))
     require_world_write_access(db, current_user, federation.world_id, federation_id)
     open_first = case((ContractRenewalDB.status.in_(renewals.OPEN), 0), else_=1)
-    rows = db.query(ContractRenewalDB).filter(ContractRenewalDB.federation_id == federation_id).order_by(
-        open_first, ContractRenewalDB.deadline, ContractRenewalDB.id,
-    ).limit(100).all()
+    rows = list(db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.federation_id == federation_id).order_by(open_first, ContractRenewalDB.deadline, ContractRenewalDB.id).limit(100)).all())
     return {
         "federation_id": federation_id,
         "open_count": sum(1 for r in rows if r.status in renewals.OPEN),
@@ -95,14 +93,10 @@ def api_wrestler_renewal(
     wrestler = db.get(GameWrestlerDB, wrestler_id)
     if wrestler is None:
         raise HTTPException(status_code=404, detail="Wrestler not found")
-    player = db.query(PlayerDB).filter_by(
-        user_id=current_user.user_id, world_id=wrestler.world_id, wrestler_id=wrestler_id, is_active=True,
-    ).first()
+    player = db.scalars(select(PlayerDB).filter_by(user_id=current_user.user_id, world_id=wrestler.world_id, wrestler_id=wrestler_id, is_active=True)).first()
     if player is None and current_user.role != "admin":
         raise HTTPException(status_code=403, detail="You can only see your own wrestler's contract talks.")
-    latest = db.query(ContractRenewalDB).filter(ContractRenewalDB.wrestler_id == wrestler_id).order_by(
-        ContractRenewalDB.opened_date.desc(), ContractRenewalDB.id.desc(),
-    ).first()
+    latest = db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.wrestler_id == wrestler_id).order_by(ContractRenewalDB.opened_date.desc(), ContractRenewalDB.id.desc())).first()
     return {"wrestler_id": wrestler_id, "renewal": renewals.serialize(db, latest) if latest else None}
 
 

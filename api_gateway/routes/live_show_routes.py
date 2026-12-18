@@ -15,6 +15,7 @@ from game_service.snapshot_service import get_world_lock
 from game_service.world_service import lock_world_for_tick
 from models.core_models import PlayerDB
 from models.game_models import ShowDB, WorldDB
+from sqlalchemy import select
 
 router = APIRouter(prefix="/game", tags=["game-live-show"])
 
@@ -40,15 +41,12 @@ def _world(db: Session, user: TokenData, world_id: str) -> WorldDB:
 
 
 def _promoter_federation(db: Session, user: TokenData, world_id: str) -> Optional[str]:
-    row = db.query(PlayerDB.federation_id).filter(
-        PlayerDB.user_id == user.user_id, PlayerDB.world_id == world_id,
-        PlayerDB.player_type == "promoter",
-    ).first()
+    row = db.execute(select(PlayerDB.federation_id).where(PlayerDB.user_id == user.user_id, PlayerDB.world_id == world_id, PlayerDB.player_type == "promoter")).first()
     return row[0] if row else None
 
 
 def _show(db: Session, world_id: str, show_id: str) -> ShowDB:
-    show = db.query(ShowDB).filter(ShowDB.id == show_id, ShowDB.world_id == world_id).first()
+    show = db.scalars(select(ShowDB).where(ShowDB.id == show_id, ShowDB.world_id == world_id)).first()
     if show is None:
         raise HTTPException(status_code=404, detail="Show not found")
     return show

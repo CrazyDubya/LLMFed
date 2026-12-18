@@ -28,6 +28,7 @@ from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB,
     MatchParticipantDB, PostMatchInterviewDB, ShowDB, ShowSegmentDB, WorldDB,
 )
+from sqlalchemy import select
 
 FEATURE = "post_match"
 CALLS = ("none", "call_out", "title_shot", "turn_face", "turn_heel")
@@ -54,35 +55,20 @@ def _d(value: str) -> date:
 
 
 def _competitors(db: Session, match_id: str) -> List[MatchParticipantDB]:
-    return db.query(MatchParticipantDB).filter(
-        MatchParticipantDB.match_id == match_id,
-        MatchParticipantDB.role == "competitor",
-    ).order_by(MatchParticipantDB.id).all()
+    return list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match_id, MatchParticipantDB.role == "competitor").order_by(MatchParticipantDB.id)).all())
 
 
 def _on_roster(db: Session, world_id: str, federation_id: str, wrestler_id: str) -> bool:
-    return db.query(ContractDB.id).filter_by(
-        world_id=world_id, federation_id=federation_id, wrestler_id=wrestler_id, status="active",
-    ).first() is not None
+    return db.execute(select(ContractDB.id).filter_by(world_id=world_id, federation_id=federation_id, wrestler_id=wrestler_id, status="active")).first() is not None
 
 
 def _roster(db: Session, world_id: str, federation_id: str) -> List[GameWrestlerDB]:
-    return db.query(GameWrestlerDB).join(
-        ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
-    ).filter(
-        ContractDB.world_id == world_id, ContractDB.federation_id == federation_id,
-        ContractDB.status == "active",
-    ).order_by(GameWrestlerDB.id).all()
+    return list(db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.world_id == world_id, ContractDB.federation_id == federation_id, ContractDB.status == "active").order_by(GameWrestlerDB.id)).all())
 
 
 def _title_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWrestlerDB) -> Optional[ChampionshipDB]:
     """The best singles title the wrestler could challenge for: fits their division, held by someone else."""
-    titles = db.query(ChampionshipDB).filter(
-        ChampionshipDB.world_id == world.id,
-        ChampionshipDB.federation_id == federation_id,
-        ChampionshipDB.is_active.is_(True),
-        ChampionshipDB.is_tag_team.is_(False),
-    ).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.id).all()
+    titles = list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.world_id == world.id, ChampionshipDB.federation_id == federation_id, ChampionshipDB.is_active.is_(True), ChampionshipDB.is_tag_team.is_(False)).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.id)).all())
     for title in titles:
         if title.current_holder_id == wrestler.id:
             continue
@@ -96,7 +82,7 @@ def _title_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWr
 
 
 def _segment_for(db: Session, show: ShowDB, match_id: str) -> Optional[ShowSegmentDB]:
-    return db.query(ShowSegmentDB).filter_by(show_id=show.id, match_id=match_id).first()
+    return db.scalars(select(ShowSegmentDB).filter_by(show_id=show.id, match_id=match_id)).first()
 
 
 def _result_line(match: MatchDB, wrestler_id: str) -> str:
@@ -112,16 +98,13 @@ def open_matches(db: Session, world: WorldDB, show: ShowDB) -> List[Dict[str, An
     if show.world_id != world.id:
         return []
     out = []
-    segments = db.query(ShowSegmentDB).filter(
-        ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == "match",
-        ShowSegmentDB.match_id.isnot(None),
-    ).order_by(ShowSegmentDB.position).all()
+    segments = list(db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == "match", ShowSegmentDB.match_id.isnot(None)).order_by(ShowSegmentDB.position)).all())
     window_open = _within_window(world, show)
     for seg in segments:
         match = db.get(MatchDB, seg.match_id)
         if match is None or not match.is_completed:
             continue
-        done = db.query(PostMatchInterviewDB).filter_by(match_id=match.id).first()
+        done = db.scalars(select(PostMatchInterviewDB).filter_by(match_id=match.id)).first()
         speakers = []
         for p in _competitors(db, match.id):
             w = db.get(GameWrestlerDB, p.wrestler_id)
@@ -167,7 +150,7 @@ def _check(db: Session, world: WorldDB, show: ShowDB, match: MatchDB, wrestler: 
         raise ValueError("The match hasn't happened yet")
     if not _within_window(world, show):
         raise ValueError(f"Interviews close {WINDOW_DAYS} days after the show")
-    if db.query(PostMatchInterviewDB.id).filter_by(match_id=match.id).first() is not None:
+    if db.execute(select(PostMatchInterviewDB.id).filter_by(match_id=match.id)).first() is not None:
         raise ValueError("Someone already spoke after this match")
     if wrestler.id not in {p.wrestler_id for p in _competitors(db, match.id)}:
         raise ValueError("Only someone who was in the match can speak after it")
@@ -197,7 +180,7 @@ def _check(db: Session, world: WorldDB, show: ShowDB, match: MatchDB, wrestler: 
 def _quality(db: Session, wrestler: GameWrestlerDB, content_score: float) -> float:
     from game_service.ticker_query_helpers import get_active_gimmick
     from models.game_models import WrestlerStatsDB
-    stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == wrestler.id).first()
+    stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler.id)).first()
     return promo_judge.combine(content_score, promo_judge.delivery_score(stats, get_active_gimmick(db, wrestler.id)))
 
 
@@ -388,7 +371,7 @@ def ai_after_show(db: Session, world: WorldDB, show: ShowDB, segments: List[Show
     match = db.get(MatchDB, main.match_id)
     if match is None or not match.is_completed or not match.winner_id:
         return None
-    if db.query(PostMatchInterviewDB.id).filter_by(match_id=match.id).first() is not None:
+    if db.execute(select(PostMatchInterviewDB.id).filter_by(match_id=match.id)).first() is not None:
         return None
     pick = _ai_rng(world, show)
     if pick.random() >= AI_CHANCE:
@@ -458,5 +441,5 @@ def serialize(db: Session, interview: PostMatchInterviewDB) -> Dict[str, Any]:
 
 
 def for_show(db: Session, show: ShowDB) -> List[Dict[str, Any]]:
-    rows = db.query(PostMatchInterviewDB).filter_by(show_id=show.id).order_by(PostMatchInterviewDB.created_at).all()
+    rows = list(db.scalars(select(PostMatchInterviewDB).filter_by(show_id=show.id).order_by(PostMatchInterviewDB.created_at)).all())
     return [serialize(db, r) for r in rows]

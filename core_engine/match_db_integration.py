@@ -28,6 +28,7 @@ from core_engine.match_constants import (
 )
 from game_service.manager_service import RingsideManagers
 from core_engine import match_rules
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -77,10 +78,7 @@ def simulate_match_from_db(
         MatchSimulator, MatchParticipantState, ManagerContext, MatchResult,
     )
 
-    participants_db = db.query(MatchParticipantDB).filter(
-        MatchParticipantDB.match_id == match.id,
-        MatchParticipantDB.role == "competitor",
-    ).all()
+    participants_db = list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor")).all())
 
     if len(participants_db) < 2:
         return MatchResult(narrative_summary="Not enough competitors")
@@ -97,9 +95,7 @@ def simulate_match_from_db(
     # than re-querying per wrestler for the body-modifier precompute and
     # again while building participant states.
     wrestlers_by_id = {
-        w.id: w for w in db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id.in_([p.wrestler_id for p in participants_db]),
-        ).all()
+        w.id: w for w in list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_([p.wrestler_id for p in participants_db]))).all())
     }
 
     # Body-weight modifiers are pairwise (attacker vs. defender), so they're
@@ -119,7 +115,7 @@ def simulate_match_from_db(
     participant_states = []
     for p in participants_db:
         wrestler = wrestlers_by_id.get(p.wrestler_id)
-        stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == p.wrestler_id).first()
+        stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == p.wrestler_id)).first()
 
         if not wrestler or not stats:
             continue
@@ -182,10 +178,7 @@ def simulate_match_from_db(
         return MatchResult(narrative_summary="Not enough competitors with stats")
 
     if match.is_title_match and match.championship_id:
-        holder_id = db.query(ChampionshipDB.current_holder_id).filter(
-            ChampionshipDB.id == match.championship_id,
-            ChampionshipDB.world_id == match.world_id,
-        ).scalar()
+        holder_id = db.scalar(select(ChampionshipDB.current_holder_id).where(ChampionshipDB.id == match.championship_id, ChampionshipDB.world_id == match.world_id))
         if holder_id is not None and all(p.wrestler_id != holder_id for p in participant_states):
             match.is_title_match = False
             match.championship_id = None
@@ -220,15 +213,11 @@ def simulate_match_from_db(
     try:
         from models.game_models import WrestlerRelationshipDB
         if len(participant_states) >= 2 and match.world_id:
-            rel = db.query(WrestlerRelationshipDB).filter(
-                WrestlerRelationshipDB.world_id == match.world_id,
-                WrestlerRelationshipDB.wrestler1_id.in_(
+            rel = db.scalars(select(WrestlerRelationshipDB).where(WrestlerRelationshipDB.world_id == match.world_id, WrestlerRelationshipDB.wrestler1_id.in_(
                     [participant_states[0].wrestler_id, participant_states[1].wrestler_id]
-                ),
-                WrestlerRelationshipDB.wrestler2_id.in_(
+                ), WrestlerRelationshipDB.wrestler2_id.in_(
                     [participant_states[0].wrestler_id, participant_states[1].wrestler_id]
-                ),
-            ).first()
+                ))).first()
             if rel:
                 rivalry_heat = rel.rivalry_heat or 0
                 # Low trust = higher botch chance (wrestlers don't protect each other)
@@ -243,10 +232,7 @@ def simulate_match_from_db(
         from models.game_models import WrestlerGoalDB, WrestlerBackstoryDB
         participant_ids = [p_state.wrestler_id for p_state in participant_states]
         frustration_by_id = {}
-        for goal in db.query(WrestlerGoalDB).filter(
-            WrestlerGoalDB.wrestler_id.in_(participant_ids),
-            WrestlerGoalDB.status == "active",
-        ).all():
+        for goal in list(db.scalars(select(WrestlerGoalDB).where(WrestlerGoalDB.wrestler_id.in_(participant_ids), WrestlerGoalDB.status == "active")).all()):
             wrestler_id = goal.wrestler_id
             if wrestler_id not in frustration_by_id:
                 frustration_by_id[wrestler_id] = goal.frustration
@@ -256,9 +242,7 @@ def simulate_match_from_db(
                 )
         backstories_by_id = {
             backstory.wrestler_id: backstory
-            for backstory in db.query(WrestlerBackstoryDB).filter(
-                WrestlerBackstoryDB.wrestler_id.in_(participant_ids),
-            ).all()
+            for backstory in list(db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id.in_(participant_ids))).all())
         }
         for p_state in participant_states:
             wrestler = wrestlers_by_id.get(p_state.wrestler_id)
@@ -281,9 +265,9 @@ def simulate_match_from_db(
     venue_capacity = None
     try:
         from models.show_models import ShowSegmentDB, ShowDB
-        segment = db.query(ShowSegmentDB).filter(ShowSegmentDB.match_id == match.id).first()
+        segment = db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.match_id == match.id)).first()
         if segment:
-            show = db.query(ShowDB).filter(ShowDB.id == segment.show_id).first()
+            show = db.get(ShowDB, segment.show_id)
             if show:
                 venue_capacity = show.capacity
     except Exception:
@@ -415,9 +399,7 @@ def simulate_match_from_db(
             # Injury risk check
             if p_state.health < INJURY_HEALTH_THRESHOLD:
                 injury_prone = DEFAULT_INJURY_PRONE
-                s = db.query(WrestlerStatsDB).filter(
-                    WrestlerStatsDB.wrestler_id == wrestler.id
-                ).first()
+                s = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler.id)).first()
                 if s:
                     injury_prone = s.injury_prone
                 from game_service import injuries
@@ -428,7 +410,7 @@ def simulate_match_from_db(
                     match_date = game_date or getattr(match, "game_date", None)
                     if not match_date and match.world_id:
                         from models.game_models import WorldDB
-                        world = db.query(WorldDB).filter(WorldDB.id == match.world_id).first()
+                        world = db.get(WorldDB, match.world_id)
                         if world:
                             match_date = world.current_game_date
                     if not match_date:
@@ -467,25 +449,17 @@ def _generate_post_match_angle(
             return None
 
         # Check if winner is in a heel stable — faction beatdown chance
-        winner_member = db.query(StableMemberDB).filter_by(
-            wrestler_id=result.winner_id, is_active=True
-        ).first()
+        winner_member = db.scalars(select(StableMemberDB).filter_by(wrestler_id=result.winner_id, is_active=True)).first()
         if winner_member:
-            stable = db.query(StableDB).filter_by(
-                id=winner_member.stable_id, is_active=True
-            ).first()
+            stable = db.scalars(select(StableDB).filter_by(id=winner_member.stable_id, is_active=True)).first()
             if stable and stable.alignment == "heel" and random.random() < FACTION_BEATDOWN_CHANCE:
                 # Faction beatdown on the loser
-                stablemates = db.query(StableMemberDB).filter_by(
-                    stable_id=stable.id, is_active=True
-                ).all()
+                stablemates = list(db.scalars(select(StableMemberDB).filter_by(stable_id=stable.id, is_active=True)).all())
                 attacker_ids = [m.wrestler_id for m in stablemates if m.wrestler_id != result.winner_id]
                 if attacker_ids:
-                    attackers = db.query(GameWrestlerDB).filter(
-                        GameWrestlerDB.id.in_(attacker_ids[:2])
-                    ).all()
+                    attackers = list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(attacker_ids[:2]))).all())
                     attacker_names = " & ".join(a.name for a in attackers)
-                    victim = db.query(GameWrestlerDB).filter_by(id=loser_id).first()
+                    victim = db.get(GameWrestlerDB, loser_id)
                     desc = random.choice(POST_MATCH_ATTACK).format(
                         attackers=f"{stable.name} ({attacker_names})",
                         victim=victim.name if victim else "the loser"
@@ -500,22 +474,14 @@ def _generate_post_match_angle(
                     }
 
         # Check if loser is in a face stable — save chance
-        loser_member = db.query(StableMemberDB).filter_by(
-            wrestler_id=loser_id, is_active=True
-        ).first()
+        loser_member = db.scalars(select(StableMemberDB).filter_by(wrestler_id=loser_id, is_active=True)).first()
         if loser_member:
-            stable = db.query(StableDB).filter_by(
-                id=loser_member.stable_id, is_active=True
-            ).first()
+            stable = db.scalars(select(StableDB).filter_by(id=loser_member.stable_id, is_active=True)).first()
             if stable and stable.alignment == "face" and random.random() < FACTION_SAVE_CHANCE:
-                stablemates = db.query(StableMemberDB).filter_by(
-                    stable_id=stable.id, is_active=True
-                ).all()
+                stablemates = list(db.scalars(select(StableMemberDB).filter_by(stable_id=stable.id, is_active=True)).all())
                 saver_ids = [m.wrestler_id for m in stablemates if m.wrestler_id != loser_id]
                 if saver_ids:
-                    savers = db.query(GameWrestlerDB).filter(
-                        GameWrestlerDB.id.in_(saver_ids[:2])
-                    ).all()
+                    savers = list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(saver_ids[:2]))).all())
                     saver_names = " & ".join(s.name for s in savers)
                     desc = random.choice(POST_MATCH_SAVE).format(
                         savers=f"{stable.name} ({saver_names})"
@@ -567,13 +533,11 @@ def _read_crowd(db, match, wrestlers_by_id, participants_db, game_date):
     """The crowd's read of a match, from the show it is on. None off a show."""
     from core_engine import crowd as crowd_mod
     from models.show_models import ShowSegmentDB, ShowDB
-    seg = db.query(ShowSegmentDB).filter(ShowSegmentDB.match_id == match.id).first()
+    seg = db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.match_id == match.id)).first()
     if seg is None:
         return None
     show = db.get(ShowDB, seg.show_id)
-    last = db.query(ShowSegmentDB.position).filter(
-        ShowSegmentDB.show_id == seg.show_id, ShowSegmentDB.segment_type == "match",
-    ).order_by(ShowSegmentDB.position.desc()).first()
+    last = db.execute(select(ShowSegmentDB.position).where(ShowSegmentDB.show_id == seg.show_id, ShowSegmentDB.segment_type == "match").order_by(ShowSegmentDB.position.desc())).first()
     people = [wrestlers_by_id[p.wrestler_id] for p in participants_db if p.wrestler_id in wrestlers_by_id]
     return crowd_mod.read(
         db, match, people, show,

@@ -33,7 +33,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
-from sqlalchemy import func
+from sqlalchemy import func, delete, select
 
 from models import ids
 from models.tape_models import LLMTapeDB
@@ -84,11 +84,13 @@ def chain(world) -> List[str]:
 def _load(db, worlds: List[str], seed: int, tick: int) -> Dict[Tuple[str, int], Optional[str]]:
     rank = {wid: i for i, wid in enumerate(worlds)}
     best: Dict[Tuple[str, int], Tuple[int, Optional[str]]] = {}
-    rows = db.query(
-        LLMTapeDB.world_id, LLMTapeDB.prompt_key, LLMTapeDB.occurrence, LLMTapeDB.content,
-    ).filter(
-        LLMTapeDB.world_id.in_(worlds), LLMTapeDB.seed == seed, LLMTapeDB.tick == tick,
-    )
+    rows = db.execute(
+        select(
+            LLMTapeDB.world_id, LLMTapeDB.prompt_key, LLMTapeDB.occurrence, LLMTapeDB.content,
+        ).where(
+            LLMTapeDB.world_id.in_(worlds), LLMTapeDB.seed == seed, LLMTapeDB.tick == tick,
+        )
+    ).all()
     for wid, key, n, content in rows:
         slot = (key, n)
         if slot not in best or rank[wid] < best[slot][0]:
@@ -164,19 +166,13 @@ def prune(db, world) -> int:
     """Drop the rows of ``world``'s record that no checkpoint can replay. Returns how many."""
     from models.core_models import SnapshotDB
 
-    oldest = db.query(func.min(SnapshotDB.tick)).filter(SnapshotDB.world_id == world.id).scalar()
+    oldest = db.scalar(select(func.min(SnapshotDB.tick)).where(SnapshotDB.world_id == world.id))
     floor = oldest if oldest is not None else (world.current_tick or 0)
-    return db.query(LLMTapeDB).filter(
-        LLMTapeDB.world_id == world.id, LLMTapeDB.tick <= floor,
-    ).delete(synchronize_session=False)
+    return db.execute(delete(LLMTapeDB).where(LLMTapeDB.world_id == world.id, LLMTapeDB.tick <= floor).execution_options(synchronize_session=False)).rowcount
 
 
 def size(db, world_id: str) -> Dict[str, int]:
     """How much of the record ``world_id`` keeps: replies, budget answers and bytes of text."""
-    rows, chars = db.query(
-        func.count(LLMTapeDB.id), func.coalesce(func.sum(func.length(LLMTapeDB.content)), 0),
-    ).filter(
-        LLMTapeDB.world_id == world_id, ~LLMTapeDB.prompt_key.startswith(ALLOW_PREFIX),
-    ).one()
-    days = db.query(func.count(func.distinct(LLMTapeDB.tick))).filter(LLMTapeDB.world_id == world_id).scalar()
+    rows, chars = db.execute(select(func.count(LLMTapeDB.id), func.coalesce(func.sum(func.length(LLMTapeDB.content)), 0)).where(LLMTapeDB.world_id == world_id, ~LLMTapeDB.prompt_key.startswith(ALLOW_PREFIX))).one()
+    days = db.scalar(select(func.count(func.distinct(LLMTapeDB.tick))).where(LLMTapeDB.world_id == world_id))
     return {"replies": int(rows or 0), "days": int(days or 0), "text_bytes": int(chars or 0)}

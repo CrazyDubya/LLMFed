@@ -31,6 +31,7 @@ from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, ShowDB,
 )
 from models.social_models import StorylineDB, StorylineParticipantDB
+from sqlalchemy import delete, select
 
 FEATURE = "booker_assistant"
 MAX_QUESTION = 500
@@ -81,17 +82,14 @@ def _own_topics(question: str, lookups) -> List[str]:
 # ---------------------------------------------------------------------------
 
 def _roster(db: Session, fed_id: str) -> List[GameWrestlerDB]:
-    ids = [c.wrestler_id for c in db.query(ContractDB.wrestler_id).filter(
-        ContractDB.federation_id == fed_id, ContractDB.status == "active")]
+    ids = [c.wrestler_id for c in db.execute(select(ContractDB.wrestler_id).where(ContractDB.federation_id == fed_id, ContractDB.status == "active"))]
     if not ids:
         return []
-    return db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(ids), GameWrestlerDB.is_active.isnot(False)).all()
+    return list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(ids), GameWrestlerDB.is_active.isnot(False))).all())
 
 
 def _ratings(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
-    shows = (db.query(ShowDB)
-             .filter(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(True))
-             .order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).limit(6).all())
+    shows = (list(db.scalars(select(ShowDB).where(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(True)).order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).limit(6)).all()))
     rows = [{"show": s.name, "date": s.game_date, "type": s.show_type, "rating": s.overall_rating,
              "tv_rating": s.tv_rating, "attendance": s.attendance} for s in shows]
     lines = []
@@ -121,8 +119,7 @@ def _ratings(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
 
 def _contenders(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
     roster = _roster(db, fed.id)
-    titles = db.query(ChampionshipDB).filter(ChampionshipDB.federation_id == fed.id,
-                                             ChampionshipDB.is_active.isnot(False)).all()
+    titles = list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active.isnot(False))).all())
     holders = {t.current_holder_id for t in titles if t.current_holder_id}
     names = {w.id: w.name for w in roster}
     lines = []
@@ -149,18 +146,13 @@ def _plan(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
     if ppv:
         days = (datetime.fromisoformat(ppv.scheduled_date) - datetime.fromisoformat(world.current_game_date)).days
         lines.append(f"Next PPV: {ppv.name} on {ppv.scheduled_date}, {days} days away.")
-    feuds = (db.query(StorylineDB).filter(StorylineDB.federation_id == fed.id, StorylineDB.status == "active")
-             .order_by(StorylineDB.heat.desc()).limit(4).all())
+    feuds = (list(db.scalars(select(StorylineDB).where(StorylineDB.federation_id == fed.id, StorylineDB.status == "active").order_by(StorylineDB.heat.desc()).limit(4)).all()))
     for s in feuds:
-        who = [n for (n,) in db.query(GameWrestlerDB.name).join(
-            StorylineParticipantDB, StorylineParticipantDB.wrestler_id == GameWrestlerDB.id).filter(
-            StorylineParticipantDB.storyline_id == s.id, StorylineParticipantDB.left_date.is_(None))]
+        who = [n for (n,) in db.execute(select(GameWrestlerDB.name).join(StorylineParticipantDB, StorylineParticipantDB.wrestler_id == GameWrestlerDB.id).where(StorylineParticipantDB.storyline_id == s.id, StorylineParticipantDB.left_date.is_(None)))]
         lines.append(f"Feud: {s.name} ({' vs '.join(who) or 'no one left in it'}), heat {s.heat}.")
     if not feuds:
         lines.append("No active feuds. A PPV with nothing built tends to rate lower.")
-    show = (db.query(ShowDB).filter(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(False),
-                                    ShowDB.game_date >= world.current_game_date)
-            .order_by(ShowDB.game_date, ShowDB.id).first())
+    show = (db.scalars(select(ShowDB).where(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(False), ShowDB.game_date >= world.current_game_date).order_by(ShowDB.game_date, ShowDB.id)).first())
     proposal = None
     if show:
         from game_service import card_draft_service
@@ -198,9 +190,7 @@ def _health(db: Session, fed: GameFederationDB) -> Dict[str, Any]:
 
 
 def _contracts(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
-    rows = (db.query(ContractDB, GameWrestlerDB.name).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id)
-            .filter(ContractDB.federation_id == fed.id, ContractDB.status == "active",
-                    ContractDB.end_date.isnot(None)).order_by(ContractDB.end_date).limit(5).all())
+    rows = (list(db.execute(select(ContractDB, GameWrestlerDB.name).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", ContractDB.end_date.isnot(None)).order_by(ContractDB.end_date).limit(5)).all()))
     lines = [f"{name}: contract ends {c.end_date}, ${c.salary_weekly:,.0f} a week." for c, name in rows]
     return {"lines": lines or ["No contracts have an end date coming up."]}
 
@@ -308,7 +298,7 @@ def ask(db: Session, world: WorldDB, fed: GameFederationDB, question: str,
 
 
 def _remember(db: Session, world_id: str, fed_id: str, entry: Dict[str, Any]) -> None:
-    row = db.query(WorldStateDB).filter_by(world_id=world_id, key=_key(fed_id)).first()
+    row = db.scalars(select(WorldStateDB).filter_by(world_id=world_id, key=_key(fed_id))).first()
     kept = dict(entry)
     if kept.get("proposal"):
         # The card itself goes stale as the world moves; keep only where it pointed.
@@ -324,9 +314,9 @@ def _remember(db: Session, world_id: str, fed_id: str, entry: Dict[str, Any]) ->
 
 
 def history(db: Session, world_id: str, fed_id: str) -> List[Dict[str, Any]]:
-    row = db.query(WorldStateDB).filter_by(world_id=world_id, key=_key(fed_id)).first()
+    row = db.scalars(select(WorldStateDB).filter_by(world_id=world_id, key=_key(fed_id))).first()
     return list((row.value or {}).get("entries", [])) if row else []
 
 
 def clear(db: Session, world_id: str, fed_id: str) -> None:
-    db.query(WorldStateDB).filter_by(world_id=world_id, key=_key(fed_id)).delete()
+    db.execute(delete(WorldStateDB).filter_by(world_id=world_id, key=_key(fed_id))).rowcount

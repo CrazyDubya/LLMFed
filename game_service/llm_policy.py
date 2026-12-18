@@ -42,6 +42,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, Optional
 
 from game_service import llm_tape
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -338,9 +339,7 @@ _register_listener()
 def _load_usage(db, world_id: str) -> Dict[str, Any]:
     from models.core_models import WorldStateDB
 
-    row = db.query(WorldStateDB).filter(
-        WorldStateDB.world_id == world_id, WorldStateDB.key == USAGE_KEY,
-    ).first()
+    row = db.scalars(select(WorldStateDB).where(WorldStateDB.world_id == world_id, WorldStateDB.key == USAGE_KEY)).first()
     return dict(row.value) if row and isinstance(row.value, dict) else {}
 
 
@@ -349,9 +348,7 @@ def _flush(db, scope: _Scope) -> None:
         return
     from models.core_models import WorldStateDB
 
-    row = db.query(WorldStateDB).filter(
-        WorldStateDB.world_id == scope.world_id, WorldStateDB.key == USAGE_KEY,
-    ).first()
+    row = db.scalars(select(WorldStateDB).where(WorldStateDB.world_id == scope.world_id, WorldStateDB.key == USAGE_KEY)).first()
     usage = dict(row.value) if row and isinstance(row.value, dict) else {}
     day = usage.get(scope.date) or _empty_day()
     prev_day = day

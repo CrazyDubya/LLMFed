@@ -33,6 +33,7 @@ from models.federation_models import GameFederationDB
 from models.show_models import MatchDB, MatchEventDB, MatchParticipantDB, PromoDB, ShowDB
 from models.wrestler_models import ContractDB, GameWrestlerDB
 from models.core_models import WorldDB
+from sqlalchemy import select
 
 AUDIBLES = ("cut_short", "run_in", "change_finish")
 MAX_AUDIBLES = 3
@@ -114,9 +115,7 @@ def _next_match(db: Session, show: ShowDB, state: dict):
 
 
 def _competitors(db: Session, match_id: str) -> List[MatchParticipantDB]:
-    return db.query(MatchParticipantDB).filter(
-        MatchParticipantDB.match_id == match_id, MatchParticipantDB.role == "competitor",
-    ).order_by(MatchParticipantDB.id).all()
+    return list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match_id, MatchParticipantDB.role == "competitor").order_by(MatchParticipantDB.id)).all())
 
 
 def _name(db: Session, wrestler_id: Optional[str]) -> str:
@@ -163,9 +162,7 @@ def call_audible(db: Session, world: WorldDB, show: ShowDB, kind: str,
         if not wrestler_id or wrestler_id in in_match:
             raise LiveShowError("Pick a wrestler who isn't in this match to run in")
         helper = db.get(GameWrestlerDB, wrestler_id)
-        signed = db.query(ContractDB.id).filter(
-            ContractDB.wrestler_id == wrestler_id, ContractDB.federation_id == show.federation_id,
-        ).first()
+        signed = db.execute(select(ContractDB.id).where(ContractDB.wrestler_id == wrestler_id, ContractDB.federation_id == show.federation_id)).first()
         if helper is None or helper.world_id != world.id or not signed:
             raise LiveShowError("The run-in has to come from your own roster")
         if helper.is_injured or not helper.is_active:
@@ -240,8 +237,7 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
             promo = db.get(PromoDB, seg.promo_id)
             if promo is not None:
                 wrestler_ids.add(promo.wrestler_id)
-    names = dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(
-        GameWrestlerDB.id.in_(wrestler_ids)).all()) if wrestler_ids else {}
+    names = dict(list(db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.id.in_(wrestler_ids))).all())) if wrestler_ids else {}
     done = set(state.get("done", []))
     nxt = sim.next_segment(segments, state) if state and not show.is_completed else None
     audibles = state.get("audibles") or {}
@@ -269,8 +265,7 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
             if match is not None and match.is_completed:
                 row["winner"] = names.get(match.winner_id) if match.winner_id else None
                 row["finish"] = match.finish_description
-                spots = db.query(MatchEventDB).filter(MatchEventDB.match_id == match.id).order_by(
-                    MatchEventDB.heat_change.desc(), MatchEventDB.tick).limit(3).all()
+                spots = list(db.scalars(select(MatchEventDB).where(MatchEventDB.match_id == match.id).order_by(MatchEventDB.heat_change.desc(), MatchEventDB.tick).limit(3)).all())
                 row["highlights"] = [e.description for e in sorted(spots, key=lambda e: e.tick)]
         rows.append(row)
     if show.is_completed:
@@ -303,12 +298,7 @@ def bench(db: Session, show: ShowDB) -> List[dict]:
     state = show.live_state or {}
     seg = sim.next_segment(sim.card_segments(db, show), state) if state else None
     busy = {p.wrestler_id for p in _competitors(db, seg.match_id)} if seg is not None and seg.match_id else set()
-    rows = db.query(GameWrestlerDB.id, GameWrestlerDB.name).join(
-        ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
-    ).filter(
-        ContractDB.federation_id == show.federation_id, GameWrestlerDB.world_id == show.world_id,
-        GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_injured.is_(False),
-    ).order_by(GameWrestlerDB.name).all()
+    rows = list(db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == show.federation_id, GameWrestlerDB.world_id == show.world_id, GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_injured.is_(False)).order_by(GameWrestlerDB.name)).all())
     seen, out = set(), []
     for wid, name in rows:
         if wid in busy or wid in seen:
@@ -320,12 +310,12 @@ def bench(db: Session, show: ShowDB) -> List[dict]:
 
 def tonight(db: Session, world: WorldDB, federation_id: Optional[str]) -> List[dict]:
     """Shows that are live or could go live now: on or before today and not yet run."""
-    q = db.query(ShowDB).filter(
+    stmt = select(ShowDB).where(
         ShowDB.world_id == world.id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
         ShowDB.game_date <= world.current_game_date,
     )
     out = []
-    for show in q.order_by(ShowDB.game_date, ShowDB.created_at).all():
+    for show in db.scalars(stmt.order_by(ShowDB.game_date, ShowDB.created_at)).all():
         live = bool(show.live_state)
         yours = federation_id is not None and show.federation_id == federation_id
         if not live and not yours:

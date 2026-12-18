@@ -12,6 +12,7 @@ from api_gateway.security import TokenData, get_current_user
 from game_service import promoter_deal_service as deals
 from game_service.world_service import get_federation
 from models.game_models import GameNarrativeLogDB, PlayerDB, PromoterDealDB, WorldDB
+from sqlalchemy import select
 
 router = APIRouter(prefix="/game", tags=["game-deals"])
 
@@ -72,10 +73,7 @@ def _deal(db: Session, deal_id: str) -> PromoterDealDB:
 def _side(db: Session, user: TokenData, deal: PromoterDealDB) -> str:
     """Which promotion in the deal the user runs; anyone else is turned away."""
     for federation_id in (deal.partner_federation_id, deal.proposer_federation_id):
-        if db.query(PlayerDB).filter_by(
-            user_id=user.user_id, world_id=deal.world_id, federation_id=federation_id,
-            player_type="promoter", is_active=True,
-        ).first():
+        if db.scalars(select(PlayerDB).filter_by(user_id=user.user_id, world_id=deal.world_id, federation_id=federation_id, player_type="promoter", is_active=True)).first():
             return federation_id
     raise HTTPException(status_code=403, detail="Only the two promoters in this deal can see or answer it.")
 

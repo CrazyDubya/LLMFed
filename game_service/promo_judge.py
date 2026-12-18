@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import Iterable, List, Optional
 
 from sqlalchemy.orm import Session
+from sqlalchemy import select
 
 
 logger = logging.getLogger(__name__)
@@ -294,17 +295,14 @@ def build_context(db: Session, wrestler, target=None) -> PromoContext:
 
     gimmick = get_active_gimmick(db, wrestler.id)
     ids = [wrestler.id] + ([target.id] if target is not None else [])
-    stories = (db.query(StorylineDB)
-               .join(StorylineParticipantDB, StorylineParticipantDB.storyline_id == StorylineDB.id)
-               .filter(StorylineParticipantDB.wrestler_id.in_(ids), StorylineDB.status == "active")
-               .all())
+    stories = (list(db.scalars(select(StorylineDB).join(StorylineParticipantDB, StorylineParticipantDB.storyline_id == StorylineDB.id).where(StorylineParticipantDB.wrestler_id.in_(ids), StorylineDB.status == "active")).all()))
     names = []
     for s in stories:
         if s.name and s.name not in names:
             names.append(s.name)
 
     def holds(wid: str) -> bool:
-        return db.query(ChampionshipDB).filter(ChampionshipDB.current_holder_id == wid).first() is not None
+        return db.scalars(select(ChampionshipDB).where(ChampionshipDB.current_holder_id == wid)).first() is not None
 
     return PromoContext(
         speaker_name=wrestler.name,
@@ -323,9 +321,9 @@ def build_context(db: Session, wrestler, target=None) -> PromoContext:
 def contested_storylines(db: Session, a_id: str, b_id: str) -> Iterable:
     """Active storylines both wrestlers are in."""
     from models.game_models import StorylineDB, StorylineParticipantDB
-    a = {p.storyline_id for p in db.query(StorylineParticipantDB).filter_by(wrestler_id=a_id).all()}
-    b = {p.storyline_id for p in db.query(StorylineParticipantDB).filter_by(wrestler_id=b_id).all()}
+    a = {p.storyline_id for p in list(db.scalars(select(StorylineParticipantDB).filter_by(wrestler_id=a_id)).all())}
+    b = {p.storyline_id for p in list(db.scalars(select(StorylineParticipantDB).filter_by(wrestler_id=b_id)).all())}
     shared = a & b
     if not shared:
         return []
-    return db.query(StorylineDB).filter(StorylineDB.id.in_(shared), StorylineDB.status == "active").all()
+    return list(db.scalars(select(StorylineDB).where(StorylineDB.id.in_(shared), StorylineDB.status == "active")).all())

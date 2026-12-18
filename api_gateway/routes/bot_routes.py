@@ -11,6 +11,7 @@ from api_gateway.security import TokenData, get_current_user
 from game_service import bot_seat_service as bots
 from game_service import invite_service
 from models.game_models import BotSeatDB, WorldDB
+from sqlalchemy import select
 
 router = APIRouter(prefix="/game", tags=["game-bots"])
 
@@ -51,7 +52,7 @@ def api_list_bots(
 ) -> Dict[str, Any]:
     """The world's bot seats. Its host only."""
     world = _hosted(db, current_user, world_id)
-    rows = db.query(BotSeatDB).filter(BotSeatDB.world_id == world_id).order_by(BotSeatDB.created_at).all()
+    rows = list(db.scalars(select(BotSeatDB).where(BotSeatDB.world_id == world_id).order_by(BotSeatDB.created_at)).all())
     return {
         "max_bots": bots.MAX_BOTS_PER_WORLD,
         "uses_world_ai": bots.uses_world_ai(world),
@@ -135,8 +136,7 @@ def api_bot_me(
     """A bot seat's own view: its world, promotion, roster, shows, titles and what waits on it."""
     if current_user.bot_world_id is None:
         raise HTTPException(status_code=403, detail="Only a bot seat has this view")
-    seat = db.query(BotSeatDB).filter(BotSeatDB.user_id == current_user.user_id,
-                                      BotSeatDB.revoked_at.is_(None)).first()
+    seat = db.scalars(select(BotSeatDB).where(BotSeatDB.user_id == current_user.user_id, BotSeatDB.revoked_at.is_(None))).first()
     if seat is None:
         raise HTTPException(status_code=401, detail="Invalid bot token")
     return bots.state(db, seat)

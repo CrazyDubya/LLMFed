@@ -35,11 +35,7 @@ _EXISTING_GOAL_STATUSES = ("active", "completed")
 
 def load_career_goals_by_wrestler(db: Session, world_id: str) -> dict[str, list[WrestlerGoalDB]]:
     """Load active and completed goals for the world's active wrestlers in creation order."""
-    rows = db.query(WrestlerGoalDB).join(GameWrestlerDB).filter(
-        GameWrestlerDB.world_id == world_id,
-        GameWrestlerDB.is_active,
-        WrestlerGoalDB.status.in_(_EXISTING_GOAL_STATUSES),
-    ).order_by(WrestlerGoalDB.id).all()
+    rows = list(db.scalars(select(WrestlerGoalDB).join(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active, WrestlerGoalDB.status.in_(_EXISTING_GOAL_STATUSES)).order_by(WrestlerGoalDB.id)).all())
     by_wrestler = defaultdict(list)
     for goal in rows:
         by_wrestler[goal.wrestler_id].append(goal)
@@ -48,10 +44,7 @@ def load_career_goals_by_wrestler(db: Session, world_id: str) -> dict[str, list[
 
 def load_pushes_by_wrestler(db: Session, world_id: str) -> dict[str, list[WrestlerPushDB]]:
     """Load push records for the world's active wrestlers, oldest first."""
-    rows = db.query(WrestlerPushDB).join(GameWrestlerDB).filter(
-        GameWrestlerDB.world_id == world_id,
-        GameWrestlerDB.is_active,
-    ).order_by(WrestlerPushDB.created_at, WrestlerPushDB.id).all()
+    rows = list(db.scalars(select(WrestlerPushDB).join(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active).order_by(WrestlerPushDB.created_at, WrestlerPushDB.id)).all())
     by_wrestler = defaultdict(list)
     for push in rows:
         by_wrestler[push.wrestler_id].append(push)
@@ -61,30 +54,18 @@ def load_pushes_by_wrestler(db: Session, world_id: str) -> dict[str, list[Wrestl
 def load_ppv_main_event_wrestlers(db: Session, world_id: str, *,
                                  wrestler_id: str | None = None) -> set[str]:
     """Load competitors in the last completed wrestling bout of each PPV."""
-    completed_bouts = db.query(
-        ShowSegmentDB.match_id,
-        func.row_number().over(
+    completed_bouts = select(ShowSegmentDB.match_id, func.row_number().over(
             partition_by=ShowSegmentDB.show_id, order_by=ShowSegmentDB.position.desc(),
-        ).label("bout_rank"),
-    ).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).join(
-        MatchDB, MatchDB.id == ShowSegmentDB.match_id,
-    ).filter(
-        ShowDB.world_id == world_id,
-        ShowDB.show_type == "ppv",
-        MatchDB.world_id == world_id,
-        MatchDB.is_completed,
-        ShowSegmentDB.segment_type == "match",
-        ShowSegmentDB.is_completed,
-    ).subquery()
-    competitors = db.query(MatchParticipantDB.wrestler_id).join(
+        ).label("bout_rank")).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).join(MatchDB, MatchDB.id == ShowSegmentDB.match_id).where(ShowDB.world_id == world_id, ShowDB.show_type == "ppv", MatchDB.world_id == world_id, MatchDB.is_completed, ShowSegmentDB.segment_type == "match", ShowSegmentDB.is_completed).subquery()
+    competitors = select(MatchParticipantDB.wrestler_id).join(
         completed_bouts, completed_bouts.c.match_id == MatchParticipantDB.match_id,
-    ).filter(
+    ).where(
         completed_bouts.c.bout_rank == 1,
         MatchParticipantDB.role == "competitor",
     )
     if wrestler_id is not None:
-        competitors = competitors.filter(MatchParticipantDB.wrestler_id == wrestler_id)
-    return {wid for (wid,) in competitors.distinct()}
+        competitors = competitors.where(MatchParticipantDB.wrestler_id == wrestler_id)
+    return {wid for (wid,) in db.execute(competitors.distinct()).all()}
 
 
 def create_wrestler_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
@@ -120,15 +101,10 @@ def evaluate_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
     """Check progress on all active goals. Returns list of completed goal types."""
     active = active_goals
     if active is None:
-        active = db.query(WrestlerGoalDB).filter(
-            WrestlerGoalDB.wrestler_id == wrestler.id,
-            WrestlerGoalDB.status == "active",
-        ).order_by(WrestlerGoalDB.id).all()
+        active = list(db.scalars(select(WrestlerGoalDB).where(WrestlerGoalDB.wrestler_id == wrestler.id, WrestlerGoalDB.status == "active").order_by(WrestlerGoalDB.id)).all())
 
     if pushes is None:
-        pushes = db.query(WrestlerPushDB).filter(
-            WrestlerPushDB.wrestler_id == wrestler.id,
-        ).order_by(WrestlerPushDB.created_at, WrestlerPushDB.id).all()
+        pushes = list(db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.wrestler_id == wrestler.id).order_by(WrestlerPushDB.created_at, WrestlerPushDB.id)).all())
 
     push = pushes[0] if pushes else None
     tier_progress = _tier_progress(push)
@@ -192,9 +168,7 @@ def _check_goal_completed(db: Session, wrestler: GameWrestlerDB, goal: WrestlerG
 
     if gt in ("win_title", "become_champion", "win_first_title", "one_more_title_run"):
         # Check if wrestler currently holds any title
-        champ = db.query(ChampionshipDB).filter(
-            ChampionshipDB.current_holder_id == wrestler.id,
-        ).first()
+        champ = db.scalars(select(ChampionshipDB).where(ChampionshipDB.current_holder_id == wrestler.id)).first()
         return champ is not None
 
     if gt == "main_event_ppv":
@@ -203,10 +177,7 @@ def _check_goal_completed(db: Session, wrestler: GameWrestlerDB, goal: WrestlerG
         return wrestler.id in load_ppv_main_event_wrestlers(db, wrestler.world_id, wrestler_id=wrestler.id)
 
     if gt in ("have_5_star_match", "5_star_match"):
-        best = db.query(MatchParticipantDB).join(MatchDB).filter(
-            MatchParticipantDB.wrestler_id == wrestler.id,
-            MatchDB.match_rating >= 4.8,
-        ).first()
+        best = db.scalars(select(MatchParticipantDB).join(MatchDB).where(MatchParticipantDB.wrestler_id == wrestler.id, MatchDB.match_rating >= 4.8)).first()
         return best is not None
 
     if gt == "defeat_rival":
@@ -214,16 +185,7 @@ def _check_goal_completed(db: Session, wrestler: GameWrestlerDB, goal: WrestlerG
             # The wrestler must have beaten this specific rival — not just
             # won any match while the rival happened to exist elsewhere.
             rival_in_match = aliased(MatchParticipantDB)
-            win = db.query(MatchParticipantDB).join(
-                MatchDB, MatchParticipantDB.match_id == MatchDB.id,
-            ).join(
-                rival_in_match, rival_in_match.match_id == MatchDB.id,
-            ).filter(
-                MatchParticipantDB.wrestler_id == wrestler.id,
-                MatchParticipantDB.is_winner,
-                MatchDB.winner_id == wrestler.id,
-                rival_in_match.wrestler_id == goal.target_entity_id,
-            ).first()
+            win = db.scalars(select(MatchParticipantDB).join(MatchDB, MatchParticipantDB.match_id == MatchDB.id).join(rival_in_match, rival_in_match.match_id == MatchDB.id).where(MatchParticipantDB.wrestler_id == wrestler.id, MatchParticipantDB.is_winner, MatchDB.winner_id == wrestler.id, rival_in_match.wrestler_id == goal.target_entity_id)).first()
             return win is not None
         return False
 
@@ -243,10 +205,7 @@ def _check_goal_completed(db: Session, wrestler: GameWrestlerDB, goal: WrestlerG
     if gt == "make_it_to_main_event":
         if has_main_event_push is not None:
             return has_main_event_push
-        push = db.query(WrestlerPushDB).filter(
-            WrestlerPushDB.wrestler_id == wrestler.id,
-            WrestlerPushDB.push_tier == "main_event",
-        ).first()
+        push = db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.wrestler_id == wrestler.id, WrestlerPushDB.push_tier == "main_event")).first()
         return push is not None
 
     if gt == "headline_biggest_show":
@@ -276,10 +235,7 @@ def _estimate_goal_progress(db: Session, wrestler: GameWrestlerDB, goal: Wrestle
         return tier_progress
 
     if gt in ("have_5_star_match", "5_star_match"):
-        best = db.query(MatchDB).join(MatchParticipantDB).filter(
-            MatchParticipantDB.wrestler_id == wrestler.id,
-            MatchDB.match_rating != None,  # noqa: E711
-        ).order_by(MatchDB.match_rating.desc()).first()
+        best = db.scalars(select(MatchDB).join(MatchParticipantDB).where(MatchParticipantDB.wrestler_id == wrestler.id, MatchDB.match_rating != None).order_by(MatchDB.match_rating.desc())).first()
         rating = best.match_rating if best else 0
         return int(max(0, min(100, (rating or 0) / 4.8 * 100)))
 

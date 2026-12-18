@@ -35,6 +35,7 @@ from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, ShowDB, ShowSegmentDB, WorldDB,
 )
 from models.ids import stable_key
+from sqlalchemy import select
 
 KINDS = ("debut", "return", "legend")
 HIDDEN_DESCRIPTION = "Surprise appearance"
@@ -71,10 +72,7 @@ def _days(start: str, end: str) -> Optional[int]:
 
 
 def _contract(db: Session, wrestler_id: str, federation_id: str) -> Optional[ContractDB]:
-    return db.query(ContractDB).filter(
-        ContractDB.wrestler_id == wrestler_id, ContractDB.federation_id == federation_id,
-        ContractDB.status == "active",
-    ).order_by(ContractDB.start_date.desc()).first()
+    return db.scalars(select(ContractDB).where(ContractDB.wrestler_id == wrestler_id, ContractDB.federation_id == federation_id, ContractDB.status == "active").order_by(ContractDB.start_date.desc())).first()
 
 
 def kind_for(db: Session, wrestler: GameWrestlerDB, federation_id: str, game_date: str) -> Optional[str]:
@@ -144,10 +142,7 @@ def _attach(seg: ShowSegmentDB, surprise: str, wrestler_id: str, federation_id: 
 
 def planned(db: Session, world_id: str) -> List[ShowSegmentDB]:
     """Surprise segments on cards that haven't run yet."""
-    rows = db.query(ShowSegmentDB).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).filter(
-        ShowDB.world_id == world_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
-        ShowSegmentDB.is_completed.is_(False), ShowSegmentDB.angle.isnot(None),
-    ).order_by(ShowDB.game_date, ShowSegmentDB.id).all()
+    rows = list(db.scalars(select(ShowSegmentDB).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(ShowDB.world_id == world_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False), ShowSegmentDB.is_completed.is_(False), ShowSegmentDB.angle.isnot(None)).order_by(ShowDB.game_date, ShowSegmentDB.id)).all())
     return [seg for seg in rows if surprise_of(seg) and not surprise_of(seg).get("revealed")]
 
 
@@ -286,12 +281,7 @@ NPC_CHANCE = 0.25
 
 def npc_pick(db: Session, show: ShowDB, used: set) -> Optional[Tuple[GameWrestlerDB, Optional[GameWrestlerDB], str]]:
     """A debut or return the AI booker could spring tonight, who they'd go after, and which it is. Two reads."""
-    rows = db.query(GameWrestlerDB, ContractDB.start_date).join(
-        ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
-    ).filter(
-        ContractDB.federation_id == show.federation_id, ContractDB.status == "active",
-        GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_injured.is_(False),
-    ).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id).all()
+    rows = list(db.execute(select(GameWrestlerDB, ContractDB.start_date).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == show.federation_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_injured.is_(False)).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id)).all())
     taken = {(surprise_of(s) or {}).get("wrestler_id") for s in planned(db, show.world_id)}
     for wrestler, signed in rows:
         if wrestler.id in used or wrestler.id in taken or (wrestler.popularity or 0) < 50:

@@ -17,6 +17,7 @@ from models.game_models import (
     GameNarrativeLogDB, SocialMediaPostDB, LifeEventDB,
 )
 from game_service.persona_service import POSITIVE_LIFE_EVENT_TYPES
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -78,9 +79,7 @@ def generate_show_news(db: Session, show: ShowDB, match_ratings: list,
     if alignment_turns is None:
         # Legacy callers can only attribute existing logs to wrestlers on the card.
         show_wrestler_ids = {
-            wrestler_id for (wrestler_id,) in db.query(MatchParticipantDB.wrestler_id).join(
-                ShowSegmentDB, ShowSegmentDB.match_id == MatchParticipantDB.match_id,
-            ).filter(ShowSegmentDB.show_id == show.id)
+            wrestler_id for (wrestler_id,) in db.execute(select(MatchParticipantDB.wrestler_id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchParticipantDB.match_id).where(ShowSegmentDB.show_id == show.id))
         }
         alignment_turns = [
             event for event in _events_on_show_date(db, show, ["heel_turn", "face_turn"])
@@ -100,11 +99,7 @@ def generate_show_news(db: Session, show: ShowDB, match_ratings: list,
 
 
 def _events_on_show_date(db: Session, show: ShowDB, event_types: list) -> list:
-    return db.query(GameNarrativeLogDB).filter(
-        GameNarrativeLogDB.world_id == show.world_id,
-        GameNarrativeLogDB.game_date == show.game_date,
-        GameNarrativeLogDB.event_type.in_(event_types),
-    ).all()
+    return list(db.scalars(select(GameNarrativeLogDB).where(GameNarrativeLogDB.world_id == show.world_id, GameNarrativeLogDB.game_date == show.game_date, GameNarrativeLogDB.event_type.in_(event_types))).all())
 
 
 def generate_injury_news(db: Session, world_id: str, wrestler: GameWrestlerDB,
@@ -160,12 +155,7 @@ def _date_offset(game_date: str, days: int) -> str:
 
 def _denied_request_items(db: Session, fed, fed_name: str, since: str, game_date: str) -> list:
     from models.game_models import WrestlerIntentDB
-    denied = db.query(WrestlerIntentDB).filter(
-        WrestlerIntentDB.federation_id == fed.id,
-        WrestlerIntentDB.status == "denied",
-        WrestlerIntentDB.resolved_date >= since,
-        WrestlerIntentDB.resolved_date <= game_date,
-    ).order_by(WrestlerIntentDB.resolved_date.desc()).limit(2).all()
+    denied = list(db.scalars(select(WrestlerIntentDB).where(WrestlerIntentDB.federation_id == fed.id, WrestlerIntentDB.status == "denied", WrestlerIntentDB.resolved_date >= since, WrestlerIntentDB.resolved_date <= game_date).order_by(WrestlerIntentDB.resolved_date.desc()).limit(2)).all())
     items = []
     for intent in denied:
         wrestler = db.get(GameWrestlerDB, intent.wrestler_id)
@@ -191,26 +181,13 @@ def _politics_items(roster: list, fed_name: str) -> list:
 def _expiring_contract_items(db: Session, fed, fed_name: str, game_date: str) -> list:
     from models.game_models import ContractDB
     soon = _date_offset(game_date, CONTRACT_WARNING_DAYS)
-    rows = db.query(ContractDB, GameWrestlerDB).join(
-        GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id,
-    ).filter(
-        ContractDB.federation_id == fed.id,
-        ContractDB.status == "active",
-        ContractDB.end_date.isnot(None),
-        ContractDB.end_date >= game_date,
-        ContractDB.end_date <= soon,
-    ).order_by(GameWrestlerDB.popularity.desc()).limit(2).all()
+    rows = list(db.execute(select(ContractDB, GameWrestlerDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", ContractDB.end_date.isnot(None), ContractDB.end_date >= game_date, ContractDB.end_date <= soon).order_by(GameWrestlerDB.popularity.desc()).limit(2)).all())
     return [f"{w.name}'s deal with {fed_name} is up within the month, and other promotions are said to be watching."
             for _contract, w in rows]
 
 
 def _feud_exchange_items(db: Session, world_id: str, since: str, game_date: str) -> list:
-    posts = db.query(SocialMediaPostDB).filter(
-        SocialMediaPostDB.world_id == world_id,
-        SocialMediaPostDB.target_wrestler_id.isnot(None),
-        SocialMediaPostDB.game_date >= since,
-        SocialMediaPostDB.game_date <= game_date,
-    ).order_by(SocialMediaPostDB.engagement_score.desc()).all()
+    posts = list(db.scalars(select(SocialMediaPostDB).where(SocialMediaPostDB.world_id == world_id, SocialMediaPostDB.target_wrestler_id.isnot(None), SocialMediaPostDB.game_date >= since, SocialMediaPostDB.game_date <= game_date).order_by(SocialMediaPostDB.engagement_score.desc())).all())
     seen, items = set(), []
     for post in posts:
         pair = frozenset((post.wrestler_id, post.target_wrestler_id))
@@ -230,19 +207,11 @@ def generate_weekly_dirt_sheet(db: Session, world_id: str, game_date: str):
     from models.game_models import GameFederationDB, ContractDB
 
     since = _date_offset(game_date, -6)
-    already = db.query(WorldNewsDB).filter(
-        WorldNewsDB.world_id == world_id,
-        WorldNewsDB.category == "dirt_sheet",
-        WorldNewsDB.game_date >= since,
-        WorldNewsDB.game_date <= game_date,
-    ).first()
+    already = db.scalars(select(WorldNewsDB).where(WorldNewsDB.world_id == world_id, WorldNewsDB.category == "dirt_sheet", WorldNewsDB.game_date >= since, WorldNewsDB.game_date <= game_date)).first()
     if already:
         return None
 
-    feds = db.query(GameFederationDB).filter(
-        GameFederationDB.world_id == world_id,
-        GameFederationDB.is_active,
-    ).all()
+    feds = list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world_id, GameFederationDB.is_active)).all())
 
     dirt_items = []
 
@@ -274,15 +243,9 @@ def generate_weekly_dirt_sheet(db: Session, world_id: str, game_date: str):
             )
 
         # Low morale wrestlers
-        contracts = db.query(ContractDB).filter(
-            ContractDB.federation_id == fed.id,
-            ContractDB.status == "active",
-        ).all()
+        contracts = list(db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.status == "active")).all())
         wrestler_ids = [c.wrestler_id for c in contracts]
-        roster = db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id.in_(wrestler_ids),
-            GameWrestlerDB.is_active,
-        ).all() if wrestler_ids else []
+        roster = list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids), GameWrestlerDB.is_active)).all()) if wrestler_ids else []
         unhappy = [w for w in roster if (w.morale if w.morale is not None else 50) < 30]
 
         if len(unhappy) >= 2:
@@ -318,16 +281,10 @@ def generate_weekly_dirt_sheet(db: Session, world_id: str, game_date: str):
 
 def generate_social_media_news(db: Session, world_id: str, game_date: str):
     """Generate news from viral social media posts."""
-    viral_posts = db.query(SocialMediaPostDB).filter(
-        SocialMediaPostDB.world_id == world_id,
-        SocialMediaPostDB.game_date == game_date,
-        SocialMediaPostDB.is_viral,
-    ).all()
+    viral_posts = list(db.scalars(select(SocialMediaPostDB).where(SocialMediaPostDB.world_id == world_id, SocialMediaPostDB.game_date == game_date, SocialMediaPostDB.is_viral)).all())
 
     for post in viral_posts:
-        wrestler = db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == post.wrestler_id,
-        ).first()
+        wrestler = db.get(GameWrestlerDB, post.wrestler_id)
         if not wrestler:
             continue
 
@@ -361,16 +318,10 @@ def generate_social_media_news(db: Session, world_id: str, game_date: str):
 
 def generate_life_event_news(db: Session, world_id: str, game_date: str):
     """Generate news from public life events."""
-    public_events = db.query(LifeEventDB).filter(
-        LifeEventDB.world_id == world_id,
-        LifeEventDB.game_date == game_date,
-        LifeEventDB.is_public,
-    ).all()
+    public_events = list(db.scalars(select(LifeEventDB).where(LifeEventDB.world_id == world_id, LifeEventDB.game_date == game_date, LifeEventDB.is_public)).all())
 
     for event in public_events:
-        wrestler = db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == event.wrestler_id,
-        ).first()
+        wrestler = db.get(GameWrestlerDB, event.wrestler_id)
         if not wrestler:
             continue
 

@@ -24,7 +24,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import or_
+from sqlalchemy import or_, func, select
 from sqlalchemy.orm import Session, selectinload
 
 from game_service import league_clock, llm_policy
@@ -66,7 +66,7 @@ def _mark(player: PlayerDB, tick) -> None:
 
 def mark_seen_for(db: Session, world_id: str, tick: int, user_id: str) -> None:
     """Mark the user's player in this world as caught up to ``tick``, if they have one."""
-    player = db.query(PlayerDB).filter(PlayerDB.world_id == world_id, PlayerDB.user_id == user_id).one_or_none()
+    player = db.scalars(select(PlayerDB).where(PlayerDB.world_id == world_id, PlayerDB.user_id == user_id)).one_or_none()
     if player is not None:
         _mark(player, tick)
 
@@ -75,7 +75,7 @@ def _names(db: Session, ids) -> Dict[str, str]:
     ids = {i for i in ids if i}
     if not ids:
         return {}
-    return dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(GameWrestlerDB.id.in_(ids)).all())
+    return dict(list(db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.id.in_(ids))).all()))
 
 
 def _money(amount: Optional[float]) -> str:
@@ -83,10 +83,7 @@ def _money(amount: Optional[float]) -> str:
 
 
 def _show_lines(db: Session, world_id: str, federation_id: str, since: str, until: str) -> List[str]:
-    shows = db.query(ShowDB).filter(
-        ShowDB.world_id == world_id, ShowDB.federation_id == federation_id,
-        ShowDB.is_completed.is_(True), ShowDB.game_date > since, ShowDB.game_date <= until,
-    ).order_by(ShowDB.game_date, ShowDB.id).all()
+    shows = list(db.scalars(select(ShowDB).where(ShowDB.world_id == world_id, ShowDB.federation_id == federation_id, ShowDB.is_completed.is_(True), ShowDB.game_date > since, ShowDB.game_date <= until).order_by(ShowDB.game_date, ShowDB.id)).all())
     lines = []
     for show in shows:
         parts = [f"{show.name} on {show.game_date}"]
@@ -99,15 +96,7 @@ def _show_lines(db: Session, world_id: str, federation_id: str, since: str, unti
 
 
 def _match_lines(db: Session, world_id: str, wrestler_id: str, since: str, until: str) -> List[str]:
-    rows = db.query(MatchDB, ShowDB, MatchParticipantDB).options(selectinload(MatchDB.participants)).join(
-        ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id,
-    ).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).join(
-        MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id,
-    ).filter(
-        MatchDB.world_id == world_id, MatchDB.is_completed.is_(True),
-        MatchParticipantDB.wrestler_id == wrestler_id, MatchParticipantDB.role == "competitor",
-        ShowDB.game_date > since, ShowDB.game_date <= until,
-    ).order_by(ShowDB.game_date, MatchDB.id).all()
+    rows = list(db.execute(select(MatchDB, ShowDB, MatchParticipantDB).options(selectinload(MatchDB.participants)).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id).where(MatchDB.world_id == world_id, MatchDB.is_completed.is_(True), MatchParticipantDB.wrestler_id == wrestler_id, MatchParticipantDB.role == "competitor", ShowDB.game_date > since, ShowDB.game_date <= until).order_by(ShowDB.game_date, MatchDB.id)).all())
     opponents: Dict[str, List[str]] = {}
     for match, _show, participant in rows:
         opponents[match.id] = [
@@ -131,18 +120,8 @@ def _match_lines(db: Session, world_id: str, wrestler_id: str, since: str, until
 
 
 def _lost_lines(db: Session, world_id: str, federation_id: str, since: str, until: str) -> List[str]:
-    renewals = db.query(ContractRenewalDB).filter(
-        ContractRenewalDB.world_id == world_id, ContractRenewalDB.federation_id == federation_id,
-        ContractRenewalDB.status.in_(("walked", "lapsed")),
-        ContractRenewalDB.closed_date > since, ContractRenewalDB.closed_date <= until,
-    ).order_by(ContractRenewalDB.closed_date, ContractRenewalDB.id).all()
-    offers = db.query(TalentOfferDB).filter(
-        TalentOfferDB.world_id == world_id, TalentOfferDB.federation_id == federation_id,
-        TalentOfferDB.status.in_(("rejected", "expired")),
-        or_(TalentOfferDB.expires_date.is_(None), TalentOfferDB.expires_date > since),
-        TalentOfferDB.offered_date <= until,
-        or_(TalentOfferDB.offered_date > since, TalentOfferDB.expires_date <= until),
-    ).order_by(TalentOfferDB.offered_date, TalentOfferDB.id).all()
+    renewals = list(db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.world_id == world_id, ContractRenewalDB.federation_id == federation_id, ContractRenewalDB.status.in_(("walked", "lapsed")), ContractRenewalDB.closed_date > since, ContractRenewalDB.closed_date <= until).order_by(ContractRenewalDB.closed_date, ContractRenewalDB.id)).all())
+    offers = list(db.scalars(select(TalentOfferDB).where(TalentOfferDB.world_id == world_id, TalentOfferDB.federation_id == federation_id, TalentOfferDB.status.in_(("rejected", "expired")), or_(TalentOfferDB.expires_date.is_(None), TalentOfferDB.expires_date > since), TalentOfferDB.offered_date <= until, or_(TalentOfferDB.offered_date > since, TalentOfferDB.expires_date <= until)).order_by(TalentOfferDB.offered_date, TalentOfferDB.id)).all())
     names = _names(db, [r.wrestler_id for r in renewals] + [o.wrestler_id for o in offers])
     lines = []
     for row in renewals:
@@ -162,19 +141,9 @@ def _waiting_lines(db: Session, world_id: str, player: PlayerDB, today: str) -> 
     lines = []
     if player.federation_id:
         fed_id = player.federation_id
-        renewals = db.query(ContractRenewalDB).filter(
-            ContractRenewalDB.world_id == world_id, ContractRenewalDB.federation_id == fed_id,
-            ContractRenewalDB.status.in_(RENEWAL_YOUR_MOVE),
-        ).order_by(ContractRenewalDB.deadline, ContractRenewalDB.id).all()
-        requests = db.query(WrestlerIntentDB).filter(
-            WrestlerIntentDB.world_id == world_id, WrestlerIntentDB.federation_id == fed_id,
-            WrestlerIntentDB.status == "pending",
-        ).count()
-        promises = db.query(BackstageTalkDB).filter(
-            BackstageTalkDB.world_id == world_id, BackstageTalkDB.federation_id == fed_id,
-            BackstageTalkDB.promise_status == "open",
-            BackstageTalkDB.promise_deadline <= _date_plus(today, PROMISE_SOON_DAYS),
-        ).order_by(BackstageTalkDB.promise_deadline, BackstageTalkDB.id).all()
+        renewals = list(db.scalars(select(ContractRenewalDB).where(ContractRenewalDB.world_id == world_id, ContractRenewalDB.federation_id == fed_id, ContractRenewalDB.status.in_(RENEWAL_YOUR_MOVE)).order_by(ContractRenewalDB.deadline, ContractRenewalDB.id)).all())
+        requests = (db.scalar(select(func.count()).select_from(WrestlerIntentDB).where(WrestlerIntentDB.world_id == world_id, WrestlerIntentDB.federation_id == fed_id, WrestlerIntentDB.status == "pending")) or 0)
+        promises = list(db.scalars(select(BackstageTalkDB).where(BackstageTalkDB.world_id == world_id, BackstageTalkDB.federation_id == fed_id, BackstageTalkDB.promise_status == "open", BackstageTalkDB.promise_deadline <= _date_plus(today, PROMISE_SOON_DAYS)).order_by(BackstageTalkDB.promise_deadline, BackstageTalkDB.id)).all())
         names = _names(db, [r.wrestler_id for r in renewals] + [p.wrestler_id for p in promises])
         for row in renewals:
             what = "answered your offer" if row.status == "countered" else "is ready to talk about a new deal"
@@ -185,12 +154,7 @@ def _waiting_lines(db: Session, world_id: str, player: PlayerDB, today: str) -> 
             what = "a title shot" if talk.promise_kind == "title_shot" else "a match"
             lines.append(f"You promised {names.get(talk.wrestler_id, 'a wrestler')} {what} by {talk.promise_deadline}.")
     if player.wrestler_id:
-        offers = db.query(TalentOfferDB, GameFederationDB.name).join(
-            GameFederationDB, GameFederationDB.id == TalentOfferDB.federation_id,
-        ).filter(
-            TalentOfferDB.world_id == world_id, TalentOfferDB.wrestler_id == player.wrestler_id,
-            TalentOfferDB.status == "pending",
-        ).order_by(TalentOfferDB.offered_date, TalentOfferDB.id).all()
+        offers = list(db.execute(select(TalentOfferDB, GameFederationDB.name).join(GameFederationDB, GameFederationDB.id == TalentOfferDB.federation_id).where(TalentOfferDB.world_id == world_id, TalentOfferDB.wrestler_id == player.wrestler_id, TalentOfferDB.status == "pending").order_by(TalentOfferDB.offered_date, TalentOfferDB.id)).all())
         for offer, fed_name in offers:
             until = f", open until {offer.expires_date}" if offer.expires_date else ""
             lines.append(f"{fed_name} offered you {_money(offer.salary_offered)} a week{until}.")
@@ -198,11 +162,7 @@ def _waiting_lines(db: Session, world_id: str, player: PlayerDB, today: str) -> 
 
 
 def _rival_lines(db: Session, world_id: str, mine: set, since_tick: int, until_tick: int) -> List[str]:
-    logs = db.query(GameNarrativeLogDB).filter(
-        GameNarrativeLogDB.world_id == world_id,
-        GameNarrativeLogDB.tick > since_tick, GameNarrativeLogDB.tick <= until_tick,
-        GameNarrativeLogDB.importance >= RIVAL_IMPORTANCE,
-    ).order_by(GameNarrativeLogDB.importance.desc(), GameNarrativeLogDB.tick.desc(), GameNarrativeLogDB.id).all()
+    logs = list(db.scalars(select(GameNarrativeLogDB).where(GameNarrativeLogDB.world_id == world_id, GameNarrativeLogDB.tick > since_tick, GameNarrativeLogDB.tick <= until_tick, GameNarrativeLogDB.importance >= RIVAL_IMPORTANCE).order_by(GameNarrativeLogDB.importance.desc(), GameNarrativeLogDB.tick.desc(), GameNarrativeLogDB.id)).all())
     lines = []
     for log in logs:
         involved = set(log.involved_entities or [])
@@ -216,9 +176,7 @@ def _mine(db: Session, world_id: str, player: PlayerDB) -> set:
     """The ids a narrative line names when it's about this player."""
     ids = {player.federation_id, player.wrestler_id}
     if player.federation_id:
-        ids |= {wid for (wid,) in db.query(ContractDB.wrestler_id).filter(
-            ContractDB.federation_id == player.federation_id, ContractDB.status == "active",
-        )}
+        ids |= {wid for (wid,) in db.execute(select(ContractDB.wrestler_id).where(ContractDB.federation_id == player.federation_id, ContractDB.status == "active"))}
     ids.discard(None)
     return ids
 

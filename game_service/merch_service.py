@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, GimmickHistoryDB, MerchSalesDB,
 )
+from sqlalchemy import select
 
 ALIGNMENT_APPEAL = {"face": 1.15, "tweener": 1.0, "heel": 0.9}
 FRESH_GIMMICK_DAYS = 90
@@ -55,9 +56,7 @@ def _fresh(db: Session, wrestler: GameWrestlerDB, game_date: Optional[str]) -> b
     """Repackaged in the last few months. A wrestler's first gimmick doesn't count."""
     if not game_date or not (wrestler.gimmick_changes or 0):
         return False
-    gimmick = (db.query(GimmickHistoryDB)
-               .filter(GimmickHistoryDB.wrestler_id == wrestler.id, GimmickHistoryDB.is_active.is_(True))
-               .order_by(GimmickHistoryDB.start_date.desc()).first())
+    gimmick = (db.scalars(select(GimmickHistoryDB).where(GimmickHistoryDB.wrestler_id == wrestler.id, GimmickHistoryDB.is_active.is_(True)).order_by(GimmickHistoryDB.start_date.desc())).first())
     if gimmick is None or not gimmick.start_date:
         return False
     try:
@@ -82,10 +81,7 @@ def appeal(wrestler: GameWrestlerDB, *, fresh: bool = False, champion: bool = Fa
 
 
 def _roster(db: Session, federation_id: str) -> list[tuple[ContractDB, GameWrestlerDB]]:
-    rows = (db.query(ContractDB, GameWrestlerDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id)
-            .filter(ContractDB.federation_id == federation_id, ContractDB.status == "active",
-                    GameWrestlerDB.is_active.is_(True))
-            .order_by(GameWrestlerDB.id).all())
+    rows = (list(db.execute(select(ContractDB, GameWrestlerDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id).where(ContractDB.federation_id == federation_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True)).order_by(GameWrestlerDB.id)).all()))
     seen, out = set(), []
     for contract, wrestler in rows:
         if wrestler.id not in seen:
@@ -95,7 +91,7 @@ def _roster(db: Session, federation_id: str) -> list[tuple[ContractDB, GameWrest
 
 
 def _row(db: Session, fed: GameFederationDB, wrestler_id: str, month: str) -> MerchSalesDB:
-    row = db.query(MerchSalesDB).filter_by(federation_id=fed.id, wrestler_id=wrestler_id, month=month).first()
+    row = db.scalars(select(MerchSalesDB).filter_by(federation_id=fed.id, wrestler_id=wrestler_id, month=month)).first()
     if row is None:
         row = MerchSalesDB(world_id=fed.world_id, federation_id=fed.id, wrestler_id=wrestler_id, month=month,
                            revenue=0.0, cut=0.0, shows=0)
@@ -112,9 +108,7 @@ def after_show(db: Session, fed: GameFederationDB, game_date: str, merch_total: 
     if not roster:
         return 0.0
     worked = set(worked_ids)
-    champions = {c.current_holder_id for c in db.query(ChampionshipDB.current_holder_id).filter(
-        ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active.is_(True),
-        ChampionshipDB.current_holder_id.isnot(None))}
+    champions = {c.current_holder_id for c in db.execute(select(ChampionshipDB.current_holder_id).where(ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active.is_(True), ChampionshipDB.current_holder_id.isnot(None)))}
     weights = [(contract, w, appeal(w, fresh=_fresh(db, w, game_date), champion=w.id in champions,
                                     worked=w.id in worked)) for contract, w in roster]
     total_weight = sum(weight for _, _, weight in weights)
@@ -139,8 +133,7 @@ def after_show(db: Session, fed: GameFederationDB, game_date: str, merch_total: 
 def sellers(db: Session, federation_id: str, months: list[str]) -> list[dict]:
     """The promotion's sellers over these months, best first."""
     totals: dict[str, dict] = {}
-    for row in db.query(MerchSalesDB).filter(MerchSalesDB.federation_id == federation_id,
-                                             MerchSalesDB.month.in_(months)).all():
+    for row in list(db.scalars(select(MerchSalesDB).where(MerchSalesDB.federation_id == federation_id, MerchSalesDB.month.in_(months))).all()):
         t = totals.setdefault(row.wrestler_id, {"wrestler_id": row.wrestler_id, "revenue": 0.0, "cut": 0.0,
                                                 "shows": 0})
         t["revenue"] += row.revenue or 0.0
@@ -148,8 +141,7 @@ def sellers(db: Session, federation_id: str, months: list[str]) -> list[dict]:
         t["shows"] += row.shows or 0
     ranked = sorted(totals.values(), key=lambda t: (-t["revenue"], t["wrestler_id"]))
     grand = sum(t["revenue"] for t in ranked) or 1.0
-    names = {w.id: w.name for w in db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(
-        GameWrestlerDB.id.in_([t["wrestler_id"] for t in ranked]))} if ranked else {}
+    names = {w.id: w.name for w in db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.id.in_([t["wrestler_id"] for t in ranked])))} if ranked else {}
     for rank, t in enumerate(ranked, 1):
         t.update(rank=rank, wrestler=names.get(t["wrestler_id"], "Unknown"),
                  revenue=round(t["revenue"], 2), cut=round(t["cut"], 2),
@@ -198,8 +190,7 @@ def monthly(db: Session, world, game_date: str, log_event: Callable) -> list[str
         return []
     last = month_of((date.fromisoformat(game_date) - timedelta(days=1)).isoformat())
     events = []
-    feds = db.query(GameFederationDB).filter(GameFederationDB.world_id == world.id,
-                                             GameFederationDB.is_active.is_(True)).order_by(GameFederationDB.id).all()
+    feds = list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_active.is_(True)).order_by(GameFederationDB.id)).all())
     for fed in feds:
         top = sellers(db, fed.id, [last])[:TOP_SELLERS_REWARDED]
         for t in top:

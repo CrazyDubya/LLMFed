@@ -24,6 +24,7 @@ from models.game_models import (
     ChampionshipDB, PPVEventDB, BookingVisionDB, GameFederationDB,
     GameWrestlerDB, ShowDB, WorldDB, WrestlerPushDB,
 )
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -58,15 +59,7 @@ PPV_THEMES = [
 
 
 def list_announced_ppvs(db: Session, world: WorldDB) -> list[dict]:
-    events = db.query(PPVEventDB, GameFederationDB.name).join(
-        GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id,
-    ).filter(
-        PPVEventDB.world_id == world.id,
-        GameFederationDB.world_id == world.id,
-        PPVEventDB.scheduled_date >= world.current_game_date,
-        PPVEventDB.show_id.is_(None),
-        PPVEventDB.is_completed.is_(False),
-    ).order_by(PPVEventDB.scheduled_date, PPVEventDB.name, PPVEventDB.id).all()
+    events = list(db.execute(select(PPVEventDB, GameFederationDB.name).join(GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id).where(PPVEventDB.world_id == world.id, GameFederationDB.world_id == world.id, PPVEventDB.scheduled_date >= world.current_game_date, PPVEventDB.show_id.is_(None), PPVEventDB.is_completed.is_(False)).order_by(PPVEventDB.scheduled_date, PPVEventDB.name, PPVEventDB.id)).all())
     cards = {}
     wrestler_ids = set()
     for event, _ in events:
@@ -82,9 +75,7 @@ def list_announced_ppvs(db: Session, world: WorldDB) -> list[dict]:
         for match, _ in card:
             wrestler_ids.update(match["wrestler_ids"])
 
-    names = dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(
-        GameWrestlerDB.world_id == world.id, GameWrestlerDB.id.in_(wrestler_ids),
-    ).all()) if wrestler_ids else {}
+    names = dict(list(db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.world_id == world.id, GameWrestlerDB.id.in_(wrestler_ids))).all())) if wrestler_ids else {}
     return [
         {
             "id": event.id,
@@ -119,14 +110,12 @@ def validate_ppv_announcement(
     validate_show_date(scheduled_date)
     if scheduled_date <= world.current_game_date:
         raise ValueError("PPV date must be after the current game date")
-    announcements = db.query(PPVEventDB.id).filter_by(
+    announcements = select(PPVEventDB.id).filter_by(
         world_id=world.id, federation_id=federation_id, name=name, scheduled_date=scheduled_date,
     )
     if exclude_event_id is not None:
-        announcements = announcements.filter(PPVEventDB.id != exclude_event_id)
-    if announcements.first() or db.query(ShowDB.id).filter_by(
-        world_id=world.id, federation_id=federation_id, name=name, game_date=scheduled_date, show_type="ppv",
-    ).first():
+        announcements = announcements.where(PPVEventDB.id != exclude_event_id)
+    if db.execute(announcements).first() or db.execute(select(ShowDB.id).filter_by(world_id=world.id, federation_id=federation_id, name=name, game_date=scheduled_date, show_type="ppv")).first():
         raise ValueError("A PPV with that name is already scheduled for that date")
     return name
 
@@ -247,14 +236,7 @@ def generate_ppv_calendar(
 def get_next_ppv(db: Session, federation_id: str, current_date: str) -> Optional[PPVEventDB]:
     """Get the next upcoming PPV for a federation."""
     return (
-        db.query(PPVEventDB)
-        .filter(
-            PPVEventDB.federation_id == federation_id,
-            PPVEventDB.scheduled_date > current_date,
-            PPVEventDB.is_completed.is_(False),
-        )
-        .order_by(PPVEventDB.scheduled_date)
-        .first()
+        db.scalars(select(PPVEventDB).where(PPVEventDB.federation_id == federation_id, PPVEventDB.scheduled_date > current_date, PPVEventDB.is_completed.is_(False)).order_by(PPVEventDB.scheduled_date)).first()
     )
 
 
@@ -408,10 +390,7 @@ def plan_ppv_card_from_vision(
     used.update(me.get("wrestler_ids", []))
 
     # Get upper midcard and midcard wrestlers for undercard
-    upper = db.query(WrestlerPushDB).filter(
-        WrestlerPushDB.federation_id == ppv.federation_id,
-        WrestlerPushDB.push_tier.in_(["upper_midcard", "midcard"]),
-    ).all()
+    upper = list(db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == ppv.federation_id, WrestlerPushDB.push_tier.in_(["upper_midcard", "midcard"]))).all())
 
     available = [p.wrestler_id for p in upper if p.wrestler_id not in used]
     random.shuffle(available)
@@ -440,11 +419,7 @@ def rollover_ppv_calendar(
     new_year_start: str,
 ):
     """Generate the new year's PPVs unless its generated crown jewel already exists."""
-    existing_crown_jewel = db.query(PPVEventDB.id).filter(
-        PPVEventDB.federation_id == federation.id,
-        PPVEventDB.scheduled_date.startswith(new_year_start[:5]),
-        PPVEventDB.is_crown_jewel.is_(True),
-    ).first()
+    existing_crown_jewel = db.execute(select(PPVEventDB.id).where(PPVEventDB.federation_id == federation.id, PPVEventDB.scheduled_date.startswith(new_year_start[:5]), PPVEventDB.is_crown_jewel.is_(True))).first()
 
     if existing_crown_jewel is not None:
         return

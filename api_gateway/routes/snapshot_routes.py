@@ -32,6 +32,7 @@ from game_service.world_service import get_player_for_user
 from models.core_models import SnapshotDB
 from models.game_models import PlayerDB
 from models.game_schemas import PlayerOptions
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -175,7 +176,7 @@ def api_list_snapshots(
     else:
         accessible_worlds = [
             player_world_id
-            for (player_world_id,) in db.query(PlayerDB.world_id).filter(PlayerDB.user_id == current_user.user_id)
+            for (player_world_id,) in db.execute(select(PlayerDB.world_id).where(PlayerDB.user_id == current_user.user_id))
         ]
     return [_to_snapshot_meta(snap) for snap in list_snapshots(db, accessible_worlds)]
 

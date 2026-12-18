@@ -25,6 +25,7 @@ from game_service import promo_judge
 from game_service.promo_service import generate_promo
 from game_service.ticker_query_helpers import get_wrestler_federation
 from models.game_models import GameWrestlerDB, PlayerDB, PromoBattleDB, PromoDB, WorldDB
+from sqlalchemy import select, update
 
 logger = logging.getLogger(__name__)
 
@@ -49,15 +50,11 @@ class Side:
 
 
 def _player(db: Session, world_id: str, user_id: str) -> Optional[PlayerDB]:
-    return db.query(PlayerDB).filter(
-        PlayerDB.world_id == world_id, PlayerDB.user_id == user_id, PlayerDB.is_active,
-    ).first()
+    return db.scalars(select(PlayerDB).where(PlayerDB.world_id == world_id, PlayerDB.user_id == user_id, PlayerDB.is_active)).first()
 
 
 def _wrestler(db: Session, world_id: str, wrestler_id: str) -> GameWrestlerDB:
-    w = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == wrestler_id, GameWrestlerDB.world_id == world_id,
-    ).first()
+    w = db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id == wrestler_id, GameWrestlerDB.world_id == world_id)).first()
     if not w:
         raise PromoBattleError("Wrestler not found")
     return w
@@ -65,9 +62,7 @@ def _wrestler(db: Session, world_id: str, wrestler_id: str) -> GameWrestlerDB:
 
 def speakers_for(db: Session, wrestler: GameWrestlerDB) -> List[PlayerDB]:
     """Players who may speak for a wrestler: their own player, or their promoter."""
-    players = db.query(PlayerDB).filter(
-        PlayerDB.world_id == wrestler.world_id, PlayerDB.is_active,
-    ).all()
+    players = list(db.scalars(select(PlayerDB).where(PlayerDB.world_id == wrestler.world_id, PlayerDB.is_active)).all())
     fed = get_wrestler_federation(db, wrestler.id)
     out = []
     for p in players:
@@ -110,9 +105,7 @@ def _claim(db: Session, battle: PromoBattleDB, status: str) -> bool:
     Two requests can both read a battle as open; only one of them wins this
     update, so a battle is settled once even when answers arrive together.
     """
-    claimed = db.query(PromoBattleDB).filter(
-        PromoBattleDB.id == battle.id, PromoBattleDB.status == "open",
-    ).update({PromoBattleDB.status: status}, synchronize_session=False)
+    claimed = db.execute(update(PromoBattleDB).where(PromoBattleDB.id == battle.id, PromoBattleDB.status == "open").values({PromoBattleDB.status: status}).execution_options(synchronize_session=False)).rowcount
     db.refresh(battle)
     return claimed == 1
 
@@ -178,10 +171,7 @@ def start_battle(db: Session, world: WorldDB, user_id: str, challenger_id: str,
         raise PromoBattleError("You don't speak for that wrestler")
     if can_speak_for(db, user_id, opponent):
         raise PromoBattleError("You speak for both wrestlers; pick a rival someone else speaks for")
-    if db.query(PromoBattleDB).filter(
-            PromoBattleDB.world_id == world.id, PromoBattleDB.status == "open",
-            PromoBattleDB.challenger_wrestler_id.in_([challenger_id, opponent_id]),
-            PromoBattleDB.opponent_wrestler_id.in_([challenger_id, opponent_id])).first():
+    if db.scalars(select(PromoBattleDB).where(PromoBattleDB.world_id == world.id, PromoBattleDB.status == "open", PromoBattleDB.challenger_wrestler_id.in_([challenger_id, opponent_id]), PromoBattleDB.opponent_wrestler_id.in_([challenger_id, opponent_id]))).first():
         raise PromoBattleError("These two already have a battle waiting for an answer")
 
     promo = generate_promo(
@@ -235,10 +225,7 @@ def respond(db: Session, world: WorldDB, user_id: str, battle_id: str, content: 
 def expire_battles(db: Session, world: WorldDB) -> List[PromoBattleDB]:
     """Battles nobody answered in time go to the challenger."""
     tick = world.current_tick or 0
-    stale = db.query(PromoBattleDB).filter(
-        PromoBattleDB.world_id == world.id, PromoBattleDB.status == "open",
-        PromoBattleDB.expires_tick <= tick,
-    ).all()
+    stale = list(db.scalars(select(PromoBattleDB).where(PromoBattleDB.world_id == world.id, PromoBattleDB.status == "open", PromoBattleDB.expires_tick <= tick)).all())
     expired = []
     for battle in stale:
         if not _claim(db, battle, "expired"):
@@ -254,9 +241,7 @@ def expire_battles(db: Session, world: WorldDB) -> List[PromoBattleDB]:
 
 
 def get_battle(db: Session, world_id: str, battle_id: str) -> PromoBattleDB:
-    battle = db.query(PromoBattleDB).filter(
-        PromoBattleDB.id == battle_id, PromoBattleDB.world_id == world_id,
-    ).first()
+    battle = db.scalars(select(PromoBattleDB).where(PromoBattleDB.id == battle_id, PromoBattleDB.world_id == world_id)).first()
     if not battle:
         raise PromoBattleError("Promo battle not found")
     return battle
@@ -264,11 +249,11 @@ def get_battle(db: Session, world_id: str, battle_id: str) -> PromoBattleDB:
 
 def list_battles(db: Session, world_id: str, wrestler_id: Optional[str] = None,
                  limit: int = 30) -> List[PromoBattleDB]:
-    q = db.query(PromoBattleDB).filter(PromoBattleDB.world_id == world_id)
+    stmt = select(PromoBattleDB).where(PromoBattleDB.world_id == world_id)
     if wrestler_id:
-        q = q.filter((PromoBattleDB.challenger_wrestler_id == wrestler_id)
-                     | (PromoBattleDB.opponent_wrestler_id == wrestler_id))
-    return q.order_by(PromoBattleDB.created_at.desc()).limit(limit).all()
+        stmt = stmt.where((PromoBattleDB.challenger_wrestler_id == wrestler_id)
+                          | (PromoBattleDB.opponent_wrestler_id == wrestler_id))
+    return list(db.scalars(stmt.order_by(PromoBattleDB.created_at.desc()).limit(limit)).all())
 
 
 def describe(db: Session, battle: PromoBattleDB, user_id: Optional[str] = None) -> Dict:

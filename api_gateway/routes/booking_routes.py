@@ -24,6 +24,7 @@ from game_service.show_service import (
     book_promo_segment as svc_book_promo_segment, book_angle_segment as svc_book_angle_segment, get_show_card, get_card_promo_people,
     remove_segment as svc_remove_segment, reorder_card as svc_reorder_card, save_show_preset,
 )
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ def _handle_value_error(e: ValueError):
 
 def _get_show_or_404(db: Session, show_id: str) -> ShowDB:
     """Fetch a show by ID or raise a 404."""
-    show = db.query(ShowDB).filter(ShowDB.id == show_id).first()
+    show = db.get(ShowDB, show_id)
     if not show:
         raise HTTPException(status_code=404, detail="Show not found")
     return show
@@ -44,7 +45,7 @@ def _get_show_or_404(db: Session, show_id: str) -> ShowDB:
 
 def _get_match_or_404(db: Session, match_id: str) -> MatchDB:
     """Fetch a match by ID or raise a 404."""
-    match = db.query(MatchDB).filter(MatchDB.id == match_id).first()
+    match = db.get(MatchDB, match_id)
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")
     return match
@@ -118,8 +119,8 @@ def _require_booking_federation(db: Session, user: TokenData, federation_id: str
     return fed
 
 
-def _federation_presets(db: Session, federation: GameFederationDB):
-    return db.query(ShowPresetDB).filter(
+def _federation_presets_stmt(federation: GameFederationDB):
+    return select(ShowPresetDB).where(
         ShowPresetDB.world_id == federation.world_id, ShowPresetDB.federation_id == federation.id,
     )
 
@@ -134,7 +135,7 @@ def api_list_venue_markets(
 
 
 def _get_preset_or_404(db: Session, federation: GameFederationDB, preset_id: str) -> ShowPresetDB:
-    preset = _federation_presets(db, federation).filter(ShowPresetDB.id == preset_id).first()
+    preset = db.scalars(_federation_presets_stmt(federation).where(ShowPresetDB.id == preset_id)).first()
     if preset is None:
         raise HTTPException(status_code=404, detail="Show preset not found")
     return preset
@@ -147,7 +148,7 @@ def api_list_show_presets(
     db: Session = Depends(get_db_sync),
 ):
     fed = _require_booking_federation(db, current_user, federation_id)
-    return _federation_presets(db, fed).order_by(ShowPresetDB.name, ShowPresetDB.id).all()
+    return list(db.scalars(_federation_presets_stmt(fed).order_by(ShowPresetDB.name, ShowPresetDB.id)).all())
 
 
 @router.post("/shows/{show_id}/preset", response_model=ShowPresetResponse, status_code=201)
@@ -319,7 +320,7 @@ def api_remove_segment(
     """Remove a booked segment from an upcoming show."""
     show = _get_show_or_404(db, show_id)
     side = _booking_side(db, current_user.user_id, show)
-    segment = db.query(ShowSegmentDB).filter_by(show_id=show_id, id=segment_id).first()
+    segment = db.scalars(select(ShowSegmentDB).filter_by(show_id=show_id, id=segment_id)).first()
     if segment is not None and promoter_deal_service.joint_deal(db, show.id) is not None:
         booked_by = segment.booked_by_federation_id or show.federation_id
         if booked_by != side:

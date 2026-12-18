@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 
 from models.core_models import PlayerDB, WorldDB, WorldInviteDB, WorldSpectatorDB
+from sqlalchemy import delete, select, update
 
 DEFAULT_EXPIRY_DAYS = 7
 MAX_EXPIRY_DAYS = 30
@@ -56,13 +57,11 @@ def create_invite(
 
 
 def list_invites(db: Session, world_id: str) -> list[WorldInviteDB]:
-    return db.query(WorldInviteDB).filter(WorldInviteDB.world_id == world_id).order_by(
-        WorldInviteDB.created_at.desc(), WorldInviteDB.id,
-    ).all()
+    return list(db.scalars(select(WorldInviteDB).where(WorldInviteDB.world_id == world_id).order_by(WorldInviteDB.created_at.desc(), WorldInviteDB.id)).all())
 
 
 def revoke_invite(db: Session, world_id: str, invite_id: str) -> WorldInviteDB:
-    invite = db.query(WorldInviteDB).filter_by(id=invite_id, world_id=world_id).first()
+    invite = db.scalars(select(WorldInviteDB).filter_by(id=invite_id, world_id=world_id)).first()
     if invite is None:
         raise ValueError("Invite not found")
     if invite.revoked_at is None:
@@ -85,14 +84,14 @@ def find_by_code(db: Session, code: str) -> WorldInviteDB | None:
     code = (code or "").strip()
     if not code:
         return None
-    return db.query(WorldInviteDB).filter_by(code=code).first()
+    return db.scalars(select(WorldInviteDB).filter_by(code=code)).first()
 
 
 def standing(db: Session, world: WorldDB, user_id: str) -> str | None:
     """Where this user already stands in a world: host, player, watching, or not in it."""
     if is_host(world, user_id):
         return "host"
-    if db.query(PlayerDB.id).filter_by(world_id=world.id, user_id=user_id).first():
+    if db.execute(select(PlayerDB.id).filter_by(world_id=world.id, user_id=user_id)).first():
         return "player"
     if is_watching(db, world.id, user_id):
         return "watching"
@@ -102,7 +101,7 @@ def standing(db: Session, world: WorldDB, user_id: str) -> str | None:
 def _redeem(db: Session, world: WorldDB, code: str | None, role: str = PLAY) -> None:
     if not code:
         raise InviteError("This world is invite-only. Ask its host for an invite code.")
-    invite = db.query(WorldInviteDB).filter_by(code=code.strip(), world_id=world.id).first()
+    invite = db.scalars(select(WorldInviteDB).filter_by(code=code.strip(), world_id=world.id)).first()
     if invite is None:
         raise InviteError("That invite code isn't for this world.")
     if (invite.role or PLAY) != role:
@@ -118,11 +117,7 @@ def _redeem(db: Session, world: WorldDB, code: str | None, role: str = PLAY) -> 
             "expired": "That invite has expired.",
         }[state])
     # Count the use in one statement, so two people can't share the last use.
-    claimed = db.query(WorldInviteDB).filter(
-        WorldInviteDB.id == invite.id,
-        WorldInviteDB.uses < WorldInviteDB.max_uses,
-        WorldInviteDB.revoked_at.is_(None),
-    ).update({WorldInviteDB.uses: WorldInviteDB.uses + 1}, synchronize_session=False)
+    claimed = db.execute(update(WorldInviteDB).where(WorldInviteDB.id == invite.id, WorldInviteDB.uses < WorldInviteDB.max_uses, WorldInviteDB.revoked_at.is_(None)).values({WorldInviteDB.uses: WorldInviteDB.uses + 1}).execution_options(synchronize_session=False)).rowcount
     if claimed != 1:
         raise InviteError("That invite has already been used.")
 
@@ -133,7 +128,7 @@ def check_join(db: Session, world: WorldDB, user_id: str, invite_code: str | Non
     A world nobody has joined yet has no host: the first person in becomes it.
     """
     if world.host_user_id is None:
-        has_players = db.query(PlayerDB.id).filter(PlayerDB.world_id == world.id).first()
+        has_players = db.execute(select(PlayerDB.id).where(PlayerDB.world_id == world.id)).first()
         if not has_players:
             world.host_user_id = user_id
             return
@@ -144,9 +139,9 @@ def check_join(db: Session, world: WorldDB, user_id: str, invite_code: str | Non
 
 def watch(db: Session, world: WorldDB, user_id: str, invite_code: str | None) -> WorldSpectatorDB:
     """Start watching a world with a watch invite. The host and its players are already in it."""
-    if is_host(world, user_id) or db.query(PlayerDB.id).filter_by(world_id=world.id, user_id=user_id).first():
+    if is_host(world, user_id) or db.execute(select(PlayerDB.id).filter_by(world_id=world.id, user_id=user_id)).first():
         raise ValueError("You're already in this world.")
-    if db.query(WorldSpectatorDB.id).filter_by(world_id=world.id, user_id=user_id).first():
+    if db.execute(select(WorldSpectatorDB.id).filter_by(world_id=world.id, user_id=user_id)).first():
         raise ValueError("You're already watching this world.")
     _redeem(db, world, invite_code, WATCH)
     spectator = WorldSpectatorDB(world_id=world.id, user_id=user_id)
@@ -156,17 +151,13 @@ def watch(db: Session, world: WorldDB, user_id: str, invite_code: str | None) ->
 
 
 def spectators(db: Session, world_id: str) -> list[WorldSpectatorDB]:
-    return db.query(WorldSpectatorDB).filter_by(world_id=world_id).order_by(
-        WorldSpectatorDB.created_at, WorldSpectatorDB.id,
-    ).all()
+    return list(db.scalars(select(WorldSpectatorDB).filter_by(world_id=world_id).order_by(WorldSpectatorDB.created_at, WorldSpectatorDB.id)).all())
 
 
 def is_watching(db: Session, world_id: str, user_id: str) -> bool:
-    return db.query(WorldSpectatorDB.id).filter_by(world_id=world_id, user_id=user_id).first() is not None
+    return db.execute(select(WorldSpectatorDB.id).filter_by(world_id=world_id, user_id=user_id)).first() is not None
 
 
 def stop_watching(db: Session, world_id: str, user_id: str) -> bool:
     """Remove a watcher. True if they were watching."""
-    return db.query(WorldSpectatorDB).filter_by(world_id=world_id, user_id=user_id).delete(
-        synchronize_session=False,
-    ) == 1
+    return db.execute(delete(WorldSpectatorDB).filter_by(world_id=world_id, user_id=user_id).execution_options(synchronize_session=False)).rowcount == 1

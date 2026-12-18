@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from models.core_models import WorldDB
 from models.game_models import ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, ShowDB
+from sqlalchemy import select
 
 MAX_LOOKUPS = 4
 FAN_REVIEW_CHARS = 240
@@ -52,13 +53,11 @@ def _mentions(text: str, name: Optional[str]) -> bool:
 
 
 def _world_wrestlers(db: Session, world_id: str) -> List[GameWrestlerDB]:
-    return db.query(GameWrestlerDB).filter(GameWrestlerDB.world_id == world_id,
-                                           GameWrestlerDB.is_active.isnot(False)).all()
+    return list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active.isnot(False))).all())
 
 
 def _world_titles(db: Session, world_id: str) -> List[ChampionshipDB]:
-    return db.query(ChampionshipDB).filter(ChampionshipDB.world_id == world_id,
-                                           ChampionshipDB.is_active.isnot(False)).all()
+    return list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.world_id == world_id, ChampionshipDB.is_active.isnot(False))).all())
 
 
 def _by_name(rows: Iterable, name: str):
@@ -144,8 +143,7 @@ def ai_picks(db: Session, world: WorldDB, question: str, feature: str) -> List[P
 # ---------------------------------------------------------------------------
 
 def _own_roster_ids(db: Session, fed_id: str) -> set:
-    return {c.wrestler_id for c in db.query(ContractDB.wrestler_id).filter(
-        ContractDB.federation_id == fed_id, ContractDB.status == "active")}
+    return {c.wrestler_id for c in db.execute(select(ContractDB.wrestler_id).where(ContractDB.federation_id == fed_id, ContractDB.status == "active"))}
 
 
 def _wrestler(db: Session, world: WorldDB, fed: GameFederationDB, wrestler_id: str) -> Dict[str, Any]:
@@ -192,8 +190,7 @@ def _own_wrestler_lines(db: Session, world: WorldDB, fed: GameFederationDB, w: G
         back = f", back {w.injury_return_date}" if w.injury_return_date else ""
         detail = injuries.describe(injury) if injury.get("severity") else None
         lines.append(f"Injured{': ' + detail if detail else ''}{back}.")
-    contract = db.query(ContractDB).filter(ContractDB.federation_id == fed.id, ContractDB.wrestler_id == w.id,
-                                           ContractDB.status == "active").first()
+    contract = db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.wrestler_id == w.id, ContractDB.status == "active")).first()
     if contract and contract.end_date:
         lines.append(f"Contract ends {contract.end_date}, ${contract.salary_weekly or 0:,.0f} a week.")
     rank = merch_service.seller_rank(db, fed.id, w.id, world.current_game_date) if world.current_game_date else None
@@ -244,9 +241,7 @@ def _rivals(db: Session, world: WorldDB, fed: GameFederationDB, viewer_user_id: 
         avg = f"average show {p['average_rating']:.1f}" if p["average_rating"] is not None else "no rated shows"
         lines.append(f"{p['name']}: market share {p['market_share'] * 100:.0f}%, momentum {p['momentum']}, "
                      f"{avg} over {board['weeks']} weeks, {p['weeks_won']} weeks won.")
-        stars = (db.query(GameWrestlerDB.name).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id)
-                 .filter(ContractDB.federation_id == p["federation_id"], ContractDB.status == "active")
-                 .order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.name).limit(3).all())
+        stars = (list(db.execute(select(GameWrestlerDB.name).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == p["federation_id"], ContractDB.status == "active").order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.name).limit(3)).all()))
         if stars:
             lines.append(f"{p['name']}'s biggest names: {', '.join(n for (n,) in stars)}.")
     for h in board["head_to_head"]:
@@ -263,18 +258,15 @@ def _fans(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
     from models.game_models import WorldNewsDB
     from models.show_models import MatchDB, ShowSegmentDB
     lines = []
-    reviews = (db.query(WorldNewsDB).filter(WorldNewsDB.world_id == world.id, WorldNewsDB.category == "fan_review")
-               .order_by(WorldNewsDB.game_date.desc(), WorldNewsDB.id.desc()).limit(20).all())
+    reviews = (list(db.scalars(select(WorldNewsDB).where(WorldNewsDB.world_id == world.id, WorldNewsDB.category == "fan_review").order_by(WorldNewsDB.game_date.desc(), WorldNewsDB.id.desc()).limit(20)).all()))
     mine = next((r for r in reviews if fed.id in (r.related_entities or [])), None)
     if mine:
         first = (mine.body or "").split("\n\n")[0]
         lines.append(f"Latest fan review ({mine.game_date}): {first[:FAN_REVIEW_CHARS]}")
-    shows = [s for (s,) in db.query(ShowDB.id).filter(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(True))
-             .order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).limit(3)]
+    shows = [s for (s,) in db.execute(select(ShowDB.id).where(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(True)).order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).limit(3))]
     if shows:
         reactions, notes = Counter(), Counter()
-        for (match_notes,) in (db.query(MatchDB.notes).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
-                               .filter(ShowSegmentDB.show_id.in_(shows)).all()):
+        for (match_notes,) in (list(db.execute(select(MatchDB.notes).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).where(ShowSegmentDB.show_id.in_(shows))).all())):
             crowd = (match_notes or {}).get("crowd") if isinstance(match_notes, dict) else None
             if crowd:
                 reactions[crowd.get("reaction") or "mixed"] += 1

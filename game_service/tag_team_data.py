@@ -9,6 +9,7 @@ import random
 from sqlalchemy.orm import Session
 
 from models.game_models import GameWrestlerDB, WrestlerStatsDB, TagTeamDB
+from sqlalchemy import select
 
 
 TAG_TEAM_NAMES = {
@@ -76,17 +77,15 @@ def generate_tag_team_name(
 
     Returns (team_name, finisher_name).
     """
-    stats1 = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == w1.id).first()
-    stats2 = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == w2.id).first()
+    stats1 = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == w1.id)).first()
+    stats2 = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == w2.id)).first()
 
     cat1, cat2 = _classify_style(stats1), _classify_style(stats2)
     pool_key = cat1 if cat1 == cat2 else "mixed"
 
     # Pick from pool, avoiding names already used in this world
     existing_names = {
-        t.name for t in db.query(TagTeamDB).filter(
-            TagTeamDB.world_id == world_id
-        ).all()
+        t.name for t in list(db.scalars(select(TagTeamDB).where(TagTeamDB.world_id == world_id)).all())
     }
     pool = [n for n in TAG_TEAM_NAMES.get(pool_key, []) if n not in existing_names]
     if not pool:

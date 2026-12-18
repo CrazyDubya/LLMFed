@@ -31,6 +31,7 @@ from models.game_models import (
     ChampionshipDB, ContractDB, ContractRenewalDB, GameFederationDB, GameWrestlerDB, MatchParticipantDB,
     PlayerDB, PromoterDealDB, ShowDB, ShowSegmentDB, WorldDB,
 )
+from sqlalchemy import func, select
 
 KINDS = ("loan", "trade", "supershow")
 # A trade or loan that both promoters said yes to can wait on the host (league rules' veto).
@@ -67,23 +68,16 @@ def player_federation(db: Session, world_id: str, federation_id: Optional[str]) 
     """The federation, if it is active, player-run and in this world."""
     if not federation_id:
         return None
-    fed = db.query(GameFederationDB).filter_by(id=federation_id, world_id=world_id).first()
+    fed = db.scalars(select(GameFederationDB).filter_by(id=federation_id, world_id=world_id)).first()
     if fed is None or fed.is_npc or not fed.is_active:
         return None
-    runner = db.query(PlayerDB).filter(
-        PlayerDB.world_id == world_id, PlayerDB.federation_id == fed.id,
-        PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True),
-    ).first()
+    runner = db.scalars(select(PlayerDB).where(PlayerDB.world_id == world_id, PlayerDB.federation_id == fed.id, PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True))).first()
     return fed if runner else None
 
 
 def partners(db: Session, world_id: str, federation_id: str) -> List[GameFederationDB]:
     """Other player-run promotions in the world, by name."""
-    rows = db.query(GameFederationDB).join(PlayerDB, PlayerDB.federation_id == GameFederationDB.id).filter(
-        GameFederationDB.world_id == world_id, GameFederationDB.id != federation_id,
-        GameFederationDB.is_active.is_(True), GameFederationDB.is_npc.is_(False),
-        PlayerDB.world_id == world_id, PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True),
-    ).order_by(GameFederationDB.name, GameFederationDB.id).all()
+    rows = list(db.scalars(select(GameFederationDB).join(PlayerDB, PlayerDB.federation_id == GameFederationDB.id).where(GameFederationDB.world_id == world_id, GameFederationDB.id != federation_id, GameFederationDB.is_active.is_(True), GameFederationDB.is_npc.is_(False), PlayerDB.world_id == world_id, PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True)).order_by(GameFederationDB.name, GameFederationDB.id)).all())
     return list({fed.id: fed for fed in rows}.values())
 
 
@@ -96,9 +90,7 @@ def deal_wrestler_ids(deal: PromoterDealDB) -> List[str]:
 
 def _in_open_deals(db: Session, world_id: str, exclude_deal_id: Optional[str] = None) -> Set[str]:
     ids: Set[str] = set()
-    for deal in db.query(PromoterDealDB).filter(
-        PromoterDealDB.world_id == world_id, PromoterDealDB.status.in_(OPEN),
-    ):
+    for deal in db.scalars(select(PromoterDealDB).where(PromoterDealDB.world_id == world_id, PromoterDealDB.status.in_(OPEN))):
         if deal.id != exclude_deal_id:
             ids.update(deal_wrestler_ids(deal))
     return ids
@@ -108,28 +100,21 @@ def _champions(db: Session, world_id: str, wrestler_ids: Iterable[str]) -> Set[s
     ids = list(wrestler_ids)
     if not ids:
         return set()
-    return {row[0] for row in db.query(ChampionshipDB.current_holder_id).filter(
-        ChampionshipDB.world_id == world_id, ChampionshipDB.current_holder_id.in_(ids),
-    )}
+    return {row[0] for row in db.execute(select(ChampionshipDB.current_holder_id).where(ChampionshipDB.world_id == world_id, ChampionshipDB.current_holder_id.in_(ids)))}
 
 
 def _player_run(db: Session, world_id: str, wrestler_ids: Iterable[str]) -> Set[str]:
     ids = list(wrestler_ids)
     if not ids:
         return set()
-    return {row[0] for row in db.query(PlayerDB.wrestler_id).filter(
-        PlayerDB.world_id == world_id, PlayerDB.wrestler_id.in_(ids), PlayerDB.is_active.is_(True),
-    )}
+    return {row[0] for row in db.execute(select(PlayerDB.wrestler_id).where(PlayerDB.world_id == world_id, PlayerDB.wrestler_id.in_(ids), PlayerDB.is_active.is_(True)))}
 
 
 def _in_talks(db: Session, world_id: str, wrestler_ids: Iterable[str]) -> Set[str]:
     ids = list(wrestler_ids)
     if not ids:
         return set()
-    return {row[0] for row in db.query(ContractRenewalDB.wrestler_id).filter(
-        ContractRenewalDB.world_id == world_id, ContractRenewalDB.wrestler_id.in_(ids),
-        ContractRenewalDB.status.in_(RENEWAL_OPEN),
-    )}
+    return {row[0] for row in db.execute(select(ContractRenewalDB.wrestler_id).where(ContractRenewalDB.world_id == world_id, ContractRenewalDB.wrestler_id.in_(ids), ContractRenewalDB.status.in_(RENEWAL_OPEN)))}
 
 
 def _booked_ahead(db: Session, world_id: str, wrestler_ids: Iterable[str]) -> Set[str]:
@@ -137,26 +122,21 @@ def _booked_ahead(db: Session, world_id: str, wrestler_ids: Iterable[str]) -> Se
     ids = list(wrestler_ids)
     if not ids:
         return set()
-    return {row[0] for row in db.query(MatchParticipantDB.wrestler_id).join(
-        ShowSegmentDB, ShowSegmentDB.match_id == MatchParticipantDB.match_id,
-    ).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).filter(
-        ShowDB.world_id == world_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
-        MatchParticipantDB.wrestler_id.in_(ids),
-    )}
+    return {row[0] for row in db.execute(select(MatchParticipantDB.wrestler_id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchParticipantDB.match_id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(ShowDB.world_id == world_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False), MatchParticipantDB.wrestler_id.in_(ids)))}
 
 
 def _home_contracts(db: Session, world_id: str, federation_id: str,
                     wrestler_ids: Optional[Sequence[str]] = None) -> List[tuple]:
-    query = db.query(ContractDB, GameWrestlerDB).join(
+    stmt = select(ContractDB, GameWrestlerDB).join(
         GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id,
-    ).filter(
+    ).where(
         ContractDB.world_id == world_id, ContractDB.federation_id == federation_id,
         ContractDB.status == "active", ContractDB.loan_deal_id.is_(None),
         GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active.is_(True),
     )
     if wrestler_ids is not None:
-        query = query.filter(GameWrestlerDB.id.in_(list(wrestler_ids)))
-    return query.order_by(GameWrestlerDB.name, GameWrestlerDB.id).all()
+        stmt = stmt.where(GameWrestlerDB.id.in_(list(wrestler_ids)))
+    return list(db.execute(stmt.order_by(GameWrestlerDB.name, GameWrestlerDB.id)).all())
 
 
 def _blockers(db: Session, world_id: str, wrestler_ids: Sequence[str],
@@ -314,30 +294,30 @@ def propose_trade(db: Session, world: WorldDB, proposer_id: str, partner_id: str
 
 def open_supershow(db: Session, show_id: str, exclude_deal_id: Optional[str] = None) -> Optional[PromoterDealDB]:
     """The open supershow deal on this show, if any."""
-    query = db.query(PromoterDealDB).filter(
+    stmt = select(PromoterDealDB).where(
         PromoterDealDB.show_id == show_id, PromoterDealDB.kind == "supershow", PromoterDealDB.status.in_(OPEN),
     )
     if exclude_deal_id:
-        query = query.filter(PromoterDealDB.id != exclude_deal_id)
-    return query.first()
+        stmt = stmt.where(PromoterDealDB.id != exclude_deal_id)
+    return db.scalars(stmt).first()
 
 
 def joint_deal(db: Session, show_id: str) -> Optional[PromoterDealDB]:
     """The accepted supershow deal that makes this a joint show, if any."""
-    return db.query(PromoterDealDB).filter(
-        PromoterDealDB.show_id == show_id, PromoterDealDB.kind == "supershow", PromoterDealDB.status == "active",
-    ).first()
+    return db.scalars(select(PromoterDealDB).where(PromoterDealDB.show_id == show_id, PromoterDealDB.kind == "supershow", PromoterDealDB.status == "active")).first()
 
 
 def segments_booked(db: Session, show: ShowDB, federation_id: str) -> int:
     """Segments on the card booked by this side. Unmarked segments are the host's."""
-    query = db.query(ShowSegmentDB).filter(ShowSegmentDB.show_id == show.id, ShowSegmentDB.slot.is_(None))
+    stmt = select(func.count()).select_from(ShowSegmentDB).where(
+        ShowSegmentDB.show_id == show.id, ShowSegmentDB.slot.is_(None),
+    )
     if federation_id == show.federation_id:
-        query = query.filter((ShowSegmentDB.booked_by_federation_id.is_(None))
-                             | (ShowSegmentDB.booked_by_federation_id == federation_id))
+        stmt = stmt.where((ShowSegmentDB.booked_by_federation_id.is_(None))
+                          | (ShowSegmentDB.booked_by_federation_id == federation_id))
     else:
-        query = query.filter(ShowSegmentDB.booked_by_federation_id == federation_id)
-    return query.count()
+        stmt = stmt.where(ShowSegmentDB.booked_by_federation_id == federation_id)
+    return db.scalar(stmt) or 0
 
 
 def booking_room(db: Session, show: ShowDB, federation_id: str) -> None:
@@ -437,14 +417,14 @@ def _record(db: Session, world: WorldDB, contract: ContractDB, field: str, old, 
 def _leave_vision(db: Session, federation_id: str, wrestler_id: str, game_date: str) -> None:
     from game_service.booking_vision_service import adapt_vision_for_departure
     from models.game_models import BookingVisionDB
-    vision = db.query(BookingVisionDB).filter(BookingVisionDB.federation_id == federation_id).first()
+    vision = db.scalars(select(BookingVisionDB).where(BookingVisionDB.federation_id == federation_id)).first()
     if vision:
         adapt_vision_for_departure(db, vision, wrestler_id, game_date)
 
 
 def _feds(db: Session, deal: PromoterDealDB) -> tuple:
-    proposer = db.query(GameFederationDB).filter_by(id=deal.proposer_federation_id).with_for_update().one()
-    partner = db.query(GameFederationDB).filter_by(id=deal.partner_federation_id).with_for_update().one()
+    proposer = db.scalars(select(GameFederationDB).filter_by(id=deal.proposer_federation_id).with_for_update()).one()
+    partner = db.scalars(select(GameFederationDB).filter_by(id=deal.partner_federation_id).with_for_update()).one()
     return proposer, partner
 
 
@@ -624,19 +604,13 @@ def _settle_supershow(db: Session, deal: PromoterDealDB, game_date: str, private
 def process_deals(db: Session, world: WorldDB, game_date: str, log_event: Callable,
                   private_event: Callable) -> None:
     """Let unanswered offers lapse and bring loaned wrestlers home. Runs before contracts expire."""
-    for deal in db.query(PromoterDealDB).filter(
-        PromoterDealDB.world_id == world.id, PromoterDealDB.status == "proposed",
-        PromoterDealDB.respond_by <= game_date,
-    ).order_by(PromoterDealDB.respond_by, PromoterDealDB.id).all():
+    for deal in list(db.scalars(select(PromoterDealDB).where(PromoterDealDB.world_id == world.id, PromoterDealDB.status == "proposed", PromoterDealDB.respond_by <= game_date).order_by(PromoterDealDB.respond_by, PromoterDealDB.id)).all()):
         _close(deal, "expired", game_date, "No answer in time.")
         partner = db.get(GameFederationDB, deal.partner_federation_id)
         private_event(f"[DEAL] Your {deal.kind} offer to {_fed_name(partner)} lapsed with no answer.",
                       federation_ids=[deal.proposer_federation_id])
 
-    for deal in db.query(PromoterDealDB).filter(
-        PromoterDealDB.world_id == world.id, PromoterDealDB.status == "awaiting_host",
-        PromoterDealDB.decided_on <= advance_game_date(game_date, -league_rules.HOST_DAYS),
-    ).order_by(PromoterDealDB.decided_on, PromoterDealDB.id).all():
+    for deal in list(db.scalars(select(PromoterDealDB).where(PromoterDealDB.world_id == world.id, PromoterDealDB.status == "awaiting_host", PromoterDealDB.decided_on <= advance_game_date(game_date, -league_rules.HOST_DAYS)).order_by(PromoterDealDB.decided_on, PromoterDealDB.id)).all()):
         try:
             with db.begin_nested():
                 host_decide(db, deal, world, True, log_event, auto=True)
@@ -645,16 +619,10 @@ def process_deals(db: Session, world: WorldDB, game_date: str, log_event: Callab
         private_event(f"[DEAL] {deal.outcome}",
                       federation_ids=[deal.proposer_federation_id, deal.partner_federation_id])
 
-    for deal in db.query(PromoterDealDB).filter(
-        PromoterDealDB.world_id == world.id, PromoterDealDB.kind == "loan", PromoterDealDB.status == "active",
-        PromoterDealDB.ends_on <= game_date,
-    ).order_by(PromoterDealDB.ends_on, PromoterDealDB.id).all():
+    for deal in list(db.scalars(select(PromoterDealDB).where(PromoterDealDB.world_id == world.id, PromoterDealDB.kind == "loan", PromoterDealDB.status == "active", PromoterDealDB.ends_on <= game_date).order_by(PromoterDealDB.ends_on, PromoterDealDB.id)).all()):
         end_loan(db, world, deal, game_date, log_event, private_event)
 
-    for deal in db.query(PromoterDealDB).filter(
-        PromoterDealDB.world_id == world.id, PromoterDealDB.kind == "supershow", PromoterDealDB.status == "active",
-        PromoterDealDB.ends_on <= game_date,
-    ).order_by(PromoterDealDB.ends_on, PromoterDealDB.id).all():
+    for deal in list(db.scalars(select(PromoterDealDB).where(PromoterDealDB.world_id == world.id, PromoterDealDB.kind == "supershow", PromoterDealDB.status == "active", PromoterDealDB.ends_on <= game_date).order_by(PromoterDealDB.ends_on, PromoterDealDB.id)).all()):
         _settle_supershow(db, deal, game_date, private_event)
 
 
@@ -701,10 +669,10 @@ def _wrestler(names: Dict[str, str], wrestler_id: str, salaries: Optional[dict] 
 
 
 def serialize(db: Session, deal: PromoterDealDB, viewer_federation_id: str) -> dict:
-    feds = {f.id: f for f in db.query(GameFederationDB).filter(GameFederationDB.id.in_(
-        [deal.proposer_federation_id, deal.partner_federation_id]))}
+    feds = {f.id: f for f in db.scalars(select(GameFederationDB).where(GameFederationDB.id.in_(
+        [deal.proposer_federation_id, deal.partner_federation_id])))}
     wrestler_ids = deal_wrestler_ids(deal)
-    names = dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(GameWrestlerDB.id.in_(wrestler_ids)))
+    names = dict(db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.id.in_(wrestler_ids))).all())
     terms = deal.terms or {}
     you_proposed = deal.proposer_federation_id == viewer_federation_id
     out = {
@@ -748,10 +716,10 @@ def serialize(db: Session, deal: PromoterDealDB, viewer_federation_id: str) -> d
 
 def host_view(db: Session, deal: PromoterDealDB) -> dict:
     """What the host sees of a deal waiting on them: who moves and any money, but no salaries."""
-    feds = {f.id: f for f in db.query(GameFederationDB).filter(GameFederationDB.id.in_(
-        [deal.proposer_federation_id, deal.partner_federation_id]))}
-    names = dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(
-        GameWrestlerDB.id.in_(deal_wrestler_ids(deal))))
+    feds = {f.id: f for f in db.scalars(select(GameFederationDB).where(GameFederationDB.id.in_(
+        [deal.proposer_federation_id, deal.partner_federation_id])))}
+    names = dict(db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(
+        GameWrestlerDB.id.in_(deal_wrestler_ids(deal)))).all())
     terms = deal.terms or {}
     out = {
         "id": deal.id, "kind": deal.kind, "agreed_on": deal.decided_on,
@@ -772,11 +740,7 @@ def host_view(db: Session, deal: PromoterDealDB) -> dict:
 
 def upcoming_shows(db: Session, world: WorldDB, federation_id: str) -> List[dict]:
     """A promotion's shows that could host a joint supershow."""
-    shows = db.query(ShowDB).filter(
-        ShowDB.world_id == world.id, ShowDB.federation_id == federation_id,
-        ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
-        ShowDB.game_date > world.current_game_date,
-    ).order_by(ShowDB.game_date, ShowDB.id).limit(20).all()
+    shows = list(db.scalars(select(ShowDB).where(ShowDB.world_id == world.id, ShowDB.federation_id == federation_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False), ShowDB.game_date > world.current_game_date).order_by(ShowDB.game_date, ShowDB.id).limit(20)).all())
     return [{"show_id": show.id, "name": show.name, "game_date": show.game_date,
              "segments_booked": segments_booked(db, show, federation_id)}
             for show in shows if open_supershow(db, show.id) is None]
@@ -785,11 +749,8 @@ def upcoming_shows(db: Session, world: WorldDB, federation_id: str) -> List[dict
 def overview(db: Session, world: WorldDB, federation_id: str) -> dict:
     """Everything a promoter's Deals screen shows: their deals, who they can deal with, and with whom."""
     open_first = {status: index for index, status in enumerate(STATUSES)}
-    deals = db.query(PromoterDealDB).filter(
-        PromoterDealDB.world_id == world.id,
-        (PromoterDealDB.proposer_federation_id == federation_id)
-        | (PromoterDealDB.partner_federation_id == federation_id),
-    ).order_by(PromoterDealDB.created_at.desc(), PromoterDealDB.id.desc()).limit(100).all()
+    deals = list(db.scalars(select(PromoterDealDB).where(PromoterDealDB.world_id == world.id, (PromoterDealDB.proposer_federation_id == federation_id)
+        | (PromoterDealDB.partner_federation_id == federation_id)).order_by(PromoterDealDB.created_at.desc(), PromoterDealDB.id.desc()).limit(100)).all())
     deals.sort(key=lambda d: open_first.get(d.status, len(STATUSES)))
     return {
         "federation_id": federation_id,

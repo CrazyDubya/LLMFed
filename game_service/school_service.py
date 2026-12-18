@@ -27,6 +27,7 @@ from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, SchoolDB, TraineeDB, WorldDB, WrestlerStatsDB,
 )
 from models.ids import stable_key
+from sqlalchemy import select
 
 LEVELS = {
     1: {"cost": 25000, "weekly": 1500, "gain": 1, "slots": 3, "label": "Garage school"},
@@ -68,11 +69,11 @@ def _days_after(day: str, n: int) -> str:
 
 
 def _school(db: Session, world_id: str, federation_id: str) -> Optional[SchoolDB]:
-    return db.query(SchoolDB).filter(SchoolDB.world_id == world_id, SchoolDB.federation_id == federation_id).first()
+    return db.scalars(select(SchoolDB).where(SchoolDB.world_id == world_id, SchoolDB.federation_id == federation_id)).first()
 
 
 def _fed(db: Session, world: WorldDB, federation_id: str) -> GameFederationDB:
-    fed = db.query(GameFederationDB).filter_by(id=federation_id, world_id=world.id).first()
+    fed = db.scalars(select(GameFederationDB).filter_by(id=federation_id, world_id=world.id)).first()
     if fed is None:
         raise ValueError("Federation not found")
     return fed
@@ -85,13 +86,11 @@ def _spend(fed: GameFederationDB, amount: float, what: str) -> None:
 
 
 def _enrolled(db: Session, world_id: str, federation_id: str) -> list[TraineeDB]:
-    return db.query(TraineeDB).filter(TraineeDB.world_id == world_id, TraineeDB.federation_id == federation_id,
-                                      TraineeDB.status == "enrolled").order_by(TraineeDB.enrolled_date,
-                                                                               TraineeDB.id).all()
+    return list(db.scalars(select(TraineeDB).where(TraineeDB.world_id == world_id, TraineeDB.federation_id == federation_id, TraineeDB.status == "enrolled").order_by(TraineeDB.enrolled_date, TraineeDB.id)).all())
 
 
 def _trainee(db: Session, world: WorldDB, federation_id: str, trainee_id: str) -> TraineeDB:
-    t = db.query(TraineeDB).filter_by(id=trainee_id, world_id=world.id, federation_id=federation_id).first()
+    t = db.scalars(select(TraineeDB).filter_by(id=trainee_id, world_id=world.id, federation_id=federation_id)).first()
     if t is None:
         raise ValueError("Prospect not found")
     return t
@@ -138,10 +137,9 @@ def upgrade(db: Session, world: WorldDB, federation_id: str) -> SchoolDB:
 
 def coach_candidates(db: Session, world: WorldDB, federation_id: str) -> list[GameWrestlerDB]:
     """Veterans on your roster and retired legends who know the game well enough to teach it."""
-    roster = {c.wrestler_id for c in db.query(ContractDB).filter(ContractDB.federation_id == federation_id,
-                                                                 ContractDB.status == "active").all()}
+    roster = {c.wrestler_id for c in list(db.scalars(select(ContractDB).where(ContractDB.federation_id == federation_id, ContractDB.status == "active")).all())}
     out = []
-    for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.world_id == world.id).order_by(GameWrestlerDB.name).all():
+    for w in list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id).order_by(GameWrestlerDB.name)).all()):
         on_roster = w.id in roster and w.is_active and w.career_phase in ("veteran", "declining", "prime")
         legend = not w.is_active and w.retirement_date is not None
         stats = w.stats
@@ -159,8 +157,7 @@ def set_coach(db: Session, world: WorldDB, federation_id: str, wrestler_id: Opti
         return s
     if wrestler_id not in {w.id for w in coach_candidates(db, world, federation_id)}:
         raise ValueError("Pick a veteran on your roster or a retired legend who knows the game.")
-    taken = db.query(SchoolDB).filter(SchoolDB.world_id == world.id, SchoolDB.coach_id == wrestler_id,
-                                      SchoolDB.id != s.id).first()
+    taken = db.scalars(select(SchoolDB).where(SchoolDB.world_id == world.id, SchoolDB.coach_id == wrestler_id, SchoolDB.id != s.id)).first()
     if taken is not None:
         raise ValueError("They already coach at another school.")
     s.coach_id = wrestler_id
@@ -359,8 +356,7 @@ def _ai_school(db: Session, world: WorldDB, fed: GameFederationDB, today: str, l
 def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> list[str]:
     """Each school day (Thursdays): tuition is paid, trainees train, unsigned prospects drift away."""
     events = []
-    for fed in db.query(GameFederationDB).filter(GameFederationDB.world_id == world.id,
-                                                 GameFederationDB.is_active).order_by(GameFederationDB.id).all():
+    for fed in list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_active).order_by(GameFederationDB.id)).all()):
         if fed.is_npc:
             events.extend(_ai_school(db, world, fed, game_date, log_event))
         s = _school(db, world.id, fed.id)
@@ -372,8 +368,7 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> li
             if note:
                 events.append(note)
     cutoff = _days_after(game_date, -PROSPECT_SHELF_DAYS)
-    for t in db.query(TraineeDB).filter(TraineeDB.world_id == world.id, TraineeDB.status == "scouted",
-                                        TraineeDB.scouted_date < cutoff).all():
+    for t in list(db.scalars(select(TraineeDB).where(TraineeDB.world_id == world.id, TraineeDB.status == "scouted", TraineeDB.scouted_date < cutoff)).all()):
         t.status, t.finished_date = "passed", game_date
     db.flush()
     return events
@@ -410,9 +405,7 @@ def view(db: Session, world: WorldDB, federation_id: str) -> dict:
     if s is None:
         return {**base, "school": None, "scouted": [], "enrolled": [], "alumni": [], "coaches": []}
     coach = db.get(GameWrestlerDB, s.coach_id) if s.coach_id else None
-    rows = db.query(TraineeDB).filter(TraineeDB.world_id == world.id, TraineeDB.federation_id == federation_id,
-                                      TraineeDB.status.in_(("scouted", "enrolled", "called_up"))).order_by(
-        TraineeDB.scouted_date.desc(), TraineeDB.id).all()
+    rows = list(db.scalars(select(TraineeDB).where(TraineeDB.world_id == world.id, TraineeDB.federation_id == federation_id, TraineeDB.status.in_(("scouted", "enrolled", "called_up"))).order_by(TraineeDB.scouted_date.desc(), TraineeDB.id)).all())
     today = world.current_game_date
     next_trip = _days_after(s.last_scouted_date, SCOUT_COOLDOWN_DAYS) if s.last_scouted_date else today
     return {

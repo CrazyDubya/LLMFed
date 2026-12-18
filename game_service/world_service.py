@@ -6,7 +6,7 @@ import logging
 import random
 from typing import Optional
 from datetime import datetime, timedelta
-from sqlalchemy import update
+from sqlalchemy import update, func, select
 from sqlalchemy.orm import Session
 
 from models.game_models import (
@@ -529,9 +529,7 @@ def _populate_world(db: Session, world: WorldDB, blueprint=None) -> None:
         _stage_rivalries(db, world, blueprint, named, fed_by_name)
 
     # Create structured goal records for each wrestler (Group 2)
-    all_wrestlers = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.world_id == world.id,
-    ).all()
+    all_wrestlers = list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id)).all())
     for w in all_wrestlers:
         create_wrestler_goals(db, w, world.current_game_date)
 
@@ -545,10 +543,7 @@ def _populate_world(db: Session, world: WorldDB, blueprint=None) -> None:
 
     for fed in federations:
         # Get the fed's roster
-        fed_contracts = db.query(ContractDB).filter(
-            ContractDB.federation_id == fed.id,
-            ContractDB.status == "active",
-        ).all()
+        fed_contracts = list(db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.status == "active")).all())
         fed_roster = [
             wrestlers_by_id[c.wrestler_id] for c in fed_contracts
             if c.wrestler_id in wrestlers_by_id
@@ -595,7 +590,7 @@ def join_world(db: Session, user_id: str, world_id: str, player_type: str,
     """
     from game_service import invite_service
 
-    world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
+    world = db.get(WorldDB, world_id)
     if not world:
         raise ValueError("World not found")
     try:
@@ -629,21 +624,17 @@ def create_player(db: Session, user_id: str, world_id: str, player_type: str,
 def stage_player(db: Session, user_id: str, world_id: str, player_type: str,
                  **kwargs) -> PlayerDB:
     """Add a player and their new character without committing."""
-    world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
+    world = db.get(WorldDB, world_id)
     if not world:
         raise ValueError("World not found")
 
     # Check player limit
-    existing_count = db.query(PlayerDB).filter(
-        PlayerDB.world_id == world_id, PlayerDB.is_active
-    ).count()
+    existing_count = (db.scalar(select(func.count()).select_from(PlayerDB).where(PlayerDB.world_id == world_id, PlayerDB.is_active)) or 0)
     if existing_count >= world.max_players:
         raise ValueError("World is full")
 
     # Check user doesn't already have a player in this world
-    existing = db.query(PlayerDB).filter(
-        PlayerDB.user_id == user_id, PlayerDB.world_id == world_id
-    ).first()
+    existing = db.scalars(select(PlayerDB).where(PlayerDB.user_id == user_id, PlayerDB.world_id == world_id)).first()
     if existing:
         raise ValueError("You already have a character in this world")
 
@@ -787,12 +778,12 @@ def lock_world_for_tick(db: Session, world_id: str) -> WorldDB | None:
         db.execute(update(WorldDB).where(WorldDB.id == world_id).values(
             current_tick=WorldDB.current_tick, updated_at=WorldDB.updated_at,
         ).execution_options(synchronize_session=False))
-    return db.query(WorldDB).filter_by(id=world_id).populate_existing().with_for_update().one_or_none()
+    return db.scalars(select(WorldDB).filter_by(id=world_id).execution_options(populate_existing=True).with_for_update()).one_or_none()
 
 
 def get_world(db: Session, world_id: str) -> WorldDB:
     """Get a world by ID."""
-    world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
+    world = db.get(WorldDB, world_id)
     if not world:
         raise ValueError("World not found")
     return world
@@ -800,7 +791,7 @@ def get_world(db: Session, world_id: str) -> WorldDB:
 
 def get_player(db: Session, player_id: str) -> PlayerDB:
     """Get a player by ID."""
-    player = db.query(PlayerDB).filter(PlayerDB.id == player_id).first()
+    player = db.get(PlayerDB, player_id)
     if not player:
         raise ValueError("Player not found")
     return player
@@ -808,9 +799,7 @@ def get_player(db: Session, player_id: str) -> PlayerDB:
 
 def get_player_for_user(db: Session, user_id: str, world_id: str) -> PlayerDB:
     """Get a user's player in a specific world."""
-    player = db.query(PlayerDB).filter(
-        PlayerDB.user_id == user_id, PlayerDB.world_id == world_id
-    ).first()
+    player = db.scalars(select(PlayerDB).where(PlayerDB.user_id == user_id, PlayerDB.world_id == world_id)).first()
     if not player:
         raise ValueError("No player found in this world")
     return player
@@ -822,12 +811,10 @@ def require_federation_owner(db: Session, user_id: str, federation_id: str) -> P
     Raises ValueError (federation doesn't exist — 404) or PermissionError
     (it exists but this user doesn't control it — 403).
     """
-    fed = db.query(GameFederationDB).filter(GameFederationDB.id == federation_id).first()
+    fed = db.get(GameFederationDB, federation_id)
     if not fed:
         raise ValueError("Federation not found")
-    player = db.query(PlayerDB).filter(
-        PlayerDB.user_id == user_id, PlayerDB.world_id == fed.world_id,
-    ).first()
+    player = db.scalars(select(PlayerDB).where(PlayerDB.user_id == user_id, PlayerDB.world_id == fed.world_id)).first()
     if not player or player.federation_id != federation_id:
         raise PermissionError("You do not control this federation")
     return player
@@ -835,7 +822,7 @@ def require_federation_owner(db: Session, user_id: str, federation_id: str) -> P
 
 def get_federation(db: Session, federation_id: str) -> GameFederationDB:
     """Get a federation by ID."""
-    fed = db.query(GameFederationDB).filter(GameFederationDB.id == federation_id).first()
+    fed = db.get(GameFederationDB, federation_id)
     if not fed:
         raise ValueError("Federation not found")
     return fed
@@ -843,48 +830,33 @@ def get_federation(db: Session, federation_id: str) -> GameFederationDB:
 
 def get_roster(db: Session, federation_id: str) -> list:
     """Get all wrestlers contracted to a federation."""
-    contracts = db.query(ContractDB).filter(
-        ContractDB.federation_id == federation_id,
-        ContractDB.status == "active",
-    ).all()
+    contracts = list(db.scalars(select(ContractDB).where(ContractDB.federation_id == federation_id, ContractDB.status == "active")).all())
     wrestler_ids = [c.wrestler_id for c in contracts]
     if not wrestler_ids:
         return []
-    return db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(wrestler_ids)).all()
+    return list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids))).all())
 
 
 def get_free_agents(db: Session, world_id: str) -> list:
     """Get wrestlers not under any active contract."""
-    contracted_ids = db.query(ContractDB.wrestler_id).filter(
-        ContractDB.status == "active"
-    ).scalar_subquery()
-    return db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.world_id == world_id,
-        GameWrestlerDB.is_active,
-        ~GameWrestlerDB.id.in_(contracted_ids),
-    ).all()
+    contracted_ids = select(ContractDB.wrestler_id).where(ContractDB.status == "active").scalar_subquery()
+    return list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active, ~GameWrestlerDB.id.in_(contracted_ids))).all())
 
 
 def get_world_federations(db: Session, world_id: str) -> list:
     """Get all federations in a world."""
-    return db.query(GameFederationDB).filter(
-        GameFederationDB.world_id == world_id,
-        GameFederationDB.is_active,
-    ).all()
+    return list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world_id, GameFederationDB.is_active)).all())
 
 
 def get_world_wrestlers(db: Session, world_id: str, limit: int = 100) -> list:
     """Get wrestlers in a world."""
-    return db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.world_id == world_id,
-        GameWrestlerDB.is_active,
-    ).limit(limit).all()
+    return list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.is_active).limit(limit)).all())
 
 
 def get_wrestler_with_stats(db: Session, wrestler_id: str) -> tuple:
     """Get a wrestler with their stats."""
-    wrestler = db.query(GameWrestlerDB).filter(GameWrestlerDB.id == wrestler_id).first()
+    wrestler = db.get(GameWrestlerDB, wrestler_id)
     if not wrestler:
         raise ValueError("Wrestler not found")
-    stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == wrestler_id).first()
+    stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id)).first()
     return wrestler, stats

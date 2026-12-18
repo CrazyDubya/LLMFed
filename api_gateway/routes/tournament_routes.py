@@ -13,6 +13,7 @@ from api_gateway.security import TokenData, get_current_user
 from game_service import promoter_tournament_service as tournaments
 from game_service.tournament_service import TournamentFormat
 from models.game_models import GameFederationDB
+from sqlalchemy import select
 
 
 router = APIRouter(prefix="/game/worlds/{world_id}/federations/{federation_id}/tournaments", tags=["game-tournaments"])
@@ -29,7 +30,7 @@ class BoutBooking(BaseModel):
 
 
 def _require_federation(db: Session, world_id: str, federation_id: str) -> None:
-    if not db.query(GameFederationDB.id).filter_by(id=federation_id, world_id=world_id).first():
+    if not db.execute(select(GameFederationDB.id).filter_by(id=federation_id, world_id=world_id)).first():
         raise HTTPException(status_code=404, detail="Federation not found")
 
 

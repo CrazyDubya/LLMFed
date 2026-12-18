@@ -24,6 +24,7 @@ import zlib
 from typing import Optional
 
 import typer
+from sqlalchemy import func, select
 from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
@@ -146,7 +147,7 @@ def world_list():
     from models.game_models import WorldDB
     db = _get_db()
     try:
-        worlds = db.query(WorldDB).all()
+        worlds = db.scalars(select(WorldDB)).all()
         if not worlds:
             console.print("[yellow]No worlds found. Use 'llmfed world create <name>'.[/yellow]")
             return
@@ -175,17 +176,21 @@ def world_status(world_id: str = typer.Argument(..., help="World ID")):
     from models.game_models import WorldDB, GameFederationDB, GameWrestlerDB
     db = _get_db()
     try:
-        world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
+        world = db.get(WorldDB, world_id)
         if not world:
             error_console.print(f"World '{world_id}' not found.", style="red", markup=False)
             raise typer.Exit(1)
 
-        fed_count = db.query(GameFederationDB).filter(
-            GameFederationDB.world_id == world_id
-        ).count()
-        wrestler_count = db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.world_id == world_id
-        ).count()
+        fed_count = db.scalar(
+            select(func.count()).select_from(GameFederationDB).where(
+                GameFederationDB.world_id == world_id
+            )
+        ) or 0
+        wrestler_count = db.scalar(
+            select(func.count()).select_from(GameWrestlerDB).where(
+                GameWrestlerDB.world_id == world_id
+            )
+        ) or 0
 
         console.print(Panel(
             Text(
@@ -266,8 +271,8 @@ def fed_list(world_id: str = typer.Argument(..., help="World ID")):
     from models.game_models import GameFederationDB
     db = _get_db()
     try:
-        feds = db.query(GameFederationDB).filter(
-            GameFederationDB.world_id == world_id
+        feds = db.scalars(
+            select(GameFederationDB).where(GameFederationDB.world_id == world_id)
         ).all()
         if not feds:
             console.print("[yellow]No federations in this world.[/yellow]")
@@ -295,16 +300,18 @@ def fed_roster(federation_id: str = typer.Argument(..., help="Federation ID")):
     from models.game_models import GameWrestlerDB, ContractDB
     db = _get_db()
     try:
-        contracts = db.query(ContractDB).filter(
-            ContractDB.federation_id == federation_id,
-            ContractDB.status == "active",
+        contracts = db.scalars(
+            select(ContractDB).where(
+                ContractDB.federation_id == federation_id,
+                ContractDB.status == "active",
+            )
         ).all()
         if not contracts:
             console.print("[yellow]No active contracts for this federation.[/yellow]")
             return
         wrestler_ids = [c.wrestler_id for c in contracts]
-        wrestlers = db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id.in_(wrestler_ids)
+        wrestlers = db.scalars(
+            select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids))
         ).all()
         table = Table(title="Roster")
         table.add_column("Name", style="white")
@@ -420,7 +427,7 @@ def match_replay(match_id: str = typer.Argument(..., help="Match ID")):
     from models.show_models import MatchDB, MatchEventDB
     db = _get_db()
     try:
-        match = db.query(MatchDB).filter(MatchDB.id == match_id).first()
+        match = db.get(MatchDB, match_id)
         if not match:
             error_console.print(f"Match '{match_id}' not found.", style="red", markup=False)
             raise typer.Exit(1)
@@ -435,9 +442,11 @@ def match_replay(match_id: str = typer.Argument(..., help="Match ID")):
         ))
 
         # Show events if available
-        events = db.query(MatchEventDB).filter(
-            MatchEventDB.match_id == match_id
-        ).order_by(MatchEventDB.tick, MatchEventDB.id).all()
+        events = db.scalars(
+            select(MatchEventDB)
+            .where(MatchEventDB.match_id == match_id)
+            .order_by(MatchEventDB.tick, MatchEventDB.id)
+        ).all()
         if events:
             console.print("\n[bold]Play-by-Play:[/bold]")
             for ev in events:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from models.db_models import (
@@ -30,8 +31,8 @@ def record_tier9_immutable(
     """
     # Resolve attendance from CardRevenueDB if not passed
     if attendance is None:
-        rev = db.query(CardRevenueDB).filter(
-            CardRevenueDB.card_id == card_id
+        rev = db.scalars(
+            select(CardRevenueDB).where(CardRevenueDB.card_id == card_id)
         ).first()
         attendance = rev.attendance if rev else 0
 
@@ -49,15 +50,14 @@ def record_tier9_immutable(
         })
         if mr.get("title_changed") and mr.get("title_id") and mr.get("winner_id"):
             # Previous champion: reign that just ended for this title
-            prev_reign = (
-                db.query(ReignDB)
-                .filter(
+            prev_reign = db.scalars(
+                select(ReignDB)
+                .where(
                     ReignDB.title_id == mr["title_id"],
                     ReignDB.end_date.isnot(None),
                 )
                 .order_by(ReignDB.end_date.desc())
-                .first()
-            )
+            ).first()
             prev_champ = prev_reign.champion_id if prev_reign else None
             title_changes.append({
                 "title_id": mr["title_id"],
@@ -86,16 +86,18 @@ def get_tier9_records(
     limit: int = 500,
 ) -> List[Dict[str, Any]]:
     """Return Tier 9 immutable records for a federation, optionally filtered by date."""
-    q = db.query(Tier9ImmutableDB).filter(
+    stmt = select(Tier9ImmutableDB).where(
         Tier9ImmutableDB.federation_id == federation_id
     )
     if since:
         since_dt = datetime.combine(since, datetime.min.time(), tzinfo=timezone.utc)
-        q = q.filter(Tier9ImmutableDB.card_date >= since_dt)
+        stmt = stmt.where(Tier9ImmutableDB.card_date >= since_dt)
     if until:
         until_dt = datetime.combine(until, datetime.max.time(), tzinfo=timezone.utc)
-        q = q.filter(Tier9ImmutableDB.card_date <= until_dt)
-    rows = q.order_by(Tier9ImmutableDB.card_date.desc()).limit(limit).all()
+        stmt = stmt.where(Tier9ImmutableDB.card_date <= until_dt)
+    rows = db.scalars(
+        stmt.order_by(Tier9ImmutableDB.card_date.desc()).limit(limit)
+    ).all()
     return [
         {
             "card_id": r.card_id,

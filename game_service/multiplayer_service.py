@@ -14,6 +14,7 @@ from typing import Dict, Iterable, List, Optional, Sequence
 from sqlalchemy.orm import Session
 
 from models.federation_models import GameFederationDB
+from sqlalchemy import select
 
 OUTBID = "Another promotion made a better offer."
 
@@ -29,9 +30,7 @@ def _prestige(db: Session, world_id: str, federation_ids: Iterable[Optional[str]
     ids = {fed_id for fed_id in federation_ids if fed_id}
     if not ids:
         return {}
-    rows = db.query(GameFederationDB.id, GameFederationDB.prestige).filter(
-        GameFederationDB.world_id == world_id, GameFederationDB.id.in_(ids),
-    ).all()
+    rows = list(db.execute(select(GameFederationDB.id, GameFederationDB.prestige).where(GameFederationDB.world_id == world_id, GameFederationDB.id.in_(ids))).all())
     return {fed_id: prestige or 0 for fed_id, prestige in rows}
 
 

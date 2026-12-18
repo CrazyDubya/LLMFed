@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from game_service import rng
 from models.game_models import GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB, WorldDB
 from models.ids import stable_key
+from sqlalchemy import func, select
 
 BODY_PARTS = ("neck", "shoulder", "back", "ribs", "knee", "ankle", "head")
 PARTS_BY_MOVE = {
@@ -209,19 +210,13 @@ def _roll(world: WorldDB, label: str) -> float:
 
 
 def _matches_on(db: Session, wrestler_id: str, game_date: str) -> int:
-    return (db.query(MatchParticipantDB).join(MatchDB, MatchDB.id == MatchParticipantDB.match_id)
-            .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
-            .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
-            .filter(MatchParticipantDB.wrestler_id == wrestler_id, ShowDB.game_date == game_date,
-                    MatchDB.is_completed.is_(True)).count())
+    return ((db.scalar(select(func.count()).select_from(select(MatchParticipantDB).join(MatchDB, MatchDB.id == MatchParticipantDB.match_id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchParticipantDB.wrestler_id == wrestler_id, ShowDB.game_date == game_date, MatchDB.is_completed.is_(True)).subquery())) or 0))
 
 
 def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> list[str]:
     """After the day's shows: working hurt can make an injury worse, and healed rushes end."""
     events = []
-    rushed = [w for w in db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active.is_(True),
-        GameWrestlerDB.injury.isnot(None)).order_by(GameWrestlerDB.id).all()
+    rushed = [w for w in list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active.is_(True), GameWrestlerDB.injury.isnot(None)).order_by(GameWrestlerDB.id)).all())
         if (w.injury or {}).get("plan") == "rush"]
     for w in rushed:
         injury = dict(w.injury)

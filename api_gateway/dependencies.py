@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from api_gateway.security import TokenData
 from models.core_models import PlayerDB
 from game_service.world_service import get_player_for_user, require_federation_owner
+from sqlalchemy import select
 
 
 def require_world_write_access(
@@ -52,12 +53,7 @@ def can_read_federation(db: Session, user: TokenData, world_id: str | None, fede
         return True
     if world_id is None or federation_id is None:
         return False
-    owners = {user_id for (user_id,) in db.query(PlayerDB.user_id).filter(
-        PlayerDB.world_id == world_id,
-        PlayerDB.federation_id == federation_id,
-        PlayerDB.player_type == "promoter",
-        PlayerDB.is_active.is_(True),
-    )}
+    owners = {user_id for (user_id,) in db.execute(select(PlayerDB.user_id).where(PlayerDB.world_id == world_id, PlayerDB.federation_id == federation_id, PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True)))}
     if owners:
         return user.user_id in owners
     return can_read_world(db, user, world_id)

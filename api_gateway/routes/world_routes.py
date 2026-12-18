@@ -35,6 +35,7 @@ from game_service.world_service import (
 from game_service.world_ticker import WorldTicker
 from game_service.player_action_handler import PlayerActionHandler
 from game_service.promo_service import PromoWrestlerNotFoundError, generate_promo as svc_generate_promo
+from sqlalchemy import func, select
 
 logger = logging.getLogger(__name__)
 
@@ -329,9 +330,7 @@ def api_worlds_watched(
     db: Session = Depends(get_db_sync),
 ):
     """The worlds you watch, oldest first."""
-    rows = db.query(WorldSpectatorDB, WorldDB).join(WorldDB, WorldDB.id == WorldSpectatorDB.world_id).filter(
-        WorldSpectatorDB.user_id == current_user.user_id,
-    ).order_by(WorldSpectatorDB.created_at, WorldSpectatorDB.id).all()
+    rows = list(db.execute(select(WorldSpectatorDB, WorldDB).join(WorldDB, WorldDB.id == WorldSpectatorDB.world_id).where(WorldSpectatorDB.user_id == current_user.user_id).order_by(WorldSpectatorDB.created_at, WorldSpectatorDB.id)).all())
     return [
         WatchedWorld(world_id=w.id, name=w.name, current_game_date=w.current_game_date, since=s.created_at)
         for s, w in rows
@@ -391,12 +390,12 @@ def api_list_actions(
     except ValueError:
         raise HTTPException(status_code=404, detail="No player in this world")
 
-    query = db.query(PlayerActionDB).filter(
+    stmt = select(PlayerActionDB).where(
         PlayerActionDB.player_id == player.id,
     )
     if status:
-        query = query.filter(PlayerActionDB.status == status)
-    actions = query.order_by(PlayerActionDB.submitted_at.desc()).limit(limit).all()
+        stmt = stmt.where(PlayerActionDB.status == status)
+    actions = list(db.scalars(stmt.order_by(PlayerActionDB.submitted_at.desc()).limit(limit)).all())
     return [PlayerActionResponse.model_validate(a) for a in actions]
 
 
@@ -413,7 +412,7 @@ def api_get_action(
     except ValueError:
         raise HTTPException(status_code=404, detail="No player in this world")
 
-    action = db.query(PlayerActionDB).filter_by(id=action_id, world_id=world_id, player_id=player.id).one_or_none()
+    action = db.scalars(select(PlayerActionDB).filter_by(id=action_id, world_id=world_id, player_id=player.id)).one_or_none()
     if action is None:
         raise HTTPException(status_code=404, detail="Action not found")
     return PlayerActionResponse.model_validate(action)
@@ -470,10 +469,7 @@ def _run_tick(db: Session, world_id: str, days: int, user: TokenData) -> tuple[d
         # They moved the day themselves, so these days aren't news to them.
         away_digest_service.mark_seen_for(db, world_id, result["new_tick"], user.user_id)
         db.commit()
-        pending = db.query(PlayerActionDB).filter(
-            PlayerActionDB.world_id == world_id,
-            PlayerActionDB.status == "pending",
-        ).count()
+        pending = (db.scalar(select(func.count()).select_from(PlayerActionDB).where(PlayerActionDB.world_id == world_id, PlayerActionDB.status == "pending")) or 0)
 
         # Only the lines this player may see: a rival's own plans stay with them.
         events_today = tick_feed.events_for(
@@ -698,10 +694,7 @@ def api_get_narrative(
     db: Session = Depends(get_db_sync),
 ):
     """Get recent narrative events for a world."""
-    logs = db.query(GameNarrativeLogDB).filter(
-        GameNarrativeLogDB.world_id == world_id,
-        GameNarrativeLogDB.importance >= min_importance,
-    ).order_by(GameNarrativeLogDB.created_at.desc()).limit(limit).all()
+    logs = list(db.scalars(select(GameNarrativeLogDB).where(GameNarrativeLogDB.world_id == world_id, GameNarrativeLogDB.importance >= min_importance).order_by(GameNarrativeLogDB.created_at.desc()).limit(limit)).all())
     return [NarrativeLogResponse.model_validate(log) for log in logs]
 
 
@@ -720,17 +713,17 @@ def api_get_news(
     one wrestler) is left out. ``entity_id`` keeps articles about that
     wrestler, show, federation or match.
     """
-    query = db.query(WorldNewsDB).filter(WorldNewsDB.world_id == world_id)
+    stmt = select(WorldNewsDB).where(WorldNewsDB.world_id == world_id)
     if category:
-        query = query.filter(WorldNewsDB.category == category)
+        stmt = stmt.where(WorldNewsDB.category == category)
     else:
-        query = query.filter(WorldNewsDB.category != "fan_mail")
-    query = query.order_by(WorldNewsDB.created_at.desc())
+        stmt = stmt.where(WorldNewsDB.category != "fan_mail")
+    stmt = stmt.order_by(WorldNewsDB.created_at.desc())
     if entity_id:
         # related_entities is a JSON list; filter in Python over a bounded window.
-        news = [n for n in query.limit(NEWS_ENTITY_SCAN).all() if entity_id in (n.related_entities or [])][:limit]
+        news = [n for n in db.scalars(stmt.limit(NEWS_ENTITY_SCAN)).all() if entity_id in (n.related_entities or [])][:limit]
     else:
-        news = query.limit(limit).all()
+        news = list(db.scalars(stmt.limit(limit)).all())
     return [WorldNewsResponse.model_validate(n) for n in news]
 
 

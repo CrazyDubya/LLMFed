@@ -7,7 +7,7 @@ wrestler relationships/chemistry, history entries, and storyline triggers.
 
 import random
 import logging
-from sqlalchemy import cast, String
+from sqlalchemy import cast, String, func, select
 from sqlalchemy.orm import Session
 
 from models.game_models import (
@@ -119,11 +119,7 @@ def _get_wrestler(db: Session, wrestler_id: str):
 def _get_relationship(db: Session, world_id: str, id1: str, id2: str):
     """Get a relationship between two wrestlers (order-independent)."""
     w1, w2 = sorted([id1, id2])
-    return db.query(WrestlerRelationshipDB).filter(
-        WrestlerRelationshipDB.world_id == world_id,
-        WrestlerRelationshipDB.wrestler1_id == w1,
-        WrestlerRelationshipDB.wrestler2_id == w2,
-    ).first()
+    return db.scalars(select(WrestlerRelationshipDB).where(WrestlerRelationshipDB.world_id == world_id, WrestlerRelationshipDB.wrestler1_id == w1, WrestlerRelationshipDB.wrestler2_id == w2)).first()
 
 
 def process_match_aftermath(
@@ -133,10 +129,7 @@ def process_match_aftermath(
     if not match.is_completed or not match.winner_id:
         return
 
-    participants = db.query(MatchParticipantDB).filter(
-        MatchParticipantDB.match_id == match.id,
-        MatchParticipantDB.role == "competitor",
-    ).all()
+    participants = list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor")).all())
 
     if len(participants) < 2:
         return
@@ -195,10 +188,7 @@ def process_match_aftermath(
 def _handle_title_result(db: Session, match: MatchDB,
                          winners: list, losers: list, game_date: str) -> GameNarrativeLogDB | None:
     """Handle championship title change or successful defense."""
-    champ = db.query(ChampionshipDB).filter(
-        ChampionshipDB.id == match.championship_id,
-        ChampionshipDB.world_id == match.world_id,
-    ).first()
+    champ = db.scalars(select(ChampionshipDB).where(ChampionshipDB.id == match.championship_id, ChampionshipDB.world_id == match.world_id)).first()
     if not champ:
         return
 
@@ -212,11 +202,7 @@ def _handle_title_result(db: Session, match: MatchDB,
     old_holder_id = champ.current_holder_id
     active_reign = None
     if old_holder_id:
-        active_reign = db.query(ChampionshipHistoryDB).filter(
-            ChampionshipHistoryDB.championship_id == champ.id,
-            ChampionshipHistoryDB.wrestler_id == old_holder_id,
-            ChampionshipHistoryDB.reign_end.is_(None),
-        ).first()
+        active_reign = db.scalars(select(ChampionshipHistoryDB).where(ChampionshipHistoryDB.championship_id == champ.id, ChampionshipHistoryDB.wrestler_id == old_holder_id, ChampionshipHistoryDB.reign_end.is_(None))).first()
 
     from game_service import title_prestige
     is_ppv, is_main = _match_stage(db, match)
@@ -314,13 +300,11 @@ def _handle_title_result(db: Session, match: MatchDB,
 def _match_stage(db: Session, match: MatchDB) -> tuple[bool, bool]:
     """(is_ppv, is_main_event) for the show a match ran on."""
     from models.show_models import ShowSegmentDB, ShowDB
-    seg = db.query(ShowSegmentDB).filter(ShowSegmentDB.match_id == match.id).first()
+    seg = db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.match_id == match.id)).first()
     if seg is None:
         return False, False
     show = db.get(ShowDB, seg.show_id)
-    last = db.query(ShowSegmentDB.position).filter(
-        ShowSegmentDB.show_id == seg.show_id, ShowSegmentDB.segment_type == "match",
-    ).order_by(ShowSegmentDB.position.desc()).first()
+    last = db.execute(select(ShowSegmentDB.position).where(ShowSegmentDB.show_id == seg.show_id, ShowSegmentDB.segment_type == "match").order_by(ShowSegmentDB.position.desc())).first()
     return bool(show and show.show_type == "ppv"), bool(last and last[0] == seg.position)
 
 
@@ -441,11 +425,7 @@ def _update_relationships(db: Session, match: MatchDB,
 
             # Active storyline involving both wrestlers
             if wr1 and wr2:
-                storyline_link = db.query(GameNarrativeLogDB).filter(
-                    GameNarrativeLogDB.world_id == match.world_id,
-                    cast(GameNarrativeLogDB.involved_entities, String).like(f'%"{w1}"%'),
-                    cast(GameNarrativeLogDB.involved_entities, String).like(f'%"{w2}"%'),
-                ).first()
+                storyline_link = db.scalars(select(GameNarrativeLogDB).where(GameNarrativeLogDB.world_id == match.world_id, cast(GameNarrativeLogDB.involved_entities, String).like(f'%"{w1}"%'), cast(GameNarrativeLogDB.involved_entities, String).like(f'%"{w2}"%'))).first()
                 if storyline_link:
                     heat_increase += HEAT_STORYLINE_LINK
 
@@ -466,11 +446,7 @@ def _update_tag_team_records(db: Session, match: MatchDB, participants: list):
 
     # Find tag teams involved
     all_ids = [p.wrestler_id for p in participants]
-    teams = db.query(TagTeamDB).filter(
-        TagTeamDB.is_active,
-        TagTeamDB.wrestler1_id.in_(all_ids),
-        TagTeamDB.wrestler2_id.in_(all_ids),
-    ).all()
+    teams = list(db.scalars(select(TagTeamDB).where(TagTeamDB.is_active, TagTeamDB.wrestler1_id.in_(all_ids), TagTeamDB.wrestler2_id.in_(all_ids))).all())
 
     for team in teams:
         members = {team.wrestler1_id, team.wrestler2_id}
@@ -561,11 +537,7 @@ def get_chemistry_bonus(db: Session, world_id: str,
                         wrestler1_id: str, wrestler2_id: str) -> float:
     """Get chemistry bonus for a pair of wrestlers. Returns 0.0-1.0."""
     w1, w2 = sorted([wrestler1_id, wrestler2_id])
-    rel = db.query(WrestlerRelationshipDB).filter(
-        WrestlerRelationshipDB.world_id == world_id,
-        WrestlerRelationshipDB.wrestler1_id == w1,
-        WrestlerRelationshipDB.wrestler2_id == w2,
-    ).first()
+    rel = db.scalars(select(WrestlerRelationshipDB).where(WrestlerRelationshipDB.world_id == world_id, WrestlerRelationshipDB.wrestler1_id == w1, WrestlerRelationshipDB.wrestler2_id == w2)).first()
 
     if not rel or rel.matches_together < CHEMISTRY_MIN_MATCHES:
         return 0.0
@@ -586,9 +558,7 @@ def _post_match_lifecycle(db: Session, match: MatchDB,
 
             # Grow specialization from stipulation matches
             if match.stipulation:
-                stats = db.query(WrestlerStatsDB).filter(
-                    WrestlerStatsDB.wrestler_id == p.wrestler_id
-                ).first()
+                stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == p.wrestler_id)).first()
                 if stats:
                     grow_specialization(stats, match.stipulation)
     except Exception as e:
@@ -597,24 +567,11 @@ def _post_match_lifecycle(db: Session, match: MatchDB,
 
 def compute_win_loss(db: Session, wrestler_id: str) -> dict:
     """Compute win/loss/draw record from match participation."""
-    wins = db.query(MatchParticipantDB).filter(
-        MatchParticipantDB.wrestler_id == wrestler_id,
-        MatchParticipantDB.role == "competitor",
-        MatchParticipantDB.is_winner,
-    ).count()
+    wins = (db.scalar(select(func.count()).select_from(MatchParticipantDB).where(MatchParticipantDB.wrestler_id == wrestler_id, MatchParticipantDB.role == "competitor", MatchParticipantDB.is_winner)) or 0)
 
-    total = db.query(MatchParticipantDB).join(MatchDB).filter(
-        MatchParticipantDB.wrestler_id == wrestler_id,
-        MatchParticipantDB.role == "competitor",
-        MatchDB.is_completed,
-    ).count()
+    total = (db.scalar(select(func.count()).select_from(select(MatchParticipantDB).join(MatchDB).where(MatchParticipantDB.wrestler_id == wrestler_id, MatchParticipantDB.role == "competitor", MatchDB.is_completed).subquery())) or 0)
 
-    draws = db.query(MatchParticipantDB).join(MatchDB).filter(
-        MatchParticipantDB.wrestler_id == wrestler_id,
-        MatchParticipantDB.role == "competitor",
-        MatchDB.is_completed,
-        MatchDB.winner_id == None,
-    ).count()
+    draws = (db.scalar(select(func.count()).select_from(select(MatchParticipantDB).join(MatchDB).where(MatchParticipantDB.wrestler_id == wrestler_id, MatchParticipantDB.role == "competitor", MatchDB.is_completed, MatchDB.winner_id == None).subquery())) or 0)
 
     losses = total - wins - draws
     return {"wins": wins, "losses": losses, "draws": draws}
@@ -687,9 +644,7 @@ def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
             ))
 
             # Injury check from dangerous botch
-            stats = db.query(WrestlerStatsDB).filter(
-                WrestlerStatsDB.wrestler_id == victim_id
-            ).first()
+            stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == victim_id)).first()
             injury_risk = BOTCH_BASE_INJURY_RISK + (stats.injury_prone if stats else 30) / BOTCH_INJURY_PRONE_DIVISOR
             if random.random() < injury_risk:
                 weeks_out = random.randint(*BOTCH_WEEKS_RANGE)
@@ -774,14 +729,9 @@ def _process_shoot_consequences(db: Session, match: MatchDB, game_date: str):
 
     # --- Federation discipline ---
     from models.game_models import ContractDB, GameFederationDB
-    contract = db.query(ContractDB).filter(
-        ContractDB.wrestler_id == shooter_id,
-        ContractDB.status == "active",
-    ).first()
+    contract = db.scalars(select(ContractDB).where(ContractDB.wrestler_id == shooter_id, ContractDB.status == "active")).first()
     if contract:
-        fed = db.query(GameFederationDB).filter(
-            GameFederationDB.id == contract.federation_id
-        ).first()
+        fed = db.get(GameFederationDB, contract.federation_id)
         if fed:
             fine = contract.salary_weekly * SHOOT_FINE_MULTIPLIER
             fed.budget += fine  # Federation collects the fine

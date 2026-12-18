@@ -12,10 +12,9 @@ from typing import List, Literal
 from dataclasses import asdict
 from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from pydantic import BaseModel
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
-from sqlalchemy.future import select
 
 from models.entities import (
     Agent, AgentCreateData, AgentUpdateData,
@@ -582,24 +581,22 @@ async def list_world_shows(
     """List world shows. Opt in to counts for all tabs with `include_counts`."""
     scope_filters = [ShowDB.world_id == world_id]
     if federation_id is not None:
-        federation = db.query(GameFederationDB.id).filter_by(id=federation_id, world_id=world_id).first()
+        federation = db.execute(select(GameFederationDB.id).filter_by(id=federation_id, world_id=world_id)).first()
         if federation is None:
             raise HTTPException(status_code=400, detail="Federation not found in this world")
         scope_filters.append(ShowDB.federation_id == federation_id)
     if booked_only:
         scope_filters.append(ShowDB.segments.any(ShowSegmentDB.slot.is_(None)))
 
-    query = db.query(ShowDB).filter(*scope_filters)
+    stmt = select(ShowDB).where(*scope_filters)
     if status == "completed" or (status is None and completed_only):
-        query = query.filter(ShowDB.is_completed.is_(True))
+        stmt = stmt.where(ShowDB.is_completed.is_(True))
     elif status == "upcoming":
-        query = query.filter(ShowDB.is_completed.is_not(True), ShowDB.is_canceled.is_(False))
-    shows = query.order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).offset(offset).limit(limit).all()
+        stmt = stmt.where(ShowDB.is_completed.is_not(True), ShowDB.is_canceled.is_(False))
+    shows = list(db.scalars(stmt.order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).offset(offset).limit(limit)).all())
 
     fed_names = {
-        f.id: f.name for f in db.query(GameFederationDB).filter(
-            GameFederationDB.id.in_({s.federation_id for s in shows}),
-        ).all()
+        f.id: f.name for f in list(db.scalars(select(GameFederationDB).where(GameFederationDB.id.in_({s.federation_id for s in shows}))).all())
     }
     booked = booked_segment_counts(db, [show.id for show in shows])
     results = []
@@ -627,9 +624,7 @@ async def list_world_shows(
     if not include_counts:
         return results
 
-    status_counts = db.query(ShowDB.is_completed, ShowDB.is_canceled, func.count()).filter(*scope_filters).group_by(
-        ShowDB.is_completed, ShowDB.is_canceled,
-    ).all()
+    status_counts = list(db.execute(select(ShowDB.is_completed, ShowDB.is_canceled, func.count()).where(*scope_filters).group_by(ShowDB.is_completed, ShowDB.is_canceled)).all())
     total = sum(count for _, _, count in status_counts)
     completed = sum(count for is_completed, _, count in status_counts if is_completed)
     upcoming = sum(count for is_completed, is_canceled, count in status_counts if not is_completed and not is_canceled)
@@ -689,12 +684,7 @@ def _lock_ppv_entry(
     world = lock_world_for_tick(db, world_id)
     if world is None:
         raise HTTPException(status_code=404, detail="World not found")
-    row = db.query(PPVEventDB, GameFederationDB).join(
-        GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id,
-    ).filter(
-        PPVEventDB.id == ppv_id, PPVEventDB.world_id == world_id,
-        PPVEventDB.federation_id == federation_id, GameFederationDB.world_id == world_id,
-    ).one_or_none()
+    row = db.execute(select(PPVEventDB, GameFederationDB).join(GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id).where(PPVEventDB.id == ppv_id, PPVEventDB.world_id == world_id, PPVEventDB.federation_id == federation_id, GameFederationDB.world_id == world_id)).one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="PPV not found")
     event, federation = row
@@ -771,7 +761,7 @@ def open_ppv_show(
     require_world_write_access(db, current_user, world_id, federation_id)
     world, event, federation = _lock_ppv_entry(db, world_id, federation_id, ppv_id)
     if event.show_id:
-        show = db.query(ShowDB).filter_by(id=event.show_id, world_id=world_id, federation_id=federation_id).one_or_none()
+        show = db.scalars(select(ShowDB).filter_by(id=event.show_id, world_id=world_id, federation_id=federation_id)).one_or_none()
         if show is None:
             raise HTTPException(status_code=404, detail="Show not found")
     elif event.is_completed or event.scheduled_date <= world.current_game_date:

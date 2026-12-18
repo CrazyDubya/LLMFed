@@ -13,7 +13,7 @@ import logging
 from datetime import datetime
 from typing import Dict, Any, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, delete, update
 from sqlalchemy.orm import Session, aliased
 
 from core_engine import match_rules
@@ -34,26 +34,20 @@ def archive_narrative_logs(
 
     Returns the number of rows deleted.
     """
-    total = db.query(func.count(NarrativeLogDB.id)).scalar() or 0
+    total = db.scalar(select(func.count(NarrativeLogDB.id))) or 0
     if total <= retention_count:
         return 0
 
     to_delete = total - retention_count
     # Find the cutoff ID
     cutoff_row = (
-        db.query(NarrativeLogDB.id)
-        .order_by(NarrativeLogDB.id.asc())
-        .offset(to_delete - 1)
-        .limit(1)
-        .first()
+        db.execute(select(NarrativeLogDB.id).order_by(NarrativeLogDB.id.asc()).offset(to_delete - 1).limit(1)).first()
     )
     if cutoff_row is None:
         return 0
 
     deleted = (
-        db.query(NarrativeLogDB)
-        .filter(NarrativeLogDB.id <= cutoff_row[0])
-        .delete(synchronize_session=False)
+        db.execute(delete(NarrativeLogDB).where(NarrativeLogDB.id <= cutoff_row[0]).execution_options(synchronize_session=False)).rowcount
     )
     db.commit()
     logger.info("Archived %d narrative logs (kept %d)", deleted, retention_count)
@@ -69,9 +63,7 @@ def archive_engine_requests(
     Returns the number of rows deleted.
     """
     total = (
-        db.query(func.count(EngineRequestDB.id))
-        .filter(EngineRequestDB.status == "processed")
-        .scalar()
+        db.scalar(select(func.count(EngineRequestDB.id)).where(EngineRequestDB.status == "processed"))
         or 0
     )
     if total <= retention_count:
@@ -79,23 +71,13 @@ def archive_engine_requests(
 
     to_delete = total - retention_count
     cutoff_row = (
-        db.query(EngineRequestDB.id)
-        .filter(EngineRequestDB.status == "processed")
-        .order_by(EngineRequestDB.id.asc())
-        .offset(to_delete - 1)
-        .limit(1)
-        .first()
+        db.execute(select(EngineRequestDB.id).where(EngineRequestDB.status == "processed").order_by(EngineRequestDB.id.asc()).offset(to_delete - 1).limit(1)).first()
     )
     if cutoff_row is None:
         return 0
 
     deleted = (
-        db.query(EngineRequestDB)
-        .filter(
-            EngineRequestDB.id <= cutoff_row[0],
-            EngineRequestDB.status == "processed",
-        )
-        .delete(synchronize_session=False)
+        db.execute(delete(EngineRequestDB).where(EngineRequestDB.id <= cutoff_row[0], EngineRequestDB.status == "processed").execution_options(synchronize_session=False)).rowcount
     )
     db.commit()
     logger.info("Archived %d engine requests (kept %d)", deleted, retention_count)
@@ -118,7 +100,7 @@ def archive_game_narrative_logs(
     if current_game_date is None:
         from models.game_models import WorldDB
 
-        world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
+        world = db.get(WorldDB, world_id)
         if world is None:
             return 0
         current_game_date = getattr(world, "current_game_date", None)
@@ -137,12 +119,7 @@ def archive_game_narrative_logs(
         return 0
 
     deleted = (
-        db.query(GameNarrativeLogDB)
-        .filter(
-            GameNarrativeLogDB.world_id == world_id,
-            GameNarrativeLogDB.game_date < cutoff_date,
-        )
-        .delete(synchronize_session=False)
+        db.execute(delete(GameNarrativeLogDB).where(GameNarrativeLogDB.world_id == world_id, GameNarrativeLogDB.game_date < cutoff_date).execution_options(synchronize_session=False)).rowcount
     )
     db.commit()
     if deleted:
@@ -177,13 +154,7 @@ def credit_tag_team_partners(db: Session) -> int:
         .scalar_subquery()
     )
     updated = (
-        db.query(MatchParticipantDB)
-        .filter(
-            MatchParticipantDB.role == "competitor",
-            MatchParticipantDB.is_winner.isnot(True),
-            MatchParticipantDB.team == winning_team,
-        )
-        .update({MatchParticipantDB.is_winner: True}, synchronize_session=False)
+        db.execute(update(MatchParticipantDB).where(MatchParticipantDB.role == "competitor", MatchParticipantDB.is_winner.isnot(True), MatchParticipantDB.team == winning_team).values({MatchParticipantDB.is_winner: True}).execution_options(synchronize_session=False)).rowcount
     )
     db.commit()
     if updated:
@@ -234,7 +205,7 @@ def get_table_stats(db: Session) -> Dict[str, Any]:
         (EngineRequestDB, "engine_requests"),
     ]:
         try:
-            stats[name] = db.query(func.count(model.id)).scalar() or 0
+            stats[name] = db.scalar(select(func.count(model.id))) or 0
         except Exception:
             stats[name] = -1
 
@@ -243,7 +214,7 @@ def get_table_stats(db: Session) -> Dict[str, Any]:
         from models.show_models import GameNarrativeLogDB
 
         stats["game_narrative_logs"] = (
-            db.query(func.count(GameNarrativeLogDB.id)).scalar() or 0
+            db.scalar(select(func.count(GameNarrativeLogDB.id))) or 0
         )
     except Exception:
         stats["game_narrative_logs"] = -1
@@ -251,14 +222,14 @@ def get_table_stats(db: Session) -> Dict[str, Any]:
     try:
         from models.show_models import ShowDB
 
-        stats["shows"] = db.query(func.count(ShowDB.id)).scalar() or 0
+        stats["shows"] = db.scalar(select(func.count(ShowDB.id))) or 0
     except Exception:
         stats["shows"] = -1
 
     try:
         from models.show_models import MatchDB
 
-        stats["matches"] = db.query(func.count(MatchDB.id)).scalar() or 0
+        stats["matches"] = db.scalar(select(func.count(MatchDB.id))) or 0
     except Exception:
         stats["matches"] = -1
 

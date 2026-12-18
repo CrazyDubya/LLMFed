@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from game_service import lifecycle_constants as LC
 from models.game_models import GameFederationDB, GameWrestlerDB, MatchParticipantDB, ShowDB, ShowSegmentDB
+from sqlalchemy import select
 
 HOUSE_SHOW = "house_show"
 
@@ -56,13 +57,11 @@ def _pairings(db: Session, segments: Iterable[ShowSegmentDB]) -> tuple[list[dict
         if seg.segment_type != "match" or not seg.match_id:
             continue
         match = db.get(MatchDB, seg.match_id)
-        ids = [p.wrestler_id for p in db.query(MatchParticipantDB).filter(
-            MatchParticipantDB.match_id == seg.match_id, MatchParticipantDB.role == "competitor")
-            .order_by(MatchParticipantDB.wrestler_id)]
+        ids = [p.wrestler_id for p in db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == seg.match_id, MatchParticipantDB.role == "competitor").order_by(MatchParticipantDB.wrestler_id))]
         if not ids:
             continue
         worked.update(ids)
-        names = {w.id: w.name for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(ids))}
+        names = {w.id: w.name for w in db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(ids)))}
         rating = match.match_rating if match is not None and match.is_completed else None
         out.append({"match_id": seg.match_id, "wrestler_ids": ids, "wrestlers": [names.get(i, "?") for i in ids],
                     "rating": rating, "verdict": verdict(rating)})
@@ -88,7 +87,7 @@ def wrap_up(db: Session, show: ShowDB, fed: GameFederationDB, segments: list[Sho
     fed.weekly_revenue = (fed.weekly_revenue or 0.0) + merch - paid
 
     rusty = []
-    for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(worked)).order_by(GameWrestlerDB.name):
+    for w in db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(worked)).order_by(GameWrestlerDB.name)):
         if (w.ring_rust_days or 0) > LC.RING_RUST_NO_PENALTY_DAYS:
             rusty.append(w.name)
         w.ring_rust_days = 0

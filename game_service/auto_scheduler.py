@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from agent_service.database import SessionLocal
 from models.game_models import WorldDB
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -118,7 +119,7 @@ class AutoScheduler:
         db: Session = SessionLocal()
         results: Dict[str, dict] = {}
         try:
-            worlds = db.query(WorldDB).filter(WorldDB.is_active).all()
+            worlds = list(db.scalars(select(WorldDB).where(WorldDB.is_active)).all())
             from game_service import advance_jobs, league_clock, turn_service
 
             for world in worlds:

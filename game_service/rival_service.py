@@ -38,6 +38,7 @@ from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, InvasionDB, RivalPromoterDB, RivalStandingDB, RivalTalkDB,
     ShowDB, WorldDB, WorldNewsDB,
 )
+from sqlalchemy import select
 
 FEATURE = "rival_promoter"
 STYLES = ("shark", "old_school", "showman", "upstart")
@@ -144,28 +145,23 @@ def _label(fed: Optional[GameFederationDB]) -> str:
 
 
 def _player_feds(db: Session, world_id: str) -> List[str]:
-    rows = db.query(PlayerDB.federation_id).filter(
-        PlayerDB.world_id == world_id, PlayerDB.is_active.is_(True), PlayerDB.player_type == "promoter",
-        PlayerDB.federation_id.is_not(None),
-    ).all()
+    rows = list(db.execute(select(PlayerDB.federation_id).where(PlayerDB.world_id == world_id, PlayerDB.is_active.is_(True), PlayerDB.player_type == "promoter", PlayerDB.federation_id.is_not(None))).all())
     return sorted({r[0] for r in rows})
 
 
 def _ai_feds(db: Session, world_id: str) -> List[GameFederationDB]:
     players = set(_player_feds(db, world_id))
-    return [f for f in db.query(GameFederationDB).filter(
-        GameFederationDB.world_id == world_id, GameFederationDB.is_active.is_(True),
-    ).order_by(GameFederationDB.id).all() if f.id not in players]
+    return [f for f in list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world_id, GameFederationDB.is_active.is_(True)).order_by(GameFederationDB.id)).all()) if f.id not in players]
 
 
 def promoter(db: Session, fed_id: str) -> Optional[RivalPromoterDB]:
-    return db.query(RivalPromoterDB).filter_by(federation_id=fed_id).first()
+    return db.scalars(select(RivalPromoterDB).filter_by(federation_id=fed_id)).first()
 
 
 def ensure_rivals(db: Session, world: WorldDB) -> bool:
     """Give every AI promotion a promoter, and every rival a standing with every player promotion."""
     changed = False
-    taken = {p.name for p in db.query(RivalPromoterDB).filter_by(world_id=world.id)}
+    taken = {p.name for p in db.scalars(select(RivalPromoterDB).filter_by(world_id=world.id))}
     players = _player_feds(db, world.id)
     for fed in _ai_feds(db, world.id):
         if promoter(db, fed.id) is None:
@@ -193,7 +189,7 @@ def ensure_rivals(db: Session, world: WorldDB) -> bool:
 
 
 def _standing(db: Session, rival_id: str, player_id: str, create: bool = True) -> Optional[RivalStandingDB]:
-    row = db.query(RivalStandingDB).filter_by(rival_federation_id=rival_id, player_federation_id=player_id).first()
+    row = db.scalars(select(RivalStandingDB).filter_by(rival_federation_id=rival_id, player_federation_id=player_id)).first()
     if row is None and create:
         fed = db.get(GameFederationDB, rival_id)
         row = RivalStandingDB(world_id=fed.world_id, rival_federation_id=rival_id, player_federation_id=player_id,
@@ -219,11 +215,8 @@ def _in_truce(st: RivalStandingDB, day: str) -> bool:
 
 def _pair_in_truce(db: Session, world_id: str, a: str, b: str, day: str) -> bool:
     """A ceasefire is bilateral, regardless of which side is invading."""
-    standings = db.query(RivalStandingDB).filter(
-        RivalStandingDB.world_id == world_id,
-        ((RivalStandingDB.rival_federation_id == a) & (RivalStandingDB.player_federation_id == b))
-        | ((RivalStandingDB.rival_federation_id == b) & (RivalStandingDB.player_federation_id == a)),
-    ).all()
+    standings = list(db.scalars(select(RivalStandingDB).where(RivalStandingDB.world_id == world_id, ((RivalStandingDB.rival_federation_id == a) & (RivalStandingDB.player_federation_id == b))
+        | ((RivalStandingDB.rival_federation_id == b) & (RivalStandingDB.player_federation_id == a)))).all())
     return any(_in_truce(st, day) for st in standings)
 
 
@@ -249,8 +242,7 @@ def _rival(db: Session, world: WorldDB, rival_id: str) -> tuple[GameFederationDB
 
 
 def _last_talk(db: Session, rival_id: str, player_id: str) -> Optional[RivalTalkDB]:
-    return db.query(RivalTalkDB).filter_by(rival_federation_id=rival_id, player_federation_id=player_id).order_by(
-        RivalTalkDB.game_date.desc(), RivalTalkDB.created_at.desc()).first()
+    return db.scalars(select(RivalTalkDB).filter_by(rival_federation_id=rival_id, player_federation_id=player_id).order_by(RivalTalkDB.game_date.desc(), RivalTalkDB.created_at.desc())).first()
 
 
 def next_talk_date(db: Session, rival_id: str, player_id: str) -> Optional[str]:
@@ -365,22 +357,15 @@ def _or50(value: Optional[int]) -> int:
 
 
 def _roster(db: Session, fed_id: str) -> List[GameWrestlerDB]:
-    return db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
-        ContractDB.federation_id == fed_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True),
-        ContractDB.loan_deal_id.is_(None),  # borrowed wrestlers stay out of invasions
-    ).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id).all()
+    return list(db.scalars(select(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == fed_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True), ContractDB.loan_deal_id.is_(None)).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id)).all())
 
 
 def _planned(db: Session, world_id: str) -> List[InvasionDB]:
-    return db.query(InvasionDB).filter_by(world_id=world_id, status="planned").order_by(
-        InvasionDB.show_date, InvasionDB.id).all()
+    return list(db.scalars(select(InvasionDB).filter_by(world_id=world_id, status="planned").order_by(InvasionDB.show_date, InvasionDB.id)).all())
 
 
 def _upcoming_shows(db: Session, fed_id: str, start: str, end: str) -> List[ShowDB]:
-    return db.query(ShowDB).filter(
-        ShowDB.federation_id == fed_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
-        ShowDB.game_date >= start, ShowDB.game_date <= end,
-    ).order_by(ShowDB.game_date, ShowDB.id).all()
+    return list(db.scalars(select(ShowDB).where(ShowDB.federation_id == fed_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False), ShowDB.game_date >= start, ShowDB.game_date <= end).order_by(ShowDB.game_date, ShowDB.id)).all())
 
 
 def plan_invasion(db: Session, world: WorldDB, player_fed_id: str, show_id: str,
@@ -553,7 +538,7 @@ def _resolve(db: Session, world: WorldDB, inv: InvasionDB, day: str, private_eve
 
 def _drift(db: Session, world: WorldDB, day: str) -> None:
     oldest = _days_after(day, -GRUDGE_DAYS)
-    for st in db.query(RivalStandingDB).filter_by(world_id=world.id):
+    for st in db.scalars(select(RivalStandingDB).filter_by(world_id=world.id)):
         if st.regard > 0:
             st.regard = max(0, st.regard - DRIFT_PER_WEEK)
         elif st.regard < 0:
@@ -676,12 +661,8 @@ def view(db: Session, world: WorldDB, player_fed_id: str) -> dict:
             "shows": [{"id": s.id, "name": s.name, "game_date": s.game_date} for s in _upcoming_shows(
                 db, fed.id, _days_after(day, PLAN_MIN_DAYS), _days_after(day, PLAN_MAX_DAYS))],
         })
-    talks = db.query(RivalTalkDB).filter_by(world_id=world.id, player_federation_id=player_fed_id).order_by(
-        RivalTalkDB.game_date.desc(), RivalTalkDB.created_at.desc()).limit(10).all()
-    invasions = db.query(InvasionDB).filter(
-        InvasionDB.world_id == world.id,
-        (InvasionDB.invader_federation_id == player_fed_id) | (InvasionDB.target_federation_id == player_fed_id),
-    ).order_by(InvasionDB.show_date.desc(), InvasionDB.id).limit(10).all()
+    talks = list(db.scalars(select(RivalTalkDB).filter_by(world_id=world.id, player_federation_id=player_fed_id).order_by(RivalTalkDB.game_date.desc(), RivalTalkDB.created_at.desc()).limit(10)).all())
+    invasions = list(db.scalars(select(InvasionDB).where(InvasionDB.world_id == world.id, (InvasionDB.invader_federation_id == player_fed_id) | (InvasionDB.target_federation_id == player_fed_id)).order_by(InvasionDB.show_date.desc(), InvasionDB.id).limit(10)).all())
     return {
         "game_date": day,
         "approaches": list(APPROACHES),

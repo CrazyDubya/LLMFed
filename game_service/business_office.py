@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 from game_service import llm_policy
 from models.federation_models import FederationBusinessDB
 from models.game_models import GameFederationDB, ShowDB, WorldDB
+from sqlalchemy import select
 
 FEATURE = "business_exec"
 
@@ -82,7 +83,7 @@ RATING_MISSES_TO_LEAVE = 2
 # ---------------------------------------------------------------------------
 
 def row(db: Session, federation_id: str) -> Optional[FederationBusinessDB]:
-    return db.query(FederationBusinessDB).filter(FederationBusinessDB.federation_id == federation_id).first()
+    return db.scalars(select(FederationBusinessDB).where(FederationBusinessDB.federation_id == federation_id)).first()
 
 
 def get_or_create(db: Session, fed: GameFederationDB) -> FederationBusinessDB:
@@ -127,9 +128,7 @@ def _rng(*parts: Any) -> random.Random:
 
 
 def _recent_weekly_shows(db: Session, fed_id: str, limit: int = 4) -> List[ShowDB]:
-    return (db.query(ShowDB)
-            .filter(ShowDB.federation_id == fed_id, ShowDB.is_completed.is_(True), ShowDB.show_type == "weekly")
-            .order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).limit(limit).all())
+    return (list(db.scalars(select(ShowDB).where(ShowDB.federation_id == fed_id, ShowDB.is_completed.is_(True), ShowDB.show_type == "weekly").order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).limit(limit)).all()))
 
 
 def _avg(values: List[float]) -> Optional[float]:

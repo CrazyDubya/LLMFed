@@ -30,6 +30,7 @@ from models.game_models import (
     BriefcaseDB, ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB,
     MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB, WorldDB,
 )
+from sqlalchemy import select
 
 BRIEFCASE_STIPULATION = "Briefcase"
 CASH_IN_STIPULATION = "Briefcase cash-in"
@@ -69,25 +70,16 @@ def is_cash_in(match: Optional[MatchDB]) -> bool:
 
 
 def active(db: Session, federation_id: str) -> Optional[BriefcaseDB]:
-    return db.query(BriefcaseDB).filter(
-        BriefcaseDB.federation_id == federation_id, BriefcaseDB.status.in_(OPEN),
-    ).order_by(BriefcaseDB.won_on.desc(), BriefcaseDB.id).first()
+    return db.scalars(select(BriefcaseDB).where(BriefcaseDB.federation_id == federation_id, BriefcaseDB.status.in_(OPEN)).order_by(BriefcaseDB.won_on.desc(), BriefcaseDB.id)).first()
 
 
 def _won_this_year(db: Session, federation_id: str, today: str) -> bool:
     year = str(today)[:4]
-    return db.query(BriefcaseDB.id).filter(
-        BriefcaseDB.federation_id == federation_id, BriefcaseDB.won_on.like(f"{year}-%"),
-    ).first() is not None
+    return db.execute(select(BriefcaseDB.id).where(BriefcaseDB.federation_id == federation_id, BriefcaseDB.won_on.like(f"{year}-%"))).first() is not None
 
 
 def _briefcase_match_booked(db: Session, federation_id: str, exclude_match_id: Optional[str] = None) -> bool:
-    rows = db.query(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(
-        ShowDB, ShowDB.id == ShowSegmentDB.show_id,
-    ).filter(
-        ShowDB.federation_id == federation_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
-        MatchDB.match_type == "ladder", MatchDB.is_completed.is_(False),
-    ).all()
+    rows = list(db.scalars(select(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(ShowDB.federation_id == federation_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False), MatchDB.match_type == "ladder", MatchDB.is_completed.is_(False))).all())
     return any(is_briefcase_match(m) and m.id != exclude_match_id for m in rows)
 
 
@@ -130,10 +122,7 @@ def _target_title(db: Session, case: BriefcaseDB) -> Optional[ChampionshipDB]:
         champ = db.get(ChampionshipDB, case.championship_id)
         if champ is not None and champ.is_active:
             return champ
-    titles = db.query(ChampionshipDB).filter(
-        ChampionshipDB.federation_id == case.federation_id, ChampionshipDB.is_active.is_(True),
-        ChampionshipDB.is_tag_team.is_not(True),
-    ).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.id).all()
+    titles = list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == case.federation_id, ChampionshipDB.is_active.is_(True), ChampionshipDB.is_tag_team.is_not(True)).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.id)).all())
     return next((t for t in titles if holder is None or divisions.fits_title(holder, t)), None)
 
 
@@ -161,25 +150,17 @@ def award(db: Session, match: MatchDB, show: ShowDB, log_event: Callable) -> Opt
 
 
 def _holder_signed(db: Session, case: BriefcaseDB) -> bool:
-    return db.query(ContractDB.id).filter(
-        ContractDB.wrestler_id == case.holder_id, ContractDB.federation_id == case.federation_id,
-        ContractDB.status == "active",
-    ).first() is not None
+    return db.execute(select(ContractDB.id).where(ContractDB.wrestler_id == case.holder_id, ContractDB.federation_id == case.federation_id, ContractDB.status == "active")).first() is not None
 
 
 def _champion_matches(db: Session, show: ShowDB, champion_id: str) -> List[ShowSegmentDB]:
-    rows = db.query(ShowSegmentDB).join(MatchParticipantDB, MatchParticipantDB.match_id == ShowSegmentDB.match_id).filter(
-        ShowSegmentDB.show_id == show.id, ShowSegmentDB.slot.is_(None), ShowSegmentDB.segment_type == "match",
-        MatchParticipantDB.wrestler_id == champion_id, MatchParticipantDB.role == "competitor",
-    ).order_by(ShowSegmentDB.position).all()
+    rows = list(db.scalars(select(ShowSegmentDB).join(MatchParticipantDB, MatchParticipantDB.match_id == ShowSegmentDB.match_id).where(ShowSegmentDB.show_id == show.id, ShowSegmentDB.slot.is_(None), ShowSegmentDB.segment_type == "match", MatchParticipantDB.wrestler_id == champion_id, MatchParticipantDB.role == "competitor").order_by(ShowSegmentDB.position)).all())
     return [s for s in rows if not is_cash_in(db.get(MatchDB, s.match_id))]
 
 
 def _insert_after(db: Session, show: ShowDB, after: ShowSegmentDB) -> int:
     """Make room right after ``after`` and return the free position."""
-    later = db.query(ShowSegmentDB).filter(
-        ShowSegmentDB.show_id == show.id, ShowSegmentDB.position > after.position,
-    ).order_by(ShowSegmentDB.position.desc()).all()
+    later = list(db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id, ShowSegmentDB.position > after.position).order_by(ShowSegmentDB.position.desc())).all())
     for seg in later:
         seg.position += 1
     db.flush()
@@ -250,9 +231,7 @@ def cash_in(db: Session, world: WorldDB, show: ShowDB, case: BriefcaseDB) -> Sho
     done = set(state.get("done", []))
     segments = sim.card_segments(db, show)
     holder_booked = [s for s in segments if s.segment_type == "match" and s.id not in done
-                     and db.query(MatchParticipantDB.id).filter(
-                         MatchParticipantDB.match_id == s.match_id,
-                         MatchParticipantDB.wrestler_id == case.holder_id).first()]
+                     and db.execute(select(MatchParticipantDB.id).where(MatchParticipantDB.match_id == s.match_id, MatchParticipantDB.wrestler_id == case.holder_id)).first()]
     if holder_booked:
         raise BriefcaseError("The holder is still booked in a match tonight")
     unrun = [s for s in champ_segs if s.id not in done]
@@ -292,7 +271,7 @@ def ai_after_match(db: Session, world: WorldDB, show: ShowDB, match: MatchDB,
     champ = _target_title(db, case)
     if _available(db, case, champ) or str(show.game_date) > case.expires_on:
         return False
-    in_match = {p.wrestler_id for p in db.query(MatchParticipantDB).filter(MatchParticipantDB.match_id == match.id)}
+    in_match = {p.wrestler_id for p in db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match.id))}
     if champ.current_holder_id not in in_match or case.holder_id in in_match:
         return False
     champion = db.get(GameWrestlerDB, champ.current_holder_id)
@@ -317,7 +296,7 @@ def settle(db: Session, match: MatchDB, show: ShowDB, log_event: Callable) -> No
     """Close the briefcase once its cash-in match has run."""
     if not is_cash_in(match) or not match.is_completed:
         return
-    case = db.query(BriefcaseDB).filter(BriefcaseDB.cash_in_match_id == match.id).first()
+    case = db.scalars(select(BriefcaseDB).where(BriefcaseDB.cash_in_match_id == match.id)).first()
     if case is None or case.status != "pending":
         return
     case.status = "cashed"
@@ -331,7 +310,7 @@ def settle(db: Session, match: MatchDB, show: ShowDB, log_event: Callable) -> No
 
 def after_show(db: Session, show: ShowDB) -> None:
     """A cash-in that didn't happen (the match was called off) leaves the briefcase with its holder."""
-    for case in db.query(BriefcaseDB).filter(BriefcaseDB.cash_in_show_id == show.id, BriefcaseDB.status == "pending"):
+    for case in db.scalars(select(BriefcaseDB).where(BriefcaseDB.cash_in_show_id == show.id, BriefcaseDB.status == "pending")):
         match = db.get(MatchDB, case.cash_in_match_id) if case.cash_in_match_id else None
         if match is None or not match.is_completed:
             case.status = "held"
@@ -341,7 +320,7 @@ def after_show(db: Session, show: ShowDB) -> None:
 
 def release(db: Session, match_id: str) -> None:
     """A cash-in taken off the card leaves the briefcase with its holder."""
-    for case in db.query(BriefcaseDB).filter(BriefcaseDB.cash_in_match_id == match_id, BriefcaseDB.status == "pending"):
+    for case in db.scalars(select(BriefcaseDB).where(BriefcaseDB.cash_in_match_id == match_id, BriefcaseDB.status == "pending")):
         case.status = "held"
         case.cash_in_show_id = None
         case.cash_in_match_id = None
@@ -350,7 +329,7 @@ def release(db: Session, match_id: str) -> None:
 def weekly(db: Session, world: WorldDB, notify: Optional[Callable[[str, List[str]], None]] = None) -> None:
     """Briefcases that ran out or whose holder left the promotion are gone."""
     today = world.current_game_date
-    for case in db.query(BriefcaseDB).filter(BriefcaseDB.world_id == world.id, BriefcaseDB.status == "held").all():
+    for case in list(db.scalars(select(BriefcaseDB).where(BriefcaseDB.world_id == world.id, BriefcaseDB.status == "held")).all()):
         holder = db.get(GameWrestlerDB, case.holder_id)
         name = holder.name if holder else "The holder"
         if str(today) > case.expires_on:
@@ -390,9 +369,7 @@ def serialize(db: Session, case: BriefcaseDB, today: str) -> Dict:
 
 def for_federation(db: Session, federation_id: str, today: str) -> Dict:
     current = active(db, federation_id)
-    past = db.query(BriefcaseDB).filter(
-        BriefcaseDB.federation_id == federation_id, BriefcaseDB.status.notin_(OPEN),
-    ).order_by(BriefcaseDB.won_on.desc(), BriefcaseDB.id).limit(5).all()
+    past = list(db.scalars(select(BriefcaseDB).where(BriefcaseDB.federation_id == federation_id, BriefcaseDB.status.notin_(OPEN)).order_by(BriefcaseDB.won_on.desc(), BriefcaseDB.id).limit(5)).all())
     return {
         "briefcase": serialize(db, current, today) if current else None,
         "can_contest": can_contest(db, federation_id, today) is None,
@@ -406,9 +383,6 @@ def cash_in_shows(db: Session, case: BriefcaseDB, world: WorldDB) -> List[Dict]:
     champ = _target_title(db, case)
     if case.status != "held" or _available(db, case, champ):
         return []
-    shows = db.query(ShowDB).filter(
-        ShowDB.federation_id == case.federation_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
-        ShowDB.game_date >= world.current_game_date, ShowDB.game_date <= case.expires_on,
-    ).order_by(ShowDB.game_date, ShowDB.id).limit(10).all()
+    shows = list(db.scalars(select(ShowDB).where(ShowDB.federation_id == case.federation_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False), ShowDB.game_date >= world.current_game_date, ShowDB.game_date <= case.expires_on).order_by(ShowDB.game_date, ShowDB.id).limit(10)).all())
     return [{"show_id": s.id, "show_name": s.name, "game_date": s.game_date, "is_live": bool(s.live_state)}
             for s in shows if _champion_matches(db, s, champ.current_holder_id)]

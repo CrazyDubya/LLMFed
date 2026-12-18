@@ -16,6 +16,7 @@ from models.game_models import (
 )
 from game_service import llm_policy
 from game_service.world_service import get_world
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ def _wrestler_names(db: Session, wrestler_ids: List[str]) -> dict:
     """Batch-fetch wrestler names, avoiding a query per participant."""
     if not wrestler_ids:
         return {}
-    rows = db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(set(wrestler_ids))).all()
+    rows = list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(set(wrestler_ids)))).all())
     return {w.id: w.name for w in rows}
 
 
@@ -80,19 +81,17 @@ def api_list_storylines(
     db: Session = Depends(get_db_sync),
 ):
     """List storylines in a world."""
-    query = db.query(StorylineDB).filter(StorylineDB.world_id == world_id)
+    stmt = select(StorylineDB).where(StorylineDB.world_id == world_id)
     if status:
-        query = query.filter(StorylineDB.status == status)
+        stmt = stmt.where(StorylineDB.status == status)
     if federation_id:
-        query = query.filter(StorylineDB.federation_id == federation_id)
-    storylines = query.order_by(StorylineDB.heat.desc()).limit(limit).all()
+        stmt = stmt.where(StorylineDB.federation_id == federation_id)
+    storylines = list(db.scalars(stmt.order_by(StorylineDB.heat.desc()).limit(limit)).all())
 
     storyline_ids = [sl.id for sl in storylines]
     parts_by_storyline: dict = {}
     if storyline_ids:
-        all_parts = db.query(StorylineParticipantDB).filter(
-            StorylineParticipantDB.storyline_id.in_(storyline_ids)
-        ).all()
+        all_parts = list(db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id.in_(storyline_ids))).all())
         for p in all_parts:
             parts_by_storyline.setdefault(p.storyline_id, []).append(p)
         names = _wrestler_names(db, [p.wrestler_id for p in all_parts])
@@ -129,9 +128,7 @@ def api_create_storyline(
 
     federation_id = data.federation_id
     if not federation_id:
-        contract = db.query(ContractDB).filter_by(
-            wrestler_id=data.wrestler_ids[0], status="active"
-        ).first()
+        contract = db.scalars(select(ContractDB).filter_by(wrestler_id=data.wrestler_ids[0], status="active")).first()
         federation_id = contract.federation_id if contract else None
 
     require_world_write_access(db, current_user, world_id, federation_id)
@@ -166,7 +163,7 @@ def api_advance_storyline(
     db: Session = Depends(get_db_sync),
 ):
     """Advance a storyline's status or boost its heat."""
-    storyline = db.query(StorylineDB).filter_by(id=storyline_id).first()
+    storyline = db.get(StorylineDB, storyline_id)
     if not storyline:
         raise HTTPException(status_code=404, detail="Storyline not found")
     require_world_write_access(db, current_user, storyline.world_id, storyline.federation_id)
@@ -182,7 +179,7 @@ def api_advance_storyline(
     db.commit()
     db.refresh(storyline)
 
-    parts = db.query(StorylineParticipantDB).filter_by(storyline_id=storyline_id).all()
+    parts = list(db.scalars(select(StorylineParticipantDB).filter_by(storyline_id=storyline_id)).all())
     names = _wrestler_names(db, [p.wrestler_id for p in parts])
     participants = [
         {"wrestler_id": p.wrestler_id, "wrestler_name": names.get(p.wrestler_id, "Unknown"), "role": p.role}

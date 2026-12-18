@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 from typing import Callable, Dict, List, Optional, Tuple
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from models.game_models import (
@@ -86,31 +86,20 @@ def _names(db: Session, ids) -> Dict[str, str]:
     ids = {i for i in ids if i}
     if not ids:
         return {}
-    return {w.id: w.name for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(ids)).all()}
+    return {w.id: w.name for w in list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(ids))).all())}
 
 
 def _fed_names(db: Session, world_id: str) -> Dict[str, str]:
     return {f.id: (f.short_name or f.name) for f in
-            db.query(GameFederationDB).filter(GameFederationDB.world_id == world_id).all()}
+            list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world_id)).all())}
 
 
 def _match_rows(db: Session, world_id: str, start: str, end: str):
-    return (db.query(MatchDB, ShowDB)
-            .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
-            .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
-            .filter(MatchDB.world_id == world_id, MatchDB.is_completed, MatchDB.match_rating.isnot(None),
-                    ShowDB.game_date >= start, ShowDB.game_date <= end)
-            .all())
+    return (list(db.execute(select(MatchDB, ShowDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchDB.world_id == world_id, MatchDB.is_completed, MatchDB.match_rating.isnot(None), ShowDB.game_date >= start, ShowDB.game_date <= end)).all()))
 
 
 def _wins(db: Session, world_id: str, start: str, end: str) -> Dict[str, int]:
-    rows = (db.query(MatchParticipantDB.wrestler_id, func.count(MatchParticipantDB.id))
-            .join(MatchDB, MatchDB.id == MatchParticipantDB.match_id)
-            .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
-            .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
-            .filter(MatchDB.world_id == world_id, MatchDB.is_completed, MatchParticipantDB.is_winner,
-                    ShowDB.game_date >= start, ShowDB.game_date <= end)
-            .group_by(MatchParticipantDB.wrestler_id).all())
+    rows = (list(db.execute(select(MatchParticipantDB.wrestler_id, func.count(MatchParticipantDB.id)).join(MatchDB, MatchDB.id == MatchParticipantDB.match_id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchDB.world_id == world_id, MatchDB.is_completed, MatchParticipantDB.is_winner, ShowDB.game_date >= start, ShowDB.game_date <= end).group_by(MatchParticipantDB.wrestler_id)).all()))
     return {wid: n for wid, n in rows}
 
 
@@ -126,13 +115,13 @@ def _wrestler_candidates(db: Session, world: WorldDB, start: str, end: str,
     wins = _wins(db, world.id, start, end)
     ratings: Dict[str, List[float]] = {}
     for match, _show in _match_rows(db, world.id, start, end):
-        for p in db.query(MatchParticipantDB).filter(MatchParticipantDB.match_id == match.id).all():
+        for p in list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match.id)).all()):
             ratings.setdefault(p.wrestler_id, []).append(match.match_rating)
-    q = db.query(GameWrestlerDB).filter(GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active)
+    stmt = select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active)
     if max_age is not None:
-        q = q.filter(GameWrestlerDB.age <= max_age)
+        stmt = stmt.where(GameWrestlerDB.age <= max_age)
     out = []
-    for w in q.all():
+    for w in db.scalars(stmt).all():
         rs = ratings.get(w.id, [])
         if not rs:
             continue  # didn't work a rated match this year
@@ -152,8 +141,7 @@ def _match_candidates(db: Session, world: WorldDB, start: str, end: str) -> List
     ids = set()
     parts: Dict[str, List[str]] = {}
     for match, _show in rows:
-        pids = [p.wrestler_id for p in db.query(MatchParticipantDB)
-                .filter(MatchParticipantDB.match_id == match.id).order_by(MatchParticipantDB.id).all()]
+        pids = [p.wrestler_id for p in list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match.id).order_by(MatchParticipantDB.id)).all())]
         parts[match.id] = pids
         ids.update(pids)
     names = _names(db, ids)
@@ -171,15 +159,14 @@ def _match_candidates(db: Session, world: WorldDB, start: str, end: str) -> List
 
 
 def _feud_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[Candidate]:
-    stories = db.query(StorylineDB).filter(StorylineDB.world_id == world.id).all()
+    stories = list(db.scalars(select(StorylineDB).where(StorylineDB.world_id == world.id)).all())
     out = []
     for s in stories:
         began = s.start_date or start
         ended = s.end_date
         if began > end or (ended and ended < start):
             continue
-        names = [n for n in _names(db, [p.wrestler_id for p in db.query(StorylineParticipantDB)
-                                         .filter(StorylineParticipantDB.storyline_id == s.id).all()]).values()]
+        names = [n for n in _names(db, [p.wrestler_id for p in list(db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id == s.id)).all())]).values()]
         out.append({
             "id": s.id, "label": s.name,
             "detail": (" vs ".join(sorted(names)[:4]) + ", " if names else "") + f"{s.heat or 0} heat",
@@ -190,10 +177,7 @@ def _feud_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[
 
 
 def _show_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[Candidate]:
-    shows = db.query(ShowDB).filter(
-        ShowDB.world_id == world.id, ShowDB.is_completed, ShowDB.overall_rating.isnot(None),
-        ShowDB.game_date >= start, ShowDB.game_date <= end,
-    ).all()
+    shows = list(db.scalars(select(ShowDB).where(ShowDB.world_id == world.id, ShowDB.is_completed, ShowDB.overall_rating.isnot(None), ShowDB.game_date >= start, ShowDB.game_date <= end)).all())
     feds = _fed_names(db, world.id)
     return [{
         "id": s.id, "label": f"{s.name} ({feds.get(s.federation_id, 'Unknown')})",
@@ -205,11 +189,8 @@ def _show_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[
 
 def _promotion_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[Candidate]:
     out = []
-    for f in db.query(GameFederationDB).filter(GameFederationDB.world_id == world.id,
-                                               GameFederationDB.is_active).all():
-        shows = db.query(ShowDB).filter(ShowDB.federation_id == f.id, ShowDB.is_completed,
-                                        ShowDB.overall_rating.isnot(None),
-                                        ShowDB.game_date >= start, ShowDB.game_date <= end).all()
+    for f in list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world.id, GameFederationDB.is_active)).all()):
+        shows = list(db.scalars(select(ShowDB).where(ShowDB.federation_id == f.id, ShowDB.is_completed, ShowDB.overall_rating.isnot(None), ShowDB.game_date >= start, ShowDB.game_date <= end)).all())
         avg = sum(s.overall_rating for s in shows) / len(shows) if shows else 0
         out.append({
             "id": f.id, "label": f.name,
@@ -242,7 +223,7 @@ def nominate(db: Session, world: WorldDB, game_date: str) -> List[SeasonAwardDB]
     start, end = _bounds(year, game_date)
     made = []
     for category, _name in CATEGORIES:
-        if db.query(SeasonAwardDB).filter_by(world_id=world.id, year=year, category=category).first():
+        if db.scalars(select(SeasonAwardDB).filter_by(world_id=world.id, year=year, category=category)).first():
             continue
         cands = _candidates(db, world, category, start, end)
         cands.sort(key=lambda c: (-c["writers"], stable_key(c["id"])))
@@ -273,7 +254,7 @@ def tally(db: Session, world: WorldDB, award: SeasonAwardDB) -> Dict[str, Dict[s
     writers = _bloc({n["id"]: n.get("writers", 0) * (0.85 + 0.3 * _noise(
         world, f"awards:{award.year}:{award.category}:{stable_key(n['id'])}")) for n in noms})
     fans = _bloc({n["id"]: n.get("fans", 0) for n in noms})
-    votes = db.query(SeasonAwardVoteDB).filter(SeasonAwardVoteDB.award_id == award.id).all()
+    votes = list(db.scalars(select(SeasonAwardVoteDB).where(SeasonAwardVoteDB.award_id == award.id)).all())
     counted = [v for v in votes if v.nominee_id in ids]
     people = {i: 0.0 for i in ids}
     if counted:
@@ -292,7 +273,7 @@ def announce(db: Session, world: WorldDB, game_date: str) -> List[SeasonAwardDB]
     year = year_of(game_date)
     nominate(db, world, game_date)
     done = []
-    for award in db.query(SeasonAwardDB).filter_by(world_id=world.id, year=year, status="nominated").all():
+    for award in list(db.scalars(select(SeasonAwardDB).filter_by(world_id=world.id, year=year, status="nominated")).all()):
         t = tally(db, world, award)
         if not t:
             continue
@@ -318,14 +299,14 @@ def award_lines(awards: List[SeasonAwardDB]) -> List[str]:
 
 
 def vote(db: Session, world: WorldDB, user_id: str, award_id: str, nominee_id: str) -> SeasonAwardVoteDB:
-    award = db.query(SeasonAwardDB).filter_by(id=award_id, world_id=world.id).first()
+    award = db.scalars(select(SeasonAwardDB).filter_by(id=award_id, world_id=world.id)).first()
     if award is None:
         raise SeasonError("Award not found")
     if award.status != "nominated":
         raise SeasonError("Voting for this award has closed")
     if nominee_id not in {n["id"] for n in award.nominees or []}:
         raise SeasonError("Nominee not found")
-    row = db.query(SeasonAwardVoteDB).filter_by(award_id=award.id, user_id=user_id).first()
+    row = db.scalars(select(SeasonAwardVoteDB).filter_by(award_id=award.id, user_id=user_id)).first()
     if row is None:
         row = SeasonAwardVoteDB(world_id=world.id, award_id=award.id, user_id=user_id, nominee_id=nominee_id)
         db.add(row)
@@ -340,16 +321,11 @@ def vote(db: Session, world: WorldDB, user_id: str, award_id: str, nominee_id: s
 # ---------------------------------------------------------------------------
 
 def _roster(db: Session, federation_id: str) -> List[str]:
-    return [c.wrestler_id for c in db.query(ContractDB).filter(
-        ContractDB.federation_id == federation_id, ContractDB.status == "active").all()]
+    return [c.wrestler_id for c in list(db.scalars(select(ContractDB).where(ContractDB.federation_id == federation_id, ContractDB.status == "active")).all())]
 
 
 def _shows_since(db: Session, ch: SeasonChallengeDB, upto: str):
-    return db.query(ShowDB).filter(
-        ShowDB.federation_id == ch.federation_id, ShowDB.is_completed,
-        ShowDB.game_date >= ch.picked_date, ShowDB.game_date <= upto,
-        ShowDB.game_date <= f"{ch.year}-12-31",
-    ).all()
+    return list(db.scalars(select(ShowDB).where(ShowDB.federation_id == ch.federation_id, ShowDB.is_completed, ShowDB.game_date >= ch.picked_date, ShowDB.game_date <= upto, ShowDB.game_date <= f"{ch.year}-12-31")).all())
 
 
 def _progress(db: Session, ch: SeasonChallengeDB, fed: GameFederationDB, today: str) -> int:
@@ -362,22 +338,14 @@ def _progress(db: Session, ch: SeasonChallengeDB, fed: GameFederationDB, today: 
             return int(any(s.attendance and s.capacity and s.attendance >= s.capacity for s in shows))
         return len(shows)
     if key == "new_champion":
-        return int(db.query(ChampionshipHistoryDB)
-                   .join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id)
-                   .filter(ChampionshipDB.federation_id == ch.federation_id,
-                           ChampionshipHistoryDB.reign_start >= ch.picked_date,
-                           ChampionshipHistoryDB.reign_start <= today).count() > 0)
+        return int((db.scalar(select(func.count()).select_from(select(ChampionshipHistoryDB).join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id).where(ChampionshipDB.federation_id == ch.federation_id, ChampionshipHistoryDB.reign_start >= ch.picked_date, ChampionshipHistoryDB.reign_start <= today).subquery())) or 0) > 0)
     if key == "promo_wins":
         roster = _roster(db, ch.federation_id)
         if not roster:
             return 0
-        return db.query(PromoBattleDB).filter(
-            PromoBattleDB.world_id == ch.world_id, PromoBattleDB.winner_wrestler_id.in_(roster),
-            PromoBattleDB.game_date >= ch.picked_date, PromoBattleDB.game_date <= today,
-        ).count()
+        return (db.scalar(select(func.count()).select_from(PromoBattleDB).where(PromoBattleDB.world_id == ch.world_id, PromoBattleDB.winner_wrestler_id.in_(roster), PromoBattleDB.game_date >= ch.picked_date, PromoBattleDB.game_date <= today)) or 0)
     if key == "hot_feud":
-        best = db.query(func.max(StorylineDB.heat)).filter(
-            StorylineDB.federation_id == ch.federation_id, StorylineDB.status == "active").scalar()
+        best = db.scalar(select(func.max(StorylineDB.heat)).where(StorylineDB.federation_id == ch.federation_id, StorylineDB.status == "active"))
         return int(best or 0)
     if key == "grow_budget":
         return max(0, int((fed.budget or 0) - float((ch.baseline or {}).get("budget", 0))))
@@ -394,7 +362,7 @@ def pick_challenge(db: Session, world: WorldDB, federation_id: str, key: str) ->
         raise SeasonError("Promotion not found")
     if today.endswith("-12-31"):
         raise SeasonError("The season ends today; pick challenges for next year tomorrow")
-    mine = db.query(SeasonChallengeDB).filter_by(world_id=world.id, federation_id=federation_id, year=year).all()
+    mine = list(db.scalars(select(SeasonChallengeDB).filter_by(world_id=world.id, federation_id=federation_id, year=year)).all())
     if any(c.key == key for c in mine):
         raise SeasonError("You already took on that challenge this year")
     if len([c for c in mine if c.status != "dropped"]) >= MAX_CHALLENGES:
@@ -409,8 +377,7 @@ def pick_challenge(db: Session, world: WorldDB, federation_id: str, key: str) ->
 
 
 def drop_challenge(db: Session, world: WorldDB, federation_id: str, challenge_id: str) -> None:
-    ch = db.query(SeasonChallengeDB).filter_by(id=challenge_id, world_id=world.id,
-                                                federation_id=federation_id).first()
+    ch = db.scalars(select(SeasonChallengeDB).filter_by(id=challenge_id, world_id=world.id, federation_id=federation_id)).first()
     if ch is None:
         raise SeasonError("Challenge not found")
     if ch.status != "active":
@@ -424,7 +391,7 @@ def check_challenges(db: Session, world: WorldDB, game_date: str,
     """Update open challenges; met ones become trophies, and on Dec 31 the rest are missed."""
     finished = []
     feds = {}
-    for ch in db.query(SeasonChallengeDB).filter_by(world_id=world.id, status="active").all():
+    for ch in list(db.scalars(select(SeasonChallengeDB).filter_by(world_id=world.id, status="active")).all()):
         fed = feds.get(ch.federation_id) or db.get(GameFederationDB, ch.federation_id)
         feds[ch.federation_id] = fed
         if fed is None:
@@ -459,9 +426,7 @@ def _calendar(db: Session, world: WorldDB, year: int, federation_id: Optional[st
     ]
     out = [{"date": d, "label": label, "kind": "season"} for d, label in beats]
     feds = _fed_names(db, world.id)
-    for p in db.query(PPVEventDB).filter(
-            PPVEventDB.world_id == world.id,
-            PPVEventDB.scheduled_date >= f"{year}-01-01", PPVEventDB.scheduled_date <= f"{year}-12-31").all():
+    for p in list(db.scalars(select(PPVEventDB).where(PPVEventDB.world_id == world.id, PPVEventDB.scheduled_date >= f"{year}-01-01", PPVEventDB.scheduled_date <= f"{year}-12-31")).all()):
         if federation_id and p.federation_id != federation_id and not p.is_crown_jewel:
             continue
         out.append({"date": p.scheduled_date, "label": f"{p.name} ({feds.get(p.federation_id, 'Unknown')})",
@@ -476,7 +441,7 @@ def _calendar(db: Session, world: WorldDB, year: int, federation_id: Optional[st
 def _award_view(db: Session, world: WorldDB, award: SeasonAwardDB, user_id: Optional[str]) -> Dict:
     mine = None
     if user_id:
-        v = db.query(SeasonAwardVoteDB).filter_by(award_id=award.id, user_id=user_id).first()
+        v = db.scalars(select(SeasonAwardVoteDB).filter_by(award_id=award.id, user_id=user_id)).first()
         mine = v.nominee_id if v else None
     shown_tally = award.tally if award.status == "awarded" else None
     return {
@@ -491,16 +456,11 @@ def _award_view(db: Session, world: WorldDB, award: SeasonAwardDB, user_id: Opti
 
 def _recap(db: Session, world: WorldDB, year: int) -> Dict:
     start, end = _bounds(year)
-    shows = db.query(ShowDB).filter(ShowDB.world_id == world.id, ShowDB.is_completed,
-                                    ShowDB.game_date >= start, ShowDB.game_date <= end).all()
-    changes = (db.query(ChampionshipHistoryDB)
-               .join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id)
-               .filter(ChampionshipDB.world_id == world.id,
-                       ChampionshipHistoryDB.reign_start >= start, ChampionshipHistoryDB.reign_start <= end).count())
-    hof = db.query(HallOfFameDB).filter(HallOfFameDB.world_id == world.id,
-                                        HallOfFameDB.inducted_date >= start, HallOfFameDB.inducted_date <= end).all()
+    shows = list(db.scalars(select(ShowDB).where(ShowDB.world_id == world.id, ShowDB.is_completed, ShowDB.game_date >= start, ShowDB.game_date <= end)).all())
+    changes = ((db.scalar(select(func.count()).select_from(select(ChampionshipHistoryDB).join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id).where(ChampionshipDB.world_id == world.id, ChampionshipHistoryDB.reign_start >= start, ChampionshipHistoryDB.reign_start <= end).subquery())) or 0))
+    hof = list(db.scalars(select(HallOfFameDB).where(HallOfFameDB.world_id == world.id, HallOfFameDB.inducted_date >= start, HallOfFameDB.inducted_date <= end)).all())
     hof_names = _names(db, [h.wrestler_id for h in hof])
-    awards = db.query(SeasonAwardDB).filter_by(world_id=world.id, year=year, status="awarded").all()
+    awards = list(db.scalars(select(SeasonAwardDB).filter_by(world_id=world.id, year=year, status="awarded")).all())
     rated = [s.overall_rating for s in shows if s.overall_rating is not None]
     return {
         "year": year,
@@ -518,7 +478,7 @@ def view(db: Session, world: WorldDB, user_id: Optional[str], federation_id: Opt
     today = world.current_game_date
     current = year_of(today)
     year = year or current
-    awards = db.query(SeasonAwardDB).filter_by(world_id=world.id, year=year).all()
+    awards = list(db.scalars(select(SeasonAwardDB).filter_by(world_id=world.id, year=year)).all())
     order = {c: i for i, (c, _n) in enumerate(CATEGORIES)}
     awards.sort(key=lambda a: order.get(a.category, 99))
 
@@ -526,7 +486,7 @@ def view(db: Session, world: WorldDB, user_id: Optional[str], federation_id: Opt
     trophies: List[Dict] = []
     if federation_id:
         fed = db.get(GameFederationDB, federation_id)
-        mine = db.query(SeasonChallengeDB).filter_by(world_id=world.id, federation_id=federation_id).all()
+        mine = list(db.scalars(select(SeasonChallengeDB).filter_by(world_id=world.id, federation_id=federation_id)).all())
         this_year = [c for c in mine if c.year == current]
         for c in this_year:
             if c.status == "active" and fed is not None:
@@ -546,18 +506,16 @@ def view(db: Session, world: WorldDB, user_id: Optional[str], federation_id: Opt
         trophies = [{"year": c.year, "title": CHALLENGES[c.key]["title"], "date": c.completed_date}
                     for c in sorted(mine, key=lambda c: (c.completed_date or "", c.key)) if c.status == "completed"]
         roster = set(_roster(db, federation_id))
-        for a in db.query(SeasonAwardDB).filter_by(world_id=world.id, status="awarded").all():
+        for a in list(db.scalars(select(SeasonAwardDB).filter_by(world_id=world.id, status="awarded")).all()):
             ours = (a.winner_id == federation_id or a.winner_id in roster
-                    or (a.category == "show" and db.query(ShowDB).filter_by(
-                        id=a.winner_id, federation_id=federation_id).first() is not None))
+                    or (a.category == "show" and db.scalars(select(ShowDB).filter_by(id=a.winner_id, federation_id=federation_id)).first() is not None))
             if ours:
                 trophies.append({"year": a.year, "title": f"{CATEGORY_NAMES.get(a.category)}: {a.winner_label}",
                                  "date": a.awarded_date})
 
-    hof = db.query(HallOfFameDB).filter(HallOfFameDB.world_id == world.id).order_by(
-        HallOfFameDB.inducted_date.desc()).all()
+    hof = list(db.scalars(select(HallOfFameDB).where(HallOfFameDB.world_id == world.id).order_by(HallOfFameDB.inducted_date.desc())).all())
     hof_names = _names(db, [h.wrestler_id for h in hof])
-    years = sorted({a.year for a in db.query(SeasonAwardDB).filter_by(world_id=world.id, status="awarded").all()},
+    years = sorted({a.year for a in list(db.scalars(select(SeasonAwardDB).filter_by(world_id=world.id, status="awarded")).all())},
                    reverse=True)
     return {
         "year": year, "current_year": current, "today": today,
@@ -572,6 +530,5 @@ def view(db: Session, world: WorldDB, user_id: Optional[str], federation_id: Opt
 
 
 def promoter_federation(db: Session, world_id: str, user_id: str) -> Optional[str]:
-    p = db.query(PlayerDB).filter(PlayerDB.world_id == world_id, PlayerDB.user_id == user_id,
-                                  PlayerDB.is_active, PlayerDB.player_type == "promoter").first()
+    p = db.scalars(select(PlayerDB).where(PlayerDB.world_id == world_id, PlayerDB.user_id == user_id, PlayerDB.is_active, PlayerDB.player_type == "promoter")).first()
     return p.federation_id if p else None

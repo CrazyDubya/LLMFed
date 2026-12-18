@@ -47,6 +47,9 @@ jobs:
       - name: Lint with flake8
         run: flake8 . --count --show-source --statistics
 
+      - name: Check for legacy SQLAlchemy 1.x queries
+        run: python scripts/check_sqlalchemy_queries.py
+
       - name: Run tests
         env:
           DATABASE_URL: 'sqlite:///./test_ci.db'

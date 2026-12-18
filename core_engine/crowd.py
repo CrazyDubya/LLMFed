@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from sqlalchemy.orm import Session
+from sqlalchemy import select
 
 REPEAT_WINDOW_DAYS = 30
 REPEAT_FREE = 2              # the first two meetings in the window are fine
@@ -91,16 +92,10 @@ def repeat_count(db: Session, match, wrestler_ids: list[str], game_date: str | N
     from models.game_models import MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB
     start = (date.fromisoformat(game_date[:10]) - timedelta(days=REPEAT_WINDOW_DAYS)).isoformat()
     a, b = wrestler_ids
-    rows = db.query(MatchDB.id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(
-        ShowDB, ShowDB.id == ShowSegmentDB.show_id,
-    ).filter(
-        MatchDB.world_id == match.world_id, MatchDB.id != match.id, MatchDB.is_completed.is_(True),
-        ShowDB.game_date >= start, ShowDB.game_date <= game_date,
-    ).all()
+    rows = list(db.execute(select(MatchDB.id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchDB.world_id == match.world_id, MatchDB.id != match.id, MatchDB.is_completed.is_(True), ShowDB.game_date >= start, ShowDB.game_date <= game_date)).all())
     count = 0
     for (mid,) in rows:
-        people = {p for (p,) in db.query(MatchParticipantDB.wrestler_id).filter(
-            MatchParticipantDB.match_id == mid, MatchParticipantDB.role == "competitor")}
+        people = {p for (p,) in db.execute(select(MatchParticipantDB.wrestler_id).where(MatchParticipantDB.match_id == mid, MatchParticipantDB.role == "competitor"))}
         if people == {a, b}:
             count += 1
     return count

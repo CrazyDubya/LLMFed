@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import DateTime, Integer
+from sqlalchemy import DateTime, Integer, func, select
 from sqlalchemy.orm import Session
 
 from game_service import llm_policy, rng
@@ -99,7 +99,7 @@ def replay_from_day_one(db: Session, world_id: str, days: Optional[int] = None) 
     db.commit()
 
     notes = []
-    if db.query(PlayerDB).filter(PlayerDB.world_id == world_id).count():
+    if (db.scalar(select(func.count()).select_from(PlayerDB).where(PlayerDB.world_id == world_id)) or 0):
         notes.append("The original has players; their choices aren't replayed.")
     if llm_policy.get_settings(original).get("mode", "off") != "off":
         notes.append("The original has the LLM on; its replies aren't replayed.")

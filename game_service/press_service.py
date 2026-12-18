@@ -38,6 +38,7 @@ from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, PressConferenceDB, ReporterDB,
     ScoopDB, ShowDB, ShowSegmentDB, WorldDB, WorldNewsDB, WrestlerRelationshipDB,
 )
+from sqlalchemy import select
 
 CAST = (
     {"key": "ledger", "name": "Dutch Kowalczyk", "outlet": OUTLETS["dirt_sheet"], "style": "insider",
@@ -94,13 +95,12 @@ def _fed_label(fed: GameFederationDB) -> str:
 
 
 def _feds(db: Session, world_id: str) -> list[GameFederationDB]:
-    return db.query(GameFederationDB).filter(GameFederationDB.world_id == world_id,
-                                             GameFederationDB.is_active).order_by(GameFederationDB.id).all()
+    return list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world_id, GameFederationDB.is_active).order_by(GameFederationDB.id)).all())
 
 
 def reporters(db: Session, world_id: str) -> list[ReporterDB]:
     order = {c["key"]: i for i, c in enumerate(CAST)}
-    rows = db.query(ReporterDB).filter(ReporterDB.world_id == world_id).all()
+    rows = list(db.scalars(select(ReporterDB).where(ReporterDB.world_id == world_id)).all())
     return sorted(rows, key=lambda r: order.get(r.key, 99))
 
 
@@ -151,8 +151,7 @@ def _source(r: ReporterDB, fed_id: str, delta: int) -> None:
 # ---------------------------------------------------------------------------
 
 def _signed(db: Session, fed_id: str) -> list[tuple[GameWrestlerDB, ContractDB]]:
-    rows = db.query(GameWrestlerDB, ContractDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
-        ContractDB.federation_id == fed_id, ContractDB.status == "active").order_by(GameWrestlerDB.id).all()
+    rows = list(db.execute(select(GameWrestlerDB, ContractDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).where(ContractDB.federation_id == fed_id, ContractDB.status == "active").order_by(GameWrestlerDB.id)).all())
     return [(w, c) for w, c in rows]
 
 
@@ -182,8 +181,7 @@ def _fake_stories(db: Session, fed: GameFederationDB, style: str) -> list[tuple[
 
 
 def _pending(db: Session, world_id: str, fed_id: str) -> list[ScoopDB]:
-    return db.query(ScoopDB).filter(ScoopDB.world_id == world_id, ScoopDB.federation_id == fed_id,
-                                    ScoopDB.status == "pending").order_by(ScoopDB.game_date, ScoopDB.id).all()
+    return list(db.scalars(select(ScoopDB).where(ScoopDB.world_id == world_id, ScoopDB.federation_id == fed_id, ScoopDB.status == "pending").order_by(ScoopDB.game_date, ScoopDB.id)).all())
 
 
 def _post(db: Session, world_id: str, game_date: str, headline: str, body: str, *, category: str, source: str,
@@ -280,8 +278,7 @@ def _settle(db: Session, world: WorldDB, scoop: ScoopDB, game_date: str, log_eve
 
 
 def _resolve_due(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> list[str]:
-    due = db.query(ScoopDB).filter(ScoopDB.world_id == world.id, ScoopDB.status == "pending",
-                                   ScoopDB.resolves_by <= game_date).order_by(ScoopDB.resolves_by, ScoopDB.id).all()
+    due = list(db.scalars(select(ScoopDB).where(ScoopDB.world_id == world.id, ScoopDB.status == "pending", ScoopDB.resolves_by <= game_date).order_by(ScoopDB.resolves_by, ScoopDB.id)).all())
     return [line for line in (_settle(db, world, s, game_date, log_event) for s in due) if line]
 
 
@@ -294,16 +291,12 @@ def _by_style(db: Session, world_id: str, style: str) -> Optional[ReporterDB]:
 
 
 def _main_event(db: Session, show: ShowDB) -> tuple[Optional[GameWrestlerDB], Optional[GameWrestlerDB]]:
-    seg = db.query(ShowSegmentDB).join(MatchDB, MatchDB.id == ShowSegmentDB.match_id).filter(
-        ShowSegmentDB.show_id == show.id, MatchDB.winner_id.isnot(None)).order_by(ShowSegmentDB.position.desc()).first()
+    seg = db.scalars(select(ShowSegmentDB).join(MatchDB, MatchDB.id == ShowSegmentDB.match_id).where(ShowSegmentDB.show_id == show.id, MatchDB.winner_id.isnot(None)).order_by(ShowSegmentDB.position.desc())).first()
     if seg is None:
         return None, None
     match = db.get(MatchDB, seg.match_id)
     winner = db.get(GameWrestlerDB, match.winner_id)
-    other = db.query(MatchParticipantDB).filter(MatchParticipantDB.match_id == match.id,
-                                                MatchParticipantDB.wrestler_id != match.winner_id,
-                                                MatchParticipantDB.role == "competitor").order_by(
-        MatchParticipantDB.id).first()
+    other = db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.wrestler_id != match.winner_id, MatchParticipantDB.role == "competitor").order_by(MatchParticipantDB.id)).first()
     loser = db.get(GameWrestlerDB, other.wrestler_id) if other else None
     return winner, loser
 
@@ -416,12 +409,9 @@ def _open_conferences(db: Session, world: WorldDB, game_date: str) -> list[str]:
     earliest = _days_after(game_date, -CONFERENCE_WINDOW_DAYS)
     events = []
     for fed in _feds(db, world.id):
-        shows = db.query(ShowDB).filter(ShowDB.world_id == world.id, ShowDB.federation_id == fed.id,
-                                        ShowDB.show_type == "ppv", ShowDB.is_completed, ~ShowDB.is_canceled,
-                                        ShowDB.game_date >= earliest, ShowDB.game_date <= game_date).order_by(
-            ShowDB.game_date, ShowDB.id).all()
+        shows = list(db.scalars(select(ShowDB).where(ShowDB.world_id == world.id, ShowDB.federation_id == fed.id, ShowDB.show_type == "ppv", ShowDB.is_completed, ~ShowDB.is_canceled, ShowDB.game_date >= earliest, ShowDB.game_date <= game_date).order_by(ShowDB.game_date, ShowDB.id)).all())
         for show in shows:
-            if db.query(PressConferenceDB).filter(PressConferenceDB.show_id == show.id).first():
+            if db.scalars(select(PressConferenceDB).where(PressConferenceDB.show_id == show.id)).first():
                 continue
             if fed.is_npc:
                 event = _ai_conference(db, world, fed, show, game_date)
@@ -445,9 +435,7 @@ def _wrestler(db: Session, wid: Optional[str]) -> Optional[GameWrestlerDB]:
 
 def _heat(db: Session, world_id: str, a: str, b: str, delta: int) -> int:
     w1, w2 = sorted((a, b))
-    rel = db.query(WrestlerRelationshipDB).filter(WrestlerRelationshipDB.world_id == world_id,
-                                                  WrestlerRelationshipDB.wrestler1_id == w1,
-                                                  WrestlerRelationshipDB.wrestler2_id == w2).first()
+    rel = db.scalars(select(WrestlerRelationshipDB).where(WrestlerRelationshipDB.world_id == world_id, WrestlerRelationshipDB.wrestler1_id == w1, WrestlerRelationshipDB.wrestler2_id == w2)).first()
     if rel is None:
         rel = WrestlerRelationshipDB(world_id=world_id, wrestler1_id=w1, wrestler2_id=w2, rivalry_heat=0)
         db.add(rel)
@@ -554,9 +542,7 @@ def answer(db: Session, world: WorldDB, federation_id: str, conference_id: str, 
 
 def _expire(db: Session, world: WorldDB, game_date: str) -> list[str]:
     events = []
-    for conf in db.query(PressConferenceDB).filter(PressConferenceDB.world_id == world.id,
-                                                   PressConferenceDB.status == "open",
-                                                   PressConferenceDB.expires_date < game_date).all():
+    for conf in list(db.scalars(select(PressConferenceDB).where(PressConferenceDB.world_id == world.id, PressConferenceDB.status == "open", PressConferenceDB.expires_date < game_date)).all()):
         fed = db.get(GameFederationDB, conf.federation_id)
         for q in conf.questions or []:
             r = db.get(ReporterDB, q["reporter_id"])
@@ -576,8 +562,7 @@ def _expire(db: Session, world: WorldDB, game_date: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 def _last_leak(db: Session, world_id: str, fed_id: str) -> Optional[ScoopDB]:
-    return db.query(ScoopDB).filter(ScoopDB.world_id == world_id, ScoopDB.federation_id == fed_id,
-                                    ScoopDB.stance == "leaked").order_by(ScoopDB.game_date.desc()).first()
+    return db.scalars(select(ScoopDB).where(ScoopDB.world_id == world_id, ScoopDB.federation_id == fed_id, ScoopDB.stance == "leaked").order_by(ScoopDB.game_date.desc())).first()
 
 
 def next_leak_date(db: Session, world: WorldDB, fed_id: str) -> Optional[str]:
@@ -638,12 +623,9 @@ def _mood(v: int) -> str:
 
 def view(db: Session, world: WorldDB, federation_id: str) -> dict:
     names = {r.id: r for r in reporters(db, world.id)}
-    convs = db.query(PressConferenceDB).filter(PressConferenceDB.world_id == world.id,
-                                               PressConferenceDB.federation_id == federation_id).order_by(
-        PressConferenceDB.game_date.desc(), PressConferenceDB.id).limit(6).all()
+    convs = list(db.scalars(select(PressConferenceDB).where(PressConferenceDB.world_id == world.id, PressConferenceDB.federation_id == federation_id).order_by(PressConferenceDB.game_date.desc(), PressConferenceDB.id).limit(6)).all())
     convs.sort(key=lambda c: (c.status != "open", ))
-    scoops = db.query(ScoopDB).filter(ScoopDB.world_id == world.id, ScoopDB.federation_id == federation_id).order_by(
-        ScoopDB.game_date.desc(), ScoopDB.id).limit(10).all()
+    scoops = list(db.scalars(select(ScoopDB).where(ScoopDB.world_id == world.id, ScoopDB.federation_id == federation_id).order_by(ScoopDB.game_date.desc(), ScoopDB.id).limit(10)).all())
 
     def _q(q: dict) -> dict:
         r = names.get(q["reporter_id"])

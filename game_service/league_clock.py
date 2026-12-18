@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 
 from game_service import turn_service
 from models.core_models import PlayerDB, WorldDB, WorldStateDB
+from sqlalchemy import func, select
 
 KEY = "league_clock"
 LOG_KEY = "autopilot_log"
@@ -125,7 +126,7 @@ def status(world: WorldDB, now: Optional[datetime] = None) -> Dict[str, Any]:
 def _log(db: Session, world: WorldDB, entries: List[Dict[str, Any]]) -> None:
     if not entries:
         return
-    row = db.query(WorldStateDB).filter_by(world_id=world.id, key=LOG_KEY).first()
+    row = db.scalars(select(WorldStateDB).filter_by(world_id=world.id, key=LOG_KEY)).first()
     old = list(row.value) if row is not None and isinstance(row.value, list) else []
     value = (old + entries)[-MAX_LOG:]
     if row is None:
@@ -136,7 +137,7 @@ def _log(db: Session, world: WorldDB, entries: List[Dict[str, Any]]) -> None:
 
 def log_lines(db: Session, world_id: str, federation_id: str, since_tick: int, until_tick: int) -> List[str]:
     """What autopilot did for one promotion between two ticks (since exclusive)."""
-    row = db.query(WorldStateDB).filter_by(world_id=world_id, key=LOG_KEY).first()
+    row = db.scalars(select(WorldStateDB).filter_by(world_id=world_id, key=LOG_KEY)).first()
     if row is None or not isinstance(row.value, list):
         return []
     return [
@@ -161,16 +162,9 @@ def _fill_cards(db: Session, world: WorldDB, federation_id: str, until: str) -> 
     from models.game_models import ShowDB, ShowSegmentDB
 
     lines = []
-    shows = db.query(ShowDB).filter(
-        ShowDB.world_id == world.id,
-        ShowDB.federation_id == federation_id,
-        ShowDB.is_completed.is_(False),
-        ShowDB.is_canceled.is_(False),
-        ShowDB.game_date >= world.current_game_date,
-        ShowDB.game_date <= until,
-    ).order_by(ShowDB.game_date, ShowDB.id).all()
+    shows = list(db.scalars(select(ShowDB).where(ShowDB.world_id == world.id, ShowDB.federation_id == federation_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False), ShowDB.game_date >= world.current_game_date, ShowDB.game_date <= until).order_by(ShowDB.game_date, ShowDB.id)).all())
     for show in shows:
-        if db.query(ShowSegmentDB).filter(ShowSegmentDB.show_id == show.id).count():
+        if (db.scalar(select(func.count()).select_from(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id)) or 0):
             continue
         try:
             proposal = card_draft_service.draft(db, show)
@@ -206,11 +200,7 @@ def _answer_requests(db: Session, world: WorldDB, federation_id: str) -> List[st
     from models.intent_models import WrestlerIntentDB
 
     lines = []
-    pending = db.query(WrestlerIntentDB).filter(
-        WrestlerIntentDB.world_id == world.id,
-        WrestlerIntentDB.federation_id == federation_id,
-        WrestlerIntentDB.status == "pending",
-    ).order_by(WrestlerIntentDB.created_date, WrestlerIntentDB.id).all()
+    pending = list(db.scalars(select(WrestlerIntentDB).where(WrestlerIntentDB.world_id == world.id, WrestlerIntentDB.federation_id == federation_id, WrestlerIntentDB.status == "pending").order_by(WrestlerIntentDB.created_date, WrestlerIntentDB.id)).all())
     for intent in pending:
         decision, _score, note = intent_service.evaluate_intent(db, intent)
         try:
@@ -289,7 +279,7 @@ def run_due(db: Session, now: Optional[datetime] = None) -> Dict[str, dict]:
     import logging
 
     results: Dict[str, dict] = {}
-    worlds = db.query(WorldDB).filter(WorldDB.is_active, WorldDB.is_multiplayer.is_(True)).all()
+    worlds = list(db.scalars(select(WorldDB).where(WorldDB.is_active, WorldDB.is_multiplayer.is_(True))).all())
     for world in worlds:
         if not due(world, now):
             continue

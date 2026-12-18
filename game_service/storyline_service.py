@@ -17,6 +17,7 @@ from models.game_models import (
     ContractDB, MatchDB, MatchParticipantDB, GameNarrativeLogDB,
     LifeEventDB, WrestlerRelationshipDB, WorldDB,
 )
+from sqlalchemy import func, select
 
 logger = logging.getLogger(__name__)
 
@@ -112,10 +113,7 @@ def create_storyline(db: Session, world_id: str, federation_id: str,
     if world is None:
         raise ValueError("World not found")
     participant_ids = validate_storyline_wrestler_ids(wrestler_ids)
-    wrestlers = db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(
-        GameWrestlerDB.world_id == world_id,
-        GameWrestlerDB.id.in_(participant_ids),
-    ).all() if participant_ids else []
+    wrestlers = list(db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.world_id == world_id, GameWrestlerDB.id.in_(participant_ids))).all()) if participant_ids else []
     if len(wrestlers) != len(participant_ids):
         raise ValueError("Wrestler not found in this world")
 
@@ -293,10 +291,8 @@ def blowoff_storyline(db: Session, storyline: StorylineDB, match: MatchDB,
         loser.morale = max(0, (loser.morale or 75) - LOSER_MORALE_PENALTY)
 
     # The two have settled it, so their personal rivalry cools.
-    rel = db.query(WrestlerRelationshipDB).filter(
-        ((WrestlerRelationshipDB.wrestler1_id == winner.id) & (WrestlerRelationshipDB.wrestler2_id == loser.id))
-        | ((WrestlerRelationshipDB.wrestler1_id == loser.id) & (WrestlerRelationshipDB.wrestler2_id == winner.id))
-    ).first()
+    rel = db.scalars(select(WrestlerRelationshipDB).where(((WrestlerRelationshipDB.wrestler1_id == winner.id) & (WrestlerRelationshipDB.wrestler2_id == loser.id))
+        | ((WrestlerRelationshipDB.wrestler1_id == loser.id) & (WrestlerRelationshipDB.wrestler2_id == winner.id)))).first()
     if rel is not None and rel.rivalry_heat:
         rel.rivalry_heat = rel.rivalry_heat // 2
 
@@ -353,9 +349,7 @@ def _match_stage(db: Session, match: MatchDB) -> tuple[bool, bool, str | None]:
     if show is None:
         return False, False, None
     from models.game_models import ShowSegmentDB
-    last = db.query(ShowSegmentDB.position).filter(
-        ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == "match",
-    ).order_by(ShowSegmentDB.position.desc()).first()
+    last = db.execute(select(ShowSegmentDB.position).where(ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == "match").order_by(ShowSegmentDB.position.desc())).first()
     is_main = last is not None and seg.position == last[0]
     return show.show_type == "ppv", is_main, show.name
 
@@ -369,28 +363,18 @@ def auto_generate_storylines(db: Session, world_id: str, game_date: str):
 
     Called periodically from the world ticker.
     """
-    npc_feds = db.query(GameFederationDB).filter(
-        GameFederationDB.world_id == world_id,
-        GameFederationDB.is_npc,
-        GameFederationDB.is_active,
-    ).all()
+    npc_feds = list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == world_id, GameFederationDB.is_npc, GameFederationDB.is_active)).all())
 
     new_storylines = []
     for fed in npc_feds:
         # Count active storylines
-        active_count = db.query(StorylineDB).filter(
-            StorylineDB.federation_id == fed.id,
-            StorylineDB.status.in_(["brewing", "active", "climax"]),
-        ).count()
+        active_count = (db.scalar(select(func.count()).select_from(StorylineDB).where(StorylineDB.federation_id == fed.id, StorylineDB.status.in_(["brewing", "active", "climax"]))) or 0)
 
         if active_count >= 3:
             continue  # Enough storylines already
 
         # Get roster
-        contracts = db.query(ContractDB).filter(
-            ContractDB.federation_id == fed.id,
-            ContractDB.status == "active",
-        ).all()
+        contracts = list(db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.status == "active")).all())
         wrestler_ids = [c.wrestler_id for c in contracts]
 
         if len(wrestler_ids) < 2:
@@ -398,14 +382,9 @@ def auto_generate_storylines(db: Session, world_id: str, game_date: str):
 
         # Get wrestlers not already in active storylines
         in_storylines = set()
-        active_sl = db.query(StorylineDB).filter(
-            StorylineDB.federation_id == fed.id,
-            StorylineDB.status.in_(["brewing", "active", "climax"]),
-        ).all()
+        active_sl = list(db.scalars(select(StorylineDB).where(StorylineDB.federation_id == fed.id, StorylineDB.status.in_(["brewing", "active", "climax"]))).all())
         for sl in active_sl:
-            parts = db.query(StorylineParticipantDB).filter(
-                StorylineParticipantDB.storyline_id == sl.id
-            ).all()
+            parts = list(db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id == sl.id)).all())
             for p in parts:
                 in_storylines.add(p.wrestler_id)
 
@@ -418,7 +397,7 @@ def auto_generate_storylines(db: Session, world_id: str, game_date: str):
         if mixed:
             pair = random.sample(available, 2)
         else:
-            people = {w.id: w for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(available))}
+            people = {w.id: w for w in db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(available)))}
             first = random.choice(available)
             partners = [wid for wid in available if wid != first
                         and divisions.can_face(people.get(first), people.get(wid), mixed)]
@@ -450,10 +429,7 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
     if not match.is_completed:
         return
 
-    participants = db.query(MatchParticipantDB).filter(
-        MatchParticipantDB.match_id == match.id,
-        MatchParticipantDB.role == "competitor",
-    ).all()
+    participants = list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor")).all())
 
     if len(participants) < 2:
         return
@@ -481,7 +457,7 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
             from models.game_models import ShowDB
             seg = match.segment
             if seg:
-                show = db.query(ShowDB).filter(ShowDB.id == seg.show_id).first()
+                show = db.get(ShowDB, seg.show_id)
                 if show:
                     next_ppv = get_next_ppv(db, show.federation_id, show.game_date)
                     if next_ppv and is_build_window(show.game_date, next_ppv.scheduled_date):
@@ -525,22 +501,14 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
 
 def _find_storyline_between(db: Session, w1_id: str, w2_id: str, world_id: str):
     """Find an active storyline involving both wrestlers."""
-    sl_ids_1 = {sp.storyline_id for sp in db.query(StorylineParticipantDB).filter(
-        StorylineParticipantDB.wrestler_id == w1_id
-    ).all()}
-    sl_ids_2 = {sp.storyline_id for sp in db.query(StorylineParticipantDB).filter(
-        StorylineParticipantDB.wrestler_id == w2_id
-    ).all()}
+    sl_ids_1 = {sp.storyline_id for sp in list(db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.wrestler_id == w1_id)).all())}
+    sl_ids_2 = {sp.storyline_id for sp in list(db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.wrestler_id == w2_id)).all())}
 
     common = sl_ids_1 & sl_ids_2
     if not common:
         return None
 
-    return db.query(StorylineDB).filter(
-        StorylineDB.world_id == world_id,
-        StorylineDB.id.in_(common),
-        StorylineDB.status.in_(["brewing", "active", "climax"]),
-    ).first()
+    return db.scalars(select(StorylineDB).where(StorylineDB.world_id == world_id, StorylineDB.id.in_(common), StorylineDB.status.in_(["brewing", "active", "climax"]))).first()
 
 
 # ---------------------------------------------------------------------------
@@ -568,32 +536,19 @@ def check_life_event_storylines(db: Session, world_id: str, game_date: str):
     new_storylines = []
 
     # Find public, storyline-potential life events not yet used
-    events = db.query(LifeEventDB).filter(
-        LifeEventDB.world_id == world_id,
-        LifeEventDB.is_public,
-        LifeEventDB.storyline_potential,
-        LifeEventDB.was_used_in_storyline.is_(False),
-        LifeEventDB.is_active,
-    ).all()
+    events = list(db.scalars(select(LifeEventDB).where(LifeEventDB.world_id == world_id, LifeEventDB.is_public, LifeEventDB.storyline_potential, LifeEventDB.was_used_in_storyline.is_(False), LifeEventDB.is_active)).all())
 
     for event in events:
-        wrestler = db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == event.wrestler_id,
-        ).first()
+        wrestler = db.get(GameWrestlerDB, event.wrestler_id)
         if not wrestler:
             continue
 
         # Find the wrestler's federation
-        contract = db.query(ContractDB).filter(
-            ContractDB.wrestler_id == wrestler.id,
-            ContractDB.status == "active",
-        ).first()
+        contract = db.scalars(select(ContractDB).where(ContractDB.wrestler_id == wrestler.id, ContractDB.status == "active")).first()
         if not contract:
             continue
 
-        fed = db.query(GameFederationDB).filter(
-            GameFederationDB.id == contract.federation_id,
-        ).first()
+        fed = db.get(GameFederationDB, contract.federation_id)
         if not fed:
             continue
 
@@ -608,21 +563,14 @@ def check_life_event_storylines(db: Session, world_id: str, game_date: str):
             continue
 
         # Find a foil — someone the wrestler has a relationship with
-        rel = db.query(WrestlerRelationshipDB).filter(
-            ((WrestlerRelationshipDB.wrestler1_id == wrestler.id) |
-             (WrestlerRelationshipDB.wrestler2_id == wrestler.id)),
-            WrestlerRelationshipDB.rivalry_heat > 30,
-        ).first()
+        rel = db.scalars(select(WrestlerRelationshipDB).where((WrestlerRelationshipDB.wrestler1_id == wrestler.id) |
+             (WrestlerRelationshipDB.wrestler2_id == wrestler.id), WrestlerRelationshipDB.rivalry_heat > 30)).first()
 
         if rel:
             foil_id = rel.wrestler2_id if rel.wrestler1_id == wrestler.id else rel.wrestler1_id
         else:
             # Pick a random roster member
-            roster = db.query(ContractDB).filter(
-                ContractDB.federation_id == fed.id,
-                ContractDB.status == "active",
-                ContractDB.wrestler_id != wrestler.id,
-            ).all()
+            roster = list(db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.status == "active", ContractDB.wrestler_id != wrestler.id)).all())
             if not roster:
                 continue
             foil_id = random.choice(roster).wrestler_id
@@ -655,9 +603,7 @@ def check_relationship_collision_storylines(db: Session, world_id: str, game_dat
     new_storylines = []
 
     # Find relationships where real and kayfabe are in tension
-    rels = db.query(WrestlerRelationshipDB).filter(
-        WrestlerRelationshipDB.world_id == world_id,
-    ).all()
+    rels = list(db.scalars(select(WrestlerRelationshipDB).where(WrestlerRelationshipDB.world_id == world_id)).all())
 
     for rel in rels:
         real = rel.real_relationship
@@ -683,16 +629,11 @@ def check_relationship_collision_storylines(db: Session, world_id: str, game_dat
             continue
 
         # Find federation
-        contract = db.query(ContractDB).filter(
-            ContractDB.wrestler_id == rel.wrestler1_id,
-            ContractDB.status == "active",
-        ).first()
+        contract = db.scalars(select(ContractDB).where(ContractDB.wrestler_id == rel.wrestler1_id, ContractDB.status == "active")).first()
         if not contract:
             continue
 
-        fed = db.query(GameFederationDB).filter(
-            GameFederationDB.id == contract.federation_id,
-        ).first()
+        fed = db.get(GameFederationDB, contract.federation_id)
         if not fed or (fed.kayfabe_strictness or 50) > 70:
             continue
 

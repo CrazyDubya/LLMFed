@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from models.game_models import (
     GameWrestlerDB, WrestlerStatsDB, ShowDB, ShowSegmentDB, StorylineDB,
 )
+from sqlalchemy import select
 
 ANGLE_KINDS = {"backstage", "interview", "attack"}
 SEGMENT_TYPE = {"backstage": "backstage", "interview": "interview", "attack": "angle"}
@@ -76,7 +77,7 @@ def add_to_card(db: Session, show: ShowDB, kind: str, wrestler: GameWrestlerDB,
 
 
 def _talent(db: Session, w: GameWrestlerDB) -> float:
-    stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == w.id).first()
+    stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == w.id)).first()
     charisma = stats.charisma if stats and stats.charisma is not None else 50
     mic = stats.mic_skill if stats and stats.mic_skill is not None else 50
     pop = w.popularity if w.popularity is not None else 50
@@ -138,11 +139,7 @@ def run(db: Session, seg: ShowSegmentDB, show: ShowDB, game_date: str, log_event
 
 def npc_angle_for_card(db: Session, show: ShowDB, booked_ids: set[str]) -> tuple | None:
     """The hottest feud whose two sides aren't already in a match tonight: (kind, a, b)."""
-    feuds = db.query(StorylineDB).filter(
-        StorylineDB.federation_id == show.federation_id,
-        StorylineDB.status.in_(["active", "climax"]),
-        StorylineDB.storyline_type.in_(sl_kinds()),
-    ).order_by(StorylineDB.heat.desc()).all()
+    feuds = list(db.scalars(select(StorylineDB).where(StorylineDB.federation_id == show.federation_id, StorylineDB.status.in_(["active", "climax"]), StorylineDB.storyline_type.in_(sl_kinds())).order_by(StorylineDB.heat.desc())).all())
     for feud in feuds:
         ids = [p.wrestler_id for p in feud.participants[:2]]
         if len(ids) < 2 or set(ids) & booked_ids:

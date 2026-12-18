@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Dict, Any, Iterable, List, Literal, Optional
 
-from sqlalchemy import inspect, select
+from sqlalchemy import inspect, select, delete, func
 from sqlalchemy.orm import Session, defer
 
 from game_service import rng
@@ -86,7 +86,7 @@ def _serialize_row(row) -> Dict[str, Any]:
 
 def _serialize_table(db: Session, model_cls, world_id: str) -> List[Dict[str, Any]]:
     """Serialize all rows for a world from a given model."""
-    rows = db.query(model_cls).filter(_world_scope(model_cls.__table__, world_id)).all()
+    rows = db.scalars(select(model_cls).where(_world_scope(model_cls.__table__, world_id))).all()
     return [_serialize_row(r) for r in rows]
 
 
@@ -125,10 +125,10 @@ def create_snapshot(
     from models.game_models import WorldDB
 
     with get_world_lock(world_id):
-        world_query = db.query(WorldDB).filter(WorldDB.id == world_id)
+        world_stmt = select(WorldDB).where(WorldDB.id == world_id)
         if db.bind is not None and db.bind.dialect.name != "sqlite":
-            world_query = world_query.with_for_update()
-        world = world_query.first()
+            world_stmt = world_stmt.with_for_update()
+        world = db.scalars(world_stmt).first()
         if world is None:
             raise ValueError(f"World '{world_id}' not found")
 
@@ -218,9 +218,7 @@ def save_snapshot(
     from models.core_models import SnapshotDB
 
     existing_count = (
-        db.query(SnapshotDB.id)
-        .filter(SnapshotDB.world_id == world_id)
-        .count()
+        (db.scalar(select(func.count()).select_from(select(SnapshotDB.id).where(SnapshotDB.world_id == world_id).subquery())) or 0)
     )
     if existing_count >= max_per_world:
         raise SnapshotLimitError(
@@ -265,11 +263,7 @@ def list_snapshots(db: Session, world_ids: Iterable[str]) -> List[Any]:
     if not ids:
         return []
     return (
-        db.query(SnapshotDB)
-        .options(defer(SnapshotDB.data))
-        .filter(SnapshotDB.world_id.in_(ids))
-        .order_by(SnapshotDB.created_at.desc(), SnapshotDB.id.desc())
-        .all()
+        list(db.scalars(select(SnapshotDB).options(defer(SnapshotDB.data)).where(SnapshotDB.world_id.in_(ids)).order_by(SnapshotDB.created_at.desc(), SnapshotDB.id.desc())).all())
     )
 
 
@@ -277,17 +271,17 @@ def get_snapshot(db: Session, snapshot_id: str, include_data: bool = True):
     """Fetch a single persisted snapshot by id."""
     from models.core_models import SnapshotDB
 
-    query = db.query(SnapshotDB)
+    stmt = select(SnapshotDB)
     if not include_data:
-        query = query.options(defer(SnapshotDB.data))
-    return query.filter(SnapshotDB.id == snapshot_id).first()
+        stmt = stmt.options(defer(SnapshotDB.data))
+    return db.scalars(stmt.where(SnapshotDB.id == snapshot_id)).first()
 
 
 def delete_snapshot(db: Session, snapshot_id: str) -> bool:
     """Delete a persisted snapshot by id. Returns True if a row was deleted."""
     from models.core_models import SnapshotDB
 
-    deleted = db.query(SnapshotDB).filter(SnapshotDB.id == snapshot_id).delete(synchronize_session=False)
+    deleted = db.execute(delete(SnapshotDB).where(SnapshotDB.id == snapshot_id).execution_options(synchronize_session=False)).rowcount
     if deleted:
         db.commit()
         return True
@@ -608,7 +602,7 @@ def _upsert_world_row(db: Session, model_cls, row: dict, datetime_type) -> None:
     delete+insert here would collide with any already-loaded ORM object
     for that row still sitting in the session's identity map)."""
     kwargs = _row_to_kwargs(model_cls, row, datetime_type)
-    existing = db.query(model_cls).filter(model_cls.id == kwargs["id"]).first()
+    existing = db.scalars(select(model_cls).where(model_cls.id == kwargs["id"])).first()
     if existing:
         for key, val in kwargs.items():
             setattr(existing, key, val)
@@ -620,7 +614,7 @@ def _detach_player_links(db: Session, world_id: str) -> List[tuple]:
     """Record and clear world players' federation/wrestler links before overwrite."""
     from models.core_models import PlayerDB
 
-    players = db.query(PlayerDB).filter(PlayerDB.world_id == world_id).all()
+    players = list(db.scalars(select(PlayerDB).where(PlayerDB.world_id == world_id)).all())
     links = [(player, player.federation_id, player.wrestler_id) for player in players]
     for player in players:
         player.federation_id = None
@@ -732,17 +726,11 @@ def _setup_branch_player_and_npcs(
     claimed_fed_id = created_player.federation_id if created_player is not None else None
     claimed_wrestler_id = created_player.wrestler_id if created_player is not None else None
 
-    for fed in db.query(GameFederationDB).filter(
-        GameFederationDB.world_id == branch_world_id,
-        GameFederationDB.is_npc.is_(False),
-    ).all():
+    for fed in list(db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == branch_world_id, GameFederationDB.is_npc.is_(False))).all()):
         if fed.id != claimed_fed_id:
             fed.is_npc = True
 
-    for wrestler in db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.world_id == branch_world_id,
-        GameWrestlerDB.is_npc.is_(False),
-    ).all():
+    for wrestler in list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == branch_world_id, GameWrestlerDB.is_npc.is_(False))).all()):
         if wrestler.id != claimed_wrestler_id:
             wrestler.is_npc = True
             if isinstance(wrestler.personality_traits, dict) and wrestler.personality_traits.get("player_controlled"):
@@ -757,10 +745,10 @@ def _setup_branch_player_and_npcs(
 def _claim_branch_entity(db: Session, world_id: str, model, player_link, entity_id: str | None):
     from models.core_models import PlayerDB
 
-    entity = db.query(model).filter_by(world_id=world_id, id=entity_id).first() if entity_id is not None else None
+    entity = db.scalars(select(model).filter_by(world_id=world_id, id=entity_id)).first() if entity_id is not None else None
     if entity is None:
         raise BranchRoleError("Selected role is not available in the snapshot")
-    if db.query(PlayerDB.id).filter(PlayerDB.world_id == world_id, player_link == entity.id).first():
+    if db.execute(select(PlayerDB.id).where(PlayerDB.world_id == world_id, player_link == entity.id)).first():
         raise BranchRoleError("Selected role is already controlled in this world")
     entity.is_npc = False
     return entity
@@ -789,7 +777,7 @@ def _delete_existing_world_data(db: Session, world_id: str, model_by_table: dict
     for model_cls in reversed(list(model_by_table.values())):
         if model_cls is WorldDB:
             continue
-        db.query(model_cls).filter(_world_scope(model_cls.__table__, world_id)).delete(synchronize_session=False)
+        db.execute(delete(model_cls).where(_world_scope(model_cls.__table__, world_id)).execution_options(synchronize_session=False))
     db.flush()
 
 

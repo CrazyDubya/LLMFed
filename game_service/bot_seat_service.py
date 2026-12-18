@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from models.game_models import (
     BotSeatDB, ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, PlayerDB, ShowDB, UserDB, WorldDB,
 )
+from sqlalchemy import func, select
 
 TOKEN_PREFIX = "lfb_"
 MAX_BOTS_PER_WORLD = 4
@@ -71,9 +72,7 @@ def set_uses_world_ai(world: WorldDB, value: bool) -> None:
 # ---------------------------------------------------------------------------
 
 def active_seats(db: Session, world_id: str) -> List[BotSeatDB]:
-    return db.query(BotSeatDB).filter(
-        BotSeatDB.world_id == world_id, BotSeatDB.revoked_at.is_(None),
-    ).order_by(BotSeatDB.created_at).all()
+    return list(db.scalars(select(BotSeatDB).where(BotSeatDB.world_id == world_id, BotSeatDB.revoked_at.is_(None)).order_by(BotSeatDB.created_at)).all())
 
 
 def create_seat(db: Session, world: WorldDB, host_user_id: str, name: str,
@@ -87,7 +86,7 @@ def create_seat(db: Session, world: WorldDB, host_user_id: str, name: str,
     if len(active_seats(db, world.id)) >= MAX_BOTS_PER_WORLD:
         raise BotSeatError(f"A world can have at most {MAX_BOTS_PER_WORLD} bot seats")
 
-    active_players = db.query(PlayerDB).filter(PlayerDB.world_id == world.id, PlayerDB.is_active).count()
+    active_players = (db.scalar(select(func.count()).select_from(PlayerDB).where(PlayerDB.world_id == world.id, PlayerDB.is_active)) or 0)
     if active_players >= (world.max_players or 1):
         if world.is_multiplayer:
             raise BotSeatError("The world is full; free a seat before adding a bot")
@@ -120,7 +119,7 @@ def create_seat(db: Session, world: WorldDB, host_user_id: str, name: str,
 
 
 def get_seat(db: Session, world_id: str, seat_id: str) -> BotSeatDB:
-    seat = db.query(BotSeatDB).filter(BotSeatDB.id == seat_id, BotSeatDB.world_id == world_id).first()
+    seat = db.scalars(select(BotSeatDB).where(BotSeatDB.id == seat_id, BotSeatDB.world_id == world_id)).first()
     if seat is None:
         raise BotSeatError("Bot seat not found")
     return seat
@@ -177,9 +176,7 @@ def describe(db: Session, seat: BotSeatDB) -> Dict[str, Any]:
 def seat_for_token(db: Session, token: str) -> Optional[BotSeatDB]:
     if not token or not token.startswith(TOKEN_PREFIX):
         return None
-    return db.query(BotSeatDB).filter(
-        BotSeatDB.token_hash == hash_token(token), BotSeatDB.revoked_at.is_(None),
-    ).first()
+    return db.scalars(select(BotSeatDB).where(BotSeatDB.token_hash == hash_token(token), BotSeatDB.revoked_at.is_(None))).first()
 
 
 _ID = r"[^/]+"
@@ -245,8 +242,7 @@ def state(db: Session, seat: BotSeatDB) -> Dict[str, Any]:
     shows: List[Dict[str, Any]] = []
     titles: List[Dict[str, Any]] = []
     if fed is not None:
-        contracts = db.query(ContractDB).filter(
-            ContractDB.federation_id == fed.id, ContractDB.status == "active").all()
+        contracts = list(db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.status == "active")).all())
         for c in contracts:
             wr = db.get(GameWrestlerDB, c.wrestler_id)
             if wr is None:
@@ -257,10 +253,9 @@ def state(db: Session, seat: BotSeatDB) -> Dict[str, Any]:
                 "contract_ends": c.end_date,
             })
         roster.sort(key=lambda r: -(r["popularity"] or 0))
-        for s in db.query(ShowDB).filter(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(False)) \
-                .order_by(ShowDB.game_date).limit(5):
+        for s in db.scalars(select(ShowDB).where(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(False)).order_by(ShowDB.game_date).limit(5)):
             shows.append({"id": s.id, "name": s.name, "game_date": s.game_date})
-        for t in db.query(ChampionshipDB).filter(ChampionshipDB.federation_id == fed.id).all():
+        for t in list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == fed.id)).all()):
             holder = db.get(GameWrestlerDB, t.current_holder_id) if t.current_holder_id else None
             titles.append({"id": t.id, "name": t.name, "holder": holder.name if holder else None,
                            "holder_id": t.current_holder_id})

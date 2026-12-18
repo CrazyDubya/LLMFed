@@ -38,6 +38,7 @@ from models.game_models import (
     WorldNewsDB,
 )
 from game_service.news_service import OUTLETS
+from sqlalchemy import func, select
 
 logger = logging.getLogger(__name__)
 
@@ -193,12 +194,7 @@ def _week_start(game_date: str) -> str:
 
 
 def _reviews_this_week(db, world_id: str, game_date: str) -> int:
-    return db.query(WorldNewsDB).filter(
-        WorldNewsDB.world_id == world_id,
-        WorldNewsDB.category == "fan_review",
-        WorldNewsDB.game_date >= _week_start(game_date),
-        WorldNewsDB.game_date <= game_date,
-    ).count()
+    return (db.scalar(select(func.count()).select_from(WorldNewsDB).where(WorldNewsDB.world_id == world_id, WorldNewsDB.category == "fan_review", WorldNewsDB.game_date >= _week_start(game_date), WorldNewsDB.game_date <= game_date)) or 0)
 
 
 def _always_reviewed(show: ShowDB, fed: Optional[GameFederationDB]) -> bool:
@@ -238,29 +234,12 @@ def _is_big_match(show: ShowDB, match: MatchDB) -> bool:
 
 def write_fan_mail(db, show: ShowDB) -> List[WorldNewsDB]:
     """Fan mail for player wrestlers who worked a big match on this show."""
-    rows = db.query(MatchDB, GameWrestlerDB).join(
-        ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id,
-    ).join(
-        MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id,
-    ).join(
-        GameWrestlerDB, GameWrestlerDB.id == MatchParticipantDB.wrestler_id,
-    ).filter(
-        ShowSegmentDB.show_id == show.id,
-        MatchDB.is_completed.is_(True),
-        MatchParticipantDB.role == "competitor",
-        GameWrestlerDB.is_npc.is_(False),
-    ).all()
+    rows = list(db.execute(select(MatchDB, GameWrestlerDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id).join(GameWrestlerDB, GameWrestlerDB.id == MatchParticipantDB.wrestler_id).where(ShowSegmentDB.show_id == show.id, MatchDB.is_completed.is_(True), MatchParticipantDB.role == "competitor", GameWrestlerDB.is_npc.is_(False))).all())
     letters = []
     for match, wrestler in rows:
         if not _is_big_match(show, match):
             continue
-        opponent = db.query(GameWrestlerDB.name).join(
-            MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id,
-        ).filter(
-            MatchParticipantDB.match_id == match.id,
-            MatchParticipantDB.role == "competitor",
-            GameWrestlerDB.id != wrestler.id,
-        ).order_by(MatchParticipantDB.id).first()
+        opponent = db.execute(select(GameWrestlerDB.name).join(MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor", GameWrestlerDB.id != wrestler.id).order_by(MatchParticipantDB.id)).first()
         opponent_name = opponent[0] if opponent else "your opponent"
         alignment = wrestler.alignment if wrestler.alignment in FAN_MAIL_LINES else "face"
         rng = random.Random(f"fan-mail:{stable_key(match.id)}:{stable_key(wrestler.id)}")

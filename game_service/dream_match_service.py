@@ -27,6 +27,7 @@ from game_service import rng
 from models.core_models import SnapshotDB
 from models.game_models import DreamMatchDB, GameWrestlerDB, PlayerDB, WorldDB, WrestlerStatsDB
 from models.ids import stable_key
+from sqlalchemy import func, select
 
 FORMATS = {
     "singles": {"label": "Singles", "sizes": (2,)},
@@ -51,8 +52,7 @@ class DreamMatchError(ValueError):
 # -- where entrants come from ---------------------------------------------------------------
 
 def _worlds_for(db: Session, user_id: str) -> List[WorldDB]:
-    return db.query(WorldDB).join(PlayerDB, PlayerDB.world_id == WorldDB.id).filter(
-        PlayerDB.user_id == user_id).distinct().order_by(WorldDB.name, WorldDB.id).all()
+    return list(db.scalars(select(WorldDB).join(PlayerDB, PlayerDB.world_id == WorldDB.id).where(PlayerDB.user_id == user_id).distinct().order_by(WorldDB.name, WorldDB.id)).all())
 
 
 def sources(db: Session, user_id: str, world_id: str) -> List[Dict[str, Any]]:
@@ -63,9 +63,7 @@ def sources(db: Session, user_id: str, world_id: str) -> List[Dict[str, Any]]:
     snaps: Dict[str, List[SnapshotDB]] = {}
     if ids:
         from sqlalchemy.orm import defer
-        for snap in db.query(SnapshotDB).options(defer(SnapshotDB.data)).filter(
-            SnapshotDB.world_id.in_(ids),
-        ).order_by(SnapshotDB.game_date.desc(), SnapshotDB.created_at.desc()):
+        for snap in db.scalars(select(SnapshotDB).options(defer(SnapshotDB.data)).where(SnapshotDB.world_id.in_(ids)).order_by(SnapshotDB.game_date.desc(), SnapshotDB.created_at.desc())):
             snaps.setdefault(snap.world_id, []).append(snap)
     return [{
         "world_id": w.id,
@@ -101,9 +99,11 @@ class _Source:
             return sorted(({"id": r["id"], "name": r.get("name") or "?", "gender": r.get("gender"),
                             "is_active": r.get("is_active", True)} for r in rows),
                           key=lambda r: (r["name"], r["id"]))
-        rows = db.query(GameWrestlerDB.id, GameWrestlerDB.name, GameWrestlerDB.gender,
-                        GameWrestlerDB.is_active).filter(GameWrestlerDB.world_id == self.world.id).order_by(
-            GameWrestlerDB.name, GameWrestlerDB.id).limit(MAX_ROSTER)
+        rows = db.execute(
+            select(GameWrestlerDB.id, GameWrestlerDB.name, GameWrestlerDB.gender,
+                   GameWrestlerDB.is_active).where(GameWrestlerDB.world_id == self.world.id).order_by(
+                GameWrestlerDB.name, GameWrestlerDB.id).limit(MAX_ROSTER)
+        ).all()
         return [{"id": r.id, "name": r.name, "gender": r.gender, "is_active": r.is_active} for r in rows]
 
     def load(self, db: Session, wrestler_id: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
@@ -120,7 +120,7 @@ class _Source:
                        "finisher_name": wrestler.finisher_name, "alignment": wrestler.alignment,
                        "signature_moves": wrestler.signature_moves,
                        "personality_traits": wrestler.personality_traits}
-            stats_row = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == wrestler_id).first()
+            stats_row = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id)).first()
             stats = {k: getattr(stats_row, k) for k in STAT_KEYS} if stats_row is not None and row else None
         if row is None:
             raise DreamMatchError(f"That wrestler isn't in {self.label}.")
@@ -137,8 +137,7 @@ def _open(db: Session, user_id: str, source: str) -> _Source:
     else:
         snapshot = db.get(SnapshotDB, ref)
         world = db.get(WorldDB, snapshot.world_id) if snapshot is not None else None
-    allowed = world is not None and db.query(PlayerDB.id).filter(
-        PlayerDB.user_id == user_id, PlayerDB.world_id == world.id).first() is not None
+    allowed = world is not None and db.execute(select(PlayerDB.id).where(PlayerDB.user_id == user_id, PlayerDB.world_id == world.id)).first() is not None
     if not allowed:
         raise LookupError("You can only pick wrestlers from worlds you play in and their checkpoints.")
     if snapshot is None:
@@ -234,7 +233,7 @@ def run(db: Session, user_id: str, world_id: str, match_type: str,
     _names(entrants)
     states = [_state(e, row, stats) for e, (row, stats) in zip(entrants, states_in)]
 
-    number = db.query(DreamMatchDB.id).filter(DreamMatchDB.world_id == world.id).count()
+    number = (db.scalar(select(func.count()).select_from(select(DreamMatchDB.id).where(DreamMatchDB.world_id == world.id).subquery())) or 0)
     label = "dream:{}:{}:{}".format(number, match_type, "|".join(
         f"{stable_key(e['world_id'])}/{e['snapshot_id'] or 'now'}/{stable_key(e['wrestler_id'])}" for e in entrants))
     with rng.seeded(rng.world_seed(world), label, world.id):
@@ -293,7 +292,5 @@ def serialize(row: DreamMatchDB, spots: bool = True) -> Dict[str, Any]:
 
 
 def history(db: Session, user_id: str, world_id: str) -> List[Dict[str, Any]]:
-    rows = db.query(DreamMatchDB).filter(
-        DreamMatchDB.world_id == world_id, DreamMatchDB.user_id == user_id,
-    ).order_by(DreamMatchDB.created_at.desc(), DreamMatchDB.id.desc()).limit(HISTORY).all()
+    rows = list(db.scalars(select(DreamMatchDB).where(DreamMatchDB.world_id == world_id, DreamMatchDB.user_id == user_id).order_by(DreamMatchDB.created_at.desc(), DreamMatchDB.id.desc()).limit(HISTORY)).all())
     return [serialize(r, spots=False) for r in rows]

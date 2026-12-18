@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from models.game_models import (
     ManagerDB, ManagerClientDB, GameWrestlerDB, GameNarrativeLogDB,
 )
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -190,16 +191,14 @@ def assign_manager(
     commit: bool = True,
 ) -> ManagerClientDB:
     """Create or reactivate a persistent manager-to-client bond."""
-    manager = db.query(ManagerDB).filter_by(id=manager_id, world_id=world_id).first()
+    manager = db.scalars(select(ManagerDB).filter_by(id=manager_id, world_id=world_id)).first()
     if manager is None:
         raise ManagerNotFoundError("Manager not found in this world")
-    wrestler = db.query(GameWrestlerDB).filter_by(id=client_wrestler_id, world_id=world_id).first()
+    wrestler = db.scalars(select(GameWrestlerDB).filter_by(id=client_wrestler_id, world_id=world_id)).first()
     if wrestler is None:
         raise WrestlerNotFoundError("Wrestler not found in this world")
 
-    bond = db.query(ManagerClientDB).filter_by(
-        world_id=world_id, manager_id=manager_id, client_wrestler_id=client_wrestler_id,
-    ).first()
+    bond = db.scalars(select(ManagerClientDB).filter_by(world_id=world_id, manager_id=manager_id, client_wrestler_id=client_wrestler_id)).first()
     if bond is not None and bond.is_active:
         raise ManagerAlreadyAssignedError("Manager is already assigned to this wrestler")
 
@@ -271,12 +270,12 @@ def remove_manager(
     commit: bool = True,
 ) -> bool:
     """End a manager-client relationship."""
-    bond = db.query(ManagerClientDB).filter_by(id=bond_id, is_active=True).first()
+    bond = db.scalars(select(ManagerClientDB).filter_by(id=bond_id, is_active=True)).first()
     if not bond:
         return False
 
-    manager = db.query(ManagerDB).filter_by(id=bond.manager_id).first()
-    wrestler = db.query(GameWrestlerDB).filter_by(id=bond.client_wrestler_id).first()
+    manager = db.get(ManagerDB, bond.manager_id)
+    wrestler = db.get(GameWrestlerDB, bond.client_wrestler_id)
     _end_manager_bond(db, bond, manager, wrestler, game_date, was_fired)
     db.commit() if commit else db.flush()
     return True
@@ -286,25 +285,17 @@ def end_foreign_bonds(
     db: Session, world_id: str, wrestler: GameWrestlerDB, federation_id: str, game_date: str,
 ) -> None:
     """End active bonds with other federations' managers in the signing transaction."""
-    bonds = db.query(ManagerClientDB, ManagerDB).join(ManagerClientDB.manager).filter(
-        ManagerClientDB.world_id == world_id,
-        ManagerClientDB.client_wrestler_id == wrestler.id,
-        ManagerClientDB.is_active,
-        ManagerDB.federation_id.is_not(None),
-        ManagerDB.federation_id != federation_id,
-    ).all()
+    bonds = list(db.execute(select(ManagerClientDB, ManagerDB).join(ManagerClientDB.manager).where(ManagerClientDB.world_id == world_id, ManagerClientDB.client_wrestler_id == wrestler.id, ManagerClientDB.is_active, ManagerDB.federation_id.is_not(None), ManagerDB.federation_id != federation_id)).all())
     for bond, manager in bonds:
         _end_manager_bond(db, bond, manager, wrestler, game_date)
 
 
 def get_manager_clients(db: Session, manager_id: str) -> list:
     """Get all active clients for a manager."""
-    bonds = db.query(ManagerClientDB).filter_by(
-        manager_id=manager_id, is_active=True
-    ).all()
+    bonds = list(db.scalars(select(ManagerClientDB).filter_by(manager_id=manager_id, is_active=True)).all())
     result = []
     for bond in bonds:
-        wrestler = db.query(GameWrestlerDB).filter_by(id=bond.client_wrestler_id).first()
+        wrestler = db.get(GameWrestlerDB, bond.client_wrestler_id)
         result.append({
             "bond": bond,
             "client_name": wrestler.name if wrestler else "Unknown",
@@ -322,15 +313,13 @@ class RingsideManagers:
 
     def resolve(self, wrestler_id: str) -> tuple[ManagerClientDB | None, ManagerDB | None]:
         if wrestler_id not in self._bonds:
-            self._bonds[wrestler_id] = self.db.query(ManagerClientDB).filter_by(
-                client_wrestler_id=wrestler_id, is_active=True
-            ).first()
+            self._bonds[wrestler_id] = self.db.scalars(select(ManagerClientDB).filter_by(client_wrestler_id=wrestler_id, is_active=True)).first()
         bond = self._bonds[wrestler_id]
         if bond is None:
             return None, None
 
         if bond.manager_id not in self._managers:
-            self._managers[bond.manager_id] = self.db.query(ManagerDB).filter_by(id=bond.manager_id).first()
+            self._managers[bond.manager_id] = self.db.get(ManagerDB, bond.manager_id)
         return bond, self._managers[bond.manager_id]
 
 
@@ -348,33 +337,29 @@ def get_wrestler_manager(db: Session, wrestler_id: str) -> dict:
 
 def list_managers(db: Session, world_id: str, federation_id: str = None, active_only: bool = True) -> list:
     """List all managers in a world."""
-    q = db.query(ManagerDB).filter_by(world_id=world_id)
+    stmt = select(ManagerDB).filter_by(world_id=world_id)
     if federation_id:
-        q = q.filter_by(federation_id=federation_id)
+        stmt = stmt.filter_by(federation_id=federation_id)
     if active_only:
-        q = q.filter_by(is_active=True)
-    return q.all()
+        stmt = stmt.filter_by(is_active=True)
+    return list(db.scalars(stmt).all())
 
 
 def list_manager_bonds(
     db: Session, world_id: str, active_only: bool = True, *, federation_id: str | None = None,
 ) -> list:
     """List manager-client bonds with names, optionally filtered by manager federation."""
-    q = db.query(ManagerClientDB).filter_by(world_id=world_id)
+    stmt = select(ManagerClientDB).filter_by(world_id=world_id)
     if active_only:
-        q = q.filter_by(is_active=True)
+        stmt = stmt.filter_by(is_active=True)
     if federation_id:
-        q = q.join(ManagerClientDB.manager).filter(ManagerDB.federation_id == federation_id)
-    bonds = q.all()
+        stmt = stmt.join(ManagerClientDB.manager).where(ManagerDB.federation_id == federation_id)
+    bonds = list(db.scalars(stmt).all())
     if not bonds:
         return []
 
-    manager_names = dict(db.query(ManagerDB.id, ManagerDB.name).filter(
-        ManagerDB.id.in_(q.with_entities(ManagerClientDB.manager_id).distinct().statement),
-    ).all())
-    client_names = dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(
-        GameWrestlerDB.id.in_(q.with_entities(ManagerClientDB.client_wrestler_id).distinct().statement),
-    ).all())
+    manager_names = dict(list(db.execute(select(ManagerDB.id, ManagerDB.name).where(ManagerDB.id.in_(stmt.with_only_columns(ManagerClientDB.manager_id).distinct()))).all()))
+    client_names = dict(list(db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.id.in_(stmt.with_only_columns(ManagerClientDB.client_wrestler_id).distinct()))).all()))
     return [
         {
             "bond": bond,
@@ -400,9 +385,9 @@ def generate_manager_promo(
 
     Uses the manager's archetype to shape voice and content.
     """
-    manager = db.query(ManagerDB).filter_by(id=manager_id).first()
-    client = db.query(GameWrestlerDB).filter_by(id=client_wrestler_id).first()
-    target = db.query(GameWrestlerDB).filter_by(id=target_wrestler_id).first() if target_wrestler_id else None
+    manager = db.get(ManagerDB, manager_id)
+    client = db.get(GameWrestlerDB, client_wrestler_id)
+    target = db.get(GameWrestlerDB, target_wrestler_id) if target_wrestler_id else None
 
     if not manager or not client:
         return {"content": "", "quality": 0, "heat": 0}
@@ -456,7 +441,7 @@ def generate_manager_promo(
 def calculate_interference_chance(db: Session, manager_id: str) -> float:
     """Calculate the probability that a manager will successfully interfere
     in a match.  Returns 0.0 - 1.0."""
-    manager = db.query(ManagerDB).filter_by(id=manager_id).first()
+    manager = db.get(ManagerDB, manager_id)
     if not manager:
         return 0.0
     return _interference_chance(manager)
@@ -480,7 +465,7 @@ def attempt_interference(
 ) -> dict:
     """Attempt manager interference in a match.  Returns whether it succeeded
     and a narrative description."""
-    manager = db.query(ManagerDB).filter_by(id=manager_id).first()
+    manager = db.get(ManagerDB, manager_id)
     return attempt_manager_interference(manager)
 
 
@@ -526,9 +511,7 @@ def attempt_manager_interference(manager: ManagerDB | None) -> dict:
 
 def calculate_manager_bonus(db: Session, wrestler_id: str) -> dict:
     """Calculate the total manager bonuses for a wrestler."""
-    bond = db.query(ManagerClientDB).filter_by(
-        client_wrestler_id=wrestler_id, is_active=True
-    ).first()
+    bond = db.scalars(select(ManagerClientDB).filter_by(client_wrestler_id=wrestler_id, is_active=True)).first()
     if not bond:
         return {"charisma_bonus": 0, "heat_bonus": 0, "has_manager": False}
 

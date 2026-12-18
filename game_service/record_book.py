@@ -20,6 +20,7 @@ from models.game_models import (
     MatchParticipantDB, ShowDB, ShowSegmentDB, StorylineDB, StorylineParticipantDB,
     WrestlerRelationshipDB,
 )
+from sqlalchemy import select
 
 BEST_MATCHES = 5
 RIVALS = 3
@@ -31,15 +32,15 @@ NOT_WRESTLING = ("manager", "referee", "enforcer")
 
 def _matches(db: Session, world_id: str, wrestler_id: Optional[str] = None) -> List[dict]:
     """Completed matches with their date and show, oldest first, one row per participant."""
-    q = (db.query(MatchParticipantDB, MatchDB, ShowDB)
-         .join(MatchDB, MatchParticipantDB.match_id == MatchDB.id)
-         .outerjoin(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
-         .outerjoin(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
-         .filter(MatchDB.world_id == world_id, MatchDB.is_completed.is_(True)))
+    stmt = (select(MatchParticipantDB, MatchDB, ShowDB)
+            .join(MatchDB, MatchParticipantDB.match_id == MatchDB.id)
+            .outerjoin(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
+            .outerjoin(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
+            .where(MatchDB.world_id == world_id, MatchDB.is_completed.is_(True)))
     if wrestler_id:
-        q = q.filter(MatchParticipantDB.wrestler_id == wrestler_id)
+        stmt = stmt.where(MatchParticipantDB.wrestler_id == wrestler_id)
     rows = []
-    for part, match, show in q.all():
+    for part, match, show in db.execute(stmt).all():
         if part.role in NOT_WRESTLING:
             continue
         if match.winner_id is None and not part.is_winner:
@@ -77,8 +78,7 @@ def _opponents(db: Session, match_ids) -> Dict[str, List[str]]:
     by_match: Dict[str, List[str]] = defaultdict(list)
     if not match_ids:
         return by_match
-    for part in (db.query(MatchParticipantDB).filter(MatchParticipantDB.match_id.in_(match_ids))
-                 .order_by(MatchParticipantDB.id).all()):
+    for part in (list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id.in_(match_ids)).order_by(MatchParticipantDB.id)).all())):
         if part.role not in NOT_WRESTLING:
             by_match[part.match_id].append(part.wrestler_id)
     return by_match
@@ -93,20 +93,13 @@ def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: Optional[str]) -
 
     match_ids = [r["match"].id for r in rows]
     cast = _opponents(db, match_ids)
-    rel_rows = db.query(WrestlerRelationshipDB).filter(
-        WrestlerRelationshipDB.world_id == wrestler.world_id,
-        (WrestlerRelationshipDB.wrestler1_id == wrestler.id) | (WrestlerRelationshipDB.wrestler2_id == wrestler.id),
-    ).all()
-    reigns = (db.query(ChampionshipHistoryDB, ChampionshipDB)
-              .join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id)
-              .filter(ChampionshipHistoryDB.wrestler_id == wrestler.id)
-              .order_by(ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc()).all())
-    feud_ids = [p.storyline_id for p in db.query(StorylineParticipantDB)
-                .filter(StorylineParticipantDB.wrestler_id == wrestler.id).all()]
-    feuds = db.query(StorylineDB).filter(StorylineDB.id.in_(feud_ids)).all() if feud_ids else []
+    rel_rows = list(db.scalars(select(WrestlerRelationshipDB).where(WrestlerRelationshipDB.world_id == wrestler.world_id, (WrestlerRelationshipDB.wrestler1_id == wrestler.id) | (WrestlerRelationshipDB.wrestler2_id == wrestler.id))).all())
+    reigns = (list(db.execute(select(ChampionshipHistoryDB, ChampionshipDB).join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id).where(ChampionshipHistoryDB.wrestler_id == wrestler.id).order_by(ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc())).all()))
+    feud_ids = [p.storyline_id for p in list(db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.wrestler_id == wrestler.id)).all())]
+    feuds = list(db.scalars(select(StorylineDB).where(StorylineDB.id.in_(feud_ids))).all()) if feud_ids else []
     feud_people = defaultdict(list)
     if feud_ids:
-        for p in db.query(StorylineParticipantDB).filter(StorylineParticipantDB.storyline_id.in_(feud_ids)).all():
+        for p in list(db.scalars(select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id.in_(feud_ids))).all()):
             feud_people[p.storyline_id].append(p.wrestler_id)
 
     others = {wid for ids in cast.values() for wid in ids}
@@ -183,9 +176,7 @@ def record_book(db: Session, world_id: str, today: Optional[str]) -> Dict:
     for r in rows:
         by_wrestler[r["wrestler_id"]].append(r["result"])
 
-    reigns = (db.query(ChampionshipHistoryDB, ChampionshipDB)
-              .join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id)
-              .filter(ChampionshipDB.world_id == world_id).all())
+    reigns = (list(db.execute(select(ChampionshipHistoryDB, ChampionshipDB).join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id).where(ChampionshipDB.world_id == world_id)).all()))
     reign_rows = [(reign, title, _days(reign.reign_start, reign.reign_end or today)) for reign, title in reigns]
     reign_rows = sorted((r for r in reign_rows if r[2] is not None), key=lambda r: -r[2])[:RECORDS]
 

@@ -52,7 +52,7 @@ def _get_target_wrestler(db, target_id):
     """Fetch target wrestler by ID, or None."""
     if not target_id:
         return None
-    return db.query(GameWrestlerDB).filter(GameWrestlerDB.id == target_id).first()
+    return db.get(GameWrestlerDB, target_id)
 
 # ---------------------------------------------------------------------------
 # Legacy alignment-based templates (fallback)
@@ -294,6 +294,7 @@ for _arch in ARCHETYPE_OPENERS:
 from game_service.persona_service import (
     POSITIVE_LIFE_EVENT_TYPES, NEGATIVE_LIFE_EVENT_TYPES,
 )
+from sqlalchemy import select
 
 # Emotional bleed thresholds
 SEVERE_EVENT_THRESHOLD = 7
@@ -382,16 +383,11 @@ def generate_promo(db: Session, world_id: str, wrestler_id: str,
     If player_content is provided, use that directly.
     Otherwise, generate from archetype templates (with legacy fallback).
     """
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == wrestler_id,
-        GameWrestlerDB.world_id == world_id,
-    ).first()
+    wrestler = db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id == wrestler_id, GameWrestlerDB.world_id == world_id)).first()
     if not wrestler:
         raise PromoWrestlerNotFoundError("Wrestler not found")
 
-    stats = db.query(WrestlerStatsDB).filter(
-        WrestlerStatsDB.wrestler_id == wrestler_id
-    ).first()
+    stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id)).first()
 
     if player_content:
         content = player_content
@@ -406,10 +402,7 @@ def generate_promo(db: Session, world_id: str, wrestler_id: str,
         from game_service import promo_judge
         target = None
         if target_wrestler_id:
-            target = db.query(GameWrestlerDB).filter(
-                GameWrestlerDB.id == target_wrestler_id,
-                GameWrestlerDB.world_id == world_id,
-            ).first()
+            target = db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id == target_wrestler_id, GameWrestlerDB.world_id == world_id)).first()
         verdict = promo_judge.judge(content, promo_judge.build_context(db, wrestler, target))
         quality = promo_judge.combine(verdict.score, promo_judge.delivery_score(stats, gimmick))
     else:
@@ -467,10 +460,7 @@ def _get_current_gimmick(db, wrestler_id):
 
 def _get_active_life_events(db, wrestler_id):
     """Get active life events affecting the wrestler."""
-    return db.query(LifeEventDB).filter(
-        LifeEventDB.wrestler_id == wrestler_id,
-        LifeEventDB.is_active,
-    ).all()
+    return list(db.scalars(select(LifeEventDB).where(LifeEventDB.wrestler_id == wrestler_id, LifeEventDB.is_active)).all())
 
 
 def _determine_emotional_state(life_events, kayfabe_commitment):
@@ -756,8 +746,8 @@ def generate_faction_promo(
     """
     from models.game_models import StableDB
 
-    stable = db.query(StableDB).filter_by(id=stable_id).first()
-    speaker = db.query(GameWrestlerDB).filter_by(id=speaker_wrestler_id).first()
+    stable = db.get(StableDB, stable_id)
+    speaker = db.get(GameWrestlerDB, speaker_wrestler_id)
     if not stable or not speaker:
         return {"content": "", "quality": 0, "heat": 0}
 
@@ -780,7 +770,7 @@ def generate_faction_promo(
     content = f"{opener} {body}{target_line} {closer}"
 
     # Quality from speaker's stats
-    stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=speaker_wrestler_id).first()
+    stats = db.scalars(select(WrestlerStatsDB).filter_by(wrestler_id=speaker_wrestler_id)).first()
     mic = _get_stat(stats, "mic_skill")
     charisma = _get_stat(stats, "charisma")
     quality = round(((mic + charisma) / 2) / 100 * 4.0 + random.uniform(-0.3, 0.5), 1)

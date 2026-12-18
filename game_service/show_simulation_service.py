@@ -23,6 +23,7 @@ from game_service.inter_federation_service import grow_show_market
 from game_service.manager_service import RingsideManagers, attempt_manager_interference
 from game_service.promoter_tournament_service import bookings_for_show, settle_bout
 from game_service.wrestler_lifecycle_service import recover_injury
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -169,10 +170,7 @@ def fresh_state() -> dict:
 
 def card_segments(db: Session, show: ShowDB) -> List[ShowSegmentDB]:
     """The show's booked segments in running order (open card slots aren't segments yet)."""
-    return db.query(ShowSegmentDB).filter(
-        ShowSegmentDB.show_id == show.id,
-        ShowSegmentDB.slot.is_(None),
-    ).order_by(ShowSegmentDB.position).all()
+    return list(db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id, ShowSegmentDB.slot.is_(None)).order_by(ShowSegmentDB.position)).all())
 
 
 def next_segment(segments: List[ShowSegmentDB], state: dict):
@@ -292,12 +290,9 @@ def finish_show(
         return _cancel_show(db, show, log_event, "all matches scratched", events)
 
     if state.get("title_change_ids"):
-        title_changes = db.query(GameNarrativeLogDB).filter(
-            GameNarrativeLogDB.id.in_(state["title_change_ids"])).order_by(GameNarrativeLogDB.id).all() + title_changes
+        title_changes = list(db.scalars(select(GameNarrativeLogDB).where(GameNarrativeLogDB.id.in_(state["title_change_ids"])).order_by(GameNarrativeLogDB.id)).all()) + title_changes
     turn_ids = state.get("alignment_turn_ids", [])
-    turns = {turn.id: turn for turn in db.query(GameNarrativeLogDB).filter(
-        GameNarrativeLogDB.id.in_(turn_ids),
-    ).all()} if turn_ids else {}
+    turns = {turn.id: turn for turn in list(db.scalars(select(GameNarrativeLogDB).where(GameNarrativeLogDB.id.in_(turn_ids))).all())} if turn_ids else {}
     alignment_turns = [turns[turn_id] for turn_id in turn_ids if turn_id in turns]
     with _seeded(world, f"show:{_key(show.id)}:finish"):
         _settle_pending_promos(db, show, segments, state, alignment_turns)
@@ -312,10 +307,7 @@ def finish_show(
 
 
 def _finish_show(db, show, world, segments, match_ratings, log_event, title_changes, alignment_turns, events) -> dict:
-    fed = db.query(GameFederationDB).filter(
-        GameFederationDB.id == show.federation_id,
-        GameFederationDB.world_id == show.world_id,
-    ).first()
+    fed = db.scalars(select(GameFederationDB).where(GameFederationDB.id == show.federation_id, GameFederationDB.world_id == show.world_id)).first()
     prestige_factor = (fed.prestige if fed else 50) / 100
     match_segments = [s for s in segments if s.segment_type == "match" and s.match_id]
 
@@ -378,7 +370,7 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
     # A family sponsor walks the moment a hardcore match airs.
     if fed and match_segments:
         from game_service import business_office
-        aired = db.query(MatchDB).filter(MatchDB.id.in_([s.match_id for s in match_segments])).all()
+        aired = list(db.scalars(select(MatchDB).where(MatchDB.id.in_([s.match_id for s in match_segments]))).all())
         business_office.after_show(db, show, aired)
 
     # A house show is off TV: it leaves prestige and the TV fans' mood alone.
@@ -409,8 +401,7 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
             # Who sold it: the roster's share follows popularity, alignment and
             # who worked tonight. Their cut comes out of the promotion's take.
             from game_service import merch_service
-            worked_ids = {p.wrestler_id for p in db.query(MatchParticipantDB.wrestler_id).filter(
-                MatchParticipantDB.match_id.in_([s.match_id for s in match_segments]))} if match_segments else set()
+            worked_ids = {p.wrestler_id for p in db.execute(select(MatchParticipantDB.wrestler_id).where(MatchParticipantDB.match_id.in_([s.match_id for s in match_segments])))} if match_segments else set()
             paid = merch_service.after_show(db, fed, show.game_date, merch, worked_ids)
             fed.weekly_revenue += merch - paid
             show.audience_impact = {
@@ -498,9 +489,7 @@ def _call_key_matches(db, show, fed, match_segments, world) -> None:
     from game_service import commentary_service
 
     for seg in match_segments:
-        match = db.query(MatchDB).filter(
-            MatchDB.id == seg.match_id, MatchDB.world_id == world.id,
-        ).first()
+        match = db.scalars(select(MatchDB).where(MatchDB.id == seg.match_id, MatchDB.world_id == world.id)).first()
         if not match or not match.is_completed or match.commentary:
             continue
         if not commentary_service.wants_eager_commentary(show, match):
@@ -523,9 +512,7 @@ def _simulate_match_segment(
     cool the crowd); ``run_in`` has a wrestler interfere for one side.
     """
     events: List[str] = []
-    match = db.query(MatchDB).filter(
-        MatchDB.id == seg.match_id, MatchDB.world_id == world.id,
-    ).first()
+    match = db.scalars(select(MatchDB).where(MatchDB.id == seg.match_id, MatchDB.world_id == world.id)).first()
     if not match or match.is_completed:
         if match and before_match is not None:
             before_match()
@@ -533,13 +520,7 @@ def _simulate_match_segment(
             settle_bout(db, show, tournament_booking, match)
         return show_momentum, events, None, False
 
-    competitors = db.query(GameWrestlerDB).join(
-        MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id,
-    ).filter(
-        MatchParticipantDB.match_id == match.id,
-        MatchParticipantDB.role == "competitor",
-        GameWrestlerDB.world_id == world.id,
-    ).order_by(MatchParticipantDB.id).all()
+    competitors = list(db.scalars(select(GameWrestlerDB).join(MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor", GameWrestlerDB.world_id == world.id).order_by(MatchParticipantDB.id)).all())
     for wrestler in competitors:
         if recover_injury(wrestler, show.game_date):
             events.append(f"{wrestler.name} returns from injury")
@@ -667,9 +648,7 @@ def _simulate_match_segment(
         if llm_policy.allowed("character_agency"):
             try:
                 from game_service.character_agent import character_react
-                winner = db.query(GameWrestlerDB).filter(
-                    GameWrestlerDB.id == result.winner_id
-                ).first()
+                winner = db.get(GameWrestlerDB, result.winner_id)
                 if winner:
                     event_type = "title_win" if match.is_title_match else "win"
                     reaction = character_react(
@@ -688,10 +667,7 @@ def _simulate_match_segment(
         # Process stable effects from match result
         try:
             stable_svc = _get_stable_service()
-            losers = [p.wrestler_id for p in db.query(MatchParticipantDB).filter(
-                MatchParticipantDB.match_id == match.id,
-                MatchParticipantDB.is_winner.is_(False),
-            ).all()]
+            losers = [p.wrestler_id for p in list(db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match.id, MatchParticipantDB.is_winner.is_(False))).all())]
             for loser_id in losers:
                 stable_svc.process_match_result_for_stables(
                     db, result.winner_id, loser_id,
@@ -757,9 +733,7 @@ def _complete_promo(
 def _simulate_promo_turn(db: Session, seg: ShowSegmentDB, show: ShowDB) -> GameNarrativeLogDB | None:
     if seg.promo_turn_alignment not in ("face", "heel") or not seg.promo_turn_wrestler_id:
         return None
-    wrestler = db.query(GameWrestlerDB).filter_by(
-        id=seg.promo_turn_wrestler_id, world_id=show.world_id,
-    ).first()
+    wrestler = db.scalars(select(GameWrestlerDB).filter_by(id=seg.promo_turn_wrestler_id, world_id=show.world_id)).first()
     if wrestler is None or _get_show_service().promo_turn_eligibility_error(
         db, show, wrestler, seg.promo_turn_alignment, booked_by_federation_id=seg.booked_by_federation_id,
     ):
@@ -775,7 +749,7 @@ def _evaluate_promo_segment(db: Session, seg: ShowSegmentDB, show: ShowDB) -> fl
 
     # Try to get wrestler from linked promo
     if seg.promo_id:
-        promo = db.query(PromoDB).filter(PromoDB.id == seg.promo_id).first()
+        promo = db.get(PromoDB, seg.promo_id)
         if promo:
             # If the promo already has a quality rating, use it
             if promo.quality_rating is not None:
@@ -783,9 +757,7 @@ def _evaluate_promo_segment(db: Session, seg: ShowSegmentDB, show: ShowDB) -> fl
             wrestler_id = promo.wrestler_id
 
     if wrestler_id:
-        stats = db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == wrestler_id
-        ).first()
+        stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == wrestler_id)).first()
         # Use a placeholder content string for template promos
         content = seg.description or "Generic promo segment"
         return _evaluate_promo_quality(stats, content, is_player=False)

@@ -162,13 +162,13 @@ class TestMatchReplay:
         assert not result.stdout
 
     def test_query_error_is_not_hidden(self, replay_db, monkeypatch):
-        from sqlalchemy.orm import Query
+        from sqlalchemy.orm import Session
         from sqlalchemy.exc import OperationalError
 
-        def fail_query(self):
+        def fail_query(self, *args, **kwargs):
             raise OperationalError("SELECT match_events", {}, RuntimeError("query failed"))
 
-        monkeypatch.setattr(Query, "all", fail_query)
+        monkeypatch.setattr(Session, "scalars", fail_query)
 
         result = runner.invoke(app, ["match", "replay-match"])
 

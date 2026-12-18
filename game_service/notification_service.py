@@ -20,7 +20,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
-from sqlalchemy import or_
+from sqlalchemy import or_, delete, func, select
 from sqlalchemy.orm import Session
 
 from models.core_models import PlayerDB, WorldDB
@@ -94,7 +94,7 @@ def notify(db: Session, user_id: str, kind: str, title: str, body: str = "", *,
         raise ValueError(f"Unknown alert kind: {kind}")
     if not user_id or not prefs(db, user_id)[kind]:
         return None
-    if key and db.query(NotificationDB.id).filter_by(user_id=user_id, dedupe_key=key).first():
+    if key and db.execute(select(NotificationDB.id).filter_by(user_id=user_id, dedupe_key=key)).first():
         return None
     row = NotificationDB(user_id=user_id, world_id=world_id, kind=kind, title=title[:120],
                          body=(body or "")[:1000], link=link, dedupe_key=key)
@@ -114,9 +114,7 @@ def _users(db: Session, world_id: str, federation_ids: Iterable[Optional[str]],
         filters.append(PlayerDB.wrestler_id.in_(wrestlers))
     if not filters:
         return []
-    rows = db.query(PlayerDB.user_id).filter(
-        PlayerDB.world_id == world_id, PlayerDB.is_active.is_(True), or_(*filters),
-    ).order_by(PlayerDB.user_id).all()
+    rows = list(db.execute(select(PlayerDB.user_id).where(PlayerDB.world_id == world_id, PlayerDB.is_active.is_(True), or_(*filters)).order_by(PlayerDB.user_id)).all())
     return list(dict.fromkeys(user_id for (user_id,) in rows))
 
 
@@ -158,24 +156,20 @@ def serialize(row: NotificationDB) -> Dict[str, Any]:
 
 
 def inbox(db: Session, user_id: str, limit: int = INBOX_SIZE) -> Dict[str, Any]:
-    rows = db.query(NotificationDB).filter_by(user_id=user_id).order_by(
-        NotificationDB.created_at.desc(), NotificationDB.id.desc(),
-    ).limit(limit).all()
-    unread = db.query(NotificationDB.id).filter(
-        NotificationDB.user_id == user_id, NotificationDB.read_at.is_(None),
-    ).count()
+    rows = list(db.scalars(select(NotificationDB).filter_by(user_id=user_id).order_by(NotificationDB.created_at.desc(), NotificationDB.id.desc()).limit(limit)).all())
+    unread = (db.scalar(select(func.count()).select_from(select(NotificationDB.id).where(NotificationDB.user_id == user_id, NotificationDB.read_at.is_(None)).subquery())) or 0)
     return {"unread": unread, "items": [serialize(row) for row in rows]}
 
 
 def mark_read(db: Session, user_id: str, ids: Optional[List[str]] = None) -> int:
-    query = db.query(NotificationDB).filter(
+    stmt = select(NotificationDB).where(
         NotificationDB.user_id == user_id, NotificationDB.read_at.is_(None),
     )
     if ids is not None:
-        query = query.filter(NotificationDB.id.in_(ids))
+        stmt = stmt.where(NotificationDB.id.in_(ids))
     now = _naive(_now())
     count = 0
-    for row in query.all():
+    for row in db.scalars(stmt).all():
         row.read_at = now
         count += 1
     db.flush()
@@ -215,7 +209,7 @@ def subscribe(db: Session, user_id: str, endpoint: str, p256dh: str, auth: str) 
         raise ValueError("A push endpoint must be an https address")
     if not p256dh or not auth:
         raise ValueError("A push subscription needs its p256dh and auth keys")
-    row = db.query(PushSubscriptionDB).filter_by(endpoint=endpoint).first()
+    row = db.scalars(select(PushSubscriptionDB).filter_by(endpoint=endpoint)).first()
     if row is None:
         row = PushSubscriptionDB(user_id=user_id, endpoint=endpoint, p256dh=p256dh, auth=auth)
         db.add(row)
@@ -226,7 +220,7 @@ def subscribe(db: Session, user_id: str, endpoint: str, p256dh: str, auth: str) 
 
 
 def unsubscribe(db: Session, user_id: str, endpoint: str) -> bool:
-    row = db.query(PushSubscriptionDB).filter_by(user_id=user_id, endpoint=(endpoint or "").strip()).first()
+    row = db.scalars(select(PushSubscriptionDB).filter_by(user_id=user_id, endpoint=(endpoint or "").strip())).first()
     if row is None:
         return False
     db.delete(row)
@@ -235,7 +229,7 @@ def unsubscribe(db: Session, user_id: str, endpoint: str) -> bool:
 
 
 def subscription_count(db: Session, user_id: str) -> int:
-    return db.query(PushSubscriptionDB.id).filter_by(user_id=user_id).count()
+    return (db.scalar(select(func.count()).select_from(select(PushSubscriptionDB.id).filter_by(user_id=user_id).subquery())) or 0)
 
 
 def _status_code(exc: Exception) -> Optional[int]:
@@ -251,9 +245,7 @@ def deliver_pending(db: Session, now: Optional[datetime] = None) -> Dict[str, in
     """Send push for alerts not looked at yet. Returns counts by outcome. The caller commits."""
     now = now or _now()
     counts = {"sent": 0, "none": 0, "off": 0, "failed": 0}
-    pending = db.query(NotificationDB).filter(NotificationDB.push_state.is_(None)).order_by(
-        NotificationDB.created_at, NotificationDB.id,
-    ).limit(200).all()
+    pending = list(db.scalars(select(NotificationDB).where(NotificationDB.push_state.is_(None)).order_by(NotificationDB.created_at, NotificationDB.id).limit(200)).all())
     if not pending:
         return counts
     send = _sender() if push_ready() else None
@@ -263,7 +255,7 @@ def deliver_pending(db: Session, now: Optional[datetime] = None) -> Dict[str, in
             row.push_state = "off"
             counts["off"] += 1
             continue
-        subs = db.query(PushSubscriptionDB).filter_by(user_id=row.user_id).all()
+        subs = list(db.scalars(select(PushSubscriptionDB).filter_by(user_id=row.user_id)).all())
         if not subs:
             row.push_state = "none"
             counts["none"] += 1
@@ -287,7 +279,7 @@ def deliver_pending(db: Session, now: Optional[datetime] = None) -> Dict[str, in
         row.push_state = "sent" if reached else "failed"
         counts["sent" if reached else "failed"] += 1
     cutoff = _naive(now - timedelta(days=KEEP_DAYS))
-    db.query(NotificationDB).filter(NotificationDB.created_at < cutoff).delete(synchronize_session=False)
+    db.execute(delete(NotificationDB).where(NotificationDB.created_at < cutoff).execution_options(synchronize_session=False)).rowcount
     db.flush()
     return counts
 
@@ -304,7 +296,7 @@ def deadline_reminders(db: Session, now: Optional[datetime] = None) -> int:
 
     now = now or _now()
     sent = 0
-    for world in db.query(WorldDB).filter(WorldDB.is_active, WorldDB.is_multiplayer.is_(True)).all():
+    for world in list(db.scalars(select(WorldDB).where(WorldDB.is_active, WorldDB.is_multiplayer.is_(True))).all()):
         current = league_clock.settings(world)
         if not current["on"] or not current["next_at"]:
             continue

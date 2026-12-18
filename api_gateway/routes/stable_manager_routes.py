@@ -18,6 +18,7 @@ from models.game_models import (
 )
 from game_service.world_service import get_world
 from game_service import stable_service, manager_service
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ def _handle_value_error(e: ValueError):
 
 def _get_active_stable_or_404(db: Session, stable_id: str) -> StableDB:
     """Fetch an active stable by ID or raise a 404."""
-    stable = db.query(StableDB).filter_by(id=stable_id, is_active=True).first()
+    stable = db.scalars(select(StableDB).filter_by(id=stable_id, is_active=True)).first()
     if not stable:
         raise HTTPException(status_code=404, detail="Stable not found")
     return stable
@@ -111,7 +112,7 @@ def api_assign_manager(
         world = get_world(db, world_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    mgr = db.query(ManagerDB).filter_by(id=data.manager_id, world_id=world_id).first()
+    mgr = db.scalars(select(ManagerDB).filter_by(id=data.manager_id, world_id=world_id)).first()
     if not mgr:
         raise HTTPException(status_code=404, detail="Manager not found in this world")
     require_world_write_access(db, current_user, world_id, mgr.federation_id)
@@ -140,10 +141,10 @@ def api_remove_manager_bond(
 ):
     """End a manager-client relationship."""
     from models.game_models import ManagerClientDB, ManagerDB
-    bond = db.query(ManagerClientDB).filter_by(id=bond_id).first()
+    bond = db.get(ManagerClientDB, bond_id)
     if not bond:
         raise HTTPException(status_code=404, detail="Bond not found")
-    mgr = db.query(ManagerDB).filter_by(id=bond.manager_id).first()
+    mgr = db.get(ManagerDB, bond.manager_id)
     require_world_write_access(db, current_user, bond.world_id, mgr.federation_id if mgr else None)
 
     if not manager_service.remove_manager(db, bond_id):
@@ -161,7 +162,7 @@ def api_manager_promo(
 ):
     """Generate a promo where a manager speaks on behalf of their client. Their promoter only."""
     from models.game_models import ManagerDB
-    manager = db.query(ManagerDB).filter_by(id=manager_id).first()
+    manager = db.get(ManagerDB, manager_id)
     if manager is None:
         raise HTTPException(status_code=404, detail="Manager or client not found")
     require_world_write_access(db, current_user, manager.world_id, manager.federation_id)
@@ -208,12 +209,10 @@ def api_create_stable(
     """Create a new stable/faction."""
     try:
         # Determine federation from the leader wrestler's contract
-        leader = db.query(GameWrestlerDB).filter_by(id=data.leader_id, world_id=world_id).first()
+        leader = db.scalars(select(GameWrestlerDB).filter_by(id=data.leader_id, world_id=world_id)).first()
         if not leader:
             raise HTTPException(status_code=404, detail="Leader wrestler not found")
-        contract = db.query(ContractDB).filter_by(
-            wrestler_id=data.leader_id, status="active"
-        ).first()
+        contract = db.scalars(select(ContractDB).filter_by(wrestler_id=data.leader_id, status="active")).first()
         fed_id = contract.federation_id if contract else None
         if not fed_id:
             raise HTTPException(status_code=400, detail="Leader has no active contract")

@@ -31,6 +31,7 @@ from models.game_models import (
     ShowSegmentDB, SocialMediaPostDB, WorldDB, WrestlerStatsDB,
 )
 from models.ids import stable_key
+from sqlalchemy import func, select
 
 PITCH_COOLDOWN_DAYS = 30
 GIG_COOLDOWN_DAYS = 7
@@ -95,10 +96,7 @@ def _roll(world: WorldDB, label: str) -> float:
 
 
 def wrestler_player(db: Session, world_id: str, user_id: str) -> Optional[PlayerDB]:
-    return db.query(PlayerDB).filter(
-        PlayerDB.world_id == world_id, PlayerDB.user_id == user_id,
-        PlayerDB.is_active, PlayerDB.player_type == "wrestler",
-    ).first()
+    return db.scalars(select(PlayerDB).where(PlayerDB.world_id == world_id, PlayerDB.user_id == user_id, PlayerDB.is_active, PlayerDB.player_type == "wrestler")).first()
 
 
 def controls(db: Session, world_id: str, user_id: str, wrestler_id: str) -> bool:
@@ -119,7 +117,7 @@ def _active(w: GameWrestlerDB) -> None:
 
 
 def profile(db: Session, world: WorldDB, wrestler_id: str) -> CareerProfileDB:
-    p = db.query(CareerProfileDB).filter(CareerProfileDB.wrestler_id == wrestler_id).first()
+    p = db.scalars(select(CareerProfileDB).where(CareerProfileDB.wrestler_id == wrestler_id)).first()
     if p is None:
         p = CareerProfileDB(world_id=world.id, wrestler_id=wrestler_id, agent="none",
                             side_earnings=0, hurt_matches=0)
@@ -129,18 +127,14 @@ def profile(db: Session, world: WorldDB, wrestler_id: str) -> CareerProfileDB:
 
 
 def _federation_id(db: Session, wrestler_id: str) -> Optional[str]:
-    c = db.query(ContractDB).filter(ContractDB.wrestler_id == wrestler_id,
-                                    ContractDB.status == "active").first()
+    c = db.scalars(select(ContractDB).where(ContractDB.wrestler_id == wrestler_id, ContractDB.status == "active")).first()
     return c.federation_id if c else None
 
 
 def _promoter(db: Session, world_id: str, federation_id: Optional[str]) -> Optional[PlayerDB]:
     if not federation_id:
         return None
-    return db.query(PlayerDB).filter(
-        PlayerDB.world_id == world_id, PlayerDB.federation_id == federation_id,
-        PlayerDB.is_active, PlayerDB.player_type == "promoter",
-    ).first()
+    return db.scalars(select(PlayerDB).where(PlayerDB.world_id == world_id, PlayerDB.federation_id == federation_id, PlayerDB.is_active, PlayerDB.player_type == "promoter")).first()
 
 
 def _move(db: Session, world: WorldDB, w: GameWrestlerDB, kind: str, outcome: str,
@@ -156,9 +150,7 @@ def _move(db: Session, world: WorldDB, w: GameWrestlerDB, kind: str, outcome: st
 
 
 def _last(db: Session, wrestler_id: str, *kinds: str) -> Optional[CareerMoveDB]:
-    return db.query(CareerMoveDB).filter(
-        CareerMoveDB.wrestler_id == wrestler_id, CareerMoveDB.kind.in_(kinds),
-    ).order_by(CareerMoveDB.move_date.desc(), CareerMoveDB.created_at.desc()).first()
+    return db.scalars(select(CareerMoveDB).where(CareerMoveDB.wrestler_id == wrestler_id, CareerMoveDB.kind.in_(kinds)).order_by(CareerMoveDB.move_date.desc(), CareerMoveDB.created_at.desc())).first()
 
 
 # ---------------------------------------------------------------------------
@@ -166,19 +158,14 @@ def _last(db: Session, wrestler_id: str, *kinds: str) -> Optional[CareerMoveDB]:
 # ---------------------------------------------------------------------------
 
 def next_pitch_date(db: Session, wrestler_id: str) -> Optional[str]:
-    last = db.query(CareerMoveDB).filter(
-        CareerMoveDB.wrestler_id == wrestler_id, CareerMoveDB.kind == "pitch",
-        CareerMoveDB.status != "pending",
-    ).order_by(CareerMoveDB.decided_date.desc()).first()
+    last = db.scalars(select(CareerMoveDB).where(CareerMoveDB.wrestler_id == wrestler_id, CareerMoveDB.kind == "pitch", CareerMoveDB.status != "pending").order_by(CareerMoveDB.decided_date.desc())).first()
     if last is None or not last.decided_date:
         return None
     return _days_after(last.decided_date, PITCH_COOLDOWN_DAYS)
 
 
 def pending_pitch(db: Session, wrestler_id: str) -> Optional[CareerMoveDB]:
-    return db.query(CareerMoveDB).filter(CareerMoveDB.wrestler_id == wrestler_id,
-                                         CareerMoveDB.kind == "pitch",
-                                         CareerMoveDB.status == "pending").first()
+    return db.scalars(select(CareerMoveDB).where(CareerMoveDB.wrestler_id == wrestler_id, CareerMoveDB.kind == "pitch", CareerMoveDB.status == "pending")).first()
 
 
 def booker_score(world: WorldDB, w: GameWrestlerDB, current: Optional[GimmickHistoryDB]) -> int:
@@ -254,10 +241,7 @@ def pitch(db: Session, world: WorldDB, wrestler_id: str, gimmick_name: str, arch
 
 
 def promoter_pitches(db: Session, world_id: str, federation_id: str) -> list[dict]:
-    rows = db.query(CareerMoveDB).filter(
-        CareerMoveDB.world_id == world_id, CareerMoveDB.federation_id == federation_id,
-        CareerMoveDB.kind == "pitch", CareerMoveDB.status == "pending",
-    ).order_by(CareerMoveDB.move_date).all()
+    rows = list(db.scalars(select(CareerMoveDB).where(CareerMoveDB.world_id == world_id, CareerMoveDB.federation_id == federation_id, CareerMoveDB.kind == "pitch", CareerMoveDB.status == "pending").order_by(CareerMoveDB.move_date)).all())
     out = []
     for m in rows:
         w = db.get(GameWrestlerDB, m.wrestler_id)
@@ -314,7 +298,7 @@ def set_agent(db: Session, world: WorldDB, wrestler_id: str, style: str) -> Care
 
 def counter_terms(db: Session, wrestler_id: str, world: Optional[WorldDB], default_room: float) -> tuple[float, bool, float]:
     """For contract talks: (counter room, whether the promotion is put off, agent fee share)."""
-    p = db.query(CareerProfileDB).filter(CareerProfileDB.wrestler_id == wrestler_id).first()
+    p = db.scalars(select(CareerProfileDB).where(CareerProfileDB.wrestler_id == wrestler_id)).first()
     agent = AGENTS.get(p.agent if p else "none", AGENTS["none"])
     if agent["room"] is None:
         return default_room, False, 0.0
@@ -361,11 +345,7 @@ def sit_out(db: Session, world: WorldDB, wrestler_id: str) -> CareerMoveDB:
 
 
 def _matches_on(db: Session, wrestler_id: str, game_date: str) -> int:
-    return db.query(MatchParticipantDB).join(MatchDB, MatchDB.id == MatchParticipantDB.match_id).join(
-        ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id,
-    ).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).filter(
-        MatchParticipantDB.wrestler_id == wrestler_id, MatchDB.is_completed, ShowDB.game_date == game_date,
-    ).count()
+    return (db.scalar(select(func.count()).select_from(select(MatchParticipantDB).join(MatchDB, MatchDB.id == MatchParticipantDB.match_id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchParticipantDB.wrestler_id == wrestler_id, MatchDB.is_completed, ShowDB.game_date == game_date).subquery())) or 0)
 
 
 # ---------------------------------------------------------------------------
@@ -398,7 +378,7 @@ def side_gig(db: Session, world: WorldDB, wrestler_id: str, kind: str) -> Career
         w.morale = _clamp((w.morale or 50) - 3)
         outcome += ", but you said too much and the clip is everywhere"
     if kind == "seminar":
-        stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == w.id).first()
+        stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == w.id)).first()
         if stats is not None:
             stats.psychology = _clamp((stats.psychology or 50) + 1)
             outcome += ", and +1 psychology"
@@ -412,8 +392,7 @@ def side_gig(db: Session, world: WorldDB, wrestler_id: str, kind: str) -> Career
 
 
 def posted_today(db: Session, world: WorldDB, wrestler_id: str) -> bool:
-    return db.query(CareerMoveDB).filter(CareerMoveDB.wrestler_id == wrestler_id, CareerMoveDB.kind == "post",
-                                         CareerMoveDB.move_date == world.current_game_date).first() is not None
+    return db.scalars(select(CareerMoveDB).where(CareerMoveDB.wrestler_id == wrestler_id, CareerMoveDB.kind == "post", CareerMoveDB.move_date == world.current_game_date)).first() is not None
 
 
 def post(db: Session, world: WorldDB, wrestler_id: str, text: str, tone: str,
@@ -434,7 +413,7 @@ def post(db: Session, world: WorldDB, wrestler_id: str, text: str, tone: str,
         target = db.get(GameWrestlerDB, target_id)
         if target is None or target.world_id != world.id or not target.is_active or target.id == w.id:
             raise ValueError("Wrestler not found")
-    stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == w.id).first()
+    stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == w.id)).first()
     talk = ((stats.charisma or 50) + (stats.mic_skill or 50)) // 2 if stats else 50
     roll = _roll(world, f"career-post:{stable_key(w.id)}:{world.current_game_date}")
     engagement = _clamp(talk // 2 + (w.popularity or 50) // 3 + int(roll * 25))
@@ -493,7 +472,7 @@ def farewell(db: Session, world: WorldDB, wrestler_id: str, shows: int, log_even
 def legacy(db: Session, w: GameWrestlerDB) -> dict:
     from game_service.lifecycle_constants import HOF_MIN_LEGACY
     from game_service.wrestler_lifecycle_service import compute_legacy_score
-    reigns = db.query(ChampionshipHistoryDB).filter(ChampionshipHistoryDB.wrestler_id == w.id).count()
+    reigns = (db.scalar(select(func.count()).select_from(ChampionshipHistoryDB).where(ChampionshipHistoryDB.wrestler_id == w.id)) or 0)
     return {"score": compute_legacy_score(db, w.id), "title_reigns": reigns,
             "years": w.experience_years or 0, "hall_of_famer": bool(w.is_hall_of_famer),
             "hall_of_fame_bar": HOF_MIN_LEGACY}
@@ -506,10 +485,7 @@ def legacy(db: Session, w: GameWrestlerDB) -> dict:
 def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> list[str]:
     """After the day's shows: working hurt can go wrong, and farewell matches count down."""
     events = []
-    for p in db.query(CareerProfileDB).filter(
-        CareerProfileDB.world_id == world.id,
-        (CareerProfileDB.hurt_until.isnot(None)) | (CareerProfileDB.farewell_shows_left > 0),
-    ).order_by(CareerProfileDB.wrestler_id).all():
+    for p in list(db.scalars(select(CareerProfileDB).where(CareerProfileDB.world_id == world.id, (CareerProfileDB.hurt_until.isnot(None)) | (CareerProfileDB.farewell_shows_left > 0)).order_by(CareerProfileDB.wrestler_id)).all()):
         w = db.get(GameWrestlerDB, p.wrestler_id)
         if w is None or not w.is_active:
             continue
@@ -547,17 +523,13 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> li
 
 def view(db: Session, world: WorldDB, wrestler_id: str) -> dict:
     w = _wrestler(db, world, wrestler_id)
-    p = db.query(CareerProfileDB).filter(CareerProfileDB.wrestler_id == w.id).first()
+    p = db.scalars(select(CareerProfileDB).where(CareerProfileDB.wrestler_id == w.id)).first()
     today = world.current_game_date
     current = get_active_gimmick(db, w.id)
-    history = db.query(GimmickHistoryDB).filter(GimmickHistoryDB.wrestler_id == w.id).order_by(
-        GimmickHistoryDB.start_date.desc()).limit(8).all()
-    moves = db.query(CareerMoveDB).filter(CareerMoveDB.wrestler_id == w.id).order_by(
-        CareerMoveDB.move_date.desc(), CareerMoveDB.created_at.desc()).limit(12).all()
+    history = list(db.scalars(select(GimmickHistoryDB).where(GimmickHistoryDB.wrestler_id == w.id).order_by(GimmickHistoryDB.start_date.desc()).limit(8)).all())
+    moves = list(db.scalars(select(CareerMoveDB).where(CareerMoveDB.wrestler_id == w.id).order_by(CareerMoveDB.move_date.desc(), CareerMoveDB.created_at.desc()).limit(12)).all())
     fed_id = _federation_id(db, w.id)
-    targets = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active, GameWrestlerDB.id != w.id,
-    ).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.name).limit(40).all()
+    targets = list(db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active, GameWrestlerDB.id != w.id).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.name).limit(40)).all())
     pending = pending_pitch(db, w.id)
     gig_wait, pitch_wait = next_gig_date(db, w.id), next_pitch_date(db, w.id)
     return {

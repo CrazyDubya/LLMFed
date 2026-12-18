@@ -24,6 +24,7 @@ from models.game_models import (
     GameFederationDB, GameNarrativeLogDB, GameWrestlerDB, MatchDB, MatchParticipantDB, PromoDB, ShowDB,
     ShowSegmentDB, StorylineDB, WorldDB,
 )
+from sqlalchemy import select
 
 LLM_FEATURE = "hype_package"
 SETTING = "hype_packages"
@@ -47,14 +48,11 @@ def sides(db: Session, storyline: StorylineDB) -> List[GameWrestlerDB]:
 
 def _shared_matches(db: Session, a: str, b: str, since: Optional[str]) -> List[Tuple[MatchDB, Optional[ShowDB]]]:
     """Completed matches with both wrestlers in them, with their show, oldest first."""
-    a_matches = {mid for (mid,) in db.query(MatchParticipantDB.match_id).filter(MatchParticipantDB.wrestler_id == a)}
-    both = {mid for (mid,) in db.query(MatchParticipantDB.match_id).filter(
-        MatchParticipantDB.wrestler_id == b, MatchParticipantDB.match_id.in_(a_matches))} if a_matches else set()
+    a_matches = {mid for (mid,) in db.execute(select(MatchParticipantDB.match_id).where(MatchParticipantDB.wrestler_id == a))}
+    both = {mid for (mid,) in db.execute(select(MatchParticipantDB.match_id).where(MatchParticipantDB.wrestler_id == b, MatchParticipantDB.match_id.in_(a_matches)))} if a_matches else set()
     if not both:
         return []
-    rows = db.query(MatchDB, ShowDB).outerjoin(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).outerjoin(
-        ShowDB, ShowDB.id == ShowSegmentDB.show_id,
-    ).filter(MatchDB.id.in_(both), MatchDB.is_completed.is_(True)).all()
+    rows = list(db.execute(select(MatchDB, ShowDB).outerjoin(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).outerjoin(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchDB.id.in_(both), MatchDB.is_completed.is_(True))).all())
     out = [(m, s) for m, s in rows if not since or not s or s.game_date >= since]
     return sorted(out, key=lambda pair: ((pair[1].game_date if pair[1] else ""), pair[0].id))
 
@@ -81,11 +79,8 @@ def beats(db: Session, storyline: StorylineDB) -> List[dict]:
             out.append({"date": show.game_date if show else (storyline.start_date or ""), "kind": "match",
                         "text": text + ".", "rating": match.match_rating, "match_id": match.id,
                         "show_id": show.id if show else None, "winner_id": match.winner_id})
-        promos = db.query(PromoDB).filter(
-            PromoDB.world_id == storyline.world_id,
-            ((PromoDB.wrestler_id == a.id) & (PromoDB.target_wrestler_id == b.id))
-            | ((PromoDB.wrestler_id == b.id) & (PromoDB.target_wrestler_id == a.id)),
-        ).all()
+        promos = list(db.scalars(select(PromoDB).where(PromoDB.world_id == storyline.world_id, ((PromoDB.wrestler_id == a.id) & (PromoDB.target_wrestler_id == b.id))
+            | ((PromoDB.wrestler_id == b.id) & (PromoDB.target_wrestler_id == a.id)))).all())
         for promo in promos:
             if storyline.start_date and (promo.game_date or "") < storyline.start_date:
                 continue
@@ -93,11 +88,7 @@ def beats(db: Session, storyline: StorylineDB) -> List[dict]:
             out.append({"date": promo.game_date or "", "kind": "promo",
                         "text": f"{speaker} cut a promo on {target}.", "rating": promo.quality_rating})
 
-    logs = db.query(GameNarrativeLogDB).filter(
-        GameNarrativeLogDB.world_id == storyline.world_id,
-        GameNarrativeLogDB.event_type.in_(LOG_KINDS),
-        GameNarrativeLogDB.game_date >= (storyline.start_date or ""),
-    ).order_by(GameNarrativeLogDB.game_date, GameNarrativeLogDB.id).limit(2000).all()
+    logs = list(db.scalars(select(GameNarrativeLogDB).where(GameNarrativeLogDB.world_id == storyline.world_id, GameNarrativeLogDB.event_type.in_(LOG_KINDS), GameNarrativeLogDB.game_date >= (storyline.start_date or "")).order_by(GameNarrativeLogDB.game_date, GameNarrativeLogDB.id).limit(2000)).all())
     for row in logs:
         if storyline.id not in (row.involved_entities or []):
             continue
@@ -212,16 +203,11 @@ def write_package(db: Session, storyline: StorylineDB, show: ShowDB) -> Optional
 def feuds_on_card(db: Session, show: ShowDB) -> List[StorylineDB]:
     """Running feuds whose two sides are booked in the same match on this card."""
     matches: Dict[str, set] = {}
-    for match_id, wrestler_id in db.query(MatchParticipantDB.match_id, MatchParticipantDB.wrestler_id).join(
-        ShowSegmentDB, ShowSegmentDB.match_id == MatchParticipantDB.match_id,
-    ).filter(ShowSegmentDB.show_id == show.id):
+    for match_id, wrestler_id in db.execute(select(MatchParticipantDB.match_id, MatchParticipantDB.wrestler_id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchParticipantDB.match_id).where(ShowSegmentDB.show_id == show.id)):
         matches.setdefault(match_id, set()).add(wrestler_id)
     if not matches:
         return []
-    feuds = db.query(StorylineDB).filter(
-        StorylineDB.world_id == show.world_id, StorylineDB.status.in_(FEUD_STATUSES),
-        (StorylineDB.federation_id == show.federation_id) | StorylineDB.federation_id.is_(None),
-    ).order_by(StorylineDB.heat.desc(), StorylineDB.id).all()
+    feuds = list(db.scalars(select(StorylineDB).where(StorylineDB.world_id == show.world_id, StorylineDB.status.in_(FEUD_STATUSES), (StorylineDB.federation_id == show.federation_id) | StorylineDB.federation_id.is_(None)).order_by(StorylineDB.heat.desc(), StorylineDB.id)).all())
     out = []
     for feud in feuds:
         ids = [p.wrestler_id for p in sorted(feud.participants, key=lambda p: (p.role != "protagonist", p.id or 0))[:2]]
@@ -233,11 +219,7 @@ def feuds_on_card(db: Session, show: ShowDB) -> List[StorylineDB]:
 def packages_for(db: Session, show: ShowDB) -> List[dict]:
     """The packages already written for this show, for its card."""
     out = []
-    for feud in db.query(StorylineDB).filter(
-        StorylineDB.world_id == show.world_id,
-        (StorylineDB.federation_id == show.federation_id) | StorylineDB.federation_id.is_(None),
-        StorylineDB.ai_notes.isnot(None),
-    ).order_by(StorylineDB.heat.desc(), StorylineDB.id):
+    for feud in db.scalars(select(StorylineDB).where(StorylineDB.world_id == show.world_id, (StorylineDB.federation_id == show.federation_id) | StorylineDB.federation_id.is_(None), StorylineDB.ai_notes.isnot(None)).order_by(StorylineDB.heat.desc(), StorylineDB.id)):
         pkg = ((feud.ai_notes or {}).get("packages") or {}).get(show.id)
         if pkg:
             out.append({"storyline_id": feud.id, "name": feud.name, "text": pkg["text"], "source": pkg["source"]})
@@ -249,10 +231,7 @@ def tick(db: Session, world: WorldDB, game_date: str) -> List[str]:
     if not enabled(world):
         return []
     until = (date.fromisoformat(game_date) + timedelta(days=LEAD_DAYS)).isoformat()
-    shows = db.query(ShowDB).filter(
-        ShowDB.world_id == world.id, ShowDB.show_type == "ppv", ShowDB.is_completed.is_(False),
-        ShowDB.is_canceled.is_(False), ShowDB.game_date >= game_date, ShowDB.game_date <= until,
-    ).order_by(ShowDB.game_date, ShowDB.id).all()
+    shows = list(db.scalars(select(ShowDB).where(ShowDB.world_id == world.id, ShowDB.show_type == "ppv", ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False), ShowDB.game_date >= game_date, ShowDB.game_date <= until).order_by(ShowDB.game_date, ShowDB.id)).all())
     lines = []
     for show in shows:
         for feud in feuds_on_card(db, show):

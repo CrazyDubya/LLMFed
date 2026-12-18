@@ -38,6 +38,7 @@ import zlib
 from datetime import datetime, timedelta, timezone
 from typing import List
 from sqlalchemy.orm import Session
+from sqlalchemy import select
 
 def _llm_generate(prompt: str, fallback: str, system_msg: str = None,
                   feature: str = "character_agency") -> str:
@@ -130,7 +131,7 @@ class WorldTicker:
 
     def __init__(self, db: Session, world_id: str):
         self.db = db
-        self.world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
+        self.world = db.get(WorldDB, world_id)
         if not self.world:
             raise ValueError(f"World {world_id} not found")
         self.feed: list = []
@@ -302,10 +303,7 @@ class WorldTicker:
         """Process pending player actions."""
         handler = PlayerActionHandler(self.db, self.world, self._log_event, earliest_show_date=earliest_show_date)
 
-        pending = self.db.query(PlayerActionDB).filter(
-            PlayerActionDB.world_id == self.world.id,
-            PlayerActionDB.status == "pending",
-        ).all()
+        pending = list(self.db.scalars(select(PlayerActionDB).where(PlayerActionDB.world_id == self.world.id, PlayerActionDB.status == "pending")).all())
 
         signed_today = {}  # wrestler id -> player who signed them this tick
         for action in multiplayer_service.order_actions(self.db, self.world.id, pending):
@@ -348,13 +346,7 @@ class WorldTicker:
         if not npc_feds:
             return
 
-        todays_ppvs = self.db.query(PPVEventDB).filter(
-            PPVEventDB.world_id == self.world.id,
-            PPVEventDB.federation_id.in_([fed.id for fed in npc_feds]),
-            PPVEventDB.scheduled_date == game_date,
-            PPVEventDB.is_completed.is_(False),
-            PPVEventDB.show_id.is_(None),
-        ).order_by(PPVEventDB.created_at, PPVEventDB.id).all()
+        todays_ppvs = list(self.db.scalars(select(PPVEventDB).where(PPVEventDB.world_id == self.world.id, PPVEventDB.federation_id.in_([fed.id for fed in npc_feds]), PPVEventDB.scheduled_date == game_date, PPVEventDB.is_completed.is_(False), PPVEventDB.show_id.is_(None)).order_by(PPVEventDB.created_at, PPVEventDB.id)).all())
         ppv_by_fed = {}
         for ppv in todays_ppvs:
             ppv_by_fed.setdefault(ppv.federation_id, ppv)
@@ -386,16 +378,7 @@ class WorldTicker:
                 self._npc_vision_check(fed, game_date)
 
     def _create_due_promoter_ppvs(self, game_date: str):
-        events = self.db.query(PPVEventDB, GameFederationDB).join(
-            GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id,
-        ).filter(
-            PPVEventDB.world_id == self.world.id,
-            GameFederationDB.world_id == self.world.id,
-            GameFederationDB.is_active,
-            GameFederationDB.is_npc.is_(False),
-            PPVEventDB.scheduled_date == game_date,
-            PPVEventDB.is_completed.is_(False),
-        ).order_by(PPVEventDB.created_at, PPVEventDB.id).all()
+        events = list(self.db.execute(select(PPVEventDB, GameFederationDB).join(GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id).where(PPVEventDB.world_id == self.world.id, GameFederationDB.world_id == self.world.id, GameFederationDB.is_active, GameFederationDB.is_npc.is_(False), PPVEventDB.scheduled_date == game_date, PPVEventDB.is_completed.is_(False)).order_by(PPVEventDB.created_at, PPVEventDB.id)).all())
         for ppv, fed in events:
             if ppv.show_id is None:
                 _get_show_service().create_ppv_show(self.db, fed, ppv)
@@ -482,11 +465,7 @@ class WorldTicker:
         """Keep player federations' creative plans in step with their rosters."""
         def _tick():
             from game_service import creative_plan_service
-            for fed in self.db.query(GameFederationDB).filter(
-                GameFederationDB.world_id == self.world.id,
-                GameFederationDB.is_npc.is_(False),
-                GameFederationDB.is_active.is_(True),
-            ).all():
+            for fed in list(self.db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == self.world.id, GameFederationDB.is_npc.is_(False), GameFederationDB.is_active.is_(True))).all()):
                 for line in creative_plan_service.sync_player_vision(self.db, fed, game_date):
                     self._private_event(f"[CREATIVE] {fed.short_name}: {line}", federation_ids=[fed.id])
         self._safe_tick("Player creative plan sync", _tick)
@@ -502,9 +481,7 @@ class WorldTicker:
             adapt_vision_for_hot_act, adapt_vision_for_cold_act,
         )
 
-        vision = self.db.query(BookingVisionDB).filter(
-            BookingVisionDB.federation_id == fed.id,
-        ).first()
+        vision = self.db.scalars(select(BookingVisionDB).where(BookingVisionDB.federation_id == fed.id)).first()
         if not vision:
             return
 
@@ -528,14 +505,10 @@ class WorldTicker:
 
         # Check for hot/cold acts — wrestlers whose popularity diverges from push tier
         from models.game_models import WrestlerPushDB
-        pushes = self.db.query(WrestlerPushDB).filter(
-            WrestlerPushDB.federation_id == fed.id,
-        ).all()
+        pushes = list(self.db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == fed.id)).all())
 
         wrestlers_by_id = {
-            w.id: w for w in self.db.query(GameWrestlerDB).filter(
-                GameWrestlerDB.id.in_([push.wrestler_id for push in pushes]),
-            ).all()
+            w.id: w for w in list(self.db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_([push.wrestler_id for push in pushes]))).all())
         }
 
         for push in pushes:
@@ -559,13 +532,13 @@ class WorldTicker:
 
     def _simulate_shows(self, old_date: str, new_date: str):
         """Simulate pending shows on either date of this tick."""
-        pending = self.db.query(ShowDB).filter(
+        pending = select(ShowDB).where(
             ShowDB.world_id == self.world.id,
             ShowDB.game_date.in_((old_date, new_date)),
             ShowDB.is_completed.is_(False),
             ShowDB.is_canceled.is_(False),
         )
-        shows = lock_show_query(pending).order_by(ShowDB.game_date, ShowDB.id).all()
+        shows = list(self.db.scalars(lock_show_query(self.db, pending).order_by(ShowDB.game_date, ShowDB.id)).all())
 
         for show in shows:
             result = simulate_show(self.db, show, self.world, self._log_event)
@@ -581,10 +554,7 @@ class WorldTicker:
         game_date = self.world.current_game_date
         expired_cold_arcs = False
 
-        active = self.db.query(StorylineDB).filter(
-            StorylineDB.world_id == self.world.id,
-            StorylineDB.status.in_(LIVE_STORYLINE_STATUSES),
-        ).all()
+        active = list(self.db.scalars(select(StorylineDB).where(StorylineDB.world_id == self.world.id, StorylineDB.status.in_(LIVE_STORYLINE_STATUSES))).all())
 
         for storyline in active:
             # Storylines heat decays daily — unserviced storylines fade faster
@@ -637,10 +607,7 @@ class WorldTicker:
 
         for fed in feds:
             # Calculate weekly expenses (salaries)
-            contracts = self.db.query(ContractDB).filter(
-                ContractDB.federation_id == fed.id,
-                ContractDB.status == "active",
-            ).all()
+            contracts = list(self.db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.status == "active")).all())
             total_salary = sum(c.salary_weekly for c in contracts)
 
             # Add TV deal income
@@ -691,9 +658,7 @@ class WorldTicker:
 
         # Weight by injury_prone stat
         victim = random.choice(wrestlers)
-        stats = self.db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == victim.id
-        ).first()
+        stats = self.db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == victim.id)).first()
 
         injury_chance = (stats.injury_prone if stats else 30) / 100
         if random.random() > injury_chance:
@@ -718,15 +683,10 @@ class WorldTicker:
         def _tick_vision_injury():
             from models.game_models import BookingVisionDB
             from game_service.booking_vision_service import adapt_vision_for_injury
-            contract = self.db.query(ContractDB).filter(
-                ContractDB.wrestler_id == victim.id,
-                ContractDB.status == "active",
-            ).first()
+            contract = self.db.scalars(select(ContractDB).where(ContractDB.wrestler_id == victim.id, ContractDB.status == "active")).first()
             if not contract:
                 return
-            vision = self.db.query(BookingVisionDB).filter(
-                BookingVisionDB.federation_id == contract.federation_id,
-            ).first()
+            vision = self.db.scalars(select(BookingVisionDB).where(BookingVisionDB.federation_id == contract.federation_id)).first()
             if vision:
                 adapt_vision_for_injury(self.db, vision, victim.id, weeks_out, game_date)
 
@@ -739,11 +699,7 @@ class WorldTicker:
             calculate_retirement_pressure, retire_wrestler,
         )
 
-        wrestlers = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.world_id == self.world.id,
-            GameWrestlerDB.is_active,
-            GameWrestlerDB.age >= 34,
-        ).all()
+        wrestlers = list(self.db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == self.world.id, GameWrestlerDB.is_active, GameWrestlerDB.age >= 34)).all())
 
         for w in wrestlers:
             pressure = calculate_retirement_pressure(w)
@@ -791,13 +747,7 @@ class WorldTicker:
         """Expire due contracts and handle departures from a federation."""
         from game_service.audit_service import record_change
 
-        expiring = self.db.query(ContractDB).filter(
-            ContractDB.world_id == self.world.id,
-            ContractDB.status == "active",
-            ContractDB.loan_deal_id.is_(None),  # loans end in promoter_deal_service
-            ContractDB.end_date != None,
-            ContractDB.end_date <= game_date,
-        ).all()
+        expiring = list(self.db.scalars(select(ContractDB).where(ContractDB.world_id == self.world.id, ContractDB.status == "active", ContractDB.loan_deal_id.is_(None), ContractDB.end_date != None, ContractDB.end_date <= game_date)).all())
         if not expiring:
             return
 
@@ -805,11 +755,7 @@ class WorldTicker:
             contract.status = "expired"
         self.db.flush()
 
-        active_pairs = set(self.db.query(ContractDB.wrestler_id, ContractDB.federation_id).filter(
-            ContractDB.world_id == self.world.id,
-            ContractDB.status == "active",
-            ContractDB.wrestler_id.in_({contract.wrestler_id for contract in expiring}),
-        ).all())
+        active_pairs = set(list(self.db.execute(select(ContractDB.wrestler_id, ContractDB.federation_id).where(ContractDB.world_id == self.world.id, ContractDB.status == "active", ContractDB.wrestler_id.in_({contract.wrestler_id for contract in expiring}))).all()))
         signed_wrestlers = {wrestler_id for wrestler_id, _ in active_pairs}
         departures = {}
 
@@ -857,20 +803,9 @@ class WorldTicker:
         self.db.flush()
 
     def _downgrade_pending_title_defenses(self, wrestler_id: str, federation_id: str, title_ids: list[str]):
-        defenses = self.db.query(MatchDB).join(MatchDB.segment).join(ShowSegmentDB.show).filter(
-            MatchDB.world_id == self.world.id,
-            MatchDB.championship_id.in_(title_ids),
-            MatchDB.is_title_match.is_(True),
-            MatchDB.is_completed.is_(False),
-            ShowSegmentDB.is_completed.is_(False),
-            ShowDB.world_id == self.world.id,
-            ShowDB.federation_id == federation_id,
-            ShowDB.is_completed.is_(False),
-            ShowDB.is_canceled.is_(False),
-            MatchDB.participants.any(
+        defenses = list(self.db.scalars(select(MatchDB).join(MatchDB.segment).join(ShowSegmentDB.show).where(MatchDB.world_id == self.world.id, MatchDB.championship_id.in_(title_ids), MatchDB.is_title_match.is_(True), MatchDB.is_completed.is_(False), ShowSegmentDB.is_completed.is_(False), ShowDB.world_id == self.world.id, ShowDB.federation_id == federation_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False), MatchDB.participants.any(
                 (MatchParticipantDB.wrestler_id == wrestler_id) & (MatchParticipantDB.role == "competitor"),
-            ),
-        ).all()
+            ))).all())
         for match in defenses:
             match.is_title_match = False
             match.championship_id = None
@@ -880,9 +815,7 @@ class WorldTicker:
         def _tick_vision_departure():
             from models.game_models import BookingVisionDB
             from game_service.booking_vision_service import adapt_vision_for_departure
-            vision = self.db.query(BookingVisionDB).filter(
-                BookingVisionDB.federation_id == federation_id,
-            ).first()
+            vision = self.db.scalars(select(BookingVisionDB).where(BookingVisionDB.federation_id == federation_id)).first()
             if vision:
                 adapt_vision_for_departure(self.db, vision, wrestler_id, game_date)
 
@@ -915,10 +848,7 @@ class WorldTicker:
         ]
 
         contracts_by_wrestler = {
-            c.wrestler_id: c for c in self.db.query(ContractDB).filter(
-                ContractDB.wrestler_id.in_([w.id for w in wrestlers]),
-                ContractDB.status == "active",
-            ).all()
+            c.wrestler_id: c for c in list(self.db.scalars(select(ContractDB).where(ContractDB.wrestler_id.in_([w.id for w in wrestlers]), ContractDB.status == "active")).all())
         }
 
         for w in wrestlers:
@@ -972,10 +902,7 @@ class WorldTicker:
 
     def _get_fed_roster_ids(self, fed: GameFederationDB) -> list:
         """Get all active wrestler IDs in a federation."""
-        contracts = self.db.query(ContractDB).filter(
-            ContractDB.federation_id == fed.id,
-            ContractDB.status == "active",
-        ).all()
+        contracts = list(self.db.scalars(select(ContractDB).where(ContractDB.federation_id == fed.id, ContractDB.status == "active")).all())
         return [c.wrestler_id for c in contracts]
 
     # ------------------------------------------------------------------
@@ -1002,21 +929,14 @@ class WorldTicker:
             return
 
         # Check existing teams
-        existing_teams = self.db.query(TagTeamDB).filter(
-            TagTeamDB.world_id == self.world.id,
-            TagTeamDB.is_active,
-        ).all()
+        existing_teams = list(self.db.scalars(select(TagTeamDB).where(TagTeamDB.world_id == self.world.id, TagTeamDB.is_active)).all())
         teamed_ids = set()
         for t in existing_teams:
             teamed_ids.add(t.wrestler1_id)
             teamed_ids.add(t.wrestler2_id)
 
         # Look for high-chemistry pairs not already teamed
-        relationships = self.db.query(WrestlerRelationshipDB).filter(
-            WrestlerRelationshipDB.world_id == self.world.id,
-            WrestlerRelationshipDB.matches_together >= 3,
-            WrestlerRelationshipDB.chemistry_score >= 3.5,
-        ).order_by(WrestlerRelationshipDB.chemistry_score.desc()).all()
+        relationships = list(self.db.scalars(select(WrestlerRelationshipDB).where(WrestlerRelationshipDB.world_id == self.world.id, WrestlerRelationshipDB.matches_together >= 3, WrestlerRelationshipDB.chemistry_score >= 3.5).order_by(WrestlerRelationshipDB.chemistry_score.desc())).all())
 
         for rel in relationships:
             if rel.wrestler1_id in teamed_ids or rel.wrestler2_id in teamed_ids:
@@ -1025,8 +945,8 @@ class WorldTicker:
                 continue
 
             # Check compatible alignment
-            w1 = self.db.query(GameWrestlerDB).filter(GameWrestlerDB.id == rel.wrestler1_id).first()
-            w2 = self.db.query(GameWrestlerDB).filter(GameWrestlerDB.id == rel.wrestler2_id).first()
+            w1 = self.db.get(GameWrestlerDB, rel.wrestler1_id)
+            w2 = self.db.get(GameWrestlerDB, rel.wrestler2_id)
             if not w1 or not w2 or w1.is_injured or w2.is_injured:
                 continue
             if w1.alignment != w2.alignment and "tweener" not in (w1.alignment, w2.alignment):
@@ -1055,14 +975,11 @@ class WorldTicker:
 
     def _check_tag_team_dissolution(self, game_date: str):
         """Dissolve tag teams where members have diverged."""
-        teams = self.db.query(TagTeamDB).filter(
-            TagTeamDB.world_id == self.world.id,
-            TagTeamDB.is_active,
-        ).all()
+        teams = list(self.db.scalars(select(TagTeamDB).where(TagTeamDB.world_id == self.world.id, TagTeamDB.is_active)).all())
 
         for team in teams:
-            w1 = self.db.query(GameWrestlerDB).filter(GameWrestlerDB.id == team.wrestler1_id).first()
-            w2 = self.db.query(GameWrestlerDB).filter(GameWrestlerDB.id == team.wrestler2_id).first()
+            w1 = self.db.get(GameWrestlerDB, team.wrestler1_id)
+            w2 = self.db.get(GameWrestlerDB, team.wrestler2_id)
             if not w1 or not w2:
                 continue
 
@@ -1350,9 +1267,7 @@ class WorldTicker:
         try:
             stable_svc = _get_stable_service()
             from models.game_models import StableDB
-            stables = self.db.query(StableDB).filter_by(
-                world_id=self.world.id, is_active=True
-            ).all()
+            stables = list(self.db.scalars(select(StableDB).filter_by(world_id=self.world.id, is_active=True)).all())
             for stable in stables:
                 stable_svc.tick_stable_dynamics(self.db, stable, game_date, commit=False)
             if stables:
@@ -1371,9 +1286,7 @@ class WorldTicker:
 
         try:
             from models.game_models import ManagerClientDB
-            bonds = self.db.query(ManagerClientDB).filter_by(
-                world_id=self.world.id, is_active=True
-            ).all()
+            bonds = list(self.db.scalars(select(ManagerClientDB).filter_by(world_id=self.world.id, is_active=True)).all())
             for bond in bonds:
                 # Effectiveness slowly grows over time (chemistry building)
                 if bond.effectiveness < 90:
@@ -1494,11 +1407,7 @@ class WorldTicker:
 
         for fed in npc_feds:
             wrestler_ids = self._get_fed_roster_ids(fed)
-            wrestlers = self.db.query(GameWrestlerDB).filter(
-                GameWrestlerDB.id.in_(wrestler_ids),
-                GameWrestlerDB.is_active,
-                GameWrestlerDB.is_injured.is_(False),
-            ).order_by(GameWrestlerDB.popularity.desc()).limit(8).all()
+            wrestlers = list(self.db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(wrestler_ids), GameWrestlerDB.is_active, GameWrestlerDB.is_injured.is_(False)).order_by(GameWrestlerDB.popularity.desc()).limit(8)).all())
 
             if len(wrestlers) < 4:
                 continue
@@ -1556,71 +1465,34 @@ class WorldTicker:
 
         # Find all completed shows this year
         year_start = f"{year}-01-01"
-        shows = self.db.query(ShowDB).filter(
-            ShowDB.world_id == self.world.id,
-            ShowDB.is_completed,
-            ShowDB.game_date >= year_start,
-            ShowDB.game_date <= game_date,
-        ).all()
+        shows = list(self.db.scalars(select(ShowDB).where(ShowDB.world_id == self.world.id, ShowDB.is_completed, ShowDB.game_date >= year_start, ShowDB.game_date <= game_date)).all())
 
         # Best show of the year
         rated = [s for s in shows if s.overall_rating is not None]
         best_show = max(rated, key=lambda s: (s.overall_rating, s.id)) if rated else None
 
         # Most popular wrestler (current popularity)
-        wrestlers = self.db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.world_id == self.world.id,
-            GameWrestlerDB.is_active,
-        ).order_by(GameWrestlerDB.popularity.desc()).all()
+        wrestlers = list(self.db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == self.world.id, GameWrestlerDB.is_active).order_by(GameWrestlerDB.popularity.desc())).all())
         wrestler_of_year = wrestlers[0] if wrestlers else None
 
         # Best match of the year
         # Matches carry no date of their own; a match's date is its show's.
-        best_match = self.db.query(MatchDB).join(
-            ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id,
-        ).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).filter(
-            MatchDB.world_id == self.world.id,
-            MatchDB.is_completed,
-            MatchDB.match_rating != None,
-            ShowDB.game_date >= year_start,
-            ShowDB.game_date <= game_date,
-        ).order_by(MatchDB.match_rating.desc(), MatchDB.id).first()
+        best_match = self.db.scalars(select(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchDB.world_id == self.world.id, MatchDB.is_completed, MatchDB.match_rating != None, ShowDB.game_date >= year_start, ShowDB.game_date <= game_date).order_by(MatchDB.match_rating.desc(), MatchDB.id)).first()
 
         # Most dominant (highest win count)
         from sqlalchemy import func
         win_counts = (
-            self.db.query(
-                MatchParticipantDB.wrestler_id,
-                func.count(MatchParticipantDB.id).label("wins"),
-            )
-            .join(MatchDB)
-            .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
-            .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
-            .filter(
-                MatchDB.world_id == self.world.id,
-                MatchParticipantDB.is_winner,
-                MatchDB.is_completed,
-                ShowDB.game_date >= year_start,
-                ShowDB.game_date <= game_date,
-            )
-            .group_by(MatchParticipantDB.wrestler_id)
-            .order_by(func.count(MatchParticipantDB.id).desc(), MatchParticipantDB.wrestler_id)
-            .first()
+            self.db.execute(select(MatchParticipantDB.wrestler_id, func.count(MatchParticipantDB.id).label("wins")).join(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).where(MatchDB.world_id == self.world.id, MatchParticipantDB.is_winner, MatchDB.is_completed, ShowDB.game_date >= year_start, ShowDB.game_date <= game_date).group_by(MatchParticipantDB.wrestler_id).order_by(func.count(MatchParticipantDB.id).desc(), MatchParticipantDB.wrestler_id)).first()
         )
 
         most_wins_wrestler = None
         most_wins_count = 0
         if win_counts:
-            most_wins_wrestler = self.db.query(GameWrestlerDB).filter(
-                GameWrestlerDB.id == win_counts[0]
-            ).first()
+            most_wins_wrestler = self.db.get(GameWrestlerDB, win_counts[0])
             most_wins_count = win_counts[1]
 
         # Federation of the year (highest momentum)
-        feds = self.db.query(GameFederationDB).filter(
-            GameFederationDB.world_id == self.world.id,
-            GameFederationDB.is_active,
-        ).order_by(GameFederationDB.momentum.desc()).all()
+        feds = list(self.db.scalars(select(GameFederationDB).where(GameFederationDB.world_id == self.world.id, GameFederationDB.is_active).order_by(GameFederationDB.momentum.desc())).all())
         fed_of_year = feds[0] if feds else None
 
         # Build summary. The voted awards come first; a category nobody could be
@@ -1640,9 +1512,7 @@ class WorldTicker:
         if wrestler_of_year:
             awards.append(f"Wrestler of the Year: {wrestler_of_year.name} (Popularity: {wrestler_of_year.popularity})")
         if best_show:
-            fed = self.db.query(GameFederationDB).filter(
-                GameFederationDB.id == best_show.federation_id
-            ).first()
+            fed = self.db.get(GameFederationDB, best_show.federation_id)
             fed_name = (fed.short_name or fed.name) if fed else "Unknown"
             awards.append(f"Show of the Year: {best_show.name} by {fed_name} ({best_show.overall_rating:.1f} stars)")
         if best_match and best_match.match_rating:
@@ -1697,9 +1567,7 @@ class WorldTicker:
         users = set()
         if filters:
             from sqlalchemy import or_
-            users = {user_id for (user_id,) in self.db.query(PlayerDB.user_id).filter(
-                PlayerDB.world_id == self.world.id, PlayerDB.is_active.is_(True), or_(*filters),
-            )}
+            users = {user_id for (user_id,) in self.db.execute(select(PlayerDB.user_id).where(PlayerDB.world_id == self.world.id, PlayerDB.is_active.is_(True), or_(*filters)))}
         if users:
             self.feed.append(tick_feed.entry(text, users))
         else:

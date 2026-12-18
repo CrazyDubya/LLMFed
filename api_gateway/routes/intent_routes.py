@@ -12,6 +12,7 @@ from api_gateway.security import TokenData, get_current_user
 from game_service import intent_service
 from game_service.world_service import get_federation
 from models.game_models import GameWrestlerDB, PlayerDB, WorldDB, WrestlerIntentDB
+from sqlalchemy import select
 
 router = APIRouter(prefix="/game", tags=["game-intents"])
 
@@ -25,7 +26,7 @@ def _names(db: Session, intents: List[WrestlerIntentDB]) -> Dict[str, str]:
     ids = {i.wrestler_id for i in intents} | {i.target_wrestler_id for i in intents if i.target_wrestler_id}
     if not ids:
         return {}
-    return dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(GameWrestlerDB.id.in_(ids)).all())
+    return dict(list(db.execute(select(GameWrestlerDB.id, GameWrestlerDB.name).where(GameWrestlerDB.id.in_(ids))).all()))
 
 
 def _serialize_all(db: Session, intents: List[WrestlerIntentDB]) -> List[Dict[str, Any]]:
@@ -71,9 +72,7 @@ def api_list_wrestler_intents(
     wrestler = db.get(GameWrestlerDB, wrestler_id)
     if wrestler is None:
         raise HTTPException(status_code=404, detail="Wrestler not found")
-    player = db.query(PlayerDB).filter(
-        PlayerDB.user_id == current_user.user_id, PlayerDB.world_id == wrestler.world_id,
-    ).first()
+    player = db.scalars(select(PlayerDB).where(PlayerDB.user_id == current_user.user_id, PlayerDB.world_id == wrestler.world_id)).first()
     allowed = current_user.role == "admin" or (player is not None and player.wrestler_id == wrestler_id)
     if not allowed and player is not None and player.federation_id:
         federation_id = intent_service.active_federation_id(db, wrestler.world_id, wrestler_id)

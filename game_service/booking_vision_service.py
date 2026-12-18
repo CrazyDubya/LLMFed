@@ -22,6 +22,7 @@ from models.game_models import (
     BookingVisionDB, WrestlerPushDB, GameFederationDB,
     GameWrestlerDB, WrestlerStatsDB, ChampionshipDB,
 )
+from sqlalchemy import delete, select
 
 logger = logging.getLogger(__name__)
 
@@ -138,9 +139,7 @@ def _score_roster_for_tiers(
     """Score each wrestler for tier placement based on booking style."""
     scored = []
     for w in roster:
-        stats = db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == w.id
-        ).first()
+        stats = db.scalars(select(WrestlerStatsDB).where(WrestlerStatsDB.wrestler_id == w.id)).first()
 
         if not stats:
             scored.append({"wrestler": w, "score": w.popularity})
@@ -251,17 +250,14 @@ def _build_title_pipelines(
     push_tiers: Dict[str, List[str]],
 ) -> Dict[str, Dict]:
     """Build title pipelines — who challenges next for each belt."""
-    championships = db.query(ChampionshipDB).filter(
-        ChampionshipDB.federation_id == federation.id,
-        ChampionshipDB.is_active,
-    ).all()
+    championships = list(db.scalars(select(ChampionshipDB).where(ChampionshipDB.federation_id == federation.id, ChampionshipDB.is_active)).all())
 
     from game_service import divisions
     pipelines = {}
     main_eventers = push_tiers.get("main_event", [])
     upper_mid = push_tiers.get("upper_midcard", [])
     everyone = [wid for tier in push_tiers.values() for wid in tier]
-    people = {w.id: w for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(everyone))} \
+    people = {w.id: w for w in db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(everyone)))} \
         if everyone else {}
 
     for champ in championships:
@@ -309,7 +305,7 @@ def _generate_planned_storylines(
     from game_service import divisions
     from models.game_models import WorldDB
     mixed = divisions.intergender(db.get(WorldDB, federation.world_id))
-    people = {w.id: w for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(all_top))}
+    people = {w.id: w for w in db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(all_top)))}
 
     # Plan 2-4 storylines
     used = set()
@@ -382,9 +378,7 @@ def adapt_vision_for_injury(
 ):
     """Adapt booking plans when a wrestler gets injured."""
     risk_tolerance = (
-        db.query(GameFederationDB)
-        .filter(GameFederationDB.id == vision.federation_id)
-        .first()
+        db.get(GameFederationDB, vision.federation_id)
     )
     risk = (risk_tolerance.ai_personality or {}).get("risk_tolerance", 50) if risk_tolerance else 50
 
@@ -489,10 +483,7 @@ def adapt_vision_for_departure(
     flag_modified(vision, "planned_storylines")
 
     # Remove WrestlerPushDB record
-    db.query(WrestlerPushDB).filter(
-        WrestlerPushDB.federation_id == vision.federation_id,
-        WrestlerPushDB.wrestler_id == wrestler_id,
-    ).delete()
+    db.execute(delete(WrestlerPushDB).where(WrestlerPushDB.federation_id == vision.federation_id, WrestlerPushDB.wrestler_id == wrestler_id)).rowcount
 
     log = list(vision.adaptation_log or [])
     for change in changes:
@@ -512,9 +503,7 @@ def adapt_vision_for_hot_act(
     game_date: str,
 ):
     """Promote a wrestler who's getting unexpectedly over with the crowd."""
-    fed = db.query(GameFederationDB).filter(
-        GameFederationDB.id == vision.federation_id
-    ).first()
+    fed = db.get(GameFederationDB, vision.federation_id)
     risk = (fed.ai_personality or {}).get("risk_tolerance", 50) if fed else 50
 
     # High-risk promoters push hot acts faster
@@ -557,10 +546,7 @@ def adapt_vision_for_hot_act(
     flag_modified(vision, "trajectories")
 
     # Update WrestlerPushDB
-    push = db.query(WrestlerPushDB).filter(
-        WrestlerPushDB.federation_id == vision.federation_id,
-        WrestlerPushDB.wrestler_id == wrestler_id,
-    ).first()
+    push = db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == vision.federation_id, WrestlerPushDB.wrestler_id == wrestler_id)).first()
     if push:
         push.push_tier = new_tier
         push.direction = "rising"
@@ -588,9 +574,7 @@ def adapt_vision_for_cold_act(
     game_date: str,
 ):
     """Demote a wrestler whose push isn't connecting with the audience."""
-    fed = db.query(GameFederationDB).filter(
-        GameFederationDB.id == vision.federation_id
-    ).first()
+    fed = db.get(GameFederationDB, vision.federation_id)
     risk = (fed.ai_personality or {}).get("risk_tolerance", 50) if fed else 50
 
     # Conservative bookers stick with their guy longer
@@ -626,10 +610,7 @@ def adapt_vision_for_cold_act(
     vision.trajectories = trajs
     flag_modified(vision, "trajectories")
 
-    push = db.query(WrestlerPushDB).filter(
-        WrestlerPushDB.federation_id == vision.federation_id,
-        WrestlerPushDB.wrestler_id == wrestler_id,
-    ).first()
+    push = db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == vision.federation_id, WrestlerPushDB.wrestler_id == wrestler_id)).first()
     if push:
         push.push_tier = new_tier
         push.direction = "cooling_off"
@@ -654,26 +635,17 @@ def adapt_vision_for_cold_act(
 
 def get_push_tier(db: Session, federation_id: str, wrestler_id: str) -> Optional[str]:
     """Get a wrestler's current push tier in a federation."""
-    push = db.query(WrestlerPushDB).filter(
-        WrestlerPushDB.federation_id == federation_id,
-        WrestlerPushDB.wrestler_id == wrestler_id,
-    ).first()
+    push = db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == federation_id, WrestlerPushDB.wrestler_id == wrestler_id)).first()
     return push.push_tier if push else "midcard"
 
 
 def get_tier_roster(db: Session, federation_id: str, tier: str) -> List[str]:
     """Get all wrestler IDs at a specific push tier."""
-    pushes = db.query(WrestlerPushDB).filter(
-        WrestlerPushDB.federation_id == federation_id,
-        WrestlerPushDB.push_tier == tier,
-    ).all()
+    pushes = list(db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == federation_id, WrestlerPushDB.push_tier == tier)).all())
     return [p.wrestler_id for p in pushes]
 
 
 def is_protected(db: Session, federation_id: str, wrestler_id: str) -> bool:
     """Check if a wrestler is 'protected' (shouldn't lose clean)."""
-    push = db.query(WrestlerPushDB).filter(
-        WrestlerPushDB.federation_id == federation_id,
-        WrestlerPushDB.wrestler_id == wrestler_id,
-    ).first()
+    push = db.scalars(select(WrestlerPushDB).where(WrestlerPushDB.federation_id == federation_id, WrestlerPushDB.wrestler_id == wrestler_id)).first()
     return push.protected if push else False
