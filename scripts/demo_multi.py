@@ -2,7 +2,6 @@ from core_engine.engine import create_engine
 from models.entities import AgentCreateData
 from agent_service.crud import get_agents, create_agent
 from agent_service.database import SessionLocal
-from core_engine.llm_client import LLMClient
 import logging
 from dataclasses import asdict
 import uuid
@@ -16,11 +15,6 @@ os.environ.setdefault("LLMFED_USE_LLM", "1")  # the engine uses the LLM only whe
 
 
 engine = create_engine()
-# Re-initialize llm_client with new API base
-engine.llm_client = LLMClient()
-# For demo, use local dispatcher stub instead of LLM HTTP calls
-engine.llm_client.force_remote = False
-engine.llm_client.api_key = None  # clear API key to force dispatcher fallback
 
 # Configure logging
 logging.basicConfig(level=logging.DEBUG, format='%(asctime)s %(levelname)s:%(name)s: %(message)s')
