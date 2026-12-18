@@ -99,6 +99,7 @@ async def get_agent_endpoint(
     db_agent = await crud.get_agent_by_id(db=db, agent_id=agent_id)
     if db_agent is None:
         raise HTTPException(status_code=404, detail=f"Agent with ID '{agent_id}' not found.")
+    _require_owner(current_user, db_agent.user_id, "agent")
     return db_agent
 
 
@@ -154,8 +155,9 @@ async def list_federations_endpoint(
     current_user: TokenData = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Retrieves a list of all federations, with optional pagination."""
-    return await crud.get_federations(db=db, skip=skip, limit=limit)
+    """Retrieves federations owned by the caller (or all federations for admins), with optional pagination."""
+    owner_user_id = None if _is_admin(current_user) else current_user.user_id
+    return await crud.get_federations(db=db, skip=skip, limit=limit, owner_user_id=owner_user_id)
 
 
 @router.post("/federations",
@@ -190,6 +192,7 @@ async def get_federation_endpoint(
     db_federation = await crud.get_federation_by_id(db=db, federation_id=federation_id)
     if db_federation is None:
         raise HTTPException(status_code=404, detail=f"Federation with ID '{federation_id}' not found.")
+    _require_owner(current_user, db_federation.owner_user_id, "federation")
     return db_federation
 
 
@@ -208,6 +211,7 @@ async def list_agents_in_federation_endpoint(
     db_federation = await crud.get_federation_by_id(db=db, federation_id=federation_id)
     if db_federation is None:
         raise HTTPException(status_code=404, detail=f"Federation with ID '{federation_id}' not found.")
+    _require_owner(current_user, db_federation.owner_user_id, "federation")
     return await crud.get_agents_by_federation_id(db=db, federation_id=federation_id)
 
 
@@ -354,7 +358,7 @@ async def advance_engine(
 @router.get("/engine/requests", summary="List Engine Requests", tags=["engine"])
 async def list_engine_requests(
     limit: int = 10,
-    current_user: TokenData = Depends(get_current_user),
+    current_user: TokenData = Depends(require_role("admin")),
     db: AsyncSession = Depends(get_db),
 ):
     """Show persisted engine requests."""
@@ -377,7 +381,7 @@ async def list_engine_requests(
 @router.get("/engine/narrative", summary="List Narrative Logs", tags=["engine"])
 async def list_narrative_logs(
     limit: int = Query(100, ge=1, le=1000),
-    current_user: TokenData = Depends(get_current_user),
+    current_user: TokenData = Depends(require_role("admin")),
     db: AsyncSession = Depends(get_db),
 ):
     """Retrieve recent narrative log entries."""
@@ -401,7 +405,7 @@ async def list_narrative_logs(
 
 @router.get("/engine/debug", summary="Engine Debug Info", tags=["engine"])
 async def engine_debug(
-    current_user: TokenData = Depends(get_current_user),
+    current_user: TokenData = Depends(require_role("admin")),
     eng=Depends(get_engine_dependency),
 ):
     """Return engine and database status. Only available in debug mode."""
@@ -454,7 +458,7 @@ async def health_check():
 
 
 @router.get("/metrics/performance", tags=["monitoring"], summary="Performance Metrics")
-async def get_performance_metrics(current_user: TokenData = Depends(get_current_user)):
+async def get_performance_metrics(current_user: TokenData = Depends(require_role("admin"))):
     """Get performance metrics for API endpoints.
 
     Distinct path from GET /metrics (metrics_routes.py's system-wide
@@ -511,7 +515,7 @@ def _require_scheduler_world_member(
 
 
 @router.get("/scheduler/status", summary="Get auto-scheduler status", tags=["engine"])
-async def scheduler_status(current_user: TokenData = Depends(get_current_user)):
+async def scheduler_status(current_user: TokenData = Depends(require_role("admin"))):
     from game_service.auto_scheduler import scheduler as auto_scheduler
     return auto_scheduler.status()
 

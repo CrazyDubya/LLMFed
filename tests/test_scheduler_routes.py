@@ -67,14 +67,14 @@ def test_global_controls_require_admin(scheduler_client, action):
     client, headers = scheduler_client
     if action == "stop":
         assert client.post("/scheduler/start", headers=headers["admin"]).status_code == 200
-    before = client.get("/scheduler/status", headers=headers["outsider"]).json()
+    before = client.get("/scheduler/status", headers=headers["admin"]).json()
 
     response = client.post(
         f"/scheduler/{action}", json={"interval_seconds": 120}, headers=headers["outsider"],
     )
 
     assert response.status_code == 403, response.text
-    after = client.get("/scheduler/status", headers=headers["outsider"]).json()
+    after = client.get("/scheduler/status", headers=headers["admin"]).json()
     assert after["running"] == before["running"]
     assert after["interval_seconds"] == before["interval_seconds"]
 
@@ -106,9 +106,18 @@ def test_world_controls_require_membership(scheduler_client, caller, action):
     response = client.post(f"/scheduler/{action}/target", headers=headers[caller])
 
     assert response.status_code == 403, response.text
-    status = client.get("/scheduler/status", headers=headers[caller])
+    status = client.get("/scheduler/status", headers=headers["admin"])
     assert status.status_code == 200
     assert status.json()["paused_worlds"] == (["target"] if action == "resume" else [])
+
+
+def test_scheduler_status_requires_admin(scheduler_client):
+    client, headers = scheduler_client
+    for caller in ("outsider", "member"):
+        response = client.get("/scheduler/status", headers=headers[caller])
+        assert response.status_code == 403, response.text
+    admin_response = client.get("/scheduler/status", headers=headers["admin"])
+    assert admin_response.status_code == 200, admin_response.text
 
 
 def test_member_can_pause_and_resume_world(scheduler_client):
@@ -119,6 +128,6 @@ def test_member_can_pause_and_resume_world(scheduler_client):
         response = client.post(f"/scheduler/{action}/target", headers=headers["member"])
         assert response.status_code == 200, response.text
         assert response.json() == {result: "target"}
-        status = client.get("/scheduler/status", headers=headers["outsider"])
+        status = client.get("/scheduler/status", headers=headers["admin"])
         assert status.status_code == 200
         assert status.json()["paused_worlds"] == paused_worlds
