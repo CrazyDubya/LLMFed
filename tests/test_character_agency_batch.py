@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import event
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from game_service import character_agent as agency
 from game_service.character_prompts import ARCHETYPE_PERSONALITIES
@@ -17,7 +17,7 @@ async def db():
     engine = create_async_engine('sqlite+aiosqlite:///:memory:')
     async with engine.begin() as _conn:
         await _conn.run_sync(Base.metadata.create_all)
-    async with Session(engine, autoflush=False) as session:
+    async with AsyncSession(engine, autoflush=False) as session:
         yield session
     await engine.dispose()
 
@@ -37,11 +37,11 @@ async def test_agency_select_budget(db, monkeypatch, count, acts):
         if statement.startswith('SELECT'):
             selects.append(statement)
 
-    event.listen(db.bind, 'before_cursor_execute', record)
+    event.listen(db.bind._proxied, 'before_cursor_execute', record)
     try:
         events = await agency.tick_character_agency(db, 'world', '2026-01-01')
     finally:
-        event.remove(db.bind, 'before_cursor_execute', record)
+        event.remove(db.bind._proxied, 'before_cursor_execute', record)
     assert len(events) == (count if acts else 0)
     assert len(selects) == (2 + count if count and acts else 1)
     assert sum('FROM game_wrestlers' in sql for sql in selects) == 1
@@ -78,11 +78,11 @@ async def test_agency_gimmick_order_and_fallback(db, monkeypatch, earlier_id, se
             raise RuntimeError('unavailable')
 
     monkeypatch.setattr(agency, '_get_llm', lambda: BrokenLLM())
-    event.listen(db.bind, 'before_cursor_execute', record)
+    event.listen(db.bind._proxied, 'before_cursor_execute', record)
     try:
         events = await agency.tick_character_agency(db, 'world', '2026-01-01')
     finally:
-        event.remove(db.bind, 'before_cursor_execute', record)
+        event.remove(db.bind._proxied, 'before_cursor_execute', record)
     expected = agency.FALLBACK_DECISIONS['underdog_face'][0].replace('_', ' ')
     assert events == [f'Actor: {expected} — Actor acts on instinct.']
     assert len(prompts) == 1

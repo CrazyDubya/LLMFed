@@ -88,6 +88,7 @@ async def test_attack_with_no_feud_starts_one(db):
     seg = await angle_service.add_to_card(db, show, "attack", ace, cole, position=1)
     _, lines, _ = await _run(db, show, seg)
     feud = (await db.scalars(select(StorylineDB))).one()
+    await db.refresh(feud, ["participants"])
     assert {p.wrestler_id for p in feud.participants} == {ace.id, cole.id}
     assert "score to settle" in lines[-1]
 

@@ -33,7 +33,7 @@ async def world(db):
     w = await create_world(db, "Pages", world_config={"seed": 31, "intergender": True})
     await db.flush()
     feds = list((await db.scalars(select(GameFederationDB).filter_by(world_id=w.id).order_by(GameFederationDB.id))).all())
-    fed = next(f for f in feds if len(await intent_service.roster(db, w.id, f.id)) >= 6)
+    fed = await anext(f for f in feds if len(await intent_service.roster(db, w.id, f.id)) >= 6)
     return w, fed, await intent_service.roster(db, w.id, fed.id)
 
 

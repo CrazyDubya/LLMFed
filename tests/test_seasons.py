@@ -28,7 +28,7 @@ async def _seed(db):
     world = await create_world(db, "Seasons", world_config={"seed": 21, "intergender": True})
     await db.flush()
     feds = list((await db.scalars(select(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.id))).all())
-    home = next(f for f in feds if len(await intent_service.roster(db, world.id, f.id)) >= 6)
+    home = await anext(f for f in feds if len(await intent_service.roster(db, world.id, f.id)) >= 6)
     for uid in ("u-booker", "u-fan", "u-friend", "u-out"):
         db.add(UserDB(id=uid, username=uid, display_name=uid.removeprefix("u-").title(),
                       email=f"{uid}@example.test", password_hash="x"))

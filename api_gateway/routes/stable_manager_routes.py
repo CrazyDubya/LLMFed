@@ -231,6 +231,7 @@ async def api_create_stable(
             game_date=world.current_game_date if world else None,
         )
         detail = await stable_service.get_stable_with_members(db, stable.id)
+        await db.refresh(stable, ["members"])
         resp = StableResponse.model_validate(stable)
         resp.manager_name = detail.get("manager_name")
         resp.members = [StableMemberResponse(**m) for m in detail.get("members", [])]
@@ -250,6 +251,7 @@ async def api_get_stable(
     if not data:
         raise HTTPException(status_code=404, detail="Stable not found")
     stable = data["stable"]
+    await db.refresh(stable, ["members"])
     resp = StableResponse.model_validate(stable)
     resp.manager_name = data.get("manager_name")
     resp.members = [StableMemberResponse(**m) for m in data.get("members", [])]
@@ -331,6 +333,7 @@ async def api_update_stable(
         setattr(stable, field, value)
     await db.commit()
     detail = await stable_service.get_stable_with_members(db, stable.id)
+    await db.refresh(stable, ["members"])
     resp = StableResponse.model_validate(stable)
     resp.manager_name = detail.get("manager_name")
     resp.members = [StableMemberResponse(**m) for m in detail.get("members", [])]

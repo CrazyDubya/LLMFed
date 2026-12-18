@@ -62,7 +62,7 @@ def test_house_shows_grow_a_market_faster():
 
 async def test_house_tickets_are_cheaper_and_the_market_matters_more(db, monkeypatch):
     from game_service import viewership_service as vs
-    world, fed, _title, roster = _world(db)
+    world, fed, _title, roster = await _world(db)
     monkeypatch.setattr(vs.random, "uniform", lambda a, b: 0.0)
     fed.regional_strength = {"Midwest": 90}
     tv = ShowDB(world_id=world.id, federation_id=fed.id, name="TV", show_type="weekly", region="Midwest",
@@ -79,7 +79,7 @@ async def test_house_tickets_are_cheaper_and_the_market_matters_more(db, monkeyp
 
 
 async def test_a_played_house_show_stays_off_tv(db, monkeypatch):
-    world, fed, _title, roster = _world(db)
+    world, fed, _title, roster = await _world(db)
     roster[0].ring_rust_days = 40
     roster[1].ring_rust_days = 3
     prestige, fans = fed.prestige, dict(fed.fan_base_snapshot or {})
@@ -107,7 +107,7 @@ async def test_a_played_house_show_stays_off_tv(db, monkeypatch):
 
 
 async def test_a_tv_show_still_settles_feuds_and_moves_the_fans(db, monkeypatch):
-    world, fed, _title, roster = _world(db)
+    world, fed, _title, roster = await _world(db)
     calls = []
     monkeypatch.setattr(sl_svc, "check_match_storyline_triggers", lambda *a, **k: calls.append(a))
     show = await _book(db, world, fed, roster, "weekly")
@@ -119,7 +119,7 @@ async def test_a_tv_show_still_settles_feuds_and_moves_the_fans(db, monkeypatch)
 async def test_the_card_shows_what_the_house_show_told_you_without_the_money(db):
     from api_gateway.routes.booking_routes import api_get_show_card
     from api_gateway.security import TokenData
-    world, fed, _title, roster = _world(db)
+    world, fed, _title, roster = await _world(db)
     show = await _book(db, world, fed, roster, "house_show")
     await simulate_show(db, show, world, _quiet)
     await db.flush()

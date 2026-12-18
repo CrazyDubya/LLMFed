@@ -32,8 +32,7 @@ async def origin(db):
 
 
 async def _lineage(db, world_id):
-    db.expire_all()
-    return ((await db.get(WorldDB, world_id)).world_config or {}).get(LINEAGE_KEY)
+    return ((await db.get(WorldDB, world_id, populate_existing=True)).world_config or {}).get(LINEAGE_KEY)
 
 
 async def _names(db, model, world_id):

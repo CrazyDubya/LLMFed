@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import event, text, select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.db_models import Base
 from models.game_models import ContractDB, GameFederationDB, GameWrestlerDB, ShowDB
@@ -17,7 +17,7 @@ async def db():
     engine = create_async_engine('sqlite+aiosqlite:///:memory:')
     async with engine.begin() as _conn:
         await _conn.run_sync(Base.metadata.create_all)
-    async with Session(engine) as session:
+    async with AsyncSession(engine) as session:
         yield session
     await engine.dispose()
 
@@ -39,11 +39,11 @@ async def test_momentum_select_budget(db, count):
     def record(conn, cursor, statement, *args):
         if statement.startswith('SELECT'):
             selects.append(statement)
-    event.listen(db.bind, 'before_cursor_execute', record)
+    event.listen(db.bind._proxied, 'before_cursor_execute', record)
     try:
         await update_federation_momentum(db, SimpleNamespace(id='world'), [], None, '2026-01-01')
     finally:
-        event.remove(db.bind, 'before_cursor_execute', record)
+        event.remove(db.bind._proxied, 'before_cursor_execute', record)
     assert len(selects) == 4
 
 

@@ -479,14 +479,14 @@ class TestCareerGoals:
             if statement.startswith("SELECT") and "FROM wrestler_pushes" in statement:
                 push_selects.append(statement)
 
-        event.listen(db.bind, "before_cursor_execute", count_pushes)
+        event.listen(db.bind._proxied, "before_cursor_execute", count_pushes)
         try:
             if weekly:
                 await ticker._lifecycle_weekly("2026-06-18")
             else:
                 assert await evaluate_goals(db, veteran, "2026-06-18") == ["make_it_to_main_event"]
         finally:
-            event.remove(db.bind, "before_cursor_execute", count_pushes)
+            event.remove(db.bind._proxied, "before_cursor_execute", count_pushes)
 
         assert len(push_selects) == 1
         assert main_event.status == "completed"
@@ -529,11 +529,11 @@ class TestCareerGoals:
             if statement.startswith("SELECT") and "FROM wrestler_goals" in statement:
                 goal_selects.append(statement)
 
-        event.listen(db.bind, "before_cursor_execute", count_goals)
+        event.listen(db.bind._proxied, "before_cursor_execute", count_goals)
         try:
             await ticker._lifecycle_weekly("2026-06-18")
         finally:
-            event.remove(db.bind, "before_cursor_execute", count_goals)
+            event.remove(db.bind._proxied, "before_cursor_execute", count_goals)
         await db.flush()
 
         expected = ["Veteran achieved: prove_myself", "Veteran achieved: earn_respect"]
@@ -848,13 +848,13 @@ class TestPhysicalIdentity:
             if statement.startswith("SELECT"):
                 selects.append(statement)
 
-        event.listen(db.bind, "before_cursor_execute", count_sql)
+        event.listen(db.bind._proxied, "before_cursor_execute", count_sql)
         try:
             data = await load_conditioning_data(db, world.id, game_date)
             for w in wrestlers:
                 await update_conditioning(db, w, game_date, conditioning_data=data)
         finally:
-            event.remove(db.bind, "before_cursor_execute", count_sql)
+            event.remove(db.bind._proxied, "before_cursor_execute", count_sql)
         assert len(selects) == (2 if game_date == "2026-06-18" else 1)
         assert {key: row.conditioning_level for key, row in stats.items()} == expected
         assert retired.id not in data[0]

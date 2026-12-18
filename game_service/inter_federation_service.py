@@ -9,6 +9,7 @@ which human-readable event strings are appended.  The caller is
 responsible for persisting narrative log entries via a callback.
 """
 
+import inspect
 import logging
 import random
 from typing import Callable, List
@@ -343,7 +344,9 @@ async def process_promoter_offers(
             buyer.budget -= offer.buyout_fee
             seller.budget += offer.buyout_fee
             source.status, source.end_date = "terminated", game_date
-            adapt_departure(wrestler.id, seller.id, game_date)
+            adapt_result = adapt_departure(wrestler.id, seller.id, game_date)
+            if inspect.isawaitable(adapt_result):
+                await adapt_result
         for title in await vacate_wrestler_titles(db, wrestler, game_date, reason="vacated", federation_id=seller.id):
             log_event(
                 "title_vacated", f"The {title.name} is vacated after {wrestler.name} leaves {seller.name}",

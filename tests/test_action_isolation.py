@@ -246,7 +246,7 @@ async def test_list_validation_uses_single_scoped_query(action_db, field, kind, 
         if statement.lstrip().upper().startswith("SELECT") and "FROM game_wrestlers" in statement:
             statements.append((statement, parameters))
 
-    event.listen(action_db.bind, "before_cursor_execute", record)
+    event.listen(action_db.bind._proxied, "before_cursor_execute", record)
     try:
         action = PlayerActionDB(world_id="b", player_id="player", action_type=kind, action_data={field: ids})
         if field == "wrestler_ids" and len(set(ids)) != len(ids):
@@ -260,7 +260,7 @@ async def test_list_validation_uses_single_scoped_query(action_db, field, kind, 
         else:
             await handler.validate(action)
     finally:
-        event.remove(action_db.bind, "before_cursor_execute", record)
+        event.remove(action_db.bind._proxied, "before_cursor_execute", record)
     assert len(statements) == (1 if ids else 0)
     if ids:
         assert "world_id =" in statements[0][0]
@@ -274,13 +274,13 @@ async def test_invalid_role_rejected_before_loading_targets(action_db):
     def record(conn, cursor, statement, parameters, context, executemany):
         statements.append(statement)
 
-    event.listen(action_db.bind, "before_cursor_execute", record)
+    event.listen(action_db.bind._proxied, "before_cursor_execute", record)
     try:
         with pytest.raises(ValueError, match="control this wrestler"):
             await handler.validate(PlayerActionDB(world_id="b", player_id="player", action_type="train",
                                             action_data={"wrestler_id": "w-b"}))
     finally:
-        event.remove(action_db.bind, "before_cursor_execute", record)
+        event.remove(action_db.bind._proxied, "before_cursor_execute", record)
     assert not any("FROM game_wrestlers" in statement for statement in statements)
 
 
@@ -293,6 +293,6 @@ async def test_legacy_foreign_contract_blocks_duplicate_signing(action_db, entry
     action = PlayerActionDB(world_id="b", player_id="player", action_type="sign_wrestler",
                             action_data={"wrestler_id": "w-b", "federation_id": "fed-b"})
     with pytest.raises(ValueError, match="Wrestler already under contract"):
-        getattr(handler, entrypoint)(action.action_data if entrypoint == "_action_sign_wrestler" else action)
+        await getattr(handler, entrypoint)(action.action_data if entrypoint == "_action_sign_wrestler" else action)
     assert (await action_db.scalar(select(func.count()).select_from(ContractDB)) or 0) == 1
     assert (await action_db.scalars(select(ContractDB))).one().world_id == "a"

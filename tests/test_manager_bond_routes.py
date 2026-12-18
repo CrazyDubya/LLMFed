@@ -43,17 +43,11 @@ async def bond_sessions(tmp_path):
 
 
 @pytest_asyncio.fixture
-async def bond_client(tmp_path, monkeypatch, bond_sessions):
-    auth_engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'bonds.db'}", poolclass=NullPool)
-    auth_sessions = async_sessionmaker(bind=auth_engine, expire_on_commit=False)
+async def bond_client(monkeypatch, bond_sessions):
     token = create_access_token({"sub": "bond-player"})
 
-    async def override_db_sync():
-        async with bond_sessions() as db:
-            yield db
-
     async def override_db():
-        async with auth_sessions() as db:
+        async with bond_sessions() as db:
             yield db
 
     monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
@@ -63,7 +57,6 @@ async def bond_client(tmp_path, monkeypatch, bond_sessions):
         yield client
     finally:
         client.close()
-        await auth_engine.dispose()
 
 
 async def test_list_manager_bonds_filters_by_manager_federation(bond_client, bond_sessions):
@@ -133,15 +126,15 @@ async def test_list_manager_bonds_uses_bounded_selects(bond_client, bond_session
     selects = []
 
     def count_selects(_conn, _cursor, statement, _params, _context, _executemany):
-        if statement.lstrip().upper().startswith("SELECT"):
+        if statement.lstrip().upper().startswith("SELECT") and "FROM users" not in statement:
             selects.append(statement)
 
     engine = bond_sessions.kw["bind"]
-    event.listen(engine, "before_cursor_execute", count_selects)
+    event.listen(engine._proxied, "before_cursor_execute", count_selects)
     try:
         response = bond_client.get("/game/worlds/bond-world/manager-bonds", params={"federation_id": "home-fed"})
     finally:
-        event.remove(engine, "before_cursor_execute", count_selects)
+        event.remove(engine._proxied, "before_cursor_execute", count_selects)
 
     assert response.status_code == 200, response.text
     assert {

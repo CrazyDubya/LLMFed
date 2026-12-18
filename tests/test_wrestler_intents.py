@@ -74,7 +74,7 @@ async def test_flavor_action_makes_no_request(db, world):
 
 async def test_title_shot_targets_a_title_the_wrestler_does_not_hold(db, world):
     fed = await _fed_with_title(db, world)
-    wrestler = next(w for w in await _roster(db, world, fed) if not (await db.scalar(select(func.count()).select_from(ChampionshipDB).filter_by(current_holder_id=w.id)) or 0))
+    wrestler = await anext(w for w in await _roster(db, world, fed) if not (await db.scalar(select(func.count()).select_from(ChampionshipDB).filter_by(current_holder_id=w.id)) or 0))
     intent = await intent_service.intent_from_action(db, world.id, wrestler, "demand_title_shot", DATE,
                                                reasoning="I am owed this")
     assert intent is not None
@@ -193,9 +193,13 @@ async def test_agency_tick_turns_requests_into_intents(db, world, monkeypatch):
     )
     await db.flush()
     monkeypatch.setattr("game_service.character_agent.random.random", lambda: 0.0)
+
+    async def _fake_decide(*a, **k):
+        return {"action": "demand_title_shot", "reasoning": "It's my time"}
+
     monkeypatch.setattr(
         "game_service.character_agent._character_decide",
-        lambda *a, **k: {"action": "demand_title_shot", "reasoning": "It's my time"},
+        _fake_decide,
     )
     events = await tick_character_agency(db, world.id, DATE)
     assert len(events) == 1 and events[0].endswith("(asked the booker)")

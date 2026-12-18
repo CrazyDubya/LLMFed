@@ -250,24 +250,36 @@ async def test_scheduled_show_keeps_its_card_locked_until_close(tmp_path, monkey
         ticker = WorldTicker(simulation, world_id)
         booking_blocked = False
 
-        async def book_before_card_read(_conn, _cursor, statement, *_args):
+        def _run_in_thread(coro_fn):
+            import asyncio
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                return pool.submit(lambda: asyncio.run(coro_fn())).result()
+
+        def book_before_card_read(_conn, _cursor, statement, *_args):
             nonlocal booking_blocked
             if not booking_blocked and statement.startswith("SELECT show_segments."):
-                async with sessions() as promoter, pytest.raises(OperationalError, match="database is locked"):
-                    await book_bout(promoter, world_id, fed_id, cup_id, bout_id, show_id)
+                async def _try_book():
+                    async with sessions() as promoter:
+                        with pytest.raises(OperationalError, match="database is locked"):
+                            await book_bout(promoter, world_id, fed_id, cup_id, bout_id, show_id)
+                _run_in_thread(_try_book)
                 booking_blocked = True
 
-        async def book_after_mid_show_commit(_session):
-            async with sessions() as promoter:
-                await book_bout(promoter, world_id, fed_id, cup_id, bout_id, show_id)
-                promoter.commit()
+        def book_after_mid_show_commit(_session):
+            async def _do_book():
+                async with sessions() as promoter:
+                    await book_bout(promoter, world_id, fed_id, cup_id, bout_id, show_id)
+                    await promoter.commit()
+            _run_in_thread(_do_book)
 
-        event.listen(simulation.connection(), "before_cursor_execute", book_before_card_read)
-        event.listen(simulation, "after_commit", book_after_mid_show_commit)
+        sim_conn = await simulation.connection()
+        event.listen(sim_conn._proxied, "before_cursor_execute", book_before_card_read)
+        event.listen(simulation.sync_session, "after_commit", book_after_mid_show_commit)
         await ticker._simulate_shows("2026-01-01", "2026-01-02")
         assert booking_blocked
-        event.remove(simulation, "after_commit", book_after_mid_show_commit)
-        simulation.commit()
+        event.remove(simulation.sync_session, "after_commit", book_after_mid_show_commit)
+        await simulation.commit()
 
     async with sessions() as promoter:
         cup = await get_tournament(promoter, world_id, fed_id, cup_id)
@@ -293,12 +305,12 @@ async def test_tournament_booking_locks_world_before_show(db_session, world_with
         if statement.startswith(("UPDATE ", "INSERT ")):
             writes.append(statement.split()[:3])
 
-    connection = db_session.connection()
-    event.listen(connection, "before_cursor_execute", record_write)
+    connection = await db_session.connection()
+    event.listen(connection._proxied, "before_cursor_execute", record_write)
     try:
         await book_bout(db_session, world.id, fed.id, cup.id, bout_id, show.id)
     finally:
-        event.remove(connection, "before_cursor_execute", record_write)
+        event.remove(connection._proxied, "before_cursor_execute", record_write)
 
     assert writes[:3] == [["UPDATE", "worlds", "SET"], ["UPDATE", "shows", "SET"], ["INSERT", "INTO", "matches"]]
 
@@ -430,6 +442,7 @@ class TestNPCBooking:
         segment, = await npc_book_card(db_session, show)
 
         match = await db_session.get(MatchDB, segment.match_id)
+        await db_session.refresh(match, ["participants"])
         assert {p.wrestler_id for p in match.participants} == {w.id for w in wrestlers[:2]}
         assert match.is_title_match is (holder != 2)
         assert match.championship_id == (champ.id if holder != 2 else None)
@@ -448,7 +461,7 @@ class TestNPCBooking:
             lambda: npc_book_card(db_session, show),
         ]:
             with pytest.raises(ValueError, match="Cannot book segments on a completed show"):
-                book()
+                await book()
         assert await get_show_card(db_session, show.id) == []
 
     @pytest.mark.parametrize("state", ["is_completed", "is_canceled"])
@@ -490,11 +503,11 @@ class TestNPCBooking:
             if statement.lstrip().upper().startswith("SELECT"):
                 statements.append(statement)
 
-        event.listen(db_session.bind, "before_cursor_execute", count_selects)
+        event.listen(db_session.get_bind(), "before_cursor_execute", count_selects)
         try:
             segments = await npc_book_card(db_session, show)
         finally:
-            event.remove(db_session.bind, "before_cursor_execute", count_selects)
+            event.remove(db_session.get_bind(), "before_cursor_execute", count_selects)
 
         if roster_size:
             assert len(segments) >= 3
@@ -537,6 +550,7 @@ class TestNPCBooking:
 
         assert len(segments) == 1
         match = await db_session.get(MatchDB, segments[0].match_id)
+        await db_session.refresh(match, ["participants"])
         if available_count == 4:
             assert match.match_type == "tag_team"
             assert {p.wrestler_id: p.team for p in match.participants} == dict(zip(wrestler_ids, [0, 0, 1, 1]))
@@ -570,6 +584,7 @@ class TestNPCBooking:
         segment, = await npc_book_card(db_session, show)
 
         match = await db_session.get(MatchDB, segment.match_id)
+        await db_session.refresh(match, ["participants"])
         assert match.match_type == "singles"
         assert all(p.wrestler_id != wrestlers[0].id for p in match.participants)
 

@@ -716,7 +716,7 @@ async def edit_world_ppv(
 ):
     """Rename or reschedule an unlinked PPV announcement."""
     await require_world_write_access(db, current_user, world_id, federation_id)
-    with get_world_lock(world_id):
+    async with get_world_lock(world_id):
         world, event = await _lock_unlinked_ppv(db, world_id, federation_id, ppv_id)
         try:
             name = await validate_ppv_announcement(
@@ -742,7 +742,7 @@ async def withdraw_world_ppv(
 ):
     """Remove an unlinked PPV announcement."""
     await require_world_write_access(db, current_user, world_id, federation_id)
-    with get_world_lock(world_id):
+    async with get_world_lock(world_id):
         _, event = await _lock_unlinked_ppv(db, world_id, federation_id, ppv_id)
         await db.delete(event)
         await db.commit()

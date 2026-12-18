@@ -254,7 +254,7 @@ async def test_loans_stay_out_of_renewals_and_the_talent_market(db):
     assert (await db.scalar(select(func.count()).select_from(ContractRenewalDB)) or 0) == 0
     with pytest.raises(ValueError, match="on loan"):
         await renewals.open_early(db, stand_in, await db.get(GameWrestlerDB, "ace"), TODAY)
-    assert market._market_contracts(db, await _w(db), "ai").count() == 0
+    assert len((await db.execute(market._market_contracts_stmt(await _w(db), "ai"))).all()) == 0
 
 
 async def test_the_ticker_does_not_call_a_loan_ending_a_free_agency(db):

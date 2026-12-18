@@ -152,7 +152,7 @@ async def _open(db: AsyncSession, user_id: str, source: str) -> _Source:
 
 async def roster(db: AsyncSession, user_id: str, source: str) -> Dict[str, Any]:
     src = await _open(db, user_id, source)
-    return {"source": source, "label": src.label, "as_of": src.as_of, "wrestlers": src.wrestlers(db)}
+    return {"source": source, "label": src.label, "as_of": src.as_of, "wrestlers": await src.wrestlers(db)}
 
 
 # -- the match ------------------------------------------------------------------------------
@@ -222,7 +222,7 @@ async def run(db: AsyncSession, user_id: str, world_id: str, match_type: str,
             raise DreamMatchError("Each wrestler can only be in the match once from the same world or checkpoint.")
         seen.add((source, wrestler_id))
         src = opened.get(source) or opened.setdefault(source, await _open(db, user_id, source))
-        row, stats = src.load(db, wrestler_id)
+        row, stats = await src.load(db, wrestler_id)
         entrant = {
             "key": f"e{i + 1}", "base_name": row.get("name") or "?", "source": source,
             "source_name": src.world.name, "label": src.label, "world_id": src.world.id,

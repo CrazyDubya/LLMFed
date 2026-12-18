@@ -91,12 +91,12 @@ async def client(sessions, tmp_path, monkeypatch):
 
 
 async def _segment_count(sessions, show_id="show"):
-    async with await sessions() as db:
+    async with sessions() as db:
         return (await db.scalar(select(func.count()).select_from(ShowSegmentDB).where(ShowSegmentDB.show_id == show_id)) or 0)
 
 
 async def _draft(sessions):
-    async with await sessions() as db:
+    async with sessions() as db:
         return await card_draft_service.draft(db, await db.get(ShowDB, "show"))
 
 
@@ -113,7 +113,7 @@ async def test_a_draft_fills_the_card_and_books_nothing(sessions):
     assert result["left_out"] == [{"id": "hawk", "name": "Hawk", "why": "Injured"}]
     assert all(s["reason"] for s in result["segments"])
     assert await _segment_count(sessions) == 0
-    async with await sessions() as db:
+    async with sessions() as db:
         assert (await db.get(WrestlerIntentDB, "req")).status == "granted"
 
 
@@ -134,7 +134,7 @@ async def test_reasons_name_the_feud_the_request_and_the_title(sessions):
     request = reasons[frozenset({"dash", "echo"})]
     assert request["reason"] == "Dash asked for this match and you granted it."
     assert request["request_id"] == "req"
-    titles = [s for s in result["segments"] if await s.get("is_title_match")]
+    titles = [s for s in result["segments"] if s.get("is_title_match")]
     for t in titles:
         assert "Home Title" in t["reason"] or t["reason"].startswith("Feud") or "asked" in t["reason"]
 
@@ -152,7 +152,7 @@ async def test_a_draft_never_calls_the_model(sessions, monkeypatch):
 
 
 async def test_booking_a_draft_books_it_and_fulfils_the_request(sessions, client):
-    api = await client("u-p")
+    api = client("u-p")
     draft = api.post("/game/shows/show/card-draft")
     assert draft.status_code == 200, draft.text
     segments = draft.json()["segments"]
@@ -160,7 +160,7 @@ async def test_booking_a_draft_books_it_and_fulfils_the_request(sessions, client
     booked = api.post("/game/shows/show/card-draft/book", json={"segments": [_as_booking(s) for s in segments]})
     assert booked.status_code == 200, booked.text
     assert len(booked.json()["segments"]) == len(segments)
-    async with await sessions() as db:
+    async with sessions() as db:
         intent = await db.get(WrestlerIntentDB, "req")
         assert intent.status == "fulfilled"
         assert intent.payload["show_id"] == "show"
@@ -179,19 +179,19 @@ def _as_booking(segment):
 
 
 async def test_a_promoter_can_drop_rows_before_booking(sessions, client):
-    api = await client("u-p")
+    api = client("u-p")
     segments = api.post("/game/shows/show/card-draft").json()["segments"]
-    keep = [s for s in segments if await s.get("request_id") != "req"]
+    keep = [s for s in segments if s.get("request_id") != "req"]
 
     booked = api.post("/game/shows/show/card-draft/book", json={"segments": [_as_booking(s) for s in keep]})
     assert booked.status_code == 200, booked.text
     assert len(booked.json()["segments"]) == len(keep)
-    async with await sessions() as db:
+    async with sessions() as db:
         assert (await db.get(WrestlerIntentDB, "req")).status == "granted"
 
 
 async def test_a_bad_row_books_nothing(sessions, client):
-    api = await client("u-p")
+    api = client("u-p")
     segments = [_as_booking(s) for s in api.post("/game/shows/show/card-draft").json()["segments"]]
     segments.append({"kind": "match", "participant_ids": ["ace", "nobody"], "match_type": "singles"})
 
@@ -201,7 +201,7 @@ async def test_a_bad_row_books_nothing(sessions, client):
 
 
 async def test_only_an_empty_open_card_can_be_drafted(sessions, client):
-    api = await client("u-p")
+    api = client("u-p")
     segments = [_as_booking(s) for s in api.post("/game/shows/show/card-draft").json()["segments"]]
     assert api.post("/game/shows/show/card-draft/book", json={"segments": segments}).status_code == 200
 
@@ -213,7 +213,7 @@ async def test_only_an_empty_open_card_can_be_drafted(sessions, client):
 
 
 async def test_a_rival_promoter_cannot_draft_or_book_your_show(sessions, client):
-    rival = await client("u-rival")
+    rival = client("u-rival")
     assert rival.post("/game/shows/show/card-draft").status_code in (403, 404)
     book = rival.post("/game/shows/show/card-draft/book",
                       json={"segments": [{"kind": "match", "participant_ids": ["ace", "blaze"]}]})

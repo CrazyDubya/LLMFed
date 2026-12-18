@@ -102,6 +102,7 @@ async def test_trainees_grow_toward_their_ceiling_and_get_called_up(db):
     t.potential = 80
     await school.enroll(db, world, fed.id, t.id, _log)
     w = await db.get(GameWrestlerDB, t.wrestler_id)
+    await db.refresh(w, ["stats"])
     start = school.ring_average(w.stats)
     with pytest.raises(ValueError, match="isn't ready yet"):
         await school.call_up(db, world, fed.id, t.id, _log)

@@ -70,7 +70,7 @@ async def test_twenty_years_of_history(db):
 
     hof = list((await db.scalars(select(HallOfFameDB).filter_by(world_id=w.id))).all())
     assert hof and all(h.inducted_date.endswith("-04-01") for h in hof)
-    assert all((await db.get(GameWrestlerDB, h.wrestler_id)).is_hall_of_famer for h in hof)
+    assert all([(await db.get(GameWrestlerDB, h.wrestler_id)).is_hall_of_famer for h in hof])
 
     feuds = (await db.scalar(select(func.count()).select_from(GameNarrativeLogDB).where(GameNarrativeLogDB.world_id == w.id, GameNarrativeLogDB.description.like("Feud of %"))) or 0)
     assert feuds >= 10

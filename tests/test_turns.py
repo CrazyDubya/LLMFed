@@ -200,6 +200,6 @@ async def test_the_auto_ticker_leaves_ready_check_worlds_to_their_players(api, m
     clocked = response.json()["world_id"]
 
     monkeypatch.setattr(auto_scheduler_module, "AsyncSessionLocal", sessions)
-    results = auto_scheduler_module.AutoScheduler()._tick_worlds_sync()
+    results = await auto_scheduler_module.AutoScheduler()._tick_worlds()
     assert clocked in results and waiting not in results
     assert await _tick(sessions, waiting) == 0

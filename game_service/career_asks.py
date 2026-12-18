@@ -33,6 +33,7 @@ from models.game_models import (
     ContractDB,
     GameFederationDB,
     GameWrestlerDB,
+    WorldDB,
     WrestlerIntentDB,
 )
 from sqlalchemy import func, select
@@ -202,16 +203,17 @@ async def grant(db: AsyncSession, intent: WrestlerIntentDB, wrestler: GameWrestl
         intent.payload = payload
         return "granted"  # the next show books them (it's one of intent_service.MATCH_TYPES)
     contract = await active_contract(db, wrestler.id, intent.federation_id)
+    world = await db.get(WorldDB, wrestler.world_id)
     if kind == "raise_request":
         if contract is None:
             raise ValueError(f"{wrestler.name} has no contract to raise.")
-        with rng.seeded(rng.world_seed(wrestler.world), f"raise:{stable_key(intent.id)}", wrestler.world_id):
+        with rng.seeded(rng.world_seed(world), f"raise:{stable_key(intent.id)}", wrestler.world_id):
             bump = random.uniform(RAISE_MIN, RAISE_MAX)
         old = contract.salary_weekly or 0
         new = float(int(round(old * (1 + bump) / 50.0)) * 50) or old
         new = max(new, old + 50)
         from game_service import league_rules
-        await league_rules.check(db, wrestler.world, intent.federation_id, add_salary=new - old)
+        await league_rules.check(db, world, intent.federation_id, add_salary=new - old)
         contract.salary_weekly = new
         payload.update(salary_from=old, salary_to=contract.salary_weekly)
     elif kind == "release_request":
@@ -220,7 +222,7 @@ async def grant(db: AsyncSession, intent: WrestlerIntentDB, wrestler: GameWrestl
         if await _holds_title(db, wrestler.id):
             raise ValueError(f"{wrestler.name} holds a title. Have them drop it first.")
         from game_service import league_rules
-        await league_rules.check(db, wrestler.world, intent.federation_id, add_wrestlers=-1)
+        await league_rules.check(db, world, intent.federation_id, add_wrestlers=-1)
         contract.end_date = game_date  # the next day's contract check lets them go
         from game_service import contract_renewal_service as renewals
         from models.game_models import ContractRenewalDB

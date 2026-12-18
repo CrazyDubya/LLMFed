@@ -44,10 +44,10 @@ def llm_off(monkeypatch):
 # ---------------------------------------------------------------------------
 
 async def test_federation_year_in_review_from_its_own_shows(db, llm_off):
-    world, fed, (a, b, c), title = _world(db)
-    _match(db, world, "2027-03-02", a, b, a, rating=4.6)
-    _match(db, world, "2027-05-02", a, c, a, rating=3.0)
-    _match(db, world, "2028-01-15", b, c, b, rating=5.0)  # Next year: left out
+    world, fed, (a, b, c), title = await _world(db)
+    await _match(db, world, "2027-03-02", a, b, a, rating=4.6)
+    await _match(db, world, "2027-05-02", a, c, a, rating=3.0)
+    await _match(db, world, "2028-01-15", b, c, b, rating=5.0)  # Next year: left out
     shows = list((await db.scalars(select(ShowDB).where(ShowDB.federation_id == fed.id).order_by(ShowDB.game_date))).all())
     shows[0].overall_rating, shows[1].overall_rating = 4.0, 3.0
     shows[0].name = "Spring Clash"
@@ -69,7 +69,7 @@ async def test_federation_year_in_review_from_its_own_shows(db, llm_off):
 
 
 async def test_booker_prompts_carry_the_federation_history(db):
-    world, fed, _w, _t = _world(db)
+    world, fed, _w, _t = await _world(db)
     db.add(WrestlerMemoryDB(world_id=world.id, federation_id=fed.id, tier=MEMORY_TIER_YEAR,
                             period_start="2027-01-01", period_end="2027-12-31",
                             summary="In 2027 MWL ran 52 shows.", created_date="2028-01-01"))
@@ -84,7 +84,7 @@ async def test_booker_prompts_carry_the_federation_history(db):
 
 
 async def test_booker_finish_call_sends_the_history(db, monkeypatch, fake_llm):
-    world, fed, _w, _t = _world(db)
+    world, fed, _w, _t = await _world(db)
     db.add(WrestlerMemoryDB(world_id=world.id, federation_id=fed.id, tier=MEMORY_TIER_YEAR,
                             period_start="2027-01-01", period_end="2027-12-31",
                             summary="In 2027 the title changed hands 9 times.", created_date="2028-01-01"))
@@ -180,10 +180,10 @@ def test_career_is_for_the_wrestler_and_their_promoter_only(career):
 
 
 async def test_career_record_counts_every_match(db):
-    world, _fed, (a, b, c), _t = _world(db)
-    _match(db, world, "2027-03-02", a, b, a)
-    _match(db, world, "2027-03-09", a, c, c)
-    _match(db, world, "2027-03-16", a, b, None, finish="draw")
+    world, _fed, (a, b, c), _t = await _world(db)
+    await _match(db, world, "2027-03-02", a, b, a)
+    await _match(db, world, "2027-03-09", a, c, c)
+    await _match(db, world, "2027-03-16", a, b, None, finish="draw")
     await db.commit()
     from game_service.memory_prompt import career_record
     assert await career_record(db, a.id) == {"wins": 1, "losses": 1, "draws": 1, "matches": 3}

@@ -3,9 +3,7 @@
 from datetime import date, timedelta
 
 import pytest
-from sqlalchemy.ext.asyncio import create_async_engine
-
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from game_service.storyline_service import progress_storyline
 from game_service.world_ticker import WorldTicker
@@ -18,17 +16,19 @@ async def ticker():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as _conn:
         await _conn.run_sync(Base.metadata.create_all)
-    async with Session(engine, autoflush=False) as db:
+    async with AsyncSession(engine, autoflush=False, expire_on_commit=False) as db:
         db.add(WorldDB(id="world", name="Storyline World"))
         await db.commit()
-        yield WorldTicker(db, "world")
+        t = WorldTicker(db, "world")
+        await t._ensure_world()
+        yield t
     await engine.dispose()
 
 
 async def advance_storylines(ticker, day):
     ticker.world.current_game_date = day
     await ticker._advance_storylines()
-    ticker.db.commit()
+    await ticker.db.commit()
 
 
 async def test_cold_arcs_get_a_week_then_free_npc_slots(ticker, monkeypatch):
@@ -45,7 +45,7 @@ async def test_cold_arcs_get_a_week_then_free_npc_slots(ticker, monkeypatch):
         for i, status in enumerate(("brewing", "active", "active"))
     ]
     ticker.db.add_all(arcs)
-    ticker.db.commit()
+    await ticker.db.commit()
 
     for days in range(7):
         await advance_storylines(ticker, (date(2026, 1, 7) + timedelta(days=days)).isoformat())
@@ -66,7 +66,7 @@ async def test_storylines_with_heat_keep_normal_decay_and_escalation(ticker, mon
     brewing = StorylineDB(world_id="world", name="Hot arc", status="brewing", heat=70)
     active = StorylineDB(world_id="world", name="Warm arc", status="active", heat=40)
     ticker.db.add_all([brewing, active])
-    ticker.db.commit()
+    await ticker.db.commit()
 
     for days in range(10):
         await advance_storylines(ticker, (date(2026, 1, 1) + timedelta(days=days)).isoformat())
@@ -79,13 +79,13 @@ async def test_reheating_restarts_grace_even_if_next_decay_returns_to_zero(ticke
     monkeypatch.setattr("game_service.world_ticker.random.random", lambda: 0.0)
     arc = StorylineDB(world_id="world", name="Revived arc", status="active", heat=0)
     ticker.db.add(arc)
-    ticker.db.commit()
+    await ticker.db.commit()
     await advance_storylines(ticker, "2026-01-01")
     for day in range(2, 8):
         await advance_storylines(ticker, f"2026-01-{day:02}")
 
     await progress_storyline(ticker.db, arc, "promo", heat_delta=1)
-    ticker.db.commit()
+    await ticker.db.commit()
     await advance_storylines(ticker, "2026-01-08")
     assert (arc.status, arc.heat) == ("active", 0)
 

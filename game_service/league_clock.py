@@ -261,7 +261,7 @@ async def run_locked(db: AsyncSession, world: WorldDB, now: Optional[datetime] =
 
     if not due(world, now):
         return None
-    with get_world_lock(world.id):
+    async with get_world_lock(world.id):
         if advance_jobs.is_busy(world.id):
             return None
         await db.refresh(world)

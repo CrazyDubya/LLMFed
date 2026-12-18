@@ -52,7 +52,7 @@ async def _text(db, w):
 
 
 async def test_sections_come_in_order(db):
-    world, _fed, (a, b, c), _title = _world(db)
+    world, _fed, (a, b, c), _title = await _world(db)
     world.current_game_date = "2028-04-20"
     db.add(CareerHighlightDB(wrestler_id=a.id, highlight_type="5_star_classic",
                              description="Went 60 minutes in the main event", game_date="2026-05-01",
@@ -60,7 +60,7 @@ async def test_sections_come_in_order(db):
     await _rel(db, world, a, b, rivalry_heat=75)
     await _memory(db, world, a, MEMORY_TIER_YEAR, "2027-01-01", "2027-12-31", "In 2027 you went 20-10 in 30 matches.")
     await _memory(db, world, a, MEMORY_TIER_MONTH, "2028-03-01", "2028-03-31", "In March 2028 you went 3-1 in 4 matches.")
-    _match(db, world, "2028-04-10", a, c, a, title=None)
+    await _match(db, world, "2028-04-10", a, c, a, title=None)
     db.add(WrestlerHistoryDB(wrestler_id=a.id, game_date="2028-04-12", event_type="goal_completed",
                              description="Headlined a pay-per-view"))
     await db.commit()
@@ -78,12 +78,12 @@ async def test_sections_come_in_order(db):
 
 
 async def test_people_carry_the_record_against_them_and_cap_at_five(db):
-    world, fed, (a, b, c), _title = _world(db)
+    world, fed, (a, b, c), _title = await _world(db)
     world.current_game_date = "2027-06-01"
-    _match(db, world, "2027-03-02", a, b, a)
-    _match(db, world, "2027-03-09", a, b, b)
-    _match(db, world, "2027-03-16", a, b, a)
-    _match(db, world, "2027-03-23", a, c, a)  # Only once: not enough to remember on its own
+    await _match(db, world, "2027-03-02", a, b, a)
+    await _match(db, world, "2027-03-09", a, b, b)
+    await _match(db, world, "2027-03-16", a, b, a)
+    await _match(db, world, "2027-03-23", a, c, a)  # Only once: not enough to remember on its own
     others = (list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id, GameWrestlerDB.id.notin_([a.id, b.id, c.id])).order_by(GameWrestlerDB.id).limit(6))).all()))
     for heat, other in zip((31, 32, 33, 34, 40, 41), others):
         await _rel(db, world, other, a, rivalry_heat=heat)
@@ -102,7 +102,7 @@ async def test_people_carry_the_record_against_them_and_cap_at_five(db):
 
 
 async def test_trust_and_backstage_ties_are_put_plainly(db):
-    world, _fed, (a, b, c), _title = _world(db)
+    world, _fed, (a, b, c), _title = await _world(db)
     await _rel(db, world, a, b, trust_level=10)
     await _rel(db, world, c, a, trust_level=90, real_relationship="friends", kayfabe_alignment="tag_partners")
     await db.commit()
@@ -112,10 +112,10 @@ async def test_trust_and_backstage_ties_are_put_plainly(db):
 
 
 async def test_only_the_last_four_weeks_are_shown_in_detail(db):
-    world, _fed, (a, b, _c), _title = _world(db)
+    world, _fed, (a, b, _c), _title = await _world(db)
     world.current_game_date = "2027-05-30"
-    _match(db, world, "2027-04-20", a, b, b)  # 40 days ago
-    _match(db, world, "2027-05-20", a, b, a, title=_title)
+    await _match(db, world, "2027-04-20", a, b, b)  # 40 days ago
+    await _match(db, world, "2027-05-20", a, b, a, title=_title)
     await db.commit()
     text = await _text(db, a)
     assert f"2027-05-20: you beat {b.name} in a title match." in text
@@ -123,14 +123,14 @@ async def test_only_the_last_four_weeks_are_shown_in_detail(db):
 
 
 async def test_long_careers_stay_within_the_budget_and_keep_the_newest(db):
-    world, _fed, (a, b, _c), _title = _world(db)
+    world, _fed, (a, b, _c), _title = await _world(db)
     world.current_game_date = "2040-02-10"
     long = "You went " + "on and on about it " * 12 + "."
     for year in range(2030, 2040):
         await _memory(db, world, a, MEMORY_TIER_YEAR, f"{year}-01-01", f"{year}-12-31", f"In {year} {long}")
     await _memory(db, world, a, MEMORY_TIER_MONTH, "2040-01-01", "2040-01-31", "In January 2040 " + long)
     for day in range(11, 30):
-        _match(db, world, f"2040-01-{day:02d}", a, b, a)
+        await _match(db, world, f"2040-01-{day:02d}", a, b, a)
     await db.commit()
 
     parts = await memory_prompt.memory_parts(db, a)
@@ -142,7 +142,7 @@ async def test_long_careers_stay_within_the_budget_and_keep_the_newest(db):
 
 
 async def test_character_prompt_uses_the_memory_section(db):
-    world, _fed, (a, b, _c), _title = _world(db)
+    world, _fed, (a, b, _c), _title = await _world(db)
     await _memory(db, world, a, MEMORY_TIER_YEAR, "2027-01-01", "2027-12-31", "In 2027 you went 20-10 in 30 matches.")
     await _rel(db, world, a, b, rivalry_heat=50)
     await db.commit()
@@ -153,10 +153,10 @@ async def test_character_prompt_uses_the_memory_section(db):
 
 
 async def test_compacted_memories_flow_into_the_prompt(db, llm_off):
-    world, _fed, (a, b, _c), _title = _world(db)
+    world, _fed, (a, b, _c), _title = await _world(db)
     world.current_game_date = "2027-04-15"
-    _match(db, world, "2027-03-02", a, b, a, rating=4.4)
-    _match(db, world, "2027-03-09", a, b, a)
+    await _match(db, world, "2027-03-02", a, b, a, rating=4.4)
+    await _match(db, world, "2027-03-09", a, b, a)
     await db.commit()
     await memory_service.compact_month(db, world.id, 2027, 3, "2027-04-01")
     await db.commit()

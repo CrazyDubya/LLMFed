@@ -295,7 +295,14 @@ async def test_commentary_is_written_once_and_kept(db, llm_on):
 
 
 async def test_simultaneous_viewers_write_one_call(tmp_path, llm_off, monkeypatch):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'booth.db'}", connect_args={"check_same_thread": False})
+    import asyncio
+    from sqlalchemy.pool import NullPool
+
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{tmp_path / 'booth.db'}",
+        connect_args={"check_same_thread": False},
+        poolclass=NullPool,
+    )
     async with engine.begin() as _conn:
         await _conn.run_sync(Base.metadata.create_all)
     Session = async_sessionmaker(bind=engine, expire_on_commit=False)
@@ -326,7 +333,7 @@ async def test_simultaneous_viewers_write_one_call(tmp_path, llm_off, monkeypatc
         finally:
             await session.close()
 
-    threads = [threading.Thread(target=view) for _ in range(4)]
+    threads = [threading.Thread(target=lambda: asyncio.run(view())) for _ in range(4)]
     for t in threads:
         t.start()
     for t in threads:

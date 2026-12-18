@@ -140,8 +140,10 @@ async def _judge_promo(db: AsyncSession, promo: PromoDB, speaker: GameWrestlerDB
 async def _settle(db: AsyncSession, battle: PromoBattleDB) -> PromoBattleDB:
     a = await _wrestler(db, battle.world_id, battle.challenger_wrestler_id)
     b = await _wrestler(db, battle.world_id, battle.opponent_wrestler_id)
-    va = await _judge_promo(db, battle.challenger_promo, a, b)
-    vb = await _judge_promo(db, battle.response_promo, b, a)
+    challenger_promo = await db.get(PromoDB, battle.challenger_promo_id)
+    response_promo = await db.get(PromoDB, battle.response_promo_id) if battle.response_promo_id else None
+    va = await _judge_promo(db, challenger_promo, a, b)
+    vb = await _judge_promo(db, response_promo, b, a)
     battle.challenger_score, battle.opponent_score = va.score, vb.score
     if abs(va.score - vb.score) < DRAW_MARGIN:
         winner, loser = None, None
@@ -211,9 +213,10 @@ async def respond(db: AsyncSession, world: WorldDB, user_id: str, battle_id: str
         raise PromoBattleError("You don't speak for that wrestler")
     if not await _claim(db, battle, "judged"):
         raise PromoBattleError("This battle is already settled")
+    challenger_promo = await db.get(PromoDB, battle.challenger_promo_id)
     answer = await generate_promo(
         db, world.id, opponent.id, target_wrestler_id=battle.challenger_wrestler_id,
-        promo_type=battle.challenger_promo.promo_type or "in_ring",
+        promo_type=(challenger_promo.promo_type if challenger_promo else None) or "in_ring",
         game_date=world.current_game_date, is_player_written=True, player_content=content,
     )
     battle.response_promo_id = answer.id
@@ -259,6 +262,8 @@ async def list_battles(db: AsyncSession, world_id: str, wrestler_id: Optional[st
 async def describe(db: AsyncSession, battle: PromoBattleDB, user_id: Optional[str] = None) -> Dict:
     a = await db.get(GameWrestlerDB, battle.challenger_wrestler_id)
     b = await db.get(GameWrestlerDB, battle.opponent_wrestler_id)
+    challenger_promo = await db.get(PromoDB, battle.challenger_promo_id)
+    response_promo = await db.get(PromoDB, battle.response_promo_id) if battle.response_promo_id else None
 
     def promo_out(p: Optional[PromoDB]) -> Optional[Dict]:
         if p is None:
@@ -273,8 +278,8 @@ async def describe(db: AsyncSession, battle: PromoBattleDB, user_id: Optional[st
         "status": battle.status,
         "challenger": {"id": a.id, "name": a.name} if a else None,
         "opponent": {"id": b.id, "name": b.name} if b else None,
-        "challenger_promo": promo_out(battle.challenger_promo),
-        "response_promo": promo_out(battle.response_promo),
+        "challenger_promo": promo_out(challenger_promo),
+        "response_promo": promo_out(response_promo),
         "challenger_score": battle.challenger_score,
         "opponent_score": battle.opponent_score,
         "winner_wrestler_id": battle.winner_wrestler_id,

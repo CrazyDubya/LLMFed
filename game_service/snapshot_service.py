@@ -5,11 +5,13 @@ Serializes a complete world state (all related tables) to a compressed JSON
 blob, stores it as a SnapshotDB row, and can restore from it.
 """
 
+import asyncio
 import gzip
 import json
 import logging
 import threading
 import uuid
+import weakref
 import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -35,16 +37,61 @@ LINEAGE_TABLES = ("game_wrestlers", "game_federations", "championships")
 
 _world_locks_guard = threading.Lock()
 _world_locks: Dict[str, threading.RLock] = {}
+_async_world_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Dict[str, list]]" = weakref.WeakKeyDictionary()
 
 
-def get_world_lock(world_id: str) -> threading.RLock:
+class _WorldLock:
+    """Per-world reentrant lock supporting both async tasks and sync threads."""
+
+    def __init__(self, world_id: str, thread_lock: threading.RLock):
+        self._world_id = world_id
+        self._thread_lock = thread_lock
+
+    def __enter__(self):
+        self._thread_lock.acquire()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self._thread_lock.release()
+        return False
+
+    async def __aenter__(self):
+        loop = asyncio.get_running_loop()
+        task = asyncio.current_task(loop)
+        with _world_locks_guard:
+            loop_locks = _async_world_locks.setdefault(loop, {})
+            entry = loop_locks.get(self._world_id)
+            if entry is None:
+                entry = [asyncio.Lock(), None, 0]
+                loop_locks[self._world_id] = entry
+        if entry[1] is task:
+            entry[2] += 1
+            return self
+        await entry[0].acquire()
+        entry[1] = task
+        entry[2] = 1
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        loop = asyncio.get_running_loop()
+        with _world_locks_guard:
+            entry = _async_world_locks.get(loop, {}).get(self._world_id)
+        if entry is not None:
+            entry[2] -= 1
+            if entry[2] == 0:
+                entry[1] = None
+                entry[0].release()
+        return False
+
+
+def get_world_lock(world_id: str) -> _WorldLock:
     """Return a per-world reentrant lock to serialize snapshots against ticks."""
     with _world_locks_guard:
         lock = _world_locks.get(world_id)
         if lock is None:
             lock = threading.RLock()
             _world_locks[world_id] = lock
-        return lock
+        return _WorldLock(world_id, lock)
 
 
 def _mint_federation_id(orig_id: str, used_ids: set) -> str:
@@ -125,7 +172,7 @@ async def create_snapshot(
     """
     from models.game_models import WorldDB
 
-    with get_world_lock(world_id):
+    async with get_world_lock(world_id):
         world_stmt = select(WorldDB).where(WorldDB.id == world_id)
         if db.bind is not None and db.bind.dialect.name != "sqlite":
             world_stmt = world_stmt.with_for_update()

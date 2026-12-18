@@ -86,7 +86,7 @@ async def test_list_stables_batches_active_members_and_names(stable_api):
             selects.append(statement)
 
     engine = sessions.kw["bind"]
-    event.listen(engine, "before_cursor_execute", count_selects)
+    event.listen(engine._proxied, "before_cursor_execute", count_selects)
     try:
         url = "/game/worlds/world-a/stables"
         response = client.get(url, params={"federation_id": "fed-a"})
@@ -114,7 +114,7 @@ async def test_list_stables_batches_active_members_and_names(stable_api):
         assert response.json() == []
         assert len(selects) == 1
     finally:
-        event.remove(engine, "before_cursor_execute", count_selects)
+        event.remove(engine._proxied, "before_cursor_execute", count_selects)
 
 
 @pytest.mark.parametrize("bad_member", ["ghost", "b1"])

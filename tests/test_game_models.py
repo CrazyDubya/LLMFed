@@ -61,6 +61,7 @@ class TestWorldModel:
         state = WorldStateDB(world_id=world.id, key="economy", value={"health": 75})
         db_session.add(state)
         await db_session.commit()
+        await db_session.refresh(world, ["world_state"])
 
         assert len(world.world_state) == 1
         assert world.world_state[0].key == "economy"
@@ -108,6 +109,7 @@ class TestWrestlerModel:
         )
         db_session.add(stats)
         await db_session.commit()
+        await db_session.refresh(wrestler, ["stats"])
 
         assert wrestler.stats is not None
         assert wrestler.stats.power == 80
@@ -132,6 +134,7 @@ class TestWrestlerModel:
         )
         db_session.add(contract)
         await db_session.commit()
+        await db_session.refresh(wrestler, ["contracts"])
 
         assert len(wrestler.contracts) == 1
         assert wrestler.contracts[0].salary_weekly == 5000
@@ -179,6 +182,7 @@ class TestMatchModel:
         db_session.add(MatchParticipantDB(match_id=match.id, wrestler_id=w1.id, role="competitor"))
         db_session.add(MatchParticipantDB(match_id=match.id, wrestler_id=w2.id, role="competitor"))
         await db_session.commit()
+        await db_session.refresh(match, ["participants"])
 
         assert len(match.participants) == 2
 
@@ -205,6 +209,7 @@ class TestStorylineModel:
         db_session.add(StorylineParticipantDB(storyline_id=storyline.id, wrestler_id=w1.id, role="protagonist"))
         db_session.add(StorylineParticipantDB(storyline_id=storyline.id, wrestler_id=w2.id, role="antagonist"))
         await db_session.commit()
+        await db_session.refresh(storyline, ["participants"])
 
         assert len(storyline.participants) == 2
         assert storyline.heat == 50

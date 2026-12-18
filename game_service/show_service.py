@@ -670,7 +670,7 @@ async def remove_segment(db: AsyncSession, show_id: str, segment_id: str) -> boo
     if not await lock_pending_show(db, show_id):
         await _require_open_show(db, show_id, action="remove", refresh=True)
 
-    segment = (await db.scalars(select(ShowSegmentDB).filter_by(show_id=show_id, id=segment_id).execution_options(populate_existing=True))).first()
+    segment = (await db.scalars(select(ShowSegmentDB).options(selectinload(ShowSegmentDB.match), selectinload(ShowSegmentDB.promo), selectinload(ShowSegmentDB.show)).filter_by(show_id=show_id, id=segment_id).execution_options(populate_existing=True))).first()
     if segment is None:
         return False
 
@@ -777,7 +777,7 @@ async def npc_book_card(db: AsyncSession, show: ShowDB, ppv_event=None, **_kwarg
         raise ValueError("Cannot book segments on a completed show")
     if show.is_canceled:
         raise ValueError("Cannot book segments on a canceled show")
-    fed = await db.get(GameFederationDB, show.federation_id)
+    fed = (await db.scalars(select(GameFederationDB).where(GameFederationDB.id == show.federation_id))).first()
     if not fed:
         return []
 
@@ -1058,7 +1058,15 @@ async def npc_book_card(db: AsyncSession, show: ShowDB, ppv_event=None, **_kwarg
     match_wrestlers.reverse()
 
     triple_threat_booked = False
-    titles_booked = {getattr(s.match, "championship_id", None) for s in segments if getattr(s, "match", None)}
+    existing_match_ids = [s.match_id for s in segments if s.match_id]
+    titles_booked: set = set()
+    if existing_match_ids:
+        titles_booked = set((await db.scalars(
+            select(MatchDB.championship_id).where(
+                MatchDB.id.in_(existing_match_ids),
+                MatchDB.championship_id.isnot(None),
+            )
+        )).all())
     for i in range(num_matches):
         available = [w for w in match_wrestlers if w.id not in used]
         if len(available) < 2:

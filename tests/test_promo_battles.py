@@ -243,7 +243,7 @@ async def test_expiry_skips_a_battle_answered_meanwhile(db, monkeypatch):
 
     async def answered_first(session, battle, status):
         await _settle_elsewhere(session, battle.id, "judged")  # the answer lands between the read and the claim
-        return claim(session, battle, status)
+        return await claim(session, battle, status)
 
     monkeypatch.setattr(battles, "_claim", answered_first)
     assert await battles.expire_battles(db, world) == []

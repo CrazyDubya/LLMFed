@@ -67,8 +67,7 @@ async def test_kind_follows_the_wrestler(db):
     busy = await _wrestler(db, "Busy", last_booked="2026-02-27")
     legend = await _wrestler(db, "Legend", retired="2020-01-01")
     free = await _wrestler(db, "Free", signed=None)
-    kind = lambda w: surprise_service.kind_for(db, w, "f1", "2026-03-08")  # noqa: E731
-    assert [kind(w) for w in (rookie, away, busy, legend, free)] == ["debut", "return", None, "legend", None]
+    assert [await surprise_service.kind_for(db, w, "f1", "2026-03-08") for w in (rookie, away, busy, legend, free)] == ["debut", "return", None, "legend", None]
     assert "isn't signed" in await surprise_service.why_not(db, free, "f1", "2026-03-08")
     assert "on TV lately" in await surprise_service.why_not(db, busy, "f1", "2026-03-08")
 

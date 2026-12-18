@@ -572,12 +572,21 @@ async def _stage_rivalries(db: AsyncSession, world: WorldDB, blueprint, named: d
 
 async def create_new_game(db: AsyncSession, user_id: str, world_options: dict, player_options: dict) -> PlayerDB:
     """Create the world and its first player in one transaction."""
-    async with db.begin():
+    async def _stage_all() -> PlayerDB:
         world = await _stage_world(db, **world_options, host_user_id=user_id)
         player = await stage_player(db, user_id, world.id, **player_options)
         await db.flush()
         from game_service import scenario_service
         await scenario_service.attach_player(db, world, player)
+        return player
+
+    if db.in_transaction():
+        async with db.begin_nested():
+            player = await _stage_all()
+        await db.commit()
+    else:
+        async with db.begin():
+            player = await _stage_all()
     return player
 
 

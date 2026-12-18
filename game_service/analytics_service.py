@@ -155,7 +155,11 @@ async def match_quality_distribution(
     # Only stream ratings when accumulated error could change the displayed cent.
     error = 4 * total * math.ulp(1.0) * max(abs(minimum), abs(maximum))
     if round(average - error, 2) != round(average + error, 2):
-        average = sum(value for (value,) in await db.execute(stmt.execution_options(yield_per=1000))) / total
+        stream_result = await db.stream(stmt.execution_options(yield_per=1000))
+        running_sum = 0.0
+        async for (value,) in stream_result:
+            running_sum += value
+        average = running_sum / total
 
     return {
         "total_matches": total,

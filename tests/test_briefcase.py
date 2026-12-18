@@ -270,7 +270,7 @@ async def test_an_ai_promotion_puts_a_briefcase_on_its_first_ordinary_ppv(api):
         show = await show_service.create_show(db, wid, npc.id, "Spring Rumble", show_type="ppv",
                                         game_date=world.current_game_date, ppv_event=event)
         await show_service.npc_book_card(db, show, ppv_event=event)
-        ladders = [m for m in (await db.get(MatchDB, s.match_id) for s in await sim.card_segments(db, show) if s.match_id)
+        ladders = [m for m in [await db.get(MatchDB, s.match_id) for s in await sim.card_segments(db, show) if s.match_id]
                    if briefcase_service.is_briefcase_match(m)]
         assert len(ladders) == 1
         count = (await db.scalar(select(func.count()).select_from(MatchParticipantDB).filter_by(match_id=ladders[0].id)) or 0)

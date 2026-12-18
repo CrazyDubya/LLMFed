@@ -222,8 +222,8 @@ async def test_an_invasion_resolves_after_the_show_and_the_rival_remembers(db):
     assert inv.status == "done" and inv.succeeded is not None
     fx = rivals.SUCCESS if inv.succeeded else rivals.FAILURE
     assert fed.momentum == 50 + fx["invader_momentum"] and rival.momentum == 50 + fx["target_momentum"]
-    assert all((await db.get(GameWrestlerDB, w)).popularity == max(0, min(100, before[w] + fx["invader_popularity"]))
-               for w in team)
+    assert all([(await db.get(GameWrestlerDB, w)).popularity == max(0, min(100, before[w] + fx["invader_popularity"]))
+               for w in team])
     news = await db.get(WorldNewsDB, inv.news_id)
     assert news.category == "invasion" and "Saturday Slam" in news.headline
     st = await rivals._standing(db, rival.id, fed.id)
@@ -445,7 +445,8 @@ async def test_rival_mutation_waits_for_world_transaction_and_refreshes_game_dat
                 if context.isupdate and context.compiled.statement.table.name == WorldDB.__tablename__:
                     milestones.put("world write")
 
-            event.listen(db.connection(), "before_cursor_execute", before_write)
+            conn = await db.connection()
+            event.listen(conn._proxied, "before_cursor_execute", before_write)
 
             async def agree_truce():
                 milestones.put("mutation")
@@ -455,19 +456,21 @@ async def test_rival_mutation_waits_for_world_transaction_and_refreshes_game_dat
             return await rival_routes._act(db, world, fed_id, agree_truce)
 
     try:
-        async with sessions() as ticking, ThreadPoolExecutor(max_workers=1) as workers:
-            world = await lock_world_for_tick(ticking, world_id)
-            world.current_game_date = new_day
-            ticking.flush()
-            pending = workers.submit(mutate)
-            try:
-                # Observe the database write attempt instead of guessing with sleeps.
-                # There is no shared process lock here, as with separate server workers.
-                assert milestones.get(timeout=5) == "world write"
-                assert not pending.done()
-            finally:
-                ticking.commit()
-            result = pending.result(timeout=10)
+        import asyncio
+        async with sessions() as ticking:
+            with ThreadPoolExecutor(max_workers=1) as workers:
+                world = await lock_world_for_tick(ticking, world_id)
+                world.current_game_date = new_day
+                await ticking.flush()
+                pending = workers.submit(lambda: asyncio.run(mutate()))
+                try:
+                    # Observe the database write attempt instead of guessing with sleeps.
+                    # There is no shared process lock here, as with separate server workers.
+                    assert milestones.get(timeout=5) == "world write"
+                    assert not pending.done()
+                finally:
+                    await ticking.commit()
+                result = pending.result(timeout=10)
         assert result["game_date"] == new_day
         assert result["talks"][0]["game_date"] == new_day
         assert result["talks"][0]["outcome"] == "truce"
@@ -537,8 +540,8 @@ async def test_accepted_truce_cancels_both_directions_only_for_that_pair(db):
     await rivals.tick(db, world, day, feed)
     assert (fed.momentum, rival.momentum) == (50, 50)
     assert (st.regard, st.grudges) == (regard, grudges)
-    assert all(((await db.get(GameWrestlerDB, wid)).popularity, (await db.get(GameWrestlerDB, wid)).condition) == values
-               for wid, values in before.items())
+    assert all([((await db.get(GameWrestlerDB, wid)).popularity, (await db.get(GameWrestlerDB, wid)).condition) == values
+               for wid, values in before.items()])
     assert not feed.lines and (await db.scalar(select(func.count()).select_from(WorldNewsDB).filter_by(world_id=world.id, category="invasion")) or 0) == 0
     # A cancelled plan is final; advancing beyond the ceasefire cannot revive it.
     await rivals.tick(db, world, _next(_day(st.truce_until, 1), 2), feed)

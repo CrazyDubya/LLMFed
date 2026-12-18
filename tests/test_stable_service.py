@@ -100,13 +100,13 @@ async def test_match_result_sql_count(db, world, federation, wrestlers, member):
     def record_commit(session):
         commits.append(True)
 
-    event.listen(db.bind, "before_cursor_execute", record_sql)
-    event.listen(db, "after_commit", record_commit)
+    event.listen(db.bind._proxied, "before_cursor_execute", record_sql)
+    event.listen(db.sync_session, "after_commit", record_commit)
     try:
         await process_match_result_for_stables(db, winner_id, loser_id, world_id)
     finally:
-        event.remove(db.bind, "before_cursor_execute", record_sql)
-        event.remove(db, "after_commit", record_commit)
+        event.remove(db.bind._proxied, "before_cursor_execute", record_sql)
+        event.remove(db.sync_session, "after_commit", record_commit)
     selects = [s for s in statements if s.startswith("SELECT")]
     assert len(selects) == (3 if member else 1)
     assert len(commits) == int(member)
@@ -118,11 +118,11 @@ async def test_match_result_empty_participants(db):
     def record_sql(conn, cursor, statement, parameters, context, executemany):
         statements.append(statement)
 
-    event.listen(db.bind, "before_cursor_execute", record_sql)
+    event.listen(db.bind._proxied, "before_cursor_execute", record_sql)
     try:
         await process_match_result_for_stables(db, None, None, "missing")
     finally:
-        event.remove(db.bind, "before_cursor_execute", record_sql)
+        event.remove(db.bind._proxied, "before_cursor_execute", record_sql)
     assert statements == []
 
 

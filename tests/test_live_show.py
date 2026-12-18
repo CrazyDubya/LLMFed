@@ -49,7 +49,11 @@ async def _world(db):
     world = await create_world(db, "Live", world_config={"seed": SEED, "intergender": True})
     await db.flush()
     feds = list((await db.scalars(select(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.name))).all())
-    fed = next(f for f in feds if len(await intent_service.roster(db, world.id, f.id)) >= 7)
+    fed = None
+    for f in feds:
+        if len(await intent_service.roster(db, world.id, f.id)) >= 7:
+            fed = f
+            break
     other = next(f for f in feds if f.id != fed.id)
     roster = sorted(await intent_service.roster(db, world.id, fed.id), key=lambda w: w.name)
     return world, fed, other, roster
@@ -72,7 +76,7 @@ async def _book(db, world, fed, roster, *, matches=2, promo=True, date=None):
 
 async def _results(db, show):
     rows = []
-    for seg in live.sim.card_segments(db, show):
+    for seg in await live.sim.card_segments(db, show):
         if seg.match_id:
             m = await db.get(MatchDB, seg.match_id)
             rows.append((ids.stable_key(m.winner_id) if m.winner_id else None, m.match_rating, m.duration_minutes))
@@ -98,12 +102,12 @@ async def test_live_night_without_audibles_matches_the_show_run_whole():
         while view["status"] == "live":
             view = await live.step(b, wb, sb, _quiet)
             steps += 1
-        assert steps == len(live.sim.card_segments(b, sb))
+        assert steps == len(await live.sim.card_segments(b, sb))
         assert view["status"] == "finished" and view["overall_rating"] is not None
         assert await _results(a, sa) == await _results(b, sb)
     finally:
-        engine_a.dispose()
-        engine_b.dispose()
+        await engine_a.dispose()
+        await engine_b.dispose()
 
 
 async def test_ticker_finishes_a_live_show_left_halfway(db):
@@ -114,7 +118,7 @@ async def test_ticker_finishes_a_live_show_left_halfway(db):
     await simulate_show(db, show, w, _quiet)
     await db.flush()
     assert show.is_completed
-    assert all(s.is_completed for s in live.sim.card_segments(db, show) if s.match_id)
+    assert all(s.is_completed for s in await live.sim.card_segments(db, show) if s.match_id)
     assert (await live.view(db, show))["status"] == "finished"
 
 
@@ -168,7 +172,7 @@ async def test_live_ppv_ignores_removed_scratches_when_finishing(db, last_match_
 
     await live.start(db, world, show)
     assert (await live.step(db, world, show, _quiet))["status"] == "live"
-    assert not removed.match.is_completed
+    assert not (await db.get(MatchDB, removed.match_id)).is_completed
     assert await show_service.remove_segment(db, show.id, removed.id)
     await db.commit()
     view = await live.step(db, world, show, _quiet)
@@ -379,7 +383,7 @@ async def test_cut_short_holds_the_rating_in_a_band(db):
     view = await live.call_audible(db, w, show, "cut_short")
     assert view["segments"][0]["audible"] == "Kept it short" and view["audibles_left"] == 2
     await live.step(db, w, show, _quiet)
-    match = await db.get(MatchDB, live.sim.card_segments(db, show)[0].match_id)
+    match = await db.get(MatchDB, (await live.sim.card_segments(db, show))[0].match_id)
     assert 2.0 <= match.match_rating <= 3.5
 
 
@@ -393,7 +397,7 @@ async def test_change_finish_moves_the_planned_winner_and_costs_morale(db):
     with pytest.raises(live.LiveShowError, match="already the planned finish"):
         await live.call_audible(db, w, show, "change_finish", wrestler_id=a.id)
     await live.call_audible(db, w, show, "change_finish", wrestler_id=b.id)
-    match = await db.get(MatchDB, live.sim.card_segments(db, show)[0].match_id)
+    match = await db.get(MatchDB, (await live.sim.card_segments(db, show))[0].match_id)
     assert match.winner_id == b.id and a.morale == 60 - live.CHANGE_FINISH_MORALE
     with pytest.raises(live.LiveShowError, match="already called an audible"):
         await live.call_audible(db, w, show, "cut_short")
@@ -413,7 +417,7 @@ async def test_run_in_comes_from_the_roster_and_costs_a_fee(db):
         await live.call_audible(db, w, show, "run_in", wrestler_id=outsider.id, for_wrestler_id=b.id)
     await live.call_audible(db, w, show, "run_in", wrestler_id=helper.id, for_wrestler_id=b.id)
     assert fed.budget == 10000 - live.RUN_IN_FEE
-    match = await db.get(MatchDB, live.sim.card_segments(db, show)[0].match_id)
+    match = await db.get(MatchDB, (await live.sim.card_segments(db, show))[0].match_id)
     assert match.winner_id == b.id
     log = live.narrative_logger(db, w)
     await live.step(db, w, show, log)
@@ -473,7 +477,7 @@ async def test_view_hides_unplayed_finishes_and_takes_reactions(db):
 async def test_going_live_closes_pickem(db):
     w, fed, _, roster = await _world(db)
     show = await _book(db, w, fed, roster, matches=1, promo=False)
-    match_id = live.sim.card_segments(db, show)[0].match_id
+    match_id = (await live.sim.card_segments(db, show))[0].match_id
     db.add(UserDB(id="u-fan", username="fan", email="fan@example.test", password_hash="x"))
     await db.flush()
     await pickem_service.make_pick(db, w.id, "u-fan", show.id, match_id, roster[0].id)

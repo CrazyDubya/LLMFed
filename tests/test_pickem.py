@@ -27,7 +27,7 @@ async def _seed(db):
     world = await create_world(db, "Picks", world_config={"seed": 11, "intergender": True})
     await db.flush()
     feds = list((await db.scalars(select(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.id))).all())
-    home = next(f for f in feds if len(await intent_service.roster(db, world.id, f.id)) >= 6)
+    home = await anext(f for f in feds if len(await intent_service.roster(db, world.id, f.id)) >= 6)
     away = next(f for f in feds if f.id != home.id)
     for uid in ("u-booker", "u-rival", "u-fan", "u-out", "u-other"):
         db.add(UserDB(id=uid, username=uid, display_name=uid.removeprefix("u-").title(),
@@ -184,6 +184,7 @@ async def test_leaderboard_orders_by_points_then_right_calls(db, world):
     w, fed, roster = world
     show, matches = await _show(db, w, fed, roster, matches=3)
     for m in matches:
+        await db.refresh(m, ["participants"])
         winner = m.winner_id
         loser = next(p.wrestler_id for p in m.participants if p.wrestler_id != winner)
         await pickem.make_pick(db, w.id, "u-rival", show.id, m.id, winner)
@@ -273,6 +274,7 @@ async def test_routes_round_trip(api):
 
     async with sessions() as db:
         show = await db.get(ShowDB, ids["show"])
+        await db.refresh(show, ["world"])
         await simulate_show(db, show, show.world, _quiet)
         await db.commit()
         decided = (await db.scalar(select(func.count()).select_from(MatchParticipantDB).filter_by(match_id=ids["match"], is_winner=True)) or 0) > 0

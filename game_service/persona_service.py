@@ -680,11 +680,20 @@ async def detect_collision_events(db: AsyncSession, wrestler: GameWrestlerDB,
 
     active_events = list((await db.scalars(select(LifeEventDB).where(LifeEventDB.wrestler_id == wrestler.id, LifeEventDB.is_active, LifeEventDB.severity >= 7))).all())
 
-    async def find_wrestler(wrestler_id):
-        return await db.get(GameWrestlerDB, wrestler_id)
+    relationships = await _wrestler_relationships(db, wrestler.id)
+    other_ids = {
+        (rel.wrestler2_id if rel.wrestler1_id == wrestler.id else rel.wrestler1_id)
+        for rel in relationships
+        if _relationship_collision(rel)
+    }
+    wrestlers_by_id = {}
+    if other_ids:
+        wrestlers_by_id = {
+            w.id: w for w in await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.id.in_(other_ids)))
+        }
 
     return _detect_collisions(
-        wrestler, backstory, active_events, await _wrestler_relationships(db, wrestler.id), find_wrestler,
+        wrestler, backstory, active_events, relationships, wrestlers_by_id.get,
     )
 
 

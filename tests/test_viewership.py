@@ -149,7 +149,7 @@ async def test_show_draw_queries_are_bounded(db_session, match_count):
     def record(conn, cursor, statement, parameters, context, executemany):
         queries.append(statement)
 
-    event.listen(db_session.bind, "before_cursor_execute", record)
+    event.listen(db_session.bind._proxied, "before_cursor_execute", record)
     try:
         context = await load_show_draw_context(db_session, show)
         draw = await calculate_card_draw(db_session, show, context)
@@ -161,7 +161,7 @@ async def test_show_draw_queries_are_bounded(db_session, match_count):
             assert draw == 0
         assert await calculate_wrestler_draw(db_session, "missing", context) == 0
     finally:
-        event.remove(db_session.bind, "before_cursor_execute", record)
+        event.remove(db_session.bind._proxied, "before_cursor_execute", record)
     assert len(queries) <= 7
 
 

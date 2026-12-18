@@ -1,9 +1,12 @@
 """Tests for the CLI management tool."""
 
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+import asyncio
 import os
 
 import pytest
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 # Typer's rich-based --help renderer force-enables terminal colors whenever
 # GITHUB_ACTIONS is set (true on every GitHub Actions runner), regardless of
@@ -17,125 +20,150 @@ import pytest
 # anything importing it, like cli.main) is first imported.
 os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 
-from typer.testing import CliRunner
-from cli.main import app
-from sqlalchemy import func, select
+from typer.testing import CliRunner  # noqa: E402
+from cli.main import app  # noqa: E402
 
 runner = CliRunner()
 
 
-async def test_init_upgrades_existing_local_show_table(monkeypatch, tmp_path):
+def _make_cli_engine(db_path):
+    return create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
 
+
+def test_init_upgrades_existing_local_show_table(monkeypatch, tmp_path):
     from agent_service import database
     from cli import main as cli_main
     from models.db_models import Base
     from models.game_models import GameFederationDB, ShowDB, WorldDB
 
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'old.db'}")
+    engine = _make_cli_engine(tmp_path / "old.db")
     sessions = async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     monkeypatch.setattr(database, "engine", engine)
     monkeypatch.setattr(cli_main, "_get_db", sessions)
 
-    async with engine.begin() as _conn:
-        await _conn.run_sync(Base.metadata.create_all)
-    async with sessions.begin() as db:
-        db.add(WorldDB(id="world", name="Existing World", current_game_date="2026-01-01"))
-        db.add(GameFederationDB(id="fed", world_id="world", name="Existing Fed", is_npc=False))
-        db.add(ShowDB(id="blank", world_id="world", federation_id="fed",
-                      name="Blank Card", game_date="2026-01-02"))
-    async with engine.begin() as conn:
-        conn.exec_driver_sql("ALTER TABLE shows DROP COLUMN is_canceled")
+    async def _setup():
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with sessions.begin() as db:
+            db.add(WorldDB(id="world", name="Existing World", current_game_date="2026-01-01"))
+            db.add(GameFederationDB(id="fed", world_id="world", name="Existing Fed", is_npc=False))
+            db.add(ShowDB(id="blank", world_id="world", federation_id="fed",
+                          name="Blank Card", game_date="2026-01-02"))
+        async with engine.begin() as conn:
+            await conn.exec_driver_sql("ALTER TABLE shows DROP COLUMN is_canceled")
 
+    async def _verify():
+        async with sessions() as db:
+            show = await db.get(ShowDB, "blank")
+            assert show.is_canceled
+            assert show.gate_revenue == 0
+        await engine.dispose()
+
+    asyncio.run(_setup())
     for _ in range(2):
         result = runner.invoke(app, ["init"])
         assert result.exit_code == 0, result.output
     result = runner.invoke(app, ["world", "advance", "world"])
     assert result.exit_code == 0, result.output
-    async with sessions() as db:
-        show = await db.get(ShowDB, "blank")
-        assert show.is_canceled
-        assert show.gate_revenue == 0
-    await engine.dispose()
+    asyncio.run(_verify())
 
 
 @pytest.fixture
-async def user_db(monkeypatch):
+def user_db(monkeypatch, tmp_path):
     from models.db_models import Base
     from models.game_models import UserDB
     import cli.main as cli_main
 
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as _conn:
-        await _conn.run_sync(Base.metadata.create_all)
+    engine = _make_cli_engine(tmp_path / "users.db")
     session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
-    async with session_factory.begin() as db:
-        for username in ("operator", "player"):
-            db.add(UserDB(username=username, email=f"{username}@example.test", password_hash="unused"))
+
+    async def _setup():
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with session_factory.begin() as db:
+            for username in ("operator", "player"):
+                db.add(UserDB(username=username, email=f"{username}@example.test", password_hash="unused"))
+
+    asyncio.run(_setup())
     monkeypatch.setattr(cli_main, "_get_db", session_factory)
     yield session_factory
-    await engine.dispose()
+    asyncio.run(engine.dispose())
 
 
-async def test_promote_user_grants_admin_only_to_named_account(user_db):
+def test_promote_user_grants_admin_only_to_named_account(user_db):
     from models.game_models import UserDB
 
     result = runner.invoke(app, ["promote-user", "operator"])
 
     assert result.exit_code == 0, result.output
     assert "operator is now an admin." in result.stdout
-    with await user_db() as db:
-        assert dict(list((await db.execute(select(UserDB.username, UserDB.role))).all())) == {
-            "operator": "admin",
-            "player": "player",
-        }
+
+    async def _check():
+        async with user_db() as db:
+            return dict(list((await db.execute(select(UserDB.username, UserDB.role))).all()))
+
+    assert asyncio.run(_check()) == {
+        "operator": "admin",
+        "player": "player",
+    }
 
 
-async def test_promote_user_rejects_unknown_account(user_db):
+def test_promote_user_rejects_unknown_account(user_db):
     from models.game_models import UserDB
 
     result = runner.invoke(app, ["promote-user", "unknown"])
 
     assert result.exit_code == 1, result.output
     assert "User not found" in result.stderr
-    with await user_db() as db:
-        assert (await db.scalar(select(func.count()).select_from(UserDB).where(UserDB.role == "admin")) or 0) == 0
+
+    async def _check():
+        async with user_db() as db:
+            return (await db.scalar(select(func.count()).select_from(UserDB).where(UserDB.role == "admin")) or 0)
+
+    assert asyncio.run(_check()) == 0
 
 
 @pytest.fixture
-async def replay_db(monkeypatch):
+def replay_db(monkeypatch, tmp_path):
     from models.db_models import Base
     from models.game_models import WorldDB
     from models.show_models import MatchDB
     import cli.main as cli_main
 
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as _conn:
-        await _conn.run_sync(Base.metadata.create_all)
+    engine = _make_cli_engine(tmp_path / "replay.db")
     session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
-    async with session_factory() as db:
-        db.add(WorldDB(id="replay-world", name="Replay World"))
-        db.add(MatchDB(id="replay-match", world_id="replay-world"))
-        await db.commit()
+
+    async def _setup():
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with session_factory() as db:
+            db.add(WorldDB(id="replay-world", name="Replay World"))
+            db.add(MatchDB(id="replay-match", world_id="replay-world"))
+            await db.commit()
+
+    asyncio.run(_setup())
     monkeypatch.setattr(cli_main, "_get_db", session_factory)
     yield session_factory
-    await engine.dispose()
+    asyncio.run(engine.dispose())
 
 
 class TestMatchReplay:
-    async def test_events_in_tick_and_id_order(self, replay_db):
+    def test_events_in_tick_and_id_order(self, replay_db):
         from models.show_models import MatchEventDB
 
-        with await replay_db() as db:
-            db.add_all([
-                MatchEventDB(id=3, match_id="replay-match", tick=8,
-                             event_type="finish", description="Winning pinfall."),
-                MatchEventDB(id=2, match_id="replay-match", tick=2,
-                             event_type="move", description="Follow-up suplex."),
-                MatchEventDB(id=1, match_id="replay-match", tick=2,
-                             event_type="move", description="Opening lockup."),
-            ])
-            await db.commit()
+        async def _seed():
+            async with replay_db() as db:
+                db.add_all([
+                    MatchEventDB(id=3, match_id="replay-match", tick=8,
+                                 event_type="finish", description="Winning pinfall."),
+                    MatchEventDB(id=2, match_id="replay-match", tick=2,
+                                 event_type="move", description="Follow-up suplex."),
+                    MatchEventDB(id=1, match_id="replay-match", tick=2,
+                                 event_type="move", description="Opening lockup."),
+                ])
+                await db.commit()
 
+        asyncio.run(_seed())
         result = runner.invoke(app, ["match", "replay-match"])
 
         assert result.exit_code == 0
@@ -161,13 +189,12 @@ class TestMatchReplay:
         assert not result.stdout
 
     def test_query_error_is_not_hidden(self, replay_db, monkeypatch):
-        from sqlalchemy.orm import Session
         from sqlalchemy.exc import OperationalError
 
-        def fail_query(self, *args, **kwargs):
+        async def fail_query(self, *args, **kwargs):
             raise OperationalError("SELECT match_events", {}, RuntimeError("query failed"))
 
-        monkeypatch.setattr(Session, "scalars", fail_query)
+        monkeypatch.setattr(AsyncSession, "scalars", fail_query)
 
         result = runner.invoke(app, ["match", "replay-match"])
 
@@ -177,31 +204,35 @@ class TestMatchReplay:
 
 
 class TestFedRoster:
-    async def test_shows_wrestler_popularity(self, monkeypatch):
+    def test_shows_wrestler_popularity(self, monkeypatch, tmp_path):
         from models.db_models import Base
         from models.game_models import ContractDB, GameFederationDB, GameWrestlerDB, WorldDB
         import cli.main as cli_main
 
-        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-        async with engine.begin() as _conn:
-            await _conn.run_sync(Base.metadata.create_all)
+        engine = _make_cli_engine(tmp_path / "roster.db")
         session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
-        async with session_factory() as db:
-            world = WorldDB(name="Test World")
-            federation = GameFederationDB(id="fed-1", world=world, name="Apex Wrestling")
-            wrestler = GameWrestlerDB(
-                world=world, name="Rook", real_name="Casey Vale", alignment="face", popularity=73,
-            )
-            db.add_all([federation, wrestler])
-            await db.flush()
-            db.add(ContractDB(
-                world_id=world.id, federation=federation, wrestler=wrestler, start_date="2026-01-01",
-            ))
-            await db.commit()
+
+        async def _seed():
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            async with session_factory() as db:
+                world = WorldDB(name="Test World")
+                federation = GameFederationDB(id="fed-1", world=world, name="Apex Wrestling")
+                wrestler = GameWrestlerDB(
+                    world=world, name="Rook", real_name="Casey Vale", alignment="face", popularity=73,
+                )
+                db.add_all([federation, wrestler])
+                await db.flush()
+                db.add(ContractDB(
+                    world_id=world.id, federation=federation, wrestler=wrestler, start_date="2026-01-01",
+                ))
+                await db.commit()
+
+        asyncio.run(_seed())
         monkeypatch.setattr(cli_main, "_get_db", session_factory)
 
         result = runner.invoke(app, ["fed", "roster", "fed-1"], env={"COLUMNS": "100"})
-        await engine.dispose()
+        asyncio.run(engine.dispose())
 
         assert result.exit_code == 0
         assert "Popularity" in result.stdout
@@ -211,15 +242,15 @@ class TestFedRoster:
 
 
 class TestCLIExitCodes:
-    async def test_create_world_before_init(self, monkeypatch):
+    def test_create_world_before_init(self, monkeypatch, tmp_path):
         import cli.main as cli_main
 
-        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        engine = _make_cli_engine(tmp_path / "empty.db")
         monkeypatch.setattr(cli_main, "_get_db", async_sessionmaker(bind=engine, expire_on_commit=False))
         try:
             result = runner.invoke(app, ["world", "create", "Test World"])
         finally:
-            await engine.dispose()
+            asyncio.run(engine.dispose())
 
         assert result.exit_code == 1, result.output
         assert "Error: (sqlite3.OperationalError) no such table: worlds" in result.stderr
@@ -243,12 +274,15 @@ class TestCLIExitCodes:
 
     @pytest.mark.parametrize("args", [["list"], ["status", "markup-world"]], ids=["list", "status"])
     @pytest.mark.parametrize("name", ["API name [/house]", "API name [/house] \\"], ids=["markup", "backslash"])
-    async def test_world_reads_print_name_literally(self, replay_db, monkeypatch, args, name):
+    def test_world_reads_print_name_literally(self, replay_db, monkeypatch, args, name):
         from models.game_models import WorldDB
 
-        with await replay_db() as db:
-            db.add(WorldDB(id="markup-world", name=name))
-            await db.commit()
+        async def _seed():
+            async with replay_db() as db:
+                db.add(WorldDB(id="markup-world", name=name))
+                await db.commit()
+
+        asyncio.run(_seed())
         monkeypatch.setenv("COLUMNS", "100")
 
         result = runner.invoke(app, ["world", *args])
@@ -282,14 +316,17 @@ class TestCLIExitCodes:
         assert "No such file" in result.stderr
 
     @pytest.mark.parametrize("damage", ["truncated", "empty", "header", "checksum", "deflate"])
-    async def test_import_invalid_snapshot(self, replay_db, tmp_path, monkeypatch, damage):
+    def test_import_invalid_snapshot(self, replay_db, tmp_path, monkeypatch, damage):
         from unittest.mock import Mock
         import cli.main as cli_main
         from game_service.snapshot_service import create_snapshot
         from models.game_models import WorldDB
 
-        with await replay_db() as db:
-            data = (await create_snapshot(db, world_id="replay-world"))["data"]
+        async def _snap():
+            async with replay_db() as db:
+                return (await create_snapshot(db, world_id="replay-world"))["data"]
+
+        data = asyncio.run(_snap())
         damaged = {
             "truncated": data[:20],
             "empty": b"",
@@ -299,7 +336,7 @@ class TestCLIExitCodes:
         }
         path = tmp_path / "bad.gz"
         path.write_bytes(damaged[damage])
-        db = await replay_db()
+        db = replay_db()
         rollback = Mock(wraps=db.rollback)
         monkeypatch.setattr(db, "rollback", rollback)
         monkeypatch.setattr(cli_main, "_get_db", lambda: db)
@@ -310,15 +347,22 @@ class TestCLIExitCodes:
         assert f"Invalid or truncated snapshot: {path}" in result.stderr
         assert result.stdout == ""
         rollback.assert_called_once_with()
-        with await replay_db() as check:
-            assert (check.scalar(select(func.count()).select_from(WorldDB)) or 0) == 1
 
-    async def test_import_valid_snapshot(self, replay_db, tmp_path):
+        async def _count():
+            async with replay_db() as check:
+                return (await check.scalar(select(func.count()).select_from(WorldDB)) or 0)
+
+        assert asyncio.run(_count()) == 1
+
+    def test_import_valid_snapshot(self, replay_db, tmp_path):
         from game_service.snapshot_service import create_snapshot
         from models.game_models import WorldDB
 
-        with await replay_db() as db:
-            data = (await create_snapshot(db, world_id="replay-world"))["data"]
+        async def _snap():
+            async with replay_db() as db:
+                return (await create_snapshot(db, world_id="replay-world"))["data"]
+
+        data = asyncio.run(_snap())
         path = tmp_path / "valid.gz"
         path.write_bytes(data)
 
@@ -326,41 +370,49 @@ class TestCLIExitCodes:
 
         assert result.exit_code == 0
         assert "Restored:" in result.stdout
-        with await replay_db() as db:
-            assert (await db.scalar(select(func.count()).select_from(WorldDB)) or 0) == 2
 
-    async def test_import_overwrite_preserves_player_links(self, replay_db, tmp_path):
+        async def _count():
+            async with replay_db() as db:
+                return (await db.scalar(select(func.count()).select_from(WorldDB)) or 0)
+
+        assert asyncio.run(_count()) == 2
+
+    def test_import_overwrite_preserves_player_links(self, replay_db, tmp_path):
         from sqlalchemy import text
         from game_service.snapshot_service import create_snapshot
         from models.game_models import UserDB, PlayerDB, GameFederationDB
 
-        with await replay_db() as db:
-            fed = GameFederationDB(world_id="replay-world", name="CLI Fed", short_name="CF")
-            user = UserDB(email="cli@example.com", username="cli_promoter", password_hash="unused")
-            db.add_all([fed, user])
-            await db.flush()
-            player = PlayerDB(
-                user_id=user.id, world_id="replay-world", player_type="promoter", federation_id=fed.id,
-            )
-            db.add(player)
-            await db.commit()
-            old_fed_id = fed.id
-            player_id = player.id
-            data = (await create_snapshot(db, world_id="replay-world"))["data"]
+        async def _seed_and_snap():
+            async with replay_db() as db:
+                fed = GameFederationDB(world_id="replay-world", name="CLI Fed", short_name="CF")
+                user = UserDB(email="cli@example.com", username="cli_promoter", password_hash="unused")
+                db.add_all([fed, user])
+                await db.flush()
+                player = PlayerDB(
+                    user_id=user.id, world_id="replay-world", player_type="promoter", federation_id=fed.id,
+                )
+                db.add(player)
+                await db.commit()
+                data = (await create_snapshot(db, world_id="replay-world"))["data"]
+                return fed.id, player.id, data
 
+        old_fed_id, player_id, data = asyncio.run(_seed_and_snap())
         path = tmp_path / "backup.gz"
         path.write_bytes(data)
 
-        for _ in range(2):
-            result = runner.invoke(app, ["snapshot", "import", str(path), "--target", "replay-world"])
-            assert result.exit_code == 0
-            assert "Restored:" in result.stdout
-            with await replay_db() as db:
+        async def _verify():
+            async with replay_db() as db:
                 assert (await db.execute(text("PRAGMA foreign_key_check"))).fetchall() == []
                 restored_fed = (await db.scalars(select(GameFederationDB).filter_by(world_id="replay-world"))).one()
                 restored_player = await db.get(PlayerDB, player_id)
                 assert restored_fed.id == old_fed_id
                 assert restored_player.federation_id == restored_fed.id
+
+        for _ in range(2):
+            result = runner.invoke(app, ["snapshot", "import", str(path), "--target", "replay-world"])
+            assert result.exit_code == 0
+            assert "Restored:" in result.stdout
+            asyncio.run(_verify())
 
     def test_export_missing_world(self, replay_db, tmp_path):
         result = runner.invoke(app, [
@@ -386,18 +438,20 @@ class TestCLIExitCodes:
         tick.assert_not_called()
 
     @pytest.mark.parametrize("command", [["world", "advance"], ["sim", "run"]])
-    async def test_positive_days_advance(self, replay_db, command):
+    def test_positive_days_advance(self, replay_db, command):
         from models.game_models import WorldDB
 
-        with await replay_db() as db:
-            previous_tick = (await db.get(WorldDB, "replay-world")).current_tick
+        async def _get_tick():
+            async with replay_db() as db:
+                return (await db.get(WorldDB, "replay-world")).current_tick
+
+        previous_tick = asyncio.run(_get_tick())
 
         result = runner.invoke(app, [*command, "replay-world", "--days", "2"])
 
         assert result.exit_code == 0
         assert "Advanced 2 day(s)" in result.stdout
-        with await replay_db() as db:
-            assert (await db.get(WorldDB, "replay-world")).current_tick == previous_tick + 2
+        assert asyncio.run(_get_tick()) == previous_tick + 2
 
 
 class TestCLIBasics:
@@ -444,25 +498,30 @@ class TestCLIBasics:
 
 
 class TestFedList:
-    async def test_shows_federation_budget(self, monkeypatch):
+    def test_shows_federation_budget(self, monkeypatch, tmp_path):
         from models.db_models import Base
         from models.game_models import WorldDB, GameFederationDB
         import cli.main as cli_main
 
-        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-        async with engine.begin() as _conn:
-            await _conn.run_sync(Base.metadata.create_all)
+        engine = _make_cli_engine(tmp_path / "fedlist.db")
         session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
-        async with session_factory() as db:
-            db.add(WorldDB(id="world-1", name="Test World"))
-            db.add(GameFederationDB(
-                id="fed-1", world_id="world-1", name="Apex Wrestling",
-                budget=437431.41, prestige=72,
-            ))
-            await db.commit()
+
+        async def _seed():
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            async with session_factory() as db:
+                db.add(WorldDB(id="world-1", name="Test World"))
+                db.add(GameFederationDB(
+                    id="fed-1", world_id="world-1", name="Apex Wrestling",
+                    budget=437431.41, prestige=72,
+                ))
+                await db.commit()
+
+        asyncio.run(_seed())
         monkeypatch.setattr(cli_main, "_get_db", session_factory)
 
         result = runner.invoke(app, ["fed", "list", "world-1"])
+        asyncio.run(engine.dispose())
 
         assert result.exit_code == 0
         assert "Apex Wrestling" in result.stdout
@@ -501,7 +560,7 @@ def _parse_cli_usage_examples(docstring: str) -> list[str]:
 
 
 class TestCLIUsageExamples:
-    async def test_every_documented_usage_example_runs(self, monkeypatch):
+    def test_every_documented_usage_example_runs(self, monkeypatch, tmp_path):
         import shlex
         import agent_service.database as db_module
         import cli.main as cli_main
@@ -515,33 +574,40 @@ class TestCLIUsageExamples:
         )
         from models.show_models import MatchDB, MatchEventDB
 
-        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-        async with engine.begin() as _conn:
-            await _conn.run_sync(Base.metadata.create_all)
+        engine = _make_cli_engine(tmp_path / "usage.db")
         session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
-        async with session_factory() as db:
-            db.add(UserDB(username="operator", email="operator@example.test", password_hash="unused"))
-            db.add(WorldDB(id="world-1", name="Demo World"))
-            db.add(GameFederationDB(id="fed-1", world_id="world-1", name="Apex Wrestling"))
-            db.add(GameWrestlerDB(
-                id="wrestler-1", world_id="world-1", name="Rook", real_name="Casey Vale",
-            ))
-            await db.flush()
-            db.add(ContractDB(
-                world_id="world-1",
-                federation_id="fed-1",
-                wrestler_id="wrestler-1",
-                status="active",
-                start_date="2026-01-01",
-            ))
-            db.add(MatchDB(id="match-1", world_id="world-1", match_type="singles"))
-            db.add(MatchEventDB(
-                id=1, match_id="match-1", tick=1, event_type="move", description="Opening lockup.",
-            ))
-            await db.commit()
 
+        async def _seed():
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            async with session_factory() as db:
+                db.add(UserDB(username="operator", email="operator@example.test", password_hash="unused"))
+                db.add(WorldDB(id="world-1", name="Demo World"))
+                db.add(GameFederationDB(id="fed-1", world_id="world-1", name="Apex Wrestling"))
+                db.add(GameWrestlerDB(
+                    id="wrestler-1", world_id="world-1", name="Rook", real_name="Casey Vale",
+                ))
+                await db.flush()
+                db.add(ContractDB(
+                    world_id="world-1",
+                    federation_id="fed-1",
+                    wrestler_id="wrestler-1",
+                    status="active",
+                    start_date="2026-01-01",
+                ))
+                db.add(MatchDB(id="match-1", world_id="world-1", match_type="singles"))
+                db.add(MatchEventDB(
+                    id=1, match_id="match-1", tick=1, event_type="move", description="Opening lockup.",
+                ))
+                await db.commit()
+
+        async def _fake_init_db():
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+
+        asyncio.run(_seed())
         monkeypatch.setattr(cli_main, "_get_db", session_factory)
-        monkeypatch.setattr(db_module, "init_db", lambda: Base.metadata.create_all(engine))
+        monkeypatch.setattr(db_module, "init_db", _fake_init_db)
 
         examples = _parse_cli_usage_examples(cli_main.__doc__ or "")
         assert examples, "No usage examples found in cli.main.__doc__"
@@ -579,5 +645,4 @@ class TestCLIUsageExamples:
                     f"Usage example `llmfed {example}` hit a missing record: {result.stdout}"
                 )
         finally:
-            await engine.dispose()
-
+            asyncio.run(engine.dispose())

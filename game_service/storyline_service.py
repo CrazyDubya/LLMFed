@@ -344,11 +344,11 @@ def has_blowoff_stipulation(match: MatchDB) -> bool:
 
 async def _match_stage(db: AsyncSession, match: MatchDB) -> tuple[bool, bool, str | None]:
     """(is_ppv, is_main_event, show name) for the show a match ran on."""
-    seg = match.segment
-    show = seg.show if seg is not None else None
+    from models.game_models import ShowDB, ShowSegmentDB
+    seg = (await db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.match_id == match.id))).first()
+    show = await db.get(ShowDB, seg.show_id) if seg is not None else None
     if show is None:
         return False, False, None
-    from models.game_models import ShowSegmentDB
     last = (await db.execute(select(ShowSegmentDB.position).where(ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == "match").order_by(ShowSegmentDB.position.desc()))).first()
     is_main = last is not None and seg.position == last[0]
     return show.show_type == "ppv", is_main, show.name
@@ -454,8 +454,8 @@ async def check_match_storyline_triggers(db: AsyncSession, match: MatchDB, game_
         # Seasonal heat multiplier: storylines get a boost during PPV build windows
         try:
             from game_service.ppv_calendar_service import get_next_ppv, is_build_window
-            from models.game_models import ShowDB
-            seg = match.segment
+            from models.game_models import ShowDB, ShowSegmentDB
+            seg = (await db.scalars(select(ShowSegmentDB).where(ShowSegmentDB.match_id == match.id))).first()
             if seg:
                 show = await db.get(ShowDB, seg.show_id)
                 if show:

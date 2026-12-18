@@ -136,7 +136,7 @@ class AutoScheduler:
                     continue
                 try:
                     from game_service.snapshot_service import get_world_lock
-                    with get_world_lock(world.id):
+                    async with get_world_lock(world.id):
                         if advance_jobs.is_busy(world.id):
                             continue
                         ticker = WorldTicker(db, world.id)

@@ -243,7 +243,12 @@ class _World:
 
 
 def _allowed_as_bot(world, monkeypatch, wrap_as_world=False):
-    monkeypatch.setattr(llm_policy, "_load_usage", lambda db, world_id: {})
+    import asyncio
+
+    async def fake_load_usage(db, world_id):
+        return {}
+
+    monkeypatch.setattr(llm_policy, "_load_usage", fake_load_usage)
 
     async def run():
         llm_policy.mark_bot_request()
@@ -253,7 +258,7 @@ def _allowed_as_bot(world, monkeypatch, wrap_as_world=False):
                     return llm_policy.allowed("promo_judge")
             return llm_policy.allowed("promo_judge")
 
-    return contextvars.copy_context().run(run)
+    return contextvars.copy_context().run(lambda: asyncio.run(run()))
 
 
 def test_bot_moves_skip_the_world_ai_by_default(monkeypatch):
@@ -269,7 +274,11 @@ def test_the_day_advancing_is_the_worlds_even_in_a_bot_request(monkeypatch):
 
 async def test_people_are_unaffected(monkeypatch):
     monkeypatch.setenv("LLMFED_USE_LLM", "1")
-    monkeypatch.setattr(llm_policy, "_load_usage", lambda db, world_id: {})
+
+    async def fake_load_usage(db, world_id):
+        return {}
+
+    monkeypatch.setattr(llm_policy, "_load_usage", fake_load_usage)
     async with llm_policy.world_scope(None, _World(bots_use_ai=False)):
         assert llm_policy.allowed("promo_judge") is True
 

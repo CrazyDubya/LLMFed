@@ -230,6 +230,7 @@ async def test_only_completed_regular_market_shows_charge_and_grow(booking_clien
         assert fed.regional_strength == {"Midwest": 100 if has_market_economics else 99.9, "Northeast": 30}
         expected_budget = fed.budget + fed.tv_deal_value + fed.weekly_revenue
         ticker = WorldTicker(db, b.world_id)
+        await ticker._ensure_world()
         ticker.world.current_game_date = "2026-01-18"  # Sunday settlement.
         await ticker._economy_tick()
         assert fed.budget == pytest.approx(expected_budget)
@@ -288,6 +289,7 @@ async def test_slots_alone_do_not_run_or_pay_out_a_show(booking_client):
         await simulate_show(db, show, await db.get(WorldDB, b.world_id), lambda *_: None)
         assert show.is_canceled and not show.is_completed
         assert show.gate_revenue == 0
+        await db.refresh(show, ["segments"])
         assert len(show.segments) == 1 and not show.segments[0].is_completed
 
 
@@ -340,22 +342,22 @@ async def test_tick_cannot_read_card_until_concurrent_slot_fill_commits(booking_
         segment = await book_match(booking, b.show_id, b.world_id, b.wrestler_ids, slot_id=match_slot)
         match_id = segment.match_id
         async with b.sessions() as ticking:
-            connection = ticking.connection()
-            connection.execute(text("PRAGMA busy_timeout = 0"))
+            connection = await ticking.connection()
+            await connection.execute(text("PRAGMA busy_timeout = 0"))
             statements = []
 
-            @event.listens_for(connection, "before_cursor_execute")
+            @event.listens_for(connection._proxied, "before_cursor_execute")
             def capture_statement(conn, cursor, statement, parameters, context, executemany):
                 statements.append(statement)
 
             with pytest.raises(OperationalError, match="database is locked"):
                 await WorldTicker(ticking, b.world_id)._simulate_shows("2026-01-04", "2026-01-05")
             assert not any("FROM show_segments" in statement for statement in statements)
-            ticking.rollback()
+            await ticking.rollback()
 
     async with b.sessions.begin() as ticking:
         await WorldTicker(ticking, b.world_id)._simulate_shows("2026-01-04", "2026-01-05")
-        assert ticking.get(MatchDB, match_id).is_completed
+        assert (await ticking.get(MatchDB, match_id)).is_completed
 
 
 @pytest.mark.parametrize(
@@ -538,9 +540,11 @@ async def test_tick_skips_title_match_after_booked_entrant_retires(booking_clien
     assert segment["rating"] is None
     async with b.sessions() as db:
         title = await db.get(ChampionshipDB, title_id)
+        await db.refresh(title, ["history"])
         assert title.current_holder_id is None
         assert title.history == []
         match = await db.get(MatchDB, match_id)
+        await db.refresh(match, ["participants"])
         assert all(not p.is_winner and p.performance_rating is None for p in match.participants)
 
 
@@ -578,6 +582,7 @@ async def test_tick_runs_show_booked_for_current_game_date(booking_client):
     assert card["segments"][0]["is_completed"]
     async with b.sessions() as db:
         title = await db.get(ChampionshipDB, title_id)
+        await db.refresh(title, ["history"])
         assert [reign.reign_start for reign in title.history] == [show["game_date"]]
         histories = list((await db.scalars(select(WrestlerHistoryDB).where(WrestlerHistoryDB.wrestler_id.in_(b.wrestler_ids), WrestlerHistoryDB.event_type.in_(("match_win", "match_loss"))))).all())
         assert sorted((entry.event_type, entry.game_date) for entry in histories) == [
@@ -826,7 +831,9 @@ async def test_tag_match_simulates_both_pairs(booking_client, monkeypatch, legac
     match_id = response.json()["match_id"]
     if legacy_booking:
         async with b.sessions.begin() as db:
-            for participant in (await db.get(MatchDB, match_id)).participants:
+            m = await db.get(MatchDB, match_id)
+            await db.refresh(m, ["participants"])
+            for participant in m.participants:
                 participant.team = wrestlers.index(participant.wrestler_id)
 
     rng = random.Random(0)
@@ -841,7 +848,9 @@ async def test_tag_match_simulates_both_pairs(booking_client, monkeypatch, legac
     assert actors == set(wrestlers), f"Expected 4 competitors in play-by-play, got {len(actors)}"
 
     async with b.sessions() as db:
-        teams = {p.wrestler_id: p.team for p in (await db.get(MatchDB, match_id)).participants}
+        m = await db.get(MatchDB, match_id)
+        await db.refresh(m, ["participants"])
+        teams = {p.wrestler_id: p.team for p in m.participants}
     assert teams == dict(zip(wrestlers, [0, 0, 1, 1]))
 
 
@@ -862,6 +871,7 @@ async def test_tag_match_result_credits_both_partners(booking_client, monkeypatc
 
     async with b.sessions() as db:
         match = await db.get(MatchDB, response.json()["match_id"])
+        await db.refresh(match, ["participants"])
         assert match.is_completed
         winning_team = next(p.team for p in match.participants if p.wrestler_id == match.winner_id)
         expected = {p.wrestler_id: p.team == winning_team for p in match.participants}
@@ -932,6 +942,7 @@ async def test_book_match_enforces_standard_format_counts(booking_client, match_
         matches = list((await db.scalars(select(MatchDB))).all())
         if status == 201:
             match, = matches
+            await db.refresh(match, ["participants"])
             assert match.match_type == match_type
             assert {p.wrestler_id for p in match.participants} == set(participant_ids)
         else:
@@ -1320,7 +1331,7 @@ async def test_remove_match_then_tick_runs_only_remaining_bout(booking_client):
         assert await db.get(ShowSegmentDB, removed["id"]) is None
         assert await db.get(MatchDB, removed["match_id"]) is None
         assert (await db.scalar(select(func.count()).select_from(MatchParticipantDB).filter_by(match_id=removed["match_id"])) or 0) == 0
-        assert all((await db.get(GameWrestlerDB, w)).win_streak == 0 for w in b.wrestler_ids)
+        assert all([(await db.get(GameWrestlerDB, w)).win_streak == 0 for w in b.wrestler_ids])
 
 
 async def test_remove_promo_leaves_other_show_and_preserves_empty_show_cancellation(booking_client):

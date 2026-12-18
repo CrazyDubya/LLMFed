@@ -319,7 +319,7 @@ class RingsideManagers:
             return None, None
 
         if bond.manager_id not in self._managers:
-            self._managers[bond.manager_id] = await self.db.get(ManagerDB, bond.manager_id)
+            self._managers[bond.manager_id] = (await self.db.scalars(select(ManagerDB).where(ManagerDB.id == bond.manager_id))).first()
         return bond, self._managers[bond.manager_id]
 
 

@@ -23,6 +23,7 @@ from game_service import invite_service
 from models.core_models import PlayerDB, WorldDB, WorldStateDB
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 MODE_KEY = "tick_mode"
 HOST, READY = "host", "ready"
@@ -52,7 +53,7 @@ def may_advance(world: WorldDB, user_id: str, is_admin: bool = False) -> bool:
 
 async def voters(db: AsyncSession, world_id: str) -> list[PlayerDB]:
     """The players whose readiness counts."""
-    return list((await db.scalars(select(PlayerDB).where(PlayerDB.world_id == world_id, PlayerDB.is_active).order_by(PlayerDB.created_at, PlayerDB.id))).all())
+    return list((await db.scalars(select(PlayerDB).options(selectinload(PlayerDB.federation), selectinload(PlayerDB.wrestler)).where(PlayerDB.world_id == world_id, PlayerDB.is_active).order_by(PlayerDB.created_at, PlayerDB.id))).all())
 
 
 async def _state_row(db: AsyncSession, world_id: str) -> WorldStateDB | None:

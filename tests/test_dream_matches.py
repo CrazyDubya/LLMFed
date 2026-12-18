@@ -112,7 +112,7 @@ async def test_a_checkpoint_brings_them_as_they_were(db):
     ])
     assert {e["name"] for e in row.entrants} == {"Ace", "Ace the Great"}
     assert row.entrants[0]["snapshot_id"] == snap.id
-    _row, stats = (await dreams._open(db, "u1", f"snapshot:{snap.id}")).load(db, "ace")
+    _row, stats = await (await dreams._open(db, "u1", f"snapshot:{snap.id}")).load(db, "ace")
     assert stats["power"] == 55
 
 

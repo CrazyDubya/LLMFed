@@ -236,11 +236,11 @@ async def test_booked_request_is_consumed_before_later_show(match_client, monkey
                               start_date="2026-01-01") for wid in ["middle-low", "middle-high"])
 
     async def has_requested_pair(db, show):
+        await db.refresh(show, ["segments"])
         for segment in show.segments:
             if not segment.match_id:
                 continue
-            match = segment.match
-            ids = {p.wrestler_id for p in await db.scalars(select(MatchParticipantDB).filter_by(match_id=match.id))}
+            ids = {p.wrestler_id for p in await db.scalars(select(MatchParticipantDB).filter_by(match_id=segment.match_id))}
             if ids == {"wrestler", "opponent"}:
                 return True
         return False
@@ -310,6 +310,7 @@ async def test_open_challenge_waits_for_injured_opponent(match_client, monkeypat
     async def show_matches(db, date):
         show = (await db.scalars(select(ShowDB).filter_by(world_id="world", game_date=date))).one()
         assert show.is_completed
+        await db.refresh(show, ["segments"])
         return [{p.wrestler_id for p in await db.scalars(select(MatchParticipantDB).filter_by(match_id=segment.match_id))}
                 for segment in show.segments if segment.match_id]
 

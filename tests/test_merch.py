@@ -202,7 +202,7 @@ async def test_a_played_show_pays_the_roster_out_of_the_promotions_take(db):
     from game_service import show_service
     from game_service.show_simulation_service import simulate_show
     from tests.test_fan_voice import _quiet, _world as played_world
-    world, fed, _title, roster = played_world(db)
+    world, fed, _title, roster = await played_world(db)
     show = await show_service.create_show(db, world.id, fed.id, "Live TV", game_date=world.current_game_date)
     await show_service.book_match(db, show.id, world.id, [w.id for w in roster[:2]])
     await db.flush()

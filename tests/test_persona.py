@@ -539,8 +539,8 @@ async def test_friday_persona_sees_lazy_backstories_and_new_events(db_session, w
     generate_backstory = persona_service.generate_backstory
     initial_stability = {}
 
-    def record_backstory(db, w):
-        row = generate_backstory(db, w)
+    async def record_backstory(db, w):
+        row = await generate_backstory(db, w)
         initial_stability[w.id] = row.personal_life_stability
         return row
 

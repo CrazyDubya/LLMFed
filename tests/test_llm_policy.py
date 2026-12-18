@@ -81,6 +81,7 @@ async def test_set_settings_reassigns_world_config(db, world):
     llm_policy.set_settings(world, {"mode": "full", "daily_budget_usd": 1})
     await db.commit()
     db.expire_all()
+    await db.refresh(world)
     assert world.world_config["difficulty"] == "hard"
     assert world.world_config["llm"]["mode"] == "full"
     assert world.world_config["llm"]["daily_budget_usd"] == 1.0

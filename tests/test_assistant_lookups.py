@@ -28,7 +28,7 @@ def test_new_topics_are_picked_from_the_question():
 async def test_naming_two_wrestlers_looks_up_each_and_their_history(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
-    _staff(sessions, wid, fid)
+    await _staff(sessions, wid, fid)
     own, _ = await _own_and_rival(sessions, wid, fid)
     a, b = own[0], own[1]
 
@@ -45,7 +45,7 @@ async def test_naming_two_wrestlers_looks_up_each_and_their_history(api):  # noq
 async def test_head_to_head_counts_completed_matches(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
-    _staff(sessions, wid, fid)
+    await _staff(sessions, wid, fid)
     own, _ = await _own_and_rival(sessions, wid, fid)
     async with sessions.begin() as db:
         a = (await db.scalars(select(GameWrestlerDB).filter_by(world_id=wid, name=own[0]))).one()
@@ -71,7 +71,7 @@ async def test_head_to_head_counts_completed_matches(api):  # noqa: F811
 async def test_a_rivals_wrestler_shows_only_public_facts(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
-    _staff(sessions, wid, fid)
+    await _staff(sessions, wid, fid)
     _, rival = await _own_and_rival(sessions, wid, fid)
     name = rival[0][0]
     body = _ask(as_user, fid, f"Tell me about {name}").json()
@@ -84,7 +84,7 @@ async def test_a_rivals_wrestler_shows_only_public_facts(api):  # noqa: F811
 async def test_rivals_question_reads_the_other_promotions_and_skips_the_books(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
-    _staff(sessions, wid, fid)
+    await _staff(sessions, wid, fid)
     _, rival = await _own_and_rival(sessions, wid, fid)
     body = _ask(as_user, fid, "How are we doing against the competition?").json()
     assert body["topics"] == ["rivals"]
@@ -122,7 +122,7 @@ async def test_fans_lookup_reads_reviews_and_crowd_reactions(api):  # noqa: F811
 async def test_the_ai_picks_from_the_menu_and_only_real_names_survive(api, monkeypatch):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
-    _staff(sessions, wid, fid)
+    await _staff(sessions, wid, fid)
     own, _ = await _own_and_rival(sessions, wid, fid)
     async with sessions() as db:
         title = (await db.scalars(select(ChampionshipDB).filter_by(federation_id=fid))).first()
@@ -153,7 +153,7 @@ async def test_the_ai_picks_from_the_menu_and_only_real_names_survive(api, monke
 async def test_parse_picks_drops_unknown_tools_and_names(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
-    _staff(sessions, wid, fid)
+    await _staff(sessions, wid, fid)
     own, _ = await _own_and_rival(sessions, wid, fid)
     async with sessions() as db:
         world = await db.get(WorldDB, wid)
@@ -167,7 +167,7 @@ async def test_parse_picks_drops_unknown_tools_and_names(api):  # noqa: F811
 async def test_lookups_stay_capped(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
-    _staff(sessions, wid, fid)
+    await _staff(sessions, wid, fid)
     own, _ = await _own_and_rival(sessions, wid, fid)
     body = _ask(as_user, fid, " ".join(own[:6]) + " and the fans, the rivals, the history").json()
     assert len(body["lookups"]) == assistant_lookups.MAX_LOOKUPS
@@ -176,7 +176,7 @@ async def test_lookups_stay_capped(api):  # noqa: F811
 async def test_a_question_only_about_a_wrestler_skips_the_books(api):  # noqa: F811
     as_user, sessions = api
     wid, fid = _world(as_user)
-    _staff(sessions, wid, fid)
+    await _staff(sessions, wid, fid)
     own, _ = await _own_and_rival(sessions, wid, fid)
     body = _ask(as_user, fid, f"Tell me about {own[0]}").json()
     assert [x["tool"] for x in body["lookups"]] == ["wrestler"]

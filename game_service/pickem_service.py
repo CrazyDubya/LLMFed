@@ -12,6 +12,7 @@ from typing import Dict, List, Optional
 
 from sqlalchemy import func, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from core_engine import match_rules
 from models.core_models import PlayerDB, UserDB
@@ -30,7 +31,12 @@ class PickemError(ValueError):
 
 
 async def _competitors(db: AsyncSession, match_id: str) -> List[MatchParticipantDB]:
-    return list((await db.scalars(select(MatchParticipantDB).where(MatchParticipantDB.match_id == match_id, MatchParticipantDB.role == "competitor").order_by(MatchParticipantDB.id))).all())
+    return list((await db.scalars(
+        select(MatchParticipantDB)
+        .options(selectinload(MatchParticipantDB.match).selectinload(MatchDB.participants))
+        .where(MatchParticipantDB.match_id == match_id, MatchParticipantDB.role == "competitor")
+        .order_by(MatchParticipantDB.id)
+    )).all())
 
 
 def _sides(match: MatchDB, competitors: List[MatchParticipantDB]) -> List[List[MatchParticipantDB]]:

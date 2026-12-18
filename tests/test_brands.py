@@ -6,6 +6,7 @@ import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
+from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from agent_service.database import get_db
 from api_gateway.main import app
@@ -15,8 +16,8 @@ from game_service import show_service
 from game_service.world_service import _generate_npc_wrestler, create_world, get_free_agents
 from models.ids import stable_key
 from models.game_models import (
-    Base, BrandDraftDB, BrandRosterDB, ContractDB, GameFederationDB, PlayerDB, ShowDB,
-    TagTeamDB, UserDB,
+    Base, BrandDraftDB, BrandRosterDB, ContractDB, GameFederationDB, MatchDB, PlayerDB, ShowDB,
+    ShowSegmentDB, TagTeamDB, UserDB,
 )
 
 PLAN = [{"name": "Red", "show_name": "Monday Mayhem", "show_day": 0},
@@ -134,7 +135,12 @@ async def test_the_ai_booker_and_draft_my_card_stay_on_brand(db):
                                     brand_id=red.id)
     await show_service.npc_book_card(db, show)
     await db.flush()
-    used = {p.wrestler_id for seg in show.segments if seg.match for p in seg.match.participants}
+    segs = (await db.scalars(
+        select(ShowSegmentDB)
+        .where(ShowSegmentDB.show_id == show.id)
+        .options(selectinload(ShowSegmentDB.match).selectinload(MatchDB.participants))
+    )).all()
+    used = {p.wrestler_id for seg in segs if seg.match for p in seg.match.participants}
     assert used and used <= allowed
 
 
@@ -148,7 +154,7 @@ async def test_moves_trades_and_protection_wait_for_draft_week(db):
                  lambda: brands.trade(db, world, fed.id, r0, b0),
                  lambda: brands.protect(db, world, fed.id, r0, True)):
         with pytest.raises(ValueError, match="draft week"):
-            call()
+            await call()
 
     db.add(BrandDraftDB(world_id=world.id, federation_id=fed.id, year=2026, status="open",
                         opened_date=world.current_game_date, draft_date="2026-04-15", picks=[], trades=[]))

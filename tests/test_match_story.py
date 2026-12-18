@@ -158,19 +158,19 @@ def test_multi_person_matches_have_no_story():
 
 
 async def test_stakes_come_from_the_feud_between_the_two(db):
-    _, match, ace, brute = _setup(db)   # climax feud, main event
+    _, match, ace, brute = await _setup(db)   # climax feud, main event
     cast = [SimpleNamespace(wrestler_id=ace.id), SimpleNamespace(wrestler_id=brute.id)]
     assert await _story_stakes(db, match, cast) == story.BLOWOFF
 
 
 async def test_an_early_card_feud_match_keeps_it_going(db):
-    _, match, ace, brute = _setup(db, status="active", main_event=False, segments=3)
+    _, match, ace, brute = await _setup(db, status="active", main_event=False, segments=3)
     cast = [SimpleNamespace(wrestler_id=ace.id), SimpleNamespace(wrestler_id=brute.id)]
     assert await _story_stakes(db, match, cast) == story.FEUD
 
 
 async def test_no_feud_no_stakes(db):
-    _, match, ace, brute = _setup(db, stype="alliance")
+    _, match, ace, brute = await _setup(db, stype="alliance")
     cast = [SimpleNamespace(wrestler_id=ace.id), SimpleNamespace(wrestler_id=brute.id)]
     assert await _story_stakes(db, match, cast) is None
     assert await _story_stakes(db, match, cast + [SimpleNamespace(wrestler_id="x")]) is None

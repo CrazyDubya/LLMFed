@@ -27,7 +27,7 @@ from game_service.persona_service import ARCHETYPE_VOICE_STYLES, ARCHETYPES, get
 from models.game_models import (
     CareerMoveDB, CareerProfileDB, ChampionshipHistoryDB, ContractDB, GameFederationDB,
     GameWrestlerDB, GimmickHistoryDB, MatchDB, MatchParticipantDB, PlayerDB, ShowDB,
-    ShowSegmentDB, SocialMediaPostDB, WorldDB, WrestlerStatsDB,
+    ShowSegmentDB, SocialMediaPostDB, WorldDB, WrestlerBackstoryDB, WrestlerStatsDB,
 )
 from models.ids import stable_key
 from sqlalchemy import func, select
@@ -176,9 +176,9 @@ def booker_score(world: WorldDB, w: GameWrestlerDB, current: Optional[GimmickHis
     return _clamp(score)
 
 
-def _apply_pitch(db: AsyncSession, world: WorldDB, w: GameWrestlerDB, detail: dict) -> None:
+async def _apply_pitch(db: AsyncSession, world: WorldDB, w: GameWrestlerDB, detail: dict) -> None:
     today = world.current_game_date
-    current = get_active_gimmick(db, w.id)
+    current = await get_active_gimmick(db, w.id)
     if current is not None:
         current.is_active = False
         current.end_date = today
@@ -219,16 +219,16 @@ async def pitch(db: AsyncSession, world: WorldDB, wrestler_id: str, gimmick_name
     if await _promoter(db, world.id, fed_id) is not None:
         return await _move(db, world, w, "pitch", "With the promoter.", detail, "pending", fed_id)
     if fed_id is None:
-        _apply_pitch(db, world, w, detail)
+        await _apply_pitch(db, world, w, detail)
         outcome = f"As a free agent, you're now {name}."
         m = await _move(db, world, w, "pitch", outcome, detail, "approved", None)
     else:
-        score = booker_score(world, w, get_active_gimmick(db, w.id))
+        score = booker_score(world, w, await get_active_gimmick(db, w.id))
         detail["booker_score"] = score
         fed = await db.get(GameFederationDB, fed_id)
         fed_name = fed.name if fed else "the promotion"
         if score >= APPROVE_AT:
-            _apply_pitch(db, world, w, detail)
+            await _apply_pitch(db, world, w, detail)
             m = await _move(db, world, w, "pitch", f"The {fed_name} booker loved it. You debut as {name}.",
                       detail, "approved", fed_id)
         else:
@@ -266,7 +266,7 @@ async def decide_pitch(db: AsyncSession, world: WorldDB, federation_id: str, mov
     note_text = (note or "").strip()[:300]
     m.decided_date = world.current_game_date
     if approve:
-        _apply_pitch(db, world, w, m.detail)
+        await _apply_pitch(db, world, w, m.detail)
         m.status = "approved"
         m.outcome = "Approved by the promoter." + (f" {note_text}" if note_text else "")
         log_event("character_change", f"{w.name} has a new character: {m.detail['gimmick_name']}.",
@@ -384,7 +384,8 @@ async def side_gig(db: AsyncSession, world: WorldDB, wrestler_id: str, kind: str
             outcome += ", and +1 psychology"
     w.popularity = _clamp((w.popularity or 50) + pop)
     w.condition = _clamp((w.condition or 100) + gig["condition"])
-    if (w.backstory and (w.backstory.wrestling_motivation or "") == "money"):
+    backstory = (await db.scalars(select(WrestlerBackstoryDB).where(WrestlerBackstoryDB.wrestler_id == w.id))).first()
+    if backstory and (backstory.wrestling_motivation or "") == "money":
         w.morale = _clamp((w.morale or 50) + 2)
     p.side_earnings = (p.side_earnings or 0) + money
     outcome += f". Popularity {pop:+d}."
@@ -525,7 +526,7 @@ async def view(db: AsyncSession, world: WorldDB, wrestler_id: str) -> dict:
     w = await _wrestler(db, world, wrestler_id)
     p = (await db.scalars(select(CareerProfileDB).where(CareerProfileDB.wrestler_id == w.id))).first()
     today = world.current_game_date
-    current = get_active_gimmick(db, w.id)
+    current = await get_active_gimmick(db, w.id)
     history = list((await db.scalars(select(GimmickHistoryDB).where(GimmickHistoryDB.wrestler_id == w.id).order_by(GimmickHistoryDB.start_date.desc()).limit(8))).all())
     moves = list((await db.scalars(select(CareerMoveDB).where(CareerMoveDB.wrestler_id == w.id).order_by(CareerMoveDB.move_date.desc(), CareerMoveDB.created_at.desc()).limit(12))).all())
     fed_id = await _federation_id(db, w.id)

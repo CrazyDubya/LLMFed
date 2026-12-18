@@ -54,7 +54,7 @@ async def _act(db: AsyncSession, renewal: ContractRenewalDB, move: Callable, *ar
     world = await db.get(WorldDB, renewal.world_id)
     try:
         async with llm_policy.world_scope(db, world):
-            move(db, renewal, *args, world.current_game_date, _logger(db, world))
+            await move(db, renewal, *args, world.current_game_date, _logger(db, world))
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
     await db.commit()

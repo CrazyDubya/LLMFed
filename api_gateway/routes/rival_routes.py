@@ -45,7 +45,7 @@ async def _mine(db: AsyncSession, user: TokenData, world_id: str) -> Tuple[World
 
 
 async def _act(db: AsyncSession, world: WorldDB, fed: str, fn: Callable[[], Any]) -> Dict[str, Any]:
-    with get_world_lock(world.id):
+    async with get_world_lock(world.id):
         try:
             # Share the tick's database lock, including across server workers.
             world = await lock_world_for_tick(db, world.id)

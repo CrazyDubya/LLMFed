@@ -18,6 +18,7 @@ import re
 from typing import Any, Dict, List, Tuple
 
 import pytest
+import pytest_asyncio
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -160,7 +161,7 @@ class World:
         return response.json() if response.content else None
 
 
-@pytest.fixture(scope="module")
+@pytest_asyncio.fixture(scope="module", loop_scope="module")
 async def world():
     engine = make_test_async_engine()
     async with engine.begin() as _conn:

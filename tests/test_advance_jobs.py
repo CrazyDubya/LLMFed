@@ -1,6 +1,7 @@
 """Day advances as background jobs: start, progress, stop, and the locks around them."""
 
 from sqlalchemy.ext.asyncio import create_async_engine
+import asyncio
 import threading
 
 import pytest
@@ -119,10 +120,10 @@ def held_days(monkeypatch):
     started = threading.Event()
     real = advance_routes._advance_one_day
 
-    def advance(sessions, world_id):
+    async def advance(sessions, world_id):
         started.set()
-        assert release.acquire(timeout=30)
-        return real(sessions, world_id)
+        assert await asyncio.to_thread(release.acquire, timeout=30)
+        return await real(sessions, world_id)
 
     monkeypatch.setattr(advance_routes, "_advance_one_day", advance)
     return release, started
@@ -333,10 +334,10 @@ async def test_the_auto_scheduler_leaves_an_advancing_world_alone(api, monkeypat
     scheduler = auto_scheduler_module.AutoScheduler()
 
     advance_jobs.start(world_id, HOST, 1, "2026-01-01")
-    assert world_id not in scheduler._tick_worlds_sync()
+    assert world_id not in await scheduler._tick_worlds()
     assert (await _world(sessions, world_id))[0] == tick
     advance_jobs.current(world_id).finish(advance_jobs.DONE)
-    assert world_id in scheduler._tick_worlds_sync()
+    assert world_id in await scheduler._tick_worlds()
 
 
 async def _add_ppv(sessions, world_id, name="Summer Siege", scheduled_date="2026-01-06"):
@@ -371,15 +372,15 @@ async def test_to_next_ppv_waits_for_inflight_tick_instead_of_overshooting_ppv(a
     real_world_and_player = advance_routes._world_and_player
     first_call = {"done": False}
 
-    def slow_first_tick(self, days=1):
+    async def slow_first_tick(self, days=1):
         if not first_call["done"]:
             first_call["done"] = True
             tick_in_lock.set()
-            assert allow_tick_finish.wait(10)
-        return real_tick(self, days)
+            assert await asyncio.to_thread(allow_tick_finish.wait, 10)
+        return await real_tick(self, days)
 
-    def track_start_entry(db, wid, user):
-        result = real_world_and_player(db, wid, user)
+    async def track_start_entry(db, wid, user):
+        result = await real_world_and_player(db, wid, user)
         start_entered.set()
         return result
 
@@ -430,19 +431,24 @@ async def test_inline_tick_rechecks_busy_under_world_lock(api, held_days, monkey
     world_id = _solo_world(as_user)
     ppv_id = await _add_ppv(sessions, world_id, scheduled_date="2026-01-06")
 
-    real_may_advance = world_routes.turn_service.may_advance
+    real_get_world = world_routes.get_world
     injected = {"done": False}
 
-    def start_advance_before_lock(world, user_id, is_admin=False):
-        allowed = real_may_advance(world, user_id, is_admin)
+    async def start_advance_before_lock(db, wid):
+        world = await real_get_world(db, wid)
         if not injected["done"]:
             injected["done"] = True
-            resp = as_user(HOST).post(f"/game/worlds/{world_id}/advance", json={"until": "next_ppv"})
-            assert resp.status_code == 202, resp.text
-            assert started.wait(10)
-        return allowed
+            async with sessions() as adv_db:
+                await advance_routes.api_start_advance(
+                    world_id,
+                    advance_routes.AdvanceRequest(until="next_ppv"),
+                    TokenData(user_id=HOST),
+                    adv_db,
+                )
+            assert await asyncio.to_thread(started.wait, 10)
+        return world
 
-    monkeypatch.setattr(world_routes.turn_service, "may_advance", start_advance_before_lock)
+    monkeypatch.setattr(world_routes, "get_world", start_advance_before_lock)
 
     tick_resp = as_user(HOST).post(f"/game/worlds/{world_id}/tick")
     for _ in range(4):
@@ -476,7 +482,7 @@ async def test_auto_scheduler_rechecks_busy_under_world_lock(api, monkeypatch):
 
     monkeypatch.setattr(turn_service, "is_shared", claim_before_lock)
 
-    results = scheduler._tick_worlds_sync()
+    results = await scheduler._tick_worlds()
     assert world_id not in results
     assert (await _world(sessions, world_id))[0] == tick
 

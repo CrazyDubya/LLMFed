@@ -27,10 +27,10 @@ async def history_client(tmp_path, monkeypatch):
         await _conn.run_sync(Base.metadata.create_all)
     async with sessions.begin() as db:
         db.add(UserDB(id="viewer", username="viewer", email="viewer@example.test", password_hash="unused"))
-        _create_world(db)
-        fed = _create_fed(db)
-        ivy = _create_wrestler(db, name="Ivy Steel")
-        nova = _create_wrestler(db, name="Nova Reyes")
+        await _create_world(db)
+        fed = await _create_fed(db)
+        ivy = await _create_wrestler(db, name="Ivy Steel")
+        nova = await _create_wrestler(db, name="Nova Reyes")
         world = ChampionshipDB(
             id="world-title", world_id="world1", federation_id=fed.id, name="World Championship",
             current_holder_id=ivy.id, current_reign_start="2026-01-01", defenses=0,
@@ -43,7 +43,7 @@ async def history_client(tmp_path, monkeypatch):
         ))
         await db.flush()
         for game_date, winner in (("2026-01-08", ivy), ("2026-01-15", nova), ("2026-01-22", nova)):
-            match = _create_completed_match(
+            match = await _create_completed_match(
                 db, "world1", ivy.id, nova.id, winner.id,
                 is_title_match=True, championship_id=world.id,
             )

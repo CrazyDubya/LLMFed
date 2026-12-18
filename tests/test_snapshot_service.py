@@ -170,16 +170,18 @@ class TestRestoreSnapshot:
             snapshot_id = None
             snapshot = await create_snapshot(db_session, world_with_data.id)
             result = await restore_snapshot(db_session, snapshot["data"])
+        world_id = world_with_data.id
+        old_wrestler_ids = {w.id for w in wrestlers}
         db_session.expire_all()
         branch_id = result["world_id"]
         branch = await db_session.get(WorldDB, branch_id)
         branch_config = dict(branch.world_config)
         lineage = branch_config.pop("lineage")
-        assert lineage["origin_world_id"] == world_with_data.id
+        assert lineage["origin_world_id"] == world_id
         assert lineage["snapshot_id"] == snapshot_id
         new_ids = {w.name: w.id for w in await db_session.scalars(select(GameWrestlerDB).filter_by(world_id=branch_id))}
         new_fed = (await db_session.scalars(select(GameFederationDB).filter_by(world_id=branch_id))).one()
-        assert set(new_ids.values()).isdisjoint(w.id for w in wrestlers)
+        assert set(new_ids.values()).isdisjoint(old_wrestler_ids)
         assert branch_config == {
             **config,
             "pending_match_requests": [{**config["pending_match_requests"][0],
@@ -188,7 +190,7 @@ class TestRestoreSnapshot:
             "last_match_request_dates": {new_ids["A"]: "2026-01-01"},
             "nested": {**config["nested"], "world_id": branch_id},
         }
-        assert (await db_session.get(WorldDB, world_with_data.id)).world_config == config
+        assert (await db_session.get(WorldDB, world_id)).world_config == config
 
     async def test_branch_remaps_booking_vision_json(self, db_session, world_with_data):
         from models.game_models import BookingVisionDB, GameFederationDB, GameWrestlerDB
@@ -299,10 +301,12 @@ class TestRestoreSnapshot:
         assert restored_fed.id == old_fed_id
         assert restored_wrestler.id == old_wrestler_id
 
+        restored_fed_id = restored_fed.id
+        restored_wrestler_id = restored_wrestler.id
         db_session.expire_all()
-        assert (await db_session.get(PlayerDB, promoter_id)).federation_id == restored_fed.id
+        assert (await db_session.get(PlayerDB, promoter_id)).federation_id == restored_fed_id
         assert (await db_session.get(PlayerDB, promoter_id)).wrestler_id is None
-        assert (await db_session.get(PlayerDB, wrestler_player_id)).wrestler_id == restored_wrestler.id
+        assert (await db_session.get(PlayerDB, wrestler_player_id)).wrestler_id == restored_wrestler_id
         assert (await db_session.get(PlayerDB, wrestler_player_id)).federation_id is None
         assert (await db_session.get(PlayerDB, late_player_id)).federation_id is None
         assert (await db_session.get(PlayerDB, other_player_id)).federation_id == other_fed_id
@@ -617,11 +621,13 @@ class TestDatabaseCheckpoints:
         assert w_branch_feds["Player Fed"].is_npc is True
 
         # Original world & players are completely untouched.
+        fed_a_id, wrestler_b_id = fed_a.id, wrestler_b.id
+        promoter_id, wrestler_player_id = promoter.id, wrestler_player.id
         db_session.expire_all()
-        assert (await db_session.get(GameFederationDB, fed_a.id)).is_npc is False
-        assert (await db_session.get(GameWrestlerDB, wrestler_b.id)).is_npc is False
-        assert (await db_session.get(PlayerDB, promoter.id)).federation_id == fed_a.id
-        assert (await db_session.get(PlayerDB, wrestler_player.id)).wrestler_id == wrestler_b.id
+        assert (await db_session.get(GameFederationDB, fed_a_id)).is_npc is False
+        assert (await db_session.get(GameWrestlerDB, wrestler_b_id)).is_npc is False
+        assert (await db_session.get(PlayerDB, promoter_id)).federation_id == fed_a_id
+        assert (await db_session.get(PlayerDB, wrestler_player_id)).wrestler_id == wrestler_b_id
 
     async def test_save_snapshot_enforces_per_world_quota(self, db_session, world_with_data):
         from game_service.snapshot_service import (

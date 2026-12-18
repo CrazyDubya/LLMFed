@@ -23,7 +23,7 @@ async def _seed(db, seed=17):
     world = await create_world(db, "Play", world_config={"seed": seed, "intergender": True})
     await db.flush()
     feds = list((await db.scalars(select(GameFederationDB).filter_by(world_id=world.id).order_by(GameFederationDB.id))).all())
-    home = next(f for f in feds if len(await intent_service.roster(db, world.id, f.id)) >= 4)
+    home = await anext(f for f in feds if len(await intent_service.roster(db, world.id, f.id)) >= 4)
     roster = await intent_service.roster(db, world.id, home.id)
     star, foe = roster[0], roster[1]
     for uid in ("u-star", "u-other", "u-out"):

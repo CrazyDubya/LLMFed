@@ -50,7 +50,7 @@ def _train(stat):
 
 @pytest.mark.parametrize("stat", INVALID_STATS)
 async def test_validate_rejects_untrainable_stat(train_db, stat):
-    with await train_db() as db:
+    async with train_db() as db:
         handler = PlayerActionHandler(db, await db.get(WorldDB, "w"), lambda *a: None)
         with pytest.raises(ValueError, match="^Invalid trainable stat$"):
             await handler.validate(_train(stat))
@@ -60,7 +60,7 @@ async def test_validate_rejects_untrainable_stat(train_db, stat):
 
 @pytest.mark.parametrize("stat", VISIBLE_STATS)
 async def test_every_trainable_stat_trains(train_db, stat):
-    with await train_db() as db:
+    async with train_db() as db:
         handler = PlayerActionHandler(db, await db.get(WorldDB, "w"), lambda *a: None)
         result = await handler.execute(_train(stat))
         assert result["stat"] == stat
@@ -69,7 +69,7 @@ async def test_every_trainable_stat_trains(train_db, stat):
 
 
 async def test_stat_defaults_to_stamina(train_db):
-    with await train_db() as db:
+    async with train_db() as db:
         handler = PlayerActionHandler(db, await db.get(WorldDB, "w"), lambda *a: None)
         action = PlayerActionDB(world_id="w", player_id="p", action_type="train", action_data={"wrestler_id": "wr"})
         assert (await handler.execute(action))["stat"] == "stamina"
@@ -77,12 +77,12 @@ async def test_stat_defaults_to_stamina(train_db):
 
 @pytest.mark.parametrize("stat", ["id", "injury_prone"])
 async def test_queued_untrainable_stat_fails_without_bricking_tick(train_db, stat):
-    with train_db.begin() as db:
+    async with train_db.begin() as db:
         db.add(_train(stat))
     for _ in range(2):
-        with await train_db() as db:
+        async with train_db() as db:
             await WorldTicker(db, "w").tick(1)
-    with await train_db() as db:
+    async with train_db() as db:
         action = (await db.scalars(select(PlayerActionDB))).one()
         stats = (await db.scalars(select(WrestlerStatsDB).filter_by(wrestler_id="wr"))).one()
         assert (action.status, action.result) == ("failed", {"error": "Invalid trainable stat"})
@@ -96,7 +96,7 @@ async def client(train_db, tmp_path, monkeypatch):
     auth_sessions = async_sessionmaker(bind=auth_engine, expire_on_commit=False)
 
     async def override_db_sync():
-        with await train_db() as db:
+        async with train_db() as db:
             yield db
 
     async def override_db():
@@ -118,7 +118,7 @@ async def test_submit_rejects_untrainable_stat(client, train_db, stat):
     })
     assert response.status_code == 400
     assert response.json()["message"] == "Invalid trainable stat"
-    with await train_db() as db:
+    async with train_db() as db:
         assert (await db.scalar(select(func.count()).select_from(PlayerActionDB)) or 0) == 0
 
 

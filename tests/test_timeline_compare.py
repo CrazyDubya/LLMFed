@@ -73,15 +73,15 @@ def rematch_card(db):
 
 
 async def test_identical_rematch_cards_with_split_wins_do_not_diverge(db, rematch_card):
-    a = rematch_card("Original", (0, 1))
-    b = rematch_card("Replay", (0, 1))
+    a = await rematch_card("Original", (0, 1))
+    b = await rematch_card("Replay", (0, 1))
 
     assert (await compare_worlds(db, a, b))["first_divergence"] is None
 
 
 async def test_rematch_winners_are_compared_in_card_order(db, rematch_card):
-    a = rematch_card("Original", (0, 1))
-    b = rematch_card("Alternate", (1, 0))
+    a = await rematch_card("Original", (0, 1))
+    b = await rematch_card("Alternate", (1, 0))
 
     assert (await compare_worlds(db, a, b))["first_divergence"] == {
         "date": "2026-01-01", "show": "Rematch Night", "kind": "winner",
@@ -90,8 +90,8 @@ async def test_rematch_winners_are_compared_in_card_order(db, rematch_card):
 
 
 async def test_a_removed_rematch_bout_diverges_in_either_direction(db, rematch_card):
-    a = rematch_card("Original", (0, 0))
-    b = rematch_card("Alternate", (0,))
+    a = await rematch_card("Original", (0, 0))
+    b = await rematch_card("Alternate", (0,))
 
     assert (await compare_worlds(db, a, b))["first_divergence"] == {
         "date": "2026-01-01", "show": "Rematch Night", "kind": "card", "a": "Ace beat Blaze", "b": None,
@@ -102,8 +102,8 @@ async def test_a_removed_rematch_bout_diverges_in_either_direction(db, rematch_c
 
 
 async def test_a_removed_opening_rematch_bout_is_a_card_difference(db, rematch_card):
-    a = rematch_card("Original", (0, 1))
-    b = rematch_card("Alternate", (1,))
+    a = await rematch_card("Original", (0, 1))
+    b = await rematch_card("Alternate", (1,))
 
     assert (await compare_worlds(db, a, b))["first_divergence"] == {
         "date": "2026-01-01", "show": "Rematch Night", "kind": "card", "a": "Ace beat Blaze", "b": None,

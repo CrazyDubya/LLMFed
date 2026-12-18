@@ -3,7 +3,7 @@
 from sqlalchemy.ext.asyncio import create_async_engine
 import pytest
 from sqlalchemy import event, select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from game_service.politics_service import update_locker_room_dynamics
 from models.db_models import Base
@@ -20,7 +20,7 @@ async def test_locker_room_select_budget(count, is_active, expected_selects, aut
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as _conn:
         await _conn.run_sync(Base.metadata.create_all)
-    async with Session(engine, autoflush=autoflush) as db:
+    async with AsyncSession(engine, autoflush=autoflush) as db:
         federation = GameFederationDB(id="fed", world_id="world", name="Fed")
         db.add(federation)
         for i in range(count):
@@ -41,11 +41,11 @@ async def test_locker_room_select_budget(count, is_active, expected_selects, aut
             if statement.startswith("SELECT"):
                 selects.append(statement)
 
-        event.listen(engine, "before_cursor_execute", record)
+        event.listen(engine._proxied, "before_cursor_execute", record)
         try:
             await update_locker_room_dynamics(db, federation, "2026-01-01")
         finally:
-            event.remove(engine, "before_cursor_execute", record)
+            event.remove(engine._proxied, "before_cursor_execute", record)
         assert len(selects) == expected_selects
         assert sum("FROM wrestler_stats" in sql for sql in selects) == bool(count and is_active)
         for wrestler in list((await db.scalars(select(GameWrestlerDB))).all()):
@@ -59,7 +59,7 @@ async def test_missing_stats_and_excluded_wrestlers():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as _conn:
         await _conn.run_sync(Base.metadata.create_all)
-    async with Session(engine) as db:
+    async with AsyncSession(engine) as db:
         federation = GameFederationDB(id="fed", world_id="world", name="Fed")
         db.add(federation)
         for wid, active, status in [

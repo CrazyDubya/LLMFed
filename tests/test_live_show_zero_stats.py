@@ -42,7 +42,7 @@ async def test_changing_finish_never_raises_morale_from_zero(live_match, morale,
     await db.flush()
 
     await live.call_audible(db, world, show, "change_finish", wrestler_id=new_winner.id)
-    match = await db.get(MatchDB, live.sim.card_segments(db, show)[0].match_id)
+    match = await db.get(MatchDB, (await live.sim.card_segments(db, show))[0].match_id)
     assert match.winner_id == new_winner.id
     await db.commit()
     await db.refresh(old_winner)

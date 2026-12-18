@@ -13,7 +13,7 @@ from models.game_schemas import (
     MatchBooking, CardReorderRequest, ShowPresetResponse, JointShowInfo, JointShowSide, VenueMarketResponse,
 )
 from models.game_models import (
-    GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB,
+    GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, MatchParticipantDB, ShowPresetDB, ShowSegmentDB,
 )
 from game_service import brand_service, commentary_service, promoter_deal_service
 from game_service import feud_story
@@ -25,6 +25,7 @@ from game_service.show_service import (
 )
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +46,11 @@ async def _get_show_or_404(db: AsyncSession, show_id: str) -> ShowDB:
 
 async def _get_match_or_404(db: AsyncSession, match_id: str) -> MatchDB:
     """Fetch a match by ID or raise a 404."""
-    match = await db.get(MatchDB, match_id)
+    match = (await db.scalars(
+        select(MatchDB)
+        .options(selectinload(MatchDB.participants).selectinload(MatchParticipantDB.wrestler))
+        .where(MatchDB.id == match_id)
+    )).first()
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")
     return match
@@ -213,6 +218,17 @@ async def api_create_show(
 async def _serialize_segments(
     db: AsyncSession, show: ShowDB, segments: list[ShowSegmentDB], *, can_book: bool = True,
 ) -> list[ShowSegmentResponse]:
+    seg_ids = [s.id for s in segments]
+    if seg_ids:
+        await db.scalars(
+            select(ShowSegmentDB)
+            .where(ShowSegmentDB.id.in_(seg_ids))
+            .options(
+                selectinload(ShowSegmentDB.match)
+                .selectinload(MatchDB.participants)
+                .selectinload(MatchParticipantDB.wrestler)
+            )
+        )
     promo_people = await get_card_promo_people(db, show.world_id, segments)
     responses = []
     for segment in segments:
@@ -376,7 +392,15 @@ async def api_book_match(
         if joint:
             seg.booked_by_federation_id = side
         await db.commit()
-        await db.refresh(seg)
+        seg = (await db.scalars(
+            select(ShowSegmentDB)
+            .where(ShowSegmentDB.id == seg.id)
+            .options(
+                selectinload(ShowSegmentDB.match)
+                .selectinload(MatchDB.participants)
+                .selectinload(MatchParticipantDB.wrestler)
+            )
+        )).one()
         return ShowSegmentResponse.model_validate(seg)
     except ValueError as e:
         _handle_value_error(e)
@@ -491,8 +515,9 @@ async def api_get_play_by_play(
             commentary = await commentary_service.ensure_commentary(db, match, allow_llm=False, commit=True)
         except Exception as e:
             await db.rollback()
-            logger.warning("Commentary failed for match %s: %s", match.id, e)
+            logger.warning("Commentary failed for match %s: %s", match_id, e)
             commentary = None
+            match = await _get_match_or_404(db, match_id)
 
     log = [{**entry, "index": i} for i, entry in enumerate(match.simulation_log or [])]
     if highlights_only:

@@ -67,7 +67,7 @@ async def _start(db: AsyncSession, world_id: str, data: AdvanceRequest, user: To
     world, player = await _world_and_player(db, world_id, user)
     if player is None:
         raise HTTPException(status_code=404, detail="No player in this world")
-    with get_world_lock(world_id):
+    async with get_world_lock(world_id):
         await db.refresh(world)
         if not turn_service.may_advance(world, user.user_id, user.role == "admin"):
             hint = " Mark yourself ready instead." if turn_service.tick_mode(world) == turn_service.READY else ""
@@ -86,7 +86,7 @@ async def _start(db: AsyncSession, world_id: str, data: AdvanceRequest, user: To
 
 async def _advance_one_day(sessions: async_sessionmaker[AsyncSession], world_id: str) -> dict:
     async with sessions() as db:
-        with get_world_lock(world_id):
+        async with get_world_lock(world_id):
             return await WorldTicker(db, world_id).tick(1)
 
 

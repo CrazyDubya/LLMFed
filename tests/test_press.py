@@ -148,9 +148,9 @@ async def test_scoops_settle_a_month_later_and_a_denial_can_backfire(db):
 async def _ppv(db, world, fed, rating=2.5):
     a, b = (await _roster(db, fed))[:2]
     show = await show_service.create_show(db, world.id, fed.id, "Route Rumble", "ppv", game_date=world.current_game_date)
-    await show_service.book_match(db, show.id, world.id, [a.id, b.id])
+    seg = await show_service.book_match(db, show.id, world.id, [a.id, b.id])
     await db.flush()
-    match = (await db.scalars(select(MatchDB).where(MatchDB.id == show.segments[0].match_id))).one()
+    match = (await db.scalars(select(MatchDB).where(MatchDB.id == seg.match_id))).one()
     match.winner_id, match.is_completed = a.id, True
     show.is_completed, show.overall_rating = True, rating
     await db.flush()

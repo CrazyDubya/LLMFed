@@ -28,6 +28,7 @@ from models.game_models import (
 from models.ids import stable_key
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 LEVELS = {
     1: {"cost": 25000, "weekly": 1500, "gain": 1, "slots": 3, "label": "Garage school"},
@@ -135,11 +136,19 @@ async def upgrade(db: AsyncSession, world: WorldDB, federation_id: str) -> Schoo
     return s
 
 
+async def _wrestler_with_stats(db: AsyncSession, wrestler_id: str) -> Optional[GameWrestlerDB]:
+    return (await db.scalars(
+        select(GameWrestlerDB)
+        .where(GameWrestlerDB.id == wrestler_id)
+        .options(selectinload(GameWrestlerDB.stats))
+    )).first()
+
+
 async def coach_candidates(db: AsyncSession, world: WorldDB, federation_id: str) -> list[GameWrestlerDB]:
     """Veterans on your roster and retired legends who know the game well enough to teach it."""
     roster = {c.wrestler_id for c in list((await db.scalars(select(ContractDB).where(ContractDB.federation_id == federation_id, ContractDB.status == "active"))).all())}
     out = []
-    for w in list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id).order_by(GameWrestlerDB.name))).all()):
+    for w in list((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id).options(selectinload(GameWrestlerDB.stats)).order_by(GameWrestlerDB.name))).all()):
         on_roster = w.id in roster and w.is_active and w.career_phase in ("veteran", "declining", "prime")
         legend = not w.is_active and w.retirement_date is not None
         stats = w.stats
@@ -244,7 +253,7 @@ async def call_up(db: AsyncSession, world: WorldDB, federation_id: str, trainee_
     t = await _trainee(db, world, federation_id, trainee_id)
     if t.status != "enrolled":
         raise ValueError("Only a trainee in your school can be called up.")
-    w = await db.get(GameWrestlerDB, t.wrestler_id)
+    w = await _wrestler_with_stats(db, t.wrestler_id)
     if not is_ready(t, w.stats):
         raise ValueError(f"{w.name} isn't ready yet: they need {DEBUT_MIN_WEEKS} weeks and ring work above "
                          f"{DEBUT_MIN_AVG_RING}.")
@@ -286,7 +295,7 @@ async def release(db: AsyncSession, world: WorldDB, federation_id: str, trainee_
 # ---------------------------------------------------------------------------
 
 async def _train(db: AsyncSession, world: WorldDB, s: SchoolDB, t: TraineeDB, today: str) -> Optional[str]:
-    w = await db.get(GameWrestlerDB, t.wrestler_id)
+    w = await _wrestler_with_stats(db, t.wrestler_id)
     stats = w.stats
     if stats is None:
         return None
@@ -302,7 +311,7 @@ async def _train(db: AsyncSession, world: WorldDB, s: SchoolDB, t: TraineeDB, to
     was_ready = is_ready(t, stats)
     t.weeks += 1
     gain = LEVELS[s.level]["gain"]
-    coach = await db.get(GameWrestlerDB, s.coach_id) if s.coach_id else None
+    coach = await _wrestler_with_stats(db, s.coach_id) if s.coach_id else None
     coach_psych = (coach.stats.psychology or 0) if coach is not None and coach.stats is not None else 0
     lines = []
     with rng.seeded(rng.world_seed(world), key, world.id):
@@ -334,7 +343,8 @@ async def _ai_school(db: AsyncSession, world: WorldDB, fed: GameFederationDB, to
         await open_school(db, world, fed.id, log_event)
         s = await _school(db, world.id, fed.id)
     for t in list(await _enrolled(db, world.id, fed.id)):
-        if is_ready(t, (await db.get(GameWrestlerDB, t.wrestler_id)).stats):
+        w_stats = (await _wrestler_with_stats(db, t.wrestler_id)).stats
+        if is_ready(t, w_stats):
             await call_up(db, world, fed.id, t.id, log_event)
             events.append(f"{fed.short_name or fed.name} called up a trainee")
     free = LEVELS[s.level]["slots"] - len(await _enrolled(db, world.id, fed.id))
@@ -379,7 +389,7 @@ async def tick(db: AsyncSession, world: WorldDB, game_date: str, log_event: Call
 # ---------------------------------------------------------------------------
 
 async def _row(db: AsyncSession, t: TraineeDB) -> dict:
-    w = await db.get(GameWrestlerDB, t.wrestler_id)
+    w = await _wrestler_with_stats(db, t.wrestler_id)
     stats = w.stats
     return {
         "id": t.id, "wrestler_id": w.id, "name": w.name, "age": w.age, "status": t.status,

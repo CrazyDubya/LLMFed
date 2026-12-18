@@ -165,8 +165,11 @@ async def test_a_premise_world(db):
 async def test_same_seed_same_premise_same_world(db):
     a = await create_world(db, "A", premise="strong style japan", world_config={"seed": 5})
     b = await create_world(db, "B", premise="strong style japan", world_config={"seed": 5})
-    names = lambda w: sorted(f.name for f in db.scalars(select(GameFederationDB).filter_by(world_id=w.id)))  # noqa: E731
-    assert names(a) == names(b)
+
+    async def names(w):
+        return sorted(f.name for f in await db.scalars(select(GameFederationDB).filter_by(world_id=w.id)))
+
+    assert await names(a) == await names(b)
 
 
 async def test_a_classic_world_is_unchanged(db):
@@ -202,13 +205,13 @@ async def test_initial_rivalries_share_the_world_llm_policy(
         assert world.world_config["blueprint"]["source"] == "llm"
         assert world.world_config["blueprint"]["rivalries"][0]["reason"] == ""
     async with async_sessionmaker(bind=db.bind, expire_on_commit=False)() as persisted:
-        today = (await llm_policy.usage_report(persisted, persisted.get(WorldDB, world_id)))["today"]
+        today = (await llm_policy.usage_report(persisted, await persisted.get(WorldDB, world_id)))["today"]
         assert today["calls"] == builder_calls + storyline_calls
         assert today["cost_usd"] == pytest.approx(0.01 * (builder_calls + storyline_calls))
         assert today["by_feature"].get("world_builder", {}).get("calls", 0) == builder_calls
         assert today["by_feature"].get("storyline_booker", {}).get("calls", 0) == storyline_calls
         if storyline_calls:
-            assert (persisted.scalar(select(func.count()).select_from(StorylineDB).filter_by(world_id=world_id, name="Dockside Reckoning")) or 0) == 1
+            assert (await persisted.scalar(select(func.count()).select_from(StorylineDB).filter_by(world_id=world_id, name="Dockside Reckoning")) or 0) == 1
     assert llm_policy.current_world_id() is None
 
 
@@ -329,22 +332,22 @@ async def api(db, monkeypatch):
 
 
 async def test_http_round_trip(api):
-    catalog = (await api("host")).get("/game/scenarios").json()
+    catalog = api("host").get("/game/scenarios").json()
     assert {s["id"] for s in catalog} == {s.id for s in scenario_service.SCENARIOS}
-    made = (await api("host")).post("/game/new-game", json={
+    made = api("host").post("/game/new-game", json={
         "world": {"name": "Prompted", "premise": "lucha libre in the 90s", "scenario": "territory"},
         "player": {"player_type": "promoter", "federation_name": "Mine"},
     })
     assert made.status_code == 201, made.text
     world_id = made.json()["world_id"]
-    got = (await api("host")).get(f"/game/worlds/{world_id}/scenario").json()["scenario"]
+    got = api("host").get(f"/game/worlds/{world_id}/scenario").json()["scenario"]
     assert got["id"] == "territory" and got["federation_name"] == "Mine" and got["days_left"] > 0
-    assert (await api("stranger")).get(f"/game/worlds/{world_id}/scenario").status_code in (403, 404)
-    world = (await api("host")).get(f"/game/worlds/{world_id}").json()
+    assert api("stranger").get(f"/game/worlds/{world_id}/scenario").status_code in (403, 404)
+    world = api("host").get(f"/game/worlds/{world_id}").json()
     assert world["current_game_date"] == "1985-01-01"  # a scenario's premise wins over the typed one
 
 
 async def test_http_bad_scenario(api):
-    response = (await api("host")).post("/game/new-game", json={
+    response = api("host").post("/game/new-game", json={
         "world": {"name": "Bad", "scenario": "nope"}, "player": {"player_type": "promoter"}})
     assert response.status_code == 400

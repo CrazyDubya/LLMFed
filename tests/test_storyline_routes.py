@@ -65,11 +65,11 @@ async def test_list_storylines_batches_participants(storyline_api, count, with_p
         if statement.lstrip().upper().startswith("SELECT"):
             selects.append(statement)
 
-    event.listen(engine, "before_cursor_execute", count_selects)
+    event.listen(engine._proxied, "before_cursor_execute", count_selects)
     try:
         response = client.get("/game/worlds/story-world/storylines")
     finally:
-        event.remove(engine, "before_cursor_execute", count_selects)
+        event.remove(engine._proxied, "before_cursor_execute", count_selects)
     print(f"storylines={count} participants={with_participants} SELECTs={len(selects)}")
     print(f"HTTP {response.status_code} {response.text}")
     assert response.status_code == 200, response.text

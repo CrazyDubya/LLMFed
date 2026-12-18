@@ -89,12 +89,15 @@ async def test_a_good_pitch_helps_and_never_decides_by_what_it_asks(db, world, m
     target = rosters[other.id][1]
     base = {}
 
-    def fake_eval(_db, intent):
+    async def fake_eval(_db, intent):
         return "deny", 50 - 2, "Booker score"
+
+    async def fake_pitch(*_a):
+        return base["score"]
 
     monkeypatch.setattr(intent_service, "evaluate_intent", fake_eval)
     monkeypatch.setattr(talks, "INTENT_GRANT_THRESHOLD", 50)
-    monkeypatch.setattr(talks, "_pitch_score", lambda *_a: base["score"])
+    monkeypatch.setattr(talks, "_pitch_score", fake_pitch)
 
     base["score"] = 4.5
     row = await talks.talk(db, w, loner, "feud", target_wrestler_id=target.id, words="He stole my spot. I want him.")

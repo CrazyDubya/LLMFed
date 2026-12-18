@@ -58,7 +58,7 @@ async def _bout(db, world, day, sides, winners, *, title=None, match_type="singl
 
 
 async def _four(db):
-    world, _fed, three, title = _world(db)
+    world, _fed, three, title = await _world(db)
     taken = {w.id for w in three}
     extra = ((await db.scalars(select(GameWrestlerDB).where(GameWrestlerDB.world_id == world.id, GameWrestlerDB.id.notin_(taken)).order_by(GameWrestlerDB.name))).first())
     return world, [*three, extra], title

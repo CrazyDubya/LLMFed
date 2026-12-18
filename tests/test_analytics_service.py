@@ -177,7 +177,7 @@ class TestMatchQuality:
 
         selected_rows = []
 
-        @event.listens_for(db_session, "do_orm_execute", retval=True)
+        @event.listens_for(db_session.sync_session, "do_orm_execute", retval=True)
         def count_result_rows(state):
             result = state.invoke_statement().freeze()
             selected_rows.append(len(result.data))
@@ -505,6 +505,7 @@ class TestAnalyticsRoutes:
             db_session, show.id, world.id, [winner.id, loser.id], planned_winner_id=loser.id,
         )
         await db_session.commit()
+        await db_session.refresh(segment, ["match"])
         assert segment.match.winner_id == loser.id
         assert not segment.match.is_completed
 
@@ -547,23 +548,43 @@ class TestAnalyticsRoutes:
         assert response.status_code == 422
 
 
-async def test_fed_roster_uses_wrestler_name(db_session, world_with_matches, monkeypatch):
+def test_fed_roster_uses_wrestler_name(tmp_path, monkeypatch):
+    import asyncio
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
     from typer.testing import CliRunner
     from cli.main import app as cli_app
+    from models.db_models import Base
 
-    world, winner, _, _ = world_with_matches
-    federation = GameFederationDB(world_id=world.id, name="Analytics Federation")
-    db_session.add(federation)
-    await db_session.flush()
-    db_session.add(ContractDB(
-        world_id=world.id, federation_id=federation.id, wrestler_id=winner.id,
-        start_date="2026-01-01", status="active",
-    ))
-    await db_session.commit()
-    monkeypatch.setattr("cli.main._get_db", lambda: db_session)
-    result = CliRunner().invoke(cli_app, ["fed", "roster", federation.id])
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'roster.db'}", poolclass=NullPool)
+    sessions = async_sessionmaker(bind=engine, expire_on_commit=False)
+
+    async def _seed():
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with sessions() as db:
+            world = WorldDB(name="Analytics World")
+            db.add(world)
+            await db.flush()
+            winner = GameWrestlerDB(world_id=world.id, name="Ace")
+            federation = GameFederationDB(world_id=world.id, name="Analytics Federation")
+            db.add_all([winner, federation])
+            await db.flush()
+            db.add(ContractDB(
+                world_id=world.id, federation_id=federation.id, wrestler_id=winner.id,
+                start_date="2026-01-01", status="active",
+            ))
+            await db.commit()
+            return federation.id, winner.name
+
+    federation_id, winner_name = asyncio.run(_seed())
+    monkeypatch.setattr("cli.main._get_db", sessions)
+    try:
+        result = CliRunner().invoke(cli_app, ["fed", "roster", federation_id])
+    finally:
+        asyncio.run(engine.dispose())
     assert result.exit_code == 0, result.exception
-    assert winner.name in result.stdout
+    assert winner_name in result.stdout
 
 
 class TestWorldSummary:

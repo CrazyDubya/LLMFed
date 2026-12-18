@@ -172,13 +172,13 @@ async def test_promoter_talent_offers(world_client, kind, old_status, buyer_budg
     assert world_client.get("/game/federations/rival-fed/roster", headers=owner).json() == []
     override = app.dependency_overrides[get_db]()
     try:
-        db = next(override)
+        db = await anext(override)
         assert (await db.scalars(select(ContractDB).filter_by(federation_id="rival-fed"))).one().status == old_status
         replacement = (await db.scalars(select(ContractDB).filter_by(federation_id="home-fed"))).one()
         assert replacement.salary_weekly == 3000
         assert replacement.end_date is not None
     finally:
-        override.close()
+        await override.aclose()
 
 
 @pytest.mark.parametrize(("change", "status", "outcome"), [
@@ -197,7 +197,7 @@ async def test_unsuccessful_talent_offer_keeps_original_roster(world_client, cha
     assert response.status_code == 201, response.text
     override = app.dependency_overrides[get_db]()
     try:
-        db = next(override)
+        db = await anext(override)
         if change == "deadline":
             (await db.get(WorldDB, "home")).current_game_date = "2026-01-26"
             (await db.scalars(select(ContractDB).filter_by(federation_id="rival-fed"))).one().end_date = "2026-03-01"
@@ -207,7 +207,7 @@ async def test_unsuccessful_talent_offer_keeps_original_roster(world_client, cha
             (await db.get(GameFederationDB, "home-fed")).budget = 1000
         await db.commit()
     finally:
-        override.close()
+        await override.aclose()
 
     response = world_client.post("/game/worlds/home/tick?days=1", headers=owner)
     assert response.status_code == 200, response.text
@@ -242,10 +242,10 @@ async def test_overlapping_promoter_offer_processors_only_settle_a_buyout_once(w
         await db.commit()
 
     try:
-        first, second = next(first_session), next(second_session)
+        first, second = await anext(first_session), await anext(second_session)
 
         async def read_concurrently(db, *args):
-            contract = get_active_contract(db, *args)
+            contract = await get_active_contract(db, *args)
             if db is first:
                 # Let the second tick commit after the first has read the pending offer and contract.
                 await process(second, second_events)
@@ -253,13 +253,13 @@ async def test_overlapping_promoter_offer_processors_only_settle_a_buyout_once(w
 
         monkeypatch.setattr(inter_federation_service, "get_active_contract", read_concurrently)
         await process(first, first_events)
-        assert [c.federation_id for c in first.scalars(select(ContractDB).filter_by(status="active"))] == ["home-fed"]
+        assert [c.federation_id for c in await first.scalars(select(ContractDB).filter_by(status="active"))] == ["home-fed"]
         assert (first_events, second_events) == ([], ["Rival signs with Home Federation!"])
-        assert first.get(GameFederationDB, "home-fed").budget == 92000
-        assert first.get(GameFederationDB, "rival-fed").budget == 108000
+        assert (await first.get(GameFederationDB, "home-fed")).budget == 92000
+        assert (await first.get(GameFederationDB, "rival-fed")).budget == 108000
     finally:
-        first_session.close()
-        second_session.close()
+        await first_session.aclose()
+        await second_session.aclose()
 
 
 async def test_sunday_buyout_rejects_an_older_npc_offer_for_the_same_wrestler(world_client, monkeypatch):
@@ -267,7 +267,7 @@ async def test_sunday_buyout_rejects_an_older_npc_offer_for_the_same_wrestler(wo
     owner = {"Authorization": f"Bearer {create_access_token({'sub': 'promoter'})}"}
     override = app.dependency_overrides[get_db]()
     try:
-        db = next(override)
+        db = await anext(override)
         (await db.get(WorldDB, "home")).current_game_date = "2026-01-10"
         db.add(GameFederationDB(id="third-fed", name="Third Federation", world_id="home"))
         await db.flush()
@@ -277,7 +277,7 @@ async def test_sunday_buyout_rejects_an_older_npc_offer_for_the_same_wrestler(wo
         ))
         await db.commit()
     finally:
-        override.close()
+        await override.aclose()
     monkeypatch.setattr(inter_federation_service, "random", Mock(random=Mock(return_value=0.0)))
 
     response = world_client.post(path, headers=owner, json={
@@ -291,9 +291,9 @@ async def test_sunday_buyout_rejects_an_older_npc_offer_for_the_same_wrestler(wo
     assert [w["id"] for w in world_client.get("/game/federations/home-fed/roster", headers=owner).json()] == ["rival"]
     override = app.dependency_overrides[get_db]()
     try:
-        assert next(override).get(TalentOfferDB, "npc-old").status == "rejected"
+        assert (await (await anext(override)).get(TalentOfferDB, "npc-old")).status == "rejected"
     finally:
-        override.close()
+        await override.aclose()
 
 
 @pytest.mark.parametrize("kind", ["buyout", "expiring"])
@@ -302,7 +302,7 @@ async def test_promoter_transfer_vacates_only_the_sellers_titles(world_client, k
     owner = {"Authorization": f"Bearer {create_access_token({'sub': 'promoter'})}"}
     override = app.dependency_overrides[get_db]()
     try:
-        db = next(override)
+        db = await anext(override)
         for federation_id in ("rival-fed", "home-fed"):
             db.add(ChampionshipDB(
                 id=f"title-{federation_id}", world_id="home", federation_id=federation_id,
@@ -316,7 +316,7 @@ async def test_promoter_transfer_vacates_only_the_sellers_titles(world_client, k
             ))
         await db.commit()
     finally:
-        override.close()
+        await override.aclose()
 
     response = world_client.post(path, headers=owner, json={
         "wrestler_id": "rival", "kind": kind, "salary_offered": 3000,
@@ -329,9 +329,11 @@ async def test_promoter_transfer_vacates_only_the_sellers_titles(world_client, k
 
     override = app.dependency_overrides[get_db]()
     try:
-        db = next(override)
+        db = await anext(override)
         seller_title = await db.get(ChampionshipDB, "title-rival-fed")
         buyer_title = await db.get(ChampionshipDB, "title-home-fed")
+        await db.refresh(seller_title, ["history"])
+        await db.refresh(buyer_title, ["history"])
         assert (seller_title.current_holder_id, seller_title.current_reign_start, seller_title.defenses) == (None, None, 0)
         assert (seller_title.history[0].reign_end, seller_title.history[0].how_lost) == (
             tick.json()["current_game_date"], "vacated",
@@ -339,4 +341,4 @@ async def test_promoter_transfer_vacates_only_the_sellers_titles(world_client, k
         assert buyer_title.current_holder_id == "rival"
         assert buyer_title.history[0].reign_end is None
     finally:
-        override.close()
+        await override.aclose()

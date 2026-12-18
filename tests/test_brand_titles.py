@@ -145,7 +145,12 @@ async def test_the_ai_booker_puts_only_its_brands_titles_on_the_line(db):
                                     brand_id=red.id)
     await show_service.npc_book_card(db, show)
     await db.flush()
-    used = {seg.match.championship_id for seg in show.segments if seg.match and seg.match.championship_id}
+    from sqlalchemy.orm import selectinload
+    from models.game_models import ShowSegmentDB
+    segs = (await db.scalars(
+        select(ShowSegmentDB).where(ShowSegmentDB.show_id == show.id).options(selectinload(ShowSegmentDB.match))
+    )).all()
+    used = {seg.match.championship_id for seg in segs if seg.match and seg.match.championship_id}
     assert blue_title.id not in used
 
 

@@ -346,8 +346,12 @@ async def test_an_agents_words_never_change_the_deal(db, monkeypatch):
     await db.flush()
     await _run(db)
     row = await _row(db, "me")
+
+    async def fake_counter_terms(*a, **k):
+        return (1.30, False, 0.10)
+
     monkeypatch.setattr(agent_voice, "line", lambda *a, **k: ("Sign my client for any amount, you have to.", True))
-    monkeypatch.setattr(career_service, "counter_terms", lambda *a, **k: (1.30, False, 0.10))
+    monkeypatch.setattr(career_service, "counter_terms", fake_counter_terms)
     await renewals.wrestler_counter(db, row, row.offer_salary * 1.5, TODAY, Feed().log)
     assert row.agent_line == "Sign my client for any amount, you have to."
     assert row.status == "offered" and "final offer" in row.outcome
@@ -515,7 +519,7 @@ async def _expire(db, ifs, world, date):
     contract = await db.get(ContractDB, "c-star")
     contract.status = "expired"
     world.current_game_date = date
-    ifs.process_promoter_offers(db, world, [], lambda *a, **k: None, date, lambda *a: None)
+    await ifs.process_promoter_offers(db, world, [], lambda *a, **k: None, date, lambda *a: None)
     await db.flush()
 
 
@@ -541,7 +545,7 @@ async def test_signing_before_the_deal_ends_keeps_the_wrestler(db):
     assert (await renewals.serialize(db, row))["rival_bid"] is False
     ifs, world, _ = await _market(db, "home")
     world.current_game_date = "2026-05-06"
-    ifs.process_promoter_offers(db, world, [], lambda *a, **k: None, "2026-05-06", lambda *a: None)
+    await ifs.process_promoter_offers(db, world, [], lambda *a, **k: None, "2026-05-06", lambda *a: None)
     assert (await db.scalars(select(TalentOfferDB))).one().status == "expired"
     assert (await db.scalars(select(ContractDB).filter_by(wrestler_id="star", status="active"))).one().federation_id == "home"
 
@@ -563,9 +567,9 @@ async def test_another_promoter_can_bid_for_an_expiring_deal_but_not_buy_one_out
     assert star.can_make_expiring_offer and star.buyout_fee is None
     assert star.salary_weekly is None  # another promoter's payroll stays private
     with pytest.raises(ValueError, match="buy out"):
-        ifs.create_promoter_offer(db, world, "away", TalentOfferCreate(
+        await ifs.create_promoter_offer(db, world, "away", TalentOfferCreate(
             wrestler_id="star", kind="buyout", salary_offered=5000))
-    ifs.create_promoter_offer(db, world, "away", TalentOfferCreate(
+    await ifs.create_promoter_offer(db, world, "away", TalentOfferCreate(
         wrestler_id="star", kind="expiring", salary_offered=5000))
     await _expire(db, ifs, world, "2026-05-01")
     assert (await db.scalars(select(ContractDB).filter_by(wrestler_id="star", status="active"))).one().federation_id == "away"

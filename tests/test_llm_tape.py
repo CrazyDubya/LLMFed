@@ -94,12 +94,13 @@ async def test_rewinding_in_place_replays_the_same_replies(db, fake_llm):
     _make_fresh_replies_differ(fake_llm)
     before = len(fake_llm.calls)
 
-    await restore_snapshot(db, data, target_world_id=world.id, create_new_world=False)
+    world_id = world.id
+    await restore_snapshot(db, data, target_world_id=world_id, create_new_world=False)
     db.expire_all()
-    await WorldTicker(db, world.id).tick(6)
+    await WorldTicker(db, world_id).tick(6)
 
     assert len(fake_llm.calls) == before
-    assert differing_tables(first, await world_fingerprint(db, world.id)) == []
+    assert differing_tables(first, await world_fingerprint(db, world_id)) == []
 
 
 async def test_budget_refusals_replay_too(db, fake_llm):

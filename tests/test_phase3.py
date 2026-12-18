@@ -117,7 +117,7 @@ class TestTagMatchFinisher:
     async def test_champion_who_scores_the_fall_retains(self, db_session):
         await _create_world(db_session)
         fed = await _create_fed(db_session)
-        partner, champ, *challengers = (await _create_wrestler(db_session, name=n) for n in "ABCD")
+        partner, champ, *challengers = [await _create_wrestler(db_session, name=n) for n in "ABCD"]
         title = ChampionshipDB(world_id="world1", federation_id=fed.id, name="Title",
                                current_holder_id=champ.id, defenses=2)
         db_session.add(title)
@@ -135,7 +135,7 @@ class TestTagMatchFinisher:
         from game_service.storyline_service import check_match_storyline_triggers
         from models.game_models import StorylineDB, StorylineParticipantDB
         await _create_world(db_session)
-        partner, finisher, rival, other = (await _create_wrestler(db_session, name=n) for n in "ABCD")
+        partner, finisher, rival, other = [await _create_wrestler(db_session, name=n) for n in "ABCD"]
         feud = StorylineDB(world_id="world1", name="Feud", heat=50)
         db_session.add(feud)
         await db_session.flush()
@@ -594,9 +594,9 @@ class TestNewsGeneration:
         monkeypatch.setattr(MatchSimulator, "simulate", simulate)
         world = await _create_world(db_session)
         fed = await _create_fed(db_session)
-        winner, opponent, champion = (
+        winner, opponent, champion = [
             await _create_wrestler(db_session, name=name) for name in ("Winner", "Opponent", "Champion")
-        )
+        ]
         belt = ChampionshipDB(world_id=world.id, federation_id=fed.id, name="World Title")
         db_session.add(belt)
         await db_session.flush()

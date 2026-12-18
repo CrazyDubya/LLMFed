@@ -24,6 +24,7 @@ from models.game_models import (
 )
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 ANGLE_KINDS = {"backstage", "interview", "attack"}
 SEGMENT_TYPE = {"backstage": "backstage", "interview": "interview", "attack": "angle"}
@@ -139,7 +140,7 @@ async def run(db: AsyncSession, seg: ShowSegmentDB, show: ShowDB, game_date: str
 
 async def npc_angle_for_card(db: AsyncSession, show: ShowDB, booked_ids: set[str]) -> tuple | None:
     """The hottest feud whose two sides aren't already in a match tonight: (kind, a, b)."""
-    feuds = list((await db.scalars(select(StorylineDB).where(StorylineDB.federation_id == show.federation_id, StorylineDB.status.in_(["active", "climax"]), StorylineDB.storyline_type.in_(sl_kinds())).order_by(StorylineDB.heat.desc()))).all())
+    feuds = list((await db.scalars(select(StorylineDB).options(selectinload(StorylineDB.participants)).where(StorylineDB.federation_id == show.federation_id, StorylineDB.status.in_(["active", "climax"]), StorylineDB.storyline_type.in_(sl_kinds())).order_by(StorylineDB.heat.desc()))).all())
     for feud in feuds:
         ids = [p.wrestler_id for p in feud.participants[:2]]
         if len(ids) < 2 or set(ids) & booked_ids:

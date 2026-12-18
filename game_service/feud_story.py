@@ -21,10 +21,11 @@ from typing import Dict, List, Optional, Tuple
 
 from models.game_models import (
     GameFederationDB, GameNarrativeLogDB, GameWrestlerDB, MatchDB, MatchParticipantDB, PromoDB, ShowDB,
-    ShowSegmentDB, StorylineDB, WorldDB,
+    ShowSegmentDB, StorylineDB, StorylineParticipantDB, WorldDB,
 )
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 LLM_FEATURE = "hype_package"
 SETTING = "hype_packages"
@@ -41,7 +42,10 @@ def enabled(world: Optional[WorldDB]) -> bool:
 
 async def sides(db: AsyncSession, storyline: StorylineDB) -> List[GameWrestlerDB]:
     """The feud's two leads, protagonist first where roles say so."""
-    parts = sorted(storyline.participants, key=lambda p: (p.role != "protagonist", p.id or 0))
+    raw_parts = list((await db.scalars(
+        select(StorylineParticipantDB).where(StorylineParticipantDB.storyline_id == storyline.id)
+    )).all())
+    parts = sorted(raw_parts, key=lambda p: (p.role != "protagonist", p.id or 0))
     people = [await db.get(GameWrestlerDB, p.wrestler_id) for p in parts[:2]]
     return [w for w in people if w is not None]
 
@@ -207,7 +211,7 @@ async def feuds_on_card(db: AsyncSession, show: ShowDB) -> List[StorylineDB]:
         matches.setdefault(match_id, set()).add(wrestler_id)
     if not matches:
         return []
-    feuds = list((await db.scalars(select(StorylineDB).where(StorylineDB.world_id == show.world_id, StorylineDB.status.in_(FEUD_STATUSES), (StorylineDB.federation_id == show.federation_id) | StorylineDB.federation_id.is_(None)).order_by(StorylineDB.heat.desc(), StorylineDB.id))).all())
+    feuds = list((await db.scalars(select(StorylineDB).options(selectinload(StorylineDB.participants)).where(StorylineDB.world_id == show.world_id, StorylineDB.status.in_(FEUD_STATUSES), (StorylineDB.federation_id == show.federation_id) | StorylineDB.federation_id.is_(None)).order_by(StorylineDB.heat.desc(), StorylineDB.id))).all())
     out = []
     for feud in feuds:
         ids = [p.wrestler_id for p in sorted(feud.participants, key=lambda p: (p.role != "protagonist", p.id or 0))[:2]]

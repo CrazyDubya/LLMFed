@@ -269,6 +269,7 @@ class TestPPVCalendar:
         segments = await npc_book_card(db_session, show, ppv_event=ppv)
 
         planned_match = await db_session.get(MatchDB, segments[0].match_id)
+        await db_session.refresh(planned_match, ["participants"])
         assert {p.wrestler_id for p in planned_match.participants} == set(expected_pair)
         assert planned_match.is_title_match is (holder_state != "filled-before-show")
         assert planned_match.championship_id == (None if holder_state == "filled-before-show" else champ.id)
@@ -502,6 +503,7 @@ async def test_promoter_can_edit_and_withdraw_unlinked_ppv(db_session, calendar_
     )
     assert calendar_client.delete(path).status_code == 204
     assert calendar_client.get(calendar_path).json()["events"] == []
+    db_session.expire_all()
     assert await db_session.get(PPVEventDB, event_id) is None
 
 
@@ -617,8 +619,8 @@ async def test_announcement_waits_for_inflight_show_date_rollover(tmp_path, monk
     queried, resume = Event(), Event()
     process_ppvs = WorldTicker._create_due_promoter_ppvs
 
-    def pause_after_ppv_query(ticker, game_date):
-        process_ppvs(ticker, game_date)
+    async def pause_after_ppv_query(ticker, game_date):
+        await process_ppvs(ticker, game_date)
         queried.set()
         assert resume.wait(timeout=10)
 
@@ -638,11 +640,12 @@ async def test_announcement_waits_for_inflight_show_date_rollover(tmp_path, monk
             except HTTPException as exc:
                 return exc.status_code, exc.detail
 
+    import asyncio
     with ThreadPoolExecutor(max_workers=2) as threads:
-        tick_result = threads.submit(tick)
+        tick_result = threads.submit(asyncio.run, tick())
         try:
             assert queried.wait(timeout=10)
-            announcement_result = threads.submit(announce)
+            announcement_result = threads.submit(asyncio.run, announce())
             wait([announcement_result], timeout=1)
         finally:
             resume.set()
@@ -713,7 +716,7 @@ async def test_booking_first_match_while_tick_cancels_empty_ppv(tmp_path, monkey
     checked, booking_write, resume = Event(), Event(), Event()
     simulate_shows = WorldTicker._simulate_shows
 
-    def pause_before_tick_commit(ticker, old_date, new_date):
+    async def pause_before_tick_commit(ticker, old_date, new_date):
         from game_service import show_simulation_service, world_ticker
 
         async def pause_after_cancel(db, show, world, log_event):
@@ -723,12 +726,12 @@ async def test_booking_first_match_while_tick_cancels_empty_ppv(tmp_path, monkey
             return result
 
         monkeypatch.setattr(world_ticker, "simulate_show", pause_after_cancel)
-        simulate_shows(ticker, old_date, new_date)
+        await simulate_shows(ticker, old_date, new_date)
 
     monkeypatch.setattr(WorldTicker, "_simulate_shows", pause_before_tick_commit)
     booking_thread = None
 
-    @sqlalchemy_event.listens_for(engine, "before_cursor_execute")
+    @sqlalchemy_event.listens_for(engine._proxied, "before_cursor_execute")
     def detect_booking_write(conn, cursor, statement, parameters, context, executemany):
         if get_ident() == booking_thread and (
             statement.startswith("INSERT INTO matches ") or
@@ -749,11 +752,12 @@ async def test_booking_first_match_while_tick_cancels_empty_ppv(tmp_path, monkey
             except HTTPException as exc:
                 return exc.status_code, exc.detail
 
+    import asyncio
     with ThreadPoolExecutor(max_workers=2) as threads:
-        tick_result = threads.submit(tick)
+        tick_result = threads.submit(asyncio.run, tick())
         try:
             assert checked.wait(timeout=10)
-            booking_result = threads.submit(book)
+            booking_result = threads.submit(asyncio.run, book())
             assert booking_write.wait(timeout=10)
         finally:
             resume.set()

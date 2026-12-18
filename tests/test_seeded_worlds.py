@@ -72,8 +72,9 @@ async def test_concurrent_ticks_stay_isolated(monkeypatch):
     expected = await _fingerprint(99, 7)
     results = {}
 
-    async def run(name):
-        results[name] = await _fingerprint(99, 7)
+    def run(name):
+        import asyncio
+        results[name] = asyncio.run(_fingerprint(99, 7))
 
     threads = [threading.Thread(target=run, args=(n,)) for n in ("x", "y")]
     for t in threads:

@@ -84,14 +84,15 @@ async def test_seed_choice_is_checked(db, ten_days_in):
 
 async def test_restoring_in_place_replays_the_same_days(db):
     world = await create_world(db, "Undo", world_config={"seed": 31})
-    await WorldTicker(db, world.id).tick(5)
-    snapshot = (await create_snapshot(db, world.id))["data"]
-    await WorldTicker(db, world.id).tick(7)
-    first = await world_fingerprint(db, world.id)
-    await restore_snapshot(db, snapshot, target_world_id=world.id, create_new_world=False)
+    world_id = world.id
+    await WorldTicker(db, world_id).tick(5)
+    snapshot = (await create_snapshot(db, world_id))["data"]
+    await WorldTicker(db, world_id).tick(7)
+    first = await world_fingerprint(db, world_id)
+    await restore_snapshot(db, snapshot, target_world_id=world_id, create_new_world=False)
     db.expire_all()
-    await WorldTicker(db, world.id).tick(7)
-    assert differing_tables(first, await world_fingerprint(db, world.id)) == []
+    await WorldTicker(db, world_id).tick(7)
+    assert differing_tables(first, await world_fingerprint(db, world_id)) == []
 
 
 async def test_replay_from_day_one_matches(db, ten_days_in):

@@ -97,7 +97,7 @@ async def _control(db: AsyncSession, user: TokenData, world_id: str, show_id: st
 
 
 async def _run(db: AsyncSession, world: WorldDB, show: ShowDB, action) -> Dict[str, Any]:
-    with get_world_lock(world.id):
+    async with get_world_lock(world.id):
         try:
             if await lock_world_for_tick(db, world.id) is None:
                 raise ValueError("World not found")
@@ -160,7 +160,7 @@ async def api_react(
 ) -> Dict[str, Any]:
     await _world(db, current_user, world_id)
     show = await _show(db, world_id, show_id)
-    with get_world_lock(world_id):
+    async with get_world_lock(world_id):
         await db.refresh(show)
         try:
             result = await live.react(db, show, current_user.user_id, data.segment_id, data.reaction)

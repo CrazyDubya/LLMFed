@@ -41,15 +41,16 @@ async def audience_game(tmp_path, monkeypatch):
     monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
     monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: TokenData(user_id="spectator", role="admin"))
     try:
-        async with sessions() as db, TestClient(app, base_url="http://localhost") as client:
-            world = WorldDB(id="world", name="Audience World", current_game_date="2026-01-01")
-            legacy_world = WorldDB(id="legacy-world", name="Legacy World")
-            user = UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused")
-            db.add_all([world, legacy_world, user])
-            await db.commit()
-            promoter = await create_player(db, user.id, world.id, "promoter")
-            fed = await db.get(GameFederationDB, promoter.federation_id)
-            yield db, client, world, fed
+        async with sessions() as db:
+            with TestClient(app, base_url="http://localhost") as client:
+                world = WorldDB(id="world", name="Audience World", current_game_date="2026-01-01")
+                legacy_world = WorldDB(id="legacy-world", name="Legacy World")
+                user = UserDB(id="owner", username="owner", email="owner@example.test", password_hash="unused")
+                db.add_all([world, legacy_world, user])
+                await db.commit()
+                promoter = await create_player(db, user.id, world.id, "promoter")
+                fed = await db.get(GameFederationDB, promoter.federation_id)
+                yield db, client, world, fed
     finally:
         await engine.dispose()
 

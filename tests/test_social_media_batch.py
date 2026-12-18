@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 import random
 import pytest
 from sqlalchemy import event, delete, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.db_models import Base
 from models.game_models import (
@@ -21,7 +21,7 @@ async def test_daily_post_select_budget(monkeypatch, count):
     monkeypatch.delenv('LLMFED_USE_LLM', raising=False)
     monkeypatch.setattr(social.random, 'random', lambda: 0.0)
     monkeypatch.setattr(social, 'check_viral_moment', lambda post: False)
-    async with Session(engine) as db:
+    async with AsyncSession(engine) as db:
         db.add_all([GameWrestlerDB(id=f'w{i}', world_id='world', name=f'Wrestler {i}',
                                   popularity=50, is_active=True) for i in range(count)])
         await db.commit()
@@ -31,9 +31,9 @@ async def test_daily_post_select_budget(monkeypatch, count):
             if statement.startswith('SELECT'):
                 selects.append(statement)
 
-        event.listen(engine, 'before_cursor_execute', record)
+        event.listen(engine._proxied, 'before_cursor_execute', record)
         await social.tick_social_media(db, 'world', '2026-01-01')
-        event.remove(engine, 'before_cursor_execute', record)
+        event.remove(engine._proxied, 'before_cursor_execute', record)
         assert len(selects) <= 6
         posts = list((await db.scalars(select(SocialMediaPostDB))).all())
         assert len(posts) == count
@@ -45,7 +45,7 @@ async def test_missing_wrestler_returns_none():
     engine = create_async_engine('sqlite+aiosqlite:///:memory:')
     async with engine.begin() as _conn:
         await _conn.run_sync(Base.metadata.create_all)
-    async with Session(engine) as db:
+    async with AsyncSession(engine) as db:
         assert await social.generate_social_post(db, 'missing', 'world', '2026-01-01') is None
         assert (await db.scalar(select(func.count()).select_from(SocialMediaPostDB)) or 0) == 0
     await engine.dispose()
@@ -60,7 +60,7 @@ async def test_daily_posts_match_standalone_generation(monkeypatch, policy, allo
         await _conn.run_sync(Base.metadata.create_all)
     monkeypatch.delenv('LLMFED_USE_LLM', raising=False)
     monkeypatch.setattr(social, 'check_viral_moment', lambda post: False)
-    async with Session(engine) as db:
+    async with AsyncSession(engine) as db:
         fed = GameFederationDB(id='fed', world_id='world', name='Fed',
                                social_media_policy=policy, allows_worked_shoots=allows_worked_shoots)
         db.add(fed)

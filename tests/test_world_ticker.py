@@ -393,20 +393,27 @@ class TestWorldTicker:
         await db_session.commit()
         ticker = WorldTicker(db_session, world.id)
         booked = []
-        monkeypatch.setattr(ticker, "_npc_book_ppv_show", lambda fed, ppv: booked.append((fed.name, ppv.name)))
-        monkeypatch.setattr(ticker, "_npc_book_weekly_show", Mock())
-        monkeypatch.setattr(ticker, "_npc_vision_check", Mock())
+
+        async def _fake_book_ppv(fed, ppv):
+            booked.append((fed.name, ppv.name))
+
+        async def _noop(*_args, **_kwargs):
+            return None
+
+        monkeypatch.setattr(ticker, "_npc_book_ppv_show", _fake_book_ppv)
+        monkeypatch.setattr(ticker, "_npc_book_weekly_show", _noop)
+        monkeypatch.setattr(ticker, "_npc_vision_check", _noop)
         ppv_selects = []
 
         def count_ppvs(conn, cursor, statement, parameters, context, executemany):
             if statement.startswith("SELECT") and "FROM ppv_events" in statement:
                 ppv_selects.append(statement)
 
-        sqlalchemy_event.listen(db_session.bind, "before_cursor_execute", count_ppvs)
+        sqlalchemy_event.listen(db_session.get_bind(), "before_cursor_execute", count_ppvs)
         try:
             await ticker._npc_decisions()
         finally:
-            sqlalchemy_event.remove(db_session.bind, "before_cursor_execute", count_ppvs)
+            sqlalchemy_event.remove(db_session.get_bind(), "before_cursor_execute", count_ppvs)
 
         assert len(ppv_selects) == bool(npc_count)
         assert booked == ([("NPC 0", "First"), ("NPC 1", "Second")] if npc_count else [])
@@ -446,6 +453,7 @@ class TestWorldTicker:
         assert not segment.is_completed
         assert segment.rating is None
         match = await db_session.get(MatchDB, segment.match_id)
+        await db_session.refresh(match, ["participants"])
         assert not match.is_completed
         assert match.winner_id is None
         assert match.finish_type is None
@@ -630,10 +638,10 @@ class TestWorldTicker:
         ticker = WorldTicker(db_session, world_id)
         create_due_ppvs = ticker._create_due_promoter_ppvs
 
-        def fail_on_second_day(game_date):
+        async def fail_on_second_day(game_date):
             if game_date == "2026-01-03":
                 raise RuntimeError("Second day failed")
-            create_due_ppvs(game_date)
+            await create_due_ppvs(game_date)
 
         monkeypatch.setattr(ticker, "_create_due_promoter_ppvs", fail_on_second_day)
         with pytest.raises(RuntimeError, match="Second day failed"):

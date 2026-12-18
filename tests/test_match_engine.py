@@ -295,11 +295,11 @@ class TestSimulateMatchFromDB:
                 for table in ("wrestler_goals", "wrestler_backstories")
             ):
                 queries.append(statement)
-        event.listen(db_session.bind, "before_cursor_execute", count_inputs)
+        event.listen(db_session.bind._proxied, "before_cursor_execute", count_inputs)
         try:
             await simulate_match_from_db(db_session, match)
         finally:
-            event.remove(db_session.bind, "before_cursor_execute", count_inputs)
+            event.remove(db_session.bind._proxied, "before_cursor_execute", count_inputs)
         assert len(queries) == 2
         states = {state.wrestler_id: state for state in captured}
         for index, wrestler in enumerate(wrestlers):
@@ -332,11 +332,11 @@ class TestSimulateMatchFromDB:
         def fail_inputs(conn, cursor, statement, parameters, context, executemany):
             if statement.startswith("SELECT") and "FROM wrestler_goals" in statement:
                 raise RuntimeError("Optional inputs unavailable")
-        event.listen(db_session.bind, "before_cursor_execute", fail_inputs)
+        event.listen(db_session.bind._proxied, "before_cursor_execute", fail_inputs)
         try:
             await simulate_match_from_db(db_session, match)
         finally:
-            event.remove(db_session.bind, "before_cursor_execute", fail_inputs)
+            event.remove(db_session.bind._proxied, "before_cursor_execute", fail_inputs)
         assert len(captured) == 2
         assert match.is_completed
 

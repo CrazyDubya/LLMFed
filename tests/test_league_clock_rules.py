@@ -78,7 +78,7 @@ async def test_one_failing_world_does_not_stop_the_others(monkeypatch):
     await db.commit()
     ran = []
 
-    def run_locked(_db, world, now=None):
+    async def run_locked(_db, world, now=None):
         ran.append(world.id)
         if world.id == "bad":
             raise RuntimeError("tick failed")

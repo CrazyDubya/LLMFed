@@ -234,7 +234,7 @@ async def test_the_promoter_decides_and_outsiders_cant(api):
         for c in signed:
             c.federation_id = fed.id
         await db.flush()
-        hurt, healthy = (await db.get(GameWrestlerDB, c.wrestler_id) for c in signed)
+        hurt, healthy = [await db.get(GameWrestlerDB, c.wrestler_id) for c in signed]
         assert await intent_service.active_federation_id(db, wid, hurt.id) == fed.id
         hurt.is_injured, hurt.injury_return_date, hurt.injury = False, None, None
         injuries.injure(hurt, world.current_game_date, 6, cause="match", part="knee")

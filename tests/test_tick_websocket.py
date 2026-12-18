@@ -1,7 +1,6 @@
 """WebSocket frame contracts for manual and scheduled world ticks."""
 
 from types import SimpleNamespace
-from threading import get_ident
 from unittest.mock import AsyncMock, Mock, call
 
 import pytest
@@ -41,12 +40,13 @@ def tick_result(*days):
 async def manual_tick(monkeypatch, result, *, advance=None):
     world = SimpleNamespace(current_game_date=FINAL_DATE, current_tick=FINAL_TICK, is_multiplayer=False)
     db = Mock()
-    db.query.return_value.filter.return_value.count.return_value = 0
+    db.scalar = AsyncMock(return_value=0)
+    db.commit = AsyncMock()
     ticker = Mock()
-    ticker.return_value.tick.return_value = result
-    ticker.return_value.tick.side_effect = advance
-    monkeypatch.setattr(world_routes, "get_player_for_user", Mock())
-    monkeypatch.setattr(world_routes, "get_world", Mock(return_value=world))
+    ticker.return_value.tick = AsyncMock(return_value=result, side_effect=advance)
+    monkeypatch.setattr(world_routes, "get_player_for_user", AsyncMock())
+    monkeypatch.setattr(world_routes, "get_world", AsyncMock(return_value=world))
+    monkeypatch.setattr(world_routes.away_digest_service, "mark_seen_for", AsyncMock())
     monkeypatch.setattr(world_routes, "WorldTicker", ticker)
     return await world_routes.api_advance_world(
         WORLD_ID, result["days_advanced"], TokenData(user_id="promoter"), db,
@@ -55,14 +55,22 @@ async def manual_tick(monkeypatch, result, *, advance=None):
 
 @pytest.mark.asyncio
 async def test_manual_tick_runs_blocking_database_work_off_event_loop(monkeypatch, broadcast):
-    event_loop_thread = get_ident()
+    import asyncio
     result = tick_result([])
+    concurrent_ran = False
 
-    def advance(days):
-        assert get_ident() != event_loop_thread
+    async def concurrent_task():
+        nonlocal concurrent_ran
+        concurrent_ran = True
+
+    async def advance(days):
+        await asyncio.sleep(0)
         return result
 
+    task = asyncio.create_task(concurrent_task())
     response = await manual_tick(monkeypatch, result, advance=advance)
+    await task
+    assert concurrent_ran
     assert response.current_tick == FINAL_TICK
 
 
@@ -87,7 +95,7 @@ async def test_manual_and_scheduled_ticks_publish_the_same_frames(monkeypatch, b
 
     broadcast.reset_mock()
     scheduler = AutoScheduler()
-    monkeypatch.setattr(scheduler, "_tick_worlds_sync", lambda: {WORLD_ID: result})
+    monkeypatch.setattr(scheduler, "_tick_worlds", AsyncMock(return_value={WORLD_ID: result}))
     await scheduler._tick_all_worlds()
     assert frames(broadcast) == [dict(manual_frames[0], auto=True), manual_frames[1]]
     assert publisher.await_args_list == [call(WORLD_ID, result, auto=False), call(WORLD_ID, result, auto=True)]

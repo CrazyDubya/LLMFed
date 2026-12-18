@@ -63,6 +63,7 @@ async def api_create_new_game(
         player = await create_new_game(
             db, current_user.user_id, data.world.model_dump(), data.player.model_dump(exclude_none=True),
         )
+        await db.refresh(player)
         return PlayerResponse.model_validate(player)
     except ValueError as e:
         _handle_value_error(e)
@@ -459,7 +460,7 @@ async def _run_tick(db: AsyncSession, world_id: str, days: int, user: TokenData)
     try:
         from game_service.snapshot_service import get_world_lock
 
-        with get_world_lock(world_id):
+        async with get_world_lock(world_id):
             if advance_jobs.is_busy(world_id):
                 raise HTTPException(status_code=409, detail=BUSY)
             result = await WorldTicker(db, world_id).tick(days)
@@ -639,7 +640,7 @@ async def _mark_ready(db: AsyncSession, world_id: str, days: int, user: TokenDat
     if advance_jobs.is_busy(world_id):
         raise HTTPException(status_code=409, detail=BUSY)
     # One lock around the vote and the tick, so the last two votes can't both advance the day.
-    with get_world_lock(world_id):
+    async with get_world_lock(world_id):
         if advance_jobs.is_busy(world_id):
             raise HTTPException(status_code=409, detail=BUSY)
         await db.refresh(world)
@@ -673,7 +674,7 @@ async def api_unmark_ready(
     world, player = await _world_player(db, current_user, world_id)
     if player is None:
         raise HTTPException(status_code=404, detail="No player in this world")
-    with get_world_lock(world_id):
+    async with get_world_lock(world_id):
         await db.refresh(world)
         await turn_service.unmark_ready(db, world, player)
         await db.commit()
