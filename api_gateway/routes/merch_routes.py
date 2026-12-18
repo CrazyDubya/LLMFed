@@ -1,6 +1,6 @@
 """Who sells the merch: a promotion's top sellers and what it pays them. Its promoter only."""
 
-from typing import Any, Dict
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -20,7 +20,7 @@ def api_merch(
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Top merch sellers over the last three months and this month's take."""
     try:
         federation = get_federation(db, federation_id)

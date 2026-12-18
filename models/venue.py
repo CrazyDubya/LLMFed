@@ -9,7 +9,6 @@ Venue: the place where the card happens.
 from __future__ import annotations
 
 from enum import Enum
-from typing import Optional
 from pydantic import BaseModel, Field
 
 
@@ -31,7 +30,7 @@ class Venue(BaseModel):
     venue_id: str = Field(description="Unique venue identifier")
     federation_id: str = Field(description="Owning federation (or shared)")
     name: str = Field(description="Venue name (e.g. Madison Square Garden)")
-    location: Optional[str] = Field(default=None, description="City/region")
+    location: str | None = Field(default=None, description="City/region")
     capacity: int = Field(default=5000, ge=0, description="Max attendance")
     venue_type: VenueType = Field(default=VenueType.ARENA)
     concessions_available: bool = Field(default=True, description="Food/drink sold at venue")

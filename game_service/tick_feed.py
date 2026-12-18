@@ -8,15 +8,15 @@ rival in a shared world doesn't read them.
 
 from __future__ import annotations
 
-from typing import Iterable, List, Optional
+from collections.abc import Iterable
 
 
-def entry(text: str, to: Optional[Iterable[str]] = None) -> dict:
+def entry(text: str, to: Iterable[str] | None = None) -> dict:
     """A feed line, for everyone (``to`` None) or only for these user ids."""
     return {"text": text, "to": sorted(set(to)) if to is not None else None}
 
 
-def events_for(day: dict, user_id: Optional[str], is_admin: bool = False) -> List[str]:
+def events_for(day: dict, user_id: str | None, is_admin: bool = False) -> list[str]:
     """The lines of one day's feed this user may see, in the order they happened."""
     feed = day.get("feed")
     if feed is None:

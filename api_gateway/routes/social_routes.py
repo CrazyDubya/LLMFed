@@ -1,6 +1,6 @@
 """The social feed: what wrestlers in a world are posting."""
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -14,8 +14,8 @@ router = APIRouter(prefix="/game", tags=["game-social"])
 POST_TYPES = ("kayfabe", "shoot", "worked_shoot", "personal")
 
 
-def _serialize(post: SocialMediaPostDB, names: Dict[str, str], own: bool, numbers: bool) -> Dict[str, Any]:
-    data: Dict[str, Any] = {
+def _serialize(post: SocialMediaPostDB, names: dict[str, str], own: bool, numbers: bool) -> dict[str, Any]:
+    data: dict[str, Any] = {
         "id": post.id,
         "wrestler_id": post.wrestler_id,
         "wrestler_name": names.get(post.wrestler_id, "Unknown"),
@@ -42,14 +42,14 @@ def _serialize(post: SocialMediaPostDB, names: Dict[str, str], own: bool, number
 @router.get("/worlds/{world_id}/social")
 def api_social_feed(
     world_id: str,
-    federation_id: Optional[str] = None,
-    wrestler_id: Optional[str] = None,
-    post_type: Optional[str] = None,
+    federation_id: str | None = None,
+    wrestler_id: str | None = None,
+    post_type: str | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=50),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Posts in a world, newest first. Engagement numbers only on the caller's own wrestler's posts."""
     if db.get(WorldDB, world_id) is None:
         raise HTTPException(status_code=404, detail="World not found")
@@ -70,7 +70,7 @@ def api_social_feed(
         query = query.filter(SocialMediaPostDB.wrestler_id.in_(roster.scalar_subquery()))
 
     total = query.count()
-    posts: List[SocialMediaPostDB] = query.order_by(
+    posts: list[SocialMediaPostDB] = query.order_by(
         SocialMediaPostDB.game_date.desc(), SocialMediaPostDB.created_at.desc(), SocialMediaPostDB.id,
     ).offset((page - 1) * page_size).limit(page_size).all()
 

@@ -5,7 +5,6 @@ Provides consistent error responses and exception handlers.
 """
 
 import logging
-from typing import Union
 from fastapi import Request, status
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
@@ -141,7 +140,7 @@ async def api_error_handler(request: Request, exc: APIError) -> JSONResponse:
 
 async def validation_error_handler(
     request: Request,
-    exc: Union[RequestValidationError, PydanticValidationError, ValidationError]
+    exc: RequestValidationError | PydanticValidationError | ValidationError
 ) -> JSONResponse:
     """Handler for validation errors."""
     logger.warning(

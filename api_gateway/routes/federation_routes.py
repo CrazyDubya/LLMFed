@@ -1,7 +1,7 @@
 """Federation routes: federation details, roster, free agents, shows list, championships."""
 
 import logging
-from typing import List, Literal
+from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import and_, case, or_
 from sqlalchemy.exc import IntegrityError
@@ -56,7 +56,7 @@ def _federation_view(federation: GameFederationDB, show_money: bool) -> Federati
     return view
 
 
-@router.get("/worlds/{world_id}/federations", response_model=List[FederationResponse])
+@router.get("/worlds/{world_id}/federations", response_model=list[FederationResponse])
 def api_list_federations(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
@@ -82,7 +82,7 @@ def api_get_federation(
     return _federation_view(fed, can_read_federation(db, current_user, fed.world_id, fed.id))
 
 
-@router.get("/federations/{federation_id}/roster", response_model=List[WrestlerResponse])
+@router.get("/federations/{federation_id}/roster", response_model=list[WrestlerResponse])
 def api_get_roster(
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
@@ -169,7 +169,7 @@ def api_get_federation_audience(
     return {"current": current, "shows": shows[:limit], "next_cursor": shows[limit - 1].id if len(shows) > limit else None}
 
 
-@router.get("/worlds/{world_id}/free-agents", response_model=List[WrestlerResponse])
+@router.get("/worlds/{world_id}/free-agents", response_model=list[WrestlerResponse])
 def api_list_free_agents(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
@@ -319,7 +319,7 @@ def api_remove_scouting_prospect(
 # Federation shows listing
 # ---------------------------------------------------------------------------
 
-@router.get("/federations/{federation_id}/shows", response_model=List[ShowResponse])
+@router.get("/federations/{federation_id}/shows", response_model=list[ShowResponse])
 def api_list_shows(
     federation_id: str,
     limit: int = 20,
@@ -357,7 +357,7 @@ def api_list_shows(
 # Championships
 # ---------------------------------------------------------------------------
 
-@router.get("/federations/{federation_id}/championships", response_model=List[ChampionshipResponse])
+@router.get("/federations/{federation_id}/championships", response_model=list[ChampionshipResponse])
 def api_list_championships(
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
@@ -371,7 +371,7 @@ def api_list_championships(
     return [ChampionshipResponse.model_validate(c) for c in champs]
 
 
-@router.get("/championships/{championship_id}/history", response_model=List[ChampionshipReignResponse])
+@router.get("/championships/{championship_id}/history", response_model=list[ChampionshipReignResponse])
 def api_championship_history(
     championship_id: str,
     limit: int = Query(20, ge=1, le=100),

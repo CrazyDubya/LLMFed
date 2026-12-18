@@ -4,7 +4,7 @@ Like a show's card, these are reads any signed-in player may open; there is
 no public link.
 """
 
-from typing import Any, Dict
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -23,7 +23,7 @@ def api_show_page(
     show_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     show = db.get(ShowDB, show_id)
     if show is None:
         raise HTTPException(status_code=404, detail="Show not found")
@@ -35,7 +35,7 @@ def api_title_page(
     championship_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     title = db.get(ChampionshipDB, championship_id)
     if title is None:
         raise HTTPException(status_code=404, detail="Championship not found")
@@ -56,7 +56,7 @@ def api_wrestler_page(
     wrestler_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Record, streaks, titles, best matches, rivals and allies. Nothing backstage."""
     wrestler = db.get(GameWrestlerDB, wrestler_id)
     if wrestler is None:
@@ -70,7 +70,7 @@ def api_record_book(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Longest reigns, best-rated matches, longest win streaks and most wins."""
     world = _readable_world(db, current_user, world_id)
     return record_book.record_book(db, world_id, world.current_game_date)

@@ -14,7 +14,7 @@ Usage::
 """
 
 import logging
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -32,10 +32,10 @@ def record_change(
     old_value: Any = None,
     new_value: Any = None,
     action: str = "update",
-    actor_type: Optional[str] = None,
-    actor_id: Optional[str] = None,
-    world_id: Optional[str] = None,
-    reason: Optional[str] = None,
+    actor_type: str | None = None,
+    actor_id: str | None = None,
+    world_id: str | None = None,
+    reason: str | None = None,
 ) -> None:
     """Append an audit-log entry to the current DB session.
 
@@ -62,10 +62,10 @@ def record_creation(
     entity_type: str,
     entity_id: str,
     new_value: Any = None,
-    actor_type: Optional[str] = None,
-    actor_id: Optional[str] = None,
-    world_id: Optional[str] = None,
-    reason: Optional[str] = None,
+    actor_type: str | None = None,
+    actor_id: str | None = None,
+    world_id: str | None = None,
+    reason: str | None = None,
 ) -> None:
     """Shorthand for recording a CREATE event."""
     record_change(
@@ -88,10 +88,10 @@ def record_deletion(
     entity_type: str,
     entity_id: str,
     old_value: Any = None,
-    actor_type: Optional[str] = None,
-    actor_id: Optional[str] = None,
-    world_id: Optional[str] = None,
-    reason: Optional[str] = None,
+    actor_type: str | None = None,
+    actor_id: str | None = None,
+    world_id: str | None = None,
+    reason: str | None = None,
 ) -> None:
     """Shorthand for recording a DELETE event."""
     record_change(

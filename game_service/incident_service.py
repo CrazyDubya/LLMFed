@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import random
 from datetime import date, timedelta
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from collections.abc import Callable, Sequence
 
 from sqlalchemy.orm import Session
 
@@ -94,7 +94,7 @@ class IncidentError(ValueError):
 
 # -- setting and lookups --------------------------------------------------------------------
 
-def enabled(world: Optional[WorldDB]) -> bool:
+def enabled(world: WorldDB | None) -> bool:
     return world is not None and (world.world_config or {}).get(SETTING, True) is not False
 
 
@@ -102,14 +102,14 @@ def _after(game_date: str, days: int) -> str:
     return (date.fromisoformat(game_date) + timedelta(days=days)).isoformat()
 
 
-def _run_by_a_person(db: Session, world_id: str) -> List[GameFederationDB]:
+def _run_by_a_person(db: Session, world_id: str) -> list[GameFederationDB]:
     return db.query(GameFederationDB).join(PlayerDB, PlayerDB.federation_id == GameFederationDB.id).filter(
         GameFederationDB.world_id == world_id, GameFederationDB.is_npc.is_(False),
         PlayerDB.world_id == world_id, PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True),
     ).distinct().order_by(GameFederationDB.id).all()
 
 
-def _roster(db: Session, federation_id: str) -> List[GameWrestlerDB]:
+def _roster(db: Session, federation_id: str) -> list[GameWrestlerDB]:
     """The AI-played wrestlers on the promotion's own roster, fit to be part of something."""
     return db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
         ContractDB.federation_id == federation_id, ContractDB.status == "active",
@@ -119,13 +119,13 @@ def _roster(db: Session, federation_id: str) -> List[GameWrestlerDB]:
     ).distinct().order_by(GameWrestlerDB.id).all()
 
 
-def open_incidents(db: Session, federation_id: str) -> List[BackstageIncidentDB]:
+def open_incidents(db: Session, federation_id: str) -> list[BackstageIncidentDB]:
     return db.query(BackstageIncidentDB).filter(
         BackstageIncidentDB.federation_id == federation_id, BackstageIncidentDB.status == "open",
     ).order_by(BackstageIncidentDB.occurred_on, BackstageIncidentDB.id).all()
 
 
-def _relationship(db: Session, world_id: str, a: str, b: str) -> Optional[WrestlerRelationshipDB]:
+def _relationship(db: Session, world_id: str, a: str, b: str) -> WrestlerRelationshipDB | None:
     first, second = sorted((a, b))
     return db.query(WrestlerRelationshipDB).filter_by(world_id=world_id, wrestler1_id=first,
                                                       wrestler2_id=second).first()
@@ -143,12 +143,12 @@ def _relationship_or_new(db: Session, world_id: str, a: str, b: str) -> Wrestler
     return row
 
 
-def _morale(wrestler: Optional[GameWrestlerDB], change: int) -> None:
+def _morale(wrestler: GameWrestlerDB | None, change: int) -> None:
     if wrestler is not None and change:
         wrestler.morale = max(0, min(100, (wrestler.morale if wrestler.morale is not None else 75) + change))
 
 
-def _spread(db: Session, incident: BackstageIncidentDB, changes: Tuple[int, int, int]) -> None:
+def _spread(db: Session, incident: BackstageIncidentDB, changes: tuple[int, int, int]) -> None:
     at_fault, other, rest = changes
     _morale(db.get(GameWrestlerDB, incident.wrestler_id), at_fault)
     if incident.other_id:
@@ -176,11 +176,11 @@ def _weight(wrestler: GameWrestlerDB) -> float:
     return 1.0 + max(0, 70 - morale) / 10
 
 
-def _pick(roster: List[GameWrestlerDB], weights: Optional[List[float]] = None) -> GameWrestlerDB:
+def _pick(roster: list[GameWrestlerDB], weights: list[float] | None = None) -> GameWrestlerDB:
     return random.choices(roster, weights=weights or [_weight(w) for w in roster])[0]
 
 
-def _bad_blood(db: Session, world_id: str, a: GameWrestlerDB, others: List[GameWrestlerDB]) -> GameWrestlerDB:
+def _bad_blood(db: Session, world_id: str, a: GameWrestlerDB, others: list[GameWrestlerDB]) -> GameWrestlerDB:
     """Someone they don't get on with, more likely the less they trust them."""
     weights = []
     for other in others:
@@ -191,7 +191,7 @@ def _bad_blood(db: Session, world_id: str, a: GameWrestlerDB, others: List[GameW
     return _pick(others, weights)
 
 
-def _rookies(roster: List[GameWrestlerDB]) -> List[GameWrestlerDB]:
+def _rookies(roster: list[GameWrestlerDB]) -> list[GameWrestlerDB]:
     return [w for w in roster if (w.experience_years or 0) <= ROOKIE_YEARS or w.career_phase == "rookie"]
 
 
@@ -203,7 +203,7 @@ def _involved(db: Session, federation_id: str) -> set:
     return ids
 
 
-def roll(db: Session, world: WorldDB, fed: GameFederationDB, game_date: str) -> Optional[BackstageIncidentDB]:
+def roll(db: Session, world: WorldDB, fed: GameFederationDB, game_date: str) -> BackstageIncidentDB | None:
     """Maybe something happens at this promotion today."""
     if len(open_incidents(db, fed.id)) >= MAX_OPEN:
         return None
@@ -242,7 +242,7 @@ def roll(db: Session, world: WorldDB, fed: GameFederationDB, game_date: str) -> 
     return incident
 
 
-def _close_stale(db: Session, world: WorldDB, game_date: str) -> List[BackstageIncidentDB]:
+def _close_stale(db: Session, world: WorldDB, game_date: str) -> list[BackstageIncidentDB]:
     """Void incidents whose people left; mark week-old ones ignored."""
     closed = []
     cutoff = _after(game_date, -IGNORED_AFTER_DAYS)
@@ -265,7 +265,7 @@ def _close_stale(db: Session, world: WorldDB, game_date: str) -> List[BackstageI
     return closed
 
 
-def tick(db: Session, world: WorldDB, game_date: str, private_event: Callable) -> List[BackstageIncidentDB]:
+def tick(db: Session, world: WorldDB, game_date: str, private_event: Callable) -> list[BackstageIncidentDB]:
     """The day's backstage trouble: close what went stale, then maybe something new at each promotion."""
     for row in _close_stale(db, world, game_date):
         if row.status == "ignored":
@@ -293,7 +293,7 @@ def fine_for(db: Session, incident: BackstageIncidentDB) -> float:
     return max(MIN_FINE, round(contract.salary_weekly or 0)) if contract is not None else MIN_FINE
 
 
-def allowed(incident: BackstageIncidentDB) -> List[str]:
+def allowed(incident: BackstageIncidentDB) -> list[str]:
     return [r for r in RESPONSES if r != "storyline" or (incident.kind in TWO_PERSON and incident.other_id)]
 
 
@@ -354,7 +354,7 @@ def respond(db: Session, incident: BackstageIncidentDB, response: str, game_date
     return incident
 
 
-def check_booking(db: Session, federation_id: Optional[str], wrestler_ids: Sequence[str]) -> None:
+def check_booking(db: Session, federation_id: str | None, wrestler_ids: Sequence[str]) -> None:
     """An open refusal keeps the two out of the same match."""
     if not federation_id or len(wrestler_ids) < 2:
         return
@@ -373,7 +373,7 @@ def check_booking(db: Session, federation_id: Optional[str], wrestler_ids: Seque
 
 # -- reading -------------------------------------------------------------------------------
 
-def serialize(db: Session, row: BackstageIncidentDB, game_date: Optional[str] = None) -> Dict:
+def serialize(db: Session, row: BackstageIncidentDB, game_date: str | None = None) -> dict:
     a = db.get(GameWrestlerDB, row.wrestler_id)
     b = db.get(GameWrestlerDB, row.other_id) if row.other_id else None
     out = {
@@ -392,7 +392,7 @@ def serialize(db: Session, row: BackstageIncidentDB, game_date: Optional[str] = 
     return out
 
 
-def overview(db: Session, fed: GameFederationDB, game_date: str) -> Dict:
+def overview(db: Session, fed: GameFederationDB, game_date: str) -> dict:
     recent = db.query(BackstageIncidentDB).filter(
         BackstageIncidentDB.federation_id == fed.id, BackstageIncidentDB.status != "open",
     ).order_by(BackstageIncidentDB.handled_on.desc(), BackstageIncidentDB.id.desc()).limit(20).all()

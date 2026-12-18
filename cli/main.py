@@ -21,7 +21,6 @@ import os
 import gzip
 import json
 import zlib
-from typing import Optional
 
 import typer
 from rich.console import Console
@@ -228,7 +227,7 @@ def world_advance(
 @world_app.command("replay")
 def world_replay(
     world_id: str = typer.Argument(..., help="World ID"),
-    days: Optional[int] = typer.Option(
+    days: int | None = typer.Option(
         None, "-d", "--days", min=0, help="Days to run (default: as many as the world has run)",
     ),
 ):
@@ -376,14 +375,14 @@ def snapshot_export(
 @snapshot_app.command("import")
 def snapshot_import(
     filepath: str = typer.Argument(..., help="Snapshot file path"),
-    target_world_id: Optional[str] = typer.Option(
+    target_world_id: str | None = typer.Option(
         None, "--target", help="Overwrite this world instead of creating a new one",
     ),
     seed_mode: str = typer.Option(
         "replay", "--seed-mode",
         help="replay: keep the snapshot's seed; alternate: a new seed (--seed or random)",
     ),
-    seed: Optional[int] = typer.Option(None, "--seed", help="Seed for --seed-mode alternate"),
+    seed: int | None = typer.Option(None, "--seed", help="Seed for --seed-mode alternate"),
 ):
     """Restore a world from a snapshot file."""
     from game_service.snapshot_service import import_snapshot_from_file, restore_snapshot

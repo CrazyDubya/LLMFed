@@ -39,7 +39,8 @@ import os
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterator, Optional
+from typing import Any
+from collections.abc import Iterator
 
 from game_service import llm_tape
 
@@ -85,11 +86,11 @@ def env_enabled() -> bool:
 DEFAULT_DAILY_BUDGET_USD = 1.0
 
 
-def default_settings() -> Dict[str, Any]:
+def default_settings() -> dict[str, Any]:
     return {"mode": "off", "daily_budget_usd": DEFAULT_DAILY_BUDGET_USD, "overrides": {}}
 
 
-def normalize_settings(raw: Any) -> Dict[str, Any]:
+def normalize_settings(raw: Any) -> dict[str, Any]:
     """Return a clean settings dict, dropping anything unknown or invalid."""
     settings = default_settings()
     if not isinstance(raw, dict):
@@ -118,13 +119,13 @@ def normalize_settings(raw: Any) -> Dict[str, Any]:
     return settings
 
 
-def get_settings(world) -> Dict[str, Any]:
+def get_settings(world) -> dict[str, Any]:
     """The world's LLM settings, with defaults filled in."""
     config = getattr(world, "world_config", None) or {}
     return normalize_settings(config.get("llm"))
 
 
-def set_settings(world, settings: Dict[str, Any]) -> Dict[str, Any]:
+def set_settings(world, settings: dict[str, Any]) -> dict[str, Any]:
     """Store normalized settings on the world (reassigns world_config)."""
     clean = normalize_settings(settings)
     config = dict(world.world_config or {})
@@ -133,7 +134,7 @@ def set_settings(world, settings: Dict[str, Any]) -> Dict[str, Any]:
     return clean
 
 
-def feature_enabled(settings: Dict[str, Any], feature: str) -> bool:
+def feature_enabled(settings: dict[str, Any], feature: str) -> bool:
     """Whether the world's mode and overrides allow this feature (ignores env and budget)."""
     override = settings.get("overrides", {}).get(feature)
     if override is not None:
@@ -150,7 +151,7 @@ def _today() -> str:
     return datetime.now(timezone.utc).date().isoformat()
 
 
-def _empty_day() -> Dict[str, Any]:
+def _empty_day() -> dict[str, Any]:
     return {"calls": 0, "cost_usd": 0.0, "by_feature": {}}
 
 
@@ -162,11 +163,11 @@ def _empty_day() -> Dict[str, Any]:
 @dataclass
 class _Scope:
     world_id: str
-    settings: Dict[str, Any]
+    settings: dict[str, Any]
     date: str
     spent_before: float
-    pending: Dict[str, Any] = field(default_factory=_empty_day)
-    feature: Optional[str] = None
+    pending: dict[str, Any] = field(default_factory=_empty_day)
+    feature: str | None = None
     budget_hit: bool = False
     # Whether moves an outside AI promoter (a bot seat) makes may use this world's AI.
     bots_allowed: bool = False
@@ -176,7 +177,7 @@ class _Scope:
         return self.spent_before + self.pending["cost_usd"]
 
 
-_current: contextvars.ContextVar[Optional[_Scope]] = contextvars.ContextVar(
+_current: contextvars.ContextVar[_Scope | None] = contextvars.ContextVar(
     "llmfed_llm_world_scope", default=None
 )
 
@@ -224,7 +225,7 @@ def as_world() -> Iterator[None]:
         _bot_request.reset(token)
 
 
-def current_world_id() -> Optional[str]:
+def current_world_id() -> str | None:
     scope = _current.get()
     return scope.world_id if scope else None
 
@@ -335,7 +336,7 @@ def _register_listener() -> None:
 _register_listener()
 
 
-def _load_usage(db, world_id: str) -> Dict[str, Any]:
+def _load_usage(db, world_id: str) -> dict[str, Any]:
     from models.core_models import WorldStateDB
 
     row = db.query(WorldStateDB).filter(
@@ -429,10 +430,10 @@ LEGACY_FEATURE = "legacy_agent"
 LEGACY_BUDGET_ENV = "LLMFED_LEGACY_DAILY_BUDGET_USD"
 
 # Spend per UTC date for the legacy engine, for this process only.
-_legacy_usage: Dict[str, Dict[str, Any]] = {}
+_legacy_usage: dict[str, dict[str, Any]] = {}
 
 
-def legacy_daily_budget() -> Optional[float]:
+def legacy_daily_budget() -> float | None:
     """The legacy engine's daily cap in USD, or None for no cap."""
     raw = os.getenv(LEGACY_BUDGET_ENV, "").strip().lower()
     if raw in ("none", "off", "unlimited"):
@@ -447,7 +448,7 @@ def legacy_daily_budget() -> Optional[float]:
     return value if value >= 0 else DEFAULT_DAILY_BUDGET_USD
 
 
-def legacy_usage_today() -> Dict[str, Any]:
+def legacy_usage_today() -> dict[str, Any]:
     return dict(_legacy_usage.get(_today()) or _empty_day())
 
 
@@ -481,7 +482,7 @@ def legacy_scope() -> Iterator[None]:
 # ---------------------------------------------------------------------------
 
 
-def _prices_checked() -> Optional[str]:
+def _prices_checked() -> str | None:
     try:
         from llm_abstraction.pricing import PRICES_CHECKED
     except ImportError:  # pragma: no cover
@@ -489,7 +490,7 @@ def _prices_checked() -> Optional[str]:
     return PRICES_CHECKED
 
 
-def provider_status() -> Dict[str, Any]:
+def provider_status() -> dict[str, Any]:
     """Whether an LLM provider can be reached right now, without spending."""
     if not env_enabled():
         return {"available": False, "reason": "disabled_on_server"}
@@ -502,7 +503,7 @@ def provider_status() -> Dict[str, Any]:
         return {"available": False, "reason": "no_provider", "detail": str(exc)}
 
 
-def usage_report(db, world, days: int = 7) -> Dict[str, Any]:
+def usage_report(db, world, days: int = 7) -> dict[str, Any]:
     """Settings, today's spend and recent history for one world."""
     settings = get_settings(world)
     usage = _load_usage(db, world.id)

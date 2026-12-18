@@ -25,7 +25,7 @@ import hashlib
 import re
 import secrets
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -56,7 +56,7 @@ def new_token() -> str:
     return TOKEN_PREFIX + secrets.token_urlsafe(32)
 
 
-def uses_world_ai(world: Optional[WorldDB]) -> bool:
+def uses_world_ai(world: WorldDB | None) -> bool:
     return bool(world is not None and (world.world_config or {}).get(USES_WORLD_AI_KEY))
 
 
@@ -70,14 +70,14 @@ def set_uses_world_ai(world: WorldDB, value: bool) -> None:
 # Adding, listing and removing seats (the host)
 # ---------------------------------------------------------------------------
 
-def active_seats(db: Session, world_id: str) -> List[BotSeatDB]:
+def active_seats(db: Session, world_id: str) -> list[BotSeatDB]:
     return db.query(BotSeatDB).filter(
         BotSeatDB.world_id == world_id, BotSeatDB.revoked_at.is_(None),
     ).order_by(BotSeatDB.created_at).all()
 
 
 def create_seat(db: Session, world: WorldDB, host_user_id: str, name: str,
-                federation_name: Optional[str] = None) -> tuple[BotSeatDB, str]:
+                federation_name: str | None = None) -> tuple[BotSeatDB, str]:
     """Add a bot seat with its own federation. Returns the seat and its token (shown once)."""
     from game_service.world_service import stage_player
 
@@ -155,7 +155,7 @@ def revoke_seat(db: Session, seat: BotSeatDB) -> BotSeatDB:
     return seat
 
 
-def describe(db: Session, seat: BotSeatDB) -> Dict[str, Any]:
+def describe(db: Session, seat: BotSeatDB) -> dict[str, Any]:
     player = db.get(PlayerDB, seat.player_id)
     fed = db.get(GameFederationDB, player.federation_id) if player and player.federation_id else None
     return {
@@ -174,7 +174,7 @@ def describe(db: Session, seat: BotSeatDB) -> Dict[str, Any]:
 # Signing in with a token, and what it may do
 # ---------------------------------------------------------------------------
 
-def seat_for_token(db: Session, token: str) -> Optional[BotSeatDB]:
+def seat_for_token(db: Session, token: str) -> BotSeatDB | None:
     if not token or not token.startswith(TOKEN_PREFIX):
         return None
     return db.query(BotSeatDB).filter(
@@ -185,7 +185,7 @@ def seat_for_token(db: Session, token: str) -> Optional[BotSeatDB]:
 _ID = r"[^/]+"
 
 
-def _write_patterns(world_id: str, federation_id: str) -> List[tuple[set, re.Pattern]]:
+def _write_patterns(world_id: str, federation_id: str) -> list[tuple[set, re.Pattern]]:
     w, f = re.escape(world_id), re.escape(federation_id)
     rules = [
         ({"POST"}, rf"/game/federations/{f}/(scouting-shortlist|shows|talks|vision|vision/regenerate)"),
@@ -214,7 +214,7 @@ def _write_patterns(world_id: str, federation_id: str) -> List[tuple[set, re.Pat
 _READ_DENIED = re.compile(r"/game/(auth|snapshots|bots/manage)(/.*)?|/game/worlds/[^/]+/(bots|invites)(/.*)?")
 
 
-def allowed(method: str, path: str, world_id: str, federation_id: Optional[str]) -> bool:
+def allowed(method: str, path: str, world_id: str, federation_id: str | None) -> bool:
     """Whether a bot seat's token may make this request."""
     method = method.upper()
     if method in ("GET", "HEAD"):
@@ -235,15 +235,15 @@ def touch(db: Session, seat: BotSeatDB) -> None:
 # The bot's own view: one compact read of where its promotion stands
 # ---------------------------------------------------------------------------
 
-def state(db: Session, seat: BotSeatDB) -> Dict[str, Any]:
+def state(db: Session, seat: BotSeatDB) -> dict[str, Any]:
     from game_service import promo_battle_service, turn_service
 
     world = db.get(WorldDB, seat.world_id)
     player = db.get(PlayerDB, seat.player_id)
     fed = db.get(GameFederationDB, player.federation_id) if player and player.federation_id else None
-    roster: List[Dict[str, Any]] = []
-    shows: List[Dict[str, Any]] = []
-    titles: List[Dict[str, Any]] = []
+    roster: list[dict[str, Any]] = []
+    shows: list[dict[str, Any]] = []
+    titles: list[dict[str, Any]] = []
     if fed is not None:
         contracts = db.query(ContractDB).filter(
             ContractDB.federation_id == fed.id, ContractDB.status == "active").all()

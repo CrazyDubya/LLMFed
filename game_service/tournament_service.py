@@ -11,7 +11,7 @@ import math
 import uuid
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import List, Optional, Dict, Any
+from typing import Any
 from enum import Enum
 
 logger = logging.getLogger(__name__)
@@ -54,28 +54,28 @@ class TournamentMatch:
     match_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     round_number: int = 0
     match_number: int = 0
-    participant_a_id: Optional[str] = None
-    participant_b_id: Optional[str] = None
-    winner_id: Optional[str] = None
-    loser_id: Optional[str] = None
+    participant_a_id: str | None = None
+    participant_b_id: str | None = None
+    winner_id: str | None = None
+    loser_id: str | None = None
     status: MatchStatus = MatchStatus.PENDING
-    next_match_id: Optional[str] = None  # Winner advances to this match
-    stipulation: Optional[str] = None
+    next_match_id: str | None = None  # Winner advances to this match
+    stipulation: str | None = None
     is_final: bool = False
 
     # Explicit DAG edges for double elimination; next_match_id remains the
     # compatible winner-destination mirror. Slots are "a" or "b".
-    winner_next_match_id: Optional[str] = None
-    winner_next_slot: Optional[str] = None
-    loser_next_match_id: Optional[str] = None
-    loser_next_slot: Optional[str] = None
+    winner_next_match_id: str | None = None
+    winner_next_slot: str | None = None
+    loser_next_match_id: str | None = None
+    loser_next_slot: str | None = None
     stage: str = ""
     participant_a_resolved: bool = True
     participant_b_resolved: bool = True
     active: bool = True
-    decider_entrant_ids: List[str] = field(default_factory=list)
+    decider_entrant_ids: list[str] = field(default_factory=list)
 
-    def entrant_ids(self) -> List[str]:
+    def entrant_ids(self) -> list[str]:
         return self.decider_entrant_ids or [
             entrant for entrant in (self.participant_a_id, self.participant_b_id) if entrant is not None
         ]
@@ -98,21 +98,21 @@ class TournamentBracket:
     tournament_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     name: str = ""
     format: TournamentFormat = TournamentFormat.SINGLE_ELIMINATION
-    participants: List[TournamentParticipant] = field(default_factory=list)
-    matches: List[TournamentMatch] = field(default_factory=list)
+    participants: list[TournamentParticipant] = field(default_factory=list)
+    matches: list[TournamentMatch] = field(default_factory=list)
     current_round: int = 1
     total_rounds: int = 0
-    winner_id: Optional[str] = None
+    winner_id: str | None = None
     stakes: str = ""  # e.g., "World Championship shot", "Contract"
     is_complete: bool = False
 
-    def get_pending_matches(self) -> List[TournamentMatch]:
+    def get_pending_matches(self) -> list[TournamentMatch]:
         return [m for m in self.matches if m.is_ready()]
 
-    def get_round_matches(self, round_num: int) -> List[TournamentMatch]:
+    def get_round_matches(self, round_num: int) -> list[TournamentMatch]:
         return [m for m in self.matches if m.round_number == round_num]
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "tournament_id": self.tournament_id,
             "name": self.name,
@@ -135,9 +135,9 @@ class TournamentBracket:
 def create_tournament(
     name: str,
     format: TournamentFormat,
-    wrestler_ids: List[str],
-    wrestler_names: Dict[str, str] = None,
-    rankings: Dict[str, int] = None,
+    wrestler_ids: list[str],
+    wrestler_names: dict[str, str] = None,
+    rankings: dict[str, int] = None,
     stakes: str = "",
 ) -> TournamentBracket:
     """Create a tournament with seeded participants and generated bracket."""
@@ -199,7 +199,7 @@ def _generate_single_elimination(bracket: TournamentBracket) -> None:
     # Standard bracket seeding (1 vs last, 2 vs second-last, etc.)
     first_round_matches = bracket_size // 2
 
-    matches_by_round: Dict[int, List[TournamentMatch]] = {}
+    matches_by_round: dict[int, list[TournamentMatch]] = {}
 
     # Generate all rounds
     for round_num in range(1, total_rounds + 1):
@@ -255,7 +255,7 @@ def _generate_double_elimination(bracket: TournamentBracket) -> None:
     rounds = (n - 1).bit_length()
     size = 1 << rounds
 
-    def make_round(stage: str, number: int, count: int) -> List[TournamentMatch]:
+    def make_round(stage: str, number: int, count: int) -> list[TournamentMatch]:
         matches = [TournamentMatch(
             match_id=f"{stage}-{number}-{i + 1}",
             stage=stage, round_number=number, match_number=i + 1,
@@ -320,7 +320,7 @@ def _generate_double_elimination(bracket: TournamentBracket) -> None:
 
 
 def _route_outcome(bracket: TournamentBracket, match: TournamentMatch,
-                   outcome: str, participant_id: Optional[str]) -> None:
+                   outcome: str, participant_id: str | None) -> None:
     """Resolve one explicit destination, including an empty bye output."""
     target_id = getattr(match, f"{outcome}_next_match_id")
     slot = getattr(match, f"{outcome}_next_slot")
@@ -367,8 +367,8 @@ def _resolve_double_elimination_byes(bracket: TournamentBracket) -> None:
 
 def _update_double_elimination_round(bracket: TournamentBracket) -> None:
     """Report the earliest unfinished dependency wave, never gate readiness."""
-    depths: Dict[str, int] = {}
-    predecessors: Dict[str, List[str]] = {m.match_id: [] for m in bracket.matches}
+    depths: dict[str, int] = {}
+    predecessors: dict[str, list[str]] = {m.match_id: [] for m in bracket.matches}
     for match in bracket.matches:
         for target in (match.winner_next_match_id, match.loser_next_match_id):
             if target is not None:
@@ -521,7 +521,7 @@ def record_double_forfeit(bracket: TournamentBracket, match_id: str) -> None:
 
 
 def record_round_robin_result(
-    bracket: TournamentBracket, match: TournamentMatch, winner_id: Optional[str], *, double_forfeit: bool = False,
+    bracket: TournamentBracket, match: TournamentMatch, winner_id: str | None, *, double_forfeit: bool = False,
 ) -> None:
     entrants = match.entrant_ids()
     if (bracket.is_complete or match.status not in (MatchStatus.PENDING, MatchStatus.IN_PROGRESS)
@@ -574,7 +574,7 @@ def record_match_result(
     bracket: TournamentBracket,
     match_id: str,
     winner_id: str,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Record the result of a tournament match and advance the bracket.
 
     Returns info about what happened (advancement, tournament completion, etc.)
@@ -662,7 +662,7 @@ def record_match_result(
 
 def _record_double_elimination_result(
     bracket: TournamentBracket, match: TournamentMatch, winner_id: str,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Apply the DAG transactionally so invalid edges cannot partially record a result."""
     if (not match.active or not match.participant_a_resolved
             or not match.participant_b_resolved
@@ -720,14 +720,14 @@ def _record_double_elimination_result(
     return result
 
 
-def _round_robin_groups(bracket: TournamentBracket) -> List[List[TournamentParticipant]]:
+def _round_robin_groups(bracket: TournamentBracket) -> list[list[TournamentParticipant]]:
     groups = {}
     for participant in sorted(bracket.participants, key=lambda p: (-p.points, p.seed)):
         groups.setdefault(participant.points, []).append(participant)
     return list(groups.values())
 
 
-def _head_to_head_winner(bracket: TournamentBracket, tied: List[TournamentParticipant]) -> Optional[str]:
+def _head_to_head_winner(bracket: TournamentBracket, tied: list[TournamentParticipant]) -> str | None:
     if len(tied) != 2:
         return None
     entrants = {participant.wrestler_id for participant in tied}
@@ -738,7 +738,7 @@ def _head_to_head_winner(bracket: TournamentBracket, tied: List[TournamentPartic
     )
 
 
-def get_standings(bracket: TournamentBracket) -> List[Dict[str, Any]]:
+def get_standings(bracket: TournamentBracket) -> list[dict[str, Any]]:
     """Get current tournament standings (especially useful for round-robin)."""
     league = bracket.format == TournamentFormat.ROUND_ROBIN
     participants = bracket.participants

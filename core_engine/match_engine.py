@@ -12,7 +12,7 @@ wrestler potentially reversing, and crowd/momentum shifts.
 import random
 import logging
 from dataclasses import dataclass, field
-from typing import List, Optional, Dict, Any
+from typing import Any
 
 from core_engine import match_rules, match_story
 
@@ -93,10 +93,10 @@ class MatchParticipantState:
     endurance: float = 100.0  # For multi-person elimination tracking
     finisher_available: bool = False
     finisher_used: bool = False
-    stats: Dict[str, int] = field(default_factory=dict)
+    stats: dict[str, int] = field(default_factory=dict)
     finisher_name: str = "Finisher"
     alignment: str = "face"
-    team: Optional[int] = None
+    team: int | None = None
     signature_moves: list = field(default_factory=list)  # [(name, damage, type), ...]
     charisma_style: str = "humble"  # cocky, humble, intense, funny, mysterious
     hometown_bonus: bool = False  # True if wrestling in home region
@@ -118,11 +118,11 @@ class MatchSpot:
     move_type: str  # power, technical, aerial, brawling, submission
     damage: int
     was_reversed: bool = False
-    reversal_move: Optional[str] = None
+    reversal_move: str | None = None
     is_finisher: bool = False
     is_near_fall: bool = False
     is_finish: bool = False
-    finish_type: Optional[str] = None  # pinfall, submission, count_out, disqualification
+    finish_type: str | None = None  # pinfall, submission, count_out, disqualification
     crowd_reaction: str = ""
     heat_change: int = 0
     description: str = ""
@@ -146,24 +146,24 @@ class ManagerContext:
 @dataclass
 class MatchResult:
     """Final result of a simulated match."""
-    winner_id: Optional[str] = None
+    winner_id: str | None = None
     finish_type: str = "pinfall"
     finish_description: str = ""
     match_rating: float = 0.0
     crowd_heat: int = 50
     duration_ticks: int = 0
-    spots: List[MatchSpot] = field(default_factory=list)
+    spots: list[MatchSpot] = field(default_factory=list)
     narrative_summary: str = ""
     interference_occurred: bool = False
-    post_match_angle: Optional[Dict[str, Any]] = None
+    post_match_angle: dict[str, Any] | None = None
     botch_count: int = 0  # How many botches occurred
-    botch_events: List[Dict[str, Any]] = field(default_factory=list)  # [{attacker, victim, severity, move}]
+    botch_events: list[dict[str, Any]] = field(default_factory=list)  # [{attacker, victim, severity, move}]
     went_into_business: bool = False  # Someone deviated from the planned finish
-    shoot_wrestler_id: Optional[str] = None  # Who went into business
-    elimination_order: List[str] = field(default_factory=list)  # wrestler_ids, earliest-eliminated first (multi-person matches only)
-    crowd_read: Optional[Any] = None  # core_engine.crowd.CrowdRead, when the match ran on a show
-    story: Optional[Dict[str, Any]] = None  # core_engine.match_story read, for singles matches
-    order: Optional[Dict[str, Any]] = None  # entries and eliminations (core_engine.big_matches)
+    shoot_wrestler_id: str | None = None  # Who went into business
+    elimination_order: list[str] = field(default_factory=list)  # wrestler_ids, earliest-eliminated first (multi-person matches only)
+    crowd_read: Any | None = None  # core_engine.crowd.CrowdRead, when the match ran on a show
+    story: dict[str, Any] | None = None  # core_engine.match_story read, for singles matches
+    order: dict[str, Any] | None = None  # entries and eliminations (core_engine.big_matches)
 
 
 # ---------------------------------------------------------------------------
@@ -183,7 +183,7 @@ class MatchSimulator:
 
     def __init__(self, planned_winner_id: str = None, planned_finish: str = None,
                  card_position: str = "midcard", is_title_match: bool = False,
-                 stipulation: str = None, managers: List[ManagerContext] = None,
+                 stipulation: str = None, managers: list[ManagerContext] = None,
                  rivalry_heat: int = 0, show_momentum: int = 50,
                  venue_capacity: int = None, match_type: str = None,
                  title_prestige: int = None, story_stakes: str = None):
@@ -198,19 +198,19 @@ class MatchSimulator:
         self.rivalry_heat = rivalry_heat  # 0-100, from storyline/relationship
         self.show_momentum = show_momentum  # crowd energy from earlier segments
         self.venue_capacity = venue_capacity  # real show capacity, when known
-        self.spots: List[MatchSpot] = []
+        self.spots: list[MatchSpot] = []
         self.tick = 0
         self._interference_happened = False
         self._dq_triggered = False
         self._shoot_occurred = False
         self._shoot_wrestler_id = None
         self._trust_penalty = 0.0  # Set by caller from relationship trust_level
-        self._teams: Dict[str, Any] = {}
+        self._teams: dict[str, Any] = {}
         self.story_stakes = story_stakes  # "blowoff", "feud" or None (core_engine.match_story)
         self._story_cast = None
         self._story_target = None
 
-    def simulate(self, participants: List[MatchParticipantState]) -> MatchResult:
+    def simulate(self, participants: list[MatchParticipantState]) -> MatchResult:
         """Run the full match simulation."""
         if len(participants) < 2:
             return MatchResult(narrative_summary="Match cancelled - not enough participants")
@@ -239,7 +239,7 @@ class MatchSimulator:
 
         return self._simulate_singles(participants)
 
-    def _simulate_singles(self, participants: List[MatchParticipantState]) -> MatchResult:
+    def _simulate_singles(self, participants: list[MatchParticipantState]) -> MatchResult:
         """Run a singles (or non-tag multi-person) match simulation."""
         # Determine target length
         min_len, max_len = self.MATCH_LENGTH.get(self.card_position, (10, 20))
@@ -313,7 +313,7 @@ class MatchSimulator:
             spots=self.spots,
         )
 
-    def _simulate_multi_person(self, participants: List[MatchParticipantState],
+    def _simulate_multi_person(self, participants: list[MatchParticipantState],
                                eliminations: bool = True) -> MatchResult:
         """Simulate a multi-person match (triple threat, fatal four way, battle royal).
 
@@ -403,9 +403,9 @@ class MatchSimulator:
             elimination_order=[p.wrestler_id for p in eliminated],
         )
 
-    def _handicap_sides(self, participants: List[MatchParticipantState]):
+    def _handicap_sides(self, participants: list[MatchParticipantState]):
         """The wrestler who works alone and the side they face."""
-        teams: Dict[Any, List[MatchParticipantState]] = {}
+        teams: dict[Any, list[MatchParticipantState]] = {}
         for p in participants:
             teams.setdefault(p.team, []).append(p)
         alone = next((members[0] for team, members in teams.items() if team is not None and len(members) == 1), None)
@@ -413,7 +413,7 @@ class MatchSimulator:
             alone = participants[0]
         return alone, [p for p in participants if p is not alone]
 
-    def _simulate_handicap(self, participants: List[MatchParticipantState]) -> MatchResult:
+    def _simulate_handicap(self, participants: list[MatchParticipantState]) -> MatchResult:
         """One wrestler against two or three. The bigger side tags in and out and cheats behind the referee's back."""
         alone, side = self._handicap_sides(participants)
         for p in side:  # everyone on the bigger side counts as one team
@@ -490,7 +490,7 @@ class MatchSimulator:
             spots=self.spots,
         )
 
-    def _simulate_tag_match(self, participants: List[MatchParticipantState]) -> MatchResult:
+    def _simulate_tag_match(self, participants: list[MatchParticipantState]) -> MatchResult:
         """Simulate a tag team match.  Delegates to tag_match_simulator module."""
         from core_engine.tag_match_simulator import simulate_tag_match
         return simulate_tag_match(self, participants)
@@ -662,7 +662,7 @@ class MatchSimulator:
         )
 
     def _generate_stipulation_spot(self, attacker: MatchParticipantState,
-                                   defender: MatchParticipantState) -> Optional[MatchSpot]:
+                                   defender: MatchParticipantState) -> MatchSpot | None:
         """Generate a match-type-specific special spot."""
         stip = (self.stipulation or "").lower()
 
@@ -837,7 +837,7 @@ class MatchSimulator:
         return switch
 
     def _attempt_finish(self, attacker: MatchParticipantState,
-                        defender: MatchParticipantState) -> Optional[MatchSpot]:
+                        defender: MatchParticipantState) -> MatchSpot | None:
         """Attempt to finish the match.
 
         Includes "going into business" mechanic: a wrestler with high ego,
@@ -996,7 +996,7 @@ class MatchSimulator:
         )
 
     def _near_fall(self, attacker: MatchParticipantState,
-                   defender: MatchParticipantState) -> Optional[MatchSpot]:
+                   defender: MatchParticipantState) -> MatchSpot | None:
         """Generate a near-fall spot."""
         if defender.health > NEAR_FALL_HEALTH_THRESHOLD:
             return None
@@ -1016,7 +1016,7 @@ class MatchSimulator:
         )
 
     def _attempt_interference(self, attacker: MatchParticipantState,
-                              defender: MatchParticipantState) -> Optional[MatchSpot]:
+                              defender: MatchParticipantState) -> MatchSpot | None:
         """Check if a manager at ringside interferes."""
         if self._interference_happened or not self.managers:
             return None
@@ -1092,7 +1092,7 @@ class MatchSimulator:
 
         return None
 
-    def _calculate_rating(self, participants: List[MatchParticipantState]) -> float:
+    def _calculate_rating(self, participants: list[MatchParticipantState]) -> float:
         """Calculate match star rating (0.0 - 5.0).  Delegates to match_rating module."""
         from core_engine.match_rating import calculate_rating
         return calculate_rating(
@@ -1123,7 +1123,7 @@ class MatchSimulator:
 
     def _build_result(self, finish_spot: MatchSpot, attacker: MatchParticipantState,
                       defender: MatchParticipantState,
-                      participants: List[MatchParticipantState]) -> MatchResult:
+                      participants: list[MatchParticipantState]) -> MatchResult:
         """Build the final MatchResult."""
         # Computed once and reused everywhere below (for the LLM narrative
         # prompt and as the base for the stored rating) — _calculate_rating

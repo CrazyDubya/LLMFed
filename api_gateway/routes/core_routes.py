@@ -7,7 +7,7 @@ endpoints that were previously defined inline in the FastAPI app module.
 
 import logging
 import os
-from typing import List, Literal
+from typing import Literal
 
 from dataclasses import asdict
 from fastapi import APIRouter, HTTPException, Depends, Query, Request
@@ -148,7 +148,7 @@ async def delete_agent_endpoint(
 # Federation Management
 # ---------------------------------------------------------------------------
 
-@router.get("/federations", summary="List All Federations", response_model=List[Federation], tags=["federations"])
+@router.get("/federations", summary="List All Federations", response_model=list[Federation], tags=["federations"])
 async def list_federations_endpoint(
     skip: int = 0, limit: int = 100,
     current_user: TokenData = Depends(get_current_user),
@@ -196,7 +196,7 @@ async def get_federation_endpoint(
 @router.get(
     "/federations/{federation_id}/agents",
     summary="List Agents in Federation",
-    response_model=List[Agent],
+    response_model=list[Agent],
     tags=["federations"],
 )
 async def list_agents_in_federation_endpoint(

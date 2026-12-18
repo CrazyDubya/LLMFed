@@ -3,7 +3,7 @@ Generates a random placeholder action id to simulate agent/LLM choice.
 """
 
 import random
-from typing import Dict, Any
+from typing import Any
 from dataclasses import dataclass
 
 
@@ -11,7 +11,7 @@ from dataclasses import dataclass
 class StubAction:
     action_id: str
     description: str
-    meta: Dict[str, Any]
+    meta: dict[str, Any]
 
 
 class LLMDispatcher:

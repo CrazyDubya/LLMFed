@@ -17,7 +17,6 @@ promotion; nothing here changes the game.
 from __future__ import annotations
 
 from datetime import date, timedelta
-from typing import Optional
 
 from sqlalchemy.orm import Session
 
@@ -78,7 +77,7 @@ def _save(world: WorldDB, fed_id: str, state: dict) -> None:
     world.world_config = config
 
 
-def state(world: WorldDB, fed_id: str) -> Optional[dict]:
+def state(world: WorldDB, fed_id: str) -> dict | None:
     found = _all(world).get(fed_id)
     return dict(found) if isinstance(found, dict) else None
 

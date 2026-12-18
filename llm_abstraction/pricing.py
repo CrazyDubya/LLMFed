@@ -29,7 +29,6 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
-from typing import Dict, Optional, Tuple
 
 PRICES_CHECKED = "2026-12-11"
 
@@ -44,7 +43,7 @@ class Price:
     input_per_m: float
     output_per_m: float
     # Set where the provider publishes a cache read price other than 0.1x input.
-    cache_read_per_m: Optional[float] = None
+    cache_read_per_m: float | None = None
 
     @property
     def cache_write_rate(self) -> float:
@@ -68,7 +67,7 @@ class Price:
         ) / 1_000_000
 
 
-PRICES: Dict[str, Price] = {
+PRICES: dict[str, Price] = {
     # --- Anthropic -------------------------------------------------------
     "claude-fable-5-2": Price(8.00, 40.00, cache_read_per_m=0.20),
     "claude-mythos-5-2": Price(8.00, 40.00, cache_read_per_m=0.20),
@@ -159,7 +158,7 @@ def _normalise(model: str) -> str:
     return _PREFIX.sub("", name)
 
 
-def matched_key(model: str) -> Optional[str]:
+def matched_key(model: str) -> str | None:
     """The table entry ``model`` is priced as, or None."""
     name = _normalise(model)
     if name in PRICES:
@@ -171,7 +170,7 @@ def matched_key(model: str) -> Optional[str]:
     return None
 
 
-def lookup(model: str) -> Optional[Price]:
+def lookup(model: str) -> Price | None:
     """The table price for ``model``, or None if the table can't price it."""
     key = matched_key(model)
     return PRICES[key] if key else None
@@ -181,7 +180,7 @@ def is_priced(model: str) -> bool:
     return lookup(model) is not None
 
 
-def price_for(model: str) -> Tuple[Price, bool]:
+def price_for(model: str) -> tuple[Price, bool]:
     """``(price, known)``; unknown models get :data:`UNKNOWN_MODEL_PRICE`."""
     price = lookup(model)
     if price is None:
@@ -212,7 +211,7 @@ def worst_case_cost(model: str, prompt_tokens: int, max_output_tokens: int) -> f
 # (env vars to read in order, default). OPENAI_MODEL used to pick the model
 # for every provider, and the sample .env sets it for Ollama, so Ollama still
 # falls back to it.
-MODEL_SETTINGS: Dict[str, Tuple[Tuple[str, ...], str]] = {
+MODEL_SETTINGS: dict[str, tuple[tuple[str, ...], str]] = {
     "openai": (("OPENAI_MODEL",), "gpt-3.5-turbo"),
     "anthropic": (("ANTHROPIC_MODEL",), "claude-haiku-5-5"),
     "gemini": (("GEMINI_MODEL",), "gemini-2.5-flash"),
@@ -234,7 +233,7 @@ def default_model(provider: str) -> str:
     return fallback
 
 
-def is_local_endpoint(url: Optional[str]) -> bool:
+def is_local_endpoint(url: str | None) -> bool:
     """True for an OpenAI-compatible server on this machine or the local
     network (Ollama's /v1, LM Studio, vLLM...), which costs nothing to call."""
     if not url:

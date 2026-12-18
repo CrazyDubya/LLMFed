@@ -24,7 +24,8 @@ from __future__ import annotations
 
 import hashlib
 import random
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any
+from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
@@ -34,14 +35,14 @@ from models.game_models import GameFederationDB, ShowDB, WorldDB
 
 FEATURE = "business_exec"
 
-TICKET_LEVELS: Dict[str, Dict[str, float]] = {
+TICKET_LEVELS: dict[str, dict[str, float]] = {
     "cheap": {"price": 0.75, "fill": 0.10},
     "standard": {"price": 1.0, "fill": 0.0},
     "premium": {"price": 1.3, "fill": -0.10},
 }
 # Weekly cost against the standard operating costs already paid, and the
 # lift (in stars) on every show the promotion runs.
-PRODUCTION_LEVELS: Dict[str, Dict[str, float]] = {
+PRODUCTION_LEVELS: dict[str, dict[str, float]] = {
     "lean": {"weekly": -4000.0, "rating": -0.2},
     "standard": {"weekly": 0.0, "rating": 0.0},
     "lavish": {"weekly": 9000.0, "rating": 0.2},
@@ -58,7 +59,7 @@ CUT_SHARE = 0.2
 TALKS_COOLDOWN_DAYS = 28
 
 MAX_SPONSORS = 2
-SPONSORS: Tuple[Dict[str, Any], ...] = (
+SPONSORS: tuple[dict[str, Any], ...] = (
     {"name": "Sunny Valley Cereal", "kind": "family", "rate": 1.4,
      "condition": "No hardcore matches: no cage, Hell in a Cell, tables, ladder, street fight or No DQ."},
     {"name": "Kidsville Toys", "kind": "family", "rate": 1.3,
@@ -81,7 +82,7 @@ RATING_MISSES_TO_LEAVE = 2
 # The row
 # ---------------------------------------------------------------------------
 
-def row(db: Session, federation_id: str) -> Optional[FederationBusinessDB]:
+def row(db: Session, federation_id: str) -> FederationBusinessDB | None:
     return db.query(FederationBusinessDB).filter(FederationBusinessDB.federation_id == federation_id).first()
 
 
@@ -95,19 +96,19 @@ def get_or_create(db: Session, fed: GameFederationDB) -> FederationBusinessDB:
     return office
 
 
-def ticket_levers(db: Session, federation_id: Optional[str]) -> Dict[str, float]:
+def ticket_levers(db: Session, federation_id: str | None) -> dict[str, float]:
     office = row(db, federation_id) if federation_id else None
     return TICKET_LEVELS.get(office.ticket_level if office else "standard", TICKET_LEVELS["standard"])
 
 
-def production_lift(db: Session, federation_id: Optional[str]) -> float:
+def production_lift(db: Session, federation_id: str | None) -> float:
     office = row(db, federation_id) if federation_id else None
     return PRODUCTION_LEVELS.get(office.production_level if office else "standard",
                                  PRODUCTION_LEVELS["standard"])["rating"]
 
 
-def set_levers(db: Session, fed: GameFederationDB, ticket_level: Optional[str],
-               production_level: Optional[str]) -> FederationBusinessDB:
+def set_levers(db: Session, fed: GameFederationDB, ticket_level: str | None,
+               production_level: str | None) -> FederationBusinessDB:
     if ticket_level is not None and ticket_level not in TICKET_LEVELS:
         raise ValueError(f"Ticket prices are {', '.join(TICKET_LEVELS)}.")
     if production_level is not None and production_level not in PRODUCTION_LEVELS:
@@ -126,13 +127,13 @@ def _rng(*parts: Any) -> random.Random:
     return random.Random(int(digest[:16], 16))
 
 
-def _recent_weekly_shows(db: Session, fed_id: str, limit: int = 4) -> List[ShowDB]:
+def _recent_weekly_shows(db: Session, fed_id: str, limit: int = 4) -> list[ShowDB]:
     return (db.query(ShowDB)
             .filter(ShowDB.federation_id == fed_id, ShowDB.is_completed.is_(True), ShowDB.show_type == "weekly")
             .order_by(ShowDB.game_date.desc(), ShowDB.id.desc()).limit(limit).all())
 
 
-def _avg(values: List[float]) -> Optional[float]:
+def _avg(values: list[float]) -> float | None:
     values = [v for v in values if v is not None]
     return round(sum(values) / len(values), 2) if values else None
 
@@ -149,7 +150,7 @@ def market_value(db: Session, fed: GameFederationDB) -> float:
     return max(5000.0, round(value, -2))
 
 
-def _exec_line(fed: GameFederationDB, network: str, offer: float) -> Tuple[str, bool]:
+def _exec_line(fed: GameFederationDB, network: str, offer: float) -> tuple[str, bool]:
     fallback = (f"\"We like what {fed.name} is doing. ${offer:,.0f} a week for a year, "
                 f"and we need the ratings to hold up. That's a fair number.\"")
     if not llm_policy.allowed(FEATURE):
@@ -188,7 +189,7 @@ def open_talks(db: Session, world: WorldDB, fed: GameFederationDB) -> Federation
     return office
 
 
-def _talks(office: FederationBusinessDB) -> Dict[str, Any]:
+def _talks(office: FederationBusinessDB) -> dict[str, Any]:
     talks = office.tv_talks
     if not talks or talks.get("status") != "open":
         raise ValueError("No TV talks are open. Open talks with a network first.")
@@ -263,11 +264,11 @@ def _sponsor_weekly(fed: GameFederationDB, rate: float) -> float:
     return round((1500 + (fed.prestige or 50) * 60) * rate, -2)
 
 
-def _signed(office: FederationBusinessDB) -> List[Dict[str, Any]]:
+def _signed(office: FederationBusinessDB) -> list[dict[str, Any]]:
     return [s for s in (office.sponsors or []) if s.get("status") == "signed"]
 
 
-def offer_sponsor(db: Session, world: WorldDB, fed: GameFederationDB) -> Optional[Dict[str, Any]]:
+def offer_sponsor(db: Session, world: WorldDB, fed: GameFederationDB) -> dict[str, Any] | None:
     """Put one new sponsor offer on the table, if there's room and none is waiting."""
     office = get_or_create(db, fed)
     sponsors = list(office.sponsors or [])
@@ -322,7 +323,7 @@ def _is_hardcore(match) -> bool:
     return any(word in stip for word in HARDCORE_WORDS)
 
 
-def after_show(db: Session, show: ShowDB, matches: List[Any]) -> List[str]:
+def after_show(db: Session, show: ShowDB, matches: list[Any]) -> list[str]:
     """A family sponsor walks the moment a hardcore match airs. Returns lines for the promoter."""
     office = row(db, show.federation_id) if show.federation_id else None
     if office is None or not any(_is_hardcore(m) for m in matches):
@@ -343,7 +344,7 @@ def after_show(db: Session, show: ShowDB, matches: List[Any]) -> List[str]:
 # ---------------------------------------------------------------------------
 
 def _check_contract(db: Session, office: FederationBusinessDB, fed: GameFederationDB,
-                    world: WorldDB) -> List[str]:
+                    world: WorldDB) -> list[str]:
     contract = dict(office.tv_contract or {})
     if not contract:
         return []
@@ -374,7 +375,7 @@ def _check_contract(db: Session, office: FederationBusinessDB, fed: GameFederati
     return lines
 
 
-def _check_rating_sponsors(db: Session, office: FederationBusinessDB, fed: GameFederationDB) -> List[str]:
+def _check_rating_sponsors(db: Session, office: FederationBusinessDB, fed: GameFederationDB) -> list[str]:
     shows = _recent_weekly_shows(db, fed.id, limit=1)
     week_rating = shows[0].overall_rating if shows else None
     if week_rating is None:
@@ -399,7 +400,7 @@ def _check_rating_sponsors(db: Session, office: FederationBusinessDB, fed: GameF
 
 
 def settle_week(db: Session, world: WorldDB, fed: GameFederationDB, *, salaries: float, operations: float,
-                shows_net: float, notify: Optional[Callable[[str], None]] = None) -> Dict[str, float]:
+                shows_net: float, notify: Callable[[str], None] | None = None) -> dict[str, float]:
     """Sunday's books for a promotion with an office. Returns extra income and extra cost to add.
 
     The world ticker still pays salaries, operations and show money itself; this
@@ -439,7 +440,7 @@ def settle_week(db: Session, world: WorldDB, fed: GameFederationDB, *, salaries:
 # What the promoter sees
 # ---------------------------------------------------------------------------
 
-def serialize(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
+def serialize(db: Session, world: WorldDB, fed: GameFederationDB) -> dict[str, Any]:
     office = get_or_create(db, fed)
     talks = office.tv_talks
     talks_view = None

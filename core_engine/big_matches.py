@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import random
 from collections import deque
-from typing import Dict, List
 
 from core_engine import match_rules
 from core_engine.match_constants import (
@@ -72,12 +71,12 @@ def _length(sim, extra_min: int, extra_max: int, floor: int) -> int:
 
 # -- War Games ---------------------------------------------------------------------------------
 
-def _sides(participants: List[MatchParticipantState]) -> Dict[int, List[MatchParticipantState]]:
+def _sides(participants: list[MatchParticipantState]) -> dict[int, list[MatchParticipantState]]:
     teams = [p.team for p in participants]
     if None in teams or len(set(teams)) != 2:
         teams = match_rules.team_numbers("war_games", len(participants))
     ordered = sorted(set(teams), key=teams.index)
-    sides: Dict[int, List[MatchParticipantState]] = {0: [], 1: []}
+    sides: dict[int, list[MatchParticipantState]] = {0: [], 1: []}
     for p, team in zip(participants, teams):
         side = ordered.index(team)
         p.team = side
@@ -85,7 +84,7 @@ def _sides(participants: List[MatchParticipantState]) -> Dict[int, List[MatchPar
     return sides
 
 
-def war_games(sim, participants: List[MatchParticipantState]) -> MatchResult:
+def war_games(sim, participants: list[MatchParticipantState]) -> MatchResult:
     """Two teams in a double cage. One from each side starts; the rest come in one at a time."""
     sides = _sides(participants)
     for p in participants:
@@ -179,12 +178,12 @@ def _elimination_spot(sim, attacker: MatchParticipantState, defender: MatchParti
     )
 
 
-def elimination_chamber(sim, participants: List[MatchParticipantState]) -> MatchResult:
+def elimination_chamber(sim, participants: list[MatchParticipantState]) -> MatchResult:
     """Two start, four wait in pods that open one at a time, in the order they were booked."""
     active = list(participants[:2])
     pods = deque(participants[2:])
     entries = [{"id": p.wrestler_id, "name": p.name, "minute": 0, "pod": None} for p in active]
-    eliminations: List[dict] = []
+    eliminations: list[dict] = []
     sim.spots.append(_entry_spot(sim, active[0], (
         f"{active[0].name} and {active[1].name} start inside the Chamber. "
         f"{len(pods)} more wait in the pods.")))

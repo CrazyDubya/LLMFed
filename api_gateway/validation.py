@@ -5,7 +5,6 @@ Provides validation functions and decorators for request data.
 """
 
 import re
-from typing import Optional
 from pydantic import BaseModel, field_validator, Field
 from fastapi import HTTPException, status
 
@@ -144,7 +143,7 @@ def validate_temperature(temperature: float) -> float:
     return float(temperature)
 
 
-def validate_max_tokens(max_tokens: Optional[int]) -> Optional[int]:
+def validate_max_tokens(max_tokens: int | None) -> int | None:
     """
     Validate max_tokens parameter.
 
@@ -237,9 +236,9 @@ class EnhancedAgentCreateData(BaseModel):
     user_id: str = Field(..., min_length=3, max_length=100)
     name: str = Field(..., min_length=3, max_length=50)
     role: str = Field(..., pattern="^(participant|referee|crowd|announcer|promoter|backstage)$")
-    gimmick_description: Optional[str] = Field(None, max_length=500)
+    gimmick_description: str | None = Field(None, max_length=500)
     llm_config: dict
-    federation_id: Optional[str] = Field(None, max_length=100)
+    federation_id: str | None = Field(None, max_length=100)
 
     @field_validator('user_id')
     @classmethod
@@ -286,7 +285,7 @@ class EnhancedAgentCreateData(BaseModel):
 class EnhancedFederationCreateData(BaseModel):
     """Enhanced federation creation data with validation."""
     name: str = Field(..., min_length=3, max_length=100)
-    description: Optional[str] = Field(None, max_length=1000)
+    description: str | None = Field(None, max_length=1000)
     tier: int = Field(default=1, ge=1, le=5)
     owner_user_id: str = Field(..., min_length=3, max_length=100)
 

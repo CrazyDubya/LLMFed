@@ -28,7 +28,8 @@ import hashlib
 import random
 import threading
 from contextlib import contextmanager
-from typing import Any, Iterator, Optional
+from typing import Any
+from collections.abc import Iterator
 
 from models import ids
 
@@ -45,7 +46,7 @@ def new_seed() -> int:
     return random.getrandbits(_SEED_BITS)
 
 
-def normalize_seed(value: Any) -> Optional[int]:
+def normalize_seed(value: Any) -> int | None:
     """An int seed from user input, or None if it isn't one."""
     if isinstance(value, bool):
         return None
@@ -56,19 +57,19 @@ def normalize_seed(value: Any) -> Optional[int]:
     return None
 
 
-def world_seed(world) -> Optional[int]:
+def world_seed(world) -> int | None:
     config = getattr(world, "world_config", None) or {}
     return normalize_seed(config.get(SEED_KEY))
 
 
 def derive(seed: int, label: str) -> int:
     """A stable 64-bit seed for one labelled step of a seeded world."""
-    digest = hashlib.sha256(f"{seed}:{label}".encode("utf-8")).digest()
+    digest = hashlib.sha256(f"{seed}:{label}".encode()).digest()
     return int.from_bytes(digest[:8], "big")
 
 
 @contextmanager
-def seeded(seed: Optional[int], label: str, world_id: Optional[str] = None) -> Iterator[None]:
+def seeded(seed: int | None, label: str, world_id: str | None = None) -> Iterator[None]:
     """Run the block with ``random`` seeded from (seed, label).
 
     With ``world_id``, new entity ids in the block are minted from

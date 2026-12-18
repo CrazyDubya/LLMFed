@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -20,9 +20,9 @@ def record_tier9_immutable(
     card_id: str,
     card_date: date,
     card_name: str,
-    match_results: List[Dict[str, Any]],
+    match_results: list[dict[str, Any]],
     *,
-    attendance: Optional[int] = None,
+    attendance: int | None = None,
 ) -> None:
     """
     Append one Tier 9 immutable record for a card. Never update.
@@ -35,8 +35,8 @@ def record_tier9_immutable(
         ).first()
         attendance = rev.attendance if rev else 0
 
-    match_records: List[Dict[str, Any]] = []
-    title_changes: List[Dict[str, Any]] = []
+    match_records: list[dict[str, Any]] = []
+    title_changes: list[dict[str, Any]] = []
 
     for mr in match_results:
         match_records.append({
@@ -81,10 +81,10 @@ def record_tier9_immutable(
 def get_tier9_records(
     db: Session,
     federation_id: str,
-    since: Optional[date] = None,
-    until: Optional[date] = None,
+    since: date | None = None,
+    until: date | None = None,
     limit: int = 500,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Return Tier 9 immutable records for a federation, optionally filtered by date."""
     q = db.query(Tier9ImmutableDB).filter(
         Tier9ImmutableDB.federation_id == federation_id
@@ -114,11 +114,11 @@ def recall(
     federation_id: str,
     tier: int = 9,
     *,
-    actor_id: Optional[str] = None,
-    since: Optional[date] = None,
-    until: Optional[date] = None,
+    actor_id: str | None = None,
+    since: date | None = None,
+    until: date | None = None,
     limit: int = 100,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """
     Return bounded historical context for prompts.
     - tier=9: Tier 9 immutables (card dates, attendance, match results, title changes)
@@ -177,8 +177,8 @@ def recall_context_for_prompt(
     db: Session,
     federation_id: str,
     *,
-    actor_id: Optional[str] = None,
-    tiers: Optional[List[int]] = None,
+    actor_id: str | None = None,
+    tiers: list[int] | None = None,
 ) -> str:
     """
     Build a human-readable context string from recall for inclusion in prompts.

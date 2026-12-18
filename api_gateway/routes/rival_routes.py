@@ -1,6 +1,7 @@
 """Rival promoters: the people behind the AI promotions, talks with them, and invasions."""
 
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any
+from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -21,19 +22,19 @@ router = APIRouter(prefix="/game", tags=["game-rivals"])
 
 class TalkRequest(BaseModel):
     approach: str = Field(min_length=1, max_length=20)
-    words: Optional[str] = Field(default=None, max_length=3000)
+    words: str | None = Field(default=None, max_length=3000)
 
 
 class InvasionRequest(BaseModel):
     show_id: str = Field(min_length=1, max_length=64)
-    wrestler_ids: List[str] = Field(default_factory=list, max_length=10)
+    wrestler_ids: list[str] = Field(default_factory=list, max_length=10)
 
 
 class ResponseRequest(BaseModel):
     response: str = Field(min_length=1, max_length=20)
 
 
-def _mine(db: Session, user: TokenData, world_id: str) -> Tuple[WorldDB, str]:
+def _mine(db: Session, user: TokenData, world_id: str) -> tuple[WorldDB, str]:
     """Only a promoter in this world, for their own promotion. Anyone else gets 404."""
     fed = season_service.promoter_federation(db, world_id, user.user_id)
     world = db.get(WorldDB, world_id)
@@ -43,7 +44,7 @@ def _mine(db: Session, user: TokenData, world_id: str) -> Tuple[WorldDB, str]:
     return world, fed
 
 
-def _act(db: Session, world: WorldDB, fed: str, fn: Callable[[], Any]) -> Dict[str, Any]:
+def _act(db: Session, world: WorldDB, fed: str, fn: Callable[[], Any]) -> dict[str, Any]:
     with get_world_lock(world.id):
         try:
             # Share the tick's database lock, including across server workers.
@@ -65,7 +66,7 @@ def _act(db: Session, world: WorldDB, fed: str, fn: Callable[[], Any]) -> Dict[s
 
 @router.get("/worlds/{world_id}/rivals")
 def api_rivals(world_id: str, current_user: TokenData = Depends(get_current_user),
-               db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+               db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     if rivals.ensure_rivals(db, world):
         db.commit()
@@ -75,21 +76,21 @@ def api_rivals(world_id: str, current_user: TokenData = Depends(get_current_user
 @router.post("/worlds/{world_id}/rivals/{rival_id}/talks")
 def api_rival_talk(world_id: str, rival_id: str, body: TalkRequest,
                    current_user: TokenData = Depends(get_current_user),
-                   db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                   db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     return _act(db, world, fed, lambda: rivals.talk(db, world, fed, rival_id, body.approach, body.words))
 
 
 @router.post("/worlds/{world_id}/rivals/invasions")
 def api_plan_invasion(world_id: str, body: InvasionRequest, current_user: TokenData = Depends(get_current_user),
-                      db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                      db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     return _act(db, world, fed, lambda: rivals.plan_invasion(db, world, fed, body.show_id, body.wrestler_ids))
 
 
 @router.post("/worlds/{world_id}/rivals/invasions/{invasion_id}/call-off")
 def api_call_off_invasion(world_id: str, invasion_id: str, current_user: TokenData = Depends(get_current_user),
-                          db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                          db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     return _act(db, world, fed, lambda: rivals.call_off(db, world, fed, invasion_id))
 
@@ -97,6 +98,6 @@ def api_call_off_invasion(world_id: str, invasion_id: str, current_user: TokenDa
 @router.post("/worlds/{world_id}/rivals/invasions/{invasion_id}/response")
 def api_answer_invasion(world_id: str, invasion_id: str, body: ResponseRequest,
                         current_user: TokenData = Depends(get_current_user),
-                        db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                        db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
     return _act(db, world, fed, lambda: rivals.respond(db, world, fed, invasion_id, body.response))

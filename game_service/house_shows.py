@@ -13,7 +13,7 @@ happens there ends a feud. What it does:
 
 from __future__ import annotations
 
-from typing import Iterable, Optional
+from collections.abc import Iterable
 
 from sqlalchemy.orm import Session
 
@@ -31,15 +31,15 @@ TV_WORTHY_RATING = 3.5
 NEEDS_WORK_RATING = 2.5
 
 
-def is_house(show: Optional[ShowDB]) -> bool:
+def is_house(show: ShowDB | None) -> bool:
     return show is not None and show.show_type == HOUSE_SHOW
 
 
-def venue_cost(cost: Optional[float]) -> Optional[float]:
+def venue_cost(cost: float | None) -> float | None:
     return None if cost is None else round(cost * VENUE_COST_FACTOR, 2)
 
 
-def verdict(rating: Optional[float]) -> str:
+def verdict(rating: float | None) -> str:
     if rating is None:
         return "didn't happen"
     if rating >= TV_WORTHY_RATING:

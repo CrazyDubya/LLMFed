@@ -1,6 +1,6 @@
 """Wrestler requests (intents): the promoter's Locker Room inbox and a wrestler's own requests."""
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -18,22 +18,22 @@ router = APIRouter(prefix="/game", tags=["game-intents"])
 
 class IntentResolve(BaseModel):
     decision: str = Field(description="grant, deny or defer")
-    note: Optional[str] = Field(default=None, max_length=500)
+    note: str | None = Field(default=None, max_length=500)
 
 
-def _names(db: Session, intents: List[WrestlerIntentDB]) -> Dict[str, str]:
+def _names(db: Session, intents: list[WrestlerIntentDB]) -> dict[str, str]:
     ids = {i.wrestler_id for i in intents} | {i.target_wrestler_id for i in intents if i.target_wrestler_id}
     if not ids:
         return {}
     return dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(GameWrestlerDB.id.in_(ids)).all())
 
 
-def _serialize_all(db: Session, intents: List[WrestlerIntentDB]) -> List[Dict[str, Any]]:
+def _serialize_all(db: Session, intents: list[WrestlerIntentDB]) -> list[dict[str, Any]]:
     names = _names(db, intents)
     return [intent_service.serialize(i, names) for i in intents]
 
 
-def _parse_statuses(status: Optional[str]) -> Optional[List[str]]:
+def _parse_statuses(status: str | None) -> list[str] | None:
     if not status:
         return None
     statuses = [s.strip() for s in status.split(",") if s.strip()]
@@ -46,10 +46,10 @@ def _parse_statuses(status: Optional[str]) -> Optional[List[str]]:
 @router.get("/federations/{federation_id}/intents")
 def api_list_federation_intents(
     federation_id: str,
-    status: Optional[str] = Query(default=None, description="Comma-separated statuses"),
+    status: str | None = Query(default=None, description="Comma-separated statuses"),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """The federation's Locker Room: requests from its wrestlers. Its promoter only."""
     try:
         federation = get_federation(db, federation_id)
@@ -66,7 +66,7 @@ def api_list_wrestler_intents(
     wrestler_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """A wrestler's own requests and their answers: for that wrestler's player or their promoter."""
     wrestler = db.get(GameWrestlerDB, wrestler_id)
     if wrestler is None:
@@ -90,7 +90,7 @@ def api_resolve_intent(
     data: IntentResolve,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Grant, deny or defer a request. Only the promoter of the wrestler's federation."""
     intent = db.get(WrestlerIntentDB, intent_id)
     if intent is None:

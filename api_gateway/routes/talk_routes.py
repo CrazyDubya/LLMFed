@@ -1,6 +1,6 @@
 """Backstage talks and incidents: a promoter's word with their wrestlers. Private to that promoter."""
 
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -23,8 +23,8 @@ Approach = Literal["praise", "listen", "promise_match", "promise_title_shot", "d
 class TalkRequest(BaseModel):
     wrestler_id: str
     approach: Approach
-    words: Optional[str] = Field(default=None, max_length=talks.MAX_WORDS)
-    championship_id: Optional[str] = None
+    words: str | None = Field(default=None, max_length=talks.MAX_WORDS)
+    championship_id: str | None = None
 
 
 class IncidentResponse(BaseModel):
@@ -46,7 +46,7 @@ def api_list_talks(
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """The roster to talk with, the federation's titles, and recent talks. Its promoter only."""
     federation = _federation(db, current_user, federation_id)
     world = db.get(WorldDB, federation.world_id)
@@ -69,7 +69,7 @@ def api_talk(
     data: TalkRequest,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Hold a backstage talk. The outcome follows the rules; the reply is the wrestler's voice."""
     federation = _federation(db, current_user, federation_id)
     world = lock_world_for_tick(db, federation.world_id)
@@ -95,7 +95,7 @@ def api_list_incidents(
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Trouble in the locker room waiting on the promoter, and how recent trouble was handled. Its promoter only."""
     federation = _federation(db, current_user, federation_id)
     world = db.get(WorldDB, federation.world_id)
@@ -110,7 +110,7 @@ def api_respond_to_incident(
     data: IncidentResponse,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Handle an incident: a fine, a suspension, a talk, or a storyline."""
     row = db.get(BackstageIncidentDB, incident_id)
     if row is None:

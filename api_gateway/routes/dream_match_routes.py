@@ -1,6 +1,6 @@
 """Dream matches: exhibitions between wrestlers from any of your worlds or checkpoints. Never canon."""
 
-from typing import Any, Dict, List, Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -24,7 +24,7 @@ class DreamPick(BaseModel):
 
 class DreamMatchRequest(BaseModel):
     match_type: Format = "singles"
-    entrants: List[DreamPick] = Field(default_factory=list, max_length=4)
+    entrants: list[DreamPick] = Field(default_factory=list, max_length=4)
 
 
 def _require_player(db: Session, user_id: str, world_id: str) -> None:
@@ -39,7 +39,7 @@ def api_dream_matches(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Where you can pick wrestlers from, the formats, and the dream matches you've run from this world."""
     _require_player(db, current_user.user_id, world_id)
     return {
@@ -55,7 +55,7 @@ def api_dream_roster(
     source: str = Query(..., max_length=80),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """The wrestlers in one of your worlds now, or in one of its checkpoints."""
     _require_player(db, current_user.user_id, world_id)
     try:
@@ -72,7 +72,7 @@ def api_run_dream_match(
     data: DreamMatchRequest,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Run an exhibition. Nothing in any world changes."""
     _require_player(db, current_user.user_id, world_id)
     try:
@@ -95,7 +95,7 @@ def api_dream_match(
     dream_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """One dream match, move by move. Only the person who ran it."""
     _require_player(db, current_user.user_id, world_id)
     row = db.get(DreamMatchDB, dream_id)

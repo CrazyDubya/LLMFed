@@ -10,7 +10,6 @@ import logging
 import random
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import List, Tuple
 
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
@@ -170,7 +169,7 @@ def calculate_card_draw(
         return 0.0
 
     last_segment = match_segments[-1]
-    weighted_draws: List[float] = []
+    weighted_draws: list[float] = []
     rivalry_bonus = False
 
     for seg in match_segments:
@@ -283,7 +282,7 @@ def calculate_attendance(
     show: ShowDB,
     fed: GameFederationDB,
     card_draw: float,
-) -> Tuple[int, float, float]:
+) -> tuple[int, float, float]:
     """Return (attendance, ticket_price, gate_revenue).
 
     Fill rate is derived from prestige, card draw, momentum, and show type.

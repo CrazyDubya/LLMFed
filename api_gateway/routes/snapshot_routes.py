@@ -5,7 +5,7 @@ world-state checkpoints for "what-if" branching, undo, and replay features.
 """
 
 import logging
-from typing import Annotated, List, Literal, Optional
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
@@ -83,12 +83,12 @@ BranchRole = Annotated[SelfRole | ExistingRole | NewRole, Field(discriminator="m
 class SnapshotRestore(BaseModel):
     snapshot_id: str
     create_new_world: bool = True
-    branch_name: Optional[str] = Field(default=None, max_length=100)
+    branch_name: str | None = Field(default=None, max_length=100)
     role: BranchRole = Field(default_factory=SelfRole, description="Player role for a new branch only.")
     # "replay": keep the checkpoint's seed, so the days after it play out as
     # they did (LLM off). "alternate": a new seed (``seed`` or a random one).
     seed_mode: Literal["replay", "alternate"] = "replay"
-    seed: Optional[int] = Field(default=None, ge=0, le=MAX_SEED)
+    seed: int | None = Field(default=None, ge=0, le=MAX_SEED)
 
     @model_validator(mode="after")
     def _seed_only_for_alternate(self):
@@ -162,9 +162,9 @@ def api_create_snapshot(
     return _to_snapshot_meta(snap)
 
 
-@router.get("", response_model=List[SnapshotMeta])
+@router.get("", response_model=list[SnapshotMeta])
 def api_list_snapshots(
-    world_id: Optional[str] = Query(None),
+    world_id: str | None = Query(None),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
@@ -260,7 +260,7 @@ def api_restore_snapshot(
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@router.get("/compare", response_model=List[SnapshotDiff])
+@router.get("/compare", response_model=list[SnapshotDiff])
 def api_compare_snapshots(
     snapshot_a: str = Query(..., description="First snapshot ID"),
     snapshot_b: str = Query(..., description="Second snapshot ID"),

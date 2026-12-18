@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import gzip
 import json
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -50,17 +50,17 @@ class DreamMatchError(ValueError):
 
 # -- where entrants come from ---------------------------------------------------------------
 
-def _worlds_for(db: Session, user_id: str) -> List[WorldDB]:
+def _worlds_for(db: Session, user_id: str) -> list[WorldDB]:
     return db.query(WorldDB).join(PlayerDB, PlayerDB.world_id == WorldDB.id).filter(
         PlayerDB.user_id == user_id).distinct().order_by(WorldDB.name, WorldDB.id).all()
 
 
-def sources(db: Session, user_id: str, world_id: str) -> List[Dict[str, Any]]:
+def sources(db: Session, user_id: str, world_id: str) -> list[dict[str, Any]]:
     """Every world the person plays in (this one first), each with its checkpoints."""
     worlds = _worlds_for(db, user_id)
     worlds.sort(key=lambda w: (w.id != world_id, w.name or "", w.id))
     ids = [w.id for w in worlds]
-    snaps: Dict[str, List[SnapshotDB]] = {}
+    snaps: dict[str, list[SnapshotDB]] = {}
     if ids:
         from sqlalchemy.orm import defer
         for snap in db.query(SnapshotDB).options(defer(SnapshotDB.data)).filter(
@@ -80,7 +80,7 @@ def sources(db: Session, user_id: str, world_id: str) -> List[Dict[str, Any]]:
     } for w in worlds]
 
 
-def _parse(source: str) -> Tuple[str, str]:
+def _parse(source: str) -> tuple[str, str]:
     kind, _, ref = (source or "").partition(":")
     if kind not in ("world", "snapshot") or not ref:
         raise DreamMatchError("Pick each wrestler from one of your worlds or checkpoints.")
@@ -90,12 +90,12 @@ def _parse(source: str) -> Tuple[str, str]:
 class _Source:
     """The wrestlers of one world or checkpoint, read-only."""
 
-    def __init__(self, kind: str, world: WorldDB, label: str, as_of: Optional[str],
-                 snapshot_id: Optional[str] = None, tables: Optional[Dict[str, list]] = None):
+    def __init__(self, kind: str, world: WorldDB, label: str, as_of: str | None,
+                 snapshot_id: str | None = None, tables: dict[str, list] | None = None):
         self.kind, self.world, self.label, self.as_of = kind, world, label, as_of
         self.snapshot_id, self._tables = snapshot_id, tables
 
-    def wrestlers(self, db: Session) -> List[Dict[str, Any]]:
+    def wrestlers(self, db: Session) -> list[dict[str, Any]]:
         if self._tables is not None:
             rows = self._tables.get("game_wrestlers", [])
             return sorted(({"id": r["id"], "name": r.get("name") or "?", "gender": r.get("gender"),
@@ -106,7 +106,7 @@ class _Source:
             GameWrestlerDB.name, GameWrestlerDB.id).limit(MAX_ROSTER)
         return [{"id": r.id, "name": r.name, "gender": r.gender, "is_active": r.is_active} for r in rows]
 
-    def load(self, db: Session, wrestler_id: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    def load(self, db: Session, wrestler_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
         """The wrestler and their stats, as plain dicts."""
         if self._tables is not None:
             row = next((r for r in self._tables.get("game_wrestlers", []) if r.get("id") == wrestler_id), None)
@@ -151,20 +151,20 @@ def _open(db: Session, user_id: str, source: str) -> _Source:
     return _Source("snapshot", world, label, snapshot.game_date, snapshot.id, state.get("tables") or {})
 
 
-def roster(db: Session, user_id: str, source: str) -> Dict[str, Any]:
+def roster(db: Session, user_id: str, source: str) -> dict[str, Any]:
     src = _open(db, user_id, source)
     return {"source": source, "label": src.label, "as_of": src.as_of, "wrestlers": src.wrestlers(db)}
 
 
 # -- the match ------------------------------------------------------------------------------
 
-def _year(day: Optional[str]) -> str:
+def _year(day: str | None) -> str:
     return (day or "")[:4]
 
 
-def _names(entrants: List[Dict[str, Any]]) -> None:
+def _names(entrants: list[dict[str, Any]]) -> None:
     """Give two versions of the same name a year, or a source, so the call reads right."""
-    by_name: Dict[str, List[Dict[str, Any]]] = {}
+    by_name: dict[str, list[dict[str, Any]]] = {}
     for e in entrants:
         by_name.setdefault(e["base_name"], []).append(e)
     for name, same in by_name.items():
@@ -180,7 +180,7 @@ def _names(entrants: List[Dict[str, Any]]) -> None:
             e["name"] = f"{name} ({tag})"
 
 
-def _state(entrant: Dict[str, Any], row: Dict[str, Any], stats: Dict[str, Any]) -> MatchParticipantState:
+def _state(entrant: dict[str, Any], row: dict[str, Any], stats: dict[str, Any]) -> MatchParticipantState:
     sigs = [tuple(s) for s in (row.get("signature_moves") or []) if isinstance(s, (list, tuple)) and len(s) >= 3]
     personality = row.get("personality_traits") if isinstance(row.get("personality_traits"), dict) else {}
     return MatchParticipantState(
@@ -207,14 +207,14 @@ def _check(match_type: str, count: int) -> None:
 
 
 def run(db: Session, user_id: str, world_id: str, match_type: str,
-        picks: List[Dict[str, str]]) -> DreamMatchDB:
+        picks: list[dict[str, str]]) -> DreamMatchDB:
     """Run an exhibition. Reads the entrants' worlds and checkpoints; writes only the dream match itself."""
     world = db.get(WorldDB, world_id)
     if world is None:
         raise LookupError("World not found")
     _check(match_type, len(picks))
     seen = set()
-    opened: Dict[str, _Source] = {}
+    opened: dict[str, _Source] = {}
     entrants, states_in = [], []
     teams = match_rules.team_numbers(match_type, len(picks))
     for i, pick in enumerate(picks):
@@ -277,7 +277,7 @@ def result_line(row: DreamMatchDB) -> str:
     return f"{winners} won by {finish}."
 
 
-def serialize(row: DreamMatchDB, spots: bool = True) -> Dict[str, Any]:
+def serialize(row: DreamMatchDB, spots: bool = True) -> dict[str, Any]:
     out = {
         "id": row.id, "world_id": row.world_id, "game_date": row.game_date, "match_type": row.match_type,
         "label": FORMATS.get(row.match_type, {}).get("label", row.match_type),
@@ -292,7 +292,7 @@ def serialize(row: DreamMatchDB, spots: bool = True) -> Dict[str, Any]:
     return out
 
 
-def history(db: Session, user_id: str, world_id: str) -> List[Dict[str, Any]]:
+def history(db: Session, user_id: str, world_id: str) -> list[dict[str, Any]]:
     rows = db.query(DreamMatchDB).filter(
         DreamMatchDB.world_id == world_id, DreamMatchDB.user_id == user_id,
     ).order_by(DreamMatchDB.created_at.desc(), DreamMatchDB.id.desc()).limit(HISTORY).all()

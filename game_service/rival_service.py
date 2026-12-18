@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import random
 from datetime import date, timedelta
-from typing import Callable, Dict, List, Optional
+from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
@@ -116,7 +116,7 @@ OUTCOME_LABELS = {
     "challenge_refused": "Turned the dare down",
 }
 
-TEMPLATES: Dict[str, List[str]] = {
+TEMPLATES: dict[str, list[str]] = {
     "warmed": ["Appreciate that. Not many in this business say it.", "Kind words. I'll remember them."],
     "unmoved": ["Words are cheap. Let's see what you do.", "Sure. We'll see."],
     "insulted": ["You've got a mouth on you. I won't forget this.", "Say that again and see what happens."],
@@ -139,11 +139,11 @@ def _clamp(v: float, lo: int = -100, hi: int = 100) -> int:
     return int(max(lo, min(hi, round(v))))
 
 
-def _label(fed: Optional[GameFederationDB]) -> str:
+def _label(fed: GameFederationDB | None) -> str:
     return (fed.short_name or fed.name) if fed else "a promotion"
 
 
-def _player_feds(db: Session, world_id: str) -> List[str]:
+def _player_feds(db: Session, world_id: str) -> list[str]:
     rows = db.query(PlayerDB.federation_id).filter(
         PlayerDB.world_id == world_id, PlayerDB.is_active.is_(True), PlayerDB.player_type == "promoter",
         PlayerDB.federation_id.is_not(None),
@@ -151,14 +151,14 @@ def _player_feds(db: Session, world_id: str) -> List[str]:
     return sorted({r[0] for r in rows})
 
 
-def _ai_feds(db: Session, world_id: str) -> List[GameFederationDB]:
+def _ai_feds(db: Session, world_id: str) -> list[GameFederationDB]:
     players = set(_player_feds(db, world_id))
     return [f for f in db.query(GameFederationDB).filter(
         GameFederationDB.world_id == world_id, GameFederationDB.is_active.is_(True),
     ).order_by(GameFederationDB.id).all() if f.id not in players]
 
 
-def promoter(db: Session, fed_id: str) -> Optional[RivalPromoterDB]:
+def promoter(db: Session, fed_id: str) -> RivalPromoterDB | None:
     return db.query(RivalPromoterDB).filter_by(federation_id=fed_id).first()
 
 
@@ -192,7 +192,7 @@ def ensure_rivals(db: Session, world: WorldDB) -> bool:
     return changed
 
 
-def _standing(db: Session, rival_id: str, player_id: str, create: bool = True) -> Optional[RivalStandingDB]:
+def _standing(db: Session, rival_id: str, player_id: str, create: bool = True) -> RivalStandingDB | None:
     row = db.query(RivalStandingDB).filter_by(rival_federation_id=rival_id, player_federation_id=player_id).first()
     if row is None and create:
         fed = db.get(GameFederationDB, rival_id)
@@ -248,12 +248,12 @@ def _rival(db: Session, world: WorldDB, rival_id: str) -> tuple[GameFederationDB
     return fed, person
 
 
-def _last_talk(db: Session, rival_id: str, player_id: str) -> Optional[RivalTalkDB]:
+def _last_talk(db: Session, rival_id: str, player_id: str) -> RivalTalkDB | None:
     return db.query(RivalTalkDB).filter_by(rival_federation_id=rival_id, player_federation_id=player_id).order_by(
         RivalTalkDB.game_date.desc(), RivalTalkDB.created_at.desc()).first()
 
 
-def next_talk_date(db: Session, rival_id: str, player_id: str) -> Optional[str]:
+def next_talk_date(db: Session, rival_id: str, player_id: str) -> str | None:
     last = _last_talk(db, rival_id, player_id)
     return _days_after(last.game_date, TALK_COOLDOWN_DAYS) if last else None
 
@@ -267,8 +267,8 @@ def _system_prompt(person: RivalPromoterDB, fed: GameFederationDB) -> str:
     )
 
 
-def _reply_prompt(player_fed: GameFederationDB, approach: str, words: Optional[str], meaning: str,
-                  grudges: List[dict]) -> str:
+def _reply_prompt(player_fed: GameFederationDB, approach: str, words: str | None, meaning: str,
+                  grudges: list[dict]) -> str:
     said = f'They say: "{words}"' if words else "They don't say much beyond that."
     memory = "; ".join(g["reason"] for g in grudges[-3:]) or "nothing in particular"
     return (
@@ -281,7 +281,7 @@ def _reply_prompt(player_fed: GameFederationDB, approach: str, words: Optional[s
 
 
 def _voice(person: RivalPromoterDB, fed: GameFederationDB, player_fed: GameFederationDB, approach: str,
-           words: Optional[str], outcome: str, meaning: str, grudges: List[dict]) -> tuple[str, bool]:
+           words: str | None, outcome: str, meaning: str, grudges: list[dict]) -> tuple[str, bool]:
     from game_service.character_agent import _llm_call
 
     fallback = random.choice(TEMPLATES[outcome])
@@ -321,8 +321,8 @@ def _decide(db: Session, world: WorldDB, person: RivalPromoterDB, st: RivalStand
     return "challenge_refused", REFUSED_REGARD, "You don't take bait."
 
 
-def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approach: str, words: Optional[str],
-         log_event: Optional[Callable] = None) -> RivalTalkDB:
+def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approach: str, words: str | None,
+         log_event: Callable | None = None) -> RivalTalkDB:
     if approach not in APPROACHES:
         raise ValueError("Pick one of the talk approaches")
     if words and len(words.split()) > MAX_WORDS:
@@ -359,24 +359,24 @@ def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approac
 
 # --- invasions -----------------------------------------------------------------------------------------------
 
-def _or50(value: Optional[int]) -> int:
+def _or50(value: int | None) -> int:
     """50 stands in only for an unset value; 0 is a real score."""
     return 50 if value is None else value
 
 
-def _roster(db: Session, fed_id: str) -> List[GameWrestlerDB]:
+def _roster(db: Session, fed_id: str) -> list[GameWrestlerDB]:
     return db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
         ContractDB.federation_id == fed_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True),
         ContractDB.loan_deal_id.is_(None),  # borrowed wrestlers stay out of invasions
     ).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id).all()
 
 
-def _planned(db: Session, world_id: str) -> List[InvasionDB]:
+def _planned(db: Session, world_id: str) -> list[InvasionDB]:
     return db.query(InvasionDB).filter_by(world_id=world_id, status="planned").order_by(
         InvasionDB.show_date, InvasionDB.id).all()
 
 
-def _upcoming_shows(db: Session, fed_id: str, start: str, end: str) -> List[ShowDB]:
+def _upcoming_shows(db: Session, fed_id: str, start: str, end: str) -> list[ShowDB]:
     return db.query(ShowDB).filter(
         ShowDB.federation_id == fed_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
         ShowDB.game_date >= start, ShowDB.game_date <= end,
@@ -384,7 +384,7 @@ def _upcoming_shows(db: Session, fed_id: str, start: str, end: str) -> List[Show
 
 
 def plan_invasion(db: Session, world: WorldDB, player_fed_id: str, show_id: str,
-                  wrestler_ids: List[str]) -> InvasionDB:
+                  wrestler_ids: list[str]) -> InvasionDB:
     day = world.current_game_date
     show = db.get(ShowDB, show_id)
     if show is None or show.world_id != world.id:
@@ -452,7 +452,7 @@ def respond(db: Session, world: WorldDB, player_fed_id: str, invasion_id: str, r
 
 
 def _schedule_ai_invasion(db: Session, world: WorldDB, rival: GameFederationDB, player_fed: GameFederationDB,
-                          day: str, reason: str) -> Optional[InvasionDB]:
+                          day: str, reason: str) -> InvasionDB | None:
     if _pair_in_truce(db, world.id, rival.id, player_fed.id, day):
         return None
     planned = _planned(db, world.id)
@@ -475,12 +475,12 @@ def _schedule_ai_invasion(db: Session, world: WorldDB, rival: GameFederationDB, 
     return row
 
 
-def _stat(value: Optional[int], default: int) -> int:
+def _stat(value: int | None, default: int) -> int:
     """Zero is a valid stat; only a missing value receives the legacy default."""
     return default if value is None else value
 
 
-def _strength(wrestlers: List[GameWrestlerDB]) -> float:
+def _strength(wrestlers: list[GameWrestlerDB]) -> float:
     return sum(_or50(w.popularity) for w in wrestlers) / len(wrestlers) if wrestlers else 0.0
 
 
@@ -565,7 +565,7 @@ def _drift(db: Session, world: WorldDB, day: str) -> None:
             st.truce_until = None
 
 
-def _ai_moves(db: Session, world: WorldDB, day: str, private_event: Callable) -> List[str]:
+def _ai_moves(db: Session, world: WorldDB, day: str, private_event: Callable) -> list[str]:
     events = []
     players = _player_feds(db, world.id)
     for fed in _ai_feds(db, world.id):
@@ -593,7 +593,7 @@ def _ai_moves(db: Session, world: WorldDB, day: str, private_event: Callable) ->
     return events
 
 
-def tick(db: Session, world: WorldDB, game_date: str, private_event: Callable) -> List[str]:
+def tick(db: Session, world: WorldDB, game_date: str, private_event: Callable) -> list[str]:
     ensure_rivals(db, world)
     events = []
     for inv in _planned(db, world.id):

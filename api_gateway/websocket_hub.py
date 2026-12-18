@@ -18,7 +18,7 @@ import asyncio
 import logging
 import json
 import time
-from typing import Callable, Dict, Optional, Set, Tuple
+from collections.abc import Callable
 from fastapi import WebSocket, WebSocketDisconnect
 
 from game_service.tick_feed import events_for
@@ -41,18 +41,18 @@ class ConnectionManager:
 
     def __init__(self):
         # world_id -> set of connected websockets
-        self.active_connections: Dict[str, Set[WebSocket]] = {}
+        self.active_connections: dict[str, set[WebSocket]] = {}
         # websocket -> (world_id, last activity timestamp)
-        self._last_activity: Dict[WebSocket, float] = {}
+        self._last_activity: dict[WebSocket, float] = {}
         # reverse lookup: websocket -> world_id (needed by reaper)
-        self._ws_to_world: Dict[WebSocket, str] = {}
+        self._ws_to_world: dict[WebSocket, str] = {}
         # websocket -> (user id, is admin), so each socket gets only its user's private lines
-        self._ws_user: Dict[WebSocket, Tuple[Optional[str], bool]] = {}
+        self._ws_user: dict[WebSocket, tuple[str | None, bool]] = {}
         self._lock = asyncio.Lock()
 
     async def connect(
-        self, websocket: WebSocket, world_id: str, subprotocol: Optional[str] = None,
-        user_id: Optional[str] = None, is_admin: bool = False,
+        self, websocket: WebSocket, world_id: str, subprotocol: str | None = None,
+        user_id: str | None = None, is_admin: bool = False,
     ):
         """Accept and register a new connection."""
         await websocket.accept(subprotocol=subprotocol)
@@ -88,14 +88,14 @@ class ConnectionManager:
         """Send a message to all connections in a world."""
         await self.send_each(world_id, lambda user_id, is_admin: message)
 
-    async def send_each(self, world_id: str, build: Callable[[Optional[str], bool], dict]):
+    async def send_each(self, world_id: str, build: Callable[[str | None, bool], dict]):
         """Send each connection in a world the message ``build(user_id, is_admin)`` makes for its user."""
         connections = self.active_connections.get(world_id)
         if not connections:
             return
 
         # Snapshot the set to avoid RuntimeError if it changes during iteration
-        dead: Set[WebSocket] = set()
+        dead: set[WebSocket] = set()
         for connection in list(connections):
             try:
                 await connection.send_json(build(*self._ws_user.get(connection, (None, False))))
@@ -124,7 +124,7 @@ class ConnectionManager:
                 type(e).__name__, e,
             )
 
-    def get_connection_count(self, world_id: Optional[str] = None) -> int:
+    def get_connection_count(self, world_id: str | None = None) -> int:
         """Get number of active connections."""
         if world_id:
             return len(self.active_connections.get(world_id, set()))
@@ -172,7 +172,7 @@ manager = ConnectionManager()
 # Background reaper task
 # ---------------------------------------------------------------------------
 
-_reaper_task: Optional[asyncio.Task] = None
+_reaper_task: asyncio.Task | None = None
 
 
 async def _reaper_loop():
@@ -216,7 +216,7 @@ async def publish_tick(world_id: str, result: dict, *, auto: bool):
     """Send the final tick snapshot, then completion notices in day order."""
     day_results = result["day_results"]
 
-    def tick_message(user_id: Optional[str], is_admin: bool) -> dict:
+    def tick_message(user_id: str | None, is_admin: bool) -> dict:
         # A rival's own plans (queued actions, creative plan) go only to them.
         return {
             "type": "tick",
@@ -269,8 +269,8 @@ async def notify_world(world_id: str, event_type: str, data: dict):
 # ---------------------------------------------------------------------------
 
 async def websocket_endpoint(
-    websocket: WebSocket, world_id: str, subprotocol: Optional[str] = None,
-    user_id: Optional[str] = None, is_admin: bool = False,
+    websocket: WebSocket, world_id: str, subprotocol: str | None = None,
+    user_id: str | None = None, is_admin: bool = False,
 ):
     """WebSocket endpoint for world updates."""
     await manager.connect(websocket, world_id, subprotocol, user_id=user_id, is_admin=is_admin)

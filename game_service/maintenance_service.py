@@ -11,7 +11,7 @@ Provides:
 
 import logging
 from datetime import datetime
-from typing import Dict, Any, Optional
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased
@@ -106,7 +106,7 @@ def archive_game_narrative_logs(
     db: Session,
     world_id: str,
     retention_days: int = 90,
-    current_game_date: Optional[str] = None,
+    current_game_date: str | None = None,
 ) -> int:
     """Delete game narrative logs older than *retention_days* game-days.
 
@@ -195,7 +195,7 @@ def run_full_maintenance(
     db: Session,
     narrative_retention: int = DEFAULT_NARRATIVE_RETENTION,
     engine_request_retention: int = DEFAULT_ENGINE_REQUEST_RETENTION,
-) -> Dict[str, int]:
+) -> dict[str, int]:
     """Run all maintenance tasks and return a summary of actions taken."""
     results = {}
     try:
@@ -226,7 +226,7 @@ def run_full_maintenance(
     return results
 
 
-def get_table_stats(db: Session) -> Dict[str, Any]:
+def get_table_stats(db: Session) -> dict[str, Any]:
     """Return row counts for key tables (useful for monitoring)."""
     stats = {}
     for model, name in [

@@ -17,7 +17,6 @@ Each PPV has:
 import random
 import logging
 from datetime import datetime, timedelta
-from typing import List, Optional
 from sqlalchemy.orm import Session
 
 from models.game_models import (
@@ -155,7 +154,7 @@ def generate_ppv_calendar(
     db: Session,
     federation: GameFederationDB,
     year_start_date: str,
-) -> List[PPVEventDB]:
+) -> list[PPVEventDB]:
     """Generate a full year of PPV events for a federation.
 
     The first bookable day is the day after year_start_date.
@@ -244,7 +243,7 @@ def generate_ppv_calendar(
 # Build cycle management
 # ---------------------------------------------------------------------------
 
-def get_next_ppv(db: Session, federation_id: str, current_date: str) -> Optional[PPVEventDB]:
+def get_next_ppv(db: Session, federation_id: str, current_date: str) -> PPVEventDB | None:
     """Get the next upcoming PPV for a federation."""
     return (
         db.query(PPVEventDB)
@@ -283,7 +282,7 @@ def is_go_home_week(current_date: str, ppv_date: str) -> bool:
 def pencil_in_ppv_match(
     db: Session,
     ppv: PPVEventDB,
-    wrestler_ids: List[str],
+    wrestler_ids: list[str],
     match_type: str = "singles",
     title_id: str = None,
     storyline_id: str = None,
@@ -311,7 +310,7 @@ def pencil_in_ppv_match(
     db.add(ppv)
 
 
-def ink_ppv_match(ppv: PPVEventDB, wrestler_ids: List[str]):
+def ink_ppv_match(ppv: PPVEventDB, wrestler_ids: list[str]):
     """Convert a penciled match to ink (publicly announced/building toward it)."""
     # Check main event
     me = ppv.planned_main_event or {}

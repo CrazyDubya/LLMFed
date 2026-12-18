@@ -13,7 +13,8 @@ import uuid
 import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Dict, Any, Iterable, List, Literal, Optional
+from typing import Any, Literal
+from collections.abc import Iterable
 
 from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session, defer
@@ -33,7 +34,7 @@ LINEAGE_KEY = "lineage"
 LINEAGE_TABLES = ("game_wrestlers", "game_federations", "championships")
 
 _world_locks_guard = threading.Lock()
-_world_locks: Dict[str, threading.RLock] = {}
+_world_locks: dict[str, threading.RLock] = {}
 
 
 def get_world_lock(world_id: str) -> threading.RLock:
@@ -72,7 +73,7 @@ def _utc_now():
     return datetime.now(timezone.utc)
 
 
-def _serialize_row(row) -> Dict[str, Any]:
+def _serialize_row(row) -> dict[str, Any]:
     """Convert a SQLAlchemy ORM row to a plain dict (columns only)."""
     mapper = inspect(type(row))
     data = {}
@@ -84,7 +85,7 @@ def _serialize_row(row) -> Dict[str, Any]:
     return data
 
 
-def _serialize_table(db: Session, model_cls, world_id: str) -> List[Dict[str, Any]]:
+def _serialize_table(db: Session, model_cls, world_id: str) -> list[dict[str, Any]]:
     """Serialize all rows for a world from a given model."""
     rows = db.query(model_cls).filter(_world_scope(model_cls.__table__, world_id)).all()
     return [_serialize_row(r) for r in rows]
@@ -117,7 +118,7 @@ def create_snapshot(
     description: str = "",
     snapshot_type: str = "manual",
     name: str = "",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Serialize the entire world state into a compressed JSON snapshot.
 
     Returns a dict with snapshot metadata and the compressed data blob.
@@ -211,7 +212,7 @@ def save_snapshot(
     name: str = "",
     description: str = "",
     snapshot_type: str = "manual",
-    created_by_user_id: Optional[str] = None,
+    created_by_user_id: str | None = None,
     max_per_world: int = MAX_SNAPSHOTS_PER_WORLD,
 ):
     """Create a world snapshot and persist it in the world_snapshots table."""
@@ -257,7 +258,7 @@ def save_snapshot(
     return row
 
 
-def list_snapshots(db: Session, world_ids: Iterable[str]) -> List[Any]:
+def list_snapshots(db: Session, world_ids: Iterable[str]) -> list[Any]:
     """List persisted snapshots for the given worlds, newest first."""
     from models.core_models import SnapshotDB
 
@@ -294,7 +295,7 @@ def delete_snapshot(db: Session, snapshot_id: str) -> bool:
     return False
 
 
-def _model_classes_by_table() -> Dict[str, Any]:
+def _model_classes_by_table() -> dict[str, Any]:
     """World-owned models in dependency order; exclude global users/legacy data."""
     from models.game_models import Base, WorldDB
 
@@ -321,16 +322,16 @@ def _model_classes_by_table() -> Dict[str, Any]:
 def restore_snapshot(
     db: Session,
     snapshot_data: bytes,
-    target_world_id: Optional[str] = None,
+    target_world_id: str | None = None,
     create_new_world: bool = True,
-    branch_player: Optional[Any] = None,
-    branch_name: Optional[str] = None,
+    branch_player: Any | None = None,
+    branch_name: str | None = None,
     seed_mode: str = SEED_REPLAY,
-    seed: Optional[int] = None,
-    snapshot_id: Optional[str] = None,
+    seed: int | None = None,
+    snapshot_id: str | None = None,
     *,
     branch_role: ExistingBranchRole | NewBranchRole | None = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Restore a world state from a compressed snapshot blob.
 
     If create_new_world is True, creates a new world (timeline branch).
@@ -384,7 +385,7 @@ def restore_snapshot(
     # WrestlerRelationshipDB) are left to the DB to assign — nothing else
     # references those rows by id.
     preserve_ids = not create_new_world and new_world_id == old_world_id
-    id_map: Dict[str, str] = {old_world_id: new_world_id}
+    id_map: dict[str, str] = {old_world_id: new_world_id}
     used_ids = {new_world_id}
     for table_name, rows in tables.items():
         model_cls = model_by_table.get(table_name)
@@ -433,7 +434,7 @@ def restore_snapshot(
     else:
         # Rewinding a world in place keeps its current host.
         world_data.pop("host_user_id", None)
-    player_links: List[tuple] = []
+    player_links: list[tuple] = []
     if not create_new_world:
         player_links = _detach_player_links(db, new_world_id)
         _delete_existing_world_data(db, new_world_id, model_by_table)
@@ -539,8 +540,8 @@ def restore_snapshot(
     }
 
 
-def _branch_lineage(source_world: dict, tables: dict, id_map: Dict[str, str],
-                    snapshot_id: Optional[str]) -> Dict[str, Any]:
+def _branch_lineage(source_world: dict, tables: dict, id_map: dict[str, str],
+                    snapshot_id: str | None) -> dict[str, Any]:
     """Where a new branch came from, so two timelines can be lined up later.
 
     ``origin_world_id`` is the first world in the chain (a branch of a branch
@@ -555,7 +556,7 @@ def _branch_lineage(source_world: dict, tables: dict, id_map: Dict[str, str],
     source_id = source_world.get("id")
     parent = (source_world.get("world_config") or {}).get(LINEAGE_KEY)
     parent = parent if isinstance(parent, dict) else None
-    branch_map: Dict[str, Dict[str, str]] = {}
+    branch_map: dict[str, dict[str, str]] = {}
     for table_name in LINEAGE_TABLES:
         present = {row.get("id") for row in tables.get(table_name, [])}
         to_branch = {old: id_map[old] for old in present if old in id_map}
@@ -616,7 +617,7 @@ def _upsert_world_row(db: Session, model_cls, row: dict, datetime_type) -> None:
         db.add(model_cls(**kwargs))
 
 
-def _detach_player_links(db: Session, world_id: str) -> List[tuple]:
+def _detach_player_links(db: Session, world_id: str) -> list[tuple]:
     """Record and clear world players' federation/wrestler links before overwrite."""
     from models.core_models import PlayerDB
 
@@ -632,9 +633,9 @@ def _detach_player_links(db: Session, world_id: str) -> List[tuple]:
 
 def _reattach_player_links(
     db: Session,
-    player_links: List[tuple],
-    tables: Dict[str, List[Dict[str, Any]]],
-    id_map: Dict[str, str],
+    player_links: list[tuple],
+    tables: dict[str, list[dict[str, Any]]],
+    id_map: dict[str, str],
 ) -> None:
     """Restore world players' federation/wrestler links to remapped snapshot rows."""
     fed_ids = {
@@ -656,9 +657,9 @@ def _reattach_player_links(
 def _setup_branch_player_and_npcs(
     db: Session,
     branch_world_id: str,
-    tables: Dict[str, List[Dict[str, Any]]],
-    id_map: Dict[str, str],
-    branch_player: Optional[Any],
+    tables: dict[str, list[dict[str, Any]]],
+    id_map: dict[str, str],
+    branch_player: Any | None,
     branch_role: ExistingBranchRole | NewBranchRole | None,
 ):
     """Stage the branching caller's PlayerDB and revert unclaimed entities to NPC."""
@@ -793,7 +794,7 @@ def _delete_existing_world_data(db: Session, world_id: str, model_by_table: dict
     db.flush()
 
 
-def export_snapshot_to_file(snapshot: Dict[str, Any], filepath: str) -> str:
+def export_snapshot_to_file(snapshot: dict[str, Any], filepath: str) -> str:
     """Write a snapshot's compressed data to a file."""
     with open(filepath, "wb") as f:
         f.write(snapshot["data"])

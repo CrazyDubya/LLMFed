@@ -23,11 +23,11 @@ import hashlib
 import random
 import uuid
 from contextlib import contextmanager
-from typing import Iterator, Optional, Tuple
+from collections.abc import Iterator
 
 __all__ = ["new_id", "id_stream", "namespace_for", "stable_key", "is_world_id"]
 
-_stream: contextvars.ContextVar[Optional[Tuple[int, random.Random]]] = contextvars.ContextVar(
+_stream: contextvars.ContextVar[tuple[int, random.Random] | None] = contextvars.ContextVar(
     "llmfed_id_stream", default=None,
 )
 

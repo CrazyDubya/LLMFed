@@ -1,6 +1,6 @@
 """Promo battles: two wrestlers trade promos and the judge picks a winner on the words."""
 
-from typing import Any, Dict, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -45,10 +45,10 @@ def _fail(db: Session, e: ValueError) -> HTTPException:
 @router.get("/worlds/{world_id}/promo-battles")
 def api_list_battles(
     world_id: str,
-    wrestler_id: Optional[str] = None,
+    wrestler_id: str | None = None,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Recent promo battles in the world, newest first. Players in the world only."""
     _world(db, world_id)
     require_world_read_access(db, current_user, world_id)
@@ -66,7 +66,7 @@ def api_get_battle(
     battle_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     _world(db, world_id)
     require_world_read_access(db, current_user, world_id)
     try:
@@ -82,7 +82,7 @@ def api_start_battle(
     data: StartBattleRequest,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Call out a rival with a written promo. An AI-run rival answers at once."""
     world = _world(db, world_id)
     require_world_write_access(db, current_user, world_id)
@@ -106,7 +106,7 @@ def api_answer_battle(
     data: AnswerRequest,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Answer a promo aimed at a wrestler you speak for; the judge then settles it."""
     world = _world(db, world_id)
     require_world_write_access(db, current_user, world_id)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from typing import Optional, Dict, Any
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -13,7 +13,7 @@ from models.db_models import VenueDB
 logger = logging.getLogger(__name__)
 
 
-def get_venue(db: Session, venue_id: str) -> Optional[VenueDB]:
+def get_venue(db: Session, venue_id: str) -> VenueDB | None:
     """Fetch venue by ID."""
     if not venue_id:
         return None
@@ -24,7 +24,7 @@ def get_venue(db: Session, venue_id: str) -> Optional[VenueDB]:
         return None
 
 
-def venue_to_hint(v: VenueDB) -> Dict[str, Any]:
+def venue_to_hint(v: VenueDB) -> dict[str, Any]:
     """Turn VenueDB row into hint dict for prompts."""
     if not v:
         return {}
@@ -39,7 +39,7 @@ def venue_to_hint(v: VenueDB) -> Dict[str, Any]:
     }
 
 
-def get_default_venue_for_federation(db: Session, federation_id: str) -> Optional[VenueDB]:
+def get_default_venue_for_federation(db: Session, federation_id: str) -> VenueDB | None:
     """Return first venue for federation, or None. Caller can create one if needed."""
     try:
         return (
@@ -52,7 +52,7 @@ def get_default_venue_for_federation(db: Session, federation_id: str) -> Optiona
         return None
 
 
-def ensure_default_venue(db: Session, federation_id: str) -> Optional[str]:
+def ensure_default_venue(db: Session, federation_id: str) -> str | None:
     """Ensure federation has at least one venue; return venue_id. Creates one if none exist."""
     v = get_default_venue_for_federation(db, federation_id)
     if v:

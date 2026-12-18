@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import random
 from datetime import date, timedelta
-from typing import Callable, Iterable, Optional
+from collections.abc import Callable, Iterable
 
 from sqlalchemy.orm import Session
 
@@ -57,7 +57,7 @@ def severity_for(weeks: int) -> str:
     return "severe"
 
 
-def condition_risk(condition: Optional[int]) -> float:
+def condition_risk(condition: int | None) -> float:
     """How much more likely an injury is for someone booked worn down."""
     c = 100 if condition is None else condition
     if c >= SAFE_CONDITION:
@@ -91,8 +91,8 @@ def _weeks_between(start: str, end: str) -> int:
         return 1
 
 
-def injure(wrestler: GameWrestlerDB, game_date: Optional[str], weeks: int, *, cause: str,
-           part: Optional[str] = None) -> dict:
+def injure(wrestler: GameWrestlerDB, game_date: str | None, weeks: int, *, cause: str,
+           part: str | None = None) -> dict:
     """Put a wrestler out with a body part and a severity. Returns the injury."""
     weeks = max(1, int(weeks))
     wrestler.is_injured = True
@@ -109,7 +109,7 @@ def injure(wrestler: GameWrestlerDB, game_date: Optional[str], weeks: int, *, ca
     return injury
 
 
-def describe(injury: Optional[dict]) -> Optional[str]:
+def describe(injury: dict | None) -> str | None:
     if not injury:
         return None
     if injury.get("plan") == "time_off":
@@ -119,7 +119,7 @@ def describe(injury: Optional[dict]) -> Optional[str]:
     return f"{injury.get('severity', 'an')} {injury.get('body_part', 'injury')} injury".strip()
 
 
-def current(wrestler: GameWrestlerDB) -> Optional[dict]:
+def current(wrestler: GameWrestlerDB) -> dict | None:
     """The injury on record, or a plain one for someone hurt before injuries had detail."""
     if wrestler.injury:
         return dict(wrestler.injury)
@@ -162,7 +162,7 @@ def rush_back(db: Session, world: WorldDB, wrestler: GameWrestlerDB, log_event: 
 
 
 def write_off(db: Session, world: WorldDB, wrestler: GameWrestlerDB, federation_id: str,
-              blamed: Optional[GameWrestlerDB], log_event: Callable) -> dict:
+              blamed: GameWrestlerDB | None, log_event: Callable) -> dict:
     """Write them off TV: someone gets the blame and a feud, and their return gets a pop."""
     from game_service import storyline_service as sl_svc
     today = world.current_game_date
@@ -248,7 +248,7 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> li
     return events
 
 
-def on_return(wrestler: GameWrestlerDB) -> Optional[str]:
+def on_return(wrestler: GameWrestlerDB) -> str | None:
     """Clear the injury when they heal; a write-off comes back to a pop. Returns a line if it did."""
     injury = wrestler.injury or {}
     wrestler.injury = None

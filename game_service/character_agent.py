@@ -10,7 +10,7 @@ fallback so the simulation runs identically without an LLM provider configured.
 
 import logging
 import random
-from typing import Dict, Any, List, Optional
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -62,7 +62,7 @@ def _llm_call(system_msg: str, user_msg: str, fallback: str,
     if not llm_policy.allowed(feature):
         return fallback
 
-    def call() -> Optional[str]:
+    def call() -> str | None:
         llm = _get_llm()
         if not llm:
             return None
@@ -84,8 +84,8 @@ def _llm_call(system_msg: str, user_msg: str, fallback: str,
 
 # -- Shared response-parsing helper ------------------------------------------
 
-def _parse_tagged_response(text: str, tags: Dict[str, Any],
-                           defaults: Dict[str, str]) -> Dict[str, str]:
+def _parse_tagged_response(text: str, tags: dict[str, Any],
+                           defaults: dict[str, str]) -> dict[str, str]:
     """Parse a tagged LLM response (e.g. 'ACTION: something') into a dict.
 
     *tags* maps lowercase key -> ``None`` (accept any value) or a set of
@@ -117,7 +117,7 @@ def _parse_tagged_response(text: str, tags: Dict[str, Any],
 # -- Core character functions -------------------------------------------------
 
 def character_decide(db: Session, wrestler_id: str,
-                     situation: str, options: List[str] = None) -> Dict[str, Any]:
+                     situation: str, options: list[str] = None) -> dict[str, Any]:
     """LLM-as-wrestler decides what to do next.
 
     Returns dict with 'action' and 'reasoning'.
@@ -267,7 +267,7 @@ def _federation_history(db: Session, federation_id: str) -> str:
 
 def booker_decide_storyline(db: Session, federation_id: str,
                             wrestler1_name: str, wrestler2_name: str,
-                            context: str = "") -> Dict[str, str]:
+                            context: str = "") -> dict[str, str]:
     """LLM-as-booker decides how to book a storyline between two wrestlers.
 
     Returns dict with 'storyline_type', 'name', 'description', 'hook'.
@@ -323,7 +323,7 @@ def booker_decide_finish(db: Session, federation_id: str,
                          wrestler1_name: str, wrestler2_name: str,
                          storyline_context: str = "",
                          is_ppv: bool = False,
-                         fallback_winner: Optional[str] = None) -> Dict[str, str]:
+                         fallback_winner: str | None = None) -> dict[str, str]:
     """LLM-as-booker decides match finish and winner.
 
     Returns dict with 'winner', 'finish_type', 'reasoning' and 'decided_by'
@@ -380,7 +380,7 @@ def booker_decide_finish(db: Session, federation_id: str,
 
 def generate_match_narrative(winner_name: str, loser_name: str,
                              finish_type: str, finish_description: str,
-                             rating: float, key_spots: List[str],
+                             rating: float, key_spots: list[str],
                              stipulation: str = "",
                              is_title_match: bool = False,
                              pronoun_note: str = "") -> str:
@@ -407,7 +407,7 @@ def generate_match_narrative(winner_name: str, loser_name: str,
 
 # -- Character agency tick ----------------------------------------------------
 
-def tick_character_agency(db: Session, world_id: str, game_date: str) -> List[str]:
+def tick_character_agency(db: Session, world_id: str, game_date: str) -> list[str]:
     """Daily character agency tick — LLM-driven wrestlers make decisions.
 
     Each wrestler has a small chance per day to take an autonomous action:

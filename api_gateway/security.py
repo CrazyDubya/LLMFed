@@ -9,7 +9,6 @@ import logging
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Optional
 
 import bcrypt
 import jwt
@@ -53,10 +52,10 @@ security = HTTPBearer(auto_error=False)
 class TokenData(BaseModel):
     """Decoded token payload."""
     user_id: str
-    username: Optional[str] = None
+    username: str | None = None
     role: str = "player"
     # Set when the caller is a bot seat (an outside AI promoter) in this world.
-    bot_world_id: Optional[str] = None
+    bot_world_id: str | None = None
 
 
 class Token(BaseModel):
@@ -125,7 +124,7 @@ def generate_api_key() -> str:
 # Token creation
 # ---------------------------------------------------------------------------
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     """Create a JWT access token."""
     to_encode = data.copy()
     expire = datetime.now(timezone.utc) + (
@@ -193,9 +192,9 @@ def decode_token(token: str, expected_type: str = "access") -> TokenData:
 
 async def get_current_user(
     request: Request,
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-    x_api_key: Optional[str] = Header(None),
-    x_bot_token: Optional[str] = Header(None),
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
+    x_api_key: str | None = Header(None),
+    x_bot_token: str | None = Header(None),
     db: AsyncSession = Depends(get_db),
 ) -> TokenData:
     """Authenticate via JWT bearer token, X-API-Key header, or a bot seat's X-Bot-Token.
@@ -223,11 +222,11 @@ async def get_current_user(
 
 async def get_optional_user(
     request: Request,
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-    x_api_key: Optional[str] = Header(None),
-    x_bot_token: Optional[str] = Header(None),
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
+    x_api_key: str | None = Header(None),
+    x_bot_token: str | None = Header(None),
     db: AsyncSession = Depends(get_db),
-) -> Optional[TokenData]:
+) -> TokenData | None:
     """Optionally authenticate — returns None if no credentials provided."""
     if x_bot_token is not None:
         # A bot's token is either good for this request or refused outright, never ignored.
@@ -251,8 +250,8 @@ WS_AUTH_SUBPROTOCOL = "bearer"
 
 async def get_websocket_user(
     websocket: WebSocket,
-    authorization: Optional[str] = Header(None),
-    x_api_key: Optional[str] = Header(None),
+    authorization: str | None = Header(None),
+    x_api_key: str | None = Header(None),
 ) -> TokenData:
     """Authenticate a WebSocket handshake with the same credentials as the REST API.
 

@@ -9,7 +9,6 @@ style.
 from __future__ import annotations
 
 import random
-from typing import Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -41,7 +40,7 @@ def _money(amount: float) -> str:
 
 
 def line(db: Session, world: WorldDB, renewal, wrestler: GameWrestlerDB, style: str, salary: float,
-         fed: Optional[GameFederationDB]) -> Tuple[Optional[str], bool]:
+         fed: GameFederationDB | None) -> tuple[str | None, bool]:
     """The agent's words for this counter, and whether the AI wrote them. None without an agent."""
     if style not in STYLES:
         return None, False

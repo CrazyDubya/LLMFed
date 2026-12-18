@@ -1,7 +1,6 @@
 """Analytics API routes — aggregation endpoints for the dashboard."""
 
 import logging
-from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
@@ -60,7 +59,7 @@ def api_federation_health(
 @router.get("/world/{world_id}/match-quality")
 def api_match_quality(
     world_id: str,
-    federation_id: Optional[str] = Query(None),
+    federation_id: str | None = Query(None),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):

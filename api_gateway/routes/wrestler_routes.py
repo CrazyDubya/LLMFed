@@ -1,7 +1,6 @@
 """Wrestler routes: wrestler details, wrestler stats, wrestler stable/manager info."""
 
 import logging
-from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
@@ -38,7 +37,7 @@ class WrestlerGoalResponse(BaseModel):
 # Wrestler endpoints
 # ---------------------------------------------------------------------------
 
-@router.get("/worlds/{world_id}/wrestlers", response_model=List[WrestlerResponse])
+@router.get("/worlds/{world_id}/wrestlers", response_model=list[WrestlerResponse])
 def api_list_wrestlers(
     world_id: str,
     limit: int = 100,

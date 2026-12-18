@@ -23,7 +23,6 @@ from __future__ import annotations
 import logging
 import random
 from datetime import date, timedelta
-from typing import List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -97,14 +96,14 @@ def _after(day: str, days: int) -> str:
     return (date.fromisoformat(day) + timedelta(days=days)).isoformat()
 
 
-def _days_between(start: str, end: str) -> Optional[int]:
+def _days_between(start: str, end: str) -> int | None:
     try:
         return (date.fromisoformat(end) - date.fromisoformat(start)).days
     except (TypeError, ValueError):
         return None
 
 
-def active_contract(db: Session, wrestler_id: str, federation_id: Optional[str] = None) -> Optional[ContractDB]:
+def active_contract(db: Session, wrestler_id: str, federation_id: str | None = None) -> ContractDB | None:
     query = db.query(ContractDB).filter(
         ContractDB.wrestler_id == wrestler_id, ContractDB.status == "active",
         ContractDB.loan_deal_id.is_(None),
@@ -121,7 +120,7 @@ def _holds_title(db: Session, wrestler_id: str) -> bool:
 # -- what they want -------------------------------------------------------------
 
 def want(db: Session, wrestler: GameWrestlerDB, contract: ContractDB,
-         game_date: str) -> Optional[Tuple[str, dict]]:
+         game_date: str) -> tuple[str, dict] | None:
     """The one thing this wrestler would ask for today, most pressing first, or None."""
     from game_service import contract_renewal_service, ticker_query_helpers
 
@@ -161,7 +160,7 @@ def _roll(world, label: str) -> float:
         return random.random()
 
 
-def tick(db: Session, world, game_date: str) -> List[WrestlerIntentDB]:
+def tick(db: Session, world, game_date: str) -> list[WrestlerIntentDB]:
     """Each day a few unhappy, tired, unused or underpaid wrestlers ask for something."""
     from game_service import intent_service
 
@@ -174,7 +173,7 @@ def tick(db: Session, world, game_date: str) -> List[WrestlerIntentDB]:
         ContractDB.status == "active",
         ContractDB.loan_deal_id.is_(None),
     ).order_by(GameWrestlerDB.id).all()
-    created: List[WrestlerIntentDB] = []
+    created: list[WrestlerIntentDB] = []
     seen = set()
     for wrestler, contract in rows:
         if wrestler.id in seen:
@@ -282,7 +281,7 @@ def ignored(db: Session, intent: WrestlerIntentDB, wrestler: GameWrestlerDB) -> 
     # A raise costs only the usual morale now; the grudge shows at renewal (see grudge()).
 
 
-def _allies(db: Session, wrestler: GameWrestlerDB) -> List[str]:
+def _allies(db: Session, wrestler: GameWrestlerDB) -> list[str]:
     from game_service import record_book
     from models.game_models import WrestlerRelationshipDB as Rel
     rows = db.query(Rel).filter(
@@ -298,7 +297,7 @@ def _allies(db: Session, wrestler: GameWrestlerDB) -> List[str]:
     return out
 
 
-def grudge(db: Session, wrestler_id: str, federation_id: str, game_date: Optional[str] = None) -> float:
+def grudge(db: Session, wrestler_id: str, federation_id: str, game_date: str | None = None) -> float:
     """How much more they ask at renewal for raises and releases this federation refused."""
     query = db.query(WrestlerIntentDB).filter(
         WrestlerIntentDB.wrestler_id == wrestler_id,
@@ -314,7 +313,7 @@ def grudge(db: Session, wrestler_id: str, federation_id: str, game_date: Optiona
     return min(total, GRUDGE_CAP)
 
 
-def evaluate(db: Session, intent: WrestlerIntentDB, wrestler: GameWrestlerDB) -> Tuple[str, int, str]:
+def evaluate(db: Session, intent: WrestlerIntentDB, wrestler: GameWrestlerDB) -> tuple[str, int, str]:
     """How an AI booker answers a career ask: (decision, score, note)."""
     from game_service import contract_renewal_service
     kind = intent.intent_type

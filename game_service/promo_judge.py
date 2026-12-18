@@ -28,7 +28,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from typing import Iterable, List, Optional
+from collections.abc import Iterable
 
 from sqlalchemy.orm import Session
 
@@ -74,13 +74,13 @@ class Verdict:
 @dataclass
 class PromoContext:
     speaker_name: str
-    catchphrase: Optional[str] = None
-    finisher: Optional[str] = None
-    hometown: Optional[str] = None
-    alignment: Optional[str] = None
-    gimmick: Optional[str] = None
-    target_name: Optional[str] = None
-    storyline_names: List[str] = None
+    catchphrase: str | None = None
+    finisher: str | None = None
+    hometown: str | None = None
+    alignment: str | None = None
+    gimmick: str | None = None
+    target_name: str | None = None
+    storyline_names: list[str] = None
     holds_title: bool = False
     target_holds_title: bool = False
 
@@ -89,11 +89,11 @@ def _clamp(value: float) -> float:
     return round(max(SCORE_MIN, min(SCORE_MAX, value)), 1)
 
 
-def _words(text: str) -> List[str]:
+def _words(text: str) -> list[str]:
     return re.findall(r"[a-z0-9']+", text.lower())
 
 
-def _mentions(text: str, name: Optional[str]) -> bool:
+def _mentions(text: str, name: str | None) -> bool:
     if not name:
         return False
     low = text.lower()
@@ -118,8 +118,8 @@ def rules_verdict(content: str, ctx: PromoContext) -> Verdict:
         return Verdict(0.0, "There was nothing to judge.", "rules")
 
     score = 1.0
-    good: List[str] = []
-    bad: List[str] = []
+    good: list[str] = []
+    bad: list[str] = []
 
     if GOOD_WORDS_MIN <= n <= GOOD_WORDS_MAX:
         score += 0.7
@@ -232,7 +232,7 @@ def fence(content: str) -> str:
     return _TAG.sub("", (content or "")[:MAX_JUDGED_CHARS])
 
 
-def parse_llm_verdict(text: Optional[str]) -> Optional[Verdict]:
+def parse_llm_verdict(text: str | None) -> Verdict | None:
     if not text:
         return None
     m = re.search(r"SCORE:\s*([0-9]+(?:\.[0-9]+)?)", text, re.IGNORECASE)
@@ -250,7 +250,7 @@ def parse_llm_verdict(text: Optional[str]) -> Optional[Verdict]:
     return Verdict(_clamp(score), reason or "The judge gave no reason.", "llm")
 
 
-def _llm_verdict(content: str, ctx: PromoContext) -> Optional[Verdict]:
+def _llm_verdict(content: str, ctx: PromoContext) -> Verdict | None:
     from game_service.character_agent import _llm_call
     reply = _llm_call(SYSTEM_PROMPT, _user_prompt(content, ctx), "",
                       temperature=0.2, max_tokens=80, feature=FEATURE)

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import random
 from datetime import date, timedelta
-from typing import Callable, Optional
+from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
@@ -67,7 +67,7 @@ def _days_after(day: str, n: int) -> str:
     return (date.fromisoformat(day) + timedelta(days=n)).isoformat()
 
 
-def _school(db: Session, world_id: str, federation_id: str) -> Optional[SchoolDB]:
+def _school(db: Session, world_id: str, federation_id: str) -> SchoolDB | None:
     return db.query(SchoolDB).filter(SchoolDB.world_id == world_id, SchoolDB.federation_id == federation_id).first()
 
 
@@ -97,13 +97,13 @@ def _trainee(db: Session, world: WorldDB, federation_id: str, trainee_id: str) -
     return t
 
 
-def ring_average(stats: Optional[WrestlerStatsDB]) -> float:
+def ring_average(stats: WrestlerStatsDB | None) -> float:
     if stats is None:
         return 0.0
     return sum(getattr(stats, a, 0) or 0 for a in DEBUT_RING_STATS) / len(DEBUT_RING_STATS)
 
 
-def is_ready(t: TraineeDB, stats: Optional[WrestlerStatsDB]) -> bool:
+def is_ready(t: TraineeDB, stats: WrestlerStatsDB | None) -> bool:
     return (t.weeks >= DEBUT_MIN_WEEKS and ring_average(stats) > DEBUT_MIN_AVG_RING
             and (getattr(stats, "psychology", 0) or 0) > DEBUT_MIN_PSYCHOLOGY)
 
@@ -150,7 +150,7 @@ def coach_candidates(db: Session, world: WorldDB, federation_id: str) -> list[Ga
     return out
 
 
-def set_coach(db: Session, world: WorldDB, federation_id: str, wrestler_id: Optional[str]) -> SchoolDB:
+def set_coach(db: Session, world: WorldDB, federation_id: str, wrestler_id: str | None) -> SchoolDB:
     s = _school(db, world.id, federation_id)
     if s is None:
         raise ValueError("Open a school first.")
@@ -288,7 +288,7 @@ def release(db: Session, world: WorldDB, federation_id: str, trainee_id: str) ->
 # The week in school
 # ---------------------------------------------------------------------------
 
-def _train(db: Session, world: WorldDB, s: SchoolDB, t: TraineeDB, today: str) -> Optional[str]:
+def _train(db: Session, world: WorldDB, s: SchoolDB, t: TraineeDB, today: str) -> str | None:
     w = db.get(GameWrestlerDB, t.wrestler_id)
     stats = w.stats
     if stats is None:

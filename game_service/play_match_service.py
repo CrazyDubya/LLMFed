@@ -22,7 +22,6 @@ has run the match, the calls are spent.
 from __future__ import annotations
 
 import random
-from typing import Optional
 
 from sqlalchemy.orm import Session
 
@@ -90,7 +89,7 @@ def _clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
 
 
-def _stats(db: Session, wrestler_id: str) -> Optional[WrestlerStatsDB]:
+def _stats(db: Session, wrestler_id: str) -> WrestlerStatsDB | None:
     return db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == wrestler_id).first()
 
 
@@ -112,12 +111,12 @@ def _competitors(db: Session, match: MatchDB) -> list[GameWrestlerDB]:
         MatchParticipantDB.id).all()
 
 
-def _show(db: Session, match: MatchDB) -> Optional[ShowDB]:
+def _show(db: Session, match: MatchDB) -> ShowDB | None:
     seg = db.query(ShowSegmentDB).filter(ShowSegmentDB.match_id == match.id).first()
     return db.get(ShowDB, seg.show_id) if seg else None
 
 
-def next_match(db: Session, world: WorldDB, wrestler_id: str) -> Optional[tuple[MatchDB, ShowDB]]:
+def next_match(db: Session, world: WorldDB, wrestler_id: str) -> tuple[MatchDB, ShowDB] | None:
     """The wrestler's next booked match on a show that hasn't run yet."""
     rows = db.query(MatchDB, ShowDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(
         ShowDB, ShowDB.id == ShowSegmentDB.show_id).join(
@@ -129,12 +128,12 @@ def next_match(db: Session, world: WorldDB, wrestler_id: str) -> Optional[tuple[
     return rows[0] if rows else None
 
 
-def _opponent(db: Session, match: MatchDB, wrestler_id: str) -> Optional[GameWrestlerDB]:
+def _opponent(db: Session, match: MatchDB, wrestler_id: str) -> GameWrestlerDB | None:
     others = [w for w in _competitors(db, match) if w.id != wrestler_id]
     return max(others, key=lambda w: (w.popularity or 0, w.id)) if others else None
 
 
-def played(db: Session, match_id: str, wrestler_id: str) -> Optional[PlayedMatchDB]:
+def played(db: Session, match_id: str, wrestler_id: str) -> PlayedMatchDB | None:
     return db.query(PlayedMatchDB).filter(PlayedMatchDB.match_id == match_id,
                                           PlayedMatchDB.wrestler_id == wrestler_id).first()
 
@@ -151,7 +150,7 @@ def _roll(world: WorldDB, show: ShowDB, w: GameWrestlerDB, beat: str) -> float:
     return random.Random(rng.derive(seed, f"play:{show.game_date}:{show.name}:{w.name}:{beat}")).random()
 
 
-def _chance(db: Session, w: GameWrestlerDB, opp: Optional[GameWrestlerDB], call: dict) -> float:
+def _chance(db: Session, w: GameWrestlerDB, opp: GameWrestlerDB | None, call: dict) -> float:
     if call.get("cheat"):
         # The referee misses it more often for a wrestler who knows how to work.
         return _clamp(0.55 + _stat(db, w, "psychology") / 250, 0.4, 0.85)
@@ -160,7 +159,7 @@ def _chance(db: Session, w: GameWrestlerDB, opp: Optional[GameWrestlerDB], call:
     return _clamp(0.5 + (mine - theirs) / 100 + call.get("nudge", 0.0), 0.1, 0.9)
 
 
-def _outcome_line(call: dict, success: Optional[bool], w: GameWrestlerDB, opp: Optional[GameWrestlerDB]) -> str:
+def _outcome_line(call: dict, success: bool | None, w: GameWrestlerDB, opp: GameWrestlerDB | None) -> str:
     them = opp.name if opp else "your opponent"
     if success is None:
         return "You play it safe."

@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import random
 from datetime import date
-from typing import Callable, Dict, List, Optional, Set
+from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
@@ -67,11 +67,11 @@ def _fed(db: Session, world: WorldDB, federation_id: str) -> GameFederationDB:
     return fed
 
 
-def brands(db: Session, federation_id: str) -> List[BrandDB]:
+def brands(db: Session, federation_id: str) -> list[BrandDB]:
     return db.query(BrandDB).filter(BrandDB.federation_id == federation_id).order_by(BrandDB.position).all()
 
 
-def _signed(db: Session, federation_id: str) -> List[GameWrestlerDB]:
+def _signed(db: Session, federation_id: str) -> list[GameWrestlerDB]:
     """Active wrestlers on an active contract with this promotion, in a stable order."""
     return db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
         ContractDB.federation_id == federation_id,
@@ -80,7 +80,7 @@ def _signed(db: Session, federation_id: str) -> List[GameWrestlerDB]:
     ).order_by(GameWrestlerDB.id).all()
 
 
-def _assignments(db: Session, federation_id: str) -> Dict[str, BrandRosterDB]:
+def _assignments(db: Session, federation_id: str) -> dict[str, BrandRosterDB]:
     rows = db.query(BrandRosterDB).filter(BrandRosterDB.federation_id == federation_id).all()
     return {row.wrestler_id: row for row in rows}
 
@@ -98,16 +98,16 @@ def _value(w: GameWrestlerDB) -> float:
     return float(w.popularity or 0) * 0.6 + float(w.draw_rating or 0) * 0.4
 
 
-def _champions(db: Session, federation_id: str) -> Set[str]:
+def _champions(db: Session, federation_id: str) -> set[str]:
     return {c.current_holder_id for c in db.query(ChampionshipDB).filter(
         ChampionshipDB.federation_id == federation_id, ChampionshipDB.is_active.is_(True),
     ) if c.current_holder_id}
 
 
-def _units(db: Session, world_id: str, pool: List[GameWrestlerDB]) -> List[List[GameWrestlerDB]]:
+def _units(db: Session, world_id: str, pool: list[GameWrestlerDB]) -> list[list[GameWrestlerDB]]:
     """The draft pool as picks: a tag team whose partners are both in the pool goes as one pick."""
     by_id = {w.id: w for w in pool}
-    taken: Set[str] = set()
+    taken: set[str] = set()
     units = []
     for team in db.query(TagTeamDB).filter(TagTeamDB.world_id == world_id, TagTeamDB.is_active.is_(True)).order_by(
         TagTeamDB.id,
@@ -120,11 +120,11 @@ def _units(db: Session, world_id: str, pool: List[GameWrestlerDB]) -> List[List[
     return units
 
 
-def _snake_draft(db: Session, world: WorldDB, fed: GameFederationDB, label: str, pool: List[GameWrestlerDB],
-                 kept: Dict[str, List[GameWrestlerDB]], how: str, game_date: str) -> List[dict]:
+def _snake_draft(db: Session, world: WorldDB, fed: GameFederationDB, label: str, pool: list[GameWrestlerDB],
+                 kept: dict[str, list[GameWrestlerDB]], how: str, game_date: str) -> list[dict]:
     """Deal the pool out to the brands. ``kept`` holds who each brand already has."""
     order = brands(db, fed.id)
-    picks: List[dict] = []
+    picks: list[dict] = []
     with rng.seeded(rng.world_seed(world), label, world.id):
         units = _units(db, world.id, pool)
         # A little noise so two drafts with the same roster don't land the same way.
@@ -154,7 +154,7 @@ def _snake_draft(db: Session, world: WorldDB, fed: GameFederationDB, label: str,
     return picks
 
 
-def split(db: Session, world: WorldDB, federation_id: str, plan: List[dict], log_event: Callable) -> List[BrandDB]:
+def split(db: Session, world: WorldDB, federation_id: str, plan: list[dict], log_event: Callable) -> list[BrandDB]:
     """Split the roster into brands. ``plan`` is a list of {name, show_name, show_day}."""
     fed = _fed(db, world, federation_id)
     if brands(db, fed.id):
@@ -219,8 +219,8 @@ def _brand(db: Session, fed: GameFederationDB, brand_id: str) -> BrandDB:
     return brand
 
 
-def update(db: Session, world: WorldDB, federation_id: str, brand_id: str, *, name: Optional[str] = None,
-           show_name: Optional[str] = None, show_day: Optional[int] = None) -> BrandDB:
+def update(db: Session, world: WorldDB, federation_id: str, brand_id: str, *, name: str | None = None,
+           show_name: str | None = None, show_day: int | None = None) -> BrandDB:
     fed = _fed(db, world, federation_id)
     brand = _brand(db, fed, brand_id)
     others = [b for b in brands(db, fed.id) if b.id != brand.id]
@@ -246,7 +246,7 @@ def update(db: Session, world: WorldDB, federation_id: str, brand_id: str, *, na
     return brand
 
 
-def open_draft(db: Session, federation_id: str) -> Optional[BrandDraftDB]:
+def open_draft(db: Session, federation_id: str) -> BrandDraftDB | None:
     return db.query(BrandDraftDB).filter(
         BrandDraftDB.federation_id == federation_id, BrandDraftDB.status == "open",
     ).first()
@@ -326,7 +326,7 @@ def next_draft_week(world: WorldDB) -> str:
     return opens if today <= _day(_year(today), DRAFT_DAY) else _day(_year(today) + 1, DRAFT_WEEK_OPENS)
 
 
-def _eligible(fed_brands: List[BrandDB], year: int) -> bool:
+def _eligible(fed_brands: list[BrandDB], year: int) -> bool:
     draft_day = date(year, *DRAFT_DAY)
     first = min(date.fromisoformat(b.split_date) for b in fed_brands)
     return (draft_day - first).days >= SETTLE_DAYS
@@ -347,12 +347,12 @@ def _auto_protect(db: Session, fed: GameFederationDB) -> None:
 
 
 def run_draft(db: Session, world: WorldDB, fed: GameFederationDB, draft: BrandDraftDB, game_date: str,
-              log_event: Callable) -> List[dict]:
+              log_event: Callable) -> list[dict]:
     sync(db, fed.id)
     rows = _assignments(db, fed.id)
     wrestlers = {w.id: w for w in _signed(db, fed.id)}
-    kept: Dict[str, List[GameWrestlerDB]] = {}
-    pool: List[GameWrestlerDB] = []
+    kept: dict[str, list[GameWrestlerDB]] = {}
+    pool: list[GameWrestlerDB] = []
     for w in wrestlers.values():
         row = rows.get(w.id)
         if row is not None and row.is_protected:
@@ -395,7 +395,7 @@ def _npc_brand_titles(db: Session, fed: GameFederationDB) -> None:
     titles = db.query(ChampionshipDB).filter(
         ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active.is_(True),
     ).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.id).all()
-    seen: Set[tuple] = set()
+    seen: set[tuple] = set()
     for title in titles:
         group = (title.division or "open", bool(title.is_tag_team))
         if group not in seen:
@@ -413,9 +413,9 @@ def npc_show_day(federation_id: str) -> int:
     return zlib.crc32(stable_key(federation_id).encode()) % 7
 
 
-def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> List[str]:
+def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> list[str]:
     """The day's brand business: tidy rosters, open draft week, run the draft, AI splits."""
-    events: List[str] = []
+    events: list[str] = []
     year = _year(game_date)
     opens, draft_day = _day(year, DRAFT_WEEK_OPENS), _day(year, DRAFT_DAY)
     feds = db.query(GameFederationDB).filter(
@@ -447,7 +447,7 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> Li
     return events
 
 
-def show_roster_ids(db: Session, show: ShowDB) -> Optional[Set[str]]:
+def show_roster_ids(db: Session, show: ShowDB) -> set[str] | None:
     """Who may appear on ``show``: its brand plus anyone with no brand. None means anyone."""
     if not show.brand_id:
         return None
@@ -470,7 +470,7 @@ def check_booking(db: Session, show: ShowDB, wrestler_ids) -> None:
                              "Book them on that brand's show, or move them in draft week.")
 
 
-def titles_follow_champions(db: Session, federation_id: str) -> List[str]:
+def titles_follow_champions(db: Session, federation_id: str) -> list[str]:
     """A brand title goes where its champion goes. Returns the titles that moved."""
     rows = _assignments(db, federation_id)
     moved = []
@@ -487,7 +487,7 @@ def titles_follow_champions(db: Session, federation_id: str) -> List[str]:
     return moved
 
 
-def check_title(db: Session, show: ShowDB, championship: Optional[ChampionshipDB]) -> None:
+def check_title(db: Session, show: ShowDB, championship: ChampionshipDB | None) -> None:
     """Refuse a brand title on another brand's show."""
     if championship is None or not championship.brand_id or not show.brand_id:
         return
@@ -497,7 +497,7 @@ def check_title(db: Session, show: ShowDB, championship: Optional[ChampionshipDB
                          "Defend it on that brand's show or on a show with no brand.")
 
 
-def titles_for_show(show: ShowDB, championships: List[ChampionshipDB]) -> List[ChampionshipDB]:
+def titles_for_show(show: ShowDB, championships: list[ChampionshipDB]) -> list[ChampionshipDB]:
     """The titles a show may put on the line: its brand's and the promotion-wide ones."""
     if not show.brand_id:
         return list(championships)
@@ -505,7 +505,7 @@ def titles_for_show(show: ShowDB, championships: List[ChampionshipDB]) -> List[C
 
 
 def set_title_brand(db: Session, world: WorldDB, federation_id: str, championship_id: str,
-                    brand_id: Optional[str]) -> ChampionshipDB:
+                    brand_id: str | None) -> ChampionshipDB:
     """Make a title one brand's, or promotion-wide again with ``brand_id`` None."""
     fed = _fed(db, world, federation_id)
     title = db.query(ChampionshipDB).filter(
@@ -544,7 +544,7 @@ def _title_match_ids(db: Session, championship_id: str):
 
 
 def set_ppv_brand(db: Session, world: WorldDB, federation_id: str, ppv_id: str,
-                  brand_id: Optional[str]) -> PPVEventDB:
+                  brand_id: str | None) -> PPVEventDB:
     """Make an upcoming PPV one brand's, or the whole roster's again with ``brand_id`` None."""
     fed = _fed(db, world, federation_id)
     event = db.query(PPVEventDB).filter(PPVEventDB.id == ppv_id, PPVEventDB.federation_id == fed.id).first()
@@ -566,7 +566,7 @@ def set_ppv_brand(db: Session, world: WorldDB, federation_id: str, ppv_id: str,
     return event
 
 
-def brand_for_today(db: Session, federation_id: str, game_date: str) -> List[BrandDB]:
+def brand_for_today(db: Session, federation_id: str, game_date: str) -> list[BrandDB]:
     """The brands whose weekly show airs on ``game_date``."""
     day = _weekday(game_date)
     return [b for b in brands(db, federation_id) if b.show_day == day]

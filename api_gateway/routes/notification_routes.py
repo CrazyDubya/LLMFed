@@ -1,6 +1,5 @@
 """Alerts: the bell inbox, alert settings and browser push sign-up."""
 
-from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -18,19 +17,19 @@ class NotificationItem(BaseModel):
     kind: str
     title: str
     body: str
-    link: Optional[str] = None
-    world_id: Optional[str] = None
-    created_at: Optional[str] = None
+    link: str | None = None
+    world_id: str | None = None
+    created_at: str | None = None
     read: bool
 
 
 class InboxResponse(BaseModel):
     unread: int
-    items: List[NotificationItem]
+    items: list[NotificationItem]
 
 
 class MarkReadRequest(BaseModel):
-    ids: Optional[List[str]] = Field(default=None, description="Leave out to mark everything read")
+    ids: list[str] | None = Field(default=None, description="Leave out to mark everything read")
 
 
 class MarkReadResponse(BaseModel):
@@ -39,7 +38,7 @@ class MarkReadResponse(BaseModel):
 
 class PushKeyResponse(BaseModel):
     enabled: bool
-    public_key: Optional[str] = None
+    public_key: str | None = None
     subscriptions: int = 0
 
 
@@ -54,12 +53,12 @@ class PushUnsubscribeRequest(BaseModel):
 
 
 class PrefsResponse(BaseModel):
-    kinds: Dict[str, bool]
-    descriptions: Dict[str, str]
+    kinds: dict[str, bool]
+    descriptions: dict[str, str]
 
 
 class PrefsRequest(BaseModel):
-    kinds: Dict[str, bool]
+    kinds: dict[str, bool]
 
 
 @router.get("/notifications", response_model=InboxResponse)

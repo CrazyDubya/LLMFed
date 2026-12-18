@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -47,7 +47,7 @@ _TABLE_MODELS = {
 }
 
 
-def lineage_of(world: WorldDB) -> Optional[Dict[str, Any]]:
+def lineage_of(world: WorldDB) -> dict[str, Any] | None:
     lineage = (world.world_config or {}).get(LINEAGE_KEY)
     return lineage if isinstance(lineage, dict) else None
 
@@ -59,16 +59,16 @@ def origin_of(world: WorldDB) -> str:
 @dataclass
 class _Side:
     world: WorldDB
-    names: Dict[str, Dict[str, str]] = field(default_factory=dict)  # table -> id -> name
-    keys: Dict[str, Dict[str, str]] = field(default_factory=dict)  # table -> id -> key
+    names: dict[str, dict[str, str]] = field(default_factory=dict)  # table -> id -> name
+    keys: dict[str, dict[str, str]] = field(default_factory=dict)  # table -> id -> key
     duplicates: int = 0
 
-    def key(self, table: str, local_id: Optional[str]) -> Optional[str]:
+    def key(self, table: str, local_id: str | None) -> str | None:
         if local_id is None:
             return None
         return self.keys[table].get(local_id, f"id:{local_id}")
 
-    def name(self, table: str, local_id: Optional[str], default: str = "unknown") -> str:
+    def name(self, table: str, local_id: str | None, default: str = "unknown") -> str:
         return self.names[table].get(local_id, default) if local_id else default
 
 
@@ -92,7 +92,7 @@ def _load_side(db: Session, world: WorldDB, matched_by: str, origin_id: str) -> 
     return side
 
 
-def _chain(world: WorldDB) -> Tuple[List[str], Dict[str, Optional[str]]]:
+def _chain(world: WorldDB) -> tuple[list[str], dict[str, str | None]]:
     """Worlds from the first one down to this one, and when this line left each."""
     lineage = lineage_of(world)
     if lineage is None:
@@ -105,7 +105,7 @@ def _chain(world: WorldDB) -> Tuple[List[str], Dict[str, Optional[str]]]:
     return nodes, {step.get("world_id"): step.get("branched_at_date") for step in steps}
 
 
-def split_date(a: WorldDB, b: WorldDB) -> Optional[str]:
+def split_date(a: WorldDB, b: WorldDB) -> str | None:
     """The game date the two timelines stop sharing history, if known.
 
     That is the earlier of the dates each left the last world they share.
@@ -119,7 +119,7 @@ def split_date(a: WorldDB, b: WorldDB) -> Optional[str]:
     return min(dates) if dates else None
 
 
-def _since(query, column, since: Optional[str]):
+def _since(query, column, since: str | None):
     return query.filter(column >= since) if since else query
 
 
@@ -127,8 +127,8 @@ def _since(query, column, since: Optional[str]):
 # Sections
 # ---------------------------------------------------------------------------
 
-def _champions(db: Session, a: _Side, b: _Side) -> List[Dict[str, Any]]:
-    by_key: Dict[str, Dict[str, Any]] = {}
+def _champions(db: Session, a: _Side, b: _Side) -> list[dict[str, Any]]:
+    by_key: dict[str, dict[str, Any]] = {}
     for label, side in (("a", a), ("b", b)):
         for title in db.query(ChampionshipDB).filter(ChampionshipDB.world_id == side.world.id,
                                                      ChampionshipDB.is_active):
@@ -144,7 +144,7 @@ def _champions(db: Session, a: _Side, b: _Side) -> List[Dict[str, Any]]:
     return sorted(rows, key=lambda r: (r["same"], r["title"]))
 
 
-def _title_changes(db: Session, side: _Side, since: Optional[str]) -> List[Dict[str, str]]:
+def _title_changes(db: Session, side: _Side, since: str | None) -> list[dict[str, str]]:
     query = (db.query(ChampionshipHistoryDB, ChampionshipDB.name)
              .join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id)
              .filter(ChampionshipDB.world_id == side.world.id))
@@ -155,7 +155,7 @@ def _title_changes(db: Session, side: _Side, since: Optional[str]) -> List[Dict[
                                                ChampionshipHistoryDB.id)]
 
 
-def _most_popular(db: Session, side: _Side) -> List[Dict[str, Any]]:
+def _most_popular(db: Session, side: _Side) -> list[dict[str, Any]]:
     rows = (db.query(GameWrestlerDB.name, GameWrestlerDB.popularity)
             .filter(GameWrestlerDB.world_id == side.world.id, GameWrestlerDB.is_active)
             .order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.name)
@@ -163,14 +163,14 @@ def _most_popular(db: Session, side: _Side) -> List[Dict[str, Any]]:
     return [{"name": name, "popularity": popularity or 0} for name, popularity in rows]
 
 
-def _feuds(db: Session, side: _Side) -> List[Dict[str, Any]]:
+def _feuds(db: Session, side: _Side) -> list[dict[str, Any]]:
     feuds = (db.query(StorylineDB)
              .filter(StorylineDB.world_id == side.world.id, StorylineDB.storyline_type == "feud",
                      StorylineDB.status == "active")
              .order_by(StorylineDB.heat.desc(), StorylineDB.name).all())
     if not feuds:
         return []
-    people: Dict[str, List[str]] = defaultdict(list)
+    people: dict[str, list[str]] = defaultdict(list)
     for part in (db.query(StorylineParticipantDB)
                  .filter(StorylineParticipantDB.storyline_id.in_([f.id for f in feuds]),
                          StorylineParticipantDB.left_date.is_(None))
@@ -179,8 +179,8 @@ def _feuds(db: Session, side: _Side) -> List[Dict[str, Any]]:
     return [{"name": f.name, "heat": f.heat or 0, "wrestlers": people[f.id]} for f in feuds]
 
 
-def _federations(db: Session, a: _Side, b: _Side) -> List[Dict[str, Any]]:
-    by_key: Dict[str, Dict[str, Any]] = {}
+def _federations(db: Session, a: _Side, b: _Side) -> list[dict[str, Any]]:
+    by_key: dict[str, dict[str, Any]] = {}
     for label, side in (("a", a), ("b", b)):
         for fed in db.query(GameFederationDB).filter(GameFederationDB.world_id == side.world.id,
                                                       GameFederationDB.is_active):
@@ -195,22 +195,22 @@ def _federations(db: Session, a: _Side, b: _Side) -> List[Dict[str, Any]]:
 class _Bout:
     date: str
     show: str
-    show_key: Tuple[str, Optional[str]]
-    order: Tuple[int, str]
+    show_key: tuple[str, str | None]
+    order: tuple[int, str]
     signature: frozenset  # who was in it, as keys
     winners: frozenset
     result: str  # "A beat B" / "A, B and C drew"
 
 
-def _result(winners: List[str], losers: List[str]) -> str:
-    def join(names: List[str]) -> str:
+def _result(winners: list[str], losers: list[str]) -> str:
+    def join(names: list[str]) -> str:
         return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
     if not winners:
         return f"{join(losers)} had no winner"
     return f"{join(winners)} beat {join(losers)}" if losers else f"{join(winners)} won"
 
 
-def _bouts(db: Session, side: _Side, since: Optional[str]) -> List[_Bout]:
+def _bouts(db: Session, side: _Side, since: str | None) -> list[_Bout]:
     query = (db.query(MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB.position)
              .join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id)
              .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
@@ -218,7 +218,7 @@ def _bouts(db: Session, side: _Side, since: Optional[str]) -> List[_Bout]:
              .filter(MatchDB.world_id == side.world.id, MatchDB.is_completed,
                      MatchParticipantDB.role == "competitor"))
     query = _since(query, ShowDB.game_date, since)
-    grouped: Dict[str, Tuple[MatchDB, ShowDB, int, List[MatchParticipantDB]]] = {}
+    grouped: dict[str, tuple[MatchDB, ShowDB, int, list[MatchParticipantDB]]] = {}
     for match, part, show, position in query.order_by(ShowDB.game_date, ShowSegmentDB.position,
                                                       MatchDB.id, MatchParticipantDB.id):
         grouped.setdefault(match.id, (match, show, position or 0, []))[3].append(part)
@@ -239,9 +239,9 @@ def _bouts(db: Session, side: _Side, since: Optional[str]) -> List[_Bout]:
     return bouts
 
 
-def _records(a: _Side, b: _Side, bouts_a: List[_Bout], bouts_b: List[_Bout]) -> List[Dict[str, Any]]:
+def _records(a: _Side, b: _Side, bouts_a: list[_Bout], bouts_b: list[_Bout]) -> list[dict[str, Any]]:
     """Win/loss/draw since the split for each wrestler whose record differs."""
-    tally: Dict[str, Dict[str, Any]] = {}
+    tally: dict[str, dict[str, Any]] = {}
     for label, side, bouts in (("a", a, bouts_a), ("b", b, bouts_b)):
         names = {side.key("game_wrestlers", wid): name
                  for wid, name in side.names["game_wrestlers"].items()}
@@ -262,7 +262,7 @@ def _records(a: _Side, b: _Side, bouts_a: List[_Bout], bouts_b: List[_Bout]) -> 
     return rows[:MAX_RECORD_ROWS]
 
 
-def _first_divergence(bouts_a: List[_Bout], bouts_b: List[_Bout]) -> Optional[Dict[str, Any]]:
+def _first_divergence(bouts_a: list[_Bout], bouts_b: list[_Bout]) -> dict[str, Any] | None:
     """The first show whose results differ: a match with another winner, or another card.
 
     Shows are lined up by date and federation, matches by who was in them
@@ -271,13 +271,13 @@ def _first_divergence(bouts_a: List[_Bout], bouts_b: List[_Bout]) -> Optional[Di
     ``"card"`` when one timeline had a match (or a show) the other did not;
     ``a`` and ``b`` say what happened in each, or are None where nothing did.
     """
-    def by_signature(card: List[_Bout]) -> Dict[frozenset, List[_Bout]]:
+    def by_signature(card: list[_Bout]) -> dict[frozenset, list[_Bout]]:
         by_sig = defaultdict(list)
         for bout in card:
             by_sig[bout.signature].append(bout)
         return by_sig
 
-    def unpaired(longer: List[_Bout], shorter: List[_Bout]) -> _Bout:
+    def unpaired(longer: list[_Bout], shorter: list[_Bout]) -> _Bout:
         first_extra = None
         matched = 0
         for bout in longer:
@@ -288,8 +288,8 @@ def _first_divergence(bouts_a: List[_Bout], bouts_b: List[_Bout]) -> Optional[Di
         # If the results cannot be aligned by removing bouts alone, show the positional excess.
         return first_extra if matched == len(shorter) and first_extra else longer[len(shorter)]
 
-    shows_a: Dict[Tuple, List[_Bout]] = defaultdict(list)
-    shows_b: Dict[Tuple, List[_Bout]] = defaultdict(list)
+    shows_a: dict[tuple, list[_Bout]] = defaultdict(list)
+    shows_b: dict[tuple, list[_Bout]] = defaultdict(list)
     for bouts, shows in ((bouts_a, shows_a), (bouts_b, shows_b)):
         for bout in sorted(bouts, key=lambda x: (x.date, x.order)):
             shows[bout.show_key].append(bout)
@@ -323,8 +323,8 @@ def _first_divergence(bouts_a: List[_Bout], bouts_b: List[_Bout]) -> Optional[Di
     return None
 
 
-def _big_moments(db: Session, a: _Side, b: _Side, since: Optional[str]) -> Dict[str, List[Dict]]:
-    def moments(side: _Side) -> List[Dict[str, Any]]:
+def _big_moments(db: Session, a: _Side, b: _Side, since: str | None) -> dict[str, list[dict]]:
+    def moments(side: _Side) -> list[dict[str, Any]]:
         query = (db.query(GameNarrativeLogDB.game_date, GameNarrativeLogDB.description)
                  .filter(GameNarrativeLogDB.world_id == side.world.id,
                          GameNarrativeLogDB.importance >= BIG_MOMENT))
@@ -343,7 +343,7 @@ def _big_moments(db: Session, a: _Side, b: _Side, since: Optional[str]) -> Dict[
 # Recap and entry points
 # ---------------------------------------------------------------------------
 
-def recap_text(result: Dict[str, Any]) -> str:
+def recap_text(result: dict[str, Any]) -> str:
     """A plain-text summary someone can copy and paste."""
     a, b = result["world_a"]["name"], result["world_b"]["name"]
     lines = [f"How the timelines split: {a} and {b}"]
@@ -373,7 +373,7 @@ def recap_text(result: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def compare_worlds(db: Session, world_a_id: str, world_b_id: str) -> Dict[str, Any]:
+def compare_worlds(db: Session, world_a_id: str, world_b_id: str) -> dict[str, Any]:
     if world_a_id == world_b_id:
         raise ValueError("Pick two different worlds to compare")
     world_a = db.get(WorldDB, world_a_id)
@@ -416,7 +416,7 @@ def compare_worlds(db: Session, world_a_id: str, world_b_id: str) -> Dict[str, A
     return result
 
 
-def related_timelines(db: Session, user_id: str, world_id: str) -> List[Dict[str, Any]]:
+def related_timelines(db: Session, user_id: str, world_id: str) -> list[dict[str, Any]]:
     """The user's other worlds, those sharing this world's first world first."""
     world = db.get(WorldDB, world_id)
     if world is None:

@@ -24,7 +24,7 @@ involved. Public lines say who re-signed or is leaving, never for how much.
 
 from __future__ import annotations
 
-from typing import Callable, Optional
+from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
@@ -79,7 +79,7 @@ def market_salary(db: Session, wrestler: GameWrestlerDB) -> float:
 
 
 def wrestler_ask(db: Session, contract: ContractDB, wrestler: GameWrestlerDB,
-                 game_date: Optional[str] = None) -> float:
+                 game_date: str | None = None) -> float:
     """The weekly salary the wrestler asks for to stay. Top merch sellers ask for more."""
     from game_service import merch_service
     ask = market_salary(db, wrestler)
@@ -105,15 +105,15 @@ def _wants_to_keep(fed: GameFederationDB, wrestler: GameWrestlerDB, salary: floa
     return bool(wrestler.is_active) and (wrestler.popularity or 0) >= KEEP_POPULARITY and salary <= federation_cap(fed)
 
 
-def _player(db: Session, world_id: str, **kw) -> Optional[PlayerDB]:
+def _player(db: Session, world_id: str, **kw) -> PlayerDB | None:
     return db.query(PlayerDB).filter_by(world_id=world_id, is_active=True, **kw).first()
 
 
-def promoter_player(db: Session, renewal: ContractRenewalDB) -> Optional[PlayerDB]:
+def promoter_player(db: Session, renewal: ContractRenewalDB) -> PlayerDB | None:
     return _player(db, renewal.world_id, federation_id=renewal.federation_id)
 
 
-def wrestler_player(db: Session, renewal: ContractRenewalDB) -> Optional[PlayerDB]:
+def wrestler_player(db: Session, renewal: ContractRenewalDB) -> PlayerDB | None:
     return _player(db, renewal.world_id, wrestler_id=renewal.wrestler_id)
 
 
@@ -135,7 +135,7 @@ def _close(renewal: ContractRenewalDB, status: str, game_date: str, outcome: str
 
 
 def _sign(db: Session, renewal: ContractRenewalDB, salary: float, game_date: str,
-          log_event: Optional[Callable] = None) -> None:
+          log_event: Callable | None = None) -> None:
     contract = db.get(ContractDB, renewal.contract_id)
     if contract is None or contract.status != "active" or not contract.end_date:
         raise ValueError("The contract is no longer active.")
@@ -190,7 +190,7 @@ def _new_renewal(db: Session, contract: ContractDB, wrestler: GameWrestlerDB, ga
     return renewal
 
 
-def talks_for(db: Session, contract: ContractDB) -> Optional[ContractRenewalDB]:
+def talks_for(db: Session, contract: ContractDB) -> ContractRenewalDB | None:
     """The talks about this contract's current end date, if any."""
     return db.query(ContractRenewalDB).filter_by(contract_id=contract.id, deadline=contract.end_date).first()
 
@@ -396,7 +396,7 @@ def _require(renewal: ContractRenewalDB, *statuses: str) -> None:
         raise ValueError(f"These talks are {renewal.status}.")
 
 
-def _length(length_weeks: Optional[int]) -> int:
+def _length(length_weeks: int | None) -> int:
     weeks = DEFAULT_LENGTH_WEEKS if length_weeks is None else int(length_weeks)
     if not MIN_LENGTH_WEEKS <= weeks <= MAX_LENGTH_WEEKS:
         raise ValueError(f"Length must be {MIN_LENGTH_WEEKS} to {MAX_LENGTH_WEEKS} weeks.")
@@ -418,7 +418,7 @@ def _league_check(db: Session, renewal: ContractRenewalDB, salary: float) -> Non
                        add_salary=float(salary) - current)
 
 
-def promoter_offer(db: Session, renewal: ContractRenewalDB, salary: float, length_weeks: Optional[int],
+def promoter_offer(db: Session, renewal: ContractRenewalDB, salary: float, length_weeks: int | None,
                    game_date: str, log_event: Callable) -> ContractRenewalDB:
     """The promoter offers terms. An AI wrestler answers at once; a wrestler player answers later."""
     _require(renewal, "open", "countered")

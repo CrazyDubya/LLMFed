@@ -16,7 +16,7 @@ import threading
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -49,16 +49,16 @@ class AdvanceJob:
     started_by: str
     days_total: int
     start_date: str
-    until: Optional[str] = None
-    ppv_name: Optional[str] = None
+    until: str | None = None
+    ppv_name: str | None = None
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     days_done: int = 0
     status: str = RUNNING
-    game_date: Optional[str] = None
-    error: Optional[str] = None
+    game_date: str | None = None
+    error: str | None = None
     stop_requested: bool = False
     started_at: str = field(default_factory=_now)
-    finished_at: Optional[str] = None
+    finished_at: str | None = None
     finished: threading.Event = field(default_factory=threading.Event, repr=False)
 
     @property
@@ -88,7 +88,7 @@ class AdvanceJob:
         self.days_done += 1
         self.game_date = game_date
 
-    def finish(self, status: str, error: Optional[str] = None) -> None:
+    def finish(self, status: str, error: str | None = None) -> None:
         self.status = status
         self.error = error
         self.finished_at = _now()
@@ -112,13 +112,13 @@ def is_busy(world_id: str) -> bool:
         return world_id in _running
 
 
-def current(world_id: str) -> Optional[AdvanceJob]:
+def current(world_id: str) -> AdvanceJob | None:
     """The running job, else the last one this process ran for the world."""
     with _guard:
         return _running.get(world_id) or _latest.get(world_id)
 
 
-def days_to_next_ppv(db: Session, federation_id: Optional[str], current_date: str) -> tuple[int, str]:
+def days_to_next_ppv(db: Session, federation_id: str | None, current_date: str) -> tuple[int, str]:
     """Days from today to the day before the next PPV, and the PPV's name.
 
     The advance stops the day before so the PPV card is still open to book;
@@ -141,7 +141,7 @@ def days_to_next_ppv(db: Session, federation_id: Optional[str], current_date: st
 
 
 def start(world_id: str, user_id: str, days: int, start_date: str,
-          until: Optional[str] = None, ppv_name: Optional[str] = None) -> AdvanceJob:
+          until: str | None = None, ppv_name: str | None = None) -> AdvanceJob:
     """Claim the world for a new job. Raises AdvanceBusy if one is running."""
     if until is None and not 1 <= days <= MAX_DAYS:
         raise AdvanceRefused(f"days must be 1-{MAX_DAYS}")
@@ -155,7 +155,7 @@ def start(world_id: str, user_id: str, days: int, start_date: str,
     return job
 
 
-def request_stop(world_id: str) -> Optional[AdvanceJob]:
+def request_stop(world_id: str) -> AdvanceJob | None:
     """Ask the running job to stop after the day it's on."""
     with _guard:
         job = _running.get(world_id)

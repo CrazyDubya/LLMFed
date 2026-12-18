@@ -6,7 +6,6 @@ and tag-specific action logic (tag-in, hot tag, double-team).
 """
 
 import random
-from typing import List, Dict, Optional
 
 from core_engine.match_constants import (
     FINISHER_MOMENTUM_THRESHOLD, NEAR_FALL_CHANCE,
@@ -23,7 +22,7 @@ from core_engine.match_engine import (
 from core_engine.match_rating import calculate_rating, calculate_heat
 
 
-def simulate_tag_match(sim, participants: List[MatchParticipantState]) -> MatchResult:
+def simulate_tag_match(sim, participants: list[MatchParticipantState]) -> MatchResult:
     """Simulate a tag team match with legal man tracking, tags, hot tags, and double-team spots.
 
     Parameters
@@ -33,7 +32,7 @@ def simulate_tag_match(sim, participants: List[MatchParticipantState]) -> MatchR
     participants : list[MatchParticipantState]
         All participants in the tag match.
     """
-    team_map: Dict[int, List[MatchParticipantState]] = {}
+    team_map: dict[int, list[MatchParticipantState]] = {}
     for p in participants:
         team_id = p.team if p.team is not None else 0
         team_map.setdefault(team_id, []).append(p)
@@ -114,13 +113,13 @@ def simulate_tag_match(sim, participants: List[MatchParticipantState]) -> MatchR
 
 def tag_team_action(
     sim,
-    teams: List[List[MatchParticipantState]],
-    legal_indices: List[int],
-    ticks_in: List[int],
+    teams: list[list[MatchParticipantState]],
+    legal_indices: list[int],
+    ticks_in: list[int],
     attacking_team: int,
     attacker: MatchParticipantState,
     defender: MatchParticipantState,
-) -> Optional[tuple]:
+) -> tuple | None:
     """Handle tag-in, hot tag, and double-team logic for either team.
 
     Returns ``None`` if no tag action occurred, or a tuple of

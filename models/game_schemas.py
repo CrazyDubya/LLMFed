@@ -3,7 +3,7 @@ Pydantic schemas for the game API - request/response models.
 """
 
 from pydantic import model_validator, AliasPath, BaseModel, Field, ConfigDict
-from typing import List, Optional, Dict, Any, Literal
+from typing import Optional, Any, Literal
 from datetime import datetime
 
 from models.game_models import MatchType
@@ -49,7 +49,7 @@ class UserRegister(BaseModel):
     email: str = Field(min_length=5, max_length=255)
     username: str = Field(min_length=3, max_length=50, pattern=r"^[a-zA-Z0-9_-]+$")
     password: str = Field(min_length=8, max_length=128)
-    display_name: Optional[str] = Field(default=None, max_length=100)
+    display_name: str | None = Field(default=None, max_length=100)
 
 
 class UserLogin(BaseModel):
@@ -61,7 +61,7 @@ class UserResponse(BaseModel):
     id: str
     email: str
     username: str
-    display_name: Optional[str]
+    display_name: str | None
     role: str
     is_active: bool
     created_at: datetime
@@ -86,13 +86,13 @@ class RefreshTokenRequest(BaseModel):
 
 class WorldCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    description: Optional[str] = None
+    description: str | None = None
     is_multiplayer: bool = False
     max_players: int = Field(default=1, ge=1, le=100)
-    world_config: Dict[str, Any] = Field(default_factory=dict)
+    world_config: dict[str, Any] = Field(default_factory=dict)
     # Build the world around a description ("1987 territory days"), or start a scenario.
-    premise: Optional[str] = Field(default=None, max_length=500)
-    scenario: Optional[str] = Field(default=None, max_length=40)
+    premise: str | None = Field(default=None, max_length=500)
+    scenario: str | None = Field(default=None, max_length=40)
     # Give the world a past before play starts: 0, 10, 20 or 30 years of history.
     history_years: int = Field(default=0, ge=0, le=30)
 
@@ -100,15 +100,15 @@ class WorldCreate(BaseModel):
 class WorldResponse(BaseModel):
     id: str
     name: str
-    description: Optional[str]
+    description: str | None
     is_multiplayer: bool
     max_players: int
     current_game_date: str
     current_tick: int
     is_active: bool
-    world_config: Dict[str, Any]
+    world_config: dict[str, Any]
     created_at: datetime
-    host_user_id: Optional[str] = None
+    host_user_id: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -124,11 +124,11 @@ class InvitePreview(BaseModel):
     code: str
     world_id: str
     world_name: str
-    current_game_date: Optional[str] = None
+    current_game_date: str | None = None
     role: str  # player or watch
     state: str  # open, used, expired or revoked
     expires_at: datetime
-    you: Optional[str] = None  # host, player or watching when you're already in this world
+    you: str | None = None  # host, player or watching when you're already in this world
 
 
 class WorldInviteResponse(BaseModel):
@@ -138,8 +138,8 @@ class WorldInviteResponse(BaseModel):
     expires_at: datetime
     max_uses: int
     uses: int
-    revoked_at: Optional[datetime] = None
-    created_at: Optional[datetime] = None
+    revoked_at: datetime | None = None
+    created_at: datetime | None = None
     state: str  # open, used, expired, revoked
     role: str = "player"
 
@@ -150,8 +150,8 @@ class WatchRequest(BaseModel):
 
 class SpectatorResponse(BaseModel):
     user_id: str
-    username: Optional[str] = None
-    since: Optional[datetime] = None
+    username: str | None = None
+    since: datetime | None = None
     is_you: bool = False
 
 
@@ -159,7 +159,7 @@ class WatchedWorld(BaseModel):
     world_id: str
     name: str
     current_game_date: str
-    since: Optional[datetime] = None
+    since: datetime | None = None
 
 
 class TurnPlayer(BaseModel):
@@ -167,7 +167,7 @@ class TurnPlayer(BaseModel):
     player_type: str
     is_host: bool
     ready: bool
-    days: Optional[int] = None
+    days: int | None = None
     is_you: bool
 
 
@@ -181,17 +181,17 @@ class WarBestShow(BaseModel):
 class WarPromotion(BaseModel):
     federation_id: str
     name: str
-    short_name: Optional[str] = None
+    short_name: str | None = None
     player_run: bool
     is_yours: bool
     market_share: float
     momentum: int
     prestige: int
     shows: int
-    average_rating: Optional[float] = None
-    average_tv_rating: Optional[float] = None
+    average_rating: float | None = None
+    average_tv_rating: float | None = None
     weeks_won: int
-    best_show: Optional[WarBestShow] = None
+    best_show: WarBestShow | None = None
 
 
 class WarHeadToHead(BaseModel):
@@ -212,8 +212,8 @@ class WarWeekRating(BaseModel):
 
 class WarWeek(BaseModel):
     week_of: str
-    winner_federation_id: Optional[str] = None  # None on a tie
-    ratings: List[WarWeekRating]
+    winner_federation_id: str | None = None  # None on a tie
+    ratings: list[WarWeekRating]
 
 
 class PromotionWarResponse(BaseModel):
@@ -221,9 +221,9 @@ class PromotionWarResponse(BaseModel):
     game_date: str
     since: str
     weeks: int
-    promotions: List[WarPromotion]
-    head_to_head: List[WarHeadToHead]
-    recent_weeks: List[WarWeek]
+    promotions: list[WarPromotion]
+    head_to_head: list[WarHeadToHead]
+    recent_weeks: list[WarWeek]
 
 
 class TurnStatus(BaseModel):
@@ -235,7 +235,7 @@ class TurnStatus(BaseModel):
     is_host: bool
     can_advance: bool
     you_are_ready: bool
-    players: List[TurnPlayer]
+    players: list[TurnPlayer]
     league_clock: Optional["LeagueClockStatus"] = None
 
 
@@ -247,8 +247,8 @@ class LeagueClockStatus(BaseModel):
     on: bool = False
     every_hours: int = 24
     days: int = 7
-    next_at: Optional[str] = None
-    seconds_left: Optional[int] = None
+    next_at: str | None = None
+    seconds_left: int | None = None
 
 
 class LeagueClockSettings(BaseModel):
@@ -260,21 +260,21 @@ class LeagueClockSettings(BaseModel):
 
 class LeagueRules(BaseModel):
     on: bool
-    salary_cap: Optional[float] = None  # weekly payroll; None is no cap
+    salary_cap: float | None = None  # weekly payroll; None is no cap
     roster_min: int
     roster_max: int
-    deadline: Optional[str] = None  # month-day, e.g. "11-01"; None is no deadline
+    deadline: str | None = None  # month-day, e.g. "11-01"; None is no deadline
     host_veto: bool
 
 
 class LeagueRulesUpdate(BaseModel):
     """Only the rules sent change. Send ``salary_cap`` or ``deadline`` as null to drop it."""
-    on: Optional[bool] = None
-    salary_cap: Optional[float] = Field(default=None, gt=0, le=10_000_000)
-    roster_min: Optional[int] = Field(default=None, ge=0, le=200)
-    roster_max: Optional[int] = Field(default=None, ge=0, le=200)
-    deadline: Optional[str] = Field(default=None, max_length=5)
-    host_veto: Optional[bool] = None
+    on: bool | None = None
+    salary_cap: float | None = Field(default=None, gt=0, le=10_000_000)
+    roster_min: int | None = Field(default=None, ge=0, le=200)
+    roster_max: int | None = Field(default=None, ge=0, le=200)
+    deadline: str | None = Field(default=None, max_length=5)
+    host_veto: bool | None = None
 
 
 class LeagueTeam(BaseModel):
@@ -282,15 +282,15 @@ class LeagueTeam(BaseModel):
     name: str
     roster: int
     yours: bool
-    payroll: Optional[float] = None  # yours only
-    cap_room: Optional[float] = None
+    payroll: float | None = None  # yours only
+    cap_room: float | None = None
 
 
 class LeagueLogEntry(BaseModel):
     date: str
     kind: str
     text: str
-    federation_ids: List[str] = []
+    federation_ids: list[str] = []
 
 
 class LeagueView(BaseModel):
@@ -298,9 +298,9 @@ class LeagueView(BaseModel):
     rules: LeagueRules
     is_host: bool
     deadline_passed: bool
-    teams: List[LeagueTeam] = []
-    log: List[LeagueLogEntry] = []
-    awaiting_host: List[Dict[str, Any]] = []
+    teams: list[LeagueTeam] = []
+    log: list[LeagueLogEntry] = []
+    awaiting_host: list[dict[str, Any]] = []
 
 
 class ReadyRequest(BaseModel):
@@ -317,20 +317,20 @@ TurnStatus.model_rebuild()
 class PlayerOptions(BaseModel):
     player_type: str = Field(pattern=r"^(promoter|wrestler)$")
     # If promoter: create or join a federation
-    federation_name: Optional[str] = Field(default=None, max_length=100)
-    federation_description: Optional[str] = None
+    federation_name: str | None = Field(default=None, max_length=100)
+    federation_description: str | None = None
     # If wrestler: create a character
-    wrestler_name: Optional[str] = Field(default=None, max_length=100)
-    wrestler_gimmick: Optional[str] = None
-    wrestler_alignment: Optional[str] = Field(default="face", pattern=r"^(face|heel|tweener)$")
-    wrestler_style: Optional[str] = None  # technical, brawler, highflyer, powerhouse, allrounder
-    wrestler_gender: Optional[str] = Field(default=None, pattern=r"^(male|female|non_binary)$")
+    wrestler_name: str | None = Field(default=None, max_length=100)
+    wrestler_gimmick: str | None = None
+    wrestler_alignment: str | None = Field(default="face", pattern=r"^(face|heel|tweener)$")
+    wrestler_style: str | None = None  # technical, brawler, highflyer, powerhouse, allrounder
+    wrestler_gender: str | None = Field(default=None, pattern=r"^(male|female|non_binary)$")
 
 
 class PlayerCreate(PlayerOptions):
     world_id: str
     # Needed unless you host the world.
-    invite_code: Optional[str] = Field(default=None, max_length=64)
+    invite_code: str | None = Field(default=None, max_length=64)
 
 
 class NewGameCreate(BaseModel):
@@ -343,8 +343,8 @@ class PlayerResponse(BaseModel):
     user_id: str
     world_id: str
     player_type: str
-    federation_id: Optional[str]
-    wrestler_id: Optional[str]
+    federation_id: str | None
+    wrestler_id: str | None
     is_active: bool
     created_at: datetime
 
@@ -359,15 +359,15 @@ class FederationResponse(BaseModel):
     id: str
     world_id: str
     name: str
-    short_name: Optional[str]
-    description: Optional[str]
+    short_name: str | None
+    description: str | None
     is_npc: bool
     prestige: int
     # Money is None for a viewer who isn't a player in the world.
-    budget: Optional[float]
-    weekly_revenue: Optional[float]
-    weekly_expenses: Optional[float]
-    tv_deal_value: Optional[float]
+    budget: float | None
+    weekly_revenue: float | None
+    weekly_expenses: float | None
+    tv_deal_value: float | None
     home_region: str
     style: str
     is_active: bool
@@ -377,10 +377,10 @@ class FederationResponse(BaseModel):
 
 
 class FederationUpdate(BaseModel):
-    name: Optional[str] = Field(default=None, max_length=100)
-    description: Optional[str] = None
-    style: Optional[str] = None
-    home_region: Optional[str] = None
+    name: str | None = Field(default=None, max_length=100)
+    description: str | None = None
+    style: str | None = None
+    home_region: str | None = None
 
 
 class AudienceSegment(BaseModel):
@@ -391,7 +391,7 @@ class AudienceSegment(BaseModel):
 class AudienceCurrent(BaseModel):
     total_population: int
     total_merch_revenue: float
-    segments: Dict[str, AudienceSegment]
+    segments: dict[str, AudienceSegment]
 
 
 class AudienceSegmentChange(BaseModel):
@@ -401,21 +401,21 @@ class AudienceSegmentChange(BaseModel):
 
 class AudienceImpact(BaseModel):
     merch_revenue: float
-    segments: Dict[str, AudienceSegmentChange]
+    segments: dict[str, AudienceSegmentChange]
 
 
 class AudienceShow(BaseModel):
     id: str
     name: str
     game_date: str
-    audience_impact: Optional[AudienceImpact]
+    audience_impact: AudienceImpact | None
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class FederationAudienceResponse(BaseModel):
-    current: Optional[AudienceCurrent]
-    shows: List[AudienceShow]
+    current: AudienceCurrent | None
+    shows: list[AudienceShow]
     next_cursor: str | None
 
 
@@ -438,9 +438,9 @@ class WrestlerResponse(BaseModel):
     id: str
     world_id: str
     name: str
-    real_name: Optional[str]
+    real_name: str | None
     is_npc: bool
-    gimmick: Optional[str]
+    gimmick: str | None
     alignment: str
     popularity: int
     condition: int
@@ -448,14 +448,14 @@ class WrestlerResponse(BaseModel):
     age: int
     experience_years: int
     weight_class: str
-    gender: Optional[str] = "male"
-    finisher_name: Optional[str]
-    finisher_type: Optional[str]
-    catchphrase: Optional[str]
+    gender: str | None = "male"
+    finisher_name: str | None
+    finisher_type: str | None
+    catchphrase: str | None
     is_active: bool
     is_injured: bool
-    injury_return_date: Optional[str] = None
-    injury: Optional[dict] = None
+    injury_return_date: str | None = None
+    injury: dict | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -480,11 +480,11 @@ class WrestlerStatsResponse(BaseModel):
 
 class WrestlerDetailResponse(BaseModel):
     wrestler: WrestlerResponse
-    stats: Optional[WrestlerStatsResponse]
-    current_federation: Optional[str] = None
-    current_championships: List[str] = []
-    active_storylines: List[str] = []
-    win_loss: Dict[str, int] = Field(default_factory=lambda: {"wins": 0, "losses": 0, "draws": 0})
+    stats: WrestlerStatsResponse | None
+    current_federation: str | None = None
+    current_championships: list[str] = []
+    active_storylines: list[str] = []
+    win_loss: dict[str, int] = Field(default_factory=lambda: {"wins": 0, "losses": 0, "draws": 0})
 
 
 # ---------------------------------------------------------------------------
@@ -494,19 +494,19 @@ class WrestlerDetailResponse(BaseModel):
 class ShowCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     show_type: str = Field(default="weekly", pattern=r"^(weekly|ppv|special|house_show)$")
-    venue: Optional[str] = Field(default=None, max_length=100)
-    region: Optional[str] = None
+    venue: str | None = Field(default=None, max_length=100)
+    region: str | None = None
     capacity: int = Field(default=5000, ge=100, le=100000)
     game_date: str  # YYYY-MM-DD
-    brand_id: Optional[str] = Field(default=None, max_length=64)  # a brand's show uses only that brand's roster
+    brand_id: str | None = Field(default=None, max_length=64)  # a brand's show uses only that brand's roster
 
 
 class ShowBookingRequest(ShowCreate):
-    preset_id: Optional[str] = None
+    preset_id: str | None = None
 
 
 class SlotFormat(BaseModel):
-    match_type: Optional[str]
+    match_type: str | None
 
 
 class ShowPresetSlot(SlotFormat):
@@ -519,8 +519,8 @@ class ShowPresetResponse(BaseModel):
     id: str
     name: str
     show_type: str
-    venue: Optional[str]
-    region: Optional[str] = None
+    venue: str | None
+    region: str | None = None
     capacity: int
     slots: list[ShowPresetSlot]
 
@@ -536,7 +536,7 @@ class QuarterHourPoint(BaseModel):
     viewers: int
     delta: int
     change: float
-    mark: Optional[Literal["gained_most", "lost_most"]] = None
+    mark: Literal["gained_most", "lost_most"] | None = None
 
 
 class ShowResponse(BaseModel):
@@ -545,23 +545,23 @@ class ShowResponse(BaseModel):
     federation_id: str
     name: str
     show_type: str
-    venue: Optional[str]
-    region: Optional[str] = None
-    venue_cost: Optional[float] = None
+    venue: str | None
+    region: str | None = None
+    venue_cost: float | None = None
     capacity: int
-    attendance: Optional[int]
+    attendance: int | None
     game_date: str
     is_completed: bool
     is_canceled: bool
-    overall_rating: Optional[float]
-    tv_rating: Optional[float]
-    gate_revenue: Optional[float]
+    overall_rating: float | None
+    tv_rating: float | None
+    gate_revenue: float | None
     created_at: datetime
-    brand_id: Optional[str] = None
+    brand_id: str | None = None
     # Booked segments, not counting empty preset slots. Zero means the card is empty.
     booked_segments: int = 0
     # Viewers segment by segment on a TV show; None for PPVs, house shows and shows not yet run.
-    quarter_hours: Optional[List[QuarterHourPoint]] = None
+    quarter_hours: list[QuarterHourPoint] | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -587,10 +587,10 @@ class VenueMarketResponse(BaseModel):
 
 class MatchBooking(BaseModel):
     match_type: MatchType = Field(default=MatchType.SINGLES)
-    stipulation: Optional[str] = None
+    stipulation: str | None = None
     is_title_match: bool = False
-    championship_id: Optional[str] = None
-    participant_ids: List[str] = Field(
+    championship_id: str | None = None
+    participant_ids: list[str] = Field(
         min_length=2,
         description=(
             "List exactly two wrestlers for singles, three for triple_threat, or four for fatal_four_way. "
@@ -601,18 +601,18 @@ class MatchBooking(BaseModel):
             "elimination_chamber takes six: the first two start, the rest come out of the pods in order."
         ),
     )
-    planned_winner_id: Optional[str] = None  # Promoter's planned finish
-    planned_finish: Optional[str] = None
+    planned_winner_id: str | None = None  # Promoter's planned finish
+    planned_finish: str | None = None
     planned_duration_minutes: int = Field(default=15, ge=5, le=60)
-    segment_position: Optional[int] = None
-    slot_id: Optional[str] = None
+    segment_position: int | None = None
+    slot_id: str | None = None
 
 
 class SegmentBooking(BaseModel):
     segment_type: str = Field(pattern=r"^(match|promo|backstage|interview|entrance|angle)$")
-    match_booking: Optional[MatchBooking] = None
-    wrestler_id: Optional[str] = None  # For promos
-    description: Optional[str] = None
+    match_booking: MatchBooking | None = None
+    wrestler_id: str | None = None  # For promos
+    description: str | None = None
     planned_duration_minutes: int = Field(default=10, ge=1, le=60)
 
 
@@ -622,17 +622,17 @@ class SegmentBooking(BaseModel):
 
 class PlayerActionSubmit(BaseModel):
     action_type: str
-    action_data: Dict[str, Any]
+    action_data: dict[str, Any]
 
 
 class PlayerActionResponse(BaseModel):
     id: str
     action_type: str
-    action_data: Dict[str, Any]
+    action_data: dict[str, Any]
     status: str
-    result: Optional[Dict[str, Any]]
+    result: dict[str, Any] | None
     submitted_at: datetime
-    processed_at: Optional[datetime]
+    processed_at: datetime | None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -642,32 +642,32 @@ class PlayerActionResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 class StorylineCreate(BaseModel):
-    wrestler_ids: List[str] = Field(min_length=2)
+    wrestler_ids: list[str] = Field(min_length=2)
     storyline_type: str = "feud"
-    name: Optional[str] = None
-    description: Optional[str] = None
-    federation_id: Optional[str] = None
+    name: str | None = None
+    description: str | None = None
+    federation_id: str | None = None
 
 
 class StorylineAdvance(BaseModel):
-    status: Optional[str] = None
+    status: str | None = None
     heat_boost: int = 0
 
 
 class StorylineResponse(BaseModel):
     id: str
     world_id: str
-    federation_id: Optional[str]
+    federation_id: str | None
     name: str
     storyline_type: str
     status: str
-    description: Optional[str]
+    description: str | None
     heat: int
-    start_date: Optional[str]
-    end_date: Optional[str] = None
-    resolution: Optional[str] = None
-    blowoff: Optional[Dict[str, Any]] = None
-    participants: List[Dict[str, Any]] = []
+    start_date: str | None
+    end_date: str | None = None
+    resolution: str | None = None
+    blowoff: dict[str, Any] | None = None
+    participants: list[dict[str, Any]] = []
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -678,7 +678,7 @@ class StorylineResponse(BaseModel):
 
 class ChampionshipCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    weight_class: Optional[str] = None
+    weight_class: str | None = None
     is_tag_team: bool = False
     division: str = Field(default="open", pattern=r"^(men|women|open)$")
 
@@ -689,13 +689,13 @@ class ChampionshipResponse(BaseModel):
     federation_id: str
     name: str
     prestige: int
-    weight_class: Optional[str]
+    weight_class: str | None
     is_tag_team: bool
     division: str = "open"
-    current_holder_id: Optional[str]
+    current_holder_id: str | None
     defenses: int
     is_active: bool
-    prestige_label: Optional[str] = None
+    prestige_label: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -710,12 +710,12 @@ class ChampionshipResponse(BaseModel):
 class ChampionshipReignResponse(BaseModel):
     id: int
     wrestler_id: str
-    wrestler_name: Optional[str]
+    wrestler_name: str | None
     reign_start: str
-    reign_end: Optional[str]
+    reign_end: str | None
     defenses: int
-    how_won: Optional[str]
-    how_lost: Optional[str]
+    how_won: str | None
+    how_lost: str | None
 
 
 # ---------------------------------------------------------------------------
@@ -741,7 +741,7 @@ class WorldNewsResponse(BaseModel):
     game_date: str
     is_kayfabe: bool
     source: str
-    related_entities: Optional[List[str]] = None
+    related_entities: list[str] | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -754,13 +754,13 @@ class WorldTickStatus(BaseModel):
     world_id: str
     current_game_date: str
     current_tick: int
-    events_today: List[str] = []
+    events_today: list[str] = []
     pending_actions: int = 0
 
 
 class ReadyResult(BaseModel):
     advanced: bool  # everyone was ready, so the world moved on
-    tick: Optional[WorldTickStatus] = None
+    tick: WorldTickStatus | None = None
     turn: TurnStatus
 
 
@@ -772,7 +772,7 @@ class MatchParticipantSummary(BaseModel):
     wrestler_id: str
     name: str = Field(validation_alias=AliasPath("wrestler", "name"))
     role: str
-    team: Optional[int] = Field(validation_alias="booked_team")
+    team: int | None = Field(validation_alias="booked_team")
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -789,28 +789,28 @@ class ShowSegmentResponse(BaseModel):
     show_id: str
     position: int
     segment_type: str
-    match_id: Optional[str]
-    slot: Optional[SlotFormat] = None
-    description: Optional[str]
+    match_id: str | None
+    slot: SlotFormat | None = None
+    description: str | None
     planned_duration_minutes: int
-    actual_duration_minutes: Optional[int]
-    rating: Optional[float]
-    crowd_reaction: Optional[str]
+    actual_duration_minutes: int | None
+    rating: float | None
+    crowd_reaction: str | None
     is_completed: bool
-    participants: List[MatchParticipantSummary] = Field(
+    participants: list[MatchParticipantSummary] = Field(
         default=[], validation_alias=AliasPath("match", "participants"),
     )
-    promo_speaker: Optional[PromoWrestlerSummary] = None
-    promo_target: Optional[PromoWrestlerSummary] = None
-    promo_turn_wrestler_id: Optional[str] = None
-    promo_turn_alignment: Optional[str] = None
-    promo_turn_result: Optional[str] = None
-    booked_by_federation_id: Optional[str] = None
-    angle_kind: Optional[str] = None  # backstage, interview or attack
+    promo_speaker: PromoWrestlerSummary | None = None
+    promo_target: PromoWrestlerSummary | None = None
+    promo_turn_wrestler_id: str | None = None
+    promo_turn_alignment: str | None = None
+    promo_turn_result: str | None = None
+    booked_by_federation_id: str | None = None
+    angle_kind: str | None = None  # backstage, interview or attack
     # A surprise debut, return or legend. Hidden (with the cast) from anyone who can't book the show.
-    surprise_type: Optional[str] = None
-    surprise_leaked: Optional[bool] = None
-    surprise_pop: Optional[int] = None
+    surprise_type: str | None = None
+    surprise_leaked: bool | None = None
+    surprise_pop: int | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -818,8 +818,8 @@ class ShowSegmentResponse(BaseModel):
 class AngleBookingRequest(BaseModel):
     kind: Literal["backstage", "interview", "attack"]
     wrestler_id: str
-    target_wrestler_id: Optional[str] = None
-    description: Optional[str] = Field(default=None, max_length=300)
+    target_wrestler_id: str | None = None
+    description: str | None = Field(default=None, max_length=300)
     # Keep the lead's name off the card until the show runs: a debut, a return or a legend.
     surprise: bool = False
 
@@ -827,16 +827,16 @@ class AngleBookingRequest(BaseModel):
 class MatchResultResponse(BaseModel):
     id: str
     match_type: str
-    stipulation: Optional[str]
+    stipulation: str | None
     is_title_match: bool
-    winner_id: Optional[str]
-    finish_type: Optional[str]
-    finish_description: Optional[str]
-    match_rating: Optional[float]
+    winner_id: str | None
+    finish_type: str | None
+    finish_description: str | None
+    match_rating: float | None
     crowd_heat: int
-    duration_minutes: Optional[int]
+    duration_minutes: int | None
     is_completed: bool
-    participants: List[MatchParticipantSummary] = []
+    participants: list[MatchParticipantSummary] = []
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -857,17 +857,17 @@ class JointShowInfo(BaseModel):
 
 class HousePairing(BaseModel):
     match_id: str
-    wrestler_ids: List[str]
-    wrestlers: List[str]
-    rating: Optional[float] = None
+    wrestler_ids: list[str]
+    wrestlers: list[str]
+    rating: float | None = None
     verdict: str
 
 
 class HouseShowReport(BaseModel):
     """What a house show told you: which pairings work and who shook off ring rust."""
-    region: Optional[str] = None
-    rust_shaken_off: List[str] = []
-    pairings: List[HousePairing] = []
+    region: str | None = None
+    rust_shaken_off: list[str] = []
+    pairings: list[HousePairing] = []
 
 
 class HypePackage(BaseModel):
@@ -879,19 +879,19 @@ class HypePackage(BaseModel):
 
 class ShowCardResponse(BaseModel):
     show: ShowResponse
-    segments: List[ShowSegmentResponse] = []
+    segments: list[ShowSegmentResponse] = []
     # After a house show: the pairings tried and who shook off ring rust. Money stays private.
-    house_report: Optional[HouseShowReport] = None
+    house_report: HouseShowReport | None = None
     # On a brand's show: the brand's name and who may be booked (its wrestlers plus anyone with no brand)
-    brand_name: Optional[str] = None
-    brand_wrestler_ids: Optional[List[str]] = None
-    joint: Optional[JointShowInfo] = None
+    brand_name: str | None = None
+    brand_wrestler_ids: list[str] | None = None
+    joint: JointShowInfo | None = None
     # Before a pay-per-view: a "previously on" package for each feud settled on the card.
-    hype: List[HypePackage] = []
+    hype: list[HypePackage] = []
 
 
 class CardReorderRequest(BaseModel):
-    segment_order: List[str] = Field(description="Segment IDs in the desired order")
+    segment_order: list[str] = Field(description="Segment IDs in the desired order")
 
 
 # ---------------------------------------------------------------------------
@@ -900,26 +900,26 @@ class CardReorderRequest(BaseModel):
 
 class PromoRequest(BaseModel):
     wrestler_id: str
-    target_wrestler_id: Optional[str] = None
+    target_wrestler_id: str | None = None
     promo_type: str = Field(default="in_ring", pattern=r"^(in_ring|backstage|interview)$")
-    player_direction: Optional[str] = None  # What vibe/angle to go for
-    player_content: Optional[str] = None   # Full player-written promo
+    player_direction: str | None = None  # What vibe/angle to go for
+    player_content: str | None = None   # Full player-written promo
 
 
 class PromoResponse(BaseModel):
     id: str
     wrestler_id: str
-    target_wrestler_id: Optional[str]
+    target_wrestler_id: str | None
     content: str
     promo_type: str
-    crowd_reaction: Optional[str]
+    crowd_reaction: str | None
     heat_generated: int
-    quality_rating: Optional[float]
-    game_date: Optional[str]
+    quality_rating: float | None
+    game_date: str | None
     is_player_written: bool
-    judge_score: Optional[float] = None
-    judge_reason: Optional[str] = None
-    judge_source: Optional[str] = None
+    judge_score: float | None = None
+    judge_reason: str | None = None
+    judge_source: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -930,28 +930,28 @@ class PromoResponse(BaseModel):
 
 class ManagerCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    real_name: Optional[str] = Field(default=None, max_length=100)
+    real_name: str | None = Field(default=None, max_length=100)
     gender: str = Field(default="male", pattern=r"^(male|female|non_binary)$")
     alignment: str = Field(default="heel", pattern=r"^(face|heel|tweener)$")
     archetype: str = Field(
         default="scheming_manager",
         pattern=r"^(scheming_manager|corporate_suit|flamboyant_mouthpiece|enforcer_type|old_school)$"
     )
-    personality_traits: List[str] = Field(default_factory=list)
-    catchphrase: Optional[str] = Field(default=None, max_length=200)
+    personality_traits: list[str] = Field(default_factory=list)
+    catchphrase: str | None = Field(default=None, max_length=200)
 
 
 class ManagerResponse(BaseModel):
     id: str
     world_id: str
-    federation_id: Optional[str]
+    federation_id: str | None
     name: str
-    real_name: Optional[str]
+    real_name: str | None
     gender: str
     alignment: str
     archetype: str
-    personality_traits: List[str]
-    catchphrase: Optional[str]
+    personality_traits: list[str]
+    catchphrase: str | None
     charisma: int
     mic_skill: int
     cunning: int
@@ -985,10 +985,10 @@ class ManagerClientResponse(BaseModel):
     specialization: str
     charisma_bonus: int
     heat_bonus: int
-    contract_started: Optional[str]
+    contract_started: str | None
     is_active: bool
-    manager_name: Optional[str] = None
-    client_name: Optional[str] = None
+    manager_name: str | None = None
+    client_name: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -999,22 +999,22 @@ class ManagerClientResponse(BaseModel):
 
 class StableCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    short_name: Optional[str] = Field(default=None, max_length=20)
+    short_name: str | None = Field(default=None, max_length=20)
     alignment: str = Field(default="heel", pattern=r"^(face|heel|tweener)$")
-    catchphrase: Optional[str] = Field(default=None, max_length=200)
-    group_finisher_name: Optional[str] = Field(default=None, max_length=100)
-    founding_member_ids: List[str] = Field(min_length=2)
+    catchphrase: str | None = Field(default=None, max_length=200)
+    group_finisher_name: str | None = Field(default=None, max_length=100)
+    founding_member_ids: list[str] = Field(min_length=2)
     leader_id: str
-    manager_id: Optional[str] = None
+    manager_id: str | None = None
 
 
 class StableMemberResponse(BaseModel):
     wrestler_id: str
-    wrestler_name: Optional[str] = None
+    wrestler_name: str | None = None
     role: str
     loyalty: int
     influence: int
-    joined_date: Optional[str]
+    joined_date: str | None
     is_active: bool
 
     model_config = ConfigDict(from_attributes=True)
@@ -1025,19 +1025,19 @@ class StableResponse(BaseModel):
     world_id: str
     federation_id: str
     name: str
-    short_name: Optional[str]
+    short_name: str | None
     alignment: str
-    catchphrase: Optional[str]
-    group_finisher_name: Optional[str]
+    catchphrase: str | None
+    group_finisher_name: str | None
     heat: int
     prestige: int
     dominance: int
     cohesion: int
-    manager_id: Optional[str]
-    manager_name: Optional[str] = None
-    formed_date: Optional[str]
+    manager_id: str | None
+    manager_name: str | None = None
+    formed_date: str | None
     is_active: bool
-    members: List[StableMemberResponse] = []
+    members: list[StableMemberResponse] = []
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -1057,20 +1057,20 @@ class StableMemberRoleUpdate(BaseModel):
 
 
 class StableUpdate(BaseModel):
-    name: Optional[str] = Field(default=None, max_length=100)
-    short_name: Optional[str] = Field(default=None, max_length=20)
-    alignment: Optional[str] = Field(default=None, pattern=r"^(face|heel|tweener)$")
-    catchphrase: Optional[str] = Field(default=None, max_length=200)
-    group_finisher_name: Optional[str] = Field(default=None, max_length=100)
+    name: str | None = Field(default=None, max_length=100)
+    short_name: str | None = Field(default=None, max_length=20)
+    alignment: str | None = Field(default=None, pattern=r"^(face|heel|tweener)$")
+    catchphrase: str | None = Field(default=None, max_length=200)
+    group_finisher_name: str | None = Field(default=None, max_length=100)
 
 
 class FeudBeat(BaseModel):
     date: str
     kind: str  # start, promo, angle, turn, match, end
     text: str
-    rating: Optional[float] = None
-    match_id: Optional[str] = None
-    show_id: Optional[str] = None
+    rating: float | None = None
+    match_id: str | None = None
+    show_id: str | None = None
 
 
 class FeudSide(BaseModel):
@@ -1092,10 +1092,10 @@ class FeudStoryResponse(BaseModel):
     status: str
     heat: int
     storyline_type: str
-    federation_id: Optional[str] = None
-    start_date: Optional[str] = None
-    end_date: Optional[str] = None
-    sides: List[FeudSide]
-    record: Dict[str, int]  # wins per wrestler id, plus "no_winner"
-    beats: List[FeudBeat]
-    packages: List[FeudPackage] = []
+    federation_id: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
+    sides: list[FeudSide]
+    record: dict[str, int]  # wins per wrestler id, plus "no_winner"
+    beats: list[FeudBeat]
+    packages: list[FeudPackage] = []

@@ -24,7 +24,8 @@ on a log that everyone in the world can read (with no salaries in it).
 from __future__ import annotations
 
 from datetime import date
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any
+from collections.abc import Iterable
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -32,7 +33,7 @@ from sqlalchemy.orm import Session
 from models.game_models import ContractDB, GameFederationDB, GameNarrativeLogDB, PlayerDB, WorldDB
 
 SETTING = "league_rules"
-DEFAULTS: Dict[str, Any] = {
+DEFAULTS: dict[str, Any] = {
     "on": True,
     "salary_cap": 60_000.0,  # weekly payroll
     "roster_min": 4,
@@ -57,11 +58,11 @@ class LeagueRuleError(ValueError):
 
 # -- the rules ---------------------------------------------------------------------------
 
-def is_shared(world: Optional[WorldDB]) -> bool:
+def is_shared(world: WorldDB | None) -> bool:
     return bool(world is not None and world.is_multiplayer)
 
 
-def rules(world: Optional[WorldDB]) -> Dict[str, Any]:
+def rules(world: WorldDB | None) -> dict[str, Any]:
     """The rules in force. Solo worlds have none (``on`` False)."""
     stored = ((world.world_config or {}).get(SETTING) if world is not None else None) or {}
     merged = {**DEFAULTS, **{k: v for k, v in stored.items() if k in DEFAULTS}}
@@ -70,7 +71,7 @@ def rules(world: Optional[WorldDB]) -> Dict[str, Any]:
     return merged
 
 
-def _deadline(value: Any) -> Optional[str]:
+def _deadline(value: Any) -> str | None:
     if value in (None, ""):
         return None
     try:
@@ -81,7 +82,7 @@ def _deadline(value: Any) -> Optional[str]:
     return f"{month:02d}-{day:02d}"
 
 
-def configure(world: WorldDB, **changes: Any) -> Dict[str, Any]:
+def configure(world: WorldDB, **changes: Any) -> dict[str, Any]:
     """Set some of the rules (host only; the caller checks). Returns the rules in force."""
     if not is_shared(world):
         raise LeagueRuleError("League rules are for multiplayer worlds.")
@@ -113,7 +114,7 @@ def configure(world: WorldDB, **changes: Any) -> Dict[str, Any]:
     return rules(world)
 
 
-def player_run(db: Session, world_id: str, federation_id: Optional[str]) -> bool:
+def player_run(db: Session, world_id: str, federation_id: str | None) -> bool:
     """Whether a person runs this promotion (the rules bind only those)."""
     if not federation_id:
         return False
@@ -124,11 +125,11 @@ def player_run(db: Session, world_id: str, federation_id: Optional[str]) -> bool
     ).first() is not None
 
 
-def applies(db: Session, world: Optional[WorldDB], federation_id: Optional[str]) -> bool:
+def applies(db: Session, world: WorldDB | None, federation_id: str | None) -> bool:
     return bool(world is not None and rules(world)["on"] and player_run(db, world.id, federation_id))
 
 
-def standing(db: Session, federation_id: str) -> Tuple[int, float]:
+def standing(db: Session, federation_id: str) -> tuple[int, float]:
     """(wrestlers under contract, weekly payroll). A loaned-out wrestler counts where they are."""
     count, payroll = db.query(func.count(ContractDB.id), func.coalesce(func.sum(ContractDB.salary_weekly), 0.0)).filter(
         ContractDB.federation_id == federation_id, ContractDB.status == "active",
@@ -145,7 +146,7 @@ def _fed_name(db: Session, federation_id: str) -> str:
     return (fed.short_name or fed.name) if fed else "That promotion"
 
 
-def check(db: Session, world: Optional[WorldDB], federation_id: Optional[str], *,
+def check(db: Session, world: WorldDB | None, federation_id: str | None, *,
           add_wrestlers: int = 0, add_salary: float = 0.0) -> None:
     """Refuse a move that would break the rules for this promotion. Moves that only help pass."""
     if not applies(db, world, federation_id):
@@ -166,11 +167,11 @@ def check(db: Session, world: Optional[WorldDB], federation_id: Optional[str], *
             f"{_money(r['salary_cap'])} cap.")
 
 
-def _month_day(game_date: str) -> Optional[str]:
+def _month_day(game_date: str) -> str | None:
     return game_date[5:10] if game_date and len(game_date) >= 10 else None
 
 
-def deadline_passed(world: Optional[WorldDB], game_date: Optional[str] = None) -> bool:
+def deadline_passed(world: WorldDB | None, game_date: str | None = None) -> bool:
     r = rules(world)
     if not r["on"] or not r["deadline"]:
         return False
@@ -183,7 +184,7 @@ def _deadline_words(deadline: str) -> str:
     return date(2024, month, day).strftime("%b ") + str(day)
 
 
-def check_window(world: Optional[WorldDB], game_date: Optional[str] = None) -> None:
+def check_window(world: WorldDB | None, game_date: str | None = None) -> None:
     if deadline_passed(world, game_date):
         raise LeagueRuleError(
             f"League rules: the trade deadline ({_deadline_words(rules(world)['deadline'])}) has passed. "
@@ -191,14 +192,14 @@ def check_window(world: Optional[WorldDB], game_date: Optional[str] = None) -> N
 
 
 def check_deal(db: Session, world: WorldDB, kind: str, proposer_id: str, partner_id: str,
-               terms: Dict[str, Any]) -> None:
+               terms: dict[str, Any]) -> None:
     """A trade or loan, as it would leave both promotions."""
     if kind not in ("loan", "trade") or not rules(world)["on"]:
         return
     if not (player_run(db, world.id, proposer_id) or player_run(db, world.id, partner_id)):
         return
     check_window(world)
-    changes: Dict[str, List[float]] = {proposer_id: [0, 0.0], partner_id: [0, 0.0]}
+    changes: dict[str, list[float]] = {proposer_id: [0, 0.0], partner_id: [0, 0.0]}
     if kind == "loan":
         salary = float(terms.get("salary_weekly") or 0)
         borrower, lender = terms.get("borrower_federation_id"), terms.get("lender_federation_id")
@@ -216,7 +217,7 @@ def check_deal(db: Session, world: WorldDB, kind: str, proposer_id: str, partner
 
 # -- host veto -----------------------------------------------------------------------------
 
-def host_federation_ids(db: Session, world: WorldDB) -> List[str]:
+def host_federation_ids(db: Session, world: WorldDB) -> list[str]:
     if not world.host_user_id:
         return []
     return [row[0] for row in db.query(PlayerDB.federation_id).filter(
@@ -235,7 +236,7 @@ def needs_host(db: Session, world: WorldDB, kind: str, federation_ids: Iterable[
 
 # -- the log and the page -------------------------------------------------------------------
 
-def league_federation_ids(db: Session, world_id: str) -> List[str]:
+def league_federation_ids(db: Session, world_id: str) -> list[str]:
     return [row[0] for row in db.query(PlayerDB.federation_id).join(
         GameFederationDB, GameFederationDB.id == PlayerDB.federation_id,
     ).filter(
@@ -244,12 +245,12 @@ def league_federation_ids(db: Session, world_id: str) -> List[str]:
     ).distinct()]
 
 
-def log(db: Session, world: WorldDB, limit: int = 50) -> List[Dict[str, Any]]:
+def log(db: Session, world: WorldDB, limit: int = 50) -> list[dict[str, Any]]:
     """Signings, deals and releases that touched a player-run promotion, newest first."""
     feds = set(league_federation_ids(db, world.id))
     if not feds:
         return []
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     rows = db.query(GameNarrativeLogDB).filter(
         GameNarrativeLogDB.world_id == world.id, GameNarrativeLogDB.event_type.in_(LOG_TYPES),
     ).order_by(GameNarrativeLogDB.game_date.desc(), GameNarrativeLogDB.tick.desc(),
@@ -265,7 +266,7 @@ def log(db: Session, world: WorldDB, limit: int = 50) -> List[Dict[str, Any]]:
     return out
 
 
-def view(db: Session, world: WorldDB, viewer_federation_id: Optional[str], is_host: bool) -> Dict[str, Any]:
+def view(db: Session, world: WorldDB, viewer_federation_id: str | None, is_host: bool) -> dict[str, Any]:
     """The league page: the rules, where each promotion stands, the log, and what waits on the host.
 
     Payroll is shown only for the viewer's own promotion; rivals show their roster size.

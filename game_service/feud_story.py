@@ -16,7 +16,6 @@ off with ``world_config["hype_packages"] = False``.
 from __future__ import annotations
 
 from datetime import date, timedelta
-from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -34,18 +33,18 @@ LOG_KINDS = ("storyline", "storyline_blowoff", "angle_attack", "angle_backstage"
 FEUD_STATUSES = ("brewing", "active", "climax")
 
 
-def enabled(world: Optional[WorldDB]) -> bool:
+def enabled(world: WorldDB | None) -> bool:
     return bool(((world.world_config or {}) if world else {}).get(SETTING, True))
 
 
-def sides(db: Session, storyline: StorylineDB) -> List[GameWrestlerDB]:
+def sides(db: Session, storyline: StorylineDB) -> list[GameWrestlerDB]:
     """The feud's two leads, protagonist first where roles say so."""
     parts = sorted(storyline.participants, key=lambda p: (p.role != "protagonist", p.id or 0))
     people = [db.get(GameWrestlerDB, p.wrestler_id) for p in parts[:2]]
     return [w for w in people if w is not None]
 
 
-def _shared_matches(db: Session, a: str, b: str, since: Optional[str]) -> List[Tuple[MatchDB, Optional[ShowDB]]]:
+def _shared_matches(db: Session, a: str, b: str, since: str | None) -> list[tuple[MatchDB, ShowDB | None]]:
     """Completed matches with both wrestlers in them, with their show, oldest first."""
     a_matches = {mid for (mid,) in db.query(MatchParticipantDB.match_id).filter(MatchParticipantDB.wrestler_id == a)}
     both = {mid for (mid,) in db.query(MatchParticipantDB.match_id).filter(
@@ -59,11 +58,11 @@ def _shared_matches(db: Session, a: str, b: str, since: Optional[str]) -> List[T
     return sorted(out, key=lambda pair: ((pair[1].game_date if pair[1] else ""), pair[0].id))
 
 
-def beats(db: Session, storyline: StorylineDB) -> List[dict]:
+def beats(db: Session, storyline: StorylineDB) -> list[dict]:
     """The feud, in order. Each beat: date, kind, text, and where it applies rating, match_id, show_id."""
     people = sides(db, storyline)
     names = {w.id: w.name for w in people}
-    out: List[dict] = []
+    out: list[dict] = []
     if storyline.start_date:
         text = storyline.description or (f"{' and '.join(names.values())} start a feud." if names else "It begins.")
         out.append({"date": storyline.start_date, "kind": "start", "text": text})
@@ -112,7 +111,7 @@ def beats(db: Session, storyline: StorylineDB) -> List[dict]:
     return out[-MAX_BEATS:] if len(out) > MAX_BEATS else out
 
 
-def record(beat_list: List[dict], people: List[GameWrestlerDB]) -> Dict[str, int]:
+def record(beat_list: list[dict], people: list[GameWrestlerDB]) -> dict[str, int]:
     """Head to head inside the feud: wins per side and matches with no winner."""
     tally = {w.id: 0 for w in people}
     other = 0
@@ -146,7 +145,7 @@ def story(db: Session, storyline: StorylineDB) -> dict:
 
 # -- hype packages ------------------------------------------------------------------------
 
-def _score_line(people: List[GameWrestlerDB], tally: Dict[str, int]) -> str:
+def _score_line(people: list[GameWrestlerDB], tally: dict[str, int]) -> str:
     a, b = people
     wa, wb = tally.get(a.id, 0), tally.get(b.id, 0)
     if wa == wb == 0:
@@ -157,7 +156,7 @@ def _score_line(people: List[GameWrestlerDB], tally: Dict[str, int]) -> str:
     return f"{lead.name} leads {trail.name} {hi} to {lo}."
 
 
-def template(storyline: StorylineDB, show: ShowDB, people: List[GameWrestlerDB], beat_list: List[dict]) -> str:
+def template(storyline: StorylineDB, show: ShowDB, people: list[GameWrestlerDB], beat_list: list[dict]) -> str:
     a, b = people
     lines = [f"Previously, on the road to {show.name}: {a.name} and {b.name}."]
     start = next((beat for beat in beat_list if beat["kind"] == "start"), None)
@@ -170,7 +169,7 @@ def template(storyline: StorylineDB, show: ShowDB, people: List[GameWrestlerDB],
     return " ".join(lines)
 
 
-def _prompt(storyline: StorylineDB, show: ShowDB, people: List[GameWrestlerDB], beat_list: List[dict]) -> str:
+def _prompt(storyline: StorylineDB, show: ShowDB, people: list[GameWrestlerDB], beat_list: list[dict]) -> str:
     facts = "\n".join(f"- {beat['date']}: {beat['text']}" for beat in beat_list[-12:])
     return (f"Write a 'previously on' hype package for the feud {storyline.name} between "
             f"{people[0].name} and {people[1].name}, airing before the pay-per-view {show.name}.\n"
@@ -180,7 +179,7 @@ def _prompt(storyline: StorylineDB, show: ShowDB, people: List[GameWrestlerDB], 
             "wrestling TV narrator. Don't name real people, companies or events. Plain text, no title.")
 
 
-def write_package(db: Session, storyline: StorylineDB, show: ShowDB) -> Optional[dict]:
+def write_package(db: Session, storyline: StorylineDB, show: ShowDB) -> dict | None:
     """Write (or return the stored) package for this feud before this show."""
     from game_service import character_agent, llm_policy
 
@@ -209,9 +208,9 @@ def write_package(db: Session, storyline: StorylineDB, show: ShowDB) -> Optional
     return package
 
 
-def feuds_on_card(db: Session, show: ShowDB) -> List[StorylineDB]:
+def feuds_on_card(db: Session, show: ShowDB) -> list[StorylineDB]:
     """Running feuds whose two sides are booked in the same match on this card."""
-    matches: Dict[str, set] = {}
+    matches: dict[str, set] = {}
     for match_id, wrestler_id in db.query(MatchParticipantDB.match_id, MatchParticipantDB.wrestler_id).join(
         ShowSegmentDB, ShowSegmentDB.match_id == MatchParticipantDB.match_id,
     ).filter(ShowSegmentDB.show_id == show.id):
@@ -230,7 +229,7 @@ def feuds_on_card(db: Session, show: ShowDB) -> List[StorylineDB]:
     return out
 
 
-def packages_for(db: Session, show: ShowDB) -> List[dict]:
+def packages_for(db: Session, show: ShowDB) -> list[dict]:
     """The packages already written for this show, for its card."""
     out = []
     for feud in db.query(StorylineDB).filter(
@@ -244,7 +243,7 @@ def packages_for(db: Session, show: ShowDB) -> List[dict]:
     return out
 
 
-def tick(db: Session, world: WorldDB, game_date: str) -> List[str]:
+def tick(db: Session, world: WorldDB, game_date: str) -> list[str]:
     """Write packages for pay-per-views coming up in the next few days."""
     if not enabled(world):
         return []

@@ -1,6 +1,6 @@
 """The promoter's call on an injured wrestler: rest them, rush them back, or write them off TV."""
 
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/game", tags=["game-injuries"])
 
 class InjuryPlan(BaseModel):
     plan: Literal["rest", "rush", "write_off"]
-    blamed_id: Optional[str] = None
+    blamed_id: str | None = None
 
 
 @router.post("/federations/{federation_id}/injuries/{wrestler_id}")
@@ -29,7 +29,7 @@ def api_injury_plan(
     data: InjuryPlan,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Decide how an injured wrestler on your roster is handled. Their promoter only."""
     try:
         federation = get_federation(db, federation_id)

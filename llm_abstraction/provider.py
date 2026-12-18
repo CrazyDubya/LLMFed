@@ -8,7 +8,8 @@ retry logic, circuit breaking, streaming, and cost tracking.
 """
 
 from abc import ABC, abstractmethod
-from typing import Dict, List, Optional, Any, Iterator
+from typing import Any
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 import asyncio
 import json
@@ -82,7 +83,7 @@ from llm_abstraction.pricing import (  # noqa: E402
 GUARD_DEFAULT_OUTPUT_TOKENS = 4096
 
 
-def estimate_prompt_tokens(messages: List["LLMMessage"]) -> int:
+def estimate_prompt_tokens(messages: list["LLMMessage"]) -> int:
     """A deliberately high token count for ``messages``: one token per three
     characters plus a little per message. Real counts are usually lower."""
     total = 0
@@ -110,9 +111,9 @@ class LLMResponse:
 
     content: str
     model: str
-    usage: Optional[Dict[str, int]] = None
-    finish_reason: Optional[str] = None
-    raw_response: Optional[Any] = None
+    usage: dict[str, int] | None = None
+    finish_reason: str | None = None
+    raw_response: Any | None = None
     cost_usd: float = 0.0
     latency_ms: float = 0.0
     cached: bool = False
@@ -126,8 +127,8 @@ class StreamChunk:
     """A single chunk from a streaming LLM response."""
 
     content: str
-    finish_reason: Optional[str] = None
-    model: Optional[str] = None
+    finish_reason: str | None = None
+    model: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -143,7 +144,7 @@ class CircuitBreaker:
         self.threshold = threshold
         self.cooldown_seconds = cooldown_seconds
         self._failures: int = 0
-        self._opened_at: Optional[float] = None
+        self._opened_at: float | None = None
 
     @property
     def is_open(self) -> bool:
@@ -252,18 +253,18 @@ class LLMProviderBase(ABC):
     @abstractmethod
     def generate(
         self,
-        messages: List[LLMMessage],
+        messages: list[LLMMessage],
         temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
         **kwargs,
     ) -> LLMResponse:
         """Generate a completion from the LLM."""
 
     def generate_stream(
         self,
-        messages: List[LLMMessage],
+        messages: list[LLMMessage],
         temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
         **kwargs,
     ) -> Iterator[StreamChunk]:
         """Stream completion tokens. Override in providers that support it."""
@@ -275,9 +276,9 @@ class LLMProviderBase(ABC):
 
     async def generate_async(
         self,
-        messages: List[LLMMessage],
+        messages: list[LLMMessage],
         temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
         **kwargs,
     ) -> LLMResponse:
         """Async facade — runs the sync .generate() in a thread executor
@@ -292,7 +293,7 @@ class LLMProviderBase(ABC):
     def validate_config(self) -> bool:
         """Validate that the provider is properly configured."""
 
-    def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
+    def worst_case_cost(self, messages: list[LLMMessage], max_tokens: int | None) -> float:
         """The most this call could cost, in USD, before it is sent.
 
         Local providers cost nothing; paid providers override this.
@@ -308,7 +309,7 @@ class LLMProviderBase(ABC):
 class OpenAIProvider(LLMProviderBase):
     """OpenAI API provider (also works for any OpenAI-compatible endpoint)."""
 
-    def __init__(self, model: str, api_key: Optional[str] = None, **kwargs):
+    def __init__(self, model: str, api_key: str | None = None, **kwargs):
         super().__init__(model, **kwargs)
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
         self.api_base = kwargs.get("api_base") or os.getenv(
@@ -322,7 +323,7 @@ class OpenAIProvider(LLMProviderBase):
             return 0.0
         return estimate_cost(self.model, prompt_tokens, completion_tokens)
 
-    def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
+    def worst_case_cost(self, messages: list[LLMMessage], max_tokens: int | None) -> float:
         if self.free:
             return 0.0
         return worst_case_cost(self.model, estimate_prompt_tokens(messages),
@@ -333,9 +334,9 @@ class OpenAIProvider(LLMProviderBase):
 
     def generate(
         self,
-        messages: List[LLMMessage],
+        messages: list[LLMMessage],
         temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
         **kwargs,
     ) -> LLMResponse:
         if self.circuit.is_open:
@@ -392,9 +393,9 @@ class OpenAIProvider(LLMProviderBase):
 
     def generate_stream(
         self,
-        messages: List[LLMMessage],
+        messages: list[LLMMessage],
         temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
         **kwargs,
     ) -> Iterator[StreamChunk]:
         if self.circuit.is_open:
@@ -454,9 +455,9 @@ class OllamaProvider(LLMProviderBase):
 
     def generate(
         self,
-        messages: List[LLMMessage],
+        messages: list[LLMMessage],
         temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
         **kwargs,
     ) -> LLMResponse:
         if self.circuit.is_open:
@@ -468,7 +469,7 @@ class OllamaProvider(LLMProviderBase):
             import httpx
 
             prompt = "\n".join(f"{msg.role}: {msg.content}" for msg in messages)
-            payload: Dict[str, Any] = {
+            payload: dict[str, Any] = {
                 "model": self.model,
                 "prompt": prompt,
                 "temperature": temperature,
@@ -534,7 +535,7 @@ def _token_count(usage: Any, name: str) -> int:
 class AnthropicProvider(LLMProviderBase):
     """Anthropic Claude API provider."""
 
-    def __init__(self, model: str, api_key: Optional[str] = None, **kwargs):
+    def __init__(self, model: str, api_key: str | None = None, **kwargs):
         super().__init__(model, **kwargs)
         self.api_key = api_key or os.getenv("ANTHROPIC_API_KEY")
         # Game text (promos, commentary, a booker's pick) is short and
@@ -550,7 +551,7 @@ class AnthropicProvider(LLMProviderBase):
     def validate_config(self) -> bool:
         return self.api_key is not None
 
-    def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
+    def worst_case_cost(self, messages: list[LLMMessage], max_tokens: int | None) -> float:
         # The request below sends max_tokens or 1024, so that is the output cap.
         return worst_case_cost(self.model, estimate_prompt_tokens(messages), max_tokens or 1024)
 
@@ -565,11 +566,11 @@ class AnthropicProvider(LLMProviderBase):
             return [{"type": "text", "text": system_msg, "cache_control": {"type": "ephemeral"}}]
         return system_msg
 
-    def _request_kwargs(self, conv_messages: List[Dict[str, Any]], max_tokens: Optional[int]) -> Dict[str, Any]:
+    def _request_kwargs(self, conv_messages: list[dict[str, Any]], max_tokens: int | None) -> dict[str, Any]:
         # No temperature: the anthropic SDK from 2.0 sends API version
         # 2026-10-21, which rejects temperature, top_p and top_k on every
         # model (and the SDK no longer takes them).
-        kwargs: Dict[str, Any] = {
+        kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": conv_messages,
             "max_tokens": max_tokens or 1024,
@@ -580,9 +581,9 @@ class AnthropicProvider(LLMProviderBase):
 
     def generate(
         self,
-        messages: List[LLMMessage],
+        messages: list[LLMMessage],
         temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
         **kwargs,
     ) -> LLMResponse:
         if self.circuit.is_open:
@@ -658,9 +659,9 @@ class AnthropicProvider(LLMProviderBase):
 
     def generate_stream(
         self,
-        messages: List[LLMMessage],
+        messages: list[LLMMessage],
         temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
         **kwargs,
     ) -> Iterator[StreamChunk]:
         if self.circuit.is_open:
@@ -705,22 +706,22 @@ class AnthropicProvider(LLMProviderBase):
 class GeminiProvider(LLMProviderBase):
     """Google Gemini API provider."""
 
-    def __init__(self, model: str, api_key: Optional[str] = None, **kwargs):
+    def __init__(self, model: str, api_key: str | None = None, **kwargs):
         super().__init__(model, **kwargs)
         self.api_key = api_key or os.getenv("GOOGLE_API_KEY")
 
     def validate_config(self) -> bool:
         return self.api_key is not None
 
-    def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
+    def worst_case_cost(self, messages: list[LLMMessage], max_tokens: int | None) -> float:
         return worst_case_cost(self.model, estimate_prompt_tokens(messages),
                                max_tokens or GUARD_DEFAULT_OUTPUT_TOKENS)
 
     def generate(
         self,
-        messages: List[LLMMessage],
+        messages: list[LLMMessage],
         temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
         **kwargs,
     ) -> LLMResponse:
         if self.circuit.is_open:
@@ -748,11 +749,11 @@ class GeminiProvider(LLMProviderBase):
             if not contents:
                 contents = [{"role": "user", "parts": [{"text": ""}]}]
 
-            config: Dict[str, Any] = {"temperature": temperature}
+            config: dict[str, Any] = {"temperature": temperature}
             if max_tokens:
                 config["max_output_tokens"] = max_tokens
 
-            generate_kwargs: Dict[str, Any] = {
+            generate_kwargs: dict[str, Any] = {
                 "model": self.model,
                 "contents": contents,
                 "config": config,
@@ -820,19 +821,19 @@ class FakeProvider(LLMProviderBase):
 
     def __init__(self, model: str = "fake", **kwargs):
         super().__init__(model, **kwargs)
-        self.calls: List[List[LLMMessage]] = []
-        self._replies: List[str] = list(kwargs.get("replies") or [])
+        self.calls: list[list[LLMMessage]] = []
+        self._replies: list[str] = list(kwargs.get("replies") or [])
         self.cost_per_call = float(
             kwargs.get("fake_cost_usd", os.getenv("LLMFED_FAKE_COST_USD", "0"))
         )
-        self.fail_with: Optional[Exception] = None
+        self.fail_with: Exception | None = None
         # Tests flip this to act like a paid model the price table can't price.
         self.price_known: bool = True
 
     def validate_config(self) -> bool:
         return True
 
-    def worst_case_cost(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
+    def worst_case_cost(self, messages: list[LLMMessage], max_tokens: int | None) -> float:
         return self.cost_per_call
 
     def queue(self, *replies: str) -> None:
@@ -841,9 +842,9 @@ class FakeProvider(LLMProviderBase):
 
     def generate(
         self,
-        messages: List[LLMMessage],
+        messages: list[LLMMessage],
         temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
         **kwargs,
     ) -> LLMResponse:
         self.calls.append(list(messages))
@@ -877,7 +878,7 @@ class FakeProvider(LLMProviderBase):
 # Provider registry
 # ---------------------------------------------------------------------------
 
-_PROVIDER_REGISTRY: Dict[str, type] = {
+_PROVIDER_REGISTRY: dict[str, type] = {
     "openai": OpenAIProvider,
     "ollama": OllamaProvider,
     "anthropic": AnthropicProvider,
@@ -964,7 +965,7 @@ class TokenBudget:
         response.raw_response = None
         _notify_usage(response)
 
-    def reset(self) -> Dict[str, Any]:
+    def reset(self) -> dict[str, Any]:
         """Reset window counters and return the snapshot before reset."""
         snapshot = self.summary()
         self.total_prompt_tokens = 0
@@ -982,7 +983,7 @@ class TokenBudget:
     def is_over_soft_limit(self) -> bool:
         return self.soft_limit_usd > 0 and self.lifetime_cost_usd >= self.soft_limit_usd
 
-    def summary(self) -> Dict[str, Any]:
+    def summary(self) -> dict[str, Any]:
         return {
             "request_count": self.request_count,
             "total_prompt_tokens": self.total_prompt_tokens,
@@ -1001,7 +1002,7 @@ class TokenBudget:
 # Usage listeners
 # ---------------------------------------------------------------------------
 
-_usage_listeners: List[Any] = []
+_usage_listeners: list[Any] = []
 
 
 def add_usage_listener(listener) -> None:
@@ -1031,7 +1032,7 @@ def _notify_usage(response: "LLMResponse") -> None:
 # Spend guards
 # ---------------------------------------------------------------------------
 
-_spend_guards: List[Any] = []
+_spend_guards: list[Any] = []
 
 
 def add_spend_guard(guard) -> None:
@@ -1070,8 +1071,8 @@ class LLMAbstraction:
     def __init__(
         self,
         provider: str = "auto",
-        model: Optional[str] = None,
-        fallback_providers: Optional[List[str]] = None,
+        model: str | None = None,
+        fallback_providers: list[str] | None = None,
         **kwargs,
     ):
         self.provider_name = provider
@@ -1137,7 +1138,7 @@ class LLMAbstraction:
         self.model = instance.model
         return instance
 
-    def _worst_case(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> float:
+    def _worst_case(self, messages: list[LLMMessage], max_tokens: int | None) -> float:
         """The most this call could cost. A provider plugged in from outside may not
         say, so price it by its model (or this client's) at the dearest rates."""
         method = getattr(self.provider, "worst_case_cost", None)
@@ -1146,13 +1147,13 @@ class LLMAbstraction:
         model = getattr(self.provider, "model", None) or self.model or ""
         return worst_case_cost(model, estimate_prompt_tokens(messages), max_tokens or 1024)
 
-    def _check_spend(self, messages: List[LLMMessage], max_tokens: Optional[int]) -> None:
+    def _check_spend(self, messages: list[LLMMessage], max_tokens: int | None) -> None:
         """Refuse a call that could pass the hard limit or a world's daily cap."""
         worst = self._worst_case(messages, max_tokens)
         self.budget.check_budget(worst)
         _check_spend_guards(worst)
 
-    def _effective_max_tokens(self, max_tokens: Optional[int]) -> Optional[int]:
+    def _effective_max_tokens(self, max_tokens: int | None) -> int | None:
         """Reduce max_tokens when over the soft budget limit."""
         if self.budget.is_over_soft_limit and (max_tokens is None or max_tokens > 100):
             return 100  # conserve tokens while still producing useful output
@@ -1161,9 +1162,9 @@ class LLMAbstraction:
     def generate(
         self,
         prompt: str,
-        system_message: Optional[str] = None,
+        system_message: str | None = None,
         temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
         **kwargs,
     ) -> LLMResponse:
         messages = []
@@ -1184,9 +1185,9 @@ class LLMAbstraction:
 
     def generate_with_messages(
         self,
-        messages: List[LLMMessage],
+        messages: list[LLMMessage],
         temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
         **kwargs,
     ) -> LLMResponse:
         max_tokens = self._effective_max_tokens(max_tokens)
@@ -1203,9 +1204,9 @@ class LLMAbstraction:
     def stream(
         self,
         prompt: str,
-        system_message: Optional[str] = None,
+        system_message: str | None = None,
         temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
         **kwargs,
     ) -> Iterator[StreamChunk]:
         """Stream tokens from the LLM provider."""
@@ -1221,7 +1222,7 @@ class LLMAbstraction:
             **kwargs,
         )
 
-    def get_budget_summary(self) -> Dict[str, Any]:
+    def get_budget_summary(self) -> dict[str, Any]:
         return self.budget.summary()
 
     async def generate_action_async(self, prompt: dict) -> dict:
@@ -1273,7 +1274,7 @@ class LLMAbstraction:
 # ---------------------------------------------------------------------------
 
 
-_default_llm: Optional[LLMAbstraction] = None
+_default_llm: LLMAbstraction | None = None
 _default_llm_lock = threading.Lock()
 
 

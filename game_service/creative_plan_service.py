@@ -8,7 +8,8 @@ advisory except for push tiers, which feed card scoring through WrestlerPushDB.
 
 import random
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any
+from collections.abc import Iterator
 
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
@@ -64,11 +65,11 @@ def _isolated_random() -> Iterator[None]:
         random.setstate(state)
 
 
-def get_vision(db: Session, federation_id: str) -> Optional[BookingVisionDB]:
+def get_vision(db: Session, federation_id: str) -> BookingVisionDB | None:
     return db.query(BookingVisionDB).filter(BookingVisionDB.federation_id == federation_id).first()
 
 
-def roster(db: Session, federation: GameFederationDB) -> List[GameWrestlerDB]:
+def roster(db: Session, federation: GameFederationDB) -> list[GameWrestlerDB]:
     """Everyone under an active contract, injured wrestlers included."""
     return db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
         ContractDB.federation_id == federation.id,
@@ -78,18 +79,18 @@ def roster(db: Session, federation: GameFederationDB) -> List[GameWrestlerDB]:
     ).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id).all()
 
 
-def _log(vision: BookingVisionDB, game_date: Optional[str], change: str, reason: str) -> None:
+def _log(vision: BookingVisionDB, game_date: str | None, change: str, reason: str) -> None:
     log = list(vision.adaptation_log or [])
     log.append({"date": game_date, "change": change, "reason": reason})
     vision.adaptation_log = log
     flag_modified(vision, "adaptation_log")
 
 
-def _placed(vision: BookingVisionDB) -> Dict[str, str]:
+def _placed(vision: BookingVisionDB) -> dict[str, str]:
     return {wid: tier for tier, ids in (vision.push_tiers or {}).items() for wid in (ids or [])}
 
 
-def draft_vision(db: Session, federation: GameFederationDB, game_date: Optional[str],
+def draft_vision(db: Session, federation: GameFederationDB, game_date: str | None,
                  *, reason: str) -> BookingVisionDB:
     """(Re)draft a suggested plan from the current roster, replacing any old one."""
     old = get_vision(db, federation.id)
@@ -107,7 +108,7 @@ def draft_vision(db: Session, federation: GameFederationDB, game_date: Optional[
     return vision
 
 
-def sync_player_vision(db: Session, federation: GameFederationDB, game_date: Optional[str]) -> List[str]:
+def sync_player_vision(db: Session, federation: GameFederationDB, game_date: str | None) -> list[str]:
     """Make sure a player federation has a plan that covers its roster.
 
     Drafts the plan if there is none, redrafts it the first time the roster
@@ -160,7 +161,7 @@ def _push_row(db: Session, federation: GameFederationDB, wrestler_id: str) -> Wr
 
 
 def _set_tier(db: Session, federation: GameFederationDB, vision: BookingVisionDB,
-              wrestler: GameWrestlerDB, tier: str, game_date: Optional[str], *, change: str,
+              wrestler: GameWrestlerDB, tier: str, game_date: str | None, *, change: str,
               reason: str = "promoter") -> None:
     old = _placed(vision).get(wrestler.id)
     tiers = {t: [wid for wid in (ids or []) if wid != wrestler.id] for t, ids in (vision.push_tiers or {}).items()}
@@ -182,7 +183,7 @@ def _set_tier(db: Session, federation: GameFederationDB, vision: BookingVisionDB
 # -- Title pipelines ---------------------------------------------------------------
 
 def add_title_challenger(db: Session, federation_id: str, championship_id: str, wrestler_id: str,
-                         game_date: Optional[str]) -> bool:
+                         game_date: str | None) -> bool:
     """Put a wrestler at the front of a title's next-challenger list (a granted title shot)."""
     vision = get_vision(db, federation_id)
     if vision is None or not championship_id:
@@ -202,7 +203,7 @@ def add_title_challenger(db: Session, federation_id: str, championship_id: str, 
 
 # -- Drift --------------------------------------------------------------------
 
-def drift(tier: Optional[str], popularity: int) -> Optional[str]:
+def drift(tier: str | None, popularity: int) -> str | None:
     """'hot' when a wrestler is far more over than their tier, 'cold' when a top-two-tier act isn't."""
     expected = PUSH_TIER_POPULARITY_EXPECTATIONS.get(tier or "")
     if expected is None:
@@ -226,7 +227,7 @@ def _drift_message(name: str, tier: str, popularity: int, kind: str) -> str:
 
 # -- Reading -------------------------------------------------------------------
 
-def _upcoming_ppvs(db: Session, federation: GameFederationDB, today: Optional[str]) -> List[PPVEventDB]:
+def _upcoming_ppvs(db: Session, federation: GameFederationDB, today: str | None) -> list[PPVEventDB]:
     query = db.query(PPVEventDB).filter(
         PPVEventDB.federation_id == federation.id, PPVEventDB.is_completed.is_(False),
     )
@@ -236,14 +237,14 @@ def _upcoming_ppvs(db: Session, federation: GameFederationDB, today: Optional[st
 
 
 def serialize(db: Session, federation: GameFederationDB, vision: BookingVisionDB,
-              today: Optional[str]) -> Dict[str, Any]:
+              today: str | None) -> dict[str, Any]:
     wrestlers = roster(db, federation)
     by_id = {w.id: w for w in wrestlers}
     pushes = {p.wrestler_id: p for p in db.query(WrestlerPushDB).filter(
         WrestlerPushDB.federation_id == federation.id)}
     names = {w.id: w.name for w in wrestlers}
 
-    def name_of(wid: Optional[str]) -> Optional[str]:
+    def name_of(wid: str | None) -> str | None:
         if not wid:
             return None
         if wid not in names:
@@ -331,7 +332,7 @@ def serialize(db: Session, federation: GameFederationDB, vision: BookingVisionDB
     }
 
 
-def public_identity(db: Session, federation: GameFederationDB) -> Dict[str, Any]:
+def public_identity(db: Session, federation: GameFederationDB) -> dict[str, Any]:
     """What a rival may see: the federation's identity and long-term goal, nothing else."""
     vision = get_vision(db, federation.id)
     return {
@@ -344,7 +345,7 @@ def public_identity(db: Session, federation: GameFederationDB) -> Dict[str, Any]
 
 # -- Editing -------------------------------------------------------------------
 
-def _text(value: Any, field: str) -> Optional[str]:
+def _text(value: Any, field: str) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str):
@@ -356,7 +357,7 @@ def _text(value: Any, field: str) -> Optional[str]:
 
 
 def update_vision(db: Session, federation: GameFederationDB, vision: BookingVisionDB,
-                  changes: Dict[str, Any], today: Optional[str]) -> None:
+                  changes: dict[str, Any], today: str | None) -> None:
     """Apply the promoter's edits. Everything is checked before anything changes.
 
     ``changes`` may hold:
@@ -373,7 +374,7 @@ def update_vision(db: Session, federation: GameFederationDB, vision: BookingVisi
             raise ValueError(f"{field}: {wid!r} isn't on your roster")
         return wid
 
-    plan: List = []
+    plan: list = []
 
     for field in ("identity", "long_term_goal"):
         if field in changes:
@@ -502,5 +503,5 @@ def update_vision(db: Session, federation: GameFederationDB, vision: BookingVisi
         db.flush()
 
 
-def current_date(db: Session, world_id: str) -> Optional[str]:
+def current_date(db: Session, world_id: str) -> str | None:
     return db.query(WorldDB.current_game_date).filter(WorldDB.id == world_id).scalar()

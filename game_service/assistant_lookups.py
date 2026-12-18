@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any
+from collections.abc import Iterable
 
 from sqlalchemy.orm import Session
 
@@ -40,23 +41,23 @@ MENU = {
 # Topics that call for a lookup even when the question names nobody.
 TOPIC_LOOKUPS = {"rivals": "rivals", "fans": "fans", "history": "history"}
 
-Pick = Tuple[str, Tuple[str, ...]]
+Pick = tuple[str, tuple[str, ...]]
 
 
 # ---------------------------------------------------------------------------
 # Finding names in a question
 # ---------------------------------------------------------------------------
 
-def _mentions(text: str, name: Optional[str]) -> bool:
+def _mentions(text: str, name: str | None) -> bool:
     return bool(name) and re.search(rf"(?<![\w]){re.escape(name.lower())}(?![\w])", text) is not None
 
 
-def _world_wrestlers(db: Session, world_id: str) -> List[GameWrestlerDB]:
+def _world_wrestlers(db: Session, world_id: str) -> list[GameWrestlerDB]:
     return db.query(GameWrestlerDB).filter(GameWrestlerDB.world_id == world_id,
                                            GameWrestlerDB.is_active.isnot(False)).all()
 
 
-def _world_titles(db: Session, world_id: str) -> List[ChampionshipDB]:
+def _world_titles(db: Session, world_id: str) -> list[ChampionshipDB]:
     return db.query(ChampionshipDB).filter(ChampionshipDB.world_id == world_id,
                                            ChampionshipDB.is_active.isnot(False)).all()
 
@@ -68,7 +69,7 @@ def _by_name(rows: Iterable, name: str):
     return found[0] if len(found) == 1 else None
 
 
-def plan(db: Session, world: WorldDB, question: str, topics: List[str]) -> List[Pick]:
+def plan(db: Session, world: WorldDB, question: str, topics: list[str]) -> list[Pick]:
     """The lookups a question calls for, found without the AI."""
     text = question.lower()
     wrestlers = [w for w in _world_wrestlers(db, world.id) if _mentions(text, w.name)]
@@ -77,7 +78,7 @@ def plan(db: Session, world: WorldDB, question: str, topics: List[str]) -> List[
                  if not any(o is not w and w.name.lower() in o.name.lower() and len(o.name) > len(w.name)
                             for o in wrestlers)]
     wrestlers.sort(key=lambda w: text.find(w.name.lower()))
-    picks: List[Pick] = []
+    picks: list[Pick] = []
     if len(wrestlers) >= 2:
         picks.append(("matchup", (wrestlers[0].id, wrestlers[1].id)))
     picks += [("wrestler", (w.id,)) for w in wrestlers]
@@ -86,7 +87,7 @@ def plan(db: Session, world: WorldDB, question: str, topics: List[str]) -> List[
     return _dedupe(picks)
 
 
-def _dedupe(picks: Iterable[Pick]) -> List[Pick]:
+def _dedupe(picks: Iterable[Pick]) -> list[Pick]:
     seen, out = set(), []
     for p in picks:
         if p not in seen:
@@ -106,10 +107,10 @@ PICK_PROMPT = (
 )
 
 
-def parse_picks(db: Session, world: WorldDB, reply: str) -> List[Pick]:
+def parse_picks(db: Session, world: WorldDB, reply: str) -> list[Pick]:
     """Turn the AI's lines into lookups, keeping only names that exist in this world."""
     wrestlers = titles = None
-    picks: List[Pick] = []
+    picks: list[Pick] = []
     for line in (reply or "").splitlines():
         tool, _, rest = line.strip().strip("-* ").partition(":")
         tool = tool.strip().lower()
@@ -131,7 +132,7 @@ def parse_picks(db: Session, world: WorldDB, reply: str) -> List[Pick]:
     return picks
 
 
-def ai_picks(db: Session, world: WorldDB, question: str, feature: str) -> List[Pick]:
+def ai_picks(db: Session, world: WorldDB, question: str, feature: str) -> list[Pick]:
     from game_service.character_agent import _llm_call
     q = re.sub(r"</?question>", "", question, flags=re.I)
     reply = _llm_call(PICK_PROMPT, f"<question>{q}</question>", "none", temperature=0.0, max_tokens=80,
@@ -148,7 +149,7 @@ def _own_roster_ids(db: Session, fed_id: str) -> set:
         ContractDB.federation_id == fed_id, ContractDB.status == "active")}
 
 
-def _wrestler(db: Session, world: WorldDB, fed: GameFederationDB, wrestler_id: str) -> Dict[str, Any]:
+def _wrestler(db: Session, world: WorldDB, fed: GameFederationDB, wrestler_id: str) -> dict[str, Any]:
     from game_service import record_book
     w = db.get(GameWrestlerDB, wrestler_id)
     page = record_book.wrestler_page(db, w, world.current_game_date)
@@ -184,7 +185,7 @@ def _wrestler(db: Session, world: WorldDB, fed: GameFederationDB, wrestler_id: s
     return {"label": w.name, "lines": lines}
 
 
-def _own_wrestler_lines(db: Session, world: WorldDB, fed: GameFederationDB, w: GameWrestlerDB) -> List[str]:
+def _own_wrestler_lines(db: Session, world: WorldDB, fed: GameFederationDB, w: GameWrestlerDB) -> list[str]:
     from game_service import injuries, merch_service
     lines = [f"Morale {w.morale}, condition {w.condition}."]
     injury = injuries.current(w)
@@ -202,7 +203,7 @@ def _own_wrestler_lines(db: Session, world: WorldDB, fed: GameFederationDB, w: G
     return lines
 
 
-def _matchup(db: Session, world: WorldDB, fed: GameFederationDB, a_id: str, b_id: str) -> Dict[str, Any]:
+def _matchup(db: Session, world: WorldDB, fed: GameFederationDB, a_id: str, b_id: str) -> dict[str, Any]:
     from game_service.analytics_service import head_to_head
     a, b = db.get(GameWrestlerDB, a_id), db.get(GameWrestlerDB, b_id)
     h = head_to_head(db, world.id, a_id, b_id)
@@ -216,7 +217,7 @@ def _matchup(db: Session, world: WorldDB, fed: GameFederationDB, a_id: str, b_id
     return {"label": label, "lines": lines}
 
 
-def _title(db: Session, world: WorldDB, fed: GameFederationDB, title_id: str) -> Dict[str, Any]:
+def _title(db: Session, world: WorldDB, fed: GameFederationDB, title_id: str) -> dict[str, Any]:
     from game_service import title_prestige
     t = db.get(ChampionshipDB, title_id)
     owner = db.get(GameFederationDB, t.federation_id)
@@ -233,7 +234,7 @@ def _title(db: Session, world: WorldDB, fed: GameFederationDB, title_id: str) ->
     return {"label": t.name, "lines": lines}
 
 
-def _rivals(db: Session, world: WorldDB, fed: GameFederationDB, viewer_user_id: Optional[str]) -> Dict[str, Any]:
+def _rivals(db: Session, world: WorldDB, fed: GameFederationDB, viewer_user_id: str | None) -> dict[str, Any]:
     from game_service import promotion_war_service
     board = promotion_war_service.scoreboard(db, world, viewer_user_id)
     others = [p for p in board["promotions"] if p["federation_id"] != fed.id]
@@ -258,7 +259,7 @@ def _rivals(db: Session, world: WorldDB, fed: GameFederationDB, viewer_user_id: 
     return {"label": "Rival promotions", "lines": lines}
 
 
-def _fans(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
+def _fans(db: Session, world: WorldDB, fed: GameFederationDB) -> dict[str, Any]:
     from game_service import merch_service
     from models.game_models import WorldNewsDB
     from models.show_models import MatchDB, ShowSegmentDB
@@ -292,7 +293,7 @@ def _fans(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
     return {"label": "The fans", "lines": lines}
 
 
-def _history(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
+def _history(db: Session, world: WorldDB, fed: GameFederationDB) -> dict[str, Any]:
     from game_service import record_book
     book = record_book.record_book(db, world.id, world.current_game_date)
     lines = []
@@ -314,8 +315,8 @@ def _history(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, An
     return {"label": "Record book", "lines": lines or ["No matches on record yet."]}
 
 
-def run(db: Session, world: WorldDB, fed: GameFederationDB, picks: List[Pick],
-        viewer_user_id: Optional[str] = None) -> List[Dict[str, Any]]:
+def run(db: Session, world: WorldDB, fed: GameFederationDB, picks: list[Pick],
+        viewer_user_id: str | None = None) -> list[dict[str, Any]]:
     out = []
     for tool, args in _dedupe(picks):
         if tool == "wrestler":

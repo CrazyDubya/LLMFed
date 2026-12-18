@@ -1,7 +1,6 @@
 """Storyline routes: storyline CRUD, advancement."""
 
 import logging
-from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
@@ -26,7 +25,7 @@ def _handle_value_error(e: ValueError):
     raise HTTPException(status_code=400, detail=str(e))
 
 
-def _wrestler_names(db: Session, wrestler_ids: List[str]) -> dict:
+def _wrestler_names(db: Session, wrestler_ids: list[str]) -> dict:
     """Batch-fetch wrestler names, avoiding a query per participant."""
     if not wrestler_ids:
         return {}
@@ -70,11 +69,11 @@ def api_storyline_story(
     return feud_story.story(db, storyline)
 
 
-@router.get("/worlds/{world_id}/storylines", response_model=List[StorylineResponse])
+@router.get("/worlds/{world_id}/storylines", response_model=list[StorylineResponse])
 def api_list_storylines(
     world_id: str,
-    status: Optional[str] = None,
-    federation_id: Optional[str] = None,
+    status: str | None = None,
+    federation_id: str | None = None,
     limit: int = Query(100, ge=1, le=500),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),

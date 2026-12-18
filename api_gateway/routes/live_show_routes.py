@@ -1,6 +1,6 @@
 """Live show night: run a show segment by segment, call audibles, and follow along."""
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -21,8 +21,8 @@ router = APIRouter(prefix="/game", tags=["game-live-show"])
 
 class AudibleRequest(BaseModel):
     kind: str = Field(pattern=r"^(cut_short|run_in|change_finish)$")
-    wrestler_id: Optional[str] = Field(default=None, max_length=64)
-    for_wrestler_id: Optional[str] = Field(default=None, max_length=64)
+    wrestler_id: str | None = Field(default=None, max_length=64)
+    for_wrestler_id: str | None = Field(default=None, max_length=64)
 
 
 class ReactRequest(BaseModel):
@@ -39,7 +39,7 @@ def _world(db: Session, user: TokenData, world_id: str) -> WorldDB:
     return world
 
 
-def _promoter_federation(db: Session, user: TokenData, world_id: str) -> Optional[str]:
+def _promoter_federation(db: Session, user: TokenData, world_id: str) -> str | None:
     row = db.query(PlayerDB.federation_id).filter(
         PlayerDB.user_id == user.user_id, PlayerDB.world_id == world_id,
         PlayerDB.player_type == "promoter",
@@ -65,7 +65,7 @@ def api_tonight(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, List[Dict[str, Any]]]:
+) -> dict[str, list[dict[str, Any]]]:
     """Shows running live now, and your own shows that can go live tonight."""
     world = _world(db, current_user, world_id)
     return {"shows": live.tonight(db, world, _promoter_federation(db, current_user, world_id))}
@@ -77,7 +77,7 @@ def api_live_view(
     show_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """The night so far. A show that hasn't gone live is visible only to the promoter who books it."""
     _world(db, current_user, world_id)
     show = _show(db, world_id, show_id)
@@ -97,7 +97,7 @@ def _control(db: Session, user: TokenData, world_id: str, show_id: str):
     return world, show
 
 
-def _run(db: Session, world: WorldDB, show: ShowDB, action) -> Dict[str, Any]:
+def _run(db: Session, world: WorldDB, show: ShowDB, action) -> dict[str, Any]:
     with get_world_lock(world.id):
         try:
             if lock_world_for_tick(db, world.id) is None:
@@ -119,7 +119,7 @@ def api_go_live(
     show_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     world, show = _control(db, current_user, world_id, show_id)
     return _run(db, world, show, lambda: live.start(db, world, show))
 
@@ -130,7 +130,7 @@ def api_next_segment(
     show_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Run the next segment; after the last one, the show is over."""
     world, show = _control(db, current_user, world_id, show_id)
     return _run(db, world, show, lambda: live.step(db, world, show, live.narrative_logger(db, world)))
@@ -143,7 +143,7 @@ def api_audible(
     data: AudibleRequest,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     world, show = _control(db, current_user, world_id, show_id)
     return _run(db, world, show, lambda: live.call_audible(
         db, world, show, data.kind, wrestler_id=data.wrestler_id, for_wrestler_id=data.for_wrestler_id))
@@ -156,7 +156,7 @@ def api_react(
     data: ReactRequest,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     _world(db, current_user, world_id)
     show = _show(db, world_id, show_id)
     with get_world_lock(world_id):

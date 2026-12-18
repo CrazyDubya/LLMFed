@@ -1,6 +1,6 @@
 """Legends: a world's past, written at creation (title lineages, retired legends, the Hall of Fame)."""
 
-from typing import Any, Dict
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -19,7 +19,7 @@ def api_world_history(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Players and watchers read the world's past. Anyone else gets 404."""
     world = db.get(WorldDB, world_id)
     if world is None or not (can_read_world(db, current_user, world_id)

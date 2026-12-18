@@ -12,7 +12,7 @@ import time
 import logging
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from typing import Optional, List, Dict, Any
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -39,9 +39,9 @@ class LLMResponseCache:
     @staticmethod
     def _make_key(
         model: str,
-        messages: List[Dict[str, str]],
+        messages: list[dict[str, str]],
         temperature: float,
-        max_tokens: Optional[int],
+        max_tokens: int | None,
     ) -> str:
         """Create a deterministic cache key from request parameters."""
         raw = json.dumps(
@@ -58,10 +58,10 @@ class LLMResponseCache:
     def get(
         self,
         model: str,
-        messages: List[Dict[str, str]],
+        messages: list[dict[str, str]],
         temperature: float,
-        max_tokens: Optional[int],
-    ) -> Optional[Any]:
+        max_tokens: int | None,
+    ) -> Any | None:
         """Look up a cached response. Returns None on miss or expired entry."""
         key = self._make_key(model, messages, temperature, max_tokens)
         with self._lock:
@@ -83,9 +83,9 @@ class LLMResponseCache:
     def put(
         self,
         model: str,
-        messages: List[Dict[str, str]],
+        messages: list[dict[str, str]],
         temperature: float,
-        max_tokens: Optional[int],
+        max_tokens: int | None,
         response: Any,
     ) -> None:
         """Store a response in the cache, evicting oldest if at capacity."""
@@ -106,7 +106,7 @@ class LLMResponseCache:
             self._hits = 0
             self._misses = 0
 
-    def stats(self) -> Dict[str, Any]:
+    def stats(self) -> dict[str, Any]:
         """Return cache hit/miss statistics."""
         with self._lock:
             total = self._hits + self._misses

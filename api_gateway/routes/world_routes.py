@@ -1,7 +1,7 @@
 """World routes: world creation, world state, player creation, world tick, narrative, news."""
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
@@ -88,7 +88,7 @@ def api_create_world(
 
 
 @router.get("/scenarios")
-def api_list_scenarios(current_user: TokenData = Depends(get_current_user)) -> List[Dict[str, Any]]:
+def api_list_scenarios(current_user: TokenData = Depends(get_current_user)) -> list[dict[str, Any]]:
     """The hand-made scenarios a new world can start from."""
     from game_service import scenario_service
 
@@ -100,7 +100,7 @@ def api_world_scenario(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """The world's scenario: its goal, the deadline and how close the host's promotion is."""
     from api_gateway.dependencies import require_world_read_access
     from game_service import scenario_service
@@ -211,7 +211,7 @@ def api_create_invite(
     return _invite_view(invite)
 
 
-@router.get("/worlds/{world_id}/invites", response_model=List[WorldInviteResponse])
+@router.get("/worlds/{world_id}/invites", response_model=list[WorldInviteResponse])
 def api_list_invites(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
@@ -275,7 +275,7 @@ def api_watch_world(
     return _spectator_view(db, spectator, current_user.user_id)
 
 
-@router.get("/worlds/{world_id}/spectators", response_model=List[SpectatorResponse])
+@router.get("/worlds/{world_id}/spectators", response_model=list[SpectatorResponse])
 def api_list_spectators(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
@@ -323,7 +323,7 @@ def api_preview_invite(
     )
 
 
-@router.get("/watching", response_model=List[WatchedWorld])
+@router.get("/watching", response_model=list[WatchedWorld])
 def api_worlds_watched(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
@@ -377,10 +377,10 @@ def api_submit_action(
     return PlayerActionResponse.model_validate(action)
 
 
-@router.get("/worlds/{world_id}/actions", response_model=List[PlayerActionResponse])
+@router.get("/worlds/{world_id}/actions", response_model=list[PlayerActionResponse])
 def api_list_actions(
     world_id: str,
-    status: Optional[str] = None,
+    status: str | None = None,
     limit: int = 50,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
@@ -689,7 +689,7 @@ def api_unmark_ready(
 # Narrative & News
 # ---------------------------------------------------------------------------
 
-@router.get("/worlds/{world_id}/narrative", response_model=List[NarrativeLogResponse])
+@router.get("/worlds/{world_id}/narrative", response_model=list[NarrativeLogResponse])
 def api_get_narrative(
     world_id: str,
     limit: int = 50,
@@ -705,12 +705,12 @@ def api_get_narrative(
     return [NarrativeLogResponse.model_validate(log) for log in logs]
 
 
-@router.get("/worlds/{world_id}/news", response_model=List[WorldNewsResponse])
+@router.get("/worlds/{world_id}/news", response_model=list[WorldNewsResponse])
 def api_get_news(
     world_id: str,
     limit: int = Query(20, ge=1, le=200),
-    category: Optional[str] = None,
-    entity_id: Optional[str] = None,
+    category: str | None = None,
+    entity_id: str | None = None,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):

@@ -1,6 +1,7 @@
 """Post-match interviews on a promoter's own show: what can be cut, an AI draft, and the interview itself."""
 
-from typing import Any, Callable, Dict, Optional
+from typing import Any
+from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -19,7 +20,7 @@ class InterviewBase(BaseModel):
     match_id: str = Field(min_length=1, max_length=64)
     wrestler_id: str = Field(min_length=1, max_length=64)
     call: str = Field(default="none", max_length=12)
-    target_wrestler_id: Optional[str] = Field(default=None, max_length=64)
+    target_wrestler_id: str | None = Field(default=None, max_length=64)
 
 
 class InterviewCut(InterviewBase):
@@ -44,9 +45,9 @@ def _logger(db: Session, world: WorldDB) -> Callable:
     return log_event
 
 
-def _view(db: Session, world: WorldDB, show: ShowDB) -> Dict[str, Any]:
+def _view(db: Session, world: WorldDB, show: ShowDB) -> dict[str, Any]:
     matches = interview_service.open_matches(db, world, show)
-    targets: Dict[str, Any] = {}
+    targets: dict[str, Any] = {}
     for m in matches:
         if not m["can_interview"]:
             continue
@@ -60,7 +61,7 @@ def _view(db: Session, world: WorldDB, show: ShowDB) -> Dict[str, Any]:
 
 @router.get("/shows/{show_id}/interviews")
 def api_interviews(show_id: str, current_user: TokenData = Depends(get_current_user),
-                   db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                   db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """This show's matches, who could speak after each, and interviews already cut."""
     world, show = _show(db, current_user, show_id)
     return _view(db, world, show)
@@ -68,7 +69,7 @@ def api_interviews(show_id: str, current_user: TokenData = Depends(get_current_u
 
 @router.post("/shows/{show_id}/interviews/draft")
 def api_interview_draft(show_id: str, data: InterviewBase, current_user: TokenData = Depends(get_current_user),
-                        db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                        db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """Words to start from, written by the AI when it's on (templates otherwise). Nothing is saved."""
     world, show = _show(db, current_user, show_id)
     try:
@@ -84,7 +85,7 @@ def api_interview_draft(show_id: str, data: InterviewBase, current_user: TokenDa
 
 @router.post("/shows/{show_id}/interviews")
 def api_interview_cut(show_id: str, data: InterviewCut, current_user: TokenData = Depends(get_current_user),
-                      db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+                      db: Session = Depends(get_db_sync)) -> dict[str, Any]:
     """Cut the interview: it's judged, popularity moves, and any call-out or demand goes to the Locker Room."""
     world, show = _show(db, current_user, show_id)
     try:

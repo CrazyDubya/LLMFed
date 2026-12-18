@@ -47,6 +47,9 @@ jobs:
       - name: Lint with flake8
         run: flake8 . --count --show-source --statistics
 
+      - name: Lint Python upgrade rules with ruff
+        run: ruff check --select UP api_gateway agent_service cli core_engine game_service llm_abstraction models
+
       - name: Run tests
         env:
           DATABASE_URL: 'sqlite:///./test_ci.db'

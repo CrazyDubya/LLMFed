@@ -1,7 +1,6 @@
 """Stable and manager routes: stable CRUD, manager CRUD, manager bonds."""
 
 import logging
-from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -40,10 +39,10 @@ def _get_active_stable_or_404(db: Session, stable_id: str) -> StableDB:
 # Managers & Valets
 # ---------------------------------------------------------------------------
 
-@router.get("/worlds/{world_id}/managers", response_model=List[ManagerResponse])
+@router.get("/worlds/{world_id}/managers", response_model=list[ManagerResponse])
 def api_list_managers(
     world_id: str,
-    federation_id: Optional[str] = None,
+    federation_id: str | None = None,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
@@ -56,7 +55,7 @@ def api_list_managers(
 def api_create_manager(
     world_id: str,
     data: ManagerCreate,
-    federation_id: Optional[str] = None,
+    federation_id: str | None = None,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
@@ -82,7 +81,7 @@ def api_create_manager(
 @router.get("/worlds/{world_id}/manager-bonds")
 def api_list_manager_bonds(
     world_id: str,
-    federation_id: Optional[str] = None,
+    federation_id: str | None = None,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
@@ -154,7 +153,7 @@ def api_remove_manager_bond(
 def api_manager_promo(
     manager_id: str,
     client_wrestler_id: str,
-    target_wrestler_id: Optional[str] = None,
+    target_wrestler_id: str | None = None,
     promo_type: str = "in_ring",
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
@@ -177,10 +176,10 @@ def api_manager_promo(
 # Stables / Factions
 # ---------------------------------------------------------------------------
 
-@router.get("/worlds/{world_id}/stables", response_model=List[StableResponse])
+@router.get("/worlds/{world_id}/stables", response_model=list[StableResponse])
 def api_list_stables(
     world_id: str,
-    federation_id: Optional[str] = None,
+    federation_id: str | None = None,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):

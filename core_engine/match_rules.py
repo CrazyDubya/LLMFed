@@ -26,12 +26,11 @@ Kept apart from the engine so booking, the simulator and the UI read one table.
 
 from __future__ import annotations
 
-from typing import Dict, Optional, Tuple
 
 NORMAL_FINISHES = ("pinfall", "submission", "count_out", "disqualification")
 CLEAN_FINISHES = ("pinfall", "submission")
 
-RULES: Dict[str, dict] = {
+RULES: dict[str, dict] = {
     "handicap": {"sizes": (3, 4), "finishes": NORMAL_FINISHES, "label": "Handicap"},
     "i_quit": {"sizes": (2,), "finishes": ("i_quit",), "label": "I Quit"},
     "last_man_standing": {"sizes": (2,), "finishes": ("ten_count",), "label": "Last Man Standing"},
@@ -58,11 +57,11 @@ BREAKING_POINT = 35
 EXTRA_LENGTH = (4, 8)
 
 
-def rules(match_type: Optional[str]) -> Optional[dict]:
+def rules(match_type: str | None) -> dict | None:
     return RULES.get(match_type or "")
 
 
-def sizes(match_type: str) -> Optional[Tuple[int, ...]]:
+def sizes(match_type: str) -> tuple[int, ...] | None:
     rule = rules(match_type)
     return rule["sizes"] if rule else None
 
@@ -79,7 +78,7 @@ def check_size(match_type: str, count: int) -> None:
     raise ValueError(f"{rule['label']} matches take exactly {allowed[0]} wrestlers")
 
 
-def finish_for(match_type: Optional[str], planned: Optional[str]) -> str:
+def finish_for(match_type: str | None, planned: str | None) -> str:
     """The planned finish, or the closest finish this match type allows."""
     rule = rules(match_type)
     planned = planned or "pinfall"
@@ -90,21 +89,21 @@ def finish_for(match_type: Optional[str], planned: Optional[str]) -> str:
     return rule["finishes"][0]
 
 
-def allows(match_type: Optional[str], finish: str) -> bool:
+def allows(match_type: str | None, finish: str) -> bool:
     rule = rules(match_type)
     return rule is None or finish in rule["finishes"]
 
 
-def is_team_match(match_type: Optional[str]) -> bool:
+def is_team_match(match_type: str | None) -> bool:
     return match_type in TEAM_MATCHES
 
 
-def wins_as_side(match_type: Optional[str]) -> bool:
+def wins_as_side(match_type: str | None) -> bool:
     """Whether a win counts for everyone on the winner's side."""
     return match_type in SIDE_MATCHES
 
 
-def team_numbers(match_type: Optional[str], count: int) -> list:
+def team_numbers(match_type: str | None, count: int) -> list:
     """The team each booked wrestler is on, in booking order (None for every-man-for-himself matches)."""
     if match_type == "handicap":
         return handicap_teams(count)

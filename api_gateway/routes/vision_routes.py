@@ -1,6 +1,6 @@
 """The creative plan (booking vision): the promoter's view and edits, and rivals' public identity."""
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -16,12 +16,12 @@ router = APIRouter(prefix="/game", tags=["game-creative-plan"])
 
 
 class VisionUpdate(BaseModel):
-    identity: Optional[str] = None
-    long_term_goal: Optional[str] = None
-    tiers: Optional[Dict[str, str]] = None
-    trajectories: Optional[Dict[str, Optional[Dict[str, Any]]]] = None
-    title_pipelines: Optional[Dict[str, Dict[str, Any]]] = None
-    planned_storylines: Optional[List[Dict[str, Any]]] = None
+    identity: str | None = None
+    long_term_goal: str | None = None
+    tiers: dict[str, str] | None = None
+    trajectories: dict[str, dict[str, Any] | None] | None = None
+    title_pipelines: dict[str, dict[str, Any]] | None = None
+    planned_storylines: list[dict[str, Any]] | None = None
 
 
 def _owned_federation(db: Session, user: TokenData, federation_id: str):
@@ -33,7 +33,7 @@ def _owned_federation(db: Session, user: TokenData, federation_id: str):
     return federation
 
 
-def _plan(db: Session, federation) -> Dict[str, Any]:
+def _plan(db: Session, federation) -> dict[str, Any]:
     today = creative_plan_service.current_date(db, federation.world_id)
     vision = creative_plan_service.get_vision(db, federation.id)
     if vision is None:
@@ -49,7 +49,7 @@ def api_get_vision(
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """The federation's creative plan. Its promoter only."""
     federation = _owned_federation(db, current_user, federation_id)
     if not federation.is_npc:
@@ -66,7 +66,7 @@ def api_update_vision(
     data: VisionUpdate,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Edit sections of the plan. Moving a wrestler between tiers changes how cards are scored."""
     federation = _owned_federation(db, current_user, federation_id)
     today = creative_plan_service.current_date(db, federation.world_id)
@@ -90,7 +90,7 @@ def api_regenerate_vision(
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Throw away the plan and draft a new suggestion from the current roster."""
     federation = _owned_federation(db, current_user, federation_id)
     today = creative_plan_service.current_date(db, federation.world_id)
@@ -105,7 +105,7 @@ def api_federation_identity(
     federation_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """A federation's public identity and long-term goal, for anyone playing in its world."""
     try:
         federation = get_federation(db, federation_id)

@@ -1,6 +1,6 @@
 """Timeline compare routes: line up two branches of the same world."""
 
-from typing import Any, Dict, List
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -25,7 +25,7 @@ def api_related_timelines(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Your other worlds, branches of this one's first world listed first."""
     _require_player(db, current_user.user_id, world_id)
     return related_timelines(db, current_user.user_id, world_id)
@@ -37,7 +37,7 @@ def api_compare_timelines(
     other_world_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """How two of your worlds differ since they split. You must play in both."""
     for wid in (world_id, other_world_id):
         _require_player(db, current_user.user_id, wid)

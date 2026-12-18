@@ -1,6 +1,6 @@
 """Draft my card: propose a whole card for a promoter's show, then book it on their word."""
 
-from typing import List, Literal, Optional
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -20,19 +20,19 @@ router = APIRouter(prefix="/game", tags=["game-card-draft"])
 
 class DraftSegment(BaseModel):
     kind: Literal["match", "promo"]
-    participant_ids: List[str] = Field(default_factory=list, max_length=8)
-    match_type: Optional[str] = Field(default=None, max_length=30)
-    stipulation: Optional[str] = Field(default=None, max_length=100)
+    participant_ids: list[str] = Field(default_factory=list, max_length=8)
+    match_type: str | None = Field(default=None, max_length=30)
+    stipulation: str | None = Field(default=None, max_length=100)
     is_title_match: bool = False
-    championship_id: Optional[str] = None
-    planned_winner_id: Optional[str] = None
-    planned_finish: Optional[str] = Field(default=None, max_length=30)
-    request_id: Optional[str] = None
-    wrestler_id: Optional[str] = None
+    championship_id: str | None = None
+    planned_winner_id: str | None = None
+    planned_finish: str | None = Field(default=None, max_length=30)
+    request_id: str | None = None
+    wrestler_id: str | None = None
 
 
 class BookDraftRequest(BaseModel):
-    segments: List[DraftSegment] = Field(max_length=card_draft_service.MAX_DRAFT_SEGMENTS)
+    segments: list[DraftSegment] = Field(max_length=card_draft_service.MAX_DRAFT_SEGMENTS)
 
 
 @router.post("/shows/{show_id}/card-draft")

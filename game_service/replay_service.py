@@ -16,7 +16,7 @@ with either can differ, and the result says so.
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from sqlalchemy import DateTime, Integer
 from sqlalchemy.orm import Session
@@ -41,12 +41,12 @@ def _norm(value: Any, world_id: str) -> Any:
     return value
 
 
-def world_fingerprint(db: Session, world_id: str) -> Dict[str, List[str]]:
+def world_fingerprint(db: Session, world_id: str) -> dict[str, list[str]]:
     """One sorted list of normalised rows per world-owned table, plus the world's clock."""
     world = db.get(WorldDB, world_id)
     if world is None:
         raise ValueError(f"World '{world_id}' not found")
-    out: Dict[str, List[str]] = {
+    out: dict[str, list[str]] = {
         "worlds": [json.dumps({"date": str(world.current_game_date), "tick": world.current_tick})],
     }
     for name, model_cls in _model_classes_by_table().items():
@@ -68,11 +68,11 @@ def world_fingerprint(db: Session, world_id: str) -> Dict[str, List[str]]:
     return out
 
 
-def differing_tables(a: Dict[str, List[str]], b: Dict[str, List[str]]) -> List[str]:
+def differing_tables(a: dict[str, list[str]], b: dict[str, list[str]]) -> list[str]:
     return sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
 
 
-def replay_from_day_one(db: Session, world_id: str, days: Optional[int] = None) -> Dict[str, Any]:
+def replay_from_day_one(db: Session, world_id: str, days: int | None = None) -> dict[str, Any]:
     """Make a fresh copy of a world from its seed and run it ``days`` days
     (default: as many as the original has run). The copy is left inactive so
     the scheduler doesn't tick it."""

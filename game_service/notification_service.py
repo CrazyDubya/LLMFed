@@ -18,7 +18,8 @@ import json
 import logging
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from typing import Any
+from collections.abc import Callable, Iterable
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -29,7 +30,7 @@ from models.notification_models import NotificationDB, NotificationPrefsDB, Push
 logger = logging.getLogger(__name__)
 
 # Kinds a player can switch off one by one.
-KINDS: Dict[str, str] = {
+KINDS: dict[str, str] = {
     "deadline": "The league clock is about to move your world",
     "autopilot": "Autopilot covered for you when the world moved",
     "request": "New Locker Room requests",
@@ -63,13 +64,13 @@ def _naive(value: datetime) -> datetime:
 
 # -- preferences ---------------------------------------------------------------
 
-def prefs(db: Session, user_id: str) -> Dict[str, bool]:
+def prefs(db: Session, user_id: str) -> dict[str, bool]:
     row = db.get(NotificationPrefsDB, user_id)
     saved = (row.kinds if row is not None else None) or {}
     return {kind: bool(saved.get(kind, True)) for kind in KINDS}
 
 
-def set_prefs(db: Session, user_id: str, kinds: Dict[str, Any]) -> Dict[str, bool]:
+def set_prefs(db: Session, user_id: str, kinds: dict[str, Any]) -> dict[str, bool]:
     unknown = set(kinds) - set(KINDS)
     if unknown:
         raise ValueError(f"Unknown alert kinds: {', '.join(sorted(unknown))}")
@@ -87,8 +88,8 @@ def set_prefs(db: Session, user_id: str, kinds: Dict[str, Any]) -> Dict[str, boo
 # -- writing alerts -----------------------------------------------------------
 
 def notify(db: Session, user_id: str, kind: str, title: str, body: str = "", *,
-           world_id: Optional[str] = None, link: Optional[str] = None,
-           key: Optional[str] = None) -> Optional[NotificationDB]:
+           world_id: str | None = None, link: str | None = None,
+           key: str | None = None) -> NotificationDB | None:
     """Write one alert. Returns None when the user switched this kind off or ``key`` was used before."""
     if kind not in KINDS:
         raise ValueError(f"Unknown alert kind: {kind}")
@@ -103,8 +104,8 @@ def notify(db: Session, user_id: str, kind: str, title: str, body: str = "", *,
     return row
 
 
-def _users(db: Session, world_id: str, federation_ids: Iterable[Optional[str]],
-           wrestler_ids: Iterable[Optional[str]]) -> List[str]:
+def _users(db: Session, world_id: str, federation_ids: Iterable[str | None],
+           wrestler_ids: Iterable[str | None]) -> list[str]:
     filters = []
     feds = [f for f in federation_ids if f]
     wrestlers = [w for w in wrestler_ids if w]
@@ -121,8 +122,8 @@ def _users(db: Session, world_id: str, federation_ids: Iterable[Optional[str]],
 
 
 def notify_players(db: Session, world_id: str, kind: str, title: str, body: str = "", *,
-                   federation_ids: Iterable[Optional[str]] = (), wrestler_ids: Iterable[Optional[str]] = (),
-                   link: Optional[str] = None, key: Optional[str] = None) -> List[NotificationDB]:
+                   federation_ids: Iterable[str | None] = (), wrestler_ids: Iterable[str | None] = (),
+                   link: str | None = None, key: str | None = None) -> list[NotificationDB]:
     """Alert the players who run these federations or play these wrestlers. AI sides get nothing."""
     made = []
     for user_id in _users(db, world_id, federation_ids, wrestler_ids):
@@ -144,7 +145,7 @@ def safely(fn: Callable[..., Any], *args, **kwargs) -> Any:
 
 # -- the inbox -----------------------------------------------------------------
 
-def serialize(row: NotificationDB) -> Dict[str, Any]:
+def serialize(row: NotificationDB) -> dict[str, Any]:
     return {
         "id": row.id,
         "kind": row.kind,
@@ -157,7 +158,7 @@ def serialize(row: NotificationDB) -> Dict[str, Any]:
     }
 
 
-def inbox(db: Session, user_id: str, limit: int = INBOX_SIZE) -> Dict[str, Any]:
+def inbox(db: Session, user_id: str, limit: int = INBOX_SIZE) -> dict[str, Any]:
     rows = db.query(NotificationDB).filter_by(user_id=user_id).order_by(
         NotificationDB.created_at.desc(), NotificationDB.id.desc(),
     ).limit(limit).all()
@@ -167,7 +168,7 @@ def inbox(db: Session, user_id: str, limit: int = INBOX_SIZE) -> Dict[str, Any]:
     return {"unread": unread, "items": [serialize(row) for row in rows]}
 
 
-def mark_read(db: Session, user_id: str, ids: Optional[List[str]] = None) -> int:
+def mark_read(db: Session, user_id: str, ids: list[str] | None = None) -> int:
     query = db.query(NotificationDB).filter(
         NotificationDB.user_id == user_id, NotificationDB.read_at.is_(None),
     )
@@ -184,11 +185,11 @@ def mark_read(db: Session, user_id: str, ids: Optional[List[str]] = None) -> int
 
 # -- push -------------------------------------------------------------------------
 
-def vapid_public_key() -> Optional[str]:
+def vapid_public_key() -> str | None:
     return (os.getenv("LLMFED_VAPID_PUBLIC_KEY") or "").strip() or None
 
 
-def _vapid_private_key() -> Optional[str]:
+def _vapid_private_key() -> str | None:
     return (os.getenv("LLMFED_VAPID_PRIVATE_KEY") or "").strip() or None
 
 
@@ -196,7 +197,7 @@ def _vapid_subject() -> str:
     return (os.getenv("LLMFED_VAPID_SUBJECT") or "").strip() or "mailto:admin@localhost"
 
 
-def _sender() -> Optional[Callable[..., Any]]:
+def _sender() -> Callable[..., Any] | None:
     try:
         from pywebpush import webpush
     except ImportError:
@@ -238,7 +239,7 @@ def subscription_count(db: Session, user_id: str) -> int:
     return db.query(PushSubscriptionDB.id).filter_by(user_id=user_id).count()
 
 
-def _status_code(exc: Exception) -> Optional[int]:
+def _status_code(exc: Exception) -> int | None:
     response = getattr(exc, "response", None)
     return getattr(response, "status_code", None)
 
@@ -247,7 +248,7 @@ def _payload(row: NotificationDB) -> str:
     return json.dumps({"title": row.title, "body": row.body, "url": row.link or "/", "tag": row.kind})
 
 
-def deliver_pending(db: Session, now: Optional[datetime] = None) -> Dict[str, int]:
+def deliver_pending(db: Session, now: datetime | None = None) -> dict[str, int]:
     """Send push for alerts not looked at yet. Returns counts by outcome. The caller commits."""
     now = now or _now()
     counts = {"sent": 0, "none": 0, "off": 0, "failed": 0}
@@ -294,7 +295,7 @@ def deliver_pending(db: Session, now: Optional[datetime] = None) -> Dict[str, in
 
 # -- league clock reminders ---------------------------------------------------
 
-def deadline_reminders(db: Session, now: Optional[datetime] = None) -> int:
+def deadline_reminders(db: Session, now: datetime | None = None) -> int:
     """Remind promoters who haven't marked ready that the league clock moves soon.
 
     One reminder per deadline per promoter, sent when the deadline is two hours
@@ -330,7 +331,7 @@ def deadline_reminders(db: Session, now: Optional[datetime] = None) -> int:
     return sent
 
 
-def autopilot_covered(db: Session, world: WorldDB, done: Dict[str, List[str]]) -> None:
+def autopilot_covered(db: Session, world: WorldDB, done: dict[str, list[str]]) -> None:
     """After the league clock moved the world: tell each promoter autopilot covered what it did."""
     for federation_id, lines in done.items():
         if not lines:

@@ -14,7 +14,6 @@ Player feds get a suggested vision they can edit.
 
 import random
 import logging
-from typing import List, Optional, Dict
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -71,7 +70,7 @@ LONG_TERM_GOALS = [
 def generate_federation_vision(
     db: Session,
     federation: GameFederationDB,
-    roster: List[GameWrestlerDB],
+    roster: list[GameWrestlerDB],
 ) -> BookingVisionDB:
     """Generate a complete booking vision for a federation based on its
     personality, roster, and championships.
@@ -132,9 +131,9 @@ def generate_federation_vision(
 
 def _score_roster_for_tiers(
     db: Session,
-    roster: List[GameWrestlerDB],
+    roster: list[GameWrestlerDB],
     booking_style: str,
-) -> List[Dict]:
+) -> list[dict]:
     """Score each wrestler for tier placement based on booking style."""
     scored = []
     for w in roster:
@@ -169,7 +168,7 @@ def _score_roster_for_tiers(
     return scored
 
 
-def _assign_push_tiers(scored_roster: List[Dict]) -> Dict[str, List[str]]:
+def _assign_push_tiers(scored_roster: list[dict]) -> dict[str, list[str]]:
     """Assign wrestlers to push tiers based on their scores."""
     total = len(scored_roster)
     if total == 0:
@@ -203,9 +202,9 @@ def _assign_push_tiers(scored_roster: List[Dict]) -> Dict[str, List[str]]:
 
 
 def _generate_trajectories(
-    scored_roster: List[Dict],
-    push_tiers: Dict[str, List[str]],
-) -> Dict[str, Dict]:
+    scored_roster: list[dict],
+    push_tiers: dict[str, list[str]],
+) -> dict[str, dict]:
     """Generate trajectory plans for wrestlers the booker wants to move."""
     trajectories = {}
     main_eventers = set(push_tiers.get("main_event", []))
@@ -248,8 +247,8 @@ def _generate_trajectories(
 def _build_title_pipelines(
     db: Session,
     federation: GameFederationDB,
-    push_tiers: Dict[str, List[str]],
-) -> Dict[str, Dict]:
+    push_tiers: dict[str, list[str]],
+) -> dict[str, dict]:
     """Build title pipelines — who challenges next for each belt."""
     championships = db.query(ChampionshipDB).filter(
         ChampionshipDB.federation_id == federation.id,
@@ -294,9 +293,9 @@ def _build_title_pipelines(
 def _generate_planned_storylines(
     db: Session,
     federation: GameFederationDB,
-    push_tiers: Dict[str, List[str]],
-    scored_roster: List[Dict],
-) -> List[Dict]:
+    push_tiers: dict[str, list[str]],
+    scored_roster: list[dict],
+) -> list[dict]:
     """Generate 2-4 planned future storylines."""
     planned = []
     main_eventers = push_tiers.get("main_event", [])
@@ -345,8 +344,8 @@ def _generate_planned_storylines(
 def _create_push_records(
     db: Session,
     federation: GameFederationDB,
-    push_tiers: Dict[str, List[str]],
-    trajectories: Dict[str, Dict],
+    push_tiers: dict[str, list[str]],
+    trajectories: dict[str, dict],
 ):
     """Create WrestlerPushDB records for each wrestler in the roster."""
     for tier, wrestler_ids in push_tiers.items():
@@ -652,7 +651,7 @@ def adapt_vision_for_cold_act(
 # Querying push status
 # ---------------------------------------------------------------------------
 
-def get_push_tier(db: Session, federation_id: str, wrestler_id: str) -> Optional[str]:
+def get_push_tier(db: Session, federation_id: str, wrestler_id: str) -> str | None:
     """Get a wrestler's current push tier in a federation."""
     push = db.query(WrestlerPushDB).filter(
         WrestlerPushDB.federation_id == federation_id,
@@ -661,7 +660,7 @@ def get_push_tier(db: Session, federation_id: str, wrestler_id: str) -> Optional
     return push.push_tier if push else "midcard"
 
 
-def get_tier_roster(db: Session, federation_id: str, tier: str) -> List[str]:
+def get_tier_roster(db: Session, federation_id: str, tier: str) -> list[str]:
     """Get all wrestler IDs at a specific push tier."""
     pushes = db.query(WrestlerPushDB).filter(
         WrestlerPushDB.federation_id == federation_id,

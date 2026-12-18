@@ -10,7 +10,6 @@ relationships, contracts, money).
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -29,7 +28,7 @@ ALLY_KINDS = ("allies", "tag_partners")
 NOT_WRESTLING = ("manager", "referee", "enforcer")
 
 
-def _matches(db: Session, world_id: str, wrestler_id: Optional[str] = None) -> List[dict]:
+def _matches(db: Session, world_id: str, wrestler_id: str | None = None) -> list[dict]:
     """Completed matches with their date and show, oldest first, one row per participant."""
     q = (db.query(MatchParticipantDB, MatchDB, ShowDB)
          .join(MatchDB, MatchParticipantDB.match_id == MatchDB.id)
@@ -55,7 +54,7 @@ def _matches(db: Session, world_id: str, wrestler_id: Optional[str] = None) -> L
     return rows
 
 
-def _streaks(results: List[str]) -> dict:
+def _streaks(results: list[str]) -> dict:
     """Current streak (win/loss/draw and how long) and the longest win streak."""
     longest = run = 0
     for result in results:
@@ -73,8 +72,8 @@ def _streaks(results: List[str]) -> dict:
     return {"current": current, "longest_win": longest, "active_win": run}
 
 
-def _opponents(db: Session, match_ids) -> Dict[str, List[str]]:
-    by_match: Dict[str, List[str]] = defaultdict(list)
+def _opponents(db: Session, match_ids) -> dict[str, list[str]]:
+    by_match: dict[str, list[str]] = defaultdict(list)
     if not match_ids:
         return by_match
     for part in (db.query(MatchParticipantDB).filter(MatchParticipantDB.match_id.in_(match_ids))
@@ -84,7 +83,7 @@ def _opponents(db: Session, match_ids) -> Dict[str, List[str]]:
     return by_match
 
 
-def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: Optional[str]) -> Dict:
+def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: str | None) -> dict:
     rows = _matches(db, wrestler.world_id, wrestler.id)
     results = [r["result"] for r in rows]
     wins, losses, draws = results.count("win"), results.count("loss"), results.count("draw")
@@ -115,7 +114,7 @@ def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: Optional[str]) -
     names = _names(db, others | {wrestler.id})
 
     # Head to head against everyone they've faced.
-    h2h: Dict[str, Dict[str, int]] = defaultdict(lambda: {"wins": 0, "losses": 0, "draws": 0})
+    h2h: dict[str, dict[str, int]] = defaultdict(lambda: {"wins": 0, "losses": 0, "draws": 0})
     for r in rows:
         for wid in cast.get(r["match"].id, []):
             if wid != wrestler.id:
@@ -177,9 +176,9 @@ def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: Optional[str]) -
     }
 
 
-def record_book(db: Session, world_id: str, today: Optional[str]) -> Dict:
+def record_book(db: Session, world_id: str, today: str | None) -> dict:
     rows = _matches(db, world_id)
-    by_wrestler: Dict[str, List[str]] = defaultdict(list)
+    by_wrestler: dict[str, list[str]] = defaultdict(list)
     for r in rows:
         by_wrestler[r["wrestler_id"]].append(r["result"])
 

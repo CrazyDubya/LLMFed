@@ -8,7 +8,6 @@ wrong, or void when the match has no winner or the show is called off.
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -29,36 +28,36 @@ class PickemError(ValueError):
     """A pick that can't be made; the message says why."""
 
 
-def _competitors(db: Session, match_id: str) -> List[MatchParticipantDB]:
+def _competitors(db: Session, match_id: str) -> list[MatchParticipantDB]:
     return db.query(MatchParticipantDB).filter(
         MatchParticipantDB.match_id == match_id,
         MatchParticipantDB.role == "competitor",
     ).order_by(MatchParticipantDB.id).all()
 
 
-def _sides(match: MatchDB, competitors: List[MatchParticipantDB]) -> List[List[MatchParticipantDB]]:
+def _sides(match: MatchDB, competitors: list[MatchParticipantDB]) -> list[list[MatchParticipantDB]]:
     """Group a match's competitors into sides: teams in a tag match, one wrestler each otherwise."""
     if match_rules.wins_as_side(match.match_type) and all(p.booked_team is not None for p in competitors):
-        teams: Dict[int, List[MatchParticipantDB]] = {}
+        teams: dict[int, list[MatchParticipantDB]] = {}
         for p in competitors:
             teams.setdefault(p.booked_team, []).append(p)
         return list(teams.values())
     return [[p] for p in competitors]
 
 
-def _popularity(db: Session, wrestler_ids: List[str]) -> Dict[str, int]:
+def _popularity(db: Session, wrestler_ids: list[str]) -> dict[str, int]:
     rows = db.query(GameWrestlerDB.id, GameWrestlerDB.popularity).filter(
         GameWrestlerDB.id.in_(wrestler_ids)).all()
     return {r.id: (r.popularity or 0) for r in rows}
 
 
-def _names(db: Session, wrestler_ids: List[str]) -> Dict[str, str]:
+def _names(db: Session, wrestler_ids: list[str]) -> dict[str, str]:
     if not wrestler_ids:
         return {}
     return dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(GameWrestlerDB.id.in_(wrestler_ids)).all())
 
 
-def _is_underdog(db: Session, sides: List[List[MatchParticipantDB]], wrestler_id: str) -> bool:
+def _is_underdog(db: Session, sides: list[list[MatchParticipantDB]], wrestler_id: str) -> bool:
     pop = _popularity(db, [p.wrestler_id for side in sides for p in side])
 
     def strength(side):
@@ -91,7 +90,7 @@ def _show(db: Session, world_id: str, show_id: str) -> ShowDB:
     return show
 
 
-def _show_matches(db: Session, show: ShowDB) -> List[MatchDB]:
+def _show_matches(db: Session, show: ShowDB) -> list[MatchDB]:
     return db.query(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).filter(
         ShowSegmentDB.show_id == show.id,
         ShowSegmentDB.segment_type == "match",
@@ -151,7 +150,7 @@ def settle_show(db: Session, show: ShowDB) -> int:
         PickemPickDB.show_id == show.id, PickemPickDB.result.is_(None)).all()
     if not picks:
         return 0
-    winners: Dict[str, set] = {}
+    winners: dict[str, set] = {}
     for pick in picks:
         if pick.match_id not in winners:
             match = db.get(MatchDB, pick.match_id)
@@ -180,14 +179,14 @@ def settle_world(db: Session, world_id: str) -> int:
     return sum(settle_show(db, show) for show in shows)
 
 
-def card(db: Session, world_id: str, show_id: str, user_id: str) -> Dict:
+def card(db: Session, world_id: str, show_id: str, user_id: str) -> dict:
     """A show's matches to pick, with this user's picks. Planned finishes stay hidden."""
     show = _show(db, world_id, show_id)
     settle_show(db, show)
     matches = _show_matches(db, show)
     mine = {p.match_id: p for p in db.query(PickemPickDB).filter(
         PickemPickDB.show_id == show.id, PickemPickDB.user_id == user_id)}
-    counts: Dict[str, Dict[str, int]] = {}
+    counts: dict[str, dict[str, int]] = {}
     for match_id, wrestler_id, n in db.query(
             PickemPickDB.match_id, PickemPickDB.wrestler_id, func.count()).filter(
             PickemPickDB.show_id == show.id).group_by(PickemPickDB.match_id, PickemPickDB.wrestler_id):
@@ -234,7 +233,7 @@ def card(db: Session, world_id: str, show_id: str, user_id: str) -> Dict:
     }
 
 
-def upcoming(db: Session, world_id: str, user_id: str, limit: int = 6) -> List[Dict]:
+def upcoming(db: Session, world_id: str, user_id: str, limit: int = 6) -> list[dict]:
     """Shows still open for picks, soonest first, with how many of their matches this user has called."""
     shows = db.query(ShowDB).filter(
         ShowDB.world_id == world_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
@@ -256,7 +255,7 @@ def upcoming(db: Session, world_id: str, user_id: str, limit: int = 6) -> List[D
     return out
 
 
-def leaderboard(db: Session, world_id: str, user_id: Optional[str] = None) -> Dict:
+def leaderboard(db: Session, world_id: str, user_id: str | None = None) -> dict:
     """The world's pick'em table: points, then right calls, then fewest picks."""
     settle_world(db, world_id)
     rows = db.query(

@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import random
 from datetime import date, timedelta
-from typing import Callable, Optional
+from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
@@ -156,7 +156,7 @@ def _signed(db: Session, fed_id: str) -> list[tuple[GameWrestlerDB, ContractDB]]
     return [(w, c) for w, c in rows]
 
 
-def _real_stories(db: Session, fed: GameFederationDB, game_date: str) -> list[tuple[str, Optional[str], str]]:
+def _real_stories(db: Session, fed: GameFederationDB, game_date: str) -> list[tuple[str, str | None, str]]:
     name = _fed_label(fed)
     soon = _days_after(game_date, CONTRACT_SOON_DAYS)
     stories = []
@@ -170,7 +170,7 @@ def _real_stories(db: Session, fed: GameFederationDB, game_date: str) -> list[tu
     return stories
 
 
-def _fake_stories(db: Session, fed: GameFederationDB, style: str) -> list[tuple[str, Optional[str], str]]:
+def _fake_stories(db: Session, fed: GameFederationDB, style: str) -> list[tuple[str, str | None, str]]:
     name = _fed_label(fed)
     if style == "mark":
         return [("hype", None, f"{name} is lining up a big-name signing")]
@@ -195,8 +195,8 @@ def _post(db: Session, world_id: str, game_date: str, headline: str, body: str, 
     return item
 
 
-def _file(db: Session, world: WorldDB, r: ReporterDB, fed: GameFederationDB, kind: str, wrestler_id: Optional[str],
-          claim: str, is_true: bool, game_date: str, stance: Optional[str] = None) -> ScoopDB:
+def _file(db: Session, world: WorldDB, r: ReporterDB, fed: GameFederationDB, kind: str, wrestler_id: str | None,
+          claim: str, is_true: bool, game_date: str, stance: str | None = None) -> ScoopDB:
     scoop = ScoopDB(world_id=world.id, reporter_id=r.id, federation_id=fed.id, kind=kind,
                     subject_wrestler_id=wrestler_id, claim=claim, is_true=is_true, game_date=game_date,
                     resolves_by=_days_after(game_date, RESOLVE_DAYS), status="pending", stance=stance)
@@ -248,7 +248,7 @@ def file_scoops(db: Session, world: WorldDB, game_date: str) -> list[str]:
     return events
 
 
-def _settle(db: Session, world: WorldDB, scoop: ScoopDB, game_date: str, log_event: Callable) -> Optional[str]:
+def _settle(db: Session, world: WorldDB, scoop: ScoopDB, game_date: str, log_event: Callable) -> str | None:
     r = db.get(ReporterDB, scoop.reporter_id)
     fed = db.get(GameFederationDB, scoop.federation_id)
     if r is None or fed is None:
@@ -289,11 +289,11 @@ def _resolve_due(db: Session, world: WorldDB, game_date: str, log_event: Callabl
 # Press conferences
 # ---------------------------------------------------------------------------
 
-def _by_style(db: Session, world_id: str, style: str) -> Optional[ReporterDB]:
+def _by_style(db: Session, world_id: str, style: str) -> ReporterDB | None:
     return next((r for r in reporters(db, world_id) if r.style == style), None)
 
 
-def _main_event(db: Session, show: ShowDB) -> tuple[Optional[GameWrestlerDB], Optional[GameWrestlerDB]]:
+def _main_event(db: Session, show: ShowDB) -> tuple[GameWrestlerDB | None, GameWrestlerDB | None]:
     seg = db.query(ShowSegmentDB).join(MatchDB, MatchDB.id == ShowSegmentDB.match_id).filter(
         ShowSegmentDB.show_id == show.id, MatchDB.winner_id.isnot(None)).order_by(ShowSegmentDB.position.desc()).first()
     if seg is None:
@@ -378,14 +378,14 @@ def _voiced(db: Session, world: WorldDB, fed: GameFederationDB, show: ShowDB, qs
     return out
 
 
-def _ai_style(db: Session, fed: GameFederationDB) -> Optional[str]:
+def _ai_style(db: Session, fed: GameFederationDB) -> str | None:
     from game_service import rival_service
 
     row = rival_service.promoter(db, fed.id)
     return row.style if row is not None else None
 
 
-def _ai_pick(style: Optional[str], q: dict) -> str:
+def _ai_pick(style: str | None, q: dict) -> str:
     keys = [c["key"] for c in q["choices"] if c["key"] != "no_comment"]
     if random.random() < AI_NO_COMMENT_CHANCE:
         return "no_comment"
@@ -395,7 +395,7 @@ def _ai_pick(style: Optional[str], q: dict) -> str:
     return random.choice(keys)
 
 
-def _ai_conference(db: Session, world: WorldDB, fed: GameFederationDB, show: ShowDB, game_date: str) -> Optional[str]:
+def _ai_conference(db: Session, world: WorldDB, fed: GameFederationDB, show: ShowDB, game_date: str) -> str | None:
     """An AI promotion faces the press after its pay-per-view and answers on the spot, in character."""
     qs = _questions(db, world, fed, show)
     if not qs:
@@ -439,7 +439,7 @@ def _open_conferences(db: Session, world: WorldDB, game_date: str) -> list[str]:
     return events
 
 
-def _wrestler(db: Session, wid: Optional[str]) -> Optional[GameWrestlerDB]:
+def _wrestler(db: Session, wid: str | None) -> GameWrestlerDB | None:
     return db.get(GameWrestlerDB, wid) if wid else None
 
 
@@ -575,12 +575,12 @@ def _expire(db: Session, world: WorldDB, game_date: str) -> list[str]:
 # Leaks
 # ---------------------------------------------------------------------------
 
-def _last_leak(db: Session, world_id: str, fed_id: str) -> Optional[ScoopDB]:
+def _last_leak(db: Session, world_id: str, fed_id: str) -> ScoopDB | None:
     return db.query(ScoopDB).filter(ScoopDB.world_id == world_id, ScoopDB.federation_id == fed_id,
                                     ScoopDB.stance == "leaked").order_by(ScoopDB.game_date.desc()).first()
 
 
-def next_leak_date(db: Session, world: WorldDB, fed_id: str) -> Optional[str]:
+def next_leak_date(db: Session, world: WorldDB, fed_id: str) -> str | None:
     last = _last_leak(db, world.id, fed_id)
     if last is None:
         return None
@@ -650,7 +650,7 @@ def view(db: Session, world: WorldDB, federation_id: str) -> dict:
         return {"id": q["id"], "text": q["text"], "choices": q["choices"],
                 "reporter": r.name if r else None, "outlet": r.outlet if r else None}
 
-    def _show(sid: str) -> Optional[str]:
+    def _show(sid: str) -> str | None:
         s = db.get(ShowDB, sid)
         return s.name if s else None
 

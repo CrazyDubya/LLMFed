@@ -26,7 +26,7 @@ Settings live in ``world_config["league_clock"]``::
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -47,7 +47,7 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _parse(value: Any) -> Optional[datetime]:
+def _parse(value: Any) -> datetime | None:
     if not isinstance(value, str):
         return None
     try:
@@ -57,7 +57,7 @@ def _parse(value: Any) -> Optional[datetime]:
     return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
-def settings(world: WorldDB) -> Dict[str, Any]:
+def settings(world: WorldDB) -> dict[str, Any]:
     raw = (world.world_config or {}).get(KEY) or {}
     if not isinstance(raw, dict):
         raw = {}
@@ -76,12 +76,12 @@ def is_on(world: WorldDB) -> bool:
     return settings(world)["on"]
 
 
-def _store(world: WorldDB, value: Dict[str, Any]) -> None:
+def _store(world: WorldDB, value: dict[str, Any]) -> None:
     world.world_config = {**(world.world_config or {}), KEY: value}
 
 
 def configure(world: WorldDB, *, on: bool, every_hours: int = DEFAULT_EVERY_HOURS,
-              days: int = DEFAULT_DAYS, now: Optional[datetime] = None) -> Dict[str, Any]:
+              days: int = DEFAULT_DAYS, now: datetime | None = None) -> dict[str, Any]:
     """Turn the clock on or off. Turning it on (or changing its pace) starts the wait from now."""
     if not turn_service.is_shared(world):
         raise ValueError("The league clock is for shared worlds.")
@@ -96,7 +96,7 @@ def configure(world: WorldDB, *, on: bool, every_hours: int = DEFAULT_EVERY_HOUR
     return settings(world)
 
 
-def restart(world: WorldDB, now: Optional[datetime] = None) -> None:
+def restart(world: WorldDB, now: datetime | None = None) -> None:
     """The world just moved: the next deadline is a full wait from now."""
     current = settings(world)
     if not current["on"]:
@@ -105,7 +105,7 @@ def restart(world: WorldDB, now: Optional[datetime] = None) -> None:
     _store(world, {**current, "next_at": (now + timedelta(hours=current["every_hours"])).isoformat()})
 
 
-def due(world: WorldDB, now: Optional[datetime] = None) -> bool:
+def due(world: WorldDB, now: datetime | None = None) -> bool:
     current = settings(world)
     if not current["on"]:
         return False
@@ -113,7 +113,7 @@ def due(world: WorldDB, now: Optional[datetime] = None) -> bool:
     return deadline is None or (now or _now()) >= deadline
 
 
-def status(world: WorldDB, now: Optional[datetime] = None) -> Dict[str, Any]:
+def status(world: WorldDB, now: datetime | None = None) -> dict[str, Any]:
     current = settings(world)
     deadline = _parse(current["next_at"]) if current["on"] else None
     seconds = max(0, int((deadline - (now or _now())).total_seconds())) if deadline else None
@@ -122,7 +122,7 @@ def status(world: WorldDB, now: Optional[datetime] = None) -> Dict[str, Any]:
 
 # -- autopilot ---------------------------------------------------------------
 
-def _log(db: Session, world: WorldDB, entries: List[Dict[str, Any]]) -> None:
+def _log(db: Session, world: WorldDB, entries: list[dict[str, Any]]) -> None:
     if not entries:
         return
     row = db.query(WorldStateDB).filter_by(world_id=world.id, key=LOG_KEY).first()
@@ -134,7 +134,7 @@ def _log(db: Session, world: WorldDB, entries: List[Dict[str, Any]]) -> None:
         row.value = value
 
 
-def log_lines(db: Session, world_id: str, federation_id: str, since_tick: int, until_tick: int) -> List[str]:
+def log_lines(db: Session, world_id: str, federation_id: str, since_tick: int, until_tick: int) -> list[str]:
     """What autopilot did for one promotion between two ticks (since exclusive)."""
     row = db.query(WorldStateDB).filter_by(world_id=world_id, key=LOG_KEY).first()
     if row is None or not isinstance(row.value, list):
@@ -150,13 +150,13 @@ def _date_plus(date: str, days: int) -> str:
     return (datetime.strptime(date, "%Y-%m-%d") + timedelta(days=days)).strftime("%Y-%m-%d")
 
 
-def _covered(db: Session, world: WorldDB) -> List[PlayerDB]:
+def _covered(db: Session, world: WorldDB) -> list[PlayerDB]:
     """Promoters autopilot covers this step: everyone who hasn't marked ready."""
     ready = turn_service.ready_players(db, world) if turn_service.tick_mode(world) == turn_service.READY else {}
     return [p for p in turn_service.voters(db, world.id) if p.federation_id and p.id not in ready]
 
 
-def _fill_cards(db: Session, world: WorldDB, federation_id: str, until: str) -> List[str]:
+def _fill_cards(db: Session, world: WorldDB, federation_id: str, until: str) -> list[str]:
     from game_service import card_draft_service
     from models.game_models import ShowDB, ShowSegmentDB
 
@@ -185,7 +185,7 @@ def _fill_cards(db: Session, world: WorldDB, federation_id: str, until: str) -> 
     return lines
 
 
-def _bookable(entry: Dict[str, Any]) -> Dict[str, Any]:
+def _bookable(entry: dict[str, Any]) -> dict[str, Any]:
     if entry["kind"] == "promo":
         return {"kind": "promo", "wrestler_id": entry["wrestler_id"]}
     return {
@@ -201,7 +201,7 @@ def _bookable(entry: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _answer_requests(db: Session, world: WorldDB, federation_id: str) -> List[str]:
+def _answer_requests(db: Session, world: WorldDB, federation_id: str) -> list[str]:
     from game_service import intent_service
     from models.intent_models import WrestlerIntentDB
 
@@ -223,10 +223,10 @@ def _answer_requests(db: Session, world: WorldDB, federation_id: str) -> List[st
     return lines
 
 
-def autopilot(db: Session, world: WorldDB, days: int) -> Dict[str, List[str]]:
+def autopilot(db: Session, world: WorldDB, days: int) -> dict[str, list[str]]:
     """Cover absent promoters for the next ``days``. Returns federation_id -> lines."""
     until = _date_plus(world.current_game_date, days)
-    done: Dict[str, List[str]] = {}
+    done: dict[str, list[str]] = {}
     entries = []
     for player in _covered(db, world):
         lines = _answer_requests(db, world, player.federation_id)
@@ -240,7 +240,7 @@ def autopilot(db: Session, world: WorldDB, days: int) -> Dict[str, List[str]]:
     return done
 
 
-def run_deadline(db: Session, world: WorldDB, now: Optional[datetime] = None) -> Optional[dict]:
+def run_deadline(db: Session, world: WorldDB, now: datetime | None = None) -> dict | None:
     """If the deadline has passed: autopilot, then move the world. Returns the tick result or None.
 
     The caller holds the world lock and commits.
@@ -261,7 +261,7 @@ def run_deadline(db: Session, world: WorldDB, now: Optional[datetime] = None) ->
     return result
 
 
-def run_locked(db: Session, world: WorldDB, now: Optional[datetime] = None) -> Optional[dict]:
+def run_locked(db: Session, world: WorldDB, now: datetime | None = None) -> dict | None:
     """Run the deadline under the world lock, unless a background advance has the world.
 
     Commits on success, rolls back and re-raises on failure.
@@ -284,11 +284,11 @@ def run_locked(db: Session, world: WorldDB, now: Optional[datetime] = None) -> O
     return result
 
 
-def run_due(db: Session, now: Optional[datetime] = None) -> Dict[str, dict]:
+def run_due(db: Session, now: datetime | None = None) -> dict[str, dict]:
     """Every shared world whose deadline has passed moves on. Returns world_id -> tick result."""
     import logging
 
-    results: Dict[str, dict] = {}
+    results: dict[str, dict] = {}
     worlds = db.query(WorldDB).filter(WorldDB.is_active, WorldDB.is_multiplayer.is_(True)).all()
     for world in worlds:
         if not due(world, now):
