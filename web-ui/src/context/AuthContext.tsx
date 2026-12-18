@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
-import { api, ApiError, type User } from '../api/client';
+import { api, ApiError, subscribeAuthEvents, type User } from '../api/client';
 
 type Session =
   | { status: 'signedOut'; token: null }
@@ -24,23 +24,47 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return token ? { status: 'checking', token } : { status: 'signedOut', token: null };
   });
 
+  useEffect(() => subscribeAuthEvents({
+    onTokensRefreshed: ({ access_token }) => {
+      setSession(current => {
+        if (current.status === 'signedOut' || current.token === access_token) return current;
+        return { ...current, token: access_token };
+      });
+    },
+    onAuthFailure: () => {
+      localStorage.removeItem('token');
+      localStorage.removeItem('refresh_token');
+      setSession({ status: 'signedOut', token: null });
+    },
+  }), []);
+
   useEffect(() => {
     if (session.status !== 'checking') return;
-    const { token } = session;
     const controller = new AbortController();
     api.getMe(controller.signal).then(user => {
-      if (!controller.signal.aborted) setSession({ status: 'signedIn', token, user });
+      if (!controller.signal.aborted) {
+        setSession(current => {
+          if (current.status === 'signedOut') return current;
+          const activeToken = localStorage.getItem('token') ?? current.token;
+          return activeToken
+            ? { status: 'signedIn', token: activeToken, user }
+            : { status: 'signedOut', token: null };
+        });
+      }
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
       if (error instanceof ApiError && error.status === 401) {
         localStorage.removeItem('token');
+        localStorage.removeItem('refresh_token');
         setSession({ status: 'signedOut', token: null });
       } else {
-        setSession({ status: 'unavailable', token });
+        setSession(current => current.status === 'checking'
+          ? { status: 'unavailable', token: current.token }
+          : current);
       }
     });
     return () => controller.abort();
-  }, [session]);
+  }, [session.status]);
 
   const retrySessionCheck = () => {
     setSession(current => current.status === 'unavailable'
@@ -48,8 +72,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       : current);
   };
 
-  const signIn = ({ access_token: token, user }: { access_token: string; user: User }) => {
+  const signIn = ({
+    access_token: token,
+    refresh_token: refreshToken,
+    user,
+  }: { access_token: string; refresh_token?: string; user: User }) => {
     localStorage.setItem('token', token);
+    if (refreshToken) {
+      localStorage.setItem('refresh_token', refreshToken);
+    } else {
+      localStorage.removeItem('refresh_token');
+    }
     setSession({ status: 'signedIn', token, user });
   };
 
@@ -63,6 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = () => {
     localStorage.removeItem('token');
+    localStorage.removeItem('refresh_token');
     setSession({ status: 'signedOut', token: null });
   };
 

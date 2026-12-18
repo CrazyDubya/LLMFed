@@ -2109,12 +2109,116 @@ export class ApiError extends Error {
   }
 }
 
-function getToken(): string | null {
-  return localStorage.getItem('token');
+const TOKEN_KEY = 'token';
+const REFRESH_TOKEN_KEY = 'refresh_token';
+const AUTH_NO_REFRESH_PATHS = new Set([
+  `${API_BASE}/auth/login`,
+  `${API_BASE}/auth/register`,
+  `${API_BASE}/auth/refresh`,
+]);
+
+export interface TokenPair {
+  access_token: string;
+  refresh_token: string;
+  token_type?: string;
 }
 
-async function requestJson<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = getToken();
+export interface AuthSessionCallbacks {
+  onTokensRefreshed?: (tokens: { access_token: string; refresh_token: string }) => void;
+  onAuthFailure?: () => void;
+}
+
+const authListeners = new Set<AuthSessionCallbacks>();
+
+export function subscribeAuthEvents(callbacks: AuthSessionCallbacks): () => void {
+  authListeners.add(callbacks);
+  return () => {
+    authListeners.delete(callbacks);
+  };
+}
+
+function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+function getRefreshToken(): string | null {
+  return localStorage.getItem(REFRESH_TOKEN_KEY);
+}
+
+function saveAuthTokens(accessToken: string, refreshToken: string): void {
+  if (typeof localStorage.setItem === 'function') {
+    localStorage.setItem(TOKEN_KEY, accessToken);
+    localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+  }
+}
+
+function clearAuthTokens(): void {
+  if (typeof localStorage.removeItem === 'function') {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(REFRESH_TOKEN_KEY);
+  }
+}
+
+function notifyTokensRefreshed(tokens: { access_token: string; refresh_token: string }): void {
+  for (const listener of authListeners) {
+    listener.onTokensRefreshed?.(tokens);
+  }
+}
+
+function notifyAuthFailure(): void {
+  for (const listener of authListeners) {
+    listener.onAuthFailure?.();
+  }
+}
+
+let inFlightRefresh: Promise<string | null> | null = null;
+
+async function refreshAccessToken(refreshToken: string): Promise<string | null> {
+  if (inFlightRefresh) return inFlightRefresh;
+
+  inFlightRefresh = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      if (!res.ok) {
+        clearAuthTokens();
+        notifyAuthFailure();
+        return null;
+      }
+      const data: Partial<TokenPair> | null = await res.json().catch(() => null);
+      if (!data?.access_token || !data?.refresh_token) {
+        clearAuthTokens();
+        notifyAuthFailure();
+        return null;
+      }
+      saveAuthTokens(data.access_token, data.refresh_token);
+      notifyTokensRefreshed({
+        access_token: data.access_token,
+        refresh_token: data.refresh_token,
+      });
+      return data.access_token;
+    } catch {
+      clearAuthTokens();
+      notifyAuthFailure();
+      return null;
+    }
+  })().finally(() => {
+    inFlightRefresh = null;
+  });
+
+  return inFlightRefresh;
+}
+
+async function requestJson<T>(
+  path: string,
+  options: RequestInit = {},
+  isRetry = false,
+  tokenOverride?: string,
+): Promise<T> {
+  const token = tokenOverride ?? getToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string> || {}),
@@ -2124,6 +2228,31 @@ async function requestJson<T>(path: string, options: RequestInit = {}): Promise<
   }
 
   const res = await fetch(path, { ...options, headers });
+
+  if (res.status === 401) {
+    const pathname = path.split('?')[0];
+    if (!AUTH_NO_REFRESH_PATHS.has(pathname)) {
+      if (!isRetry) {
+        const latestToken = getToken();
+        if (latestToken && token && latestToken !== token) {
+          return requestJson<T>(path, options, true, latestToken);
+        }
+        const refreshToken = getRefreshToken();
+        if (refreshToken) {
+          const newToken = await refreshAccessToken(refreshToken);
+          if (newToken) {
+            return requestJson<T>(path, options, true, newToken);
+          }
+        } else {
+          clearAuthTokens();
+          notifyAuthFailure();
+        }
+      } else {
+        clearAuthTokens();
+        notifyAuthFailure();
+      }
+    }
+  }
 
   if (!res.ok) {
     const body: { detail?: unknown; message?: unknown } | null = await res.json().catch(() => null);
@@ -2148,16 +2277,27 @@ export type AngleKind = 'backstage' | 'interview' | 'attack';
 
 export const api = {
   register: (data: { email: string; username: string; password: string; display_name?: string }) =>
-    request<{ access_token: string; user: User }>('/auth/register', {
+    request<{ access_token: string; refresh_token: string; user: User }>('/auth/register', {
       method: 'POST', body: JSON.stringify(data),
     }),
 
   login: (data: { username: string; password: string }) =>
-    request<{ access_token: string; user: User }>('/auth/login', {
+    request<{ access_token: string; refresh_token: string; user: User }>('/auth/login', {
       method: 'POST', body: JSON.stringify(data),
     }),
 
+  refreshToken: (refreshToken: string) =>
+    request<{ access_token: string; refresh_token: string; token_type: string }>('/auth/refresh', {
+      method: 'POST', body: JSON.stringify({ refresh_token: refreshToken }),
+    }),
+
   getMe: (signal?: AbortSignal) => request<User>('/auth/me', { signal }),
+
+  generateApiKey: () =>
+    request<{ api_key: string; message: string }>('/auth/api-key', { method: 'POST' }),
+
+  revokeApiKey: () =>
+    request<{ message: string }>('/auth/api-key', { method: 'DELETE' }),
 
   // Worlds
   createNewGame: (data: {

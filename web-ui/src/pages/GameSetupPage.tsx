@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -7,17 +7,18 @@ import { api, type Player, type PlayerOptions } from '../api/client';
 import InviteJoin from '../components/InviteJoin';
 import WorldStartPicker, { type WorldStart } from '../components/WorldStartPicker';
 import { HISTORY_CHOICES } from '../utils/history';
-import { EmptyState, Tabs, tabPanelProps } from '../components/ui';
+import { ConfirmButton, EmptyState, Tabs, tabPanelProps } from '../components/ui';
 import { inviteCodeFrom } from '../utils/inviteLink';
 import { getErrorMessage } from '../utils/errors';
 
-type SetupSection = 'continue' | 'new' | 'join' | 'watch';
+type SetupSection = 'continue' | 'new' | 'join' | 'watch' | 'account';
 
 const SECTIONS: ReadonlyArray<{ key: SetupSection; label: string }> = [
   { key: 'continue', label: 'Continue' },
   { key: 'new', label: 'New world' },
   { key: 'join', label: 'Join' },
   { key: 'watch', label: 'Watch' },
+  { key: 'account', label: 'Account' },
 ];
 
 /** Paste an invite link or code, then see which world it opens and join or watch it. */
@@ -56,6 +57,122 @@ function InviteLookup({ purpose }: { purpose: 'join' | 'watch' }) {
       </form>
       {code && <InviteJoin key={code} code={code} />}
     </div>
+  );
+}
+
+/** Generate, copy once, or revoke the signed-in user's personal API key. */
+function AccountApiKeyPanel() {
+  const [generatedKey, setGeneratedKey] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
+  const [error, setError] = useState('');
+  const [generating, setGenerating] = useState(false);
+  const [revoking, setRevoking] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
+
+  const handleGenerate = async () => {
+    setGenerating(true);
+    setError('');
+    setStatusMessage('');
+    setCopied(false);
+    try {
+      const res = await api.generateApiKey();
+      setGeneratedKey(res.api_key);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleCopy = async () => {
+    if (!generatedKey) return;
+    try {
+      await navigator.clipboard?.writeText(generatedKey);
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  };
+
+  const handleRevoke = async () => {
+    setRevoking(true);
+    setError('');
+    setStatusMessage('');
+    setCopied(false);
+    try {
+      const res = await api.revokeApiKey();
+      setGeneratedKey(null);
+      setStatusMessage(res.message || 'API key revoked.');
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setRevoking(false);
+    }
+  };
+
+  const busy = generating || revoking;
+
+  return (
+    <section aria-labelledby="api-key-heading" className="bg-panel rounded-lg p-6 sm:p-8 border border-gray-800 mb-6">
+      <h2 id="api-key-heading" className="text-2xl text-white">Personal API Key</h2>
+      <p className="mt-2 text-sm text-gray-400">
+        Use a personal API key to authenticate CLI tools and bot scripts.
+      </p>
+
+      {generatedKey && (
+        <div className="mt-6">
+          <div className="bg-inset border border-line p-4 flex items-center justify-between gap-4">
+            <code className="min-w-0 flex-1 font-mono text-sm text-white truncate select-all">
+              {generatedKey}
+            </code>
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="shrink-0 px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold uppercase tracking-wide rounded transition-colors"
+            >
+              {copied ? 'Copied' : 'Copy Key'}
+            </button>
+          </div>
+          <p className="mt-2.5 text-xs text-amber-300">
+            Save this key now. It will not be shown again.
+          </p>
+        </div>
+      )}
+
+      {statusMessage && (
+        <p role="status" className="mt-4 text-sm text-gray-300">{statusMessage}</p>
+      )}
+
+      {error && (
+        <p role="alert" className="mt-4 text-sm text-red-400">{error}</p>
+      )}
+
+      <div className="mt-8 pt-6 border-t border-gray-800 flex flex-wrap items-center justify-between gap-4">
+        <button
+          type="button"
+          onClick={handleGenerate}
+          disabled={busy}
+          className="px-5 py-2.5 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white text-xs font-semibold uppercase tracking-wide rounded transition-colors"
+        >
+          {generating ? 'Generating...' : 'Generate API Key'}
+        </button>
+        <ConfirmButton
+          label={revoking ? 'Revoking...' : 'Revoke Key'}
+          question="Revoke your current API key? Any CLI or bot using it will stop working."
+          confirmLabel="Revoke Key"
+          onConfirm={handleRevoke}
+          disabled={busy}
+          className="px-5 py-2.5 bg-transparent border border-gray-700 hover:border-red-500 text-gray-300 hover:text-red-400 disabled:opacity-50 text-xs font-semibold uppercase tracking-wide rounded transition-colors"
+        />
+      </div>
+    </section>
   );
 }
 
@@ -353,6 +470,8 @@ export default function GameSetupPage() {
             <InviteLookup purpose="watch" />
           </section>
         )}
+
+        {current === 'account' && <AccountApiKeyPanel />}
 
         {/* World Name */}
         {current === 'new' && (
