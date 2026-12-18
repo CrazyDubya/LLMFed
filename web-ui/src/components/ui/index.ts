@@ -8,3 +8,18 @@ export { Skeleton } from './Skeleton';
 export { CheckboxList, type CheckboxOption, type CheckboxListProps } from './CheckboxList';
 export { cx } from './cx';
 export { ConfirmButton, type ConfirmButtonProps } from './ConfirmButton';
+export {
+  DataTable,
+  TableHead,
+  TableBody,
+  ColHeader,
+  RowHeader,
+  TableCell,
+  type DataTableProps,
+  type TableHeadProps,
+  type TableBodyProps,
+  type ColHeaderProps,
+  type RowHeaderProps,
+  type TableCellProps,
+  type TableAlign,
+} from './DataTable';

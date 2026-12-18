@@ -208,10 +208,14 @@ it('keeps all roster columns in a horizontally scrollable region', async () => {
 
   const region = screen.getByRole('region', { name: 'Roster' });
   expect(region.classList.contains('overflow-x-auto')).toBe(true);
-  const table = within(region).getByRole('table');
-  expect(within(table).getAllByRole('columnheader').map(header => header.textContent)).toEqual([
+  const table = within(region).getByRole('table', { name: 'Roster' });
+  const colHeaders = within(table).getAllByRole('columnheader');
+  expect(colHeaders.map(header => header.textContent)).toEqual([
     'Name', 'Alignment', 'Faction', 'Manager', 'Popularity', 'Condition', 'Status',
   ]);
+  expect(colHeaders.every(header => header.getAttribute('scope') === 'col')).toBe(true);
+  const rowHeader = within(table).getByRole('rowheader', { name: 'Ivy Steele' });
+  expect(rowHeader.getAttribute('scope')).toBe('row');
 });
 
 it.each([
@@ -717,6 +721,16 @@ it('stars a free agent, shows a rival signing after reload, and removes the unav
   window.history.replaceState(null, '', '/promoter');
   const dashboard = render(<App />);
   fireEvent.click(await screen.findByRole('link', { name: 'Free Agents (1)' }));
+
+  const freeAgentsTable = screen.getByRole('table', { name: 'Free agents' });
+  const freeAgentCols = within(freeAgentsTable).getAllByRole('columnheader');
+  expect(freeAgentCols.map(header => header.textContent)).toEqual([
+    'Name', 'Alignment', 'Popularity', 'Condition', 'Action',
+  ]);
+  expect(freeAgentCols.every(header => header.getAttribute('scope') === 'col')).toBe(true);
+  expect(freeAgentCols[3].className).toContain('sm:table-cell');
+  const novaRowHeader = within(freeAgentsTable).getByRole('rowheader', { name: 'Nova Reyes' });
+  expect(novaRowHeader.getAttribute('scope')).toBe('row');
 
   const boardRegion = () => within(screen.getByRole('region', { name: 'Scouting shortlist' }));
   const star = screen.getByRole('button', { name: 'Star Nova Reyes' }) as HTMLButtonElement;

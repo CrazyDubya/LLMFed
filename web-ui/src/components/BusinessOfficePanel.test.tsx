@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type BusinessOffice } from '../api/client';
 import BusinessOfficePanel from './BusinessOfficePanel';
@@ -58,8 +58,17 @@ it('shows the deal, sponsors and last week\'s books', async () => {
 
   expect((await screen.findByTestId('tv-contract')).textContent).toContain('WaveSport pays $22,000 a week');
   expect(screen.getByText('Sunny Valley Cereal: Pulled out after a hardcore match at Carnage.')).toBeDefined();
-  expect(screen.getByText('$23,000')).toBeDefined();
-  expect(screen.queryByRole('cell', { name: 'Production' })).toBeNull();  // a zero line is left off
+  const books = screen.getByRole('table', { name: "Last week's books" });
+  const colHeaders = within(books).getAllByRole('columnheader');
+  expect(colHeaders.map(h => h.textContent)).toEqual(['Line item', 'Amount']);
+  expect(colHeaders.every(h => h.getAttribute('scope') === 'col')).toBe(true);
+  const rowHeaders = within(books).getAllByRole('rowheader');
+  expect(rowHeaders.map(h => h.textContent)).toEqual([
+    'TV deal', 'Shows (gate, PPV, merch)', 'Sponsors', 'Salaries', 'Running costs', 'Net for the week to 2026-01-04',
+  ]);
+  expect(rowHeaders.every(h => h.getAttribute('scope') === 'row')).toBe(true);
+  expect(within(books).getByRole('cell', { name: '$23,000' })).toBeDefined();
+  expect(within(books).queryByRole('rowheader', { name: 'Production' })).toBeNull();  // a zero line is left off
   fireEvent.click(screen.getByRole('button', { name: 'Sign' }));
   await waitFor(() => expect(sponsor).toHaveBeenCalledWith('f', 's1', 'accept'));
 });

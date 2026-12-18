@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { AlignmentBadge, Button, Card, CheckboxList, ConfirmButton, EmptyState, Field, HeatBar, RoleBadge, Skeleton, Tabs, tabPanelProps } from '.';
+import {
+  AlignmentBadge, Button, Card, CheckboxList, ColHeader, ConfirmButton, DataTable, EmptyState, Field, HeatBar,
+  RoleBadge, RowHeader, Skeleton, TableBody, TableCell, TableHead, Tabs, tabPanelProps,
+} from '.';
 
 afterEach(cleanup);
 
@@ -164,4 +167,64 @@ it('ConfirmButton asks first, focuses Cancel, and goes ahead only on the second 
   fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]);
   expect(onConfirm).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('group', { name: 'Confirm' })).toBeNull();
+});
+
+it('DataTable renders accessible names via caption, aria-label, and aria-labelledby with semantic headers', () => {
+  render(
+    <>
+      <DataTable caption="Weekly books" captionHidden>
+        <TableHead>
+          <tr>
+            <ColHeader>Line item</ColHeader>
+            <ColHeader align="right">Amount</ColHeader>
+          </tr>
+        </TableHead>
+        <TableBody>
+          <tr>
+            <RowHeader>TV deal</RowHeader>
+            <TableCell align="right">$22,000</TableCell>
+          </tr>
+        </TableBody>
+      </DataTable>
+      <DataTable aria-label="Roster">
+        <TableBody>
+          <tr>
+            <RowHeader className="font-semibold">Ivy Steele</RowHeader>
+            <TableCell>Face</TableCell>
+          </tr>
+        </TableBody>
+      </DataTable>
+      <h2 id="standings-title">Standings</h2>
+      <DataTable aria-labelledby="standings-title">
+        <TableBody>
+          <tr>
+            <RowHeader>SW</RowHeader>
+            <TableCell>41.3%</TableCell>
+          </tr>
+        </TableBody>
+      </DataTable>
+    </>,
+  );
+
+  const books = screen.getByRole('table', { name: 'Weekly books' });
+  const caption = books.querySelector('caption');
+  expect(caption?.className).toContain('sr-only');
+  const colHeaders = within(books).getAllByRole('columnheader');
+  expect(colHeaders.map(h => h.textContent)).toEqual(['Line item', 'Amount']);
+  expect(colHeaders.every(h => h.getAttribute('scope') === 'col')).toBe(true);
+  expect(colHeaders[1].className).toContain('text-right');
+  expect(colHeaders[1].className).not.toContain('text-left');
+
+  const rowHeader = within(books).getByRole('rowheader', { name: 'TV deal' });
+  expect(rowHeader.getAttribute('scope')).toBe('row');
+  expect(rowHeader.className).toContain('text-left');
+  expect(rowHeader.className).toContain('font-normal');
+  expect(within(books).getByRole('cell', { name: '$22,000' }).className).toContain('text-right');
+
+  const roster = screen.getByRole('table', { name: 'Roster' });
+  const ivy = within(roster).getByRole('rowheader', { name: 'Ivy Steele' });
+  expect(ivy.className).toContain('font-semibold');
+  expect(ivy.className).not.toContain('font-normal');
+
+  expect(screen.getByRole('table', { name: 'Standings' })).toBeTruthy();
 });
