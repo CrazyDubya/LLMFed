@@ -15,6 +15,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Callable, Iterable, Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from models.game_models import (
@@ -67,6 +68,40 @@ def _fresh(db: Session, wrestler: GameWrestlerDB, game_date: Optional[str]) -> b
     return timedelta(0) <= age <= timedelta(days=FRESH_GIMMICK_DAYS)
 
 
+def _fresh_wrestler_ids(db: Session, wrestlers: Iterable[GameWrestlerDB], game_date: Optional[str]) -> set[str]:
+    """Batch version of _fresh: IDs of wrestlers repackaged within FRESH_GIMMICK_DAYS."""
+    if not game_date:
+        return set()
+    try:
+        current_date = date.fromisoformat(game_date)
+    except ValueError:
+        return set()
+    candidate_ids = [w.id for w in wrestlers if (w.gimmick_changes or 0) > 0]
+    if not candidate_ids:
+        return set()
+    rows = (
+        db.query(GimmickHistoryDB.wrestler_id, func.max(GimmickHistoryDB.start_date))
+        .filter(
+            GimmickHistoryDB.wrestler_id.in_(candidate_ids),
+            GimmickHistoryDB.is_active.is_(True),
+        )
+        .group_by(GimmickHistoryDB.wrestler_id)
+        .all()
+    )
+    fresh_ids: set[str] = set()
+    max_age = timedelta(days=FRESH_GIMMICK_DAYS)
+    for wrestler_id, start_date in rows:
+        if not start_date:
+            continue
+        try:
+            age = current_date - date.fromisoformat(start_date)
+        except ValueError:
+            continue
+        if timedelta(0) <= age <= max_age:
+            fresh_ids.add(wrestler_id)
+    return fresh_ids
+
+
 def appeal(wrestler: GameWrestlerDB, *, fresh: bool = False, champion: bool = False,
            worked: bool = False) -> float:
     """How much merch this wrestler moves, relative to the rest of the roster."""
@@ -115,32 +150,55 @@ def after_show(db: Session, fed: GameFederationDB, game_date: str, merch_total: 
     champions = {c.current_holder_id for c in db.query(ChampionshipDB.current_holder_id).filter(
         ChampionshipDB.federation_id == fed.id, ChampionshipDB.is_active.is_(True),
         ChampionshipDB.current_holder_id.isnot(None))}
-    weights = [(contract, w, appeal(w, fresh=_fresh(db, w, game_date), champion=w.id in champions,
+    fresh_ids = _fresh_wrestler_ids(db, (w for _, w in roster), game_date)
+    weights = [(contract, w, appeal(w, fresh=w.id in fresh_ids, champion=w.id in champions,
                                     worked=w.id in worked)) for contract, w in roster]
     total_weight = sum(weight for _, _, weight in weights)
     if total_weight <= 0:
         return 0.0
     month = month_of(game_date)
+    roster_ids = [w.id for _, w, _ in weights]
+    existing_rows = {
+        row.wrestler_id: row
+        for row in db.query(MerchSalesDB).filter(
+            MerchSalesDB.federation_id == fed.id,
+            MerchSalesDB.month == month,
+            MerchSalesDB.wrestler_id.in_(roster_ids),
+        ).all()
+    }
+    new_rows: list[MerchSalesDB] = []
     total_cut = 0.0
     for contract, w, weight in weights:
         revenue = merch_total * weight / total_weight
         split = contract.merchandise_split if contract.merchandise_split is not None else DEFAULT_SPLIT
         cut = revenue * max(0.0, min(1.0, split))
-        row = _row(db, fed, w.id, month)
+        row = existing_rows.get(w.id)
+        if row is None:
+            row = MerchSalesDB(
+                world_id=fed.world_id,
+                federation_id=fed.id,
+                wrestler_id=w.id,
+                month=month,
+                revenue=0.0,
+                cut=0.0,
+                shows=0,
+            )
+            existing_rows[w.id] = row
+            new_rows.append(row)
         row.revenue = round((row.revenue or 0.0) + revenue, 2)
         row.cut = round((row.cut or 0.0) + cut, 2)
         if w.id in worked:
             row.shows = (row.shows or 0) + 1
         total_cut += cut
+    if new_rows:
+        db.add_all(new_rows)
     db.flush()
     return round(total_cut, 2)
 
 
-def sellers(db: Session, federation_id: str, months: list[str]) -> list[dict]:
-    """The promotion's sellers over these months, best first."""
+def _rank_sellers(db: Session, rows: Iterable[MerchSalesDB]) -> list[dict]:
     totals: dict[str, dict] = {}
-    for row in db.query(MerchSalesDB).filter(MerchSalesDB.federation_id == federation_id,
-                                             MerchSalesDB.month.in_(months)).all():
+    for row in rows:
         t = totals.setdefault(row.wrestler_id, {"wrestler_id": row.wrestler_id, "revenue": 0.0, "cut": 0.0,
                                                 "shows": 0})
         t["revenue"] += row.revenue or 0.0
@@ -155,6 +213,15 @@ def sellers(db: Session, federation_id: str, months: list[str]) -> list[dict]:
                  revenue=round(t["revenue"], 2), cut=round(t["cut"], 2),
                  share=round(t["revenue"] / grand, 3))
     return ranked
+
+
+def sellers(db: Session, federation_id: str, months: list[str]) -> list[dict]:
+    """The promotion's sellers over these months, best first."""
+    rows = db.query(MerchSalesDB).filter(
+        MerchSalesDB.federation_id == federation_id,
+        MerchSalesDB.month.in_(months),
+    ).all()
+    return _rank_sellers(db, rows)
 
 
 def seller_rank(db: Session, federation_id: str, wrestler_id: str, game_date: str) -> Optional[int]:
@@ -177,15 +244,19 @@ def report(db: Session, fed: GameFederationDB, game_date: str) -> dict:
     """The promotion's merch page: this month and the last three, with each wrestler's cut."""
     this_month = month_of(game_date)
     window = _months_back(game_date, RENEWAL_WINDOW_MONTHS)
-    recent = sellers(db, fed.id, window)
-    month_rows = sellers(db, fed.id, [this_month])
+    rows = db.query(MerchSalesDB).filter(
+        MerchSalesDB.federation_id == fed.id,
+        MerchSalesDB.month.in_(window),
+    ).all()
+    recent = _rank_sellers(db, rows)
+    month_rows = [row for row in rows if row.month == this_month]
     return {
         "federation_id": fed.id,
         "month": this_month,
         "months": window,
         "this_month": {
-            "revenue": round(sum(t["revenue"] for t in month_rows), 2),
-            "paid_to_talent": round(sum(t["cut"] for t in month_rows), 2),
+            "revenue": round(sum(round(row.revenue or 0.0, 2) for row in month_rows), 2),
+            "paid_to_talent": round(sum(round(row.cut or 0.0, 2) for row in month_rows), 2),
         },
         "top_sellers": recent[:10],
         "renewal_bonus": {str(k): v for k, v in RENEWAL_ASK_BONUS.items()},
