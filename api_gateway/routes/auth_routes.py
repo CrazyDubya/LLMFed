@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
+from starlette.concurrency import run_in_threadpool
 
 from agent_service.database import get_db
 from api_gateway.security import (
@@ -37,10 +38,11 @@ def _handle_value_error(e: ValueError):
 async def api_register(data: UserRegister, db: AsyncSession = Depends(get_db)):
     """Register a new user account."""
     try:
+        password_hash = await run_in_threadpool(get_password_hash, data.password)
         user = UserDB(
             email=data.email,
             username=data.username,
-            password_hash=get_password_hash(data.password),
+            password_hash=password_hash,
             display_name=data.display_name or data.username,
         )
         db.add(user)
@@ -63,7 +65,7 @@ async def api_login(data: UserLogin, db: AsyncSession = Depends(get_db)):
     try:
         result = await db.execute(select(UserDB).where(UserDB.username == data.username))
         user = result.scalar_one_or_none()
-        if user is None or not verify_password(data.password, user.password_hash):
+        if user is None or not await run_in_threadpool(verify_password, data.password, user.password_hash):
             raise ValueError("Invalid username or password")
         if not user.is_active:
             raise ValueError("Account is disabled")

@@ -172,6 +172,21 @@ def api_get_advance(
     return job.to_dict() if job else None
 
 
+def _stop(db: Session, world_id: str, user: TokenData) -> advance_jobs.AdvanceJob:
+    world, player = _world_and_player(db, world_id, user)
+    running = advance_jobs.current(world_id)
+    if running is None or running.status != advance_jobs.RUNNING:
+        raise HTTPException(status_code=409, detail="Nothing is advancing.")
+    allowed = (
+        user.role == "admin"
+        or running.started_by == user.user_id
+        or (player is not None and turn_service.may_advance(world, user.user_id))
+    )
+    if not allowed:
+        raise HTTPException(status_code=403, detail="Only whoever started the advance, or the host, can stop it.")
+    return advance_jobs.request_stop(world_id) or running
+
+
 @router.post("/worlds/{world_id}/advance/stop", response_model=AdvanceJobResponse)
 async def api_stop_advance(
     world_id: str,
@@ -179,17 +194,6 @@ async def api_stop_advance(
     db: Session = Depends(get_db_sync),
 ):
     """Stop the running advance after the day it's on. Whoever started it, or the host."""
-    world, player = _world_and_player(db, world_id, current_user)
-    running = advance_jobs.current(world_id)
-    if running is None or running.status != advance_jobs.RUNNING:
-        raise HTTPException(status_code=409, detail="Nothing is advancing.")
-    allowed = (
-        current_user.role == "admin"
-        or running.started_by == current_user.user_id
-        or (player is not None and turn_service.may_advance(world, current_user.user_id))
-    )
-    if not allowed:
-        raise HTTPException(status_code=403, detail="Only whoever started the advance, or the host, can stop it.")
-    job = advance_jobs.request_stop(world_id) or running
+    job = await run_in_threadpool(_stop, db, world_id, current_user)
     await _publish(job)
     return job.to_dict()
