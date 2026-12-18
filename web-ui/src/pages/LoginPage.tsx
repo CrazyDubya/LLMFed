@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { getErrorMessage } from '../utils/errors';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { Field, inputClass } from '../components/ui';
 
 /** Only same-site paths, so a crafted link can't send someone elsewhere after sign-in. */
 function returnPath(state: unknown): string {
@@ -20,6 +21,11 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+
+  const switchMode = (registerMode: boolean) => {
+    setIsRegister(registerMode);
+    setError('');
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -45,15 +51,19 @@ export default function LoginPage() {
         </div>
 
         <div className="bg-panel rounded-lg p-6 border border-gray-800">
-          <div className="flex mb-6">
+          <div role="group" aria-label="Authentication mode" className="flex mb-6">
             <button
-              onClick={() => setIsRegister(false)}
+              type="button"
+              aria-pressed={!isRegister}
+              onClick={() => switchMode(false)}
               className={`flex-1 py-2 text-center rounded-l ${!isRegister ? 'bg-amber-600 text-white' : 'bg-gray-800 text-gray-400'}`}
             >
               Login
             </button>
             <button
-              onClick={() => setIsRegister(true)}
+              type="button"
+              aria-pressed={isRegister}
+              onClick={() => switchMode(true)}
               className={`flex-1 py-2 text-center rounded-r ${isRegister ? 'bg-amber-600 text-white' : 'bg-gray-800 text-gray-400'}`}
             >
               Register
@@ -62,34 +72,40 @@ export default function LoginPage() {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             {isRegister && (
+              <Field label="Email">
+                <input
+                  type="email"
+                  autoComplete="email"
+                  placeholder="Email"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  className={inputClass}
+                  required
+                />
+              </Field>
+            )}
+            <Field label="Username">
               <input
-                type="email"
-                aria-label="Email"
-                placeholder="Email"
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                className="w-full p-3 bg-surface border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+                type="text"
+                autoComplete="username"
+                placeholder="Username"
+                value={username}
+                onChange={e => setUsername(e.target.value)}
+                className={inputClass}
                 required
               />
-            )}
-            <input
-              type="text"
-              aria-label="Username"
-                placeholder="Username"
-              value={username}
-              onChange={e => setUsername(e.target.value)}
-              className="w-full p-3 bg-surface border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
-              required
-            />
-            <input
-              type="password"
-              aria-label="Password"
+            </Field>
+            <Field label="Password">
+              <input
+                type="password"
+                autoComplete={isRegister ? 'new-password' : 'current-password'}
                 placeholder="Password"
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              className="w-full p-3 bg-surface border border-gray-700 rounded text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
-              required
-            />
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                className={inputClass}
+                required
+              />
+            </Field>
             {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
             <button
               type="submit"
