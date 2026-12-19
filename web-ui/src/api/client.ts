@@ -275,6 +275,24 @@ export interface Achievements {
   achievements: Achievement[];
 }
 
+export type SearchKind = 'wrestler' | 'promotion' | 'title' | 'show' | 'storyline' | 'stable';
+
+export interface SearchResult {
+  kind: SearchKind;
+  id: string;
+  label: string;
+  detail: string | null;
+  path: string | null;
+}
+
+export interface WorldSearch {
+  world_id: string;
+  query: string;
+  results: SearchResult[];
+  kinds: SearchKind[];
+  hint: string | null;
+}
+
 export interface Celebrity {
   key: string;
   name: string;
@@ -2848,6 +2866,9 @@ export const api = {
 
   getAchievements: (federationId: string, signal?: AbortSignal) =>
     request<Achievements>(`/federations/${encodeURIComponent(federationId)}/achievements`, { signal }),
+
+  searchWorld: (worldId: string, q: string, signal?: AbortSignal) =>
+    request<WorldSearch>(`/worlds/${encodeURIComponent(worldId)}/search?q=${encodeURIComponent(q)}`, { signal }),
 
   getCelebrityOptions: (showId: string, signal?: AbortSignal) =>
     request<CelebrityOptions>(`/shows/${encodeURIComponent(showId)}/celebrity`, { signal }),
