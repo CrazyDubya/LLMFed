@@ -211,6 +211,9 @@ async def client(tmp_path, monkeypatch):
         s.add_all([fed, *wrestlers])
         s.flush()
         s.add_all(WrestlerStatsDB(wrestler_id=w.id) for w in wrestlers)
+        # Booked wrestlers work for the promotion, as a real card needs.
+        s.add_all(ContractDB(world_id=world.id, federation_id=fed.id, wrestler_id=w.id, start_date="2026-01-01")
+                  for w in wrestlers)
         show = ShowDB(world_id=world.id, federation_id=fed.id, name="Show", game_date="2026-01-05")
         s.add_all([show, PlayerDB(user_id=user.id, world_id=world.id, player_type="promoter", federation_id=fed.id)])
         s.flush()
