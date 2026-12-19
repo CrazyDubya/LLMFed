@@ -258,6 +258,37 @@ export interface BriefcaseCashInShow {
   is_live: boolean;
 }
 
+export interface Celebrity {
+  key: string;
+  name: string;
+  known_for: string;
+  fame: number;
+  fee: number;
+  athlete: boolean;
+  risk: number;
+}
+
+export interface CelebrityBooking {
+  id: string;
+  show_id: string;
+  celebrity: string;
+  name: string | null;
+  known_for: string | null;
+  role: string;
+  role_label: string | null;
+  fee: number;
+  status: 'booked' | 'appeared' | 'canceled';
+  outcome: { line: string; botched: boolean; attendance_added: number } | null;
+}
+
+export interface CelebrityOptions {
+  show_id: string;
+  booked: CelebrityBooking | null;
+  pool: Celebrity[];
+  roles: { key: string; label: string }[];
+  fatigued: boolean;
+}
+
 export interface VignetteRun {
   id: string;
   wrestler_id: string;
@@ -2797,6 +2828,16 @@ export const api = {
 
   getWrestlerPage: (wrestlerId: string, signal?: AbortSignal) =>
     request<WrestlerPage>(`/wrestlers/${encodeURIComponent(wrestlerId)}/page`, { signal }),
+
+  getCelebrityOptions: (showId: string, signal?: AbortSignal) =>
+    request<CelebrityOptions>(`/shows/${encodeURIComponent(showId)}/celebrity`, { signal }),
+
+  bookCelebrity: (showId: string, celebrity: string, role: string) =>
+    request<CelebrityBooking>(`/shows/${encodeURIComponent(showId)}/celebrity`,
+      { method: 'POST', body: JSON.stringify({ celebrity, role }) }),
+
+  cancelCelebrity: (showId: string) =>
+    request<CelebrityBooking>(`/shows/${encodeURIComponent(showId)}/celebrity`, { method: 'DELETE' }),
 
   getVignettes: (federationId: string, signal?: AbortSignal) =>
     request<VignetteListing>(`/federations/${encodeURIComponent(federationId)}/vignettes`, { signal }),
