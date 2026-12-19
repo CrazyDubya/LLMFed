@@ -253,6 +253,7 @@ class WorldTicker:
         self._safe_tick("Press", lambda: self._press_tick(new_date))
         self._safe_tick("Surprises", lambda: self._surprise_tick(new_date))
         self._safe_tick("Hype packages", lambda: self._hype_tick(new_date))
+        self._safe_tick("Owner targets", lambda: self._owner_target_tick(new_date))
         # 12c. Rival promoters: invasions resolve after their show, grudges cool, sore rivals strike
         self._safe_tick("Rival promoters", lambda: self._rival_tick(new_date))
 
@@ -431,6 +432,10 @@ class WorldTicker:
     def _hype_tick(self, game_date: str):
         from game_service import feud_story
         self.events.extend(feud_story.tick(self.db, self.world, game_date))
+
+    def _owner_target_tick(self, game_date: str):
+        from game_service import owner_target_service
+        owner_target_service.tick(self.db, self.world, game_date, self._log_event)
 
     def _brand_tick(self, game_date: str):
         from game_service import brand_service

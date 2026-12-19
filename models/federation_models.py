@@ -317,3 +317,28 @@ class ContractRenewalDB(Base):
     agent_line = Column(Text, nullable=True)  # the wrestler's agent, in character, on their latest counter
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+
+
+class OwnerTargetDB(Base):
+    """A quarter's targets from the board for a player-run promotion (game_service.owner_target_service).
+
+    ``targets`` holds the goals set when the quarter opened; ``results`` the
+    actual figures and which goals were met once the quarter is graded.
+    """
+    __tablename__ = "owner_targets"
+    __table_args__ = (UniqueConstraint("federation_id", "quarter", name="uq_owner_targets_federation_quarter"),)
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
+    quarter = Column(String(7), nullable=False)  # e.g. 2026-Q2
+    starts_on = Column(String(10), nullable=False)
+    ends_on = Column(String(10), nullable=False)
+    start_budget = Column(Float, nullable=False, default=0.0)
+    targets = Column(JSON, nullable=False, default=dict)
+    status = Column(String(10), nullable=False, default="open")  # open, graded
+    results = Column(JSON(none_as_null=True), nullable=True)
+    reward = Column(Float, nullable=True)
+    verdict = Column(Text, nullable=True)
+    graded_on = Column(String(10), nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
