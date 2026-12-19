@@ -46,7 +46,7 @@ import RenewalsPanel from '../components/RenewalsPanel';
 import DealsPanel from '../components/DealsPanel';
 import LockerRoomTab from './promoter-tabs/LockerRoomTab';
 import CreativeTab from './promoter-tabs/CreativeTab';
-import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge, Skeleton } from '../components/ui';
+import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge, SectionHeading, Skeleton } from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
 import PromoBattlePanel from '../components/PromoBattlePanel';
 import HistoryPanel from '../components/HistoryPanel';
@@ -310,7 +310,7 @@ export default function PromoterDashboard() {
         {tab === 'freeagents' && (
           <div className="space-y-4">
             <section aria-labelledby="scouting-shortlist-heading" className="bg-panel rounded-lg border border-gray-800 p-4">
-              <h2 id="scouting-shortlist-heading" className="font-semibold text-white">Scouting shortlist</h2>
+              <SectionHeading as="h2" variant="display" id="scouting-shortlist-heading" className="font-semibold text-white">Scouting shortlist</SectionHeading>
               <p className="mt-1 text-sm text-gray-400">Star free agents to watch. This list is shared by your federation.</p>
               {scoutingBoard?.loadError && (
                 <p role="alert" className="mt-3 text-sm text-red-400">
@@ -437,7 +437,7 @@ export default function PromoterDashboard() {
             {federationId && <BriefcasePanel federationId={federationId} dayKey={worldData?.current_game_date} />}
             {championships.map(c => (
               <div key={c.id} className="bg-panel rounded-lg border border-gray-800 p-4">
-                <h3 className="text-amber-400 font-medium">{c.name}</h3>
+                <SectionHeading as="h2" variant="panel" className="text-amber-400 font-medium">{c.name}</SectionHeading>
                 <p className="mt-1 text-sm text-gray-400">
                   {c.current_holder_id ? (
                     <>Champion: <span className="font-medium text-gray-100">{c.holderName ?? 'Unknown'}</span></>
@@ -468,7 +468,7 @@ export default function PromoterDashboard() {
             </div>
             {showStorylineForm && (
               <div className="bg-panel rounded-lg border border-amber-800/50 p-5">
-                <h3 className="text-amber-300 font-semibold mb-4">Start New Storyline</h3>
+                <SectionHeading as="h2" variant="panel" className="text-amber-300 font-semibold mb-4">Start New Storyline</SectionHeading>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
                   <div>
                     <label htmlFor="storyline-name" className="text-xs text-gray-400 block mb-1">Name (optional)</label>
@@ -539,7 +539,7 @@ export default function PromoterDashboard() {
             {storylines.map(sl => (
               <div key={sl.id} className="bg-panel rounded-lg border border-gray-800 p-4">
                 <div className="flex items-center justify-between mb-2">
-                  <h3 className="text-white font-medium">{sl.name}</h3>
+                  <SectionHeading as="h2" variant="panel" className="text-white font-medium">{sl.name}</SectionHeading>
                   <div className="flex items-center gap-2">
                     <span className={`px-2 py-0.5 rounded text-xs ${
                       sl.storyline_type === 'faction_war' ? 'bg-purple-900/50 text-purple-300' :

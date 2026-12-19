@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type CareerView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { careerLabel, isCareer } from '../utils/career';
+import { SectionHeading } from './ui';
 
 interface CareerModePanelProps {
   worldId: string;
@@ -55,7 +56,7 @@ export default function CareerModePanel({ worldId, wrestlerId, dayKey }: CareerM
 
   return (
     <section aria-labelledby="career-mode" className="mt-6 border-t border-gray-800 pt-5 space-y-3">
-      <h3 id="career-mode" className="text-white font-medium">Your career moves</h3>
+      <SectionHeading as="h2" variant="panel" id="career-mode" className="text-white font-medium">Your career moves</SectionHeading>
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
 
       <div className={box}>

@@ -25,7 +25,7 @@ export default function MerchPanel({ federationId, dayKey }: { federationId: str
   return (
     <section aria-labelledby="merch-heading" className="bg-panel rounded-lg border border-gray-800 p-4 space-y-3">
       <div>
-        <h2 id="merch-heading" className="font-semibold text-white">Merch</h2>
+        <h2 id="merch-heading" className="heading-display font-semibold text-white">Merch</h2>
         <p className="text-sm text-gray-400">
           This month: {money(report.this_month.revenue)} sold, {money(report.this_month.paid_to_talent)} paid to talent.
         </p>

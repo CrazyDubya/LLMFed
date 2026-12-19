@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type PickemCard, type PickemHome, type PickemMatch } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 interface PickemPanelProps {
   worldId: string;
@@ -82,7 +83,7 @@ export default function PickemPanel({ worldId, dayKey }: PickemPanelProps) {
   return (
     <section className="bg-inset border border-gray-800 rounded-lg p-4 space-y-3" aria-labelledby="pickem-title">
       <div className="flex items-center justify-between">
-        <h3 id="pickem-title" className="text-sm font-bold text-gray-200">Pick'em</h3>
+        <SectionHeading as="h2" variant="panel" id="pickem-title" className="text-sm font-bold text-gray-200">Pick'em</SectionHeading>
         {home.you && (
           <span className="text-xs text-amber-400">
             You: #{home.you.rank} of {home.players}, {home.you.points} pts

@@ -1,6 +1,6 @@
 import { api } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
-import { AlignmentBadge, CheckboxList, ConfirmButton, HeatBar, RoleBadge } from '../../components/ui';
+import { AlignmentBadge, CheckboxList, ConfirmButton, HeatBar, RoleBadge, SectionHeading } from '../../components/ui';
 import type { Wrestler } from '../PromoterDashboard';
 
 interface FactionsTabProps {
@@ -44,7 +44,7 @@ export default function FactionsTab({
       </div>
       {showStableForm && (
         <div className="bg-panel rounded-lg border border-purple-800/50 p-5">
-          <h3 className="text-purple-300 font-semibold mb-4">Form New Faction</h3>
+          <SectionHeading as="h2" variant="panel" className="text-purple-300 font-semibold mb-4">Form New Faction</SectionHeading>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
             <div>
               <label htmlFor="faction-name" className="text-xs text-gray-400 block mb-1">Name</label>
@@ -140,7 +140,7 @@ export default function FactionsTab({
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <h3 className="text-white font-bold text-lg">{s.name}</h3>
+                <SectionHeading as="h2" variant="panel" className="text-white font-bold text-lg">{s.name}</SectionHeading>
                 {s.short_name && <span className="text-xs text-gray-500">({s.short_name})</span>}
                 <AlignmentBadge alignment={s.alignment} />
               </div>

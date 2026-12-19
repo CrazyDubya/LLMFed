@@ -6,7 +6,7 @@ import {
   INTENT_STATUS_LABELS,
   describeIntent,
 } from '../utils/intents';
-import { Skeleton } from './ui';
+import { SectionHeading, Skeleton } from './ui';
 
 const SHOWN = 8;
 
@@ -63,7 +63,7 @@ export default function MyRequestsPanel({ worldId, wrestlerId, dayKey }: {
 
   return (
     <section aria-label="My requests" className="bg-panel rounded-lg border border-gray-800 p-4">
-      <h3 className="text-white font-medium">My requests</h3>
+      <SectionHeading as="h2" variant="panel" className="text-white font-medium">My requests</SectionHeading>
       <p className="mt-1 text-xs text-gray-500">What you've asked the booker for, and what they said.</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {(Object.keys(ASK_LABELS) as AskKind[]).map(kind => (

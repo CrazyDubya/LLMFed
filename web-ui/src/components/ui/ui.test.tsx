@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { AlignmentBadge, Button, Card, CheckboxList, ConfirmButton, EmptyState, Field, HeatBar, RoleBadge, Skeleton, Tabs, tabPanelProps } from '.';
+import { AlignmentBadge, Button, Card, CheckboxList, ConfirmButton, EmptyState, Field, HeatBar, RoleBadge, SectionHeading, Skeleton, Tabs, tabPanelProps } from '.';
 
 afterEach(cleanup);
 
@@ -33,6 +33,45 @@ it('Card without a title is a plain panel', () => {
   render(<Card data-testid="c">x</Card>);
   expect(screen.queryByRole('region')).toBeNull();
   expect(screen.getByTestId('c').className).toContain('border-line');
+});
+
+it('Card defaults to an h2 display heading and supports nested heading levels', () => {
+  render(
+    <>
+      <Card title="Top panel">one</Card>
+      <Card title="Nested panel" headingLevel="h3" headingVariant="panel">two</Card>
+    </>,
+  );
+  const top = screen.getByRole('heading', { level: 2, name: 'Top panel' });
+  expect(top.className).toContain('heading-display');
+  const nested = screen.getByRole('heading', { level: 3, name: 'Nested panel' });
+  expect(nested.className).toContain('font-sans');
+  expect(nested.className).not.toContain('heading-display');
+});
+
+it('SectionHeading decouples semantic level from visual variant', () => {
+  render(
+    <>
+      <SectionHeading>Default panel</SectionHeading>
+      <SectionHeading as="h2" variant="display">Poster title</SectionHeading>
+      <SectionHeading as="h3" variant="subtle">Muted subheading</SectionHeading>
+      <SectionHeading as="h4" variant="display">Small semantic display</SectionHeading>
+    </>,
+  );
+  const def = screen.getByRole('heading', { level: 2, name: 'Default panel' });
+  expect(def.className).toContain('font-sans');
+  expect(def.className).not.toContain('heading-display');
+
+  const poster = screen.getByRole('heading', { level: 2, name: 'Poster title' });
+  expect(poster.className).toContain('heading-display');
+
+  const subtle = screen.getByRole('heading', { level: 3, name: 'Muted subheading' });
+  expect(subtle.className).toContain('uppercase');
+  expect(subtle.className).toContain('tracking-wide');
+  expect(subtle.className).not.toContain('heading-display');
+
+  const h4Display = screen.getByRole('heading', { level: 4, name: 'Small semantic display' });
+  expect(h4Display.className).toContain('heading-display');
 });
 
 function TabsHarness() {

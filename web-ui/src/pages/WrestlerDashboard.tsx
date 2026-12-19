@@ -23,7 +23,7 @@ import MultiplayerPanel from '../components/MultiplayerPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import PromoBattlePanel from '../components/PromoBattlePanel';
 import HistoryPanel from '../components/HistoryPanel';
-import { Tabs, tabPanelProps } from '../components/ui';
+import { SectionHeading, Tabs, tabPanelProps } from '../components/ui';
 import NotificationBell from '../components/NotificationBell';
 
 const goalLabels = new Map([
@@ -238,7 +238,7 @@ export default function WrestlerDashboard() {
         {tab === 'stats' && stats && (
           <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2">
             <div className="bg-panel rounded-lg border border-gray-800 p-4 sm:p-6">
-              <h3 className="text-white font-medium mb-4">In-Ring Abilities</h3>
+              <SectionHeading as="h2" variant="panel" className="text-white font-medium mb-4">In-Ring Abilities</SectionHeading>
               {statBar('Power', stats.power)}
               {statBar('Speed', stats.speed)}
               {statBar('Technical', stats.technical)}
@@ -249,14 +249,14 @@ export default function WrestlerDashboard() {
               {statBar('Toughness', stats.toughness)}
             </div>
             <div className="bg-panel rounded-lg border border-gray-800 p-4 sm:p-6">
-              <h3 className="text-white font-medium mb-4">Character & Presence</h3>
+              <SectionHeading as="h2" variant="panel" className="text-white font-medium mb-4">Character & Presence</SectionHeading>
               {statBar('Charisma', stats.charisma)}
               {statBar('Mic Skill', stats.mic_skill)}
               {statBar('Psychology', stats.psychology)}
               {statBar('Selling', stats.selling)}
 
               <div className="mt-6 pt-4 border-t border-gray-800">
-                <h3 className="text-white font-medium mb-2">Character Info</h3>
+                <SectionHeading as="h3" variant="panel" className="text-white font-medium mb-2">Character Info</SectionHeading>
                 <div className="space-y-2 text-sm">
                   <p className="text-gray-400">Gimmick: <span className="text-gray-300">{wrestler?.gimmick}</span></p>
                   <p className="text-gray-400">Finisher: <span className="text-gray-300">{wrestler?.finisher_name}</span></p>
@@ -269,7 +269,7 @@ export default function WrestlerDashboard() {
               {/* Faction & Manager Info */}
               {(stableInfo?.in_stable || managerInfo?.has_manager) && (
                 <div className="mt-6 pt-4 border-t border-gray-800">
-                  <h3 className="text-white font-medium mb-2">Alliances</h3>
+                  <SectionHeading as="h3" variant="panel" className="text-white font-medium mb-2">Alliances</SectionHeading>
                   <div className="space-y-3">
                     {stableInfo?.in_stable && (
                       <div className="bg-purple-900/20 border border-purple-800/30 rounded p-3">
@@ -306,7 +306,7 @@ export default function WrestlerDashboard() {
         {/* Training Tab */}
         {tab === 'train' && (
           <div className="bg-panel rounded-lg border border-gray-800 p-6 max-w-lg">
-            <h3 className="text-white font-medium mb-4">Training Session</h3>
+            <SectionHeading as="h2" variant="panel" className="text-white font-medium mb-4">Training Session</SectionHeading>
             <p className="text-gray-400 text-sm mb-4">
               Choose a stat to train. Training improves the stat but costs condition.
               Higher stats are harder to improve.
@@ -352,7 +352,7 @@ export default function WrestlerDashboard() {
         {/* Career Tab */}
         {tab === 'career' && (
           <div className="bg-panel rounded-lg border border-gray-800 p-6">
-            <h3 className="text-white font-medium mb-4">Career Overview</h3>
+            <SectionHeading as="h2" variant="panel" className="text-white font-medium mb-4">Career Overview</SectionHeading>
             <div className="grid grid-cols-3 gap-4 mb-6">
               <div className="bg-surface rounded p-4 text-center">
                 <div className="text-2xl text-amber-400 font-bold">{wrestler?.popularity || 0}</div>
@@ -372,7 +372,7 @@ export default function WrestlerDashboard() {
               <p className="text-gray-400">Championships: <span className="text-gray-300">{career?.current_championships?.length || 0}</span></p>
             </div>
             <section aria-labelledby="career-goals" className="mt-6 border-t border-gray-800 pt-5">
-              <h3 id="career-goals" className="text-white font-medium mb-3">Career goals</h3>
+              <SectionHeading as="h2" variant="panel" id="career-goals" className="text-white font-medium mb-3">Career goals</SectionHeading>
               {goals === undefined ? (
                 <p className="text-sm text-gray-400">Loading career goals…</p>
               ) : goals === null ? (
@@ -408,7 +408,7 @@ export default function WrestlerDashboard() {
         {tab === 'world' && (
           <div className="space-y-4">
             <div className="bg-panel rounded-lg border border-gray-800 p-6">
-              <h3 className="text-white font-medium mb-3">Federations</h3>
+              <SectionHeading as="h2" variant="panel" className="text-white font-medium mb-3">Federations</SectionHeading>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {federations.map(f => (
                   <div key={f.id} className="bg-surface rounded p-3">
@@ -422,7 +422,7 @@ export default function WrestlerDashboard() {
             </div>
 
             <div className="bg-panel rounded-lg border border-gray-800 p-6">
-              <h3 className="text-white font-medium mb-3">Recent Events</h3>
+              <SectionHeading as="h2" variant="panel" className="text-white font-medium mb-3">Recent Events</SectionHeading>
               {narrative.map(n => (
                 <div key={n.id} className="py-2 border-b border-gray-800 last:border-0">
                   <span className="text-xs text-gray-500">{n.game_date}</span>

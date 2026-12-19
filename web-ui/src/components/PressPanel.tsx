@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type PressConference, type PressView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { isPressView, scoopNote } from '../utils/press';
+import { SectionHeading } from './ui';
 
 interface PressPanelProps {
   worldId: string;
@@ -65,7 +66,7 @@ export default function PressPanel({ worldId, dayKey }: PressPanelProps) {
   return (
     <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-3" aria-labelledby="press-heading">
       <div>
-        <h3 id="press-heading" className="text-sm font-semibold text-amber-300">The press</h3>
+        <SectionHeading as="h2" variant="panel" id="press-heading" className="text-sm font-semibold text-amber-300">The press</SectionHeading>
         <p className="text-xs text-gray-500">
           Four writers cover the business. Some care more about being right than others.
         </p>
@@ -120,7 +121,7 @@ export default function PressPanel({ worldId, dayKey }: PressPanelProps) {
 
       {view.scoops.length > 0 && (
         <div className="space-y-1">
-          <h4 className="text-xs font-semibold text-gray-300">What they're saying about you</h4>
+          <SectionHeading as="h3" variant="panel" className="text-xs font-semibold text-gray-300">What they're saying about you</SectionHeading>
           <ul className="space-y-1">
             {view.scoops.map(s => (
               <li key={s.id} className="text-xs text-gray-300">

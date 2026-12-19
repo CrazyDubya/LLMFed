@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type FederationIncidents, type IncidentResponseKind } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { closedLine, responseHint, responseLabel, whoLine } from '../utils/incidents';
-import { Button } from './ui';
+import { Button, SectionHeading } from './ui';
 
 const panelClass = 'bg-inset border border-gray-800 rounded-lg p-4';
 
@@ -53,7 +53,7 @@ export default function IncidentsPanel({ federationId, dayKey }: IncidentsPanelP
 
   return (
     <section aria-label="Locker room incidents" className={panelClass} data-testid="incidents-panel">
-      <h3 className="text-sm font-semibold text-gray-300 mb-2">Locker room</h3>
+      <SectionHeading as="h2" variant="panel" className="text-sm font-semibold text-gray-300 mb-2">Locker room</SectionHeading>
       {error && <p role="alert" className="mb-2 text-xs text-red-400">{error}</p>}
 
       {open.length === 0 ? (

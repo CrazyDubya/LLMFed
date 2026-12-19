@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type BookerAsk, type BookerTalkView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 interface BookerTalkPanelProps {
   worldId: string;
@@ -79,7 +80,7 @@ export default function BookerTalkPanel({ worldId, wrestlerId, dayKey }: BookerT
 
   return (
     <section aria-labelledby="booker-talk" className="mt-6 border-t border-gray-800 pt-5 space-y-3">
-      <h3 id="booker-talk" className="text-white font-medium">Talk to your booker</h3>
+      <SectionHeading as="h2" variant="panel" id="booker-talk" className="text-white font-medium">Talk to your booker</SectionHeading>
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
 
       <div className={box}>

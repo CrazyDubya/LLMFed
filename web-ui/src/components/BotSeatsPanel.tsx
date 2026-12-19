@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, type BotSeatList, type BotSeatToken } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 interface BotSeatsPanelProps {
   worldId: string;
@@ -96,7 +97,7 @@ export default function BotSeatsPanel({ worldId }: BotSeatsPanelProps) {
   return (
     <section className={panelClass} aria-labelledby="bot-seats-title">
       <div className="flex items-center justify-between mb-2">
-        <h3 id="bot-seats-title" className="text-sm font-bold text-gray-200">AI promoters</h3>
+        <SectionHeading as="h2" variant="panel" id="bot-seats-title" className="text-sm font-bold text-gray-200">AI promoters</SectionHeading>
         <span className="text-xs text-gray-500">{active.length} of {data.max_bots}</span>
       </div>
       <p className="text-xs text-gray-400 mb-3">

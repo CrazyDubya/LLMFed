@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type BriefcaseView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 interface BriefcasePanelProps {
   federationId: string;
@@ -56,7 +57,7 @@ export default function BriefcasePanel({ federationId, dayKey }: BriefcasePanelP
   const c = view.briefcase;
   return (
     <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="briefcase-heading">
-      <h3 id="briefcase-heading" className="text-sm font-semibold text-amber-300">Briefcase</h3>
+      <SectionHeading as="h2" variant="panel" id="briefcase-heading" className="text-sm font-semibold text-amber-300">Briefcase</SectionHeading>
       {c ? (
         <>
           <p className="text-sm text-gray-200" data-testid="briefcase-holder">

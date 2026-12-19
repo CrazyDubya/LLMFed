@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type PlayMatchView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 interface PlayMatchPanelProps {
   worldId: string;
@@ -55,7 +56,7 @@ export default function PlayMatchPanel({ worldId, wrestlerId, dayKey }: PlayMatc
 
   return (
     <section aria-labelledby="play-match" className="mt-6 border-t border-gray-800 pt-5 space-y-3">
-      <h3 id="play-match" className="text-white font-medium">Call your match</h3>
+      <SectionHeading as="h2" variant="panel" id="play-match" className="text-white font-medium">Call your match</SectionHeading>
       <p className="text-xs text-gray-400">
         {versus} at {match.show}, {match.date}{match.stipulation ? ` (${match.stipulation})` : ''}.
         Your calls tilt the odds and the crowd when the show runs it. A call can't be taken back.

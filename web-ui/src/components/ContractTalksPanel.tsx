@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type ContractRenewal } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { RENEWAL_STATUS_LABELS, money } from './RenewalsPanel';
+import { SectionHeading } from './ui';
 
 /**
  * A wrestler's own contract talks: the federation's offer, and accept,
@@ -46,7 +47,7 @@ export default function ContractTalksPanel({ wrestlerId, dayKey }: { wrestlerId:
 
   return (
     <section aria-label="Contract talks" className="bg-panel rounded-lg border border-gray-800 p-4">
-      <h3 className="text-white font-medium">Contract talks</h3>
+      <SectionHeading as="h2" variant="panel" className="text-white font-medium">Contract talks</SectionHeading>
       {error && <p role="alert" className="mt-2 text-sm text-red-400">{error}</p>}
       {renewal && (
         <>

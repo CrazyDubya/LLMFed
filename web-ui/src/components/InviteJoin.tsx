@@ -59,7 +59,7 @@ export default function InviteJoin({ code }: { code: string }) {
 
   const heading = (
     <div>
-      <h2 className="text-xl text-white">{invite.world_name}</h2>
+      <h2 className="heading-display text-xl text-white">{invite.world_name}</h2>
       <p className="text-xs text-gray-400">
         {invite.role === 'watch' ? 'An invite to watch this world.' : 'An invite to play in this world.'}
         {invite.current_game_date && <> It's {invite.current_game_date} there.</>}

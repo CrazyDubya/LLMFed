@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type PitchInboxItem } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { careerLabel } from '../utils/career';
+import { SectionHeading } from './ui';
 
 interface PitchInboxPanelProps {
   worldId: string;
@@ -40,7 +41,7 @@ export default function PitchInboxPanel({ worldId, dayKey }: PitchInboxPanelProp
 
   return (
     <section aria-labelledby="pitch-inbox" className="bg-panel rounded-lg border border-gray-800 p-4 space-y-3">
-      <h3 id="pitch-inbox" className="text-white font-medium">Character pitches</h3>
+      <SectionHeading as="h2" variant="panel" id="pitch-inbox" className="text-white font-medium">Character pitches</SectionHeading>
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
       <ul className="space-y-3">
         {pitches.map(p => (

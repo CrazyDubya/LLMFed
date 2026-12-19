@@ -538,7 +538,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         {/* Current Card */}
         <div>
           <div className="mb-3 flex items-baseline justify-between gap-3">
-            <h2 className="text-lg font-semibold text-white">Current Card</h2>
+            <h2 className="heading-display text-lg font-semibold text-white">Current Card</h2>
             {segments.length > 0 && (
               <span data-testid="card-running-time" className="text-sm text-gray-400">
                 Running time {formatClock(runningTime)}
@@ -664,7 +664,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
 
         {/* Match Booking Form */}
         {!isClosed && <div>
-          <h2 className="text-lg font-semibold text-white mb-3">
+          <h2 className="heading-display text-lg font-semibold text-white mb-3">
             {matchSlotId ? `Fill Match Slot${matchSlot ? ` #${matchSlot.position}` : ''}` : 'Book a Match'}
           </h2>
           <div className="bg-panel rounded-lg border border-gray-800 p-4 space-y-4">

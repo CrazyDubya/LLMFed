@@ -96,7 +96,7 @@ export default function LockerRoomTab({ data, error, busyId, onResolve, onRetry 
       {data && (
         <>
           <section className="rounded-lg border border-gray-800 bg-panel p-4">
-            <h2 className="font-semibold text-white">Waiting on you ({pending.length})</h2>
+            <h2 className="heading-display font-semibold text-white">Waiting on you ({pending.length})</h2>
             <p className="mt-1 text-sm text-gray-400">
               Wrestlers ask for matches, title shots and feuds. Granting books them on an upcoming card or starts
               the storyline. Turning them down, or leaving a request too long, costs morale.
@@ -113,7 +113,7 @@ export default function LockerRoomTab({ data, error, busyId, onResolve, onRetry 
           </section>
 
           <section className="rounded-lg border border-gray-800 bg-panel p-4">
-            <h2 className="font-semibold text-white">Recently answered</h2>
+            <h2 className="heading-display font-semibold text-white">Recently answered</h2>
             {recent.length === 0 ? (
               <p className="mt-2 text-sm text-gray-500">No answered requests yet.</p>
             ) : (

@@ -7,6 +7,7 @@ import {
   type TimelineRecord,
 } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 interface TimelineCompareDrawerProps {
   worldId: string;
@@ -25,7 +26,7 @@ function finances(f: FederationFinances | null) {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="space-y-1.5">
-      <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-400">{title}</h4>
+      <SectionHeading as="h3" variant="subtle">{title}</SectionHeading>
       {children}
     </section>
   );
@@ -289,14 +290,16 @@ export default function TimelineCompareDrawer({ worldId, onClose }: TimelineComp
         className="relative w-full max-w-lg h-full overflow-y-auto bg-inset border-l border-gray-800 p-4 space-y-4"
       >
         <div className="flex items-center justify-between">
-          <h3
+          <SectionHeading
+            as="h2"
+            variant="panel"
             id="timeline-compare-title"
             ref={headingRef}
             tabIndex={-1}
             className="text-sm font-semibold text-gray-200 focus:outline-none"
           >
             Compare timelines
-          </h3>
+          </SectionHeading>
           <button type="button" onClick={onClose} className="text-xs text-gray-400 hover:text-gray-200">
             Close
           </button>
