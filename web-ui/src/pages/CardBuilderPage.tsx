@@ -4,6 +4,7 @@ import { Link, Navigate, useParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
 import { api, type AngleKind, type HypePackage, type JointShowInfo, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
+import ForecastPanel from '../components/ForecastPanel';
 import DraftCardPanel from '../components/DraftCardPanel';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
@@ -660,6 +661,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
               })
             )}
           </div>
+          {canDraft && segments.some(seg => seg.match_id && !seg.is_completed) && (
+            <ForecastPanel showId={showId} cardKey={segments.map(seg => `${seg.id}:${seg.position}`).join('|')} />
+          )}
         </div>
 
         {/* Match Booking Form */}

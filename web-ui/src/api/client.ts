@@ -258,6 +258,50 @@ export interface BriefcaseCashInShow {
   is_live: boolean;
 }
 
+export interface ForecastRange {
+  low: number;
+  mid: number;
+  high: number;
+}
+
+export interface MatchForecast {
+  segment_id: string;
+  match_id: string;
+  position: number;
+  match_type: string;
+  is_title_match: boolean;
+  wrestlers: string[];
+  main_event: boolean;
+  rating: ForecastRange | null;
+  reason?: string;
+  planned_winner?: string | null;
+  likely_winner?: string | null;
+  likely_winner_share?: number | null;
+}
+
+export interface CardForecast {
+  show_id: string;
+  name: string;
+  show_type: string;
+  game_date: string;
+  house_show: boolean;
+  matches: MatchForecast[];
+  show_rating: (ForecastRange & { flow_bonus: number }) | null;
+  money: {
+    card_draw?: number;
+    capacity?: number;
+    attendance?: ForecastRange;
+    ticket_price?: number;
+    gate?: ForecastRange;
+    venue_cost?: number;
+    ppv_buys?: ForecastRange;
+    revenue?: ForecastRange;
+    tv_rating?: ForecastRange;
+  };
+  runs: number;
+  note: string;
+}
+
 export interface RankedWrestler {
   wrestler_id: string;
   name: string;
@@ -2692,6 +2736,9 @@ export const api = {
 
   getWrestlerPage: (wrestlerId: string, signal?: AbortSignal) =>
     request<WrestlerPage>(`/wrestlers/${encodeURIComponent(wrestlerId)}/page`, { signal }),
+
+  getShowForecast: (showId: string, signal?: AbortSignal) =>
+    request<CardForecast>(`/shows/${encodeURIComponent(showId)}/forecast`, { signal }),
 
   getRankings: (federationId: string, signal?: AbortSignal) =>
     request<Rankings>(`/federations/${encodeURIComponent(federationId)}/rankings`, { signal }),
