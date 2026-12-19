@@ -275,6 +275,29 @@ export interface Achievements {
   achievements: Achievement[];
 }
 
+export interface FollowedWrestler {
+  wrestler_id: string;
+  name: string;
+  popularity: number;
+  promotion: string | null;
+  titles: string[];
+  injured: boolean;
+  active: boolean;
+  contract_ends: string | null;
+  last_match: { date: string; show: string; show_id: string; result: 'won' | 'lost' | 'drew'; rating: number | null } | null;
+}
+
+export interface Follows {
+  world_id: string;
+  limit: number;
+  following: FollowedWrestler[];
+}
+
+export interface FollowState {
+  wrestler_id: string;
+  following: boolean;
+}
+
 export type SearchKind = 'wrestler' | 'promotion' | 'title' | 'show' | 'storyline' | 'stable';
 
 export interface SearchResult {
@@ -2893,6 +2916,15 @@ export const api = {
 
   getResultsSheet: (showId: string, signal?: AbortSignal) =>
     requestText(`/shows/${encodeURIComponent(showId)}/results-sheet`, signal),
+
+  getFollows: (worldId: string, signal?: AbortSignal) =>
+    request<Follows>(`/worlds/${encodeURIComponent(worldId)}/follows`, { signal }),
+
+  getFollowState: (wrestlerId: string, signal?: AbortSignal) =>
+    request<FollowState>(`/wrestlers/${encodeURIComponent(wrestlerId)}/follow`, { signal }),
+
+  setFollow: (wrestlerId: string, following: boolean) =>
+    request<FollowState>(`/wrestlers/${encodeURIComponent(wrestlerId)}/follow`, { method: following ? 'PUT' : 'DELETE' }),
 
   searchWorld: (worldId: string, q: string, signal?: AbortSignal) =>
     request<WorldSearch>(`/worlds/${encodeURIComponent(worldId)}/search?q=${encodeURIComponent(q)}`, { signal }),
