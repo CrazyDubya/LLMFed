@@ -361,3 +361,19 @@ class DebutVignetteDB(Base):
     pop_gain = Column(Integer, nullable=True)
     log = Column(JSON(none_as_null=True), nullable=True)  # one entry per show that aired one
     created_at = Column(DateTime, default=_utc_now)
+
+
+class CelebrityAppearanceDB(Base):
+    """A fictional celebrity booked on a show (game_service.celebrity_service)."""
+    __tablename__ = "celebrity_appearances"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
+    show_id = Column(String, ForeignKey("shows.id"), nullable=False, index=True)
+    celebrity = Column(String(40), nullable=False)  # a key in celebrity_service.POOL
+    role = Column(String(20), nullable=False)  # ringside, involved
+    fee = Column(Float, nullable=False)
+    status = Column(String(10), nullable=False, default="booked")  # booked, appeared, canceled
+    outcome = Column(JSON(none_as_null=True), nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
