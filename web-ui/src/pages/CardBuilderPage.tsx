@@ -5,6 +5,7 @@ import { useGame } from '../context/GameContext';
 import { api, STAKES_LABELS, type AngleKind, type HypePackage, type JointShowInfo, type MatchStakes, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import ForecastPanel from '../components/ForecastPanel';
+import CelebrityPanel from '../components/CelebrityPanel';
 import DraftCardPanel from '../components/DraftCardPanel';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
@@ -669,6 +670,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
           {canDraft && segments.some(seg => seg.match_id && !seg.is_completed) && (
             <ForecastPanel showId={showId} cardKey={segments.map(seg => `${seg.id}:${seg.position}`).join('|')} />
           )}
+          {canDraft && <CelebrityPanel showId={showId} />}
         </div>
 
         {/* Match Booking Form */}
