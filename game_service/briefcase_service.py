@@ -27,7 +27,7 @@ from typing import Callable, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from models.game_models import (
-    BriefcaseDB, ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB,
+    BrandRosterDB, BriefcaseDB, ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB,
     MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB, WorldDB,
 )
 
@@ -122,19 +122,51 @@ def check_booking(db: Session, show: ShowDB, match_type: str, stipulation: Optio
         raise ValueError(reason)
 
 
+def _holder_brand_id(db: Session, case: BriefcaseDB) -> Optional[str]:
+    row = db.query(BrandRosterDB).filter(
+        BrandRosterDB.federation_id == case.federation_id,
+        BrandRosterDB.wrestler_id == case.holder_id,
+    ).first()
+    return row.brand_id if row is not None else None
+
+
+def _brand_allows_title(holder_brand_id: Optional[str], champ: ChampionshipDB) -> bool:
+    return not champ.brand_id or not holder_brand_id or champ.brand_id == holder_brand_id
+
+
+def _check_brand(db: Session, show: ShowDB, case: BriefcaseDB, champ: ChampionshipDB) -> None:
+    from game_service import brand_service
+    try:
+        brand_service.check_booking(db, show, [champ.current_holder_id, case.holder_id])
+        brand_service.check_title(db, show, champ)
+    except ValueError as e:
+        raise BriefcaseError(str(e)) from e
+
+
+def _brand_allows_show(db: Session, show: ShowDB, case: BriefcaseDB, champ: ChampionshipDB) -> bool:
+    try:
+        _check_brand(db, show, case, champ)
+    except BriefcaseError:
+        return False
+    return True
+
+
 def _target_title(db: Session, case: BriefcaseDB) -> Optional[ChampionshipDB]:
     """The briefcase's title, or the promotion's top singles title the holder can wrestle for."""
     from game_service import divisions
     holder = db.get(GameWrestlerDB, case.holder_id)
+    holder_brand_id = _holder_brand_id(db, case)
     if case.championship_id:
         champ = db.get(ChampionshipDB, case.championship_id)
-        if champ is not None and champ.is_active:
+        if champ is not None and champ.is_active and _brand_allows_title(holder_brand_id, champ):
             return champ
     titles = db.query(ChampionshipDB).filter(
         ChampionshipDB.federation_id == case.federation_id, ChampionshipDB.is_active.is_(True),
         ChampionshipDB.is_tag_team.is_not(True),
     ).order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.id).all()
-    return next((t for t in titles if holder is None or divisions.fits_title(holder, t)), None)
+    return next((t for t in titles
+                 if _brand_allows_title(holder_brand_id, t)
+                 and (holder is None or divisions.fits_title(holder, t))), None)
 
 
 def award(db: Session, match: MatchDB, show: ShowDB, log_event: Callable) -> Optional[BriefcaseDB]:
@@ -243,6 +275,7 @@ def cash_in(db: Session, world: WorldDB, show: ShowDB, case: BriefcaseDB) -> Sho
     reason = _available(db, case, champ)
     if reason:
         raise BriefcaseError(reason)
+    _check_brand(db, show, case, champ)
     champ_segs = _champion_matches(db, show, champ.current_holder_id)
     if not champ_segs:
         raise BriefcaseError(f"The {champ.name} champion isn't wrestling on this show")
@@ -291,6 +324,8 @@ def ai_after_match(db: Session, world: WorldDB, show: ShowDB, match: MatchDB,
         return False
     champ = _target_title(db, case)
     if _available(db, case, champ) or str(show.game_date) > case.expires_on:
+        return False
+    if not _brand_allows_show(db, show, case, champ):
         return False
     in_match = {p.wrestler_id for p in db.query(MatchParticipantDB).filter(MatchParticipantDB.match_id == match.id)}
     if champ.current_holder_id not in in_match or case.holder_id in in_match:
@@ -409,6 +444,12 @@ def cash_in_shows(db: Session, case: BriefcaseDB, world: WorldDB) -> List[Dict]:
     shows = db.query(ShowDB).filter(
         ShowDB.federation_id == case.federation_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
         ShowDB.game_date >= world.current_game_date, ShowDB.game_date <= case.expires_on,
-    ).order_by(ShowDB.game_date, ShowDB.id).limit(10).all()
-    return [{"show_id": s.id, "show_name": s.name, "game_date": s.game_date, "is_live": bool(s.live_state)}
-            for s in shows if _champion_matches(db, s, champ.current_holder_id)]
+    ).order_by(ShowDB.game_date, ShowDB.id).all()
+    eligible = []
+    for s in shows:
+        if _brand_allows_show(db, s, case, champ) and _champion_matches(db, s, champ.current_holder_id):
+            eligible.append({"show_id": s.id, "show_name": s.name, "game_date": s.game_date,
+                             "is_live": bool(s.live_state)})
+            if len(eligible) == 10:
+                break
+    return eligible

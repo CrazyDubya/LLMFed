@@ -9,11 +9,13 @@ from sqlalchemy.orm import Session
 from agent_service.database import get_db_sync
 from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import TokenData, get_current_user
-from game_service import briefcase_service
-from game_service.world_service import get_federation
+from game_service import advance_jobs, briefcase_service
+from game_service.snapshot_service import get_world_lock
+from game_service.world_service import get_federation, lock_world_for_tick
 from models.game_models import GameFederationDB, ShowDB, WorldDB
 
 router = APIRouter(prefix="/game", tags=["game-briefcase"])
+BUSY = "The world is already advancing. Wait for it to finish, or stop it."
 
 
 class CashIn(BaseModel):
@@ -49,16 +51,24 @@ def api_cash_in(federation_id: str, data: CashIn, current_user: TokenData = Depe
                 db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
     """Cash in on a show: a title match right after the champion's match (next, on a live night)."""
     world, fed = _fed(db, current_user, federation_id)
-    case = briefcase_service.active(db, fed.id)
-    show = db.get(ShowDB, data.show_id)
-    try:
-        if case is None:
-            raise ValueError("Your promotion doesn't hold a briefcase")
-        if show is None or show.world_id != world.id:
-            raise ValueError("That show isn't in this world")
-        briefcase_service.cash_in(db, world, show, case)
-    except ValueError as e:
-        db.rollback()
-        raise HTTPException(status_code=409, detail=str(e)) from e
-    db.commit()
+    if advance_jobs.is_busy(world.id):
+        raise HTTPException(status_code=409, detail=BUSY)
+    with get_world_lock(world.id):
+        if advance_jobs.is_busy(world.id):
+            raise HTTPException(status_code=409, detail=BUSY)
+        try:
+            world = lock_world_for_tick(db, world.id)
+            if world is None:
+                raise ValueError("World not found")
+            case = briefcase_service.active(db, fed.id)
+            show = db.get(ShowDB, data.show_id)
+            if case is None:
+                raise ValueError("Your promotion doesn't hold a briefcase")
+            if show is None or show.world_id != world.id:
+                raise ValueError("That show isn't in this world")
+            briefcase_service.cash_in(db, world, show, case)
+        except ValueError as e:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(e)) from e
+        db.commit()
     return _view(db, world, fed)
