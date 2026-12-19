@@ -258,6 +258,48 @@ export interface BriefcaseCashInShow {
   is_live: boolean;
 }
 
+export interface RankedWrestler {
+  wrestler_id: string;
+  name: string;
+  rank: number;
+  score: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  avg_rating: number | null;
+  injured: boolean;
+  movement: number | null;
+  new: boolean;
+}
+
+export interface RankingDivision {
+  division: 'men' | 'women' | 'open';
+  label: string;
+  champions: { wrestler_id: string; name: string; championship_id: string; title: string }[];
+  ranked: RankedWrestler[];
+  total_ranked: number;
+}
+
+export interface TitleContender {
+  championship_id: string;
+  title: string;
+  division: string;
+  champion_id: string | null;
+  champion: string | null;
+  contender_id: string | null;
+  contender: string | null;
+  contender_score: number | null;
+}
+
+export interface Rankings {
+  federation_id: string;
+  federation: string;
+  as_of: string;
+  window_days: number;
+  divisions: RankingDivision[];
+  contenders: TitleContender[];
+}
+
 export interface BriefcaseView {
   briefcase: Briefcase | null;
   can_contest: boolean;
@@ -2650,6 +2692,9 @@ export const api = {
 
   getWrestlerPage: (wrestlerId: string, signal?: AbortSignal) =>
     request<WrestlerPage>(`/wrestlers/${encodeURIComponent(wrestlerId)}/page`, { signal }),
+
+  getRankings: (federationId: string, signal?: AbortSignal) =>
+    request<Rankings>(`/federations/${encodeURIComponent(federationId)}/rankings`, { signal }),
 
   getRecordBook: (worldId: string, signal?: AbortSignal) =>
     request<RecordBook>(`/worlds/${encodeURIComponent(worldId)}/records`, { signal }),
