@@ -27,6 +27,7 @@ import FirstMonthPanel from '../components/FirstMonthPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import RivalsPanel from '../components/RivalsPanel';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
+import NeedsYouPanel from '../components/NeedsYouPanel';
 import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
 import NewsTab from './promoter-tabs/NewsTab';
@@ -219,6 +220,9 @@ export default function PromoterDashboard() {
       <div className="max-w-7xl mx-auto px-6 mt-6">
 
         {/* ========== WAR ROOM TAB ========== */}
+        {tab === 'warroom' && worldId && (
+          <NeedsYouPanel worldId={worldId} dayKey={worldData?.current_game_date} onOpen={setTab} />
+        )}
         {tab === 'warroom' && federationId && (
           <FirstMonthPanel worldId={worldId} dayKey={worldData?.current_game_date} onOpen={setTab} />
         )}
