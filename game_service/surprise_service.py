@@ -129,6 +129,7 @@ def book(db: Session, show: ShowDB, kind: str, wrestler_id: str, target_wrestler
     seg = show_service.book_angle_segment(
         db, show.id, kind, wrestler_id, target_wrestler_id, description=HIDDEN_DESCRIPTION,
         position=position, booked_by_federation_id=booked_by_federation_id,
+        allow_unsigned_lead=(surprise == "legend"),
     )
     _attach(seg, surprise, wrestler_id, federation_id, world.current_game_date if world else show.game_date)
     db.flush()
