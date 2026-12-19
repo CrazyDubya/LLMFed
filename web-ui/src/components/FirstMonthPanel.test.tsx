@@ -54,3 +54,23 @@ it('shows nothing once the month is done', async () => {
   await waitFor(() => expect(get).toHaveBeenCalled());
   expect(container.textContent).toBe('');
 });
+
+it('enforces minimum target size on goal and action buttons without placing underline on the button element', async () => {
+  vi.spyOn(api, 'getFirstMonth').mockResolvedValue(active);
+  render(<FirstMonthPanel worldId="w" onOpen={vi.fn()} />);
+
+  const goalButton = await screen.findByRole('button', { name: 'Sign a free agent' });
+  expect(goalButton.classList.contains('underline')).toBe(false);
+  expect(goalButton.classList.contains('min-h-6')).toBe(true);
+  expect(goalButton.classList.contains('min-w-6')).toBe(true);
+  expect(goalButton.classList.contains('pointer-coarse:min-h-10')).toBe(true);
+  const labelSpan = goalButton.querySelector('span');
+  expect(labelSpan?.textContent).toBe('Sign a free agent');
+  expect(labelSpan?.classList.contains('underline')).toBe(true);
+
+  for (const name of ['Hide this', 'Go to Talent Offers', 'Open']) {
+    const actionButton = screen.getByRole('button', { name });
+    expect(actionButton.classList.contains('min-h-6')).toBe(true);
+    expect(actionButton.classList.contains('pointer-coarse:min-h-10')).toBe(true);
+  }
+});
