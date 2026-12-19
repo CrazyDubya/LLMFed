@@ -275,6 +275,30 @@ export interface Achievements {
   achievements: Achievement[];
 }
 
+export interface RankedTeam {
+  team_id: string;
+  name: string;
+  wrestler_ids: string[];
+  score: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  avg_rating: number | null;
+  rank: number;
+  movement: number | null;
+  new: boolean;
+}
+
+export interface TagRankings {
+  federation_id: string;
+  as_of: string;
+  window_days: number;
+  ranked: RankedTeam[];
+  total_ranked: number;
+  titles: { championship_id: string; title: string; champion_team_id: string | null; champion_team: string | null;
+    contender_team_id: string | null; contender_team: string | null }[];
+}
+
 export type FormResult = 'W' | 'L' | 'D';
 
 export interface FormEntry {
@@ -2927,6 +2951,9 @@ export const api = {
 
   getResultsSheet: (showId: string, signal?: AbortSignal) =>
     requestText(`/shows/${encodeURIComponent(showId)}/results-sheet`, signal),
+
+  getTagRankings: (federationId: string, signal?: AbortSignal) =>
+    request<TagRankings>(`/federations/${encodeURIComponent(federationId)}/tag-rankings`, { signal }),
 
   getForm: (federationId: string, signal?: AbortSignal) =>
     request<FederationForm>(`/federations/${encodeURIComponent(federationId)}/form`, { signal }),
