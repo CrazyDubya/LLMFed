@@ -105,3 +105,18 @@ it('lists a title lineage', async () => {
   expect(screen.getByText('Longest reign: Ace, 274 days')).toBeTruthy();
   expect(screen.getByText(/2027-01-01 to 2027-10-02/)).toBeTruthy();
 });
+
+it('saves the results as a text file once the show has run', async () => {
+  vi.spyOn(api, 'getShowPage').mockResolvedValue(played);
+  const sheet = vi.spyOn(api, 'getResultsSheet').mockResolvedValue('Fall Brawl\n');
+  const names: string[] = [];
+  vi.stubGlobal('URL', { ...URL, createObjectURL: () => 'blob:x', revokeObjectURL: () => undefined });
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    names.push(this.download);
+  });
+  renderAt('/show/s1/page');
+  fireEvent.click(await screen.findByRole('button', { name: 'Results as text' }));
+  await vi.waitFor(() => expect(names).toEqual(['fall-brawl-results.txt']));
+  expect(sheet).toHaveBeenCalledWith('s1');
+  vi.unstubAllGlobals();
+});

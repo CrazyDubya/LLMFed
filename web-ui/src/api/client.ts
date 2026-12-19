@@ -2351,6 +2351,22 @@ function request<T>(path: string, options?: RequestInit): Promise<T> {
   return requestJson<T>(`${API_BASE}${path}`, options);
 }
 
+async function requestText(path: string, signal?: AbortSignal): Promise<string> {
+  const token = getToken();
+  const res = await fetch(`${API_BASE}${path}`, {
+    signal, headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) {
+    const body: { detail?: unknown; message?: unknown } | null = await res.json().catch(() => null);
+    const message = [body?.detail, body?.message, res.statusText]
+      .find((value): value is string => typeof value === 'string' && value.length > 0);
+    throw new ApiError(res.status, message || `HTTP ${res.status}`);
+  }
+  return res.text();
+}
+
+export type ExportKind = 'roster' | 'results' | 'shows';
+
 const tournamentPath = (worldId: string, fedId: string) =>
   `/worlds/${worldId}/federations/${fedId}/tournaments`;
 
@@ -2866,6 +2882,17 @@ export const api = {
 
   getAchievements: (federationId: string, signal?: AbortSignal) =>
     request<Achievements>(`/federations/${encodeURIComponent(federationId)}/achievements`, { signal }),
+
+  exportCsv: (federationId: string, kind: ExportKind, range: { since?: string; until?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (range.since) params.set('since', range.since);
+    if (range.until) params.set('until', range.until);
+    const qs = params.toString();
+    return requestText(`/federations/${encodeURIComponent(federationId)}/export/${kind}.csv${qs ? `?${qs}` : ''}`);
+  },
+
+  getResultsSheet: (showId: string, signal?: AbortSignal) =>
+    requestText(`/shows/${encodeURIComponent(showId)}/results-sheet`, signal),
 
   searchWorld: (worldId: string, q: string, signal?: AbortSignal) =>
     request<WorldSearch>(`/worlds/${encodeURIComponent(worldId)}/search?q=${encodeURIComponent(q)}`, { signal }),

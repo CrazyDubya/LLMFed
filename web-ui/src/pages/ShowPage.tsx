@@ -6,6 +6,7 @@ import EventPoster from '../components/EventPoster';
 import { posterPng } from '../utils/poster';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
+import { saveText } from '../utils/download';
 import { useGame } from '../context/GameContext';
 
 function slug(name: string): string {
@@ -47,6 +48,16 @@ export default function ShowPage() {
     }
   };
 
+  const saveSheet = async () => {
+    if (!page) return;
+    try {
+      const text = await api.getResultsSheet(page.show_id);
+      saveText(text, `${slug(page.name)}-${page.status === 'completed' ? 'results' : 'card'}.txt`, 'text/plain');
+    } catch (err) {
+      setNote(getErrorMessage(err));
+    }
+  };
+
   if (isLoading) return <div className="min-h-screen bg-surface p-6 text-gray-400">Loading the show…</div>;
   if (error || !page) {
     return (
@@ -70,6 +81,10 @@ export default function ShowPage() {
             <button type="button" onClick={copyLink}
               className="px-3 py-2 rounded border border-gray-700 text-gray-200 text-sm hover:border-gray-500">
               Copy link
+            </button>
+            <button type="button" onClick={saveSheet}
+              className="px-3 py-2 rounded border border-gray-700 text-gray-200 text-sm hover:border-gray-500">
+              {page.status === 'completed' ? 'Results as text' : 'Card as text'}
             </button>
           </div>
           {note && <p className="text-xs text-gray-400" role="status">{note}</p>}
