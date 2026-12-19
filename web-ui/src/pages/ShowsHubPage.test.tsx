@@ -487,3 +487,23 @@ it('opens on a promoter\'s own shows, flags an empty card and goes back to their
   expect(await screen.findByRole('link', { name: /Rival Rumble.*NO MATCHES YET/ })).toBeDefined();
   expect(screen.queryByRole('link', { name: 'Build card: Rival Rumble' })).toBeNull();
 });
+
+it('renders full-opacity filter count badges and keyboard-focusable scroll containers', async () => {
+  renderCalendar(false);
+  expect(await screen.findByRole('heading', { name: announced.name })).toBeDefined();
+
+  for (const label of ['All (0)', 'Completed (0)', 'Upcoming (0)']) {
+    const button = screen.getByRole('button', { name: label });
+    const badge = button.querySelector('span');
+    expect(badge).not.toBeNull();
+    expect(badge?.textContent).toBe('(0)');
+    expect(badge?.className).not.toContain('opacity-70');
+  }
+
+  const ppvList = screen.getByRole('list', { name: 'Upcoming pay-per-views' });
+  expect(ppvList.tagName).toBe('OL');
+  expect(ppvList.getAttribute('tabindex')).toBe('0');
+
+  const liveFeedRegion = screen.getByRole('region', { name: 'Live feed events' });
+  expect(liveFeedRegion.getAttribute('tabindex')).toBe('0');
+});
