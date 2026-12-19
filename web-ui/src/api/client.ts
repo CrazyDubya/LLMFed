@@ -2336,6 +2336,8 @@ export const api = {
     request<AwayDigest>(`/worlds/${worldId}/digest`),
   markDigestSeen: (worldId: string) =>
     request<void>(`/worlds/${worldId}/digest/seen`, { method: 'POST' }),
+  getNeedsYou: (worldId: string, signal?: AbortSignal) =>
+    request<NeedsYou>(`/worlds/${encodeURIComponent(worldId)}/needs-you`, { signal }),
 
   // Alerts
   getNotifications: () => request<NotificationInbox>('/notifications'),
@@ -3148,6 +3150,19 @@ export interface AwayDigest {
   opener: string;
   written_by_ai: boolean;
   sections: Record<'results' | 'lost' | 'waiting' | 'rivals', AwayDigestSection> & { done_for_you?: AwayDigestSection };
+}
+
+export interface NeedsYouItem {
+  kind: string;
+  text: string;
+  /** The promoter screen where you act on it. */
+  screen: string;
+  due: string | null;
+}
+
+export interface NeedsYou {
+  items: NeedsYouItem[];
+  more: number;
 }
 
 export interface NotificationItem {
