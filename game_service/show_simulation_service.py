@@ -455,6 +455,13 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
     except Exception as e:
         logger.warning("Vignettes failed for show %s: %s", show.id, e)
 
+    # Repackaged wrestlers: a fresh-start pop in their first match since.
+    try:
+        from game_service import repackage_service
+        events.extend(repackage_service.on_show(db, show, fed, segments))
+    except Exception as e:
+        logger.warning("Repackage fresh starts failed for show %s: %s", show.id, e)
+
     # Generate news from show results
     try:
         news_svc = _get_news_service()
