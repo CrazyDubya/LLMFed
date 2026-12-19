@@ -120,9 +120,11 @@ export default function ShowPage() {
                     {s.championship}
                   </Link>
                 )}
+                {s.stakes && <p className="text-xs text-red-300" data-testid="segment-stakes">On the line: {s.stakes}</p>}
                 {played && s.winners && s.winners.length > 0 && (
                   <p className="text-xs text-gray-300">{s.winners.join(' & ')} won.{s.finish ? ` ${s.finish}` : ''}</p>
                 )}
+                {played && s.stakes_result && <p className="text-xs text-gray-200">{s.stakes_result}</p>}
               </li>
             ))}
           </ol>
