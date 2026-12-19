@@ -258,6 +258,14 @@ export interface BriefcaseCashInShow {
   is_live: boolean;
 }
 
+export type MatchStakes = 'loser_leaves_town' | 'career' | 'hair';
+
+export const STAKES_LABELS: Record<MatchStakes, string> = {
+  loser_leaves_town: 'Loser leaves town (out for 30 days, titles vacated)',
+  career: 'Career vs career (the loser retires)',
+  hair: 'Hair vs hair (the loser is shaved, losing popularity and morale)',
+};
+
 export interface ForecastRange {
   low: number;
   mid: number;
@@ -625,6 +633,10 @@ export interface ShowPageSegment {
   rating?: number | null;
   winners?: string[];
   finish?: string | null;
+  /** What's on the line: Loser Leaves Town, Career vs Career or Hair vs Hair. */
+  stakes?: string | null;
+  /** What the stakes did, once the match is over. */
+  stakes_result?: string | null;
 }
 
 export interface PosterData {
@@ -2523,7 +2535,7 @@ export const api = {
     participant_ids: string[]; match_type?: string; stipulation?: string;
     is_title_match?: boolean; championship_id?: string;
     planned_winner_id?: string; planned_finish?: string;
-    segment_position?: number; slot_id?: string;
+    segment_position?: number; slot_id?: string; stakes?: MatchStakes;
   }) =>
     request<any>(`/shows/${showId}/matches`, { method: 'POST', body: JSON.stringify(data) }),
 
