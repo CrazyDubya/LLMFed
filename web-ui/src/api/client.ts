@@ -258,6 +258,30 @@ export interface BriefcaseCashInShow {
   is_live: boolean;
 }
 
+export interface OwnerTarget {
+  key: 'rating' | 'fill' | 'money';
+  label: string;
+  goal: number;
+  last_quarter: number | null;
+  actual: number | null;
+  met: boolean | null;
+}
+
+export interface OwnerTargets {
+  federation_id: string;
+  has_board: boolean;
+  current: {
+    quarter: string;
+    starts_on: string;
+    ends_on: string;
+    days_left: number;
+    shows: number;
+    targets: OwnerTarget[];
+    bonus_per_target: number;
+  } | null;
+  history: { quarter: string; verdict: string | null; reward: number | null; met: number; total: number }[];
+}
+
 export type MatchStakes = 'loser_leaves_town' | 'career' | 'hair';
 
 export const STAKES_LABELS: Record<MatchStakes, string> = {
@@ -2748,6 +2772,9 @@ export const api = {
 
   getWrestlerPage: (wrestlerId: string, signal?: AbortSignal) =>
     request<WrestlerPage>(`/wrestlers/${encodeURIComponent(wrestlerId)}/page`, { signal }),
+
+  getOwnerTargets: (federationId: string, signal?: AbortSignal) =>
+    request<OwnerTargets>(`/federations/${encodeURIComponent(federationId)}/owner-targets`, { signal }),
 
   getShowForecast: (showId: string, signal?: AbortSignal) =>
     request<CardForecast>(`/shows/${encodeURIComponent(showId)}/forecast`, { signal }),
