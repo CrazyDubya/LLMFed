@@ -258,6 +258,23 @@ export interface BriefcaseCashInShow {
   is_live: boolean;
 }
 
+export interface Achievement {
+  key: string;
+  name: string;
+  how: string;
+  earned: boolean;
+  earned_on: string | null;
+  progress: [number, number] | null;
+}
+
+export interface Achievements {
+  federation_id: string;
+  has_achievements: boolean;
+  earned: number;
+  total: number;
+  achievements: Achievement[];
+}
+
 export interface Celebrity {
   key: string;
   name: string;
@@ -2826,6 +2843,9 @@ export const api = {
 
   getWrestlerPage: (wrestlerId: string, signal?: AbortSignal) =>
     request<WrestlerPage>(`/wrestlers/${encodeURIComponent(wrestlerId)}/page`, { signal }),
+
+  getAchievements: (federationId: string, signal?: AbortSignal) =>
+    request<Achievements>(`/federations/${encodeURIComponent(federationId)}/achievements`, { signal }),
 
   getCelebrityOptions: (showId: string, signal?: AbortSignal) =>
     request<CelebrityOptions>(`/shows/${encodeURIComponent(showId)}/celebrity`, { signal }),

@@ -33,6 +33,7 @@ import NewsTab from './promoter-tabs/NewsTab';
 import BusinessOfficePanel from '../components/BusinessOfficePanel';
 import OwnerTargetsPanel from '../components/OwnerTargetsPanel';
 import DebutVignettesPanel from '../components/DebutVignettesPanel';
+import AchievementsPanel from '../components/AchievementsPanel';
 import MerchPanel from '../components/MerchPanel';
 import AssistantPanel from '../components/AssistantPanel';
 import RankingsPanel from '../components/RankingsPanel';
@@ -222,6 +223,9 @@ export default function PromoterDashboard() {
         {/* ========== WAR ROOM TAB ========== */}
         {tab === 'warroom' && federationId && (
           <FirstMonthPanel worldId={worldId} dayKey={worldData?.current_game_date} onOpen={setTab} />
+        )}
+        {tab === 'warroom' && federationId && (
+          <AchievementsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
         )}
         {tab === 'warroom' && (
           <AudiencePanel
