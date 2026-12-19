@@ -26,6 +26,7 @@ import PressPanel from '../components/PressPanel';
 import FirstMonthPanel from '../components/FirstMonthPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import RivalsPanel from '../components/RivalsPanel';
+import WorldSearch from '../components/WorldSearch';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
@@ -153,6 +154,7 @@ export default function PromoterDashboard() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 sm:gap-4">
+            <WorldSearch worldId={worldId} />
             <span className={`basis-full text-sm sm:basis-auto ${isNegativeBudget ? 'text-red-400' : 'text-green-400'}`}>
               Budget: {isNegativeBudget ? '-' : ''}${roundedBudgetMagnitude.toLocaleString()}
             </span>
