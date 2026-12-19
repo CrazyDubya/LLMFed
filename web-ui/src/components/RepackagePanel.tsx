@@ -30,7 +30,7 @@ export default function RepackagePanel({ federationId, roster, onDone }: Props) 
       const r = await api.repackageWrestler(federationId, wrestlerId, {
         alignment, ...(name.trim() ? { name: name.trim() } : {}), ...(archetype ? { archetype } : {}),
       });
-      setNote(`${r.old_name === r.name ? r.name : `${r.old_name} is now ${r.name}`}, a ${words(r.archetype)} ${r.alignment}. `
+      setNote(`${r.old_name === r.name ? r.name : `${r.old_name} is now ${r.name}`}, a ${words(r.archetype)} (${r.alignment}). `
         + `Popularity ${r.popularity_before} to ${r.popularity}; their next match gives a fresh-start pop.`);
       setName('');
       onDone();
