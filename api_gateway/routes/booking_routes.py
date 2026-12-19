@@ -383,6 +383,27 @@ def api_book_match(
         _handle_value_error(e)
 
 
+@router.post("/shows/{show_id}/copy-last-card")
+def api_copy_last_card(
+    show_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Book the promotion's last played card again on this show, skipping what can't be rebooked."""
+    from game_service import card_copy_service
+
+    show = _get_show_or_404(db, show_id)
+    side = _booking_side(db, current_user.user_id, show)
+    if side != show.federation_id or promoter_deal_service.joint_deal(db, show.id) is not None:
+        raise HTTPException(status_code=409, detail="Copying a card works on your own shows, not joint ones.")
+    try:
+        report = card_copy_service.copy_last(db, show)
+    except card_copy_service.CopyError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    db.commit()
+    return report
+
+
 # ---------------------------------------------------------------------------
 # Promo booking
 # ---------------------------------------------------------------------------
