@@ -163,7 +163,7 @@ export default function PPVCalendarPanel({ worldId, federationId, gameDate, even
       )}
       {loading ? <p role="status" className="mt-4 text-sm text-gray-400">Loading PPV calendar…</p>
         : events.length > 0 ? (
-          <ol className="mt-4 grid max-h-96 gap-3 overflow-y-auto sm:grid-cols-2">
+          <ol tabIndex={0} aria-label="Upcoming pay-per-views" className="mt-4 grid max-h-96 gap-3 overflow-y-auto sm:grid-cols-2">
             {events.map(ppv => (
               <li key={ppv.id} className="min-w-0 break-words rounded border border-gray-800 bg-inset p-3">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
