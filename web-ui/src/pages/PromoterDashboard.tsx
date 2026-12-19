@@ -27,6 +27,7 @@ import FirstMonthPanel from '../components/FirstMonthPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import RivalsPanel from '../components/RivalsPanel';
 import WorldSearch from '../components/WorldSearch';
+import ExportsPanel from '../components/ExportsPanel';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
 import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
@@ -654,6 +655,7 @@ export default function PromoterDashboard() {
             <OwnerTargetsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <BusinessOfficePanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <MerchPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <ExportsPanel federationId={federationId} federationName={federation?.short_name || federation?.name} />
           </div>
         )}
 
