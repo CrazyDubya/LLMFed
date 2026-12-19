@@ -228,7 +228,7 @@ export default function GameSetupPage() {
 
         {current === 'continue' && savedWorldId && canContinue && (
           <div className="bg-panel rounded-lg p-6 border border-gray-800 mb-6 flex items-center justify-between">
-            <h2 className="text-xl text-white">Saved Game</h2>
+            <h2 className="heading-display text-xl text-white">Saved Game</h2>
             <button
               onClick={() => openGame(savedWorldId, savedPlayer)}
               className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white font-semibold rounded transition-colors"
@@ -243,7 +243,7 @@ export default function GameSetupPage() {
 
         {current === 'continue' && otherWorldIds.length > 0 && (
           <div className="bg-panel rounded-lg p-6 border border-gray-800 mb-6">
-            <h2 className="text-xl text-white mb-1">Other Timelines</h2>
+            <h2 className="heading-display text-xl text-white mb-1">Other Timelines</h2>
             <p className="text-xs text-gray-400 mb-4">
               Return to your original world or switch between previously opened branches.
             </p>
@@ -273,7 +273,7 @@ export default function GameSetupPage() {
 
         {current === 'continue' && checkpoints.length > 0 && (
           <div className="bg-panel rounded-lg p-6 border border-gray-800 mb-6">
-            <h2 className="text-xl text-white mb-1">Saved Checkpoints</h2>
+            <h2 className="heading-display text-xl text-white mb-1">Saved Checkpoints</h2>
             <p className="text-xs text-gray-400 mb-4">
               Reopen a checkpoint in a separate what-if branch without changing your original world.
             </p>
@@ -310,7 +310,7 @@ export default function GameSetupPage() {
 
         {current === 'watch' && watching.length > 0 && (
           <div className="bg-panel rounded-lg p-6 border border-gray-800 mb-6">
-            <h2 className="text-xl text-white mb-4">Worlds You Watch</h2>
+            <h2 className="heading-display text-xl text-white mb-4">Worlds You Watch</h2>
             <ul className="space-y-2">
               {watching.map(w => (
                 <li
@@ -337,7 +337,7 @@ export default function GameSetupPage() {
         {current === 'join' && (
           <section aria-labelledby="join-heading" className="bg-panel rounded-lg p-6 border border-gray-800 mb-6 space-y-3">
             <div>
-              <h2 id="join-heading" className="text-xl text-white">Join a Shared World</h2>
+              <h2 id="join-heading" className="heading-display text-xl text-white">Join a Shared World</h2>
               <p className="text-xs text-gray-400">Paste the invite link or code its host sent you.</p>
             </div>
             <InviteLookup purpose="join" />
@@ -347,7 +347,7 @@ export default function GameSetupPage() {
         {current === 'watch' && (
           <section aria-labelledby="watch-heading" className="bg-panel rounded-lg p-6 border border-gray-800 mb-6 space-y-3">
             <div>
-              <h2 id="watch-heading" className="text-xl text-white">Watch a World</h2>
+              <h2 id="watch-heading" className="heading-display text-xl text-white">Watch a World</h2>
               <p className="text-xs text-gray-400">Watchers follow the shows and news but play no part. Paste a watch invite from the host.</p>
             </div>
             <InviteLookup purpose="watch" />
@@ -357,7 +357,7 @@ export default function GameSetupPage() {
         {/* World Name */}
         {current === 'new' && (
         <div className="bg-panel rounded-lg p-6 border border-gray-800 mb-6">
-          <h2 className="text-xl text-white mb-4"><label htmlFor="world-name">World Name</label></h2>
+          <h2 className="heading-display text-xl text-white mb-4"><label htmlFor="world-name">World Name</label></h2>
           <input
             id="world-name"
             type="text"
@@ -419,7 +419,7 @@ export default function GameSetupPage() {
               className="bg-panel rounded-lg p-8 border border-gray-800 hover:border-amber-500 transition-colors text-left group"
             >
               <div className="text-4xl mb-4">&#127919;</div>
-              <h2 className="text-xl text-white mb-2 group-hover:text-amber-400">Promoter Mode</h2>
+              <h2 className="heading-display text-xl text-white mb-2 group-hover:text-amber-400">Promoter Mode</h2>
               <p className="text-gray-400 text-sm">
                 Build a wrestling empire. Book shows, sign talent, create championships,
                 and shape storylines. Start from a small indie promotion and grow to global dominance.
@@ -434,7 +434,7 @@ export default function GameSetupPage() {
               className="bg-panel rounded-lg p-8 border border-gray-800 hover:border-amber-500 transition-colors text-left group disabled:opacity-40 disabled:hover:border-gray-800"
             >
               <div className="text-4xl mb-4">&#128170;</div>
-              <h2 className="text-xl text-white mb-2 group-hover:text-amber-400">Wrestler Mode</h2>
+              <h2 className="heading-display text-xl text-white mb-2 group-hover:text-amber-400">Wrestler Mode</h2>
               <p className="text-gray-400 text-sm">
                 Create your character. Train skills, cut promos, form alliances,
                 chase championships. Start as an unknown rookie and become a legend.
@@ -447,7 +447,7 @@ export default function GameSetupPage() {
         {step === 'promoter' && (
           <div className="bg-panel rounded-lg p-6 border border-gray-800">
             <div className="flex items-center justify-between mb-6">
-              <h2 className="text-xl text-white">Create Your Federation</h2>
+              <h2 className="heading-display text-xl text-white">Create Your Federation</h2>
               <button onClick={() => setStep('mode')} className="text-gray-500 hover:text-gray-300 text-sm">Back</button>
             </div>
             <div className="space-y-4">
@@ -485,7 +485,7 @@ export default function GameSetupPage() {
         {step === 'wrestler' && (
           <div className="bg-panel rounded-lg p-6 border border-gray-800">
             <div className="flex items-center justify-between mb-6">
-              <h2 className="text-xl text-white">Create Your Wrestler</h2>
+              <h2 className="heading-display text-xl text-white">Create Your Wrestler</h2>
               <button onClick={() => setStep('mode')} className="text-gray-500 hover:text-gray-300 text-sm">Back</button>
             </div>
             <div className="space-y-4">

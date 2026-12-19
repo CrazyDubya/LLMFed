@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { inviteLink } from '../utils/inviteLink';
 import { api, type InviteRole, type LeagueClock, type TickMode, type TurnStatus, type WorldInvite } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 interface MultiplayerPanelProps {
   worldId: string;
@@ -104,7 +105,7 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
   if (error && !turn) {
     return (
       <div className={panelClass}>
-        <h3 className="text-sm font-semibold text-gray-300 mb-2">Shared World</h3>
+        <SectionHeading as="h2" variant="panel" className="text-sm font-semibold text-gray-300 mb-2">Shared World</SectionHeading>
         <p role="alert" className="text-xs text-red-400">{error}</p>
       </div>
     );
@@ -154,7 +155,7 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
   return (
     <div className={panelClass} data-testid="multiplayer-panel">
       <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-semibold text-gray-300">Shared World</h3>
+        <SectionHeading as="h2" variant="panel" className="text-sm font-semibold text-gray-300">Shared World</SectionHeading>
         <span className="text-xs text-gray-500">{turn.is_host ? 'You host' : 'Guest'}</span>
       </div>
 

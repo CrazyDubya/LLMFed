@@ -6,6 +6,7 @@ import { getErrorMessage } from '../utils/errors';
 import { parseSeedInput } from '../utils/seed';
 import TimelineCompareDrawer from './TimelineCompareDrawer';
 import DreamMatchDrawer from './DreamMatchDrawer';
+import { SectionHeading } from './ui';
 
 interface CheckpointsPanelProps {
   worldId: string;
@@ -171,7 +172,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
   return (
     <div className="bg-inset border border-gray-800 rounded-lg p-4">
       <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-semibold text-gray-300">Checkpoints</h3>
+        <SectionHeading as="h2" variant="panel" className="text-sm font-semibold text-gray-300">Checkpoints</SectionHeading>
         <div className="flex items-center gap-2">
           <span className="text-xs text-gray-500">{checkpoints.length} saved</span>
           <button

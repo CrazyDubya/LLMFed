@@ -90,8 +90,8 @@ body {
   color: #ebe4d6;
 }
 
-/* Page and panel headings are set in poster capitals. Anton has one weight,
-   so never let the browser fake a bold one. */
+/* Page titles and opt-in display headings are set in poster capitals. Anton has
+   one weight, so never let the browser fake a bold one. */
 @layer base {
   /* A visible ring on whatever the keyboard lands on, for every control. */
   :focus-visible {
@@ -99,8 +99,17 @@ body {
     outline-offset: 2px;
   }
 
-  h1,
-  h2 {
+  h1 {
+    font-family: var(--font-display);
+    font-weight: 400;
+    font-synthesis: none;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+  }
+}
+
+@layer components {
+  .heading-display {
     font-family: var(--font-display);
     font-weight: 400;
     font-synthesis: none;

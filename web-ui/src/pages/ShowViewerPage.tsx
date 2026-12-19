@@ -16,6 +16,7 @@ import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
 import { formatSlot } from '../utils/showSlots';
+import { SectionHeading } from '../components/ui';
 
 interface Segment extends PromoDetails {
   id: string;
@@ -251,7 +252,7 @@ export default function ShowViewerPage() {
       <div className="max-w-4xl mx-auto px-6 mt-6 space-y-4">
         {showData?.is_canceled ? (
           <div className="rounded-lg border border-gray-800 bg-panel p-6 text-center">
-            <h2 className="mb-2 text-lg font-bold text-white">Show Canceled</h2>
+            <SectionHeading as="h2" variant="display" className="mb-2 text-lg font-bold text-white">Show Canceled</SectionHeading>
             <p className="text-sm text-gray-400">Nothing was booked for this show. It did not run or earn revenue.</p>
           </div>
         ) : segments.length === 0 && (
@@ -534,7 +535,7 @@ export default function ShowViewerPage() {
         {/* Show summary */}
         {showData?.is_completed && segments.length > 0 && (
           <div className="bg-panel rounded-lg border border-amber-800/50 p-6 text-center">
-            <h3 className="text-amber-400 text-lg font-bold mb-2">Show Complete</h3>
+            <SectionHeading as="h2" variant="panel" className="text-amber-400 text-lg font-bold mb-2">Show Complete</SectionHeading>
             {showData.region && <p className="mb-3 text-sm text-gray-400">Market: {showData.region}</p>}
             <div className="flex flex-wrap justify-center gap-8 text-sm">
               <div>

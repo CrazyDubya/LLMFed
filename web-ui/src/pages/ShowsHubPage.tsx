@@ -17,6 +17,7 @@ import SchedulerControls from '../components/SchedulerControls';
 import PPVCalendarPanel from '../components/PPVCalendarPanel';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
+import { SectionHeading } from '../components/ui';
 
 const pageSize = 25;
 const pageButtonClass = 'rounded border border-gray-800 bg-panel px-3 py-1 text-gray-300 hover:border-gray-600 disabled:opacity-50';
@@ -268,7 +269,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
                             }`}>
                               {show.show_type.toUpperCase()}
                             </span>
-                            <h3 className="font-display text-xl font-normal uppercase tracking-wide text-gray-50 [font-synthesis:none]">{show.name}</h3>
+                            <SectionHeading as="h2" variant="display" className="text-xl tracking-wide text-gray-50">{show.name}</SectionHeading>
                             {show.is_canceled ? (
                               <span className="px-2 py-0.5 rounded text-xs bg-gray-800 text-gray-300">
                                 CANCELED

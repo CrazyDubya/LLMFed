@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type CareerSoFar as Career } from '../api/client';
+import { SectionHeading } from './ui';
 
 function recordText({ wins, losses, draws }: Career['record']) {
   return draws ? `${wins}-${losses}-${draws}` : `${wins}-${losses}`;
@@ -26,7 +27,7 @@ export default function CareerSoFar({ wrestlerId, dayKey }: { wrestlerId: string
 
   return (
     <section aria-labelledby="career-so-far" className="mt-6 border-t border-gray-800 pt-5">
-      <h3 id="career-so-far" className="text-white font-medium mb-3">Career so far</h3>
+      <SectionHeading as="h2" variant="panel" id="career-so-far" className="text-white font-medium mb-3">Career so far</SectionHeading>
       {career === null && <p role="status" className="text-sm text-gray-400">Looking back…</p>}
       {career === 'error' && <p role="status" className="text-sm text-gray-400">Your career history is unavailable right now.</p>}
       {career !== null && career !== 'error' && (
@@ -44,7 +45,7 @@ export default function CareerSoFar({ wrestlerId, dayKey }: { wrestlerId: string
             <div className="grid gap-4 md:grid-cols-2">
               {career.years.length > 0 && (
                 <div>
-                  <h4 className="mb-2 text-xs uppercase tracking-wide text-gray-500">By year</h4>
+                  <SectionHeading as="h3" variant="panel" className="mb-2 text-xs uppercase tracking-wide text-gray-500">By year</SectionHeading>
                   <ul className="space-y-2">
                     {career.years.map(year => (
                       <li key={year.id} className="rounded bg-surface px-4 py-3 text-sm">
@@ -57,7 +58,7 @@ export default function CareerSoFar({ wrestlerId, dayKey }: { wrestlerId: string
               )}
               {career.months.length > 0 && (
                 <div>
-                  <h4 className="mb-2 text-xs uppercase tracking-wide text-gray-500">Recent months</h4>
+                  <SectionHeading as="h3" variant="panel" className="mb-2 text-xs uppercase tracking-wide text-gray-500">Recent months</SectionHeading>
                   <ul className="space-y-2">
                     {career.months.map(m => (
                       <li key={m.id} className="border-l-2 border-amber-700/60 pl-3 text-sm">

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type BrandPlan, type BrandsView, type BrandWrestler } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { DAY_NAMES, isBrandsView } from '../utils/brands';
+import { SectionHeading } from './ui';
 
 interface BrandsPanelProps {
   worldId: string;
@@ -97,7 +98,7 @@ export default function BrandsPanel({ worldId, dayKey }: BrandsPanelProps) {
   return (
     <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-3" aria-labelledby="brands-heading">
       <div>
-        <h3 id="brands-heading" className="text-sm font-semibold text-amber-300">Brands</h3>
+        <SectionHeading as="h2" variant="panel" id="brands-heading" className="text-sm font-semibold text-amber-300">Brands</SectionHeading>
         <p className="text-xs text-gray-500">
           {view.split
             ? `Draft week opens ${view.next_draft_week}; the draft is ${view.draft_day}.`
@@ -160,22 +161,22 @@ export default function BrandsPanel({ worldId, dayKey }: BrandsPanelProps) {
           <div className="grid gap-3 sm:grid-cols-2">
             {view.brands.map(b => (
               <div key={b.id} className="border border-gray-800 rounded p-2 space-y-1">
-                <h4 className="text-xs font-semibold text-gray-100">
+                <SectionHeading as="h3" variant="panel" className="text-xs font-semibold text-gray-100">
                   {b.name} <span className="text-gray-500 font-normal">· {b.show_name}, {b.day_name}s · {b.wrestlers.length}</span>
-                </h4>
+                </SectionHeading>
                 <ul className="space-y-1">{b.wrestlers.map(w => wrestlerRow(w, b.id))}</ul>
               </div>
             ))}
           </div>
           {view.unassigned.length > 0 && (
             <div>
-              <h4 className="text-xs text-gray-400 font-semibold mb-1">New signings with no brand yet</h4>
+              <SectionHeading as="h3" variant="panel" className="text-xs text-gray-400 font-semibold mb-1">New signings with no brand yet</SectionHeading>
               <ul className="space-y-1">{view.unassigned.map(w => wrestlerRow(w, null))}</ul>
             </div>
           )}
           {(view.titles?.length ?? 0) > 0 && (
             <div className="space-y-1">
-              <h4 className="text-xs text-gray-400 font-semibold">Titles</h4>
+              <SectionHeading as="h3" variant="panel" className="text-xs text-gray-400 font-semibold">Titles</SectionHeading>
               <p className="text-[11px] text-gray-500">
                 A brand title is defended on that brand's show or on shows with no brand, and follows its champion between brands.
               </p>
@@ -199,7 +200,7 @@ export default function BrandsPanel({ worldId, dayKey }: BrandsPanelProps) {
           )}
           {(view.ppvs?.length ?? 0) > 0 && (
             <div className="space-y-1">
-              <h4 className="text-xs text-gray-400 font-semibold">Upcoming PPVs</h4>
+              <SectionHeading as="h3" variant="panel" className="text-xs text-gray-400 font-semibold">Upcoming PPVs</SectionHeading>
               <p className="text-[11px] text-gray-500">A brand-only PPV books just that brand's wrestlers and titles.</p>
               <ul className="space-y-1">
                 {view.ppvs!.map(p => (

@@ -48,7 +48,7 @@ export default function AwayDigestPanel({ worldId, kind }: Props) {
       <section aria-label="While you were away" className="rounded border border-amber-800 bg-amber-950/30 p-4 text-sm">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h2 className="font-semibold text-amber-300">While you were away</h2>
+            <h2 className="heading-display font-semibold text-amber-300">While you were away</h2>
             <p className="text-xs text-gray-400">{digest.since_date} to {digest.until_date}</p>
           </div>
           <button type="button" onClick={gotIt} className="rounded bg-amber-700 px-3 py-1 text-white hover:bg-amber-600">

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type DreamFormat, type DreamMatch, type DreamMatchesView, type DreamRoster } from '../api/client';
 import { matchupLine, sourceOptions, spotLine, stars } from '../utils/dreamMatch';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 interface DreamMatchDrawerProps {
   worldId: string;
@@ -101,10 +102,10 @@ export default function DreamMatchDrawer({ worldId, onClose }: DreamMatchDrawerP
       <div role="dialog" aria-modal="true" aria-labelledby="dream-match-title"
         className="relative w-full max-w-lg h-full overflow-y-auto bg-inset border-l border-gray-800 p-4 space-y-4">
         <div className="flex items-center justify-between">
-          <h3 id="dream-match-title" ref={headingRef} tabIndex={-1}
+          <SectionHeading as="h2" variant="panel" id="dream-match-title" ref={headingRef} tabIndex={-1}
             className="text-sm font-semibold text-gray-200 focus:outline-none">
             Dream match
-          </h3>
+          </SectionHeading>
           <button type="button" onClick={onClose} className="text-xs text-gray-400 hover:text-gray-200">Close</button>
         </div>
         <p className="text-xs text-gray-500">
@@ -187,7 +188,7 @@ export default function DreamMatchDrawer({ worldId, onClose }: DreamMatchDrawerP
 
         {view && view.history.length > 0 && (
           <section aria-label="Earlier dream matches">
-            <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-400">Earlier dream matches</h4>
+            <SectionHeading as="h3" variant="subtle">Earlier dream matches</SectionHeading>
             <ul className="mt-1 space-y-1 text-xs">
               {view.history.map(h => (
                 <li key={h.id}>

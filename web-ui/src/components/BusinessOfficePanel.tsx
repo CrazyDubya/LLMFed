@@ -3,6 +3,7 @@ import {
   api, type BusinessOffice, type BusinessSponsor, type ProductionLevel, type TicketLevel,
 } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 interface BusinessOfficePanelProps {
   federationId: string;
@@ -80,7 +81,7 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
 
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-3" aria-labelledby="levers-heading">
         <div className="flex items-baseline justify-between gap-2">
-          <h3 id="levers-heading" className="text-sm font-semibold text-amber-300">Tickets and production</h3>
+          <SectionHeading as="h2" variant="panel" id="levers-heading" className="text-sm font-semibold text-amber-300">Tickets and production</SectionHeading>
           <span className="text-xs text-gray-400">Bank: {signed(office.budget)}</span>
         </div>
         <fieldset className="space-y-1">
@@ -115,7 +116,7 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
       </section>
 
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="tv-heading">
-        <h3 id="tv-heading" className="text-sm font-semibold text-amber-300">TV deal</h3>
+        <SectionHeading as="h2" variant="panel" id="tv-heading" className="text-sm font-semibold text-amber-300">TV deal</SectionHeading>
         {deal ? (
           <p className="text-xs text-gray-300" data-testid="tv-contract">
             {deal.network} pays {money(deal.weekly_fee)} a week for {deal.days_left} more days. Weekly shows need a
@@ -165,9 +166,9 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
       </section>
 
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="sponsors-heading">
-        <h3 id="sponsors-heading" className="text-sm font-semibold text-amber-300">
+        <SectionHeading as="h2" variant="panel" id="sponsors-heading" className="text-sm font-semibold text-amber-300">
           Sponsors ({signedSponsors.length} of {office.max_sponsors})
-        </h3>
+        </SectionHeading>
         {offers.length === 0 && signedSponsors.length === 0 && gone.length === 0 && (
           <p className="text-xs text-gray-500">No offers yet. Sponsors come calling on Sundays.</p>
         )}
@@ -197,7 +198,7 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
       </section>
 
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="books-heading">
-        <h3 id="books-heading" className="text-sm font-semibold text-amber-300">Last week's books</h3>
+        <SectionHeading as="h2" variant="panel" id="books-heading" className="text-sm font-semibold text-amber-300">Last week's books</SectionHeading>
         {office.last_week ? (
           <>
             <table className="w-full text-xs text-gray-300">

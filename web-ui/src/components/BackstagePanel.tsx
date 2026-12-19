@@ -84,7 +84,7 @@ export default function BackstagePanel({ federationId, dayKey }: { federationId:
 
   return (
     <section aria-label="Backstage talks" className="bg-panel rounded-lg border border-gray-800 p-4 mb-4">
-      <h2 className="font-semibold text-white">Backstage talks</h2>
+      <h2 className="heading-display font-semibold text-white">Backstage talks</h2>
       <p className="mt-1 text-xs text-gray-500">
         One talk per wrestler a week. Keep your promises: a broken one costs morale and they remember it.
       </p>

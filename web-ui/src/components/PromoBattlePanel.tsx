@@ -157,7 +157,7 @@ export default function PromoBattlePanel({ worldId, speakers, dayKey }: {
 
   return (
     <section aria-label="Promo battles" className="bg-panel rounded-lg border border-gray-800 p-4 mb-4">
-      <h2 className="font-semibold text-white">Promo battles</h2>
+      <h2 className="heading-display font-semibold text-white">Promo battles</h2>
       <p className="mt-1 text-xs text-gray-500">
         Call out a rival in your own words. The judge reads what you say: name your rival, sound like your
         character, tie in the story. An AI-run rival answers at once; a player has {data?.answer_days ?? 7} days.

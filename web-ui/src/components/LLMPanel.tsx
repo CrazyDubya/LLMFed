@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, type LLMMode, type LLMUsageReport } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { LLM_MODES, LLM_MODE_LABELS, formatUsd, llmStatusLine } from '../utils/llm';
+import { SectionHeading } from './ui';
 
 interface LLMPanelProps {
   worldId: string;
@@ -80,7 +81,7 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
   return (
     <div className="bg-inset border border-gray-800 rounded-lg p-4">
       <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-semibold text-gray-300">AI Storytelling</h3>
+        <SectionHeading as="h2" variant="panel" className="text-sm font-semibold text-gray-300">AI Storytelling</SectionHeading>
         {report && (
           <span
             data-testid="llm-spend-today"

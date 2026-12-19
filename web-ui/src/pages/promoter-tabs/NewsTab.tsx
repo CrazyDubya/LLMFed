@@ -236,7 +236,7 @@ export default function NewsTab({ news, worldId }: NewsTabProps) {
     <section aria-labelledby="world-news-heading">
       <header className="mb-4 flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h2 id="world-news-heading" className="text-xl font-bold text-white">World News</h2>
+          <h2 id="world-news-heading" className="heading-display text-xl font-bold text-white">World News</h2>
           <p className="mt-1 text-sm text-gray-400">Results, reports, and stories from around the wrestling world.</p>
         </div>
         {showingAll && Array.isArray(news) && news.length > 0 && (

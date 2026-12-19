@@ -9,6 +9,7 @@ import LiveShowPanel from '../components/LiveShowPanel';
 import SeasonPanel from '../components/SeasonPanel';
 import HistoryPanel from '../components/HistoryPanel';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from '../components/ui';
 
 const archivePageSize = 10;
 const archiveButtonClass = 'rounded border border-gray-800 px-3 py-1 text-xs text-gray-300 hover:border-gray-600 disabled:opacity-50';
@@ -150,7 +151,7 @@ export default function WatchPage() {
         {leaveError && <p role="alert" className="text-red-400 text-sm mb-4">{leaveError}</p>}
 
         <section aria-labelledby="watch-show-archive" className="mb-6">
-          <h2 id="watch-show-archive" className="mb-3 text-lg font-semibold text-gray-200">Show archive</h2>
+          <SectionHeading as="h2" variant="display" id="watch-show-archive" className="mb-3 text-lg font-semibold text-gray-200">Show archive</SectionHeading>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <ShowArchiveList key={`completed-${worldId}`} worldId={worldId} status="completed" />
             <ShowArchiveList key={`upcoming-${worldId}`} worldId={worldId} status="upcoming" />
@@ -159,7 +160,7 @@ export default function WatchPage() {
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <section className="lg:col-span-2 bg-inset border border-gray-800 rounded-lg p-4">
-            <h2 className="text-sm font-semibold text-gray-300 mb-3">News</h2>
+            <SectionHeading as="h2" variant="display" className="text-sm font-semibold text-gray-300 mb-3">News</SectionHeading>
             {news.isError && <p role="alert" className="text-xs text-red-400">Could not load the news.</p>}
             {!news.isError && articles.length === 0 && (
               <p className="text-xs text-gray-500">{news.isPending ? 'Loading news...' : 'No news yet.'}</p>

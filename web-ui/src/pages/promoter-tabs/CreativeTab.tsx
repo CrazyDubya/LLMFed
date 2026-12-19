@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { SectionHeading } from '../../components/ui';
 import type {
   FederationVision,
   PlannedStorylineInput,
@@ -46,7 +47,7 @@ function namesOf(s: VisionPlannedStoryline): string {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="rounded border border-gray-800 bg-inset p-4" aria-label={title}>
-      <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-400">{title}</h3>
+      <SectionHeading as="h2" variant="subtle" className="mb-3 text-sm">{title}</SectionHeading>
       {children}
     </section>
   );

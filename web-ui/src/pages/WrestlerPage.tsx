@@ -54,7 +54,7 @@ export default function WrestlerPage() {
         </header>
 
         <section aria-label="Record">
-          <h2 className="text-sm font-semibold text-gray-300 mb-1">Record</h2>
+          <h2 className="heading-display text-sm font-semibold text-gray-300 mb-1">Record</h2>
           {r.matches === 0 ? (
             <p className="text-sm text-gray-500">No matches yet.</p>
           ) : (
@@ -69,7 +69,7 @@ export default function WrestlerPage() {
 
         {page.titles.length > 0 && (
           <section aria-label="Titles">
-            <h2 className="text-sm font-semibold text-gray-300 mb-1">Titles</h2>
+            <h2 className="heading-display text-sm font-semibold text-gray-300 mb-1">Titles</h2>
             <ul className="space-y-1 text-sm">
               {page.titles.map((t, i) => (
                 <li key={`${t.championship_id}-${t.reign_start}-${i}`} className="flex justify-between gap-2">
@@ -87,7 +87,7 @@ export default function WrestlerPage() {
 
         {page.best_matches.length > 0 && (
           <section aria-label="Best matches">
-            <h2 className="text-sm font-semibold text-gray-300 mb-1">Best matches</h2>
+            <h2 className="heading-display text-sm font-semibold text-gray-300 mb-1">Best matches</h2>
             <ol className="space-y-1 text-sm">
               {page.best_matches.map(m => (
                 <li key={m.match_id} className="flex justify-between gap-2">
@@ -105,7 +105,7 @@ export default function WrestlerPage() {
 
         {page.rivals.length > 0 && (
           <section aria-label="Rivals">
-            <h2 className="text-sm font-semibold text-gray-300 mb-1">Rivals</h2>
+            <h2 className="heading-display text-sm font-semibold text-gray-300 mb-1">Rivals</h2>
             <ul className="space-y-1 text-sm">
               {page.rivals.map(rv => (
                 <li key={rv.wrestler_id} className="flex justify-between gap-2">
@@ -121,7 +121,7 @@ export default function WrestlerPage() {
 
         {page.allies.length > 0 && (
           <section aria-label="Allies">
-            <h2 className="text-sm font-semibold text-gray-300 mb-1">Allies</h2>
+            <h2 className="heading-display text-sm font-semibold text-gray-300 mb-1">Allies</h2>
             <ul className="space-y-1 text-sm">
               {page.allies.map(a => (
                 <li key={a.wrestler_id}>
@@ -135,7 +135,7 @@ export default function WrestlerPage() {
 
         {page.storylines.length > 0 && (
           <section aria-label="Storylines">
-            <h2 className="text-sm font-semibold text-gray-300 mb-1">Storylines</h2>
+            <h2 className="heading-display text-sm font-semibold text-gray-300 mb-1">Storylines</h2>
             <ul className="space-y-1 text-sm">
               {page.storylines.map(s => (
                 <li key={s.storyline_id} className="text-gray-200">

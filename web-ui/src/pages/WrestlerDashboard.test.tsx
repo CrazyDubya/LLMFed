@@ -397,3 +397,53 @@ it('refreshes deferred socket changes if the advance request fails', async () =>
   expect(screen.getByText('Could not advance')).toBeDefined();
   expectRefreshes(1);
 });
+
+it('maintains valid heading order without skipping levels across wrestler tabs', async () => {
+  const assertHeadingOrder = (container: HTMLElement) => {
+    const levels = Array.from(container.querySelectorAll('h1, h2, h3, h4, h5, h6'))
+      .map(el => Number(el.tagName[1]));
+    expect(levels.length).toBeGreaterThan(1);
+    expect(levels[0]).toBe(1);
+    for (let i = 1; i < levels.length; i++) {
+      expect(levels[i], `heading skipped from h${levels[i - 1]} to h${levels[i]}`).toBeLessThanOrEqual(levels[i - 1] + 1);
+    }
+  };
+
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/auth/me') return Response.json({ id: 'u1', username: 'wrestler' });
+    if (path === '/game/worlds/w-head') return Response.json({ current_game_date: '2026-01-01', is_multiplayer: false });
+    if (path === '/game/wrestlers/wr-head') {
+      return Response.json({
+        wrestler: { name: 'Ace Sterling', popularity: 70, condition: 90, alignment: 'face', gimmick: 'Hero', finisher_name: 'Starfall', weight_class: 'Heavyweight', age: 28 },
+        stats: { power: 70, speed: 75, technical: 80, aerial: 65, brawling: 60, submission: 70, stamina: 85, toughness: 75, charisma: 80, mic_skill: 75, psychology: 78, selling: 72 },
+      });
+    }
+    return Response.json([]);
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'w-head', wrestlerId: 'wr-head', playerType: 'wrestler' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+
+  window.history.replaceState(null, '', '/wrestler');
+  const { container } = render(<App />);
+
+  await screen.findByRole('heading', { level: 1, name: 'Ace Sterling' });
+  expect(screen.getByRole('heading', { level: 2, name: 'In-Ring Abilities' })).toBeTruthy();
+  expect(screen.getByRole('heading', { level: 2, name: 'Character & Presence' })).toBeTruthy();
+  expect(screen.getByRole('heading', { level: 3, name: 'Character Info' })).toBeTruthy();
+  assertHeadingOrder(container);
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Train' }));
+  expect(screen.getByRole('heading', { level: 2, name: 'Training Session' })).toBeTruthy();
+  assertHeadingOrder(container);
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Career' }));
+  expect(screen.getByRole('heading', { level: 2, name: 'Career Overview' })).toBeTruthy();
+  expect(screen.getByRole('heading', { level: 2, name: 'Career goals' })).toBeTruthy();
+  assertHeadingOrder(container);
+
+  fireEvent.click(screen.getByRole('tab', { name: 'World' }));
+  expect(screen.getByRole('heading', { level: 2, name: 'Federations' })).toBeTruthy();
+  expect(screen.getByRole('heading', { level: 2, name: 'Recent Events' })).toBeTruthy();
+  assertHeadingOrder(container);
+});
