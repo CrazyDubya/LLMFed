@@ -275,6 +275,19 @@ export interface Achievements {
   achievements: Achievement[];
 }
 
+export type FormResult = 'W' | 'L' | 'D';
+
+export interface FormEntry {
+  results: FormResult[];
+  average: number | null;
+}
+
+export interface FederationForm {
+  federation_id: string;
+  last: number;
+  form: Record<string, FormEntry>;
+}
+
 export interface FollowedWrestler {
   wrestler_id: string;
   name: string;
@@ -2914,6 +2927,9 @@ export const api = {
 
   getResultsSheet: (showId: string, signal?: AbortSignal) =>
     requestText(`/shows/${encodeURIComponent(showId)}/results-sheet`, signal),
+
+  getForm: (federationId: string, signal?: AbortSignal) =>
+    request<FederationForm>(`/federations/${encodeURIComponent(federationId)}/form`, { signal }),
 
   getFollows: (worldId: string, signal?: AbortSignal) =>
     request<Follows>(`/worlds/${encodeURIComponent(worldId)}/follows`, { signal }),
