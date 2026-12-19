@@ -235,6 +235,7 @@ def test_surprise_route_books_and_hides_the_name_from_outsiders(booking_client):
     b = booking_client
     rookie, foe = b.roster_ids[0], b.roster_ids[1]
     _sign(b, rookie)
+    _sign(b, foe)
     booked = b.client.post(f"/game/shows/{b.show_id}/angles", json={
         "kind": "attack", "wrestler_id": rookie, "target_wrestler_id": foe, "surprise": True,
     })
@@ -274,6 +275,7 @@ def test_surprise_runs_with_the_show(booking_client):  # noqa: F811
     b = booking_client
     rookie, foe = b.roster_ids[0], b.roster_ids[1]
     _sign(b, rookie)
+    _sign(b, foe)
     show = b.client.post(f"/game/federations/{b.federation_id}/shows",
                          json={"name": "Same-day show", "game_date": "2026-01-04"}).json()
     b.client.post(f"/game/shows/{show['id']}/matches", json={"participant_ids": [b.bench_id, b.roster_ids[3]]})
@@ -289,3 +291,30 @@ def test_surprise_runs_with_the_show(booking_client):  # noqa: F811
     with b.sessions() as s:
         assert s.query(GameNarrativeLogDB).filter_by(event_type="surprise_debut").count() == 1
         assert s.query(ShowSegmentDB).filter_by(show_id=show["id"], segment_type="angle").one().angle["surprise"]["revealed"]
+
+
+def test_surprise_legend_allows_contracted_target_and_rejects_rival_target(booking_client):  # noqa: F811
+    b = booking_client
+    legend_id, contracted_id, rival_wrestler_id = b.roster_ids[0], b.roster_ids[1], b.roster_ids[2]
+    _sign(b, contracted_id)
+    with b.sessions.begin() as s:
+        legend = s.get(GameWrestlerDB, legend_id)
+        legend.retirement_date = "2020-01-01"
+        legend.is_active = False
+        rival = GameFederationDB(world_id=b.world_id, name="Rival Fed")
+        s.add(rival)
+        s.flush()
+        s.add(ContractDB(world_id=b.world_id, federation_id=rival.id,
+                         wrestler_id=rival_wrestler_id, start_date="2026-01-01"))
+
+    rejected = b.client.post(f"/game/shows/{b.show_id}/angles", json={
+        "kind": "attack", "wrestler_id": legend_id, "target_wrestler_id": rival_wrestler_id, "surprise": True,
+    })
+    assert rejected.status_code == 400, rejected.text
+    assert "active roster" in rejected.json()["message"]
+
+    allowed = b.client.post(f"/game/shows/{b.show_id}/angles", json={
+        "kind": "backstage", "wrestler_id": legend_id, "target_wrestler_id": contracted_id, "surprise": True,
+    })
+    assert allowed.status_code == 201, allowed.text
+    assert allowed.json()["surprise_type"] == "legend"
