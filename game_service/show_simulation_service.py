@@ -437,6 +437,13 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
                 if wrestler:
                     wrestler.draw_rating = round(new_draw, 1)
 
+    # Debut vignettes: a debut on this card, or one more vignette for the rest.
+    try:
+        from game_service import vignette_service
+        events.extend(vignette_service.on_show(db, show, fed, segments, log_event))
+    except Exception as e:
+        logger.warning("Vignettes failed for show %s: %s", show.id, e)
+
     # Generate news from show results
     try:
         news_svc = _get_news_service()

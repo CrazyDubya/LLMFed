@@ -342,3 +342,22 @@ class OwnerTargetDB(Base):
     verdict = Column(Text, nullable=True)
     graded_on = Column(String(10), nullable=True)
     created_at = Column(DateTime, default=_utc_now)
+
+
+class DebutVignetteDB(Base):
+    """A run of vignettes building to a new signing's debut (game_service.vignette_service)."""
+    __tablename__ = "debut_vignettes"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
+    wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
+    started_on = Column(String(10), nullable=False)
+    weeks = Column(Integer, nullable=False)
+    aired = Column(Integer, nullable=False, default=0)
+    anticipation = Column(Integer, nullable=False, default=0)
+    status = Column(String(10), nullable=False, default="running")  # running, debuted, canceled
+    ended_on = Column(String(10), nullable=True)
+    pop_gain = Column(Integer, nullable=True)
+    log = Column(JSON(none_as_null=True), nullable=True)  # one entry per show that aired one
+    created_at = Column(DateTime, default=_utc_now)

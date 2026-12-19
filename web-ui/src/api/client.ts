@@ -258,6 +258,29 @@ export interface BriefcaseCashInShow {
   is_live: boolean;
 }
 
+export interface VignetteRun {
+  id: string;
+  wrestler_id: string;
+  wrestler: string | null;
+  started_on: string;
+  weeks: number;
+  aired: number;
+  anticipation: number;
+  status: 'running' | 'debuted' | 'canceled';
+  ended_on: string | null;
+  pop_gain: number | null;
+  overdue: boolean;
+  debut_pop_now: number;
+  log: { show_id: string; show: string; date: string; note: 'aired' | 'overdue'; anticipation: number }[];
+}
+
+export interface VignetteListing {
+  federation_id: string;
+  runs: VignetteRun[];
+  eligible: { wrestler_id: string; name: string }[];
+  weeks: [number, number];
+}
+
 export interface OwnerTarget {
   key: 'rating' | 'fill' | 'money';
   label: string;
@@ -2772,6 +2795,16 @@ export const api = {
 
   getWrestlerPage: (wrestlerId: string, signal?: AbortSignal) =>
     request<WrestlerPage>(`/wrestlers/${encodeURIComponent(wrestlerId)}/page`, { signal }),
+
+  getVignettes: (federationId: string, signal?: AbortSignal) =>
+    request<VignetteListing>(`/federations/${encodeURIComponent(federationId)}/vignettes`, { signal }),
+
+  startVignettes: (federationId: string, wrestlerId: string, weeks: number) =>
+    request<VignetteRun>(`/federations/${encodeURIComponent(federationId)}/vignettes`,
+      { method: 'POST', body: JSON.stringify({ wrestler_id: wrestlerId, weeks }) }),
+
+  cancelVignettes: (vignetteId: string) =>
+    request<VignetteRun>(`/vignettes/${encodeURIComponent(vignetteId)}`, { method: 'DELETE' }),
 
   getOwnerTargets: (federationId: string, signal?: AbortSignal) =>
     request<OwnerTargets>(`/federations/${encodeURIComponent(federationId)}/owner-targets`, { signal }),

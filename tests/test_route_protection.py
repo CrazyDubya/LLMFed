@@ -372,6 +372,12 @@ def _seed(w: World) -> None:
         db.add(dream)
         db.flush()
         ids["dream_id"] = dream.id
+        from models.game_models import DebutVignetteDB
+        vignette = DebutVignetteDB(world_id=wid, federation_id=fid, wrestler_id=ids["wrestlers"][2],
+                                   started_on=today, weeks=2)
+        db.add(vignette)
+        db.flush()
+        ids["vignette_id"] = vignette.id
     ids["bot_token"] = bot["token"]
 
     invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)
