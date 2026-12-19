@@ -32,6 +32,7 @@ import RelationshipsTab from './promoter-tabs/RelationshipsTab';
 import NewsTab from './promoter-tabs/NewsTab';
 import BusinessOfficePanel from '../components/BusinessOfficePanel';
 import OwnerTargetsPanel from '../components/OwnerTargetsPanel';
+import DebutVignettesPanel from '../components/DebutVignettesPanel';
 import MerchPanel from '../components/MerchPanel';
 import AssistantPanel from '../components/AssistantPanel';
 import RankingsPanel from '../components/RankingsPanel';
@@ -305,6 +306,11 @@ export default function PromoterDashboard() {
                 )}
               </tbody>
             </table>
+          </div>
+        )}
+        {tab === 'roster' && federationId && (
+          <div className="mt-4">
+            <DebutVignettesPanel federationId={federationId} dayKey={worldData?.current_game_date} />
           </div>
         )}
 
