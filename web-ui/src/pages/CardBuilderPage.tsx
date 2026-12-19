@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
+import FormStrip from '../components/FormStrip';
+import { useFederationForm } from '../hooks/useFederationForm';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
@@ -243,6 +245,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const removing = useRef(false);
   const [error, setError] = useState('');
   const [presetStatus, setPresetStatus] = useState<'saving' | 'saved' | null>(null);
+  const form = useFederationForm(federationId);
   const saveInFlight = useRef(false);
   const bookingInFlight = useRef(false);
   const liveRefresh = useRef<AbortController | null>(null);
@@ -754,6 +757,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                     >
                       <span className="font-medium">{w.name}</span>
                       <span className="text-gray-500 ml-2">Pop: {w.popularity}</span>
+                      <FormStrip entry={form[w.id]} />
                       <span className={`ml-2 text-xs px-1 rounded ${
                         w.alignment === 'face' ? 'bg-blue-900/50 text-blue-300' :
                         w.alignment === 'heel' ? 'bg-red-900/50 text-red-300' :
