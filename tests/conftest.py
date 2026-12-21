@@ -56,3 +56,13 @@ def fake_llm(monkeypatch):
     if character_agent is not None:
         monkeypatch.setattr(character_agent, "_llm_instance", None)
     yield llm.provider
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiter():
+    """Clear in-memory rate-limit counters so tests do not leak quota across cases."""
+    from api_gateway.limiter import limiter
+
+    limiter._storage.reset()
+    yield
+    limiter._storage.reset()

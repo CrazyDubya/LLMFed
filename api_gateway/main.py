@@ -13,9 +13,9 @@ from api_gateway.routes.core_routes import router as core_router
 from api_gateway.game_routes import router as game_router
 from api_gateway.logging_config import setup_logging, logging_middleware
 from api_gateway.error_handlers import register_error_handlers
+from api_gateway.limiter import limiter
 from slowapi.errors import RateLimitExceeded
-from slowapi.util import get_remote_address
-from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi import _rate_limit_exceeded_handler
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import Depends, FastAPI, Request, WebSocket
@@ -116,8 +116,6 @@ async def lifespan(app: FastAPI):
 # ---------------------------------------------------------------------------
 # Application
 # ---------------------------------------------------------------------------
-limiter = Limiter(key_func=get_remote_address)
-
 app = FastAPI(
     title="LLMFed API",
     description="""
