@@ -6,29 +6,19 @@ grants or denies it; a pending one expires after ``INTENT_EXPIRY_DAYS``.
 A granted match intent becomes ``fulfilled`` once it is booked.
 """
 
-from datetime import datetime, timezone
-
 from sqlalchemy import Column, DateTime, ForeignKey, JSON, String, Text
 
-from models.db_models import Base
+from models.db_models import Base, utc_now
 from models.ids import new_id
 
 __all__ = ["WrestlerIntentDB"]
-
-
-def _utc_now():
-    return datetime.now(timezone.utc)
-
-
-def _uuid():
-    return new_id()
 
 
 class WrestlerIntentDB(Base):
     """A wrestler's request to the booker (match, challenge, title shot, feud, alliance)."""
     __tablename__ = "wrestler_intents"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
@@ -44,4 +34,4 @@ class WrestlerIntentDB(Base):
     created_date = Column(String(10), nullable=False)
     resolved_date = Column(String(10), nullable=True)
     resolution_note = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)

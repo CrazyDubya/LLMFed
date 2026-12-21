@@ -11,29 +11,19 @@ A promise stays ``open`` until it is ``kept`` (the match happened by the
 deadline), ``broken`` (the deadline passed), or ``void`` (the wrestler left).
 """
 
-from datetime import datetime, timezone
-
 from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text
 
-from models.db_models import Base
+from models.db_models import Base, utc_now
 from models.ids import new_id
 
 __all__ = ["BackstageIncidentDB", "BackstageTalkDB", "BookerTalkDB"]
-
-
-def _utc_now():
-    return datetime.now(timezone.utc)
-
-
-def _uuid():
-    return new_id()
 
 
 class BackstageTalkDB(Base):
     """One backstage talk between a federation's promoter and a wrestler."""
     __tablename__ = "backstage_talks"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
@@ -52,7 +42,7 @@ class BackstageTalkDB(Base):
     promise_deadline = Column(String(10), nullable=True)
     promise_status = Column(String(10), nullable=True)  # open, kept, broken, void
     promise_closed_date = Column(String(10), nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
 
 class BookerTalkDB(Base):
@@ -64,7 +54,7 @@ class BookerTalkDB(Base):
     """
     __tablename__ = "booker_talks"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
@@ -77,7 +67,7 @@ class BookerTalkDB(Base):
     intent_id = Column(String, ForeignKey("wrestler_intents.id"), nullable=True)
     reply = Column(Text, nullable=True)  # an AI booker's answer
     voiced_by_ai = Column(Boolean, nullable=False, default=False)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
 
 class BackstageIncidentDB(Base):
@@ -88,7 +78,7 @@ class BackstageIncidentDB(Base):
     """
     __tablename__ = "backstage_incidents"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     kind = Column(String(20), nullable=False)  # fight, no_show, prank, refusal
@@ -103,4 +93,4 @@ class BackstageIncidentDB(Base):
     suspended_until = Column(String(10), nullable=True)
     storyline_id = Column(String, ForeignKey("storylines.id"), nullable=True)
     outcome = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)

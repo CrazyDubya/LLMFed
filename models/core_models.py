@@ -6,18 +6,8 @@ from sqlalchemy import (
     Column, String, Integer, DateTime, JSON, ForeignKey, Text, Boolean, LargeBinary, UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
-from datetime import datetime, timezone
-
-from models.db_models import Base
+from models.db_models import Base, utc_now
 from models.ids import new_id
-
-
-def _utc_now():
-    return datetime.now(timezone.utc)
-
-
-def _uuid():
-    return new_id()
 
 
 # ---------------------------------------------------------------------------
@@ -31,7 +21,7 @@ class UserDB(Base):
     # Roles: admin, owner, player, viewer
     VALID_ROLES = ("admin", "owner", "player", "viewer")
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     email = Column(String(255), nullable=False, unique=True, index=True)
     username = Column(String(50), nullable=False, unique=True, index=True)
     password_hash = Column(String(255), nullable=False)
@@ -39,8 +29,8 @@ class UserDB(Base):
     role = Column(String(20), nullable=False, default="player")
     api_key = Column(String(64), nullable=True, unique=True, index=True)
     is_active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     players = relationship("PlayerDB", back_populates="user", cascade="all, delete-orphan")
 
@@ -49,7 +39,7 @@ class PlayerDB(Base):
     """A user's game identity within a world."""
     __tablename__ = "players"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     player_type = Column(String(20), nullable=False)  # promoter or wrestler
@@ -61,8 +51,8 @@ class PlayerDB(Base):
     last_seen_tick = Column(Integer, nullable=True)
     # Cached opener for the away digest: {since_tick, until_tick, opener, written_by_ai}.
     away_digest = Column(JSON(none_as_null=True), nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     user = relationship("UserDB", back_populates="players")
     world = relationship("WorldDB", back_populates="players")
@@ -82,7 +72,7 @@ class WorldDB(Base):
     """A game world instance (single-player or multiplayer)."""
     __tablename__ = "worlds"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     name = Column(String(100), nullable=False)
     description = Column(Text, nullable=True)
     is_multiplayer = Column(Boolean, default=False)
@@ -94,8 +84,8 @@ class WorldDB(Base):
     current_tick = Column(Integer, default=0)
     is_active = Column(Boolean, default=True)
     world_config = Column(JSON, default=dict)  # Difficulty, speed, etc.
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     players = relationship("PlayerDB", back_populates="world")
     federations = relationship("GameFederationDB", back_populates="world")
@@ -112,7 +102,7 @@ class WorldInviteDB(Base):
     """A code the host hands out so someone else can join their world."""
     __tablename__ = "world_invites"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
     code = Column(String(32), nullable=False, unique=True, index=True)
     created_by_user_id = Column(String, ForeignKey("users.id"), nullable=True)
@@ -121,17 +111,17 @@ class WorldInviteDB(Base):
     uses = Column(Integer, nullable=False, default=0)
     revoked_at = Column(DateTime, nullable=True)
     role = Column(String(10), nullable=False, default="player", server_default="player")  # player or watch
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
 
 class WorldSpectatorDB(Base):
     """Someone watching a world: they follow it but play no part in it."""
     __tablename__ = "world_spectators"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
     user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
     __table_args__ = (UniqueConstraint("world_id", "user_id", name="uq_world_spectators_world_user"),)
 
@@ -147,7 +137,7 @@ class BotSeatDB(Base):
     """
     __tablename__ = "bot_seats"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
     user_id = Column(String, ForeignKey("users.id"), nullable=False, unique=True)
     player_id = Column(String, ForeignKey("players.id"), nullable=False)
@@ -157,7 +147,7 @@ class BotSeatDB(Base):
     token_hint = Column(String(16), nullable=False)
     last_used_at = Column(DateTime, nullable=True)
     revoked_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
 
 class WorldStateDB(Base):
@@ -168,7 +158,7 @@ class WorldStateDB(Base):
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     key = Column(String(100), nullable=False)
     value = Column(JSON, nullable=False)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     world = relationship("WorldDB", back_populates="world_state")
 
@@ -181,7 +171,7 @@ class SnapshotDB(Base):
     """Durable compressed world-state checkpoint stored in the game database."""
     __tablename__ = "world_snapshots"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
     created_by_user_id = Column(String, ForeignKey("users.id"), nullable=True, index=True)
     name = Column(String(100), nullable=False, default="")
@@ -193,5 +183,5 @@ class SnapshotDB(Base):
     size_bytes = Column(Integer, nullable=False, default=0)
     table_counts = Column(JSON, nullable=False, default=dict)
     data = Column(LargeBinary, nullable=False)
-    created_at = Column(DateTime, nullable=False, default=_utc_now, index=True)
+    created_at = Column(DateTime, nullable=False, default=utc_now, index=True)
 

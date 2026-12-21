@@ -6,26 +6,16 @@ game-state changes can be reviewed, debugged, or replayed.
 """
 
 from sqlalchemy import Column, String, DateTime, JSON, Text, Index
-from datetime import datetime, timezone
-
-from models.db_models import Base
+from models.db_models import Base, utc_now
 from models.ids import new_id
-
-
-def _utc_now():
-    return datetime.now(timezone.utc)
-
-
-def _uuid():
-    return new_id()
 
 
 class AuditLogDB(Base):
     """Immutable audit log entry for a game-state change."""
     __tablename__ = "audit_log"
 
-    id = Column(String, primary_key=True, default=_uuid)
-    timestamp = Column(DateTime, nullable=False, default=_utc_now, index=True)
+    id = Column(String, primary_key=True, default=new_id)
+    timestamp = Column(DateTime, nullable=False, default=utc_now, index=True)
 
     # What changed
     entity_type = Column(String(50), nullable=False, index=True)    # e.g. "wrestler", "federation", "contract"

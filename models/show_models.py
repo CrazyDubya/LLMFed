@@ -8,18 +8,8 @@ from sqlalchemy import (
     Index, UniqueConstraint, false,
 )
 from sqlalchemy.orm import relationship
-from datetime import datetime, timezone
-
-from models.db_models import Base
+from models.db_models import Base, utc_now
 from models.ids import new_id
-
-
-def _utc_now():
-    return datetime.now(timezone.utc)
-
-
-def _uuid():
-    return new_id()
 
 
 # ---------------------------------------------------------------------------
@@ -30,7 +20,7 @@ class ShowDB(Base):
     """A wrestling show/event."""
     __tablename__ = "shows"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     name = Column(String(100), nullable=False)
@@ -54,8 +44,8 @@ class ShowDB(Base):
     live_state = Column(JSON(none_as_null=True), nullable=True)
     # The brand whose weekly show this is (game_service.brand_service). None: the whole roster.
     brand_id = Column(String, nullable=True, index=True)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     world = relationship("WorldDB", back_populates="shows")
     federation = relationship("GameFederationDB", back_populates="shows")
@@ -71,7 +61,7 @@ class ShowDB(Base):
 class ShowPresetDB(Base):
     __tablename__ = "show_presets"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False)
     federation_id = Column(String, ForeignKey("game_federations.id", ondelete="CASCADE"), nullable=False)
     name = Column(String(100), nullable=False)
@@ -88,7 +78,7 @@ class ShowSegmentDB(Base):
     """A segment within a show (match, promo, backstage, etc.)."""
     __tablename__ = "show_segments"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     show_id = Column(String, ForeignKey("shows.id"), nullable=False, index=True)
     position = Column(Integer, nullable=False)  # Order in the show
     segment_type = Column(String(20), nullable=False)  # match, promo, backstage, etc.
@@ -123,7 +113,7 @@ class MatchDB(Base):
     """A wrestling match within a show."""
     __tablename__ = "matches"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     match_type = Column(String(30), default="singles")
     stipulation = Column(String(100), nullable=True)  # No DQ, Title Match, etc.
@@ -142,8 +132,8 @@ class MatchDB(Base):
     commentary = Column(JSON(none_as_null=True), nullable=True)
     # Match-level notes for screens: how it moved a belt, what the crowd thought.
     notes = Column(JSON(none_as_null=True), nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     participants = relationship("MatchParticipantDB", back_populates="match",
                                 order_by="MatchParticipantDB.id", cascade="all, delete-orphan")
@@ -204,7 +194,7 @@ class PromoDB(Base):
     """An in-character promo/speech segment."""
     __tablename__ = "promos"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
     content = Column(Text, nullable=False)  # The promo text (LLM generated or player written)
@@ -221,7 +211,7 @@ class PromoDB(Base):
     judge_score = Column(Float, nullable=True)
     judge_reason = Column(Text, nullable=True)
     judge_source = Column(String(10), nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
     wrestler = relationship("GameWrestlerDB", back_populates="promos",
                             foreign_keys="PromoDB.wrestler_id")
@@ -239,7 +229,7 @@ class PromoBattleDB(Base):
     """
     __tablename__ = "promo_battles"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     challenger_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False)
     opponent_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False)
@@ -254,7 +244,7 @@ class PromoBattleDB(Base):
     started_tick = Column(Integer, nullable=False, default=0)
     expires_tick = Column(Integer, nullable=False, default=0)
     game_date = Column(String(10), nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
     challenger_promo = relationship("PromoDB", foreign_keys=[challenger_promo_id])
     response_promo = relationship("PromoDB", foreign_keys=[response_promo_id])
@@ -270,7 +260,7 @@ class PickemPickDB(Base):
     """
     __tablename__ = "pickem_picks"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
     show_id = Column(String, ForeignKey("shows.id"), nullable=False, index=True)
     match_id = Column(String, ForeignKey("matches.id"), nullable=False, index=True)
@@ -279,8 +269,8 @@ class PickemPickDB(Base):
     underdog = Column(Boolean, nullable=False, default=False)
     result = Column(String(10), nullable=True)  # right, wrong, void; None until the show runs
     points = Column(Integer, nullable=False, default=0)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     __table_args__ = (UniqueConstraint("match_id", "user_id", name="uq_pickem_picks_match_user"),)
 
@@ -293,14 +283,14 @@ class PlayerActionDB(Base):
     """A player's queued decision awaiting world tick processing."""
     __tablename__ = "player_actions"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     player_id = Column(String, ForeignKey("players.id"), nullable=False, index=True)
     action_type = Column(String(30), nullable=False)
     action_data = Column(JSON, nullable=False)  # Payload specific to action type
     status = Column(String(20), default="pending")
     result = Column(JSON, nullable=True)
-    submitted_at = Column(DateTime, default=_utc_now)
+    submitted_at = Column(DateTime, default=utc_now)
     processed_at = Column(DateTime, nullable=True)
 
     __table_args__ = (
@@ -324,7 +314,7 @@ class GameNarrativeLogDB(Base):
     description = Column(Text, nullable=False)
     involved_entities = Column(JSON, default=list)  # List of wrestler/federation IDs
     importance = Column(Integer, default=5)  # 1-10 scale for filtering
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
     world = relationship("WorldDB", back_populates="narrative_logs")
 
@@ -337,7 +327,7 @@ class WorldNewsDB(Base):
     """LLM-generated news articles about the wrestling world."""
     __tablename__ = "world_news"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     headline = Column(String(200), nullable=False)
     body = Column(Text, nullable=False)
@@ -346,6 +336,6 @@ class WorldNewsDB(Base):
     is_kayfabe = Column(Boolean, default=True)  # In-character vs "dirt sheet"
     source = Column(String(50), default="Turnbuckle Wire")
     related_entities = Column(JSON, default=list)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
     world = relationship("WorldDB", back_populates="world_news")

@@ -1,14 +1,13 @@
-import uuid
-
 from sqlalchemy import Column, ForeignKey, Integer, JSON, String
 
 from models.db_models import Base
+from models.ids import new_id
 
 
 class PromoterTournamentDB(Base):
     __tablename__ = "promoter_tournaments"
 
-    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     bracket = Column(JSON, nullable=False)
