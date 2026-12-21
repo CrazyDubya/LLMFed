@@ -10,8 +10,7 @@ Provides:
 """
 
 import logging
-from datetime import datetime
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased
@@ -99,59 +98,6 @@ def archive_engine_requests(
     )
     db.commit()
     logger.info("Archived %d engine requests (kept %d)", deleted, retention_count)
-    return deleted
-
-
-def archive_game_narrative_logs(
-    db: Session,
-    world_id: str,
-    retention_days: int = 90,
-    current_game_date: Optional[str] = None,
-) -> int:
-    """Delete game narrative logs older than *retention_days* game-days.
-
-    Requires the current game date (YYYY-MM-DD string) to compute the cutoff.
-    Returns the number of rows deleted.
-    """
-    from models.show_models import GameNarrativeLogDB
-
-    if current_game_date is None:
-        from models.game_models import WorldDB
-
-        world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
-        if world is None:
-            return 0
-        current_game_date = getattr(world, "current_game_date", None)
-        if current_game_date is None:
-            return 0
-
-    # Parse and compute cutoff
-    try:
-        from datetime import timedelta
-
-        current_dt = datetime.strptime(current_game_date, "%Y-%m-%d")
-        cutoff_dt = current_dt - timedelta(days=retention_days)
-        cutoff_date = cutoff_dt.strftime("%Y-%m-%d")
-    except ValueError:
-        logger.warning("Invalid game date format: %s", current_game_date)
-        return 0
-
-    deleted = (
-        db.query(GameNarrativeLogDB)
-        .filter(
-            GameNarrativeLogDB.world_id == world_id,
-            GameNarrativeLogDB.game_date < cutoff_date,
-        )
-        .delete(synchronize_session=False)
-    )
-    db.commit()
-    if deleted:
-        logger.info(
-            "Archived %d game narrative logs for world %s (before %s)",
-            deleted,
-            world_id,
-            cutoff_date,
-        )
     return deleted
 
 

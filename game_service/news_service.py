@@ -14,9 +14,8 @@ from sqlalchemy.orm import Session
 from models.game_models import (
     WorldNewsDB, ShowDB, ShowSegmentDB, MatchParticipantDB,
     GameFederationDB, GameWrestlerDB,
-    GameNarrativeLogDB, SocialMediaPostDB, LifeEventDB,
+    GameNarrativeLogDB, SocialMediaPostDB,
 )
-from game_service.persona_service import POSITIVE_LIFE_EVENT_TYPES
 
 logger = logging.getLogger(__name__)
 
@@ -355,41 +354,6 @@ def generate_social_media_news(db: Session, world_id: str, game_date: str):
             game_date=game_date,
             is_kayfabe=False,
             source="Social Media Report",
-            related_entities=[wrestler.id],
-        ))
-
-
-def generate_life_event_news(db: Session, world_id: str, game_date: str):
-    """Generate news from public life events."""
-    public_events = db.query(LifeEventDB).filter(
-        LifeEventDB.world_id == world_id,
-        LifeEventDB.game_date == game_date,
-        LifeEventDB.is_public,
-    ).all()
-
-    for event in public_events:
-        wrestler = db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == event.wrestler_id,
-        ).first()
-        if not wrestler:
-            continue
-
-        name = wrestler.name
-        if event.event_type in POSITIVE_LIFE_EVENT_TYPES:
-            headline = f"Congratulations! {name} shares personal good news"
-            source = OUTLETS["insider"]
-        else:
-            headline = f"Sources say {name} dealing with personal issues"
-            source = OUTLETS["dirt_sheet"]
-
-        db.add(WorldNewsDB(
-            world_id=world_id,
-            headline=headline,
-            body=event.description,
-            category="personal",
-            game_date=game_date,
-            is_kayfabe=False,
-            source=source,
             related_entities=[wrestler.id],
         ))
 

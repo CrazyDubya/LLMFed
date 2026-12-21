@@ -297,21 +297,6 @@ def end_foreign_bonds(
         _end_manager_bond(db, bond, manager, wrestler, game_date)
 
 
-def get_manager_clients(db: Session, manager_id: str) -> list:
-    """Get all active clients for a manager."""
-    bonds = db.query(ManagerClientDB).filter_by(
-        manager_id=manager_id, is_active=True
-    ).all()
-    result = []
-    for bond in bonds:
-        wrestler = db.query(GameWrestlerDB).filter_by(id=bond.client_wrestler_id).first()
-        result.append({
-            "bond": bond,
-            "client_name": wrestler.name if wrestler else "Unknown",
-        })
-    return result
-
-
 class RingsideManagers:
     """Resolve the first active bond per wrestler, and each manager, for one match."""
 
@@ -453,15 +438,6 @@ def generate_manager_promo(
 # Match interference — managers affect match outcomes
 # ---------------------------------------------------------------------------
 
-def calculate_interference_chance(db: Session, manager_id: str) -> float:
-    """Calculate the probability that a manager will successfully interfere
-    in a match.  Returns 0.0 - 1.0."""
-    manager = db.query(ManagerDB).filter_by(id=manager_id).first()
-    if not manager:
-        return 0.0
-    return _interference_chance(manager)
-
-
 def _interference_chance(manager: ManagerDB) -> float:
     # Base chance from interference_skill
     base = manager.interference_skill / 100.0
@@ -470,18 +446,6 @@ def _interference_chance(manager: ManagerDB) -> float:
     # Random factor
     chance = base * 0.6 + cunning_bonus * 0.3 + random.uniform(0, 0.1)
     return min(0.8, max(0.05, chance))  # Cap at 80%, floor at 5%
-
-
-def attempt_interference(
-    db: Session,
-    manager_id: str,
-    match_id: str = None,
-    game_date: str = None,
-) -> dict:
-    """Attempt manager interference in a match.  Returns whether it succeeded
-    and a narrative description."""
-    manager = db.query(ManagerDB).filter_by(id=manager_id).first()
-    return attempt_manager_interference(manager)
 
 
 def attempt_manager_interference(manager: ManagerDB | None) -> dict:
