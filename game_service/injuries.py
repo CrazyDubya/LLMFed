@@ -164,17 +164,22 @@ def rush_back(db: Session, world: WorldDB, wrestler: GameWrestlerDB, log_event: 
 def write_off(db: Session, world: WorldDB, wrestler: GameWrestlerDB, federation_id: str,
               blamed: Optional[GameWrestlerDB], log_event: Callable) -> dict:
     """Write them off TV: someone gets the blame and a feud, and their return gets a pop."""
-    from game_service import storyline_service as sl_svc
+    from game_service import intent_service, storyline_service as sl_svc
     today = world.current_game_date
     injury = dict(_check_hurt(wrestler, today) or {})
     if injury.get("plan") == "rush":
         raise ValueError(f"{wrestler.name} is working hurt; rest them first.")
-    if blamed is not None and (blamed.id == wrestler.id or blamed.world_id != wrestler.world_id):
-        raise ValueError("Pick someone else to take the blame.")
+    if blamed is not None:
+        if blamed.id == wrestler.id or blamed.world_id != wrestler.world_id:
+            raise ValueError("Pick someone else to take the blame.")
+        if intent_service.active_federation_id(db, world.id, blamed.id) != federation_id:
+            raise ValueError("Blamed wrestler is not on this roster.")
     injury.update(plan="written_off", blamed_id=blamed.id if blamed else None)
     wrestler.injury = injury
     if blamed is not None:
-        feud = sl_svc._find_storyline_between(db, wrestler.id, blamed.id, wrestler.world_id)
+        feud = sl_svc._find_storyline_between(
+            db, wrestler.id, blamed.id, wrestler.world_id, federation_id=federation_id
+        )
         if feud is not None:
             sl_svc.progress_storyline(db, feud, "attack", WRITE_OFF_HEAT)
         else:
