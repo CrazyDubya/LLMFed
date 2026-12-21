@@ -1,5 +1,6 @@
 """Tests for RBAC, API key auth, production config validation, and token refresh."""
 
+import hashlib
 import os
 import pytest
 from unittest.mock import patch
@@ -12,6 +13,7 @@ try:
         create_token_pair,
         decode_token,
         generate_api_key,
+        hash_api_key,
         validate_production_config,
         ROLE_HIERARCHY,
         get_password_hash,
@@ -103,6 +105,16 @@ class TestAPIKeyGeneration:
         # url-safe base64 characters
         allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-=")
         assert all(c in allowed for c in key)
+
+    def test_hash_api_key_returns_sha256_hex_digest(self):
+        key = generate_api_key()
+        digest = hash_api_key(key)
+        assert digest == hashlib.sha256(key.encode("utf-8")).hexdigest()
+        assert len(digest) == 64
+        assert digest == digest.lower()
+        assert digest != key
+        assert hash_api_key(key) == digest
+        assert hash_api_key(generate_api_key()) != digest
 
 
 @pytest.mark.skipif(not SECURITY_AVAILABLE, reason="security deps unavailable")

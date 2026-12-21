@@ -1,11 +1,13 @@
 """Integration tests for the game authentication routes."""
 
+import asyncio
 from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
 from api_gateway.main import app
+from api_gateway.security import hash_api_key
 from models.game_models import UserDB
 from agent_service.database import AsyncSessionLocal
 
@@ -61,15 +63,29 @@ def test_auth_register_login_me_and_api_key_lifecycle():
         )
         assert api_key_response.status_code == 200
         api_key = api_key_response.json()["api_key"]
+        user_id = registered.json()["user"]["id"]
+
+        async def load_stored_api_key():
+            async with AsyncSessionLocal() as db:
+                user = await db.get(UserDB, user_id)
+                return user.api_key
+
+        stored_api_key = asyncio.run(load_stored_api_key())
+        assert stored_api_key != api_key
+        assert stored_api_key == hash_api_key(api_key)
 
         api_key_me = client.get("/game/auth/me", headers={"X-API-Key": api_key})
         assert api_key_me.status_code == 200
+        assert client.get("/game/auth/me", headers={"X-API-Key": stored_api_key}).status_code == 401
+        assert client.get("/game/auth/me", headers={"X-API-Key": ""}).status_code == 401
+        assert client.get("/game/auth/me", headers={"X-API-Key": "   "}).status_code == 401
 
         revoked = client.delete(
             "/game/auth/api-key",
             headers={"Authorization": f"Bearer {access_token}"},
         )
         assert revoked.status_code == 200
+        assert asyncio.run(load_stored_api_key()) is None
         assert client.get("/game/auth/me", headers={"X-API-Key": api_key}).status_code == 401
 
 

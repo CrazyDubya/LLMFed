@@ -13,6 +13,7 @@ from api_gateway.security import (
     create_token_pair,
     decode_token,
     generate_api_key,
+    hash_api_key,
 )
 from models.game_schemas import (
     UserRegister, UserLogin, UserResponse, TokenResponse, RefreshTokenRequest,
@@ -124,7 +125,7 @@ async def api_generate_api_key(
         raise HTTPException(status_code=404, detail="User not found")
 
     new_key = generate_api_key()
-    user.api_key = new_key
+    user.api_key = hash_api_key(new_key)
     await db.commit()
 
     return {"api_key": new_key, "message": "Save this key — it won't be shown again."}
