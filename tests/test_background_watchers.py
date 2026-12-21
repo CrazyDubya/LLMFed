@@ -3,6 +3,8 @@
 import asyncio
 import pytest
 
+from game_service import auto_scheduler
+from game_service import background_worker
 from game_service import league_clock_watcher as clock
 from game_service import notification_watcher as alerts
 
@@ -30,18 +32,19 @@ def test_poll_interval_has_a_floor_and_a_default(monkeypatch, module, _switch, p
     assert module._poll_seconds() == seconds
 
 
-def _fast(monkeypatch, module):
-    """Make the loop's sleep return at once, a few times, then stop the loop."""
-    calls = {"n": 0}
+def _fast(monkeypatch, *, max_sleeps: int = 3):
+    """Make the shared worker's sleep return at once, a few times, then stop the loop."""
+    calls = {"n": 0, "intervals": []}
     real_sleep = asyncio.sleep
 
-    async def sleep(_seconds):
+    async def sleep(seconds):
         calls["n"] += 1
-        if calls["n"] > 3:
+        calls["intervals"].append(seconds)
+        if calls["n"] > max_sleeps:
             raise asyncio.CancelledError
         await real_sleep(0)
 
-    monkeypatch.setattr(module.asyncio, "sleep", sleep)
+    monkeypatch.setattr(background_worker.asyncio, "sleep", sleep)
     return calls
 
 
@@ -61,8 +64,8 @@ def test_clock_loop_publishes_each_world_that_moved_and_survives_a_failure(monke
     monkeypatch.setattr(clock, "_check_once", check_once)
     from api_gateway import websocket_hub
     monkeypatch.setattr(websocket_hub, "publish_tick", publish_tick)
-    _fast(monkeypatch, clock)
-    asyncio.run(clock._loop())
+    _fast(monkeypatch)
+    asyncio.run(clock.worker.run_loop())
     assert published == [("w1", True)]
 
 
@@ -76,8 +79,8 @@ def test_alert_loop_keeps_going_after_a_failure(monkeypatch):
         return {"reminders": 0}
 
     monkeypatch.setattr(alerts, "run_once", run_once)
-    _fast(monkeypatch, alerts)
-    asyncio.run(alerts._loop())
+    _fast(monkeypatch)
+    asyncio.run(alerts.worker.run_loop())
     assert len(runs) == 3
 
 
@@ -130,15 +133,17 @@ def test_start_runs_one_task_and_stop_ends_it(monkeypatch, module, switch, _poll
         started.append(1)
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(module, "_loop", loop)
+    monkeypatch.setattr(module.worker, "run_loop", loop)
 
     async def scenario():
         module.start()
         module.start()  # a second start while running does nothing
         await asyncio.sleep(0)
-        assert module._task is not None and not module._task.done()
+        assert module.worker.is_running
+        assert module.worker._task is not None and not module.worker._task.done()
         await module.stop()
-        assert module._task is None
+        assert not module.worker.is_running
+        assert module.worker._task is None
         await module.stop()  # stopping twice is fine
 
     asyncio.run(scenario())
@@ -151,6 +156,68 @@ def test_start_does_nothing_when_switched_off(monkeypatch, module, switch, _poll
 
     async def scenario():
         module.start()
-        assert module._task is None
+        assert not module.worker.is_running
+        assert module.worker._task is None
 
     asyncio.run(scenario())
+
+
+def test_startup_registry_starts_and_stops_registered_workers(monkeypatch):
+    registry = background_worker.WorkerRegistry()
+    events = []
+
+    async def make_step():
+        events.append("step")
+
+    w1 = registry.register(background_worker.PollingWorker("w1", make_step, interval=10.0))
+    w2 = registry.register(background_worker.PollingWorker("w2", make_step, interval=10.0, enabled_check=lambda: False))
+    registry.register(w1)  # idempotent registration
+    assert registry.workers == (w1, w2)
+
+    async def scenario():
+        registry.start_all()
+        await asyncio.sleep(0)
+        assert w1.is_running
+        assert not w2.is_running
+        await registry.stop_all()
+        assert not w1.is_running
+        assert not w2.is_running
+
+    asyncio.run(scenario())
+    assert clock.worker in background_worker.startup_workers.workers
+    assert alerts.worker in background_worker.startup_workers.workers
+
+
+def test_auto_scheduler_runs_first_tick_before_sleeping_and_records_errors(monkeypatch):
+    scheduler = auto_scheduler.AutoScheduler()
+    order = []
+    ticks = {"n": 0}
+
+    async def tick_all():
+        ticks["n"] += 1
+        order.append("tick")
+        if ticks["n"] == 2:
+            raise RuntimeError("boom")
+
+    real_sleep = asyncio.sleep
+    sleeps = {"n": 0}
+
+    async def sleep(seconds):
+        order.append(f"sleep:{seconds}")
+        sleeps["n"] += 1
+        if sleeps["n"] >= 2:
+            raise asyncio.CancelledError
+        await real_sleep(0)
+
+    monkeypatch.setattr(scheduler, "_tick_all_worlds", tick_all)
+    monkeypatch.setattr(background_worker.asyncio, "sleep", sleep)
+    scheduler.set_interval(2.0)  # clamped to 10.0s floor
+    assert scheduler.status()["interval_seconds"] == 10.0
+
+    asyncio.run(scheduler._worker.run_loop())
+    assert order == ["tick", "sleep:10.0", "tick", "sleep:10.0"]
+    status = scheduler.status()
+    assert status["ticks_completed"] == 1
+    assert status["last_tick_at"] is not None
+    assert len(status["recent_errors"]) == 1
+    assert "boom" in status["recent_errors"][0]
