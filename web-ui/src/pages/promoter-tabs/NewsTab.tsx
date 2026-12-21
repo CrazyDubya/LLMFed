@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { api, type SocialPost, type SocialPostType, type WorldNewsArticle } from '../../api/client';
 
 type BodyBlock =

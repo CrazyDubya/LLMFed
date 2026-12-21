@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams } from 'react-router';
 import { useGame } from '../context/GameContext';
 import { api, type AngleKind, type HypePackage, type JointShowInfo, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';

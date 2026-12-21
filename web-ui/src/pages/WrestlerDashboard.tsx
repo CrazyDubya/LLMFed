@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef } from 'react';
 import { useGame } from '../context/GameContext';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { api, type World, type WrestlerGoal } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket, type WorldEvent } from '../hooks/useWorldSocket';

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { api, type NotificationInbox, type NotificationPrefs, type PushStatus } from '../api/client';
 
 const POLL_MS = 60_000;

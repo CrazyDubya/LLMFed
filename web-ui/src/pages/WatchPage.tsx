@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import PromotionWarPanel from '../components/PromotionWarPanel';

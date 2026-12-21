@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import type { ShowSummary } from '../../api/client';
 import { Badge, EmptyState } from '../../components/ui';
 import { whenLabel } from '../../utils/showDates';
