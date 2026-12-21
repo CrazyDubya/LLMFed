@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api, type ShowPreset, type ShowSummary } from '../../api/client';
+import { formatDollars } from '../../utils/currency';
 import { getErrorMessage } from '../../utils/errors';
 
 const fieldClass = 'w-full rounded border border-gray-700 bg-surface p-2 text-sm text-white';
@@ -252,7 +253,7 @@ export default function BookShowForm({
             {market && <p className="text-sm text-gray-300">
               Demand: {market.regional_strength}/100
               {costTier && Number.isInteger(showCapacity) && showCapacity >= 100 && showCapacity <= 100000 &&
-                ` · Estimated room cost: $${costTier.venue_cost.toLocaleString()}`}
+                ` · Estimated room cost: ${formatDollars(costTier.venue_cost)}`}
             </p>}
           </div>
         )}

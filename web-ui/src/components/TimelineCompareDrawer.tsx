@@ -6,6 +6,7 @@ import {
   type TimelineComparison,
   type TimelineRecord,
 } from '../api/client';
+import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
 
 interface TimelineCompareDrawerProps {
@@ -15,11 +16,9 @@ interface TimelineCompareDrawerProps {
 
 const record = (r: TimelineRecord) => `${r.wins}-${r.losses}${r.draws ? `-${r.draws}` : ''}`;
 
-const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
-
 function finances(f: FederationFinances | null) {
   if (!f) return 'Not in this timeline';
-  return `${money(f.budget)} · momentum ${Math.round(f.momentum)} · ${f.market_share.toFixed(1)}% share`;
+  return `${formatDollars(f.budget)} · momentum ${Math.round(f.momentum)} · ${f.market_share.toFixed(1)}% share`;
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useGame } from '../context/GameContext';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
+import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import AdvanceJobControl from '../components/AdvanceJobControl';
@@ -151,7 +152,7 @@ export default function PromoterDashboard() {
           </div>
           <div className="flex flex-wrap items-center gap-2 sm:gap-4">
             <span className={`basis-full text-sm sm:basis-auto ${isNegativeBudget ? 'text-red-400' : 'text-green-400'}`}>
-              Budget: {isNegativeBudget ? '-' : ''}${roundedBudgetMagnitude.toLocaleString()}
+              Budget: {formatDollars(budget)}
             </span>
             {!canAdvance && (
               <Link to={tabPath('world')} className="text-sm text-amber-300 underline-offset-2 hover:underline">

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type LiveAudible, type LiveReaction, type LiveSegment, type LiveShow, type LiveTonight } from '../api/client';
+import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
 
 interface LiveShowPanelProps {
@@ -54,7 +55,7 @@ function AudibleControls({ show, next, busy, onCall }: {
       </div>
       {bench.length > 0 && entrants.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="live-run-in" className="text-xs text-gray-400">Run-in (${show.run_in_fee.toLocaleString()}):</label>
+          <label htmlFor="live-run-in" className="text-xs text-gray-400">Run-in ({formatDollars(show.run_in_fee)}):</label>
           <select id="live-run-in" value={helper} onChange={e => setHelper(e.target.value)}
             className="bg-surface border border-gray-700 rounded text-xs text-gray-200 px-1 py-0.5">
             <option value="">Pick a wrestler</option>

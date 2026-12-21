@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type ContractRenewal, type RenewalStatus } from '../api/client';
+import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
 import { Skeleton } from './ui';
 
@@ -14,7 +15,7 @@ export const RENEWAL_STATUS_LABELS: Record<RenewalStatus, string> = {
 };
 
 export function money(amount: number | null | undefined): string {
-  return amount == null ? '' : `$${Math.round(amount).toLocaleString('en-US')}/week`;
+  return amount == null ? '' : `${formatDollars(amount)}/week`;
 }
 
 /**

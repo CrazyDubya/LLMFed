@@ -1,10 +1,11 @@
 import { useId, useState, type FormEvent } from 'react';
 import type { TalentMarket, TalentOfferKind, TalentOfferTerms } from '../../api/client';
+import { formatUsdCurrency } from '../../utils/currency';
 
 const kindLabels = { expiring: 'Expiring contract', buyout: 'Buyout' } as const;
 const statusLabels = { pending: 'Pending', accepted: 'Accepted', rejected: 'Rejected', expired: 'Expired' } as const;
 const fieldClass = 'w-full rounded border border-gray-700 bg-surface px-3 py-2 text-white disabled:opacity-60';
-const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2, minimumFractionDigits: 0 });
+const TALENT_USD_OPTIONS = { minimumFractionDigits: 0, maximumFractionDigits: 2 } as const;
 
 type Props = {
   market?: TalentMarket;
@@ -97,13 +98,13 @@ export default function TalentOffersTab({ market, error, budget, busy, onSubmit,
                 <div id={termsId} className="mt-3 space-y-1 text-sm text-gray-400">
                   {target && (
                     <p>
-                      Current salary: {target.salary_weekly == null ? 'private' : `${money.format(target.salary_weekly)}/week`} · Contract ends: {target.contract_end_date ?? 'No fixed date'}
+                      Current salary: {target.salary_weekly == null ? 'private' : `${formatUsdCurrency(target.salary_weekly, TALENT_USD_OPTIONS)}/week`} · Contract ends: {target.contract_end_date ?? 'No fixed date'}
                     </p>
                   )}
                   <p>On acceptance: a 52-week contract paid through regular weekly payroll.</p>
                   {available && kind === 'buyout' && (
                     <p className={affordable ? 'text-gray-300' : 'text-red-300'}>
-                      Upfront buyout fee: {money.format(fee)}{!affordable && ' — over budget'}
+                      Upfront buyout fee: {formatUsdCurrency(fee, TALENT_USD_OPTIONS)}{!affordable && ' — over budget'}
                     </p>
                   )}
                 </div>
@@ -133,8 +134,8 @@ export default function TalentOffersTab({ market, error, budget, busy, onSubmit,
                     <tr key={offer.id} className="border-t border-gray-800 text-gray-300">
                       <th scope="row" className="p-3 font-medium text-white">{offer.wrestler_name}</th>
                       <td className="p-3">{kindLabels[offer.kind]}</td>
-                      <td className="p-3">{money.format(offer.salary_offered)}</td>
-                      <td className="p-3">{offer.buyout_fee === null ? '—' : money.format(offer.buyout_fee)}</td>
+                      <td className="p-3">{formatUsdCurrency(offer.salary_offered, TALENT_USD_OPTIONS)}</td>
+                      <td className="p-3">{offer.buyout_fee === null ? '—' : formatUsdCurrency(offer.buyout_fee, TALENT_USD_OPTIONS)}</td>
                       <td className="p-3">{offer.expires_date}</td>
                       <td className={`p-3 ${offer.status === 'accepted' ? 'text-green-400' : offer.status === 'pending' ? 'text-amber-400' : 'text-gray-300'}`}>
                         {statusLabels[offer.status]}

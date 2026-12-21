@@ -10,6 +10,7 @@ import PostMatchInterviewPanel from '../components/PostMatchInterviewPanel';
 import QuarterHourChart from '../components/QuarterHourChart';
 import HouseShowReportPanel from '../components/HouseShowReportPanel';
 import { linesBySpot } from '../utils/commentary';
+import { formatDollars } from '../utils/currency';
 import { eliminationLine, entryLine, type MatchOrder } from '../utils/matchOrder';
 import { phaseLabel, storySummary, type MatchStory } from '../utils/matchStory';
 import { getErrorMessage } from '../utils/errors';
@@ -549,14 +550,14 @@ export default function ShowViewerPage() {
                 <div>
                   <span className="text-gray-400">Gate Revenue</span>
                   <div className="text-2xl text-green-400 font-bold">
-                    ${showData.gate_revenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                    {formatDollars(showData.gate_revenue)}
                   </div>
                 </div>
               )}
               {showData.venue_cost != null && (
                 <div>
                   <span className="text-gray-400">Room Cost</span>
-                  <div className="text-2xl text-white font-bold">${showData.venue_cost.toLocaleString()}</div>
+                  <div className="text-2xl text-white font-bold">{formatDollars(showData.venue_cost)}</div>
                 </div>
               )}
               {showData.tv_rating && (

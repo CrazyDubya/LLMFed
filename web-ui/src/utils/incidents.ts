@@ -1,4 +1,5 @@
 import type { BackstageIncident, IncidentResponseKind } from '../api/client';
+import { formatDollars } from './currency';
 
 const RESPONSE_LABELS: Record<IncidentResponseKind, string> = {
   fine: 'Fine',
@@ -7,13 +8,9 @@ const RESPONSE_LABELS: Record<IncidentResponseKind, string> = {
   storyline: 'Make it a storyline',
 };
 
-export function money(n: number): string {
-  return `$${Math.round(n).toLocaleString('en-US')}`;
-}
-
 /** The label on a response button, with the fine's amount where there is one. */
 export function responseLabel(incident: BackstageIncident, response: IncidentResponseKind): string {
-  if (response === 'fine' && incident.fine_preview != null) return `Fine ${money(incident.fine_preview)}`;
+  if (response === 'fine' && incident.fine_preview != null) return `Fine ${formatDollars(incident.fine_preview)}`;
   return RESPONSE_LABELS[response];
 }
 
