@@ -12,9 +12,10 @@ from models.game_schemas import (
     StorylineCreate, StorylineAdvance, StorylineResponse, FeudStoryResponse,
 )
 from models.game_models import (
-    GameWrestlerDB, StorylineDB, StorylineParticipantDB, ContractDB,
+    StorylineDB, StorylineParticipantDB, ContractDB,
 )
 from game_service import llm_policy
+from game_service.ticker_query_helpers import get_wrestler_names
 from game_service.world_service import get_world
 
 logger = logging.getLogger(__name__)
@@ -24,14 +25,6 @@ router = APIRouter(prefix="/game", tags=["game-storyline"])
 
 def _handle_value_error(e: ValueError):
     raise HTTPException(status_code=400, detail=str(e))
-
-
-def _wrestler_names(db: Session, wrestler_ids: List[str]) -> dict:
-    """Batch-fetch wrestler names, avoiding a query per participant."""
-    if not wrestler_ids:
-        return {}
-    rows = db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(set(wrestler_ids))).all()
-    return {w.id: w.name for w in rows}
 
 
 def _storyline_response(storyline: StorylineDB, participants: list) -> StorylineResponse:
@@ -95,7 +88,7 @@ def api_list_storylines(
         ).all()
         for p in all_parts:
             parts_by_storyline.setdefault(p.storyline_id, []).append(p)
-        names = _wrestler_names(db, [p.wrestler_id for p in all_parts])
+        names = get_wrestler_names(db, [p.wrestler_id for p in all_parts])
     else:
         names = {}
 
@@ -147,7 +140,7 @@ def api_create_storyline(
                 game_date=world.current_game_date,
             )
         db.commit()
-        names = _wrestler_names(db, data.wrestler_ids)
+        names = get_wrestler_names(db, data.wrestler_ids)
         roles = ["protagonist", "antagonist"] + ["ally"] * max(0, len(data.wrestler_ids) - 2)
         participants = [
             {"wrestler_id": wid, "wrestler_name": names.get(wid, "Unknown"), "role": role}
@@ -183,7 +176,7 @@ def api_advance_storyline(
     db.refresh(storyline)
 
     parts = db.query(StorylineParticipantDB).filter_by(storyline_id=storyline_id).all()
-    names = _wrestler_names(db, [p.wrestler_id for p in parts])
+    names = get_wrestler_names(db, [p.wrestler_id for p in parts])
     participants = [
         {"wrestler_id": p.wrestler_id, "wrestler_name": names.get(p.wrestler_id, "Unknown"), "role": p.role}
         for p in parts

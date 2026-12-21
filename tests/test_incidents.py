@@ -12,6 +12,7 @@ from api_gateway.main import app
 from api_gateway.security import create_access_token
 from game_service import incident_service as incidents
 from game_service import injuries
+from game_service.ticker_query_helpers import get_federation_roster
 from game_service.wrestler_lifecycle_service import recover_injury
 from models.db_models import Base
 from models.game_models import (
@@ -115,11 +116,15 @@ def test_the_setting_turns_them_off(db, always):
 
 def test_unhappy_rooms_have_more_trouble(db):
     _roster(db, "home", 4, morale=80)
-    happy = incidents.daily_chance(incidents._roster(db, "home"))
-    for w in incidents._roster(db, "home"):
+    roster = get_federation_roster(
+        db, "home", active_only=True, exclude_loans=True,
+        npc_only=True, exclude_injured=True, distinct=True, order_by=(GameWrestlerDB.id,),
+    )
+    happy = incidents.daily_chance(roster)
+    for w in roster:
         w.morale = 20
-    assert incidents.daily_chance(incidents._roster(db, "home")) > happy
-    assert incidents.daily_chance(incidents._roster(db, "home")) <= incidents.MAX_CHANCE
+    assert incidents.daily_chance(roster) > happy
+    assert incidents.daily_chance(roster) <= incidents.MAX_CHANCE
 
 
 def test_no_more_than_two_open_at_once(db, always):

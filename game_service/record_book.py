@@ -14,7 +14,8 @@ from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service.show_page_service import _days, _names
+from game_service.show_page_service import _days
+from game_service.ticker_query_helpers import get_wrestler_names
 from models.game_models import (
     ChampionshipDB, ChampionshipHistoryDB, GameFederationDB, GameWrestlerDB, MatchDB,
     MatchParticipantDB, ShowDB, ShowSegmentDB, StorylineDB, StorylineParticipantDB,
@@ -112,7 +113,7 @@ def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: Optional[str]) -
     others = {wid for ids in cast.values() for wid in ids}
     others |= {r.wrestler1_id for r in rel_rows} | {r.wrestler2_id for r in rel_rows}
     others |= {wid for ids in feud_people.values() for wid in ids}
-    names = _names(db, others | {wrestler.id})
+    names = get_wrestler_names(db, others | {wrestler.id})
 
     # Head to head against everyone they've faced.
     h2h: Dict[str, Dict[str, int]] = defaultdict(lambda: {"wins": 0, "losses": 0, "draws": 0})
@@ -202,8 +203,8 @@ def record_book(db: Session, world_id: str, today: Optional[str]) -> Dict:
     wins = {wid: results.count("win") for wid, results in by_wrestler.items()}
     top_wins = sorted((wid for wid in wins if wins[wid] > 0), key=lambda wid: -wins[wid])[:RECORDS]
 
-    names = _names(db, set(top_streaks) | set(top_wins) | {r.wrestler_id for r, _, _ in reign_rows}
-                   | {wid for ids in cast.values() for wid in ids})
+    names = get_wrestler_names(db, set(top_streaks) | set(top_wins) | {r.wrestler_id for r, _, _ in reign_rows}
+                               | {wid for ids in cast.values() for wid in ids})
     return {
         "world_id": world_id,
         "longest_reigns": [{
