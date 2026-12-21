@@ -37,7 +37,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from game_service import contract_renewal_service as renewals
-from game_service import llm_policy
+from game_service import llm_client
 from game_service.inter_federation_service import advance_game_date
 from models.game_models import (
     BackstageTalkDB, ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB,
@@ -223,18 +223,16 @@ def _reply_prompt(wrestler: GameWrestlerDB, fed: GameFederationDB, approach: str
 
 def _voice(db: Session, wrestler: GameWrestlerDB, fed: GameFederationDB, approach: str, words: Optional[str],
            key: str, meaning: str, fill: Dict[str, str]) -> tuple[str, bool]:
-    from game_service.character_agent import _llm_call
     from game_service.character_prompts import build_character_system_prompt
 
     fallback = random.choice(TEMPLATES[key]).format(**fill)
-    if not llm_policy.allowed(FEATURE):
-        return fallback, False
-    reply = _llm_call(
-        build_character_system_prompt(db, wrestler.id),
-        _reply_prompt(wrestler, fed, approach, words, meaning),
+    return llm_client.llm_call_with_status(
+        lambda: (
+            build_character_system_prompt(db, wrestler.id),
+            _reply_prompt(wrestler, fed, approach, words, meaning),
+        ),
         fallback, temperature=0.8, max_tokens=180, feature=FEATURE,
     )
-    return reply, reply != fallback
 
 
 def talk(db: Session, fed: GameFederationDB, wrestler: GameWrestlerDB, approach: str, game_date: str, *,

@@ -132,10 +132,10 @@ def parse_picks(db: Session, world: WorldDB, reply: str) -> List[Pick]:
 
 
 def ai_picks(db: Session, world: WorldDB, question: str, feature: str) -> List[Pick]:
-    from game_service.character_agent import _llm_call
+    from game_service import llm_client
     q = re.sub(r"</?question>", "", question, flags=re.I)
-    reply = _llm_call(PICK_PROMPT, f"<question>{q}</question>", "none", temperature=0.0, max_tokens=80,
-                      feature=feature)
+    reply = llm_client.llm_call(PICK_PROMPT, f"<question>{q}</question>", "none", temperature=0.0, max_tokens=80,
+                                feature=feature)
     return parse_picks(db, world, reply)
 
 

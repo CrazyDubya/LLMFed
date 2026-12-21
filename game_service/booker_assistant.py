@@ -286,9 +286,9 @@ def ask(db: Session, world: WorldDB, fed: GameFederationDB, question: str,
     plain = "\n\n".join(p for p in (plain_lookups(lookups), plain_answer(facts)) if p)
     answer, by_ai = plain, False
     if llm_policy.allowed(FEATURE):
-        from game_service.character_agent import _llm_call
+        from game_service import llm_client
         user = f"<question>{_clean(question)}</question>\n<facts>\n{_clean(plain)}\n</facts>"
-        reply = (_llm_call(SYSTEM_PROMPT, user, plain, temperature=0.4, max_tokens=260, feature=FEATURE) or "").strip()
+        reply = (llm_client.llm_call(SYSTEM_PROMPT, user, plain, temperature=0.4, max_tokens=260, feature=FEATURE) or "").strip()
         if reply and reply != plain:
             answer, by_ai = reply, True
     proposal = facts.get("plan", {}).get("proposal")

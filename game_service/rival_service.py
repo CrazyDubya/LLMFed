@@ -32,7 +32,7 @@ from typing import Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import llm_policy, rng
+from game_service import llm_client, llm_policy, rng
 from models.core_models import PlayerDB
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, InvasionDB, RivalPromoterDB, RivalStandingDB, RivalTalkDB,
@@ -282,14 +282,11 @@ def _reply_prompt(player_fed: GameFederationDB, approach: str, words: Optional[s
 
 def _voice(person: RivalPromoterDB, fed: GameFederationDB, player_fed: GameFederationDB, approach: str,
            words: Optional[str], outcome: str, meaning: str, grudges: List[dict]) -> tuple[str, bool]:
-    from game_service.character_agent import _llm_call
-
     fallback = random.choice(TEMPLATES[outcome])
-    if not llm_policy.allowed(FEATURE):
-        return fallback, False
-    reply = _llm_call(_system_prompt(person, fed), _reply_prompt(player_fed, approach, words, meaning, grudges),
-                      fallback, temperature=0.8, max_tokens=180, feature=FEATURE)
-    return reply, reply != fallback
+    return llm_client.llm_call_with_status(
+        lambda: (_system_prompt(person, fed), _reply_prompt(player_fed, approach, words, meaning, grudges)),
+        fallback, temperature=0.8, max_tokens=180, feature=FEATURE,
+    )
 
 
 def _decide(db: Session, world: WorldDB, person: RivalPromoterDB, st: RivalStandingDB, approach: str,

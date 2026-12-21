@@ -248,7 +248,7 @@ def test_the_exec_line_uses_the_ai_only_when_the_world_allows_it(api, monkeypatc
         calls.append(kw.get("feature"))
         return "\"Big number, big expectations.\""
 
-    monkeypatch.setattr("game_service.character_agent._llm_call", fake_call)
+    monkeypatch.setattr("game_service.llm_client.llm_call", fake_call)
     with sessions() as db:
         fed = db.get(GameFederationDB, fid)
         line, from_ai = business_office._exec_line(fed, "Blacktop TV", 30000)

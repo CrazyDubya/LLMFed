@@ -381,12 +381,12 @@ def build(premise: str, default_date: str = "2026-01-01") -> Blueprint:
 
     Call inside the new world's ``llm_policy.world_scope`` and seeded RNG.
     """
-    from game_service import character_agent, llm_policy
+    from game_service import llm_client, llm_policy
 
     base = rules_blueprint(premise, default_date)
     if not base.premise or not llm_policy.allowed(FEATURE):
         return base
-    reply = character_agent._llm_call(
+    reply = llm_client.llm_call(
         SYSTEM_PROMPT, f"Premise: {base.premise}", fallback="",
         temperature=0.9, max_tokens=1500, feature=FEATURE,
     )

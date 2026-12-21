@@ -12,7 +12,7 @@ from agent_service.database import get_db_sync
 from api_gateway import websocket_hub
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
-from game_service import advance_jobs, character_agent, llm_policy
+from game_service import advance_jobs, llm_client, llm_policy
 from models.core_models import UserDB, WorldDB
 from models.db_models import Base
 from models.federation_models import ContractRenewalDB, GameFederationDB, TalentOfferDB
@@ -384,7 +384,7 @@ def test_ai_writes_the_opener_once_and_it_is_kept(api, monkeypatch):
         return "Two quiet days. Nothing needs you yet."
 
     monkeypatch.setattr(llm_policy, "allowed", lambda feature: feature == "away_digest")
-    monkeypatch.setattr(character_agent, "_llm_call", fake_llm)
+    monkeypatch.setattr(llm_client, "llm_call", fake_llm)
 
     first = _digest(as_user, GUEST, world_id)
     second = _digest(as_user, GUEST, world_id)

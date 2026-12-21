@@ -182,7 +182,7 @@ def _prompt(storyline: StorylineDB, show: ShowDB, people: List[GameWrestlerDB], 
 
 def write_package(db: Session, storyline: StorylineDB, show: ShowDB) -> Optional[dict]:
     """Write (or return the stored) package for this feud before this show."""
-    from game_service import character_agent, llm_policy
+    from game_service import llm_client, llm_policy
 
     notes = dict(storyline.ai_notes or {})
     packages = dict(notes.get("packages") or {})
@@ -194,7 +194,7 @@ def write_package(db: Session, storyline: StorylineDB, show: ShowDB) -> Optional
     beat_list = beats(db, storyline)
     text, source = template(storyline, show, people, beat_list), "template"
     if llm_policy.allowed(LLM_FEATURE):
-        reply = (character_agent._llm_call(
+        reply = (llm_client.llm_call(
             "You write short, vivid 'previously on' recaps for a pro wrestling TV show, in kayfabe.",
             _prompt(storyline, show, people, beat_list), fallback="", temperature=0.8, max_tokens=300,
             feature=LLM_FEATURE,

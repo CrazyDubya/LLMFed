@@ -50,9 +50,9 @@ def fake_llm(monkeypatch):
     llm = llm_provider.LLMAbstraction(provider="fake")
     monkeypatch.setattr(llm_provider, "_default_llm", llm)
     try:
-        from game_service import character_agent
+        from game_service import llm_client
     except ImportError:  # pragma: no cover - game_service always importable here
-        character_agent = None
-    if character_agent is not None:
-        monkeypatch.setattr(character_agent, "_llm_instance", None)
+        llm_client = None
+    if llm_client is not None:
+        monkeypatch.setattr(llm_client, "_llm_instance", None)
     yield llm.provider

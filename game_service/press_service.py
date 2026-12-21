@@ -350,7 +350,7 @@ def _names_in(q: dict, db: Session) -> list[str]:
 
 def _voiced(db: Session, world: WorldDB, fed: GameFederationDB, show: ShowDB, qs: list[dict]) -> list[dict]:
     """Reword each question in its writer's voice, when the world allows it. Templates are the fallback."""
-    from game_service import character_agent, llm_policy
+    from game_service import character_agent, llm_client, llm_policy
 
     if not qs or not llm_policy.allowed(LLM_FEATURE):
         return qs
@@ -363,7 +363,7 @@ def _voiced(db: Session, world: WorldDB, fed: GameFederationDB, show: ShowDB, qs
         voice = VOICE.get(r.style, "a wrestling reporter") if r else "a wrestling reporter"
         lines.append(f"{q['id'].upper()} ({r.name if r else 'a writer'} of {r.outlet if r else 'the press'}, "
                      f"{voice}): {q['text']}")
-    reply = character_agent._llm_call(
+    reply = llm_client.llm_call(
         "You write questions wrestling reporters ask a promoter at a press conference, in kayfabe.",
         "\n".join(lines), fallback="", temperature=0.9, max_tokens=400, feature=LLM_FEATURE,
     )

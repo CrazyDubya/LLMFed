@@ -120,13 +120,13 @@ def test_package_is_written_from_a_template_when_ai_is_off(db):
 
 
 def test_package_uses_the_ai_when_it_keeps_both_names(db, monkeypatch):
-    from game_service import character_agent
+    from game_service import llm_client
     sl, _, _ = _world(db)
     _history(db)
     ppv, _ = _match(db, "clash", "2026-02-03", None, ppv=True, completed=False, name="Clash")
     monkeypatch.setattr(llm_policy, "allowed", lambda feature: feature == "hype_package")
     replies = iter(["Ace and Brute. One more time. At Clash, it ends.", "Brute wants blood."])
-    monkeypatch.setattr(character_agent, "_llm_call", lambda *a, **k: next(replies))
+    monkeypatch.setattr(llm_client, "llm_call", lambda *a, **k: next(replies))
     pkg = feud_story.write_package(db, sl, ppv)
     assert pkg["source"] == "llm" and pkg["text"].startswith("Ace and Brute")
 
