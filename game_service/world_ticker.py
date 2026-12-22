@@ -279,6 +279,8 @@ class WorldTicker:
         self._safe_tick("Scenario", lambda: self._scenario_tick(new_date))
 
         # 17c. Followers hear what changed for wrestlers they follow
+        # Sunday's highlight package goes out before follow alerts are read (game_service.highlight_service).
+        self._safe_tick("Highlight package", lambda: self._highlight_tick(new_date))
         self._safe_tick("Follow alerts", lambda: self._follow_tick(new_date))
 
         # 18. Reset daily LLM budget window and log spend
@@ -290,6 +292,11 @@ class WorldTicker:
             "events": list(self.events),
             "feed": self.feed,
         }
+
+    def _highlight_tick(self, new_date: str) -> None:
+        from game_service import highlight_service
+        if highlight_service.tick(self.db, self.world, new_date):
+            self.events.append("This week's highlight package is out.")
 
     def _follow_tick(self, new_date: str) -> None:
         from game_service import follow_service
@@ -1218,6 +1225,15 @@ class WorldTicker:
 
         from game_service import merch_service
         self.events.extend(merch_service.monthly(self.db, self.world, game_date, self._log_event))
+
+        # Named before the month's summary goes out, so the summary can mention it.
+        from game_service import feud_of_month_service
+        try:
+            feud = feud_of_month_service.tick(self.db, self.world, game_date)
+            if feud is not None:
+                self.events.append(f"Feud of the month: {feud['name']}.")
+        except Exception as e:
+            logger.warning("Feud of the month failed for world %s: %s", self.world.id, e)
 
         from game_service import monthly_summary_service
         try:

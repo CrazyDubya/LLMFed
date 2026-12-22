@@ -340,8 +340,12 @@ def attendance_for(
     from game_service import crowd_memory_service
     remembered = crowd_memory_service.fill_change(db, show, fed)
 
+    # Too many shows in this region this month thins the crowd (game_service.saturation_service).
+    from game_service import saturation_service
+    saturated = saturation_service.fill_change(db, show, fed)
+
     fill_rate = (base_fill + card_bonus + momentum_bonus + event_bonus + regional_bonus + noise + levers["fill"]
-                 + remembered)
+                 + remembered + saturated)
     # The business cycle: booms fill buildings, slumps empty them.
     from game_service import business_cycle_service
     from models.game_models import WorldDB
@@ -425,10 +429,12 @@ def ppv_buys_before_noise(db: Session, show: ShowDB, fed: GameFederationDB, card
         elif max_heat > 30:
             main_event_heat_bonus = 1.1
 
-    from game_service import clash_service, kickoff_service
+    from game_service import clash_service, event_prestige_service, kickoff_service
     clash = clash_service.buys_multiplier(db, show)
     kickoff = 1.0 + kickoff_service.buys_boost(db, show)
-    return int(base * card_mult * momentum_mult * main_event_heat_bonus * clash * kickoff)
+    # An annual event with great past editions sells more (game_service.event_prestige_service).
+    legacy = event_prestige_service.buys_multiplier(db, show)
+    return int(base * card_mult * momentum_mult * main_event_heat_bonus * clash * kickoff * legacy)
 
 
 # ---------------------------------------------------------------------------

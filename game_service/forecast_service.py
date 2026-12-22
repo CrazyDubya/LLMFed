@@ -186,6 +186,10 @@ def forecast(db: Session, show: ShowDB) -> Dict[str, Any]:
             ppv = {"low": max(1000, base - vs.PPV_BUYS_NOISE), "mid": max(1000, base),
                    "high": max(1000, base + vs.PPV_BUYS_NOISE)}
             money["ppv_buys"] = ppv
+            from game_service import event_prestige_service
+            legacy = event_prestige_service.prestige(db, show)
+            if legacy["editions"]:
+                money["event_prestige"] = legacy
         money["revenue"] = {k: round(money["gate"][k] + (ppv[k] * PPV_PRICE if ppv else 0.0) - cost, 2)
                             for k in ("low", "mid", "high")}
         if show.show_type == "weekly":

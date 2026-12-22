@@ -14,6 +14,7 @@ import CheckpointsPanel from '../components/CheckpointsPanel';
 import LLMPanel from '../components/LLMPanel';
 import MultiplayerPanel from '../components/MultiplayerPanel';
 import LeagueTablePanel from '../components/LeagueTablePanel';
+import RetiredTitlesPanel from '../components/RetiredTitlesPanel';
 import LeaguePanel from '../components/LeaguePanel';
 import BotSeatsPanel from '../components/BotSeatsPanel';
 import ScenarioPanel from '../components/ScenarioPanel';
@@ -120,6 +121,20 @@ export default function PromoterDashboard() {
   const pendingRequests = lockerRoom.data?.pending_count ?? 0;
   const creativePlan = useCreativePlan(federationId, worldData?.current_game_date, tab === 'creative');
   const [expandedStable, setExpandedStable] = useState<string | null>(null);
+  // A respect handshake after a feud's blowoff (game_service.respect_service).
+  const [handshakeBusy, setHandshakeBusy] = useState(false);
+  const shakeHands = async (storylineId: string) => {
+    if (!federationId || handshakeBusy) return;
+    setHandshakeBusy(true);
+    try {
+      await api.respectHandshake(federationId, storylineId);
+      await loadData();
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setHandshakeBusy(false);
+    }
+  };
   // Form states for management actions
   const [showStableForm, setShowStableForm] = useState(false);
   const [showManagerForm, setShowManagerForm] = useState(false);
@@ -522,6 +537,7 @@ export default function PromoterDashboard() {
               </div>
             ))}
             {championships.length === 0 && <div className="text-center text-gray-500 py-8">No championships</div>}
+            {federationId && <RetiredTitlesPanel federationId={federationId} refreshKey={worldData?.current_game_date} onRevived={loadData} />}
           </div>
         )}
 
@@ -631,6 +647,21 @@ export default function PromoterDashboard() {
                     Ended{sl.end_date ? ` ${sl.end_date}` : ''}: {sl.resolution}
                     {sl.blowoff?.loser_protected ? ' (the loser kept their standing after a great match)' : ''}
                   </p>
+                )}
+                {sl.handshake?.until && (
+                  <p className="text-sm text-green-300 mb-2" data-testid="storyline-handshake">
+                    They shook hands on {sl.handshake.date}. No new feud between them until {sl.handshake.until}.
+                  </p>
+                )}
+                {!sl.handshake && sl.handshake_until && federationId && (
+                  <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-gray-400">
+                    <button type="button" disabled={handshakeBusy}
+                      onClick={() => shakeHands(sl.id)}
+                      className="px-2 py-0.5 rounded border border-gray-700 text-gray-200 hover:border-amber-500 disabled:opacity-40">
+                      Shake hands
+                    </button>
+                    <span>Until {sl.handshake_until}: both gain popularity, and they won&apos;t feud again for 60 days.</span>
+                  </div>
                 )}
                 {sl.participants && sl.participants.length > 0 && (
                   <div className="mt-2 flex gap-2 flex-wrap">

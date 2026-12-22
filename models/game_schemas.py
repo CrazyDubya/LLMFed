@@ -587,11 +587,19 @@ class CrowdMemoryResponse(BaseModel):
     fill_change: float
 
 
+class SaturationResponse(BaseModel):
+    region: str
+    shows: int
+    free: int
+    fill_change: float
+
+
 class VenueMarketResponse(BaseModel):
     region: str
     regional_strength: float
     is_home_region: bool
     crowd_memory: Optional[CrowdMemoryResponse] = None
+    saturation: Optional[SaturationResponse] = None
     tiers: list[VenueTierResponse]
 
 
@@ -634,6 +642,8 @@ class MatchBooking(BaseModel):
     unify_championship_id: Optional[str] = None
     # A free match on a pay-per-view's kickoff pre-show (game_service.kickoff_service).
     kickoff: bool = False
+    # Who referees it: one of the promotion's own active referees (game_service.referee_service).
+    referee_id: Optional[str] = None
 
 
 class SegmentBooking(BaseModel):
@@ -695,6 +705,10 @@ class StorylineResponse(BaseModel):
     end_date: Optional[str] = None
     resolution: Optional[str] = None
     blowoff: Optional[Dict[str, Any]] = None
+    # The respect handshake after the blowoff, if any: {date, until} (game_service.respect_service).
+    handshake: Optional[Dict[str, Any]] = None
+    # The last day a handshake can still follow the blowoff, while one can.
+    handshake_until: Optional[str] = None
     participants: List[Dict[str, Any]] = []
 
     model_config = ConfigDict(from_attributes=True)

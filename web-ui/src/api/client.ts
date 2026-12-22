@@ -316,6 +316,10 @@ export interface Referee {
 }
 
 export interface RefereeRoster { federation_id: string; referees: Referee[]; }
+export interface RetiredTitle {
+  championship_id: string; name: string; retired_on: string; prestige: number; reigns: number;
+  last_champion: string | null;
+}
 export interface LeagueRow {
   federation_id: string; name: string; position: number; points: number; revenue_rank: number;
   average_rating: number | null; trophies: number;
@@ -437,7 +441,7 @@ export interface FollowState {
   following: boolean;
 }
 
-export type SearchKind = 'wrestler' | 'promotion' | 'title' | 'show' | 'storyline' | 'stable';
+export type SearchKind = 'wrestler' | 'promotion' | 'title' | 'show' | 'storyline' | 'stable' | 'press';
 
 export interface SearchResult {
   kind: SearchKind;
@@ -591,6 +595,9 @@ export interface CardForecast {
     gate?: ForecastRange;
     venue_cost?: number;
     ppv_buys?: ForecastRange;
+    /** An annual event's name from its past editions; only once it has one. */
+    event_prestige?: { prestige: number; editions: number; buys_multiplier: number;
+      past: { date: string; rating: number }[] };
     revenue?: ForecastRange;
     tv_rating?: ForecastRange;
   };
@@ -1315,6 +1322,8 @@ export interface Rival {
   federation_name: string;
   short_name: string;
   promoter: RivalPromoter;
+  /** How their AI books cards: purist, sports entertainment or chaos. Older servers leave it out. */
+  booker_style?: { key: string; label: string; description: string };
   regard: number;
   mood: string;
   grudges: RivalGrudge[];
@@ -2029,6 +2038,8 @@ export interface VenueMarket {
   regional_strength: number;
   is_home_region: boolean;
   crowd_memory?: { show: string; rating: number; date: string; days_ago: number; fill_change: number } | null;
+  /** Shows in this region in the 30 days before; past the free ones, each thins the crowd. */
+  saturation?: { region: string; shows: number; free: number; fill_change: number } | null;
   tiers: {
     tier: string;
     min_capacity: number;
@@ -2834,6 +2845,12 @@ export const api = {
     return request<any[]>(`/worlds/${worldId}/storylines${query ? `?${query}` : ''}`);
   },
 
+  respectHandshake: (federationId: string, storylineId: string) =>
+    request<{ storyline_id: string; date: string; until: string;
+      wrestlers: { id: string; name: string; popularity: number }[] }>(
+      `/federations/${encodeURIComponent(federationId)}/storylines/${encodeURIComponent(storylineId)}/handshake`,
+      { method: 'POST' }),
+
   createStoryline: (worldId: string, data: {
     wrestler_ids: string[]; storyline_type?: string;
     name?: string; description?: string; federation_id?: string;
@@ -2890,7 +2907,7 @@ export const api = {
 
   bookMatch: (showId: string, data: {
     participant_ids: string[]; match_type?: string; stipulation?: string;
-    is_title_match?: boolean; championship_id?: string; unify_championship_id?: string; kickoff?: boolean;
+    is_title_match?: boolean; championship_id?: string; unify_championship_id?: string; kickoff?: boolean; referee_id?: string;
     planned_winner_id?: string; planned_finish?: string;
     segment_position?: number; slot_id?: string; stakes?: MatchStakes;
     interference?: { helper_id: string; helps_id: string };
@@ -3145,6 +3162,15 @@ export const api = {
 
   getStatements: (federationId: string, signal?: AbortSignal) =>
     request<FinancialStatements>(`/federations/${encodeURIComponent(federationId)}/statements`, { signal }),
+
+  getRetiredTitles: (federationId: string, signal?: AbortSignal) =>
+    request<{ federation_id: string; titles: RetiredTitle[] }>(
+      `/federations/${encodeURIComponent(federationId)}/championships/retired`, { signal }),
+
+  reviveTitle: (federationId: string, championshipId: string) =>
+    request<{ championship_id: string; name: string; revived_on: string; retired_on: string }>(
+      `/federations/${encodeURIComponent(federationId)}/championships/${encodeURIComponent(championshipId)}/revive`,
+      { method: 'POST' }),
 
   getLeagueStandings: (worldId: string, signal?: AbortSignal) =>
     request<LeagueStandings>(`/worlds/${encodeURIComponent(worldId)}/league-standings`, { signal }),

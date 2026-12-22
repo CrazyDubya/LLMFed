@@ -361,6 +361,8 @@ def retire_title(db: Session, world: WorldDB, fed: GameFederationDB, title: Cham
     if _booked_unrun(db, title):
         raise ValueError("That title is on an upcoming card; take the match off first")
     holder = db.get(GameWrestlerDB, title.current_holder_id) if title.current_holder_id else None
+    from game_service import title_retirement_service
+    title_retirement_service.close_out(db, title, str(world.current_game_date or ""))
     title.is_active = False
     title.current_holder_id = None
     title.current_reign_start = None

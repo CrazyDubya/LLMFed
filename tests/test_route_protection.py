@@ -59,6 +59,7 @@ SPECTATOR_READS = {
     ("GET", "/game/championships/{championship_id}/page"),
     ("GET", "/game/federations/{federation_id}"),
     ("GET", "/game/federations/{federation_id}/championships"),
+    ("GET", "/game/federations/{federation_id}/championships/retired"),  # retired titles, like title histories
     ("GET", "/game/federations/{federation_id}/roster"),
     ("GET", "/game/federations/{federation_id}/form"),  # public results beside the roster
     ("GET", "/game/federations/{federation_id}/shows"),
