@@ -121,13 +121,22 @@ def calculate_venue_cost(region: str, capacity: int) -> float:
     return VENUE_TIERS[venue_tier_for_capacity(capacity)][2]
 
 
-def get_venue_markets(fed: GameFederationDB) -> list[dict]:
+def get_venue_markets(fed: GameFederationDB, db: Session | None = None, on_date: str | None = None) -> list[dict]:
     strengths = fed.regional_strength or {}
+    if db is not None:
+        from game_service import crowd_memory_service
+        memories = {region: crowd_memory_service.memory(db, fed, region, on_date) for region in REGIONS}
+        from game_service import saturation_service
+        busy = {region: saturation_service.crowded(db, fed.world_id, region, on_date) for region in REGIONS}
+    else:
+        memories, busy = {}, {}
     return [
         {
             "region": region,
             "regional_strength": strengths.get(region, 50),
             "is_home_region": region == fed.home_region,
+            "crowd_memory": memories.get(region),
+            "saturation": busy.get(region),
             "tiers": [
                 {
                     "tier": tier, "min_capacity": minimum, "suggested_capacity": capacity,
@@ -364,6 +373,8 @@ def _stage_world(db: Session, name: str, description: str = None,
     if seed is None:
         seed = rng.new_seed()
     config[rng.SEED_KEY] = seed
+    from game_service import business_cycle_service
+    config.setdefault(business_cycle_service.CONFIG_KEY, True)
     world = WorldDB(
         name=name,
         description=description,

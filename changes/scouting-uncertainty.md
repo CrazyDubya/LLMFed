@@ -1,0 +1,1 @@
+- **Scouting uncertainty**: shortlisted prospects show their stats as ranges that always hold the true value; each scouting trip ($2,500, up to three) narrows them until the numbers are exact.

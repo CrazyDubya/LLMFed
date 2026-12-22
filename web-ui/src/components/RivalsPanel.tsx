@@ -65,6 +65,11 @@ export default function RivalsPanel({ worldId, dayKey }: RivalsPanelProps) {
         <p className="text-xs text-gray-400">
           &ldquo;{r.promoter.catchphrase}&rdquo; Respects {r.promoter.respects}; despises {r.promoter.despises}.
         </p>
+        {r.booker_style && (
+          <p className="text-xs text-gray-400" data-testid="rival-booker-style">
+            <span className="text-gray-500">Books like: </span>{r.booker_style.label}. {r.booker_style.description}
+          </p>
+        )}
         {r.grudges.length > 0 && (
           <ul className="text-[11px] text-gray-400 list-disc pl-4" aria-label={`Grudges ${r.promoter.name} holds`}>
             {r.grudges.slice(0, 3).map((g, i) => <li key={i}>{g.reason} ({g.date})</li>)}
