@@ -37,6 +37,7 @@ KINDS: dict[str, str] = {
     "offer": "Rival offers and contract offers",
     "deal": "Deals proposed by another promoter",
     "answer": "Your booker answered a request",
+    "follow": "News about wrestlers you follow",
 }
 
 # How long before a league clock deadline the reminder goes out. A fast clock

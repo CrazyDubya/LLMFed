@@ -1,0 +1,186 @@
+"""Promoter achievements: milestones a player-run promotion has reached, read from its real results.
+
+Nothing is stored. Every achievement is worked out from what already
+happened (shows, matches, title reigns, feuds, the board's grades, debuts,
+celebrity appearances), so an achievement can't be earned twice, can't be
+lost, and appears for promotions that reached it before this existed. Each
+shows the day it was earned where the record has one, and progress where
+it counts toward a number.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from collections.abc import Callable
+
+from sqlalchemy.orm import Session
+
+from models.game_models import (
+    CelebrityAppearanceDB, ChampionshipDB, ChampionshipHistoryDB, ContractDB, DebutVignetteDB, GameFederationDB,
+    GameWrestlerDB, MatchDB, OwnerTargetDB, ShowDB, ShowSegmentDB, StorylineDB,
+)
+
+Result = tuple[bool, str | None, tuple[int, int] | None]  # earned, when, (progress, goal)
+
+
+def _shows(db: Session, fed_id: str) -> list[ShowDB]:
+    return (db.query(ShowDB)
+            .filter(ShowDB.federation_id == fed_id, ShowDB.is_completed.is_(True), ShowDB.is_canceled.isnot(True))
+            .order_by(ShowDB.game_date, ShowDB.id).all())
+
+
+def _count(shows: list[ShowDB], goal: int) -> Result:
+    done = len(shows) >= goal
+    return done, shows[goal - 1].game_date if done else None, (min(len(shows), goal), goal)
+
+
+def _first(shows: list[ShowDB], test: Callable[[ShowDB], bool]) -> Result:
+    hit = next((s for s in shows if test(s)), None)
+    return hit is not None, hit.game_date if hit else None, None
+
+
+def _sold_out(s: ShowDB) -> bool:
+    return bool(s.capacity) and (s.attendance or 0) >= s.capacity
+
+
+def _sellout_streak(shows: list[ShowDB], goal: int) -> Result:
+    run = best = 0
+    when = None
+    for s in shows:
+        run = run + 1 if _sold_out(s) else 0
+        if run > best:
+            best = run
+        if run >= goal and when is None:
+            when = s.game_date
+    return when is not None, when, (min(best, goal), goal)
+
+
+def _best_match(db: Session, fed_id: str, floor: float) -> Result:
+    row = (db.query(ShowDB.game_date)
+           .join(ShowSegmentDB, ShowSegmentDB.show_id == ShowDB.id)
+           .join(MatchDB, MatchDB.id == ShowSegmentDB.match_id)
+           .filter(ShowDB.federation_id == fed_id, ShowDB.is_completed.is_(True), MatchDB.is_completed.is_(True),
+                   MatchDB.match_rating >= floor)
+           .order_by(ShowDB.game_date).first())
+    return row is not None, row.game_date if row else None, None
+
+
+def _title_changes(db: Session, fed_id: str) -> list[ChampionshipHistoryDB]:
+    return (db.query(ChampionshipHistoryDB)
+            .join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id)
+            .filter(ChampionshipDB.federation_id == fed_id)
+            .order_by(ChampionshipHistoryDB.reign_start).all())
+
+
+def _long_reign(db: Session, fed_id: str, today: str, days: int) -> Result:
+    for reign in _title_changes(db, fed_id):
+        try:
+            start = date.fromisoformat(reign.reign_start)
+            end = date.fromisoformat(reign.reign_end or today)
+        except (TypeError, ValueError):
+            continue
+        if (end - start).days >= days:
+            return True, date.fromordinal(start.toordinal() + days).isoformat(), None
+    return False, None, None
+
+
+def _first_title_change(db: Session, fed_id: str, founded: str | None) -> Result:
+    for reign in _title_changes(db, fed_id):
+        if founded is None or (reign.reign_start or "") >= founded:
+            return True, reign.reign_start, None
+    return False, None, None
+
+
+def _star(db: Session, fed_id: str, pop: int) -> Result:
+    ids = [c.wrestler_id for c in db.query(ContractDB.wrestler_id).filter(
+        ContractDB.federation_id == fed_id, ContractDB.status == "active")]
+    hit = db.query(GameWrestlerDB.id).filter(GameWrestlerDB.id.in_(ids), GameWrestlerDB.popularity >= pop).first() \
+        if ids else None
+    return hit is not None, None, None
+
+
+def _feud_finished(db: Session, fed_id: str) -> Result:
+    row = (db.query(StorylineDB).filter(StorylineDB.federation_id == fed_id, StorylineDB.status == "resolved")
+           .order_by(StorylineDB.updated_at).first())
+    return row is not None, None, None
+
+
+def _sweep(db: Session, fed_id: str) -> Result:
+    for row in (db.query(OwnerTargetDB).filter(OwnerTargetDB.federation_id == fed_id,
+                                               OwnerTargetDB.status == "graded")
+                .order_by(OwnerTargetDB.ends_on).all()):
+        targets = (row.results or {}).get("targets", {})
+        if targets and all(t.get("met") for t in targets.values()):
+            return True, row.graded_on, None
+    return False, None, None
+
+
+def _big_debut(db: Session, fed_id: str, pop: int) -> Result:
+    row = (db.query(DebutVignetteDB).filter(DebutVignetteDB.federation_id == fed_id,
+                                            DebutVignetteDB.status == "debuted", DebutVignetteDB.pop_gain >= pop)
+           .order_by(DebutVignetteDB.ended_on).first())
+    return row is not None, row.ended_on if row else None, None
+
+
+def _clean_cameo(db: Session, fed_id: str) -> Result:
+    for row in (db.query(CelebrityAppearanceDB, ShowDB.game_date)
+                .join(ShowDB, ShowDB.id == CelebrityAppearanceDB.show_id)
+                .filter(CelebrityAppearanceDB.federation_id == fed_id, CelebrityAppearanceDB.status == "appeared")
+                .order_by(ShowDB.game_date).all()):
+        appearance, day = row
+        if not (appearance.outcome or {}).get("botched"):
+            return True, day, None
+    return False, None, None
+
+
+# key, name, how to earn it, check
+CATALOGUE: list[tuple[str, str, str, Callable]] = [
+    ("opening_night", "Opening night", "Run your first show.", lambda c: _count(c["shows"], 1)),
+    ("first_ppv", "Pay-per-view", "Run your first PPV.",
+     lambda c: _first(c["shows"], lambda s: s.show_type == "ppv")),
+    ("ten_shows", "On the road", "Run 10 shows.", lambda c: _count(c["shows"], 10)),
+    ("fifty_shows", "Built to last", "Run 50 shows.", lambda c: _count(c["shows"], 50)),
+    ("sold_out", "Sold out", "Fill every seat for a show.", lambda c: _first(c["shows"], _sold_out)),
+    ("hot_ticket", "Hot ticket", "Sell out three shows in a row.", lambda c: _sellout_streak(c["shows"], 3)),
+    ("big_house", "Big house", "Draw 10,000 people to one show.",
+     lambda c: _first(c["shows"], lambda s: (s.attendance or 0) >= 10_000)),
+    ("four_stars", "Main event quality", "Put on a match rated 4 stars or better.",
+     lambda c: _best_match(c["db"], c["fed"].id, 4.0)),
+    ("classic", "A classic", "Put on a match rated 4.75 stars or better.",
+     lambda c: _best_match(c["db"], c["fed"].id, 4.75)),
+    ("great_show", "Must-see TV", "Run a show rated 4 stars or better.",
+     lambda c: _first(c["shows"], lambda s: (s.overall_rating or 0) >= 4.0)),
+    ("new_champion", "New champion", "Crown a new champion on one of your titles.",
+     lambda c: _first_title_change(c["db"], c["fed"].id, c["fed"].founded_date)),
+    ("long_reign", "Long reign", "Have a champion hold one of your titles for 100 days.",
+     lambda c: _long_reign(c["db"], c["fed"].id, c["today"], 100)),
+    ("star_maker", "Star maker", "Have someone on your roster reach 90 popularity.",
+     lambda c: _star(c["db"], c["fed"].id, 90)),
+    ("feud_finisher", "Feud finisher", "See a feud through to its end.",
+     lambda c: _feud_finished(c["db"], c["fed"].id)),
+    ("boards_favourite", "The board's favourite", "Meet all three of the board's targets in a quarter.",
+     lambda c: _sweep(c["db"], c["fed"].id)),
+    ("big_debut", "Worth the wait", "Debut someone after vignettes for 8 popularity or more.",
+     lambda c: _big_debut(c["db"], c["fed"].id, 8)),
+    ("star_power", "Star power", "Have a celebrity guest appear without anything going wrong.",
+     lambda c: _clean_cameo(c["db"], c["fed"].id)),
+]
+
+
+def achievements(db: Session, fed: GameFederationDB, today: str | None) -> dict:
+    """Every achievement, earned or not, with when and progress. Only player-run promotions have them."""
+    if fed.is_npc is not False:
+        return {"federation_id": fed.id, "has_achievements": False, "earned": 0, "total": len(CATALOGUE),
+                "achievements": []}
+    context = {"db": db, "fed": fed, "shows": _shows(db, fed.id), "today": today or date.today().isoformat()}
+    rows = []
+    for key, name, how, check in CATALOGUE:
+        earned, when, progress = check(context)
+        rows.append({"key": key, "name": name, "how": how, "earned": bool(earned), "earned_on": when,
+                     "progress": list(progress) if progress else None})
+    rows.sort(key=lambda r: (not r["earned"], r["earned_on"] or "9999", CATALOGUE_ORDER[r["key"]]))
+    return {"federation_id": fed.id, "has_achievements": True, "earned": sum(r["earned"] for r in rows),
+            "total": len(rows), "achievements": rows}
+
+
+CATALOGUE_ORDER = {key: i for i, (key, *_rest) in enumerate(CATALOGUE)}

@@ -526,8 +526,8 @@ def recover_injury(wrestler: GameWrestlerDB, game_date: str) -> bool:
         from game_service.career_asks import TIME_OFF_RETURN_MORALE
         wrestler.condition = 100
         wrestler.morale = min(100, (wrestler.morale if wrestler.morale is not None else 75) + TIME_OFF_RETURN_MORALE)
-    elif plan == "suspended":
-        # Sat at home: rested, not hurt.
+    elif plan in ("suspended", "left_town"):
+        # Sat at home or worked elsewhere: rested, not hurt.
         wrestler.condition = 100
     else:
         wrestler.condition = 70
