@@ -1219,6 +1219,13 @@ class WorldTicker:
         from game_service import merch_service
         self.events.extend(merch_service.monthly(self.db, self.world, game_date, self._log_event))
 
+        from game_service import monthly_summary_service
+        try:
+            if monthly_summary_service.tick(self.db, self.world, game_date) is not None:
+                self.events.append("The month in wrestling is out.")
+        except Exception as e:
+            logger.warning("Monthly summary failed for world %s: %s", self.world.id, e)
+
         if game_date.endswith("-12-31"):
             self._generate_year_end_summary(game_date)
 

@@ -48,6 +48,7 @@ OPEN_ON_PURPOSE: Dict[Tuple[str, str], str] = {}
 # scouting shortlist, audience) are for its own players and are not listed here.
 SPECTATOR_READS = {
     ("GET", "/game/worlds/{world_id}/promotion-war"),
+    ("GET", "/game/worlds/{world_id}/monthly-summary"),  # public results, title changes and signings
     ("GET", "/game/analytics/world/{world_id}/head-to-head"),
     ("GET", "/game/analytics/world/{world_id}/leaderboard"),
     ("GET", "/game/analytics/world/{world_id}/match-quality"),
