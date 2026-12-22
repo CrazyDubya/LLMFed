@@ -37,6 +37,7 @@ KINDS: Dict[str, str] = {
     "deal": "Deals proposed by another promoter",
     "answer": "Your booker answered a request",
     "follow": "News about wrestlers you follow",
+    "record": "One of your wrestlers is close to a record",
 }
 
 # How long before a league clock deadline the reminder goes out. A fast clock
