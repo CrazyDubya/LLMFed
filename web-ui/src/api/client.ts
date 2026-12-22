@@ -299,6 +299,15 @@ export interface TagRankings {
     contender_team_id: string | null; contender_team: string | null }[];
 }
 
+export interface CardCopyReport {
+  show_id: string;
+  source_show_id: string;
+  source_show: string;
+  source_date: string;
+  copied: { label: string; note: string | null }[];
+  skipped: { label: string; reason: string }[];
+}
+
 export type FormResult = 'W' | 'L' | 'D';
 
 export interface FormEntry {
@@ -2956,6 +2965,9 @@ export const api = {
 
   getTagRankings: (federationId: string, signal?: AbortSignal) =>
     request<TagRankings>(`/federations/${encodeURIComponent(federationId)}/tag-rankings`, { signal }),
+
+  copyLastCard: (showId: string) =>
+    request<CardCopyReport>(`/shows/${encodeURIComponent(showId)}/copy-last-card`, { method: 'POST' }),
 
   getForm: (federationId: string, signal?: AbortSignal) =>
     request<FederationForm>(`/federations/${encodeURIComponent(federationId)}/form`, { signal }),
