@@ -986,6 +986,29 @@ export interface HypePackage {
   source: 'llm' | 'template' | string;
 }
 
+export type FeudTemplateKind = 'revenge' | 'jealousy' | 'underdog' | 'betrayal';
+
+export interface FeudPlanBeat {
+  step: number;
+  segment: 'angle' | 'promo' | 'match';
+  title: string;
+  lead: 'a' | 'b' | 'both';
+  date: string | null;
+  show_id: string | null;
+  show: string | null;
+}
+
+export interface FeudPlan {
+  kind: FeudTemplateKind;
+  label: string;
+  name: string;
+  protagonist: { wrestler_id: string; name: string };
+  antagonist: { wrestler_id: string; name: string };
+  beats: FeudPlanBeat[];
+  destination: { name: string; date: string } | null;
+  storyline_id?: string;
+}
+
 export interface FeudStory {
   storyline_id: string;
   name: string;
@@ -998,6 +1021,7 @@ export interface FeudStory {
   record: Record<string, number>;
   beats: FeudBeat[];
   packages: { show_id: string; show_name: string; date: string; text: string; source: string }[];
+  plan?: FeudPlan | null;
 }
 
 export interface RecordBook {
@@ -2991,6 +3015,15 @@ export const api = {
 
   getTagRankings: (federationId: string, signal?: AbortSignal) =>
     request<TagRankings>(`/federations/${encodeURIComponent(federationId)}/tag-rankings`, { signal }),
+
+  previewFeudTemplate: (federationId: string, kind: FeudTemplateKind, protagonistId: string, antagonistId: string) =>
+    request<FeudPlan>(`/federations/${encodeURIComponent(federationId)}/feud-templates/plan?kind=${kind}`
+      + `&protagonist_id=${encodeURIComponent(protagonistId)}&antagonist_id=${encodeURIComponent(antagonistId)}`),
+
+  startFeudTemplate: (federationId: string, kind: FeudTemplateKind, protagonistId: string, antagonistId: string) =>
+    request<FeudPlan>(`/federations/${encodeURIComponent(federationId)}/feud-templates`, {
+      method: 'POST', body: JSON.stringify({ kind, protagonist_id: protagonistId, antagonist_id: antagonistId }),
+    }),
 
   repackageWrestler: (federationId: string, wrestlerId: string, body: { name?: string; alignment: string; archetype?: string }) =>
     request<RepackageResult>(`/federations/${encodeURIComponent(federationId)}/wrestlers/${encodeURIComponent(wrestlerId)}/repackage`,
