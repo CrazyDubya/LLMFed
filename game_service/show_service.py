@@ -801,6 +801,18 @@ def _sort_roster_by_style(db: Session, wrestlers: list, booking_style: str) -> l
         return sorted(wrestlers, key=lambda w: w.popularity, reverse=True)
 
 
+def _style_mix(booking_style) -> dict:
+    """The card-mix odds for this booker style (game_service.booker_style_service)."""
+    from game_service import booker_style_service as styles
+    key = styles.style_for(booking_style)
+    if key == styles.SPORTS_ENTERTAINMENT:
+        # Read the module constants at call time so the standard card stays as it was.
+        return {"climax_gimmick_rate": CLIMAX_GIMMICK_RATE, "tag_rate": TAG_TEAM_BOOKING_RATE,
+                "triple_threat_rate": TRIPLE_THREAT_RATE, "stipulation_rate": 0.0,
+                "finish_weights": FINISH_TYPE_WEIGHTS, "midcard_promo": True}
+    return dict(styles.MIX[key])
+
+
 def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     """Auto-generate a match card for an NPC federation show.
 
@@ -824,6 +836,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     # Get booking style from federation personality
     personality = getattr(fed, 'ai_personality', None) or {}
     booking_style = personality.get("booking_style", "default") if isinstance(personality, dict) else "default"
+    style_mix = _style_mix(booking_style)
 
     # Get roster
     contracts = db.query(ContractDB).join(GameWrestlerDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
@@ -918,7 +931,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                 finish = "pinfall"
                 stipulation = None
                 match_type = "singles"
-                if sl.status == "climax" and random.random() < CLIMAX_GIMMICK_RATE:
+                if sl.status == "climax" and random.random() < style_mix["climax_gimmick_rate"]:
                     gimmick_choice = random.choices(
                         list(GIMMICK_MATCH_CONFIG.keys()),
                         weights=[20, 15, 15, 10, 20, 15, 5], k=1,
@@ -960,7 +973,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     ).all()
 
     booked_tag = False
-    if len(tag_teams) >= 2 and random.random() < TAG_TEAM_BOOKING_RATE:
+    if len(tag_teams) >= 2 and random.random() < style_mix["tag_rate"]:
         t1, t2 = random.sample(tag_teams, 2)
         tag_wrestlers = [t1.wrestler1_id, t1.wrestler2_id, t2.wrestler1_id, t2.wrestler2_id]
         # Ensure no overlap, and that all four may share a match
@@ -1137,7 +1150,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
             trio = next(([w1, a, b] for i, a in enumerate(partners) for b in partners[i + 1:]
                          if divisions.can_share_match([w1, a, b], mixed)), None)
         if (not triple_threat_booked and not is_main_event_slot
-                and trio is not None and random.random() < TRIPLE_THREAT_RATE):
+                and trio is not None and random.random() < style_mix["triple_threat_rate"]):
             w1, w2, w3 = trio
             used.add(w1.id)
             used.add(w2.id)
@@ -1195,15 +1208,15 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                 titles_booked.add(candidate.id)
                 break
 
-        # Hardcore booking style adds stipulations and gimmick matches
+        # A chaos booker puts stipulations on the undercard too
         stipulation = None
-        if booking_style == "hardcore" and random.random() < HARDCORE_STIPULATION_RATE:
+        if style_mix["stipulation_rate"] > 0 and random.random() < style_mix["stipulation_rate"]:
             stipulation = random.choice([
                 "No DQ", "Falls Count Anywhere", "Street Fight", "Extreme Rules",
                 "Tables", "Steel Cage", "Ladder",
             ])
 
-        finish = random.choices(FINISH_TYPES, weights=FINISH_TYPE_WEIGHTS, k=1)[0]
+        finish = random.choices(FINISH_TYPES, weights=style_mix["finish_weights"], k=1)[0]
         # Title matches almost always end clean
         if is_title and finish in ("count_out", "disqualification"):
             finish = "pinfall"
@@ -1240,7 +1253,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
 
     # Add a promo segment between matches
     total_segs = len(segments)
-    if total_segs >= 3:
+    if total_segs >= 3 and style_mix["midcard_promo"]:
         promo_pos = total_segs // 2 + 1
         # Make room for the promo rather than colliding with the match
         # already sitting at that position.
