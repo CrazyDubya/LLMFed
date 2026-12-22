@@ -441,7 +441,7 @@ export interface FollowState {
   following: boolean;
 }
 
-export type SearchKind = 'wrestler' | 'promotion' | 'title' | 'show' | 'storyline' | 'stable';
+export type SearchKind = 'wrestler' | 'promotion' | 'title' | 'show' | 'storyline' | 'stable' | 'press';
 
 export interface SearchResult {
   kind: SearchKind;
