@@ -17,10 +17,14 @@ def _state(wid, power=60):
 
 
 def _run(seed, ids=("runner", "one", "two", "three"), winner=None):
+    state = random.getstate()
     random.seed(seed)
-    people = [_state(i) for i in ids]
-    sim = MatchSimulator(planned_winner_id=winner, match_type="gauntlet", card_position="main_event")
-    return sim.simulate(people), people
+    try:
+        people = [_state(i) for i in ids]
+        sim = MatchSimulator(planned_winner_id=winner, match_type="gauntlet", card_position="main_event")
+        return sim.simulate(people), people
+    finally:
+        random.setstate(state)
 
 
 def test_opponents_come_in_the_order_booked_and_every_fall_is_logged():
