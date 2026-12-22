@@ -2,9 +2,10 @@ import { useState, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
-import { api, type AngleKind, type HypePackage, type JointShowInfo, type ShowSummary, type SlotFormat } from '../api/client';
+import { api, STAKES_LABELS, type AngleKind, type HypePackage, type JointShowInfo, type MatchStakes, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import ForecastPanel from '../components/ForecastPanel';
+import CelebrityPanel from '../components/CelebrityPanel';
 import DraftCardPanel from '../components/DraftCardPanel';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
@@ -188,6 +189,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [plannedWinner, setPlannedWinner] = useState('');
   const [plannedFinish, setPlannedFinish] = useState('pinfall');
   const [stipulation, setStipulation] = useState('');
+  const [stakes, setStakes] = useState<MatchStakes | ''>('');
+  // Stakes need a one-on-one match: exactly two wrestlers on opposite sides.
+  const stakesAllowed = selectedWrestlers.length === 2 && maxCount === 2 && activeMatchType !== 'tag_team';
   const [isTitleMatch, setIsTitleMatch] = useState(false);
   const [selectedChampionship, setSelectedChampionship] = useState('');
   const missingChampionship = isTitleMatch && !championships.some(c => c.id === selectedChampionship);
@@ -336,6 +340,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         planned_winner_id: plannedWinner || undefined,
         planned_finish: allowedFinishes.includes(plannedFinish) ? plannedFinish : allowedFinishes[0],
         stipulation: stipulation || undefined,
+        stakes: stakesAllowed && stakes ? stakes : undefined,
         is_title_match: isTitleMatch,
         championship_id: isTitleMatch ? selectedChampionship : undefined,
         slot_id: matchSlotId ?? undefined,
@@ -345,6 +350,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       setParticipantSearch('');
       setPlannedWinner('');
       setStipulation('');
+      setStakes('');
       setIsTitleMatch(false);
       setMatchSlotId(null);
       await loadData();
@@ -664,6 +670,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
           {canDraft && segments.some(seg => seg.match_id && !seg.is_completed) && (
             <ForecastPanel showId={showId} cardKey={segments.map(seg => `${seg.id}:${seg.position}`).join('|')} />
           )}
+          {canDraft && <CelebrityPanel showId={showId} />}
         </div>
 
         {/* Match Booking Form */}
@@ -819,6 +826,21 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 </label>
               )}
             </div>
+
+            {/* Stakes */}
+            {stakesAllowed && (
+              <div>
+                <label htmlFor="segment-stakes" className="block text-sm text-gray-400 mb-1">Stakes (optional)</label>
+                <select id="segment-stakes" value={stakes}
+                  onChange={e => setStakes(e.target.value as MatchStakes | '')}
+                  className="w-full bg-surface border border-gray-700 rounded p-2 text-white text-sm">
+                  <option value="">Nothing on the line</option>
+                  {(Object.keys(STAKES_LABELS) as MatchStakes[]).map(k => (
+                    <option key={k} value={k}>{STAKES_LABELS[k]}</option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Title Match */}
             <div className="flex items-center gap-3">

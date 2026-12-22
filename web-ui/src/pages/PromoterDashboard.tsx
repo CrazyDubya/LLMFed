@@ -26,12 +26,18 @@ import PressPanel from '../components/PressPanel';
 import FirstMonthPanel from '../components/FirstMonthPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import RivalsPanel from '../components/RivalsPanel';
+import WorldSearch from '../components/WorldSearch';
+import ExportsPanel from '../components/ExportsPanel';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
 import NeedsYouPanel from '../components/NeedsYouPanel';
 import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
 import NewsTab from './promoter-tabs/NewsTab';
 import BusinessOfficePanel from '../components/BusinessOfficePanel';
+import OwnerTargetsPanel from '../components/OwnerTargetsPanel';
+import DebutVignettesPanel from '../components/DebutVignettesPanel';
+import AchievementsPanel from '../components/AchievementsPanel';
+import FollowingPanel from '../components/FollowingPanel';
 import MerchPanel from '../components/MerchPanel';
 import AssistantPanel from '../components/AssistantPanel';
 import RankingsPanel from '../components/RankingsPanel';
@@ -151,6 +157,7 @@ export default function PromoterDashboard() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 sm:gap-4">
+            <WorldSearch worldId={worldId} />
             <span className={`basis-full text-sm sm:basis-auto ${isNegativeBudget ? 'text-red-400' : 'text-green-400'}`}>
               Budget: {isNegativeBudget ? '-' : ''}${roundedBudgetMagnitude.toLocaleString()}
             </span>
@@ -224,6 +231,12 @@ export default function PromoterDashboard() {
         )}
         {tab === 'warroom' && federationId && (
           <FirstMonthPanel worldId={worldId} dayKey={worldData?.current_game_date} onOpen={setTab} />
+        )}
+        {tab === 'warroom' && federationId && (
+          <AchievementsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+        )}
+        {tab === 'warroom' && (
+          <FollowingPanel worldId={worldId} dayKey={worldData?.current_game_date} />
         )}
         {tab === 'warroom' && (
           <AudiencePanel
@@ -308,6 +321,11 @@ export default function PromoterDashboard() {
                 )}
               </tbody>
             </table>
+          </div>
+        )}
+        {tab === 'roster' && federationId && (
+          <div className="mt-4">
+            <DebutVignettesPanel federationId={federationId} dayKey={worldData?.current_game_date} />
           </div>
         )}
 
@@ -642,8 +660,10 @@ export default function PromoterDashboard() {
 
         {tab === 'business' && federationId && (
           <div className="space-y-4">
+            <OwnerTargetsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <BusinessOfficePanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <MerchPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <ExportsPanel federationId={federationId} federationName={federation?.short_name || federation?.name} />
           </div>
         )}
 
