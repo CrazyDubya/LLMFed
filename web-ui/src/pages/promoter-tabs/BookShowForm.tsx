@@ -254,6 +254,14 @@ export default function BookShowForm({
               {costTier && Number.isInteger(showCapacity) && showCapacity >= 100 && showCapacity <= 100000 &&
                 ` · Estimated room cost: $${costTier.venue_cost.toLocaleString()}`}
             </p>}
+            {market?.crowd_memory && market.crowd_memory.fill_change !== 0 && (
+              <p className="text-xs text-gray-400" data-testid="crowd-memory">
+                This crowd remembers {market.crowd_memory.show} ({market.crowd_memory.rating.toFixed(1)} stars,
+                {' '}{market.crowd_memory.days_ago} days ago):{' '}
+                {market.crowd_memory.fill_change > 0 ? 'easier' : 'harder'} to fill, about
+                {' '}{Math.abs(Math.round(market.crowd_memory.fill_change * 100))}% of the room.
+              </p>
+            )}
           </div>
         )}
         <p id="show-date-hint" className="text-xs text-gray-400">Choose {currentDate} or later.</p>

@@ -14,7 +14,7 @@ from models.game_schemas import (
     MatchBooking, CardReorderRequest, ShowPresetResponse, JointShowInfo, JointShowSide, VenueMarketResponse,
 )
 from models.game_models import (
-    GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB,
+    GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB, WorldDB,
 )
 from game_service import brand_service, clash_service, commentary_service, promoter_deal_service
 from game_service import feud_story, interference_service, stakes_service
@@ -130,7 +130,9 @@ def api_list_venue_markets(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    return get_venue_markets(_require_booking_federation(db, current_user, federation_id))
+    fed = _require_booking_federation(db, current_user, federation_id)
+    world = db.get(WorldDB, fed.world_id)
+    return get_venue_markets(fed, db, world.current_game_date if world else None)
 
 
 def _get_preset_or_404(db: Session, federation: GameFederationDB, preset_id: str) -> ShowPresetDB:
