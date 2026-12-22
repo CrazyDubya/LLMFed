@@ -244,7 +244,13 @@ def calculate_tv_rating(
       - Small random variance
     """
     card_draw = calculate_card_draw(db, show, context)
+    variance_free = tv_rating_before_variance(db, show, fed, card_draw)
+    variance = random.uniform(-TV_RATING_NOISE, TV_RATING_NOISE)
+    return round(max(0.1, variance_free + variance), 2)
 
+
+def tv_rating_before_variance(db: Session, show: ShowDB, fed: GameFederationDB, card_draw: float) -> float:
+    """The TV rating's sum before its small random variance."""
     base = fed.prestige / 35.0
     card_factor = (card_draw / 100.0) * 0.6
     momentum_factor = ((fed.momentum - 50) / 100.0) * 0.5
@@ -268,10 +274,7 @@ def calculate_tv_rating(
     else:
         recent_trend = 0.15  # neutral default when no history
 
-    variance = random.uniform(-0.1, 0.1)
-    tv_rating = base + card_factor + momentum_factor + recent_trend + variance
-    tv_rating = max(0.1, tv_rating)
-    return round(tv_rating, 2)
+    return base + card_factor + momentum_factor + recent_trend
 
 
 # ---------------------------------------------------------------------------
@@ -289,11 +292,31 @@ def calculate_attendance(
     Fill rate is derived from prestige, card draw, momentum, and show type.
     Ticket price scales with demand and prestige; PPVs carry a premium.
     """
+    noise = random.uniform(-ATTENDANCE_NOISE, ATTENDANCE_NOISE)
+    return attendance_for(db, show, fed, card_draw, noise)
+
+
+ATTENDANCE_NOISE = 0.05
+TV_RATING_NOISE = 0.1
+PPV_BUYS_NOISE = 5000
+
+
+def attendance_for(
+    db: Session,
+    show: ShowDB,
+    fed: GameFederationDB,
+    card_draw: float,
+    noise: float = 0.0,
+) -> Tuple[int, float, float]:
+    """(attendance, ticket_price, gate_revenue) for a given fill-rate noise.
+
+    calculate_attendance draws the noise; the card forecast passes the ends
+    of its range instead, so both use the same sums.
+    """
     base_fill = fed.prestige / 120.0
     card_bonus = card_draw / 400.0
     momentum_bonus = max(0.0, (fed.momentum - 50)) / 250.0
     event_bonus = 0.15 if show.show_type == "ppv" else 0.0
-    noise = random.uniform(-0.05, 0.05)
 
     # A loyal fanbase sets a higher floor — diehards show up even on a
     # rough night, so the fill rate can't collapse all the way to bare
@@ -342,6 +365,13 @@ def calculate_ppv_buys(
 ) -> int:
     """Estimate PPV buy count based on brand strength, card quality, momentum,
     and main-event rivalry heat."""
+    buys = ppv_buys_before_noise(db, show, fed, card_draw)
+    buys += random.randint(-PPV_BUYS_NOISE, PPV_BUYS_NOISE)
+    return max(1000, buys)
+
+
+def ppv_buys_before_noise(db: Session, show: ShowDB, fed: GameFederationDB, card_draw: float) -> int:
+    """PPV buys before the random swing of up to 5,000 either way."""
     base = fed.prestige * 1500
     card_mult = 0.5 + (card_draw / 100.0) * 1.0
     momentum_mult = 0.7 + (fed.momentum / 100.0) * 0.6
@@ -384,9 +414,7 @@ def calculate_ppv_buys(
         elif max_heat > 30:
             main_event_heat_bonus = 1.1
 
-    buys = int(base * card_mult * momentum_mult * main_event_heat_bonus)
-    buys += random.randint(-5000, 5000)
-    return max(1000, buys)
+    return int(base * card_mult * momentum_mult * main_event_heat_bonus)
 
 
 # ---------------------------------------------------------------------------

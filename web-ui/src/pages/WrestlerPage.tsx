@@ -5,6 +5,7 @@ import { api, type WrestlerPageRecord } from '../api/client';
 import CareerSoFar from '../components/CareerSoFar';
 import VoiceBackstoryDrawer from '../components/VoiceBackstoryDrawer';
 import WrestlerLink from '../components/WrestlerLink';
+import FollowButton from '../components/FollowButton';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 import { useGame } from '../context/GameContext';
@@ -62,15 +63,18 @@ export default function WrestlerPage() {
             </p>
             {page.finisher && <p className="text-sm text-gray-300 mt-1">Finisher: {page.finisher}</p>}
           </div>
-          {canEditCreative && (
-            <button
-              type="button"
-              onClick={() => setVoiceDrawerOpen(true)}
-              className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wide border border-gray-700 bg-panel text-gray-200 hover:border-amber-500 rounded transition"
-            >
-              Edit Voice &amp; Backstory
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <FollowButton wrestlerId={page.wrestler_id} />
+            {canEditCreative && (
+              <button
+                type="button"
+                onClick={() => setVoiceDrawerOpen(true)}
+                className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wide border border-gray-700 bg-panel text-gray-200 hover:border-amber-500 rounded transition"
+              >
+                Edit Voice &amp; Backstory
+              </button>
+            )}
+          </div>
         </header>
 
         <section aria-label="Record">
