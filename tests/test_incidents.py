@@ -254,6 +254,8 @@ def test_a_refusal_keeps_them_apart_until_its_settled(db):
 def test_left_a_week_it_is_ignored_and_the_room_notices(db):
     _roster(db, "home", 3)
     row = _incident(db, on="2026-03-20")
+    # This world has no seed, so a new incident could roll today and move morale too. Only the stale one counts here.
+    _w(db).world_config = {**(_w(db).world_config or {}), incidents.SETTING: False}
     feed = Feed()
     incidents.tick(db, _w(db), TODAY, feed)
     assert row.status == "ignored"
