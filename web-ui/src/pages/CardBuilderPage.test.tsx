@@ -206,7 +206,8 @@ it('sends one removal request and refreshes only the card once it succeeds', asy
   expect(cardRequests()).toHaveLength(1);
   await act(async () => finishRemoval());
   expect(cardRequests()).toHaveLength(2);
-  expect(fetchMock.mock.calls.filter(([path]) => path.startsWith('/game/federations/'))).toHaveLength(2);
+  expect(fetchMock.mock.calls.filter(([path]) => path.startsWith('/game/federations/') && !path.endsWith('/form'))).toHaveLength(2);
+  expect(fetchMock.mock.calls.filter(([path]) => path === '/game/federations/fed/form')).toHaveLength(1);
   expect(screen.queryByText('Main event bout')).toBeNull();
   expect(removePromo.disabled).toBe(false);
 });
@@ -285,7 +286,8 @@ it.each([
 
   await send('tick', '2026-01-04');
   expect(getCard).toHaveBeenCalledTimes(3);
-  expect(fetchMock.mock.calls.map(([path]) => path).filter(path => path.startsWith('/game/federations/fed/'))).toEqual([
+  // The form guide is read once with the page, not with the booking lists.
+  expect(fetchMock.mock.calls.map(([path]) => path).filter(path => path.startsWith('/game/federations/fed/') && !path.endsWith('/form'))).toEqual([
     '/game/federations/fed/roster',
     '/game/federations/fed/championships',
   ]);

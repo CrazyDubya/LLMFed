@@ -373,6 +373,7 @@ def simulate_match_from_db(
             "reaction": crowd_read.reaction, "notes": crowd_read.notes,
             "heat_change": crowd_read.heat_delta, "rating_change": crowd_read.rating_delta,
             "repeat_count": crowd_read.repeat_count,
+            **({"decider": True} if crowd_read.decider else {}),
         }
         match.notes = notes
 
