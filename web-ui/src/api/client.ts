@@ -316,6 +316,15 @@ export interface Referee {
 }
 
 export interface RefereeRoster { federation_id: string; referees: Referee[]; }
+export interface LeagueRow {
+  federation_id: string; name: string; position: number; points: number; revenue_rank: number;
+  average_rating: number | null; trophies: number;
+}
+export interface LeagueStandings {
+  world_id: string; year: number; league: boolean; table: LeagueRow[];
+  champion: { federation_id: string; name: string; points: number } | null;
+  past_champions?: { year: number; federation_id: string; name: string; points: number }[];
+}
 export interface LockerCultureOption {
   key: string; label: string; blurb: string; incidents: number; morale: number; show_lift: number;
 }
@@ -3136,6 +3145,9 @@ export const api = {
 
   getStatements: (federationId: string, signal?: AbortSignal) =>
     request<FinancialStatements>(`/federations/${encodeURIComponent(federationId)}/statements`, { signal }),
+
+  getLeagueStandings: (worldId: string, signal?: AbortSignal) =>
+    request<LeagueStandings>(`/worlds/${encodeURIComponent(worldId)}/league-standings`, { signal }),
 
   getLockerCulture: (federationId: string, signal?: AbortSignal) =>
     request<LockerCulture>(`/federations/${encodeURIComponent(federationId)}/locker-culture`, { signal }),
