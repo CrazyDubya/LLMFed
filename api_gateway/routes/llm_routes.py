@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from agent_service.database import get_db_sync
 from api_gateway.dependencies import require_host_if_shared, require_world_read_access, require_world_write_access
 from api_gateway.security import TokenData, get_current_user
-from game_service import llm_policy
+from game_service import llm_policy, spend_forecast_service
 from game_service.world_service import get_world
 
 router = APIRouter(prefix="/game", tags=["game-llm"])
@@ -98,3 +98,15 @@ def api_get_llm_usage(
             status_code=400, detail=f"days must be 1-{llm_policy.USAGE_HISTORY_DAYS}",
         )
     return llm_policy.usage_report(db, world, days=days)
+
+
+@router.get("/worlds/{world_id}/llm-spend-forecast")
+def api_llm_spend_forecast(
+    world_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """About what the next advance will spend on the LLM, and whether it passes today's budget."""
+    require_world_read_access(db, current_user, world_id)
+    world = _world_or_404(db, world_id)
+    return spend_forecast_service.forecast(db, world)

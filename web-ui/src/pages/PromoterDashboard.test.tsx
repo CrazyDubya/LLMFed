@@ -1312,3 +1312,38 @@ it('opens the Analytics screen at /promoter/analytics, highlights it in the side
   expect(await screen.findByText('2026-06-15 (Tick 166)')).toBeTruthy();
 });
 
+it('scouts a shortlisted free agent and shows the narrower ranges', async () => {
+  const board = '/game/federations/scout-fed/scouting-shortlist';
+  const report = (level: number, ring: [number, number]) => ({
+    level, max_level: 3, exact: level === 3, next_cost: level === 3 ? null : 2500,
+    ring: { low: ring[0], high: ring[1] },
+    stats: { charisma: { low: 40, high: 70 }, mic_skill: { low: 35, high: 65 }, psychology: { low: 45, high: 75 } },
+  });
+  let level = 0;
+  const fetchMock = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === `${board}/nova/scout` && options?.method === 'POST') {
+      level = 1;
+      return Response.json(report(1, [55, 75]));
+    }
+    if (path.endsWith('/audience')) return Response.json({ current: null, shows: [] });
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'scout-user', username: 'promoter' },
+      '/game/federations/scout-fed': { name: 'Summit Wrestling' },
+      '/game/worlds/scout-world/free-agents': [{ id: 'nova', name: 'Nova Reyes', condition: 100 }],
+      [board]: [{ wrestler_id: 'nova', wrestler_name: 'Nova Reyes', status: 'free_agent', signed_federation_name: null,
+        scout_level: level, report: level ? report(1, [55, 75]) : report(0, [48, 78]) }],
+    };
+    return Response.json(responses[path] ?? []);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'scout-world', federationId: 'scout-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+  fireEvent.click(await screen.findByRole('link', { name: 'Free Agents (1)' }));
+  const region = within(screen.getByRole('region', { name: 'Scouting shortlist' }));
+  expect((await region.findByTestId('scouting-report')).textContent).toContain('Scouting level 0 of 3: Ring 48-78');
+  fireEvent.click(region.getByRole('button', { name: 'Scout Nova Reyes' }));
+  await vi.waitFor(() => expect(region.getByTestId('scouting-report').textContent).toContain('Ring 55-75'));
+});

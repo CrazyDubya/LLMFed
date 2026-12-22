@@ -40,6 +40,9 @@ INTERFERENCE_MAX_CHANCE = 0.35       # Maximum interference chance per opportuni
 INTERFERENCE_DAMAGE = 12             # Damage dealt by successful interference
 INTERFERENCE_MOMENTUM_LOSS = 15      # Momentum lost by interference victim
 INTERFERENCE_MOMENTUM_GAIN = 10      # Momentum gained by interference beneficiary
+BOOKED_INTERFERENCE_CATCH_CHANCE = 0.25  # A planned run-in, seen by the referee more often than a manager's tricks
+BOOKED_INTERFERENCE_DAMAGE = 25          # A run-in that lands does real damage
+BOOKED_INTERFERENCE_MOMENTUM = 25        # and swings the momentum both ways
 
 NEAR_FALL_CHANCE = 0.25              # Chance of a near-fall in the finishing stretch
 NEAR_FALL_HEALTH_THRESHOLD = 50      # Defender health must be below this for near-fall
