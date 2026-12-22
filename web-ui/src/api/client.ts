@@ -316,6 +316,10 @@ export interface Referee {
 }
 
 export interface RefereeRoster { federation_id: string; referees: Referee[]; }
+export interface LockerCultureOption {
+  key: string; label: string; blurb: string; incidents: number; morale: number; show_lift: number;
+}
+export interface LockerCulture { federation_id: string; culture: string; options: LockerCultureOption[]; }
 
 export interface WorkloadRow {
   wrestler_id: string; name: string; matches: number; minutes: number; matches_this_week: number;
@@ -3098,6 +3102,14 @@ export const api = {
 
   getStatements: (federationId: string, signal?: AbortSignal) =>
     request<FinancialStatements>(`/federations/${encodeURIComponent(federationId)}/statements`, { signal }),
+
+  getLockerCulture: (federationId: string, signal?: AbortSignal) =>
+    request<LockerCulture>(`/federations/${encodeURIComponent(federationId)}/locker-culture`, { signal }),
+
+  setLockerCulture: (federationId: string, culture: string) =>
+    request<LockerCulture>(`/federations/${encodeURIComponent(federationId)}/locker-culture`, {
+      method: 'PUT', body: JSON.stringify({ culture }),
+    }),
 
   getReferees: (federationId: string, signal?: AbortSignal) =>
     request<RefereeRoster>(`/federations/${encodeURIComponent(federationId)}/referees`, { signal }),

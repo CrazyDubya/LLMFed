@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from core_engine import crowd
 from core_engine.match_db_integration import _build_stat_modifiers
 from core_engine.match_engine import MatchParticipantState, MatchSimulator
-from game_service import business_office, card_balance_service, house_shows, rng, running_order_service
+from game_service import business_office, card_balance_service, culture_service, house_shows, rng, running_order_service
 from game_service import viewership_service as vs
 from game_service.divisions import PRONOUNS
 from game_service.show_simulation_service import _calculate_card_psychology_bonus
@@ -159,7 +159,8 @@ def forecast(db: Session, show: ShowDB) -> Dict[str, Any]:
     if rated:
         mids = [r["mid"] for r in rated]
         bonus = _calculate_card_psychology_bonus(mids)
-        lift = business_office.production_lift(db, show.federation_id)
+        lift = (business_office.production_lift(db, show.federation_id)
+                + culture_service.show_lift(db, show.federation_id))
 
         def _overall(values: List[float]) -> float:
             return round(min(5.0, max(0.0, sum(values) / len(values) + bonus + lift)), 1)

@@ -335,7 +335,8 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
         show.overall_rating = round(2.5 * prestige_factor, 1)
     # Production values from the business office lift or dent every show a little.
     from game_service import business_office
-    lift = business_office.production_lift(db, show.federation_id)
+    from game_service import culture_service
+    lift = business_office.production_lift(db, show.federation_id) + culture_service.show_lift(db, show.federation_id)
     if lift:
         show.overall_rating = round(min(5.0, max(0.0, show.overall_rating + lift)), 1)
 

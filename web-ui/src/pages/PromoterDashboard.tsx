@@ -44,6 +44,7 @@ import RepackagePanel from '../components/RepackagePanel';
 import ManagerFitPanel from '../components/ManagerFitPanel';
 import WorkloadPanel from '../components/WorkloadPanel';
 import RefereesPanel from '../components/RefereesPanel';
+import LockerCulturePanel from '../components/LockerCulturePanel';
 import FeudTemplatePanel from '../components/FeudTemplatePanel';
 import AchievementsPanel from '../components/AchievementsPanel';
 import FollowingPanel from '../components/FollowingPanel';
@@ -342,6 +343,7 @@ export default function PromoterDashboard() {
             <ManagerFitPanel worldId={worldId} federationId={federationId} dayKey={worldData?.current_game_date} />
             <WorkloadPanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <RefereesPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <LockerCulturePanel federationId={federationId} />
           </div>
         )}
 
