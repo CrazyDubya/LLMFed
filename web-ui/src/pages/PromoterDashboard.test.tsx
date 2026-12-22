@@ -879,7 +879,9 @@ it.each([
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
   fireEvent.click(await screen.findByRole('link', { name: 'Talent Offers' }));
-  fireEvent.change(await screen.findByLabelText('Wrestler'), { target: { value: 'ivy' } });
+  // The Talent tab also holds Backstage talks, which has its own Wrestler picker.
+  const offerSection = (await screen.findByRole('heading', { name: 'Make a talent offer' })).closest('section')!;
+  fireEvent.change(await within(offerSection).findByLabelText('Wrestler'), { target: { value: 'ivy' } });
   fireEvent.change(screen.getByLabelText('Offer type'), { target: { value: kind } });
   expect(screen.getByRole('option', { name: label })).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Weekly salary'), { target: { value: '2000' } });
