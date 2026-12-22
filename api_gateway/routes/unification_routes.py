@@ -47,3 +47,34 @@ def api_split_title(federation_id: str, championship_id: str, data: SplitRequest
     db.commit()
     return {"championship_id": child.id, "name": child.name, "prestige": child.prestige,
             "parent_id": child.parent_id}
+
+
+@router.get("/federations/{federation_id}/championships/retired")
+def api_retired_titles(federation_id: str, current_user: TokenData = Depends(get_current_user),
+                       db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+    """Titles the promotion has put away. Public, like title histories."""
+    from game_service import title_retirement_service
+    try:
+        fed = get_federation(db, federation_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    return {"federation_id": fed.id, "titles": title_retirement_service.retired(db, fed.id)}
+
+
+@router.post("/federations/{federation_id}/championships/{championship_id}/revive")
+def api_revive_title(federation_id: str, championship_id: str, current_user: TokenData = Depends(get_current_user),
+                     db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+    """Bring a retired title back, vacant, with its history. (Retiring is the Workshop's.)"""
+    from game_service import title_retirement_service
+    try:
+        fed = get_federation(db, federation_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    require_world_write_access(db, current_user, fed.world_id, fed.id)
+    try:
+        result = title_retirement_service.revive(db, fed.id, championship_id)
+    except title_retirement_service.RetirementError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e))
+    db.commit()
+    return result

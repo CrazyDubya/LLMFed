@@ -316,6 +316,10 @@ export interface Referee {
 }
 
 export interface RefereeRoster { federation_id: string; referees: Referee[]; }
+export interface RetiredTitle {
+  championship_id: string; name: string; retired_on: string; prestige: number; reigns: number;
+  last_champion: string | null;
+}
 export interface LeagueRow {
   federation_id: string; name: string; position: number; points: number; revenue_rank: number;
   average_rating: number | null; trophies: number;
@@ -3147,6 +3151,15 @@ export const api = {
 
   getStatements: (federationId: string, signal?: AbortSignal) =>
     request<FinancialStatements>(`/federations/${encodeURIComponent(federationId)}/statements`, { signal }),
+
+  getRetiredTitles: (federationId: string, signal?: AbortSignal) =>
+    request<{ federation_id: string; titles: RetiredTitle[] }>(
+      `/federations/${encodeURIComponent(federationId)}/championships/retired`, { signal }),
+
+  reviveTitle: (federationId: string, championshipId: string) =>
+    request<{ championship_id: string; name: string; revived_on: string; retired_on: string }>(
+      `/federations/${encodeURIComponent(federationId)}/championships/${encodeURIComponent(championshipId)}/revive`,
+      { method: 'POST' }),
 
   getLeagueStandings: (worldId: string, signal?: AbortSignal) =>
     request<LeagueStandings>(`/worlds/${encodeURIComponent(worldId)}/league-standings`, { signal }),

@@ -14,6 +14,7 @@ import CheckpointsPanel from '../components/CheckpointsPanel';
 import LLMPanel from '../components/LLMPanel';
 import MultiplayerPanel from '../components/MultiplayerPanel';
 import LeagueTablePanel from '../components/LeagueTablePanel';
+import RetiredTitlesPanel from '../components/RetiredTitlesPanel';
 import LeaguePanel from '../components/LeaguePanel';
 import BotSeatsPanel from '../components/BotSeatsPanel';
 import ScenarioPanel from '../components/ScenarioPanel';
@@ -522,6 +523,7 @@ export default function PromoterDashboard() {
               </div>
             ))}
             {championships.length === 0 && <div className="text-center text-gray-500 py-8">No championships</div>}
+            {federationId && <RetiredTitlesPanel federationId={federationId} refreshKey={worldData?.current_game_date} onRevived={loadData} />}
           </div>
         )}
 
