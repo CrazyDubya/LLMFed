@@ -8,6 +8,7 @@ import { useGame } from '../context/GameContext';
 import { api, STAKES_LABELS, type AngleKind, type HypePackage, type JointShowInfo, type MatchStakes, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import ForecastPanel from '../components/ForecastPanel';
+import LengthSweetSpot from '../components/LengthSweetSpot';
 import CelebrityPanel from '../components/CelebrityPanel';
 import DraftCardPanel from '../components/DraftCardPanel';
 import { getErrorMessage } from '../utils/errors';
@@ -196,6 +197,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [stipulation, setStipulation] = useState('');
   const [stakes, setStakes] = useState<MatchStakes | ''>('');
   const [runInHelper, setRunInHelper] = useState('');
+  const [matchMinutes, setMatchMinutes] = useState<number | null>(null);
   const [runInHelps, setRunInHelps] = useState('');
   // Stakes need a one-on-one match: exactly two wrestlers on opposite sides.
   const stakesAllowed = selectedWrestlers.length === 2 && maxCount === 2 && activeMatchType !== 'tag_team';
@@ -351,6 +353,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         stakes: stakesAllowed && stakes ? stakes : undefined,
         interference: stakesAllowed && runInHelper && selectedWrestlers.includes(runInHelps)
           ? { helper_id: runInHelper, helps_id: runInHelps } : undefined,
+        planned_duration_minutes: matchMinutes ?? undefined,
         is_title_match: isTitleMatch,
         championship_id: isTitleMatch ? selectedChampionship : undefined,
         slot_id: matchSlotId ?? undefined,
@@ -363,6 +366,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       setStakes('');
       setRunInHelper('');
       setRunInHelps('');
+      setMatchMinutes(null);
       setIsTitleMatch(false);
       setMatchSlotId(null);
       await loadData();
@@ -790,6 +794,10 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
 
             {activeMatchType === 'singles' && firstSelected && secondSelected && (
               <MatchupHistory worldId={show.world_id} first={firstSelected} second={secondSelected} />
+            )}
+            {selectedWrestlers.length >= 2 && (
+              <LengthSweetSpot worldId={show.world_id} wrestlerIds={selectedWrestlers} minutes={matchMinutes}
+                onUse={setMatchMinutes} />
             )}
 
             {/* Planned Winner */}
