@@ -55,6 +55,7 @@ SPECTATOR_READS = {
     ("GET", "/game/analytics/world/{world_id}/summary"),
     ("GET", "/game/analytics/world/{world_id}/wrestler/{wrestler_id}"),
     ("GET", "/game/championships/{championship_id}/history"),
+    ("GET", "/game/championships/{championship_id}/lineage"),  # history across unifications
     ("GET", "/game/championships/{championship_id}/page"),
     ("GET", "/game/federations/{federation_id}"),
     ("GET", "/game/federations/{federation_id}/championships"),

@@ -740,3 +740,38 @@ it('books a run-in for one side of a singles match', async () => {
   await screen.findByRole('button', { name: 'Book Match (0 wrestlers)' });
   expect(bookMatch.mock.calls[0][0].interference).toEqual({ helper_id: 'c', helps_id: 'b' });
 });
+
+it('puts a second title on the line when the two champions meet', async () => {
+  const bookMatch = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options: RequestInit) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/shows/show/card': { show: { name: 'Test Show' }, segments: [] },
+      '/game/federations/fed/roster': [
+        { id: 'a', name: 'First Wrestler' },
+        { id: 'b', name: 'Second Wrestler' },
+      ],
+      '/game/federations/fed/championships': [
+        { id: 'belt', name: 'World Championship', current_holder_id: 'a', is_tag_team: false },
+        { id: 'intl', name: 'International Title', current_holder_id: 'b', is_tag_team: false },
+      ],
+    };
+    if (path === '/game/shows/show/matches') bookMatch(JSON.parse(options.body as string));
+    return Response.json(responses[path] ?? {});
+  }));
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('button', { name: /First Wrestler/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Second Wrestler/ }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Title Match' }));
+  expect(screen.queryByRole('combobox', { name: 'Unify with' })).toBeNull();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Championship' }), { target: { value: 'belt' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Unify with' }), { target: { value: 'intl' } });
+  fireEvent.click(screen.getByRole('button', { name: /Book Match/ }));
+  expect(bookMatch).toHaveBeenCalledWith(expect.objectContaining({
+    championship_id: 'belt', unify_championship_id: 'intl',
+  }));
+});
