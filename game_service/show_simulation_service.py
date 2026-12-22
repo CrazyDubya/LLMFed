@@ -462,6 +462,13 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
     except Exception as e:
         logger.warning("Repackage fresh starts failed for show %s: %s", show.id, e)
 
+    # Record chases: news and an alert when someone on this card closes in on a record.
+    try:
+        from game_service import record_chase_service
+        events.extend(record_chase_service.on_show(db, show, fed, segments))
+    except Exception as e:
+        logger.warning("Record chases failed for show %s: %s", show.id, e)
+
     # Generate news from show results
     try:
         news_svc = _get_news_service()
