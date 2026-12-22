@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from core_engine import crowd
 from core_engine.match_db_integration import _build_stat_modifiers
 from core_engine.match_engine import MatchParticipantState, MatchSimulator
-from game_service import business_office, house_shows, rng, running_order_service
+from game_service import business_office, card_balance_service, house_shows, rng, running_order_service
 from game_service import viewership_service as vs
 from game_service.divisions import PRONOUNS
 from game_service.show_simulation_service import _calculate_card_psychology_bonus
@@ -198,4 +198,5 @@ def forecast(db: Session, show: ShowDB) -> Dict[str, Any]:
             [{"id": s.id, "is_match": s.segment_type == "match" and bool(s.match_id)} for s in segments], rows)
     return {"show_id": show.id, "name": show.name, "show_type": show.show_type, "game_date": show.game_date,
             "house_show": house_shows.is_house(show), "matches": rows, "show_rating": show_rating,
-            "money": money, "runs": RUNS, "note": NOTE, "running_order": running_order}
+            "money": money, "runs": RUNS, "note": NOTE, "running_order": running_order,
+            "balance": card_balance_service.check(db, show)}

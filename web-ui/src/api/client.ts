@@ -554,6 +554,7 @@ export interface RunningOrderAdvice {
 export interface CardForecast {
   show_id: string;
   running_order?: RunningOrderAdvice | null;
+  balance?: { kind: string; message: string }[];
   name: string;
   show_type: string;
   game_date: string;
