@@ -506,8 +506,17 @@ export interface MatchForecast {
   likely_winner_share?: number | null;
 }
 
+export interface RunningOrderAdvice {
+  segment_order: string[];
+  matches: string[];
+  flow_bonus_now: number;
+  flow_bonus_after: number;
+  changed: boolean;
+}
+
 export interface CardForecast {
   show_id: string;
+  running_order?: RunningOrderAdvice | null;
   name: string;
   show_type: string;
   game_date: string;

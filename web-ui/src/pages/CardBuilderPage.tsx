@@ -673,7 +673,11 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             )}
           </div>
           {canDraft && segments.some(seg => seg.match_id && !seg.is_completed) && (
-            <ForecastPanel showId={showId} cardKey={segments.map(seg => `${seg.id}:${seg.position}`).join('|')} />
+            <ForecastPanel showId={showId} cardKey={segments.map(seg => `${seg.id}:${seg.position}`).join('|')}
+              onApplyOrder={canReorder ? async order => {
+                const card = await api.reorderCard(showId, order);
+                setSegments(card.segments);
+              } : undefined} />
           )}
           {canDraft && <CelebrityPanel showId={showId} />}
         </div>

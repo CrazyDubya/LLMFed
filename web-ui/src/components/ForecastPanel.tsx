@@ -6,6 +6,8 @@ interface ForecastPanelProps {
   showId: string;
   /** Changes whenever the card changes, so an older forecast is marked out of date. */
   cardKey: string;
+  /** Applies a suggested running order. Without it the suggestion is shown with no button. */
+  onApplyOrder?: (segmentOrder: string[]) => Promise<void>;
 }
 
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
@@ -17,11 +19,25 @@ export function rangeText(r: ForecastRange, fmt: (n: number) => string): string 
 }
 
 /** What the card is likely to do: each match's stars, the show rating, the house and the money. */
-export default function ForecastPanel({ showId, cardKey }: ForecastPanelProps) {
+export default function ForecastPanel({ showId, cardKey, onApplyOrder }: ForecastPanelProps) {
   const [forecast, setForecast] = useState<CardForecast | null>(null);
   const [forKey, setForKey] = useState('');
   const [busy, setBusy] = useState(false);
+  const [applying, setApplying] = useState(false);
   const [error, setError] = useState('');
+
+  const apply = async (order: string[]) => {
+    if (!onApplyOrder) return;
+    setApplying(true);
+    setError('');
+    try {
+      await onApplyOrder(order);
+    } catch (e) {
+      setError(getErrorMessage(e));
+    } finally {
+      setApplying(false);
+    }
+  };
 
   const run = async () => {
     setBusy(true);
@@ -80,6 +96,23 @@ export default function ForecastPanel({ showId, cardKey }: ForecastPanelProps) {
             {m?.revenue && (<><dt className="text-gray-400">Takings after venue</dt>
               <dd data-testid="forecast-revenue">{rangeText(m.revenue, money)}</dd></>)}
           </dl>
+          {forecast.running_order?.changed && !stale && (
+            <div className="border-t border-gray-800 pt-2 space-y-1" data-testid="running-order">
+              <p className="text-xs text-gray-400">
+                Suggested running order, main event kept last (card flow bonus {forecast.running_order.flow_bonus_now.toFixed(1)}
+                {' '}to {forecast.running_order.flow_bonus_after.toFixed(1)}):
+              </p>
+              <ol className="list-decimal list-inside text-sm text-gray-200">
+                {forecast.running_order.matches.map((name, i) => <li key={`${i}-${name}`}>{name}</li>)}
+              </ol>
+              {onApplyOrder && (
+                <button type="button" disabled={applying} onClick={() => apply(forecast.running_order!.segment_order)}
+                  className="px-2 py-1 rounded border border-gray-700 text-xs text-gray-200 hover:border-amber-500 disabled:opacity-40">
+                  {applying ? 'Reordering…' : 'Use this order'}
+                </button>
+              )}
+            </div>
+          )}
           <p className="text-xs text-gray-500">{forecast.note}</p>
         </>
       )}
