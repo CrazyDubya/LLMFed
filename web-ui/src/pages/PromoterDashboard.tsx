@@ -45,6 +45,7 @@ import ManagerFitPanel from '../components/ManagerFitPanel';
 import WorkloadPanel from '../components/WorkloadPanel';
 import RefereesPanel from '../components/RefereesPanel';
 import LockerCulturePanel from '../components/LockerCulturePanel';
+import MentorshipPanel from '../components/MentorshipPanel';
 import FeudTemplatePanel from '../components/FeudTemplatePanel';
 import AchievementsPanel from '../components/AchievementsPanel';
 import FollowingPanel from '../components/FollowingPanel';
@@ -344,6 +345,7 @@ export default function PromoterDashboard() {
             <WorkloadPanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <RefereesPanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <LockerCulturePanel federationId={federationId} />
+            <MentorshipPanel federationId={federationId} dayKey={worldData?.current_game_date} />
           </div>
         )}
 

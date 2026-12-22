@@ -32,7 +32,7 @@ from models.core_models import UserDB, WorldSpectatorDB
 from models.db_models import Base
 from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, PlayerActionDB, PromoterDealDB,
-    TagTeamDB, WorldDB,
+    MentorshipDB, TagTeamDB, WorldDB,
 )
 
 OWNER, OUTSIDER = "owner-user", "outsider-user"
@@ -260,8 +260,12 @@ def _seed(w: World) -> None:
         team = TagTeamDB(world_id=wid, name="Protection Test Team", wrestler1_id=wrestlers[1],
                          wrestler2_id=wrestlers[2], is_active=True)
         db.add(team)
+        mentorship = MentorshipDB(world_id=wid, federation_id=fid, mentor_id=wrestlers[1],
+                                  protege_id=wrestlers[2], started_date=today, is_active=True)
+        db.add(mentorship)
         db.commit()
         ids["team_id"] = team.id
+        ids["mentorship_id"] = mentorship.id
         ids["intent_id"] = intent.id
         ids["renewal_id"] = renewal.id
         ids["deal_id"] = deal.id

@@ -70,6 +70,7 @@ from api_gateway.routes.finance_routes import router as finance_router
 from api_gateway.routes.team_name_routes import router as team_name_router
 from api_gateway.routes.length_routes import router as length_router
 from api_gateway.routes.culture_routes import router as culture_router
+from api_gateway.routes.mentorship_routes import router as mentorship_router
 
 router = APIRouter()
 
@@ -130,6 +131,7 @@ router.include_router(finance_router)
 router.include_router(team_name_router)
 router.include_router(length_router)
 router.include_router(culture_router)
+router.include_router(mentorship_router)
 router.include_router(business_router)
 router.include_router(assistant_router)
 router.include_router(briefcase_router)

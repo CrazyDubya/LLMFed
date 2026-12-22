@@ -320,6 +320,15 @@ export interface LockerCultureOption {
   key: string; label: string; blurb: string; incidents: number; morale: number; show_lift: number;
 }
 export interface LockerCulture { federation_id: string; culture: string; options: LockerCultureOption[]; }
+export interface MentorshipPair {
+  id: string; started: string | null; mentor_id: string; mentor: string; protege_id: string; protege: string;
+  psychology: number | null; cap: number;
+}
+export interface MentorshipOverview {
+  federation_id: string; pairs: MentorshipPair[]; cap: number;
+  mentors: { id: string; name: string; psychology: number }[];
+  rookies: { id: string; name: string; psychology: number | null }[];
+}
 
 export interface WorkloadRow {
   wrestler_id: string; name: string; matches: number; minutes: number; matches_this_week: number;
@@ -3110,6 +3119,19 @@ export const api = {
     request<LockerCulture>(`/federations/${encodeURIComponent(federationId)}/locker-culture`, {
       method: 'PUT', body: JSON.stringify({ culture }),
     }),
+
+  getMentorships: (federationId: string, signal?: AbortSignal) =>
+    request<MentorshipOverview>(`/federations/${encodeURIComponent(federationId)}/mentorships`, { signal }),
+
+  startMentorship: (federationId: string, mentorId: string, protegeId: string) =>
+    request<MentorshipOverview>(`/federations/${encodeURIComponent(federationId)}/mentorships`, {
+      method: 'POST', body: JSON.stringify({ mentor_id: mentorId, protege_id: protegeId }),
+    }),
+
+  endMentorship: (federationId: string, mentorshipId: string) =>
+    request<MentorshipOverview>(
+      `/federations/${encodeURIComponent(federationId)}/mentorships/${encodeURIComponent(mentorshipId)}/end`,
+      { method: 'POST' }),
 
   getReferees: (federationId: string, signal?: AbortSignal) =>
     request<RefereeRoster>(`/federations/${encodeURIComponent(federationId)}/referees`, { signal }),
