@@ -34,7 +34,7 @@ PARTS_BY_MOVE = {
     "technical": ("shoulder", "neck"),
 }
 SEVERITIES = ("minor", "moderate", "severe")
-PLANS = ("rest", "rush", "written_off", "time_off", "suspended")
+PLANS = ("rest", "rush", "written_off", "time_off", "suspended", "left_town")
 
 # Being booked worn down: full risk at 70+ condition, double at 30 or under.
 SAFE_CONDITION = 70
@@ -116,6 +116,8 @@ def describe(injury: Optional[dict]) -> Optional[str]:
         return "time off"
     if injury.get("plan") == "suspended":
         return "suspension"
+    if injury.get("plan") == "left_town":
+        return "out of town"
     return f"{injury.get('severity', 'an')} {injury.get('body_part', 'injury')} injury".strip()
 
 
@@ -142,6 +144,8 @@ def _check_hurt(wrestler: GameWrestlerDB, today: str) -> dict:
         raise ValueError(f"{wrestler.name} is on time off, not hurt.")
     if injury.get("plan") == "suspended":
         raise ValueError(f"{wrestler.name} is suspended, not hurt.")
+    if injury.get("plan") == "left_town":
+        raise ValueError(f"{wrestler.name} lost a loser leaves town match and is out of town, not hurt.")
     return injury
 
 
@@ -260,4 +264,7 @@ def on_return(wrestler: GameWrestlerDB) -> Optional[str]:
     if injury.get("plan") == "written_off":
         wrestler.popularity = min(100, (wrestler.popularity or 50) + RETURN_POP)
         return f"{wrestler.name} is back, and the crowd is glad to see them."
+    if injury.get("plan") == "left_town":
+        from game_service import stakes_service
+        return stakes_service.on_return(wrestler)
     return None

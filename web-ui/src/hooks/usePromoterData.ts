@@ -382,6 +382,22 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     }
   }, [federationId, getRefresh, scope, fetchScoutingBoard]);
 
+  const scoutProspect = useCallback(async (wrestlerId: string) => {
+    const refresh = getRefresh();
+    if (!federationId || !refresh?.active || refresh.scoutingPending) return;
+    refresh.scoutingPending = true;
+    setScoutingPendingScope(scope);
+    try {
+      await api.scoutProspect(federationId, wrestlerId);
+      await fetchScoutingBoard(refresh);
+    } catch (err) {
+      if (refresh.active) setError(getErrorMessage(err));
+    } finally {
+      refresh.scoutingPending = false;
+      if (refresh.active) setScoutingPendingScope(null);
+    }
+  }, [federationId, getRefresh, scope, fetchScoutingBoard]);
+
   const dissolveStable = useCallback(async (stableId: string, name: string) => {
     if (!worldId) return;
     await runDayAction(1, {
@@ -429,6 +445,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     advanceDay,
     signWrestler,
     setProspectStar,
+    scoutProspect,
     retryScoutingBoard,
     dissolveStable,
     makeTalentOffer,
