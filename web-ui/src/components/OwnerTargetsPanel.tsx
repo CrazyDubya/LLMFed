@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type OwnerTarget, type OwnerTargets } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 interface OwnerTargetsPanelProps {
   federationId: string;
@@ -44,7 +45,7 @@ export default function OwnerTargetsPanel({ federationId, dayKey }: OwnerTargets
   const cur = view.current;
   return (
     <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="owner-targets-heading">
-      <h3 id="owner-targets-heading" className="text-sm font-semibold text-amber-300">The board's targets for {cur.quarter}</h3>
+      <SectionHeading id="owner-targets-heading" className="text-sm font-semibold text-amber-300">The board's targets for {cur.quarter}</SectionHeading>
       <p className="text-xs text-gray-500">
         {cur.days_left} days left. Each target met pays {dollars(cur.bonus_per_target)}; all three add a point of prestige.
       </p>

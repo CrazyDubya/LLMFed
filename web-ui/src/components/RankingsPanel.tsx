@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type RankedWrestler, type Rankings } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import WrestlerLink from './WrestlerLink';
+import { SectionHeading } from './ui';
 
 interface RankingsPanelProps {
   federationId: string;
@@ -45,7 +46,7 @@ export default function RankingsPanel({ federationId, dayKey }: RankingsPanelPro
   return (
     <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-3" aria-labelledby="rankings-heading">
       <div>
-        <h3 id="rankings-heading" className="text-sm font-semibold text-amber-300">Rankings</h3>
+        <SectionHeading id="rankings-heading" className="text-sm font-semibold text-amber-300">Rankings</SectionHeading>
         <p className="text-xs text-gray-500">From the last {view.window_days} days of matches, as of {view.as_of}.</p>
       </div>
       {view.contenders.length > 0 && (
@@ -63,7 +64,7 @@ export default function RankingsPanel({ federationId, dayKey }: RankingsPanelPro
       <div className="grid gap-3 md:grid-cols-2">
         {view.divisions.map(d => (
           <div key={d.division}>
-            <h4 className="text-xs uppercase tracking-wide text-gray-400">{d.label}</h4>
+            <SectionHeading as="h3" className="text-xs uppercase tracking-wide text-gray-400">{d.label}</SectionHeading>
             {d.champions.map(ch => (
               <p key={ch.championship_id} className="text-xs text-amber-400">
                 {ch.title} champion: <WrestlerLink id={ch.wrestler_id} name={ch.name} />
