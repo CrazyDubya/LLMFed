@@ -295,6 +295,8 @@ export interface SpendForecast {
   spent_today_usd?: number; model?: string; warning: string | null; reason: string | null;
 }
 
+export interface SweetSpot { minutes: number; reasons: string[]; }
+
 export interface TeamNames {
   federation_id: string;
   teams: { team_id: string; name: string; partners: string[]; suggestions: string[] }[];
@@ -2844,6 +2846,7 @@ export const api = {
     planned_winner_id?: string; planned_finish?: string;
     segment_position?: number; slot_id?: string; stakes?: MatchStakes;
     interference?: { helper_id: string; helps_id: string };
+    planned_duration_minutes?: number;
   }) =>
     request<any>(`/shows/${showId}/matches`, { method: 'POST', body: JSON.stringify(data) }),
 
@@ -3073,6 +3076,12 @@ export const api = {
 
   getResultsSheet: (showId: string, signal?: AbortSignal) =>
     requestText(`/shows/${encodeURIComponent(showId)}/results-sheet`, signal),
+
+  getSweetSpot: (worldId: string, wrestlerIds: string[], signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    wrestlerIds.forEach(id => params.append('wrestler_ids', id));
+    return request<SweetSpot>(`/worlds/${encodeURIComponent(worldId)}/length-sweet-spot?${params}`, { signal });
+  },
 
   getTeamNames: (federationId: string, signal?: AbortSignal) =>
     request<TeamNames>(`/federations/${encodeURIComponent(federationId)}/tag-teams`, { signal }),
