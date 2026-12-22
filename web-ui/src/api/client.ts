@@ -2828,6 +2828,7 @@ export const api = {
     is_title_match?: boolean; championship_id?: string;
     planned_winner_id?: string; planned_finish?: string;
     segment_position?: number; slot_id?: string; stakes?: MatchStakes;
+    interference?: { helper_id: string; helps_id: string };
   }) =>
     request<any>(`/shows/${showId}/matches`, { method: 'POST', body: JSON.stringify(data) }),
 

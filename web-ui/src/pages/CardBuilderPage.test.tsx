@@ -708,3 +708,35 @@ it('lets the guest of a joint supershow book and remove only their own half', as
   fireEvent.click(screen.getByRole('button', { name: 'Remove Atlas vs Blaze' }));
   await waitFor(() => expect(removeSegment).toHaveBeenCalledTimes(1));
 });
+
+it('books a run-in for one side of a singles match', async () => {
+  const wrestlers = [
+    { id: 'a', name: 'First Wrestler' },
+    { id: 'b', name: 'Second Wrestler' },
+    { id: 'c', name: 'Third Wrestler' },
+  ];
+  const bookMatch = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options: RequestInit) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/shows/show/card': { show: { name: 'Test Show' }, segments: [] },
+      '/game/federations/fed/roster': wrestlers,
+      '/game/federations/fed/championships': [],
+    };
+    if (path === '/game/shows/show/matches') bookMatch(JSON.parse(options.body as string));
+    return Response.json(responses[path] ?? {});
+  }));
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('button', { name: /First Wrestler/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Second Wrestler/ }));
+  fireEvent.change(screen.getByLabelText('Run-in (optional)'), { target: { value: 'c' } });
+  fireEvent.change(screen.getByLabelText('To help'), { target: { value: 'b' } });
+  expect(screen.getByText(/catches a run-in about one time in four/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /Book Match/ }));
+  await screen.findByRole('button', { name: 'Book Match (0 wrestlers)' });
+  expect(bookMatch.mock.calls[0][0].interference).toEqual({ helper_id: 'c', helps_id: 'b' });
+});

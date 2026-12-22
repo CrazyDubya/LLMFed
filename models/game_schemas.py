@@ -585,6 +585,11 @@ class VenueMarketResponse(BaseModel):
 # Match Booking
 # ---------------------------------------------------------------------------
 
+class InterferenceBooking(BaseModel):
+    helper_id: str
+    helps_id: str
+
+
 class MatchBooking(BaseModel):
     match_type: MatchType = Field(default=MatchType.SINGLES)
     stipulation: Optional[str] = None
@@ -608,6 +613,8 @@ class MatchBooking(BaseModel):
     slot_id: Optional[str] = None
     # Loser leaves town, career against career or hair against hair (game_service.stakes_service).
     stakes: Optional[Literal["loser_leaves_town", "career", "hair"]] = None
+    # A run-in for one side of a singles match (game_service.interference_service).
+    interference: Optional[InterferenceBooking] = None
 
 
 class SegmentBooking(BaseModel):
