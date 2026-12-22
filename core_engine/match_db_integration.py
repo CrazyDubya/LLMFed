@@ -299,7 +299,7 @@ def simulate_match_from_db(
         pass  # Venue lookup is optional — falls back to the momentum approximation
 
     # The referee working the match (game_service.referee_service): their habits change the odds.
-    referee_trait = None
+    referee_trait = referee_name = None
     try:
         from game_service import referee_service
         from models.show_models import ShowDB as _Show, ShowSegmentDB as _Segment
@@ -308,6 +308,7 @@ def simulate_match_from_db(
         ref = referee_service.for_match(db, match, show_for_ref,
                                         segment_for_ref.position if segment_for_ref else None)
         referee_trait = ref.trait if ref else None
+        referee_name = ref.name if ref else None
     except Exception as e:  # a referee is never worth losing the match over
         logger.warning("Referee lookup failed for match %s: %s", match.id, e)
 
@@ -366,6 +367,15 @@ def simulate_match_from_db(
         pass  # Chemistry bonus is optional enhancement
 
     # Persist results back to DB
+    # Now and then the referee gets a pinfall wrong (game_service.officiating_service).
+    if len(participants_db) == 2:
+        try:
+            from game_service import officiating_service
+            officiating_service.apply(
+                match, result, {p.wrestler_id: getattr(wrestlers_by_id.get(p.wrestler_id), "name", "")
+                                for p in participants_db}, referee_name, referee_trait)
+        except Exception as e:
+            logger.warning("Officiating check failed for match %s: %s", match.id, e)
     match.winner_id = result.winner_id
     match.finish_type = result.finish_type
     match.finish_description = result.finish_description

@@ -886,6 +886,7 @@ export interface ShowPageSegment {
   stakes?: string | null;
   /** What the stakes did, once the match is over. */
   stakes_result?: string | null;
+  controversy?: string | null;
 }
 
 export interface PosterData {
