@@ -340,8 +340,12 @@ def attendance_for(
     from game_service import crowd_memory_service
     remembered = crowd_memory_service.fill_change(db, show, fed)
 
+    # Too many shows in this region this month thins the crowd (game_service.saturation_service).
+    from game_service import saturation_service
+    saturated = saturation_service.fill_change(db, show, fed)
+
     fill_rate = (base_fill + card_bonus + momentum_bonus + event_bonus + regional_bonus + noise + levers["fill"]
-                 + remembered)
+                 + remembered + saturated)
     # The business cycle: booms fill buildings, slumps empty them.
     from game_service import business_cycle_service
     from models.game_models import WorldDB

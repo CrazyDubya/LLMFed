@@ -262,6 +262,12 @@ export default function BookShowForm({
                 {' '}{Math.abs(Math.round(market.crowd_memory.fill_change * 100))}% of the room.
               </p>
             )}
+            {market?.saturation && market.saturation.fill_change < 0 && (
+              <p className="text-xs text-amber-300" data-testid="market-saturation">
+                {market.saturation.shows} shows in {market.saturation.region} in the last 30 days: the crowd is
+                {' '}stretched, about {Math.abs(Math.round(market.saturation.fill_change * 100))}% of the room harder to fill.
+              </p>
+            )}
           </div>
         )}
         <p id="show-date-hint" className="text-xs text-gray-400">Choose {currentDate} or later.</p>
