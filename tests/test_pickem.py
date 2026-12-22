@@ -137,6 +137,7 @@ def test_tag_match_has_two_sides(db, world):
 def test_show_scores_picks_when_it_runs(db, world):
     w, fed, roster = world
     show, (match,) = _show(db, w, fed, roster)
+    match.match_type = "last_man_standing"  # no time-limit draws so a winner is guaranteed
     a, b = roster[0], roster[1]
     a.popularity, b.popularity = 30, 70
     db.flush()
