@@ -258,6 +258,236 @@ export interface BriefcaseCashInShow {
   is_live: boolean;
 }
 
+export interface Achievement {
+  key: string;
+  name: string;
+  how: string;
+  earned: boolean;
+  earned_on: string | null;
+  progress: [number, number] | null;
+}
+
+export interface Achievements {
+  federation_id: string;
+  has_achievements: boolean;
+  earned: number;
+  total: number;
+  achievements: Achievement[];
+}
+
+export interface FollowedWrestler {
+  wrestler_id: string;
+  name: string;
+  popularity: number;
+  promotion: string | null;
+  titles: string[];
+  injured: boolean;
+  active: boolean;
+  contract_ends: string | null;
+  last_match: { date: string; show: string; show_id: string; result: 'won' | 'lost' | 'drew'; rating: number | null } | null;
+}
+
+export interface Follows {
+  world_id: string;
+  limit: number;
+  following: FollowedWrestler[];
+}
+
+export interface FollowState {
+  wrestler_id: string;
+  following: boolean;
+}
+
+export type SearchKind = 'wrestler' | 'promotion' | 'title' | 'show' | 'storyline' | 'stable';
+
+export interface SearchResult {
+  kind: SearchKind;
+  id: string;
+  label: string;
+  detail: string | null;
+  path: string | null;
+}
+
+export interface WorldSearch {
+  world_id: string;
+  query: string;
+  results: SearchResult[];
+  kinds: SearchKind[];
+  hint: string | null;
+}
+
+export interface Celebrity {
+  key: string;
+  name: string;
+  known_for: string;
+  fame: number;
+  fee: number;
+  athlete: boolean;
+  risk: number;
+}
+
+export interface CelebrityBooking {
+  id: string;
+  show_id: string;
+  celebrity: string;
+  name: string | null;
+  known_for: string | null;
+  role: string;
+  role_label: string | null;
+  fee: number;
+  status: 'booked' | 'appeared' | 'canceled';
+  outcome: { line: string; botched: boolean; attendance_added: number } | null;
+}
+
+export interface CelebrityOptions {
+  show_id: string;
+  booked: CelebrityBooking | null;
+  pool: Celebrity[];
+  roles: { key: string; label: string }[];
+  fatigued: boolean;
+}
+
+export interface VignetteRun {
+  id: string;
+  wrestler_id: string;
+  wrestler: string | null;
+  started_on: string;
+  weeks: number;
+  aired: number;
+  anticipation: number;
+  status: 'running' | 'debuted' | 'canceled';
+  ended_on: string | null;
+  pop_gain: number | null;
+  overdue: boolean;
+  debut_pop_now: number;
+  log: { show_id: string; show: string; date: string; note: 'aired' | 'overdue'; anticipation: number }[];
+}
+
+export interface VignetteListing {
+  federation_id: string;
+  runs: VignetteRun[];
+  eligible: { wrestler_id: string; name: string }[];
+  weeks: [number, number];
+}
+
+export interface OwnerTarget {
+  key: 'rating' | 'fill' | 'money';
+  label: string;
+  goal: number;
+  last_quarter: number | null;
+  actual: number | null;
+  met: boolean | null;
+}
+
+export interface OwnerTargets {
+  federation_id: string;
+  has_board: boolean;
+  current: {
+    quarter: string;
+    starts_on: string;
+    ends_on: string;
+    days_left: number;
+    shows: number;
+    targets: OwnerTarget[];
+    bonus_per_target: number;
+  } | null;
+  history: { quarter: string; verdict: string | null; reward: number | null; met: number; total: number }[];
+}
+
+export type MatchStakes = 'loser_leaves_town' | 'career' | 'hair';
+
+export const STAKES_LABELS: Record<MatchStakes, string> = {
+  loser_leaves_town: 'Loser leaves town (out for 30 days, titles vacated)',
+  career: 'Career vs career (the loser retires)',
+  hair: 'Hair vs hair (the loser is shaved, losing popularity and morale)',
+};
+
+export interface ForecastRange {
+  low: number;
+  mid: number;
+  high: number;
+}
+
+export interface MatchForecast {
+  segment_id: string;
+  match_id: string;
+  position: number;
+  match_type: string;
+  is_title_match: boolean;
+  wrestlers: string[];
+  main_event: boolean;
+  rating: ForecastRange | null;
+  reason?: string;
+  planned_winner?: string | null;
+  likely_winner?: string | null;
+  likely_winner_share?: number | null;
+}
+
+export interface CardForecast {
+  show_id: string;
+  name: string;
+  show_type: string;
+  game_date: string;
+  house_show: boolean;
+  matches: MatchForecast[];
+  show_rating: (ForecastRange & { flow_bonus: number }) | null;
+  money: {
+    card_draw?: number;
+    capacity?: number;
+    attendance?: ForecastRange;
+    ticket_price?: number;
+    gate?: ForecastRange;
+    venue_cost?: number;
+    ppv_buys?: ForecastRange;
+    revenue?: ForecastRange;
+    tv_rating?: ForecastRange;
+  };
+  runs: number;
+  note: string;
+}
+
+export interface RankedWrestler {
+  wrestler_id: string;
+  name: string;
+  rank: number;
+  score: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  avg_rating: number | null;
+  injured: boolean;
+  movement: number | null;
+  new: boolean;
+}
+
+export interface RankingDivision {
+  division: 'men' | 'women' | 'open';
+  label: string;
+  champions: { wrestler_id: string; name: string; championship_id: string; title: string }[];
+  ranked: RankedWrestler[];
+  total_ranked: number;
+}
+
+export interface TitleContender {
+  championship_id: string;
+  title: string;
+  division: string;
+  champion_id: string | null;
+  champion: string | null;
+  contender_id: string | null;
+  contender: string | null;
+  contender_score: number | null;
+}
+
+export interface Rankings {
+  federation_id: string;
+  federation: string;
+  as_of: string;
+  window_days: number;
+  divisions: RankingDivision[];
+  contenders: TitleContender[];
+}
+
 export interface BriefcaseView {
   briefcase: Briefcase | null;
   can_contest: boolean;
@@ -539,6 +769,10 @@ export interface ShowPageSegment {
   rating?: number | null;
   winners?: string[];
   finish?: string | null;
+  /** What's on the line: Loser Leaves Town, Career vs Career or Hair vs Hair. */
+  stakes?: string | null;
+  /** What the stakes did, once the match is over. */
+  stakes_result?: string | null;
 }
 
 export interface PosterData {
@@ -2140,6 +2374,22 @@ function request<T>(path: string, options?: RequestInit): Promise<T> {
   return requestJson<T>(`${API_BASE}${path}`, options);
 }
 
+async function requestText(path: string, signal?: AbortSignal): Promise<string> {
+  const token = getToken();
+  const res = await fetch(`${API_BASE}${path}`, {
+    signal, headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) {
+    const body: { detail?: unknown; message?: unknown } | null = await res.json().catch(() => null);
+    const message = [body?.detail, body?.message, res.statusText]
+      .find((value): value is string => typeof value === 'string' && value.length > 0);
+    throw new ApiError(res.status, message || `HTTP ${res.status}`);
+  }
+  return res.text();
+}
+
+export type ExportKind = 'roster' | 'results' | 'shows';
+
 const tournamentPath = (worldId: string, fedId: string) =>
   `/worlds/${worldId}/federations/${fedId}/tournaments`;
 
@@ -2445,7 +2695,7 @@ export const api = {
     participant_ids: string[]; match_type?: string; stipulation?: string;
     is_title_match?: boolean; championship_id?: string;
     planned_winner_id?: string; planned_finish?: string;
-    segment_position?: number; slot_id?: string;
+    segment_position?: number; slot_id?: string; stakes?: MatchStakes;
   }) =>
     request<any>(`/shows/${showId}/matches`, { method: 'POST', body: JSON.stringify(data) }),
 
@@ -2658,6 +2908,61 @@ export const api = {
 
   getWrestlerPage: (wrestlerId: string, signal?: AbortSignal) =>
     request<WrestlerPage>(`/wrestlers/${encodeURIComponent(wrestlerId)}/page`, { signal }),
+
+  getAchievements: (federationId: string, signal?: AbortSignal) =>
+    request<Achievements>(`/federations/${encodeURIComponent(federationId)}/achievements`, { signal }),
+
+  exportCsv: (federationId: string, kind: ExportKind, range: { since?: string; until?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (range.since) params.set('since', range.since);
+    if (range.until) params.set('until', range.until);
+    const qs = params.toString();
+    return requestText(`/federations/${encodeURIComponent(federationId)}/export/${kind}.csv${qs ? `?${qs}` : ''}`);
+  },
+
+  getResultsSheet: (showId: string, signal?: AbortSignal) =>
+    requestText(`/shows/${encodeURIComponent(showId)}/results-sheet`, signal),
+
+  getFollows: (worldId: string, signal?: AbortSignal) =>
+    request<Follows>(`/worlds/${encodeURIComponent(worldId)}/follows`, { signal }),
+
+  getFollowState: (wrestlerId: string, signal?: AbortSignal) =>
+    request<FollowState>(`/wrestlers/${encodeURIComponent(wrestlerId)}/follow`, { signal }),
+
+  setFollow: (wrestlerId: string, following: boolean) =>
+    request<FollowState>(`/wrestlers/${encodeURIComponent(wrestlerId)}/follow`, { method: following ? 'PUT' : 'DELETE' }),
+
+  searchWorld: (worldId: string, q: string, signal?: AbortSignal) =>
+    request<WorldSearch>(`/worlds/${encodeURIComponent(worldId)}/search?q=${encodeURIComponent(q)}`, { signal }),
+
+  getCelebrityOptions: (showId: string, signal?: AbortSignal) =>
+    request<CelebrityOptions>(`/shows/${encodeURIComponent(showId)}/celebrity`, { signal }),
+
+  bookCelebrity: (showId: string, celebrity: string, role: string) =>
+    request<CelebrityBooking>(`/shows/${encodeURIComponent(showId)}/celebrity`,
+      { method: 'POST', body: JSON.stringify({ celebrity, role }) }),
+
+  cancelCelebrity: (showId: string) =>
+    request<CelebrityBooking>(`/shows/${encodeURIComponent(showId)}/celebrity`, { method: 'DELETE' }),
+
+  getVignettes: (federationId: string, signal?: AbortSignal) =>
+    request<VignetteListing>(`/federations/${encodeURIComponent(federationId)}/vignettes`, { signal }),
+
+  startVignettes: (federationId: string, wrestlerId: string, weeks: number) =>
+    request<VignetteRun>(`/federations/${encodeURIComponent(federationId)}/vignettes`,
+      { method: 'POST', body: JSON.stringify({ wrestler_id: wrestlerId, weeks }) }),
+
+  cancelVignettes: (vignetteId: string) =>
+    request<VignetteRun>(`/vignettes/${encodeURIComponent(vignetteId)}`, { method: 'DELETE' }),
+
+  getOwnerTargets: (federationId: string, signal?: AbortSignal) =>
+    request<OwnerTargets>(`/federations/${encodeURIComponent(federationId)}/owner-targets`, { signal }),
+
+  getShowForecast: (showId: string, signal?: AbortSignal) =>
+    request<CardForecast>(`/shows/${encodeURIComponent(showId)}/forecast`, { signal }),
+
+  getRankings: (federationId: string, signal?: AbortSignal) =>
+    request<Rankings>(`/federations/${encodeURIComponent(federationId)}/rankings`, { signal }),
 
   getRecordBook: (worldId: string, signal?: AbortSignal) =>
     request<RecordBook>(`/worlds/${encodeURIComponent(worldId)}/records`, { signal }),
