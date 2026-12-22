@@ -634,6 +634,8 @@ class MatchBooking(BaseModel):
     unify_championship_id: Optional[str] = None
     # A free match on a pay-per-view's kickoff pre-show (game_service.kickoff_service).
     kickoff: bool = False
+    # Who referees it: one of the promotion's own active referees (game_service.referee_service).
+    referee_id: Optional[str] = None
 
 
 class SegmentBooking(BaseModel):

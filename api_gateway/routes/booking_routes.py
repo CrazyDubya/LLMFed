@@ -16,6 +16,7 @@ from models.game_schemas import (
 from models.game_models import (
     GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB, WorldDB,
 )
+from game_service import referee_service
 from game_service import brand_service, clash_service, clause_service, commentary_service, promoter_deal_service
 from game_service import feud_story, interference_service, kickoff_service, stakes_service, unification_service
 from game_service.world_service import get_venue_markets, lock_world_for_tick, require_federation_owner
@@ -387,6 +388,8 @@ def api_book_match(
             unification_service.attach(db, db.get(MatchDB, seg.match_id), data.unify_championship_id)
         if data.kickoff:
             kickoff_service.mark(db, show, seg)
+        if data.referee_id:
+            referee_service.assign(db, db.get(MatchDB, seg.match_id), side or show.federation_id, data.referee_id)
         if joint:
             seg.booked_by_federation_id = side
         db.commit()

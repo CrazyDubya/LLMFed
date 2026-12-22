@@ -884,7 +884,9 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
 
     # If this is a PPV with planned matches, book those first
     if ppv_event and (ppv_event.planned_main_event or ppv_event.planned_matches):
-        return _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map, booking_style)
+        segments = _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map, booking_style)
+        _referees_by_importance(db, show)
+        return segments
 
     next_position = db.query(ShowSegmentDB).filter(ShowSegmentDB.show_id == show.id).count() + 1
     segments = []
@@ -1274,7 +1276,17 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
 
     _npc_angle(db, show, segments, used)
     db.flush()
+    _referees_by_importance(db, show)
     return segments
+
+
+def _referees_by_importance(db: Session, show: ShowDB) -> None:
+    """The AI's best referees work its main event and title matches (game_service.referee_service)."""
+    from game_service import referee_service
+    rows = (db.query(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
+            .filter(ShowSegmentDB.show_id == show.id).order_by(ShowSegmentDB.position).all())
+    if referee_service.assign_by_importance(db, show, rows):
+        db.flush()
 
 
 def _npc_angle(db: Session, show: ShowDB, segments: list, used: set) -> None:
