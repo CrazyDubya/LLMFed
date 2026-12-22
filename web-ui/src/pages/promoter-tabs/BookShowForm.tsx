@@ -74,7 +74,7 @@ export default function BookShowForm({
   const [capacity, setCapacity] = useState('5000');
   const [date, setDate] = useState<string>();
   const [pending, setPending] = useState<'book' | 'delete' | null>(null);
-  const [bookedShow, setBookedShow] = useState<Pick<ShowSummary, 'id' | 'name'> | null>(null);
+  const [bookedShow, setBookedShow] = useState<Pick<ShowSummary, 'id' | 'name'> & { clash_warning?: string | null } | null>(null);
   const inFlight = useRef(false);
   const [error, setError] = useState('');
   const presetOptions = labelPresets(presets.data ?? []);
@@ -254,6 +254,14 @@ export default function BookShowForm({
               {costTier && Number.isInteger(showCapacity) && showCapacity >= 100 && showCapacity <= 100000 &&
                 ` · Estimated room cost: $${costTier.venue_cost.toLocaleString()}`}
             </p>}
+            {market?.crowd_memory && market.crowd_memory.fill_change !== 0 && (
+              <p className="text-xs text-gray-400" data-testid="crowd-memory">
+                This crowd remembers {market.crowd_memory.show} ({market.crowd_memory.rating.toFixed(1)} stars,
+                {' '}{market.crowd_memory.days_ago} days ago):{' '}
+                {market.crowd_memory.fill_change > 0 ? 'easier' : 'harder'} to fill, about
+                {' '}{Math.abs(Math.round(market.crowd_memory.fill_change * 100))}% of the room.
+              </p>
+            )}
           </div>
         )}
         <p id="show-date-hint" className="text-xs text-gray-400">Choose {currentDate} or later.</p>
@@ -274,6 +282,7 @@ export default function BookShowForm({
         Booked {bookedShow.name}.{' '}
         <Link to={`/show/${bookedShow.id}/book`} className="text-amber-300 underline">Build Card</Link>
       </p>}
+      {bookedShow?.clash_warning && <p className="text-sm text-amber-300" data-testid="ppv-clash">{bookedShow.clash_warning}</p>}
       <div className="flex justify-end">
         <button type="submit" disabled={pending !== null || !valid}
           className="rounded bg-amber-600 px-4 py-2 text-sm text-white enabled:hover:bg-amber-500 disabled:bg-gray-700">

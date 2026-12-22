@@ -82,6 +82,11 @@ export default function RenewalsPanel({ federationId, dayKey }: { federationId: 
                   Asks {money(row.ask_salary)} (now {money(row.current_salary)}).
                   {row.status === 'open' && row.offers_left > 0 && ` ${row.offers_left} offer(s) before they walk.`}
                 </p>
+                {row.market_value && (
+                  <p className="mt-1 text-xs text-gray-400" data-testid="renewal-market-value">
+                    Market value {row.market_value.index}/100 ({row.market_value.band})
+                  </p>
+                )}
                 {row.rival_bid && (
                   <p className="mt-1 text-xs text-red-300">
                     Another federation has made them an offer for when this deal ends. Sign them first to keep them.

@@ -28,7 +28,7 @@ from core_engine.match_constants import (
     HIGHLIGHT_DAMAGE_THRESHOLD,
 )
 from game_service.manager_service import RingsideManagers
-from core_engine import match_rules
+from core_engine import match_rules, move_names
 
 logger = logging.getLogger(__name__)
 
@@ -175,7 +175,8 @@ def simulate_match_from_db(
                 "psychology": int(stats.psychology * stat_modifier),
                 "selling": int(stats.selling * stat_modifier),
             },
-            finisher_name=wrestler.finisher_name or "Finisher",
+            finisher_name=move_names.finisher_name(wrestler.finisher_name, wrestler.name,
+                                                   getattr(wrestler, "finisher_type", None)),
             alignment=wrestler.alignment or "face",
             team=p.team,
             signature_moves=sig_moves,
@@ -219,6 +220,14 @@ def simulate_match_from_db(
                 ))
     except Exception:
         pass  # Manager integration is optional
+    # A run-in the promoter booked goes first (game_service.interference_service).
+    try:
+        from game_service import interference_service
+        booked = interference_service.context(db, match)
+        if booked is not None:
+            managers.insert(0, booked)
+    except Exception as e:
+        logger.warning("Booked interference failed for match %s: %s", match.id, e)
 
     # Calculate rivalry heat and trust between participants
     rivalry_heat = 0
@@ -296,6 +305,20 @@ def simulate_match_from_db(
     except Exception:
         pass  # Venue lookup is optional — falls back to the momentum approximation
 
+    # The referee working the match (game_service.referee_service): their habits change the odds.
+    referee_trait = referee_name = None
+    try:
+        from game_service import referee_service
+        from models.show_models import ShowDB as _Show, ShowSegmentDB as _Segment
+        segment_for_ref = db.query(_Segment).filter(_Segment.match_id == match.id).first()
+        show_for_ref = db.get(_Show, segment_for_ref.show_id) if segment_for_ref else None
+        ref = referee_service.for_match(db, match, show_for_ref,
+                                        segment_for_ref.position if segment_for_ref else None)
+        referee_trait = ref.trait if ref else None
+        referee_name = ref.name if ref else None
+    except Exception as e:  # a referee is never worth losing the match over
+        logger.warning("Referee lookup failed for match %s: %s", match.id, e)
+
     # Simulate
     simulator = MatchSimulator(
         planned_winner_id=match.winner_id,  # Pre-planned winner from booker
@@ -310,6 +333,7 @@ def simulate_match_from_db(
         match_type=match.match_type,
         title_prestige=_title_prestige(db, match),
         story_stakes=_story_stakes(db, match, participant_states),
+        referee_trait=referee_trait,
     )
     simulator._trust_penalty = trust_penalty
 
@@ -346,6 +370,15 @@ def simulate_match_from_db(
         pass  # Chemistry bonus is optional enhancement
 
     # Persist results back to DB
+    # Now and then the referee gets a pinfall wrong (game_service.officiating_service).
+    if len(participants_db) == 2:
+        try:
+            from game_service import officiating_service
+            officiating_service.apply(
+                match, result, {p.wrestler_id: getattr(wrestlers_by_id.get(p.wrestler_id), "name", "")
+                                for p in participants_db}, referee_name, referee_trait)
+        except Exception as e:
+            logger.warning("Officiating check failed for match %s: %s", match.id, e)
     match.winner_id = result.winner_id
     match.finish_type = result.finish_type
     match.finish_description = result.finish_description
@@ -353,15 +386,22 @@ def simulate_match_from_db(
     match.crowd_heat = result.crowd_heat
     match.duration_minutes = result.duration_ticks  # 1 tick ≈ 1 minute
     match.is_completed = True
+    try:
+        from game_service import interference_service
+        interference_service.record(match, result.spots)
+    except Exception as e:
+        logger.warning("Recording booked interference failed for match %s: %s", match.id, e)
     match.simulation_log = [
         {
             "tick": s.tick, "attacker": s.attacker_id, "defender": s.defender_id,
             "move": s.move_name, "move_type": s.move_type, "damage": s.damage,
             "reversed": s.was_reversed, "is_near_fall": s.is_near_fall,
             "is_finisher": s.is_finisher, "is_finish": s.is_finish,
+            **({"is_signature": True} if s.is_signature else {}),
             "crowd_reaction": s.crowd_reaction,
             "highlight_tier": (3 if s.is_finisher or s.is_finish else
-                               2 if s.is_near_fall or s.was_reversed or s.damage >= HIGHLIGHT_DAMAGE_THRESHOLD else 1),
+                               2 if (s.is_near_fall or s.was_reversed or s.is_signature
+                                     or s.damage >= HIGHLIGHT_DAMAGE_THRESHOLD) else 1),
             "description": s.description,
             "is_botch": s.is_botch,
             "botch_severity": s.botch_severity,
@@ -376,6 +416,7 @@ def simulate_match_from_db(
             "reaction": crowd_read.reaction, "notes": crowd_read.notes,
             "heat_change": crowd_read.heat_delta, "rating_change": crowd_read.rating_delta,
             "repeat_count": crowd_read.repeat_count,
+            **({"decider": True} if crowd_read.decider else {}),
         }
         match.notes = notes
 

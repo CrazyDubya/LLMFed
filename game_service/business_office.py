@@ -107,16 +107,21 @@ def production_lift(db: Session, federation_id: Optional[str]) -> float:
 
 
 def set_levers(db: Session, fed: GameFederationDB, ticket_level: Optional[str],
-               production_level: Optional[str]) -> FederationBusinessDB:
+               production_level: Optional[str], medical_level: Optional[str] = None) -> FederationBusinessDB:
+    from game_service import medical_service
     if ticket_level is not None and ticket_level not in TICKET_LEVELS:
         raise ValueError(f"Ticket prices are {', '.join(TICKET_LEVELS)}.")
     if production_level is not None and production_level not in PRODUCTION_LEVELS:
         raise ValueError(f"Production is {', '.join(PRODUCTION_LEVELS)}.")
+    if medical_level is not None and medical_level not in medical_service.LEVELS:
+        raise ValueError(f"Medical staff is {', '.join(medical_service.LEVELS)}.")
     office = get_or_create(db, fed)
     if ticket_level is not None:
         office.ticket_level = ticket_level
     if production_level is not None:
         office.production_level = production_level
+    if medical_level is not None:
+        office.medical_level = medical_level
     return office
 
 
@@ -418,9 +423,17 @@ def settle_week(db: Session, world: WorldDB, fed: GameFederationDB, *, salaries:
     office.sponsors = sponsors
     sponsor_money = sum(s["weekly"] for s in _signed(office))
     production = PRODUCTION_LEVELS[office.production_level]["weekly"]
-    tv = float(fed.tv_deal_value or 0)
+    from game_service import medical_service
+    medical = medical_service.weekly_cost(office)
+    healed = medical_service.treat(db, fed, office, world.current_game_date)
+    if healed:
+        lines.append(f"Medical staff brought {len(healed)} injured wrestler(s) back sooner.")
+    from game_service import business_cycle_service
+    tv = round(float(fed.tv_deal_value or 0) * business_cycle_service.multiplier(world, world.current_game_date), 2)
     income = {"tv": tv, "shows": round(shows_net, 2), "sponsors": sponsor_money}
     costs = {"salaries": round(salaries, 2), "operations": round(operations, 2), "production": production}
+    if medical:
+        costs["medical"] = medical
     office.last_week = {
         "date": world.current_game_date, "income": income, "costs": costs,
         "net": round(sum(income.values()) - sum(costs.values()), 2), "notes": lines,
@@ -432,7 +445,10 @@ def settle_week(db: Session, world: WorldDB, fed: GameFederationDB, *, salaries:
     if notify:
         for line in lines:
             notify(line)
-    return {"income": sponsor_money, "expense": production}
+    out = {"income": sponsor_money, "expense": production + medical}
+    if medical:
+        out["medical"] = medical
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -440,6 +456,7 @@ def settle_week(db: Session, world: WorldDB, fed: GameFederationDB, *, salaries:
 # ---------------------------------------------------------------------------
 
 def serialize(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
+    from game_service import business_cycle_service, medical_service
     office = get_or_create(db, fed)
     talks = office.tv_talks
     talks_view = None
@@ -461,6 +478,9 @@ def serialize(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, A
         "budget": round(fed.budget or 0, 2),
         "ticket_level": office.ticket_level,
         "production_level": office.production_level,
+        "medical_level": medical_service.level_of(office),
+        "business_cycle": business_cycle_service.describe(world, world.current_game_date),
+        "medical_levels": medical_service.LEVELS,
         "ticket_levels": TICKET_LEVELS,
         "production_levels": PRODUCTION_LEVELS,
         "tv_contract": contract_view,

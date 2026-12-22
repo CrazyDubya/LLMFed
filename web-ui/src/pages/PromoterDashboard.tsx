@@ -26,13 +26,34 @@ import PressPanel from '../components/PressPanel';
 import FirstMonthPanel from '../components/FirstMonthPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import RivalsPanel from '../components/RivalsPanel';
+import WorldSearch from '../components/WorldSearch';
+import FormStrip from '../components/FormStrip';
+import { useFederationForm } from '../hooks/useFederationForm';
+import ExportsPanel from '../components/ExportsPanel';
+import RatingsHistoryPanel from '../components/RatingsHistoryPanel';
+import FinancialStatementsPanel from '../components/FinancialStatementsPanel';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
+import NeedsYouPanel from '../components/NeedsYouPanel';
 import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
 import NewsTab from './promoter-tabs/NewsTab';
 import BusinessOfficePanel from '../components/BusinessOfficePanel';
+import OwnerTargetsPanel from '../components/OwnerTargetsPanel';
+import DebutVignettesPanel from '../components/DebutVignettesPanel';
+import RepackagePanel from '../components/RepackagePanel';
+import ManagerFitPanel from '../components/ManagerFitPanel';
+import WorkloadPanel from '../components/WorkloadPanel';
+import RefereesPanel from '../components/RefereesPanel';
+import LockerCulturePanel from '../components/LockerCulturePanel';
+import MentorshipPanel from '../components/MentorshipPanel';
+import FeudTemplatePanel from '../components/FeudTemplatePanel';
+import AchievementsPanel from '../components/AchievementsPanel';
+import FollowingPanel from '../components/FollowingPanel';
 import MerchPanel from '../components/MerchPanel';
 import AssistantPanel from '../components/AssistantPanel';
+import RankingsPanel from '../components/RankingsPanel';
+import TagRankingsPanel from '../components/TagRankingsPanel';
+import TeamNamesPanel from '../components/TeamNamesPanel';
 import BriefcasePanel from '../components/BriefcasePanel';
 import WorkshopPanel from '../components/WorkshopPanel';
 import BookShowForm from './promoter-tabs/BookShowForm';
@@ -81,6 +102,7 @@ export default function PromoterDashboard() {
     loadData, advanceDay, signWrestler, dissolveStable, setProspectStar, retryScoutingBoard,
     makeTalentOffer,
   } = usePromoterData(worldId, federationId);
+  const form = useFederationForm(federationId, worldData?.current_game_date);
   const prospects = scoutingBoard?.entries;
   const starredIds = new Set(prospects?.map(prospect => prospect.wrestler_id));
   const budget: number = federation?.budget ?? 0;
@@ -149,6 +171,7 @@ export default function PromoterDashboard() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 sm:gap-4">
+            <WorldSearch worldId={worldId} />
             <span className={`basis-full text-sm sm:basis-auto ${isNegativeBudget ? 'text-red-400' : 'text-green-400'}`}>
               Budget: {isNegativeBudget ? '-' : ''}${roundedBudgetMagnitude.toLocaleString()}
             </span>
@@ -217,8 +240,17 @@ export default function PromoterDashboard() {
       <div className="max-w-7xl mx-auto px-6 mt-6">
 
         {/* ========== WAR ROOM TAB ========== */}
+        {tab === 'warroom' && worldId && (
+          <NeedsYouPanel worldId={worldId} dayKey={worldData?.current_game_date} onOpen={setTab} />
+        )}
         {tab === 'warroom' && federationId && (
           <FirstMonthPanel worldId={worldId} dayKey={worldData?.current_game_date} onOpen={setTab} />
+        )}
+        {tab === 'warroom' && federationId && (
+          <AchievementsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+        )}
+        {tab === 'warroom' && (
+          <FollowingPanel worldId={worldId} dayKey={worldData?.current_game_date} />
         )}
         {tab === 'warroom' && (
           <AudiencePanel
@@ -269,7 +301,7 @@ export default function PromoterDashboard() {
                   const mgr = managerMap[w.id];
                   return (
                     <tr key={w.id} className="border-t border-gray-800 hover:bg-surface/50">
-                      <td className="p-3 text-white"><WrestlerLink id={w.id} name={w.name} /></td>
+                      <td className="p-3 text-white"><WrestlerLink id={w.id} name={w.name} /><FormStrip entry={form[w.id]} /></td>
                       <td className="p-3"><AlignmentBadge alignment={w.alignment} /></td>
                       <td className="p-3">
                         {faction ? (
@@ -303,6 +335,17 @@ export default function PromoterDashboard() {
                 )}
               </tbody>
             </table>
+          </div>
+        )}
+        {tab === 'roster' && federationId && (
+          <div className="mt-4 space-y-4">
+            <DebutVignettesPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <RepackagePanel federationId={federationId} roster={roster} onDone={loadData} />
+            <ManagerFitPanel worldId={worldId} federationId={federationId} dayKey={worldData?.current_game_date} />
+            <WorkloadPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <RefereesPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <LockerCulturePanel federationId={federationId} />
+            <MentorshipPanel federationId={federationId} dayKey={worldData?.current_game_date} />
           </div>
         )}
 
@@ -434,6 +477,9 @@ export default function PromoterDashboard() {
         {/* ========== CHAMPIONSHIPS TAB ========== */}
         {tab === 'titles' && (
           <div className="space-y-3">
+            {federationId && <RankingsPanel federationId={federationId} dayKey={worldData?.current_game_date} />}
+            {federationId && <TagRankingsPanel federationId={federationId} dayKey={worldData?.current_game_date} />}
+            {federationId && <TeamNamesPanel federationId={federationId} dayKey={worldData?.current_game_date} />}
             {federationId && <BriefcasePanel federationId={federationId} dayKey={worldData?.current_game_date} />}
             {championships.map(c => (
               <div key={c.id} className="bg-panel rounded-lg border border-gray-800 p-4">
@@ -466,6 +512,7 @@ export default function PromoterDashboard() {
                 className="px-4 py-2 bg-amber-700 hover:bg-amber-600 text-white rounded text-sm"
               >{showStorylineForm ? 'Cancel' : 'Start Storyline'}</button>
             </div>
+            {federationId && <FeudTemplatePanel federationId={federationId} roster={roster} onStarted={loadData} />}
             {showStorylineForm && (
               <div className="bg-panel rounded-lg border border-amber-800/50 p-5">
                 <h3 className="text-amber-300 font-semibold mb-4">Start New Storyline</h3>
@@ -636,8 +683,12 @@ export default function PromoterDashboard() {
 
         {tab === 'business' && federationId && (
           <div className="space-y-4">
+            <OwnerTargetsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <BusinessOfficePanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <RatingsHistoryPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <FinancialStatementsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <MerchPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <ExportsPanel federationId={federationId} federationName={federation?.short_name || federation?.name} />
           </div>
         )}
 

@@ -81,3 +81,12 @@ it('shows nothing to a wrestler with no talks open', async () => {
   await waitFor(() => expect(get).toHaveBeenCalled());
   expect(container.textContent).toBe('');
 });
+
+it('shows the market value of each wrestler up for renewal', async () => {
+  vi.spyOn(api, 'getFederationRenewals').mockResolvedValue({
+    federation_id: 'f', open_count: 1, renewals: [{ ...talk, market_value: {
+      index: 63, band: 'Hot property', parts: { popularity: 70, stars: 64, age: 100, demand: 0 } } }],
+  });
+  render(<RenewalsPanel federationId="f" dayKey="2026-03-06" />);
+  expect((await screen.findByTestId('renewal-market-value')).textContent).toBe('Market value 63/100 (Hot property)');
+});

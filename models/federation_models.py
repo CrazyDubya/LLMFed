@@ -54,6 +54,8 @@ class GameFederationDB(Base):
     kayfabe_strictness = Column(Integer, default=50)  # 0-100, how strictly kayfabe is enforced
     allows_worked_shoots = Column(Boolean, default=True)  # Whether worked shoots are permitted
     social_media_policy = Column(String(20), default="guided")  # strict_kayfabe, guided, free
+    # How the locker room is run (game_service.culture_service): balanced, strict, family, cutthroat
+    locker_culture = Column(String(12), nullable=False, default="balanced", server_default="balanced")
     # The announce team (game_service.commentary_service), made on first use
     commentary_team = Column(JSON(none_as_null=True), nullable=True)
     created_at = Column(DateTime, default=_utc_now)
@@ -85,6 +87,8 @@ class FederationBusinessDB(Base):
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     ticket_level = Column(String(10), nullable=False, default="standard")  # cheap, standard, premium
     production_level = Column(String(10), nullable=False, default="standard")  # lean, standard, lavish
+    # Medical staff (game_service.medical_service): none, basic, good, elite
+    medical_level = Column(String(10), nullable=False, default="none", server_default="none")
     # The signed TV deal: {"network", "weekly_fee", "until_tick", "min_rating"}
     tv_contract = Column(JSON(none_as_null=True), nullable=True)
     # Open talks: {"network", "offer", "ask", "round", "exec_line", "opened_tick"}
@@ -317,3 +321,91 @@ class ContractRenewalDB(Base):
     agent_line = Column(Text, nullable=True)  # the wrestler's agent, in character, on their latest counter
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+
+
+class OwnerTargetDB(Base):
+    """A quarter's targets from the board for a player-run promotion (game_service.owner_target_service).
+
+    ``targets`` holds the goals set when the quarter opened; ``results`` the
+    actual figures and which goals were met once the quarter is graded.
+    """
+    __tablename__ = "owner_targets"
+    __table_args__ = (UniqueConstraint("federation_id", "quarter", name="uq_owner_targets_federation_quarter"),)
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
+    quarter = Column(String(7), nullable=False)  # e.g. 2026-Q2
+    starts_on = Column(String(10), nullable=False)
+    ends_on = Column(String(10), nullable=False)
+    start_budget = Column(Float, nullable=False, default=0.0)
+    targets = Column(JSON, nullable=False, default=dict)
+    status = Column(String(10), nullable=False, default="open")  # open, graded
+    results = Column(JSON(none_as_null=True), nullable=True)
+    reward = Column(Float, nullable=True)
+    verdict = Column(Text, nullable=True)
+    graded_on = Column(String(10), nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
+
+
+class DebutVignetteDB(Base):
+    """A run of vignettes building to a new signing's debut (game_service.vignette_service)."""
+    __tablename__ = "debut_vignettes"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
+    wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
+    started_on = Column(String(10), nullable=False)
+    weeks = Column(Integer, nullable=False)
+    aired = Column(Integer, nullable=False, default=0)
+    anticipation = Column(Integer, nullable=False, default=0)
+    status = Column(String(10), nullable=False, default="running")  # running, debuted, returned, canceled
+    kind = Column(String(10), nullable=False, default="debut", server_default="debut")  # debut, return
+    ended_on = Column(String(10), nullable=True)
+    pop_gain = Column(Integer, nullable=True)
+    log = Column(JSON(none_as_null=True), nullable=True)  # one entry per show that aired one
+    created_at = Column(DateTime, default=_utc_now)
+
+
+class CelebrityAppearanceDB(Base):
+    """A fictional celebrity booked on a show (game_service.celebrity_service)."""
+    __tablename__ = "celebrity_appearances"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
+    show_id = Column(String, ForeignKey("shows.id"), nullable=False, index=True)
+    celebrity = Column(String(40), nullable=False)  # a key in celebrity_service.POOL
+    role = Column(String(20), nullable=False)  # ringside, involved
+    fee = Column(Float, nullable=False)
+    status = Column(String(10), nullable=False, default="booked")  # booked, appeared, canceled
+    outcome = Column(JSON(none_as_null=True), nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
+
+
+class RefereeDB(Base):
+    """One of a promotion's referees (game_service.referee_service, core_engine.referees)."""
+    __tablename__ = "referees"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    trait = Column(String(20), nullable=False)  # strict, lenient, slow_count
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=_utc_now)
+
+
+class FinanceWeekDB(Base):
+    """One promotion's money for one week, line by line (game_service.finance_service)."""
+    __tablename__ = "finance_weeks"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
+    week_ending = Column(String(10), nullable=False)
+    lines = Column(JSON, nullable=False, default=dict)  # category -> amount; costs are negative
+    net = Column(Float, nullable=False, default=0.0)
+    budget_after = Column(Float, nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
