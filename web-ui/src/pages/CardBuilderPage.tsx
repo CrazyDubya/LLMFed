@@ -197,6 +197,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [stipulation, setStipulation] = useState('');
   const [stakes, setStakes] = useState<MatchStakes | ''>('');
   const [runInHelper, setRunInHelper] = useState('');
+  const [unifyWith, setUnifyWith] = useState('');
   const [matchMinutes, setMatchMinutes] = useState<number | null>(null);
   const [runInHelps, setRunInHelps] = useState('');
   // Stakes need a one-on-one match: exactly two wrestlers on opposite sides.
@@ -204,6 +205,11 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [isTitleMatch, setIsTitleMatch] = useState(false);
   const [selectedChampionship, setSelectedChampionship] = useState('');
   const missingChampionship = isTitleMatch && !championships.some(c => c.id === selectedChampionship);
+  // Champion against champion: the other title can go on the line and retire into the chosen one.
+  const unifyOptions = isTitleMatch && selectedChampionship && activeMatchType === 'singles' && stakesAllowed
+    ? championships.filter(c => c.id !== selectedChampionship && !c.is_tag_team && c.current_holder_id
+      && selectedWrestlers.includes(c.current_holder_id))
+    : [];
   // The creative plan's next challenger for the chosen title, as a hint (a failed read shows nothing).
   const { data: plan } = useQuery({
     queryKey: ['federation-vision', federationId],
@@ -356,6 +362,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         planned_duration_minutes: matchMinutes ?? undefined,
         is_title_match: isTitleMatch,
         championship_id: isTitleMatch ? selectedChampionship : undefined,
+        unify_championship_id: unifyWith && unifyOptions.some(c => c.id === unifyWith) ? unifyWith : undefined,
         slot_id: matchSlotId ?? undefined,
       });
       // Reset form and reload
@@ -368,6 +375,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       setRunInHelps('');
       setMatchMinutes(null);
       setIsTitleMatch(false);
+      setUnifyWith('');
       setMatchSlotId(null);
       await loadData();
     } catch (err) {
@@ -930,6 +938,16 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             </div>
             {planChallenger?.name && (
               <p className="text-sm text-amber-300">Plan says next challenger: {planChallenger.name}</p>
+            )}
+            {unifyOptions.length > 0 && (
+              <label className="flex items-center gap-2 text-sm text-gray-400">
+                <span>Unify with</span>
+                <select aria-label="Unify with" value={unifyWith} onChange={e => setUnifyWith(e.target.value)}
+                  className="bg-surface border border-gray-700 rounded p-1 text-white text-sm flex-1">
+                  <option value="">No, just this title</option>
+                  {unifyOptions.map(c => <option key={c.id} value={c.id}>{c.name} (retires into this title)</option>)}
+                </select>
+              </label>
             )}
             {missingChampionship && (
               <p id="championship-error" role="alert" className="text-sm text-red-400">

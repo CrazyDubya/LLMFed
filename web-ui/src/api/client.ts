@@ -2864,7 +2864,7 @@ export const api = {
 
   bookMatch: (showId: string, data: {
     participant_ids: string[]; match_type?: string; stipulation?: string;
-    is_title_match?: boolean; championship_id?: string;
+    is_title_match?: boolean; championship_id?: string; unify_championship_id?: string;
     planned_winner_id?: string; planned_finish?: string;
     segment_position?: number; slot_id?: string; stakes?: MatchStakes;
     interference?: { helper_id: string; helps_id: string };

@@ -627,6 +627,8 @@ class MatchBooking(BaseModel):
     stakes: Optional[Literal["loser_leaves_town", "career", "hair"]] = None
     # A run-in for one side of a singles match (game_service.interference_service).
     interference: Optional[InterferenceBooking] = None
+    # A second title on the line: champion against champion, one title retires into the other.
+    unify_championship_id: Optional[str] = None
 
 
 class SegmentBooking(BaseModel):
