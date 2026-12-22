@@ -5,7 +5,8 @@ Four things a booker usually wants to know before a show goes out:
 * the promotion has women on the roster but none of them wrestles on this card;
 * a pay-per-view has no championship match;
 * a wrestler is booked in more than one match;
-* three or more gimmick matches share one card.
+* three or more gimmick matches share one card;
+* a rival promotion runs a PPV the same night (clash_service).
 
 They are warnings only: nothing here blocks a booking.
 """
@@ -42,19 +43,22 @@ def _fit_women(db: Session, federation_id: str, world_id: str) -> int:
 
 def check(db: Session, show: ShowDB) -> List[Dict]:
     """Warnings for the show's card, each with a kind and a sentence."""
+    from game_service import clash_service
+    clash = clash_service.warning(db, show)
+    head = [clash] if clash else []
     seg_rows = (db.query(ShowSegmentDB).filter(ShowSegmentDB.show_id == show.id,
                                                ShowSegmentDB.segment_type == "match",
                                                ShowSegmentDB.match_id.isnot(None))
                 .order_by(ShowSegmentDB.position).all())
     match_ids = [s.match_id for s in seg_rows]
     if len(match_ids) < MIN_MATCHES:
-        return []
+        return head
     matches = db.query(MatchDB).filter(MatchDB.id.in_(match_ids)).all()
     people = (db.query(MatchParticipantDB, GameWrestlerDB)
               .join(GameWrestlerDB, GameWrestlerDB.id == MatchParticipantDB.wrestler_id)
               .filter(MatchParticipantDB.match_id.in_(match_ids)).all())
 
-    warnings: List[Dict] = []
+    warnings: List[Dict] = list(head)
     booked_in: Dict[str, set] = defaultdict(set)
     names: Dict[str, str] = {}
     women_on_card = False

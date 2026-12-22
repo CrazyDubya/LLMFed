@@ -2807,7 +2807,7 @@ export const api = {
     capacity?: number; game_date: string; preset_id?: string;
     brand_id?: string;
   }) =>
-    request<FederationShow>(`/federations/${fedId}/shows`, { method: 'POST', body: JSON.stringify(data) }),
+    request<FederationShow & { clash_warning?: string | null }>(`/federations/${fedId}/shows`, { method: 'POST', body: JSON.stringify(data) }),
 
   listVenueMarkets: (fedId: string, signal?: AbortSignal) =>
     request<VenueMarket[]>(`/federations/${fedId}/venues`, { signal }),

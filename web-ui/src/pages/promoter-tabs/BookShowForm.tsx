@@ -74,7 +74,7 @@ export default function BookShowForm({
   const [capacity, setCapacity] = useState('5000');
   const [date, setDate] = useState<string>();
   const [pending, setPending] = useState<'book' | 'delete' | null>(null);
-  const [bookedShow, setBookedShow] = useState<Pick<ShowSummary, 'id' | 'name'> | null>(null);
+  const [bookedShow, setBookedShow] = useState<Pick<ShowSummary, 'id' | 'name'> & { clash_warning?: string | null } | null>(null);
   const inFlight = useRef(false);
   const [error, setError] = useState('');
   const presetOptions = labelPresets(presets.data ?? []);
@@ -274,6 +274,7 @@ export default function BookShowForm({
         Booked {bookedShow.name}.{' '}
         <Link to={`/show/${bookedShow.id}/book`} className="text-amber-300 underline">Build Card</Link>
       </p>}
+      {bookedShow?.clash_warning && <p className="text-sm text-amber-300" data-testid="ppv-clash">{bookedShow.clash_warning}</p>}
       <div className="flex justify-end">
         <button type="submit" disabled={pending !== null || !valid}
           className="rounded bg-amber-600 px-4 py-2 text-sm text-white enabled:hover:bg-amber-500 disabled:bg-gray-700">

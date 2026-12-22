@@ -16,7 +16,7 @@ from models.game_schemas import (
 from models.game_models import (
     GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB,
 )
-from game_service import brand_service, commentary_service, promoter_deal_service
+from game_service import brand_service, clash_service, commentary_service, promoter_deal_service
 from game_service import feud_story, interference_service, stakes_service
 from game_service.world_service import get_venue_markets, lock_world_for_tick, require_federation_owner
 from game_service.show_service import (
@@ -202,7 +202,9 @@ def api_create_show(
         _handle_value_error(e)
     db.commit()
     db.refresh(show)
-    return ShowResponse.model_validate(show)
+    clash = clash_service.warning(db, show)
+    return ShowResponse.model_validate(show).model_copy(
+        update={"clash_warning": clash["message"] if clash else None})
 
 
 # ---------------------------------------------------------------------------
