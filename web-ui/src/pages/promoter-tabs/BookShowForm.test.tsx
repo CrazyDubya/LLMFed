@@ -23,13 +23,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderForm(loadMarkets = () => Response.json(markets)) {
+function renderForm(loadMarkets = () => Response.json(markets), created: object = { id: 'show', name: 'Friday Live' }) {
   const submit = vi.fn();
   const fetch = vi.fn(async (path: string, options?: RequestInit) => {
     if (path.endsWith('/venues')) return loadMarkets();
     if (options?.method === 'POST') {
       submit(JSON.parse(String(options.body)));
-      return Response.json({ id: 'show', name: 'Friday Live' }, { status: 201 });
+      return Response.json(created, { status: 201 });
     }
     return Response.json([{ id: 'preset', name: 'Tour', show_type: 'weekly', capacity: 1200,
       venue: 'Davis Arena', region: 'Midwest', slots: [] }]);
@@ -108,4 +108,12 @@ it.each([
   expect(submit.mock.lastCall?.[0]).not.toHaveProperty('region');
   expect(submit.mock.lastCall?.[0].venue).toBe('Local Hall');
   await screen.findByRole('status');
+});
+
+it('warns when a new show lands on a rival PPV night', async () => {
+  renderForm(() => Response.json(markets), { id: 'show', name: 'Friday Live',
+    clash_warning: "Same night as Rival's Mayhem: fans split, so expect about 75% of the usual PPV buys." });
+  await screen.findByLabelText('Market');
+  fireEvent.click(screen.getByRole('button', { name: 'Book New Show' }));
+  expect((await screen.findByTestId('ppv-clash')).textContent).toContain('75%');
 });

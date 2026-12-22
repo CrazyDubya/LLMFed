@@ -562,6 +562,8 @@ class ShowResponse(BaseModel):
     booked_segments: int = 0
     # Viewers segment by segment on a TV show; None for PPVs, house shows and shows not yet run.
     quarter_hours: Optional[List[QuarterHourPoint]] = None
+    # Set when a new PPV lands on the same night as a rival's (game_service.clash_service).
+    clash_warning: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
