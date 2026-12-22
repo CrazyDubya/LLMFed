@@ -295,6 +295,11 @@ export interface SpendForecast {
   spent_today_usd?: number; model?: string; warning: string | null; reason: string | null;
 }
 
+export interface TeamNames {
+  federation_id: string;
+  teams: { team_id: string; name: string; partners: string[]; suggestions: string[] }[];
+}
+
 export interface StatementLine { key: string; label: string; amount: number; }
 
 export interface QuarterStatement {
@@ -3068,6 +3073,14 @@ export const api = {
 
   getResultsSheet: (showId: string, signal?: AbortSignal) =>
     requestText(`/shows/${encodeURIComponent(showId)}/results-sheet`, signal),
+
+  getTeamNames: (federationId: string, signal?: AbortSignal) =>
+    request<TeamNames>(`/federations/${encodeURIComponent(federationId)}/tag-teams`, { signal }),
+
+  renameTeam: (federationId: string, teamId: string, name: string) =>
+    request<{ team_id: string; name: string }>(
+      `/federations/${encodeURIComponent(federationId)}/tag-teams/${encodeURIComponent(teamId)}/name`,
+      { method: 'POST', body: JSON.stringify({ name }) }),
 
   getStatements: (federationId: string, signal?: AbortSignal) =>
     request<FinancialStatements>(`/federations/${encodeURIComponent(federationId)}/statements`, { signal }),

@@ -51,6 +51,7 @@ import MerchPanel from '../components/MerchPanel';
 import AssistantPanel from '../components/AssistantPanel';
 import RankingsPanel from '../components/RankingsPanel';
 import TagRankingsPanel from '../components/TagRankingsPanel';
+import TeamNamesPanel from '../components/TeamNamesPanel';
 import BriefcasePanel from '../components/BriefcasePanel';
 import WorkshopPanel from '../components/WorkshopPanel';
 import BookShowForm from './promoter-tabs/BookShowForm';
@@ -474,6 +475,7 @@ export default function PromoterDashboard() {
           <div className="space-y-3">
             {federationId && <RankingsPanel federationId={federationId} dayKey={worldData?.current_game_date} />}
             {federationId && <TagRankingsPanel federationId={federationId} dayKey={worldData?.current_game_date} />}
+            {federationId && <TeamNamesPanel federationId={federationId} dayKey={worldData?.current_game_date} />}
             {federationId && <BriefcasePanel federationId={federationId} dayKey={worldData?.current_game_date} />}
             {championships.map(c => (
               <div key={c.id} className="bg-panel rounded-lg border border-gray-800 p-4">
