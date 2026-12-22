@@ -1,6 +1,6 @@
 """Debut vignettes: build anticipation for a new signing before their first match."""
 
-from typing import Any, Dict
+from typing import Any, Dict, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -19,6 +19,7 @@ router = APIRouter(prefix="/game", tags=["game-vignettes"])
 class VignetteRun(BaseModel):
     wrestler_id: str
     weeks: int = Field(default=3, ge=vignette_service.MIN_WEEKS, le=vignette_service.MAX_WEEKS)
+    kind: Literal["debut", "return"] = "debut"
 
 
 def _federation(db: Session, federation_id: str):
@@ -47,7 +48,7 @@ def api_start_vignettes(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
-    """Start a run of debut vignettes for someone on your roster. Their promoter only."""
+    """Start a run of debut vignettes, or return vignettes for an injured star. Their promoter only."""
     fed = _federation(db, federation_id)
     require_world_write_access(db, current_user, fed.world_id, fed.id)
     world = lock_world_for_tick(db, fed.world_id)
@@ -57,7 +58,7 @@ def api_start_vignettes(
     if wrestler is None or wrestler.world_id != world.id:
         raise HTTPException(status_code=404, detail="Wrestler not found")
     try:
-        row = vignette_service.start(db, fed, wrestler, data.weeks, world.current_game_date)
+        row = vignette_service.start(db, fed, wrestler, data.weeks, world.current_game_date, data.kind)
     except vignette_service.VignetteError as e:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(e)) from e
