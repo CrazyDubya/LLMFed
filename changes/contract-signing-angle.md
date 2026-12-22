@@ -1,0 +1,1 @@
+- **Contract signing angle**: a new angle where two wrestlers sign for a singles match on the promotion's next pay-per-view, ending with both signing or with the table going over and a brawl.
