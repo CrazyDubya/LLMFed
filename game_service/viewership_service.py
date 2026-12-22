@@ -342,7 +342,13 @@ def attendance_for(
 
     fill_rate = (base_fill + card_bonus + momentum_bonus + event_bonus + regional_bonus + noise + levers["fill"]
                  + remembered)
-    fill_rate = min(1.0, max(loyalty_floor, fill_rate))
+    # The business cycle: booms fill buildings, slumps empty them.
+    from game_service import business_cycle_service
+    from models.game_models import WorldDB
+    world_id = getattr(show, "world_id", None)
+    cycle = business_cycle_service.multiplier(
+        db.get(WorldDB, world_id) if db is not None and world_id else None, getattr(show, "game_date", None))
+    fill_rate = min(1.0, max(loyalty_floor, fill_rate * cycle))
 
     capacity = show.capacity or 5000
     attendance = int(capacity * fill_rate)

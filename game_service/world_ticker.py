@@ -20,7 +20,7 @@ from game_service.ticker_query_helpers import (
 )
 from game_service import (
     backstage_talk_service, briefcase_service, business_office, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
-    culture_service, finance_service, incident_service, multiplayer_service, promoter_deal_service, rng, tick_feed,
+    business_cycle_service, culture_service, finance_service, incident_service, multiplayer_service, promoter_deal_service, rng, tick_feed,
 )
 from models.core_models import PlayerDB
 from models import ids
@@ -655,9 +655,11 @@ class WorldTicker:
             ).all()
             total_salary = sum(c.salary_weekly for c in contracts)
 
-            # Add TV deal income
+            # Add TV deal income; networks pay more in a boom and less in a slump.
             operations = random.uniform(5000, 20000)  # Operating costs
-            income = fed.tv_deal_value + fed.weekly_revenue
+            tv_money = (fed.tv_deal_value or 0.0) * business_cycle_service.multiplier(
+                self.world, self.world.current_game_date)
+            income = tv_money + fed.weekly_revenue
             expenses = total_salary + operations
             # The business office: sponsors, production, the TV contract's clause, last week's sheet.
             office = business_office.settle_week(
@@ -674,7 +676,7 @@ class WorldTicker:
             # Write the week down for the promotion's financial statements (game_service.finance_service).
             try:
                 week = finance_service.record_week(
-                    self.db, fed, self.world.current_game_date, tv=fed.tv_deal_value or 0.0,
+                    self.db, fed, self.world.current_game_date, tv=tv_money,
                     shows_net=fed.weekly_revenue or 0.0, sponsors=office["income"], salaries=total_salary,
                     operations=operations, production=office["expense"] - office.get("medical", 0.0),
                     medical=office.get("medical", 0.0))

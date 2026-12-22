@@ -112,6 +112,14 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
           </div>
           <p className="text-xs text-gray-500">{PRODUCTION_NOTE[office.production_level]}.</p>
         </fieldset>
+        {office.business_cycle?.enabled && (
+          <p className="text-xs text-gray-400" data-testid="business-cycle">
+            {office.business_cycle.phase === 'boom' ? 'The business is booming'
+              : office.business_cycle.phase === 'slump' ? 'The business is in a slump' : 'The business is steady'}
+            {' '}({(office.business_cycle.percent ?? 0) > 0 ? '+' : ''}{office.business_cycle.percent ?? 0}% on crowds and TV money,
+            {' '}{office.business_cycle.trend}).
+          </p>
+        )}
         {office.medical_levels && office.medical_level && (
           <fieldset className="space-y-1">
             <legend className="text-xs text-gray-400">Medical staff</legend>

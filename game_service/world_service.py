@@ -370,6 +370,8 @@ def _stage_world(db: Session, name: str, description: str = None,
     if seed is None:
         seed = rng.new_seed()
     config[rng.SEED_KEY] = seed
+    from game_service import business_cycle_service
+    config.setdefault(business_cycle_service.CONFIG_KEY, True)
     world = WorldDB(
         name=name,
         description=description,

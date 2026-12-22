@@ -428,7 +428,8 @@ def settle_week(db: Session, world: WorldDB, fed: GameFederationDB, *, salaries:
     healed = medical_service.treat(db, fed, office, world.current_game_date)
     if healed:
         lines.append(f"Medical staff brought {len(healed)} injured wrestler(s) back sooner.")
-    tv = float(fed.tv_deal_value or 0)
+    from game_service import business_cycle_service
+    tv = round(float(fed.tv_deal_value or 0) * business_cycle_service.multiplier(world, world.current_game_date), 2)
     income = {"tv": tv, "shows": round(shows_net, 2), "sponsors": sponsor_money}
     costs = {"salaries": round(salaries, 2), "operations": round(operations, 2), "production": production}
     if medical:
@@ -455,7 +456,7 @@ def settle_week(db: Session, world: WorldDB, fed: GameFederationDB, *, salaries:
 # ---------------------------------------------------------------------------
 
 def serialize(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
-    from game_service import medical_service
+    from game_service import business_cycle_service, medical_service
     office = get_or_create(db, fed)
     talks = office.tv_talks
     talks_view = None
@@ -478,6 +479,7 @@ def serialize(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, A
         "ticket_level": office.ticket_level,
         "production_level": office.production_level,
         "medical_level": medical_service.level_of(office),
+        "business_cycle": business_cycle_service.describe(world, world.current_game_date),
         "medical_levels": medical_service.LEVELS,
         "ticket_levels": TICKET_LEVELS,
         "production_levels": PRODUCTION_LEVELS,

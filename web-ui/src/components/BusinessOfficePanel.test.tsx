@@ -75,3 +75,11 @@ it('hires medical staff', async () => {
   await waitFor(() => expect(levers).toHaveBeenCalledWith('f', { medical_level: 'good' }));
   await waitFor(() => expect(screen.getByTestId('medical-note').textContent).toContain('2 day(s) sooner'));
 });
+
+it('says where the business cycle stands', async () => {
+  vi.spyOn(api, 'getBusinessOffice').mockResolvedValue(office({
+    business_cycle: { enabled: true, multiplier: 1.09, phase: 'boom', trend: 'falling', percent: 9 } }));
+  render(<BusinessOfficePanel federationId="f" />);
+  expect((await screen.findByTestId('business-cycle')).textContent)
+    .toBe('The business is booming (+9% on crowds and TV money, falling).');
+});

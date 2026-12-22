@@ -684,6 +684,7 @@ export interface BusinessOffice {
   ticket_levels: Record<TicketLevel, { price: number; fill: number }>;
   production_levels: Record<ProductionLevel, { weekly: number; rating: number }>;
   medical_level?: MedicalLevel;
+  business_cycle?: { enabled: boolean; multiplier: number; phase: 'boom' | 'slump' | 'steady'; trend: string; percent?: number };
   medical_levels?: Record<MedicalLevel, { weekly: number; days: number }>;
   tv_contract: {
     network: string; weekly_fee: number; min_rating: number; strikes: number; strikes_to_cut: number; days_left: number;
