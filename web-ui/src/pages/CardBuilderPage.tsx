@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import CopyLastCard from '../components/CopyLastCard';
 import FormStrip from '../components/FormStrip';
 import { useFederationForm } from '../hooks/useFederationForm';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -499,6 +500,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             </p>
           </div>
           <div className="flex gap-3">
+            {canDraft && !joint && <CopyLastCard showId={showId} onCopied={() => { void refreshCard(); }} />}
             {ownsShow && <button type="button" onClick={saveAsPreset} disabled={presetStatus === 'saving'}
               className="rounded border border-amber-700 px-4 py-2 text-sm text-amber-300 hover:border-amber-500 disabled:opacity-50">
               {presetStatus === 'saving' ? 'Saving…' : 'Save as Preset'}
