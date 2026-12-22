@@ -676,7 +676,8 @@ class WorldTicker:
                 week = finance_service.record_week(
                     self.db, fed, self.world.current_game_date, tv=fed.tv_deal_value or 0.0,
                     shows_net=fed.weekly_revenue or 0.0, sponsors=office["income"], salaries=total_salary,
-                    operations=operations, production=office["expense"])
+                    operations=operations, production=office["expense"] - office.get("medical", 0.0),
+                    medical=office.get("medical", 0.0))
                 week.budget_after = round(fed.budget, 2)
             except Exception as e:
                 logger.warning("Finance week failed for federation %s: %s", fed.id, e)

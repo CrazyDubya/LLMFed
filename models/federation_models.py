@@ -87,6 +87,8 @@ class FederationBusinessDB(Base):
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     ticket_level = Column(String(10), nullable=False, default="standard")  # cheap, standard, premium
     production_level = Column(String(10), nullable=False, default="standard")  # lean, standard, lavish
+    # Medical staff (game_service.medical_service): none, basic, good, elite
+    medical_level = Column(String(10), nullable=False, default="none", server_default="none")
     # The signed TV deal: {"network", "weekly_fee", "until_tick", "min_rating"}
     tv_contract = Column(JSON(none_as_null=True), nullable=True)
     # Open talks: {"network", "offer", "ask", "round", "exec_line", "opened_tick"}
