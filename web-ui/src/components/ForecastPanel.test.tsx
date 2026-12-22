@@ -94,3 +94,13 @@ it('shows no suggestion when the order is already right', async () => {
   await screen.findAllByTestId('forecast-match');
   expect(screen.queryByTestId('running-order')).toBeNull();
 });
+
+it('lists card balance warnings', async () => {
+  vi.spyOn(api, 'getShowForecast').mockResolvedValue({
+    ...forecast,
+    balance: [{ kind: 'no_title_match', message: 'This pay-per-view has no championship match.' }],
+  });
+  render(<ForecastPanel showId="s" cardKey="a" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Forecast this card' }));
+  expect((await screen.findByTestId('card-balance')).textContent).toContain('no championship match');
+});
