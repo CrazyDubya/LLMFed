@@ -2,6 +2,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api, type WrestlerPageRecord } from '../api/client';
 import WrestlerLink from '../components/WrestlerLink';
+import FollowButton from '../components/FollowButton';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 import { useGame } from '../context/GameContext';
@@ -43,7 +44,10 @@ export default function WrestlerPage() {
           <Link to="/records" className="text-gray-400 hover:text-gray-200">Record book</Link>
         </div>
         <header>
-          <h1 className="text-2xl font-bold text-amber-400">{page.name}</h1>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="text-2xl font-bold text-amber-400">{page.name}</h1>
+            <FollowButton wrestlerId={page.wrestler_id} />
+          </div>
           <p className="text-sm text-gray-400">
             {[page.alignment, page.federation ?? 'free agent', page.hometown, `popularity ${page.popularity}`]
               .filter(Boolean).join(' · ')}

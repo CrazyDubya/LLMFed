@@ -606,6 +606,8 @@ class MatchBooking(BaseModel):
     planned_duration_minutes: int = Field(default=15, ge=5, le=60)
     segment_position: Optional[int] = None
     slot_id: Optional[str] = None
+    # Loser leaves town, career against career or hair against hair (game_service.stakes_service).
+    stakes: Optional[Literal["loser_leaves_town", "career", "hair"]] = None
 
 
 class SegmentBooking(BaseModel):
