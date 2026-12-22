@@ -199,6 +199,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [runInHelper, setRunInHelper] = useState('');
   const [unifyWith, setUnifyWith] = useState('');
   const [kickoff, setKickoff] = useState(false);
+  const [refereeId, setRefereeId] = useState('');
   const [matchMinutes, setMatchMinutes] = useState<number | null>(null);
   const [runInHelps, setRunInHelps] = useState('');
   // Stakes need a one-on-one match: exactly two wrestlers on opposite sides.
@@ -218,6 +219,15 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
     enabled: isTitleMatch && Boolean(federationId),
     retry: false,
   });
+  // The promotion's referees, to pick who works this match: read once two wrestlers are picked
+  // (a failed read hides the picker).
+  const { data: refRoster } = useQuery({
+    queryKey: ['referees', federationId],
+    queryFn: ({ signal }) => api.getReferees(federationId as string, signal),
+    enabled: Boolean(federationId) && selectedWrestlers.length >= 2,
+    retry: false,
+  });
+  const activeReferees = Array.isArray(refRoster?.referees) ? refRoster.referees.filter(r => r.active) : [];
   const planChallenger = isTitleMatch && selectedChampionship
     ? plan?.title_pipelines?.find(p => p.championship_id === selectedChampionship)?.next_challengers?.[0]
     : undefined;
@@ -366,6 +376,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         championship_id: isTitleMatch ? selectedChampionship : undefined,
         unify_championship_id: unifyWith && unifyOptions.some(c => c.id === unifyWith) ? unifyWith : undefined,
         kickoff: kickoff && show?.show_type === 'ppv' ? true : undefined,
+        referee_id: refereeId && activeReferees.some(r => r.id === refereeId) ? refereeId : undefined,
         slot_id: matchSlotId ?? undefined,
       });
       // Reset form and reload
@@ -380,6 +391,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       setIsTitleMatch(false);
       setUnifyWith('');
       setKickoff(false);
+      setRefereeId('');
       setMatchSlotId(null);
       await loadData();
     } catch (err) {
@@ -948,6 +960,16 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 <input type="checkbox" checked={kickoff} onChange={e => setKickoff(e.target.checked)}
                   className="rounded bg-surface border-gray-700" />
                 Kickoff pre-show (free, before the paid card)
+              </label>
+            )}
+            {activeReferees.length > 0 && (
+              <label className="flex items-center gap-2 text-sm text-gray-400">
+                <span>Referee</span>
+                <select aria-label="Referee" value={refereeId} onChange={e => setRefereeId(e.target.value)}
+                  className="bg-surface border border-gray-700 rounded p-1 text-white text-sm flex-1">
+                  <option value="">Whoever is on the rota</option>
+                  {activeReferees.map(r => <option key={r.id} value={r.id}>{r.name} ({r.label})</option>)}
+                </select>
               </label>
             )}
             {unifyOptions.length > 0 && (
