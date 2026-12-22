@@ -808,7 +808,7 @@ class ShowSegmentResponse(BaseModel):
     promo_turn_alignment: Optional[str] = None
     promo_turn_result: Optional[str] = None
     booked_by_federation_id: Optional[str] = None
-    angle_kind: Optional[str] = None  # backstage, interview or attack
+    angle_kind: Optional[str] = None  # backstage, interview, attack or betrayal
     # A surprise debut, return or legend. Hidden (with the cast) from anyone who can't book the show.
     surprise_type: Optional[str] = None
     surprise_leaked: Optional[bool] = None
@@ -818,7 +818,7 @@ class ShowSegmentResponse(BaseModel):
 
 
 class AngleBookingRequest(BaseModel):
-    kind: Literal["backstage", "interview", "attack"]
+    kind: Literal["backstage", "interview", "attack", "betrayal"]
     wrestler_id: str
     target_wrestler_id: Optional[str] = None
     description: Optional[str] = Field(default=None, max_length=300)

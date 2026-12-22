@@ -374,6 +374,9 @@ it('books an attack, which needs a target, through the angle route', async () =>
   render(<App />);
 
   fireEvent.click(await screen.findByRole('button', { name: '+ Add Promo Segment' }));
+  fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'betrayal' } });
+  expect(screen.getByLabelText('Turns on the group')).toBeTruthy();
+  expect(screen.getByLabelText('Stablemate they turn on')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'attack' } });
   expect(screen.queryByLabelText('Booked promo turn (NPCs only)')).toBeNull();
   fireEvent.change(screen.getByLabelText('Attacker'), { target: { value: 'a' } });
