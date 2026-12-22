@@ -576,10 +576,19 @@ class VenueTierResponse(BaseModel):
     venues: list[str]
 
 
+class CrowdMemoryResponse(BaseModel):
+    show: str
+    rating: float
+    date: str
+    days_ago: int
+    fill_change: float
+
+
 class VenueMarketResponse(BaseModel):
     region: str
     regional_strength: float
     is_home_region: bool
+    crowd_memory: Optional[CrowdMemoryResponse] = None
     tiers: list[VenueTierResponse]
 
 

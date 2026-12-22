@@ -1996,6 +1996,7 @@ export interface VenueMarket {
   region: string;
   regional_strength: number;
   is_home_region: boolean;
+  crowd_memory?: { show: string; rating: number; date: string; days_ago: number; fill_change: number } | null;
   tiers: {
     tier: string;
     min_capacity: number;

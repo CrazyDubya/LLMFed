@@ -117,3 +117,13 @@ it('warns when a new show lands on a rival PPV night', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Book New Show' }));
   expect((await screen.findByTestId('ppv-clash')).textContent).toContain('75%');
 });
+
+it('says what a market remembers of the last show there', async () => {
+  renderForm(() => Response.json([{ ...markets[0], crowd_memory: {
+    show: 'Fall Brawl', rating: 4.5, date: '2026-01-01', days_ago: 14, fill_change: 0.0507 } }]));
+  const market = await screen.findByLabelText('Market');
+  fireEvent.change(market, { target: { value: 'Midwest' } });
+  const note = await screen.findByTestId('crowd-memory');
+  expect(note.textContent).toContain('Fall Brawl (4.5 stars, 14 days ago)');
+  expect(note.textContent).toContain('easier to fill, about 5% of the room');
+});
