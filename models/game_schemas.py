@@ -432,6 +432,9 @@ class ScoutingShortlistResponse(BaseModel):
     wrestler_name: str
     status: Literal["free_agent", "signed", "inactive"]
     signed_federation_name: str | None
+    # Stats as ranges until scouted (game_service.scouting_service).
+    scout_level: int = 0
+    report: Optional[dict] = None
 
 
 class WrestlerResponse(BaseModel):

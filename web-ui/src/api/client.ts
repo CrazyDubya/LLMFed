@@ -2078,11 +2078,18 @@ export interface ChampionshipReign {
   defenses: number;
 }
 
+export interface StatRange { low: number; high: number }
+export interface ScoutingReport {
+  level: number; max_level: number; exact: boolean; next_cost: number | null;
+  stats: Record<string, StatRange>; ring: StatRange;
+}
 export interface ScoutingProspect {
   wrestler_id: string;
   wrestler_name: string;
   status: 'free_agent' | 'signed' | 'inactive';
   signed_federation_name: string | null;
+  scout_level?: number;
+  report?: ScoutingReport | null;
 }
 
 export type ShowStatus = 'all' | 'completed' | 'upcoming';
@@ -2647,6 +2654,11 @@ export const api = {
   starProspect: (fedId: string, wrestlerId: string) =>
     request<void>(`/federations/${fedId}/scouting-shortlist`, {
       method: 'POST', body: JSON.stringify({ wrestler_id: wrestlerId }),
+    }),
+
+  scoutProspect: (fedId: string, wrestlerId: string) =>
+    request<ScoutingReport>(`/federations/${fedId}/scouting-shortlist/${encodeURIComponent(wrestlerId)}/scout`, {
+      method: 'POST',
     }),
 
   unstarProspect: (fedId: string, wrestlerId: string) =>
