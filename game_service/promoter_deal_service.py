@@ -25,7 +25,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set
 
 from sqlalchemy.orm import Session
 
-from game_service import league_rules
+from game_service import clause_service, league_rules
 from game_service.inter_federation_service import advance_game_date
 from models.game_models import (
     ChampionshipDB, ContractDB, ContractRenewalDB, GameFederationDB, GameWrestlerDB, MatchParticipantDB,
@@ -169,6 +169,7 @@ def _blockers(db: Session, world_id: str, wrestler_ids: Sequence[str],
         (_in_open_deals(db, world_id, exclude_deal_id), "is already in a deal"),
         (_in_talks(db, world_id, wrestler_ids), "is in contract talks"),
         (_booked_ahead(db, world_id, wrestler_ids), "is booked on a card that hasn't run yet"),
+        (clause_service.no_trade_ids(db, wrestler_ids), "has a no-trade clause"),
     )
     for wrestler_id in wrestler_ids:
         for blocked, reason in checks:

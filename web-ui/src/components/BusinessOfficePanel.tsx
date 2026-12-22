@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  api, type BusinessOffice, type BusinessSponsor, type ProductionLevel, type TicketLevel,
+  api, type BusinessOffice, type BusinessSponsor, type MedicalLevel, type ProductionLevel, type TicketLevel,
 } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
@@ -115,6 +115,36 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
           </div>
           <p className="text-xs text-gray-500">{PRODUCTION_NOTE[office.production_level]}.</p>
         </fieldset>
+        {office.business_cycle?.enabled && (
+          <p className="text-xs text-gray-400" data-testid="business-cycle">
+            {office.business_cycle.phase === 'boom' ? 'The business is booming'
+              : office.business_cycle.phase === 'slump' ? 'The business is in a slump' : 'The business is steady'}
+            {' '}({(office.business_cycle.percent ?? 0) > 0 ? '+' : ''}{office.business_cycle.percent ?? 0}% on crowds and TV money,
+            {' '}{office.business_cycle.trend}).
+          </p>
+        )}
+        {office.medical_levels && office.medical_level && (
+          <fieldset className="space-y-1">
+            <legend className="text-xs text-gray-400">Medical staff</legend>
+            <div className="flex flex-wrap gap-2">
+              {(Object.keys(office.medical_levels) as MedicalLevel[]).map(level => {
+                const cost = office.medical_levels![level].weekly;
+                return (
+                  <button key={level} type="button" className={`${button} ${office.medical_level === level ? 'border-amber-500 text-amber-200' : ''}`}
+                    aria-pressed={office.medical_level === level} disabled={busy}
+                    onClick={() => act(() => api.setBusinessLevers(federationId, { medical_level: level }))}>
+                    {level[0].toUpperCase() + level.slice(1)}{cost ? ` (+${money(cost)}/wk)` : ''}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-xs text-gray-500" data-testid="medical-note">
+              {office.medical_levels[office.medical_level].days
+                ? `Injured wrestlers come back ${office.medical_levels[office.medical_level].days} day(s) sooner for every week out.`
+                : 'No medical staff: injuries heal at their own pace.'}
+            </p>
+          </fieldset>
+        )}
       </section>
 
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="tv-heading">

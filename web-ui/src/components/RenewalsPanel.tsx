@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type ContractRenewal, type RenewalStatus } from '../api/client';
+import { api, type ContractClause, type ContractRenewal, type RenewalStatus } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 import { Skeleton } from './ui';
@@ -19,6 +19,13 @@ export function money(amount: number | null | undefined): string {
   return amount == null ? '' : `$${Math.round(amount).toLocaleString('en-US')}/week`;
 }
 
+// Each clause makes the wrestler take 8% less money to sign (game_service.clause_service).
+const CLAUSES: [ContractClause, string][] = [
+  ['creative_control', 'Creative control'],
+  ['title_guarantee', 'Title match within 90 days'],
+  ['no_trade', 'No trades'],
+];
+
 /**
  * Contract renewals for a promoter: wrestlers whose deals end soon, what they
  * ask to stay, and the promoter's offers. Reloads when `dayKey` changes.
@@ -28,6 +35,7 @@ export default function RenewalsPanel({ federationId, dayKey }: { federationId: 
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [offers, setOffers] = useState<Record<string, string>>({});
+  const [clauses, setClauses] = useState<Record<string, ContractClause[]>>({});
 
   const queryKey = ['federation-renewals', federationId, dayKey ?? null] as const;
   const query = useQuery({
@@ -79,6 +87,11 @@ export default function RenewalsPanel({ federationId, dayKey }: { federationId: 
                   Asks {money(row.ask_salary)} (now {money(row.current_salary)}).
                   {row.status === 'open' && row.offers_left > 0 && ` ${row.offers_left} offer(s) before they walk.`}
                 </p>
+                {row.market_value && (
+                  <p className="mt-1 text-xs text-gray-400" data-testid="renewal-market-value">
+                    Market value {row.market_value.index}/100 ({row.market_value.band})
+                  </p>
+                )}
                 {row.rival_bid && (
                   <p className="mt-1 text-xs text-red-300">
                     Another federation has made them an offer for when this deal ends. Sign them first to keep them.
@@ -114,10 +127,25 @@ export default function RenewalsPanel({ federationId, dayKey }: { federationId: 
                         onChange={e => setOffers(prev => ({ ...prev, [row.id]: e.target.value }))}
                         className="w-28 rounded border border-gray-700 bg-black px-2 py-1 text-white"
                       />
+                      <fieldset className="flex flex-wrap gap-2 text-xs text-gray-400">
+                        <legend className="sr-only">Clauses</legend>
+                        {CLAUSES.map(([key, label]) => (
+                          <label key={key} className="flex items-center gap-1">
+                            <input type="checkbox" checked={(clauses[row.id] ?? []).includes(key)}
+                              onChange={e => setClauses(prev => {
+                                const now = prev[row.id] ?? [];
+                                return { ...prev, [row.id]: e.target.checked ? [...now, key] : now.filter(k => k !== key) };
+                              })} />
+                            {label}
+                          </label>
+                        ))}
+                      </fieldset>
                       <button
                         type="button"
                         disabled={busy === row.id || !(amount >= 500)}
-                        onClick={() => { void act(row, () => api.offerRenewal(row.id, amount)); }}
+                        onClick={() => { void act(row, () => (clauses[row.id]?.length
+                          ? api.offerRenewal(row.id, amount, undefined, clauses[row.id])
+                          : api.offerRenewal(row.id, amount))); }}
                         className="rounded border border-amber-800 px-3 py-1.5 text-xs text-amber-300 hover:bg-amber-950 disabled:opacity-50"
                       >
                         Offer a year

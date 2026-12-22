@@ -64,3 +64,23 @@ it('shows the deal, sponsors and last week\'s books', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Sign' }));
   await waitFor(() => expect(sponsor).toHaveBeenCalledWith('f', 's1', 'accept'));
 });
+
+it('hires medical staff', async () => {
+  const medical_levels = { none: { weekly: 0, days: 0 }, basic: { weekly: 2500, days: 1 },
+    good: { weekly: 6000, days: 2 }, elite: { weekly: 12000, days: 3 } };
+  vi.spyOn(api, 'getBusinessOffice').mockResolvedValue(office({ medical_level: 'none', medical_levels }));
+  const levers = vi.spyOn(api, 'setBusinessLevers').mockResolvedValue(office({ medical_level: 'good', medical_levels }));
+  renderWithQuery(<BusinessOfficePanel federationId="f" />);
+  expect((await screen.findByTestId('medical-note')).textContent).toContain('own pace');
+  fireEvent.click(screen.getByRole('button', { name: /^Good/ }));
+  await waitFor(() => expect(levers).toHaveBeenCalledWith('f', { medical_level: 'good' }));
+  await waitFor(() => expect(screen.getByTestId('medical-note').textContent).toContain('2 day(s) sooner'));
+});
+
+it('says where the business cycle stands', async () => {
+  vi.spyOn(api, 'getBusinessOffice').mockResolvedValue(office({
+    business_cycle: { enabled: true, multiplier: 1.09, phase: 'boom', trend: 'falling', percent: 9 } }));
+  renderWithQuery(<BusinessOfficePanel federationId="f" />);
+  expect((await screen.findByTestId('business-cycle')).textContent)
+    .toBe('The business is booming (+9% on crowds and TV money, falling).');
+});

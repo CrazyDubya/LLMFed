@@ -131,6 +131,7 @@ class WrestlerStatsDB(Base):
     toughness = Column(Integer, default=50)
     # Out-of-ring stats
     charisma = Column(Integer, default=50)
+    promo_xp = Column(Integer, default=0, server_default="0", nullable=False)  # Promo craft progress toward the next charisma point
     mic_skill = Column(Integer, default=50)
     psychology = Column(Integer, default=50)  # Ring psychology / storytelling
     selling = Column(Integer, default=50)     # Ability to sell moves
@@ -171,6 +172,8 @@ class ContractDB(Base):
     # Set on the stand-in contract a wrestler works under while on loan. The
     # home contract waits with status "loaned" until the loan ends.
     loan_deal_id = Column(String, nullable=True, index=True)
+    # Clauses (game_service.clause_service): {"creative_control": {}, "no_trade": {}, "title_guarantee": {...}}
+    clauses = Column(JSON(none_as_null=True), nullable=True)
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
 
