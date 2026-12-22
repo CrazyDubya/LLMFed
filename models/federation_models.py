@@ -378,3 +378,16 @@ class CelebrityAppearanceDB(Base):
     status = Column(String(10), nullable=False, default="booked")  # booked, appeared, canceled
     outcome = Column(JSON(none_as_null=True), nullable=True)
     created_at = Column(DateTime, default=_utc_now)
+
+
+class RefereeDB(Base):
+    """One of a promotion's referees (game_service.referee_service, core_engine.referees)."""
+    __tablename__ = "referees"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    trait = Column(String(20), nullable=False)  # strict, lenient, slow_count
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=_utc_now)

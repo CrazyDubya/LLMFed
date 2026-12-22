@@ -19,7 +19,7 @@ import random
 from collections import deque
 from typing import Dict, List
 
-from core_engine import match_rules
+from core_engine import match_rules, referees
 from core_engine.match_constants import (
     FINISHER_DAMAGE, FINISHER_MOMENTUM_THRESHOLD, MULTI_NEAR_FALL_CHANCE, UPSET_CHANCE,
 )
@@ -130,7 +130,7 @@ def war_games(sim, participants: List[MatchParticipantState]) -> MatchResult:
         _exchange(sim, attacker, defender)
         if queue:
             continue  # nobody can win until everyone is in
-        if sim.tick > target * 0.6 and random.random() < MULTI_NEAR_FALL_CHANCE:
+        if sim.tick > target * 0.6 and random.random() < referees.scaled(MULTI_NEAR_FALL_CHANCE, sim._ref["near_fall"]):
             near_fall = sim._near_fall(attacker, defender)
             if near_fall:
                 sim.spots.append(near_fall)
@@ -216,7 +216,7 @@ def elimination_chamber(sim, participants: List[MatchParticipantState]) -> Match
 
         final_two = not pods and len(active) == 2
         if final_two:
-            if sim.tick > target * 0.6 and random.random() < MULTI_NEAR_FALL_CHANCE:
+            if sim.tick > target * 0.6 and random.random() < referees.scaled(MULTI_NEAR_FALL_CHANCE, sim._ref["near_fall"]):
                 near_fall = sim._near_fall(attacker, defender)
                 if near_fall:
                     sim.spots.append(near_fall)

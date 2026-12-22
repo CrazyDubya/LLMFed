@@ -295,6 +295,12 @@ export interface SpendForecast {
   spent_today_usd?: number; model?: string; warning: string | null; reason: string | null;
 }
 
+export interface Referee {
+  id: string; name: string; trait: 'strict' | 'lenient' | 'slow_count'; label: string; active: boolean; matches: number;
+}
+
+export interface RefereeRoster { federation_id: string; referees: Referee[]; }
+
 export interface WorkloadRow {
   wrestler_id: string; name: string; matches: number; minutes: number; matches_this_week: number;
   condition: number | null; injury_risk: number; injured: boolean; warnings: ('overworked' | 'worn')[];
@@ -3051,6 +3057,9 @@ export const api = {
 
   getResultsSheet: (showId: string, signal?: AbortSignal) =>
     requestText(`/shows/${encodeURIComponent(showId)}/results-sheet`, signal),
+
+  getReferees: (federationId: string, signal?: AbortSignal) =>
+    request<RefereeRoster>(`/federations/${encodeURIComponent(federationId)}/referees`, { signal }),
 
   getWorkload: (federationId: string, signal?: AbortSignal) =>
     request<Workload>(`/federations/${encodeURIComponent(federationId)}/workload`, { signal }),
