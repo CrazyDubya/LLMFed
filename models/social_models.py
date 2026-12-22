@@ -45,6 +45,9 @@ class ChampionshipDB(Base):
     current_reign_start = Column(String(10), nullable=True)
     defenses = Column(Integer, default=0)
     is_active = Column(Boolean, default=True)
+    # Title unification and splits (game_service.unification_service): no foreign keys, ids only.
+    unified_into_id = Column(String, nullable=True)
+    parent_id = Column(String, nullable=True)
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
 
