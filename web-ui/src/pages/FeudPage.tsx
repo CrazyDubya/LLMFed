@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type StorylineUpdateRequest } from '../api/client';
+import FeudPlanList from '../components/FeudPlanList';
 import { recordLine } from '../utils/feud';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
@@ -195,6 +196,13 @@ export default function FeudPage() {
                 onSave={mutateStoryline}
               />
             )}
+          </section>
+        )}
+
+        {story.plan && (
+          <section aria-label="The plan" className="space-y-1">
+            <h2 className="text-sm font-semibold text-gray-300">The plan: {story.plan.label.toLowerCase()}{story.plan.destination ? `, ending at ${story.plan.destination.name}` : ''}</h2>
+            <FeudPlanList plan={story.plan} />
           </section>
         )}
 

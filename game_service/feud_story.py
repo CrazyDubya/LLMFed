@@ -163,6 +163,8 @@ def story(db: Session, storyline: StorylineDB) -> dict:
         "beats": [{k: v for k, v in beat.items() if k != "winner_id"} for beat in beat_list],
         "packages": [{"show_id": show_id, **pkg} for show_id, pkg in sorted(
             packages.items(), key=lambda kv: kv[1].get("date") or "")],
+        # The plan a feud template laid out when the feud was started (game_service.feud_template_service).
+        "plan": (storyline.ai_notes or {}).get("template_plan"),
     }
 
 
