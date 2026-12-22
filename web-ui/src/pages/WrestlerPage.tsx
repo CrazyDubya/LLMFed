@@ -55,6 +55,9 @@ export default function WrestlerPage() {
             {page.is_hall_of_famer && ' · Hall of Fame'}
           </p>
           {page.finisher && <p className="text-sm text-gray-300 mt-1">Finisher: {page.finisher}</p>}
+          {page.signatures && page.signatures.length > 0 && (
+            <p className="text-sm text-gray-400" data-testid="signature-moves">Signature moves: {page.signatures.join(', ')}</p>
+          )}
         </header>
 
         <section aria-label="Record">

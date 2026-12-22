@@ -27,7 +27,7 @@ from core_engine.match_constants import (
     HIGHLIGHT_DAMAGE_THRESHOLD,
 )
 from game_service.manager_service import RingsideManagers
-from core_engine import match_rules
+from core_engine import match_rules, move_names
 
 logger = logging.getLogger(__name__)
 
@@ -169,7 +169,8 @@ def simulate_match_from_db(
                 "psychology": int(stats.psychology * stat_modifier),
                 "selling": int(stats.selling * stat_modifier),
             },
-            finisher_name=wrestler.finisher_name or "Finisher",
+            finisher_name=move_names.finisher_name(wrestler.finisher_name, wrestler.name,
+                                                   getattr(wrestler, "finisher_type", None)),
             alignment=wrestler.alignment or "face",
             team=p.team,
             signature_moves=sig_moves,
@@ -356,9 +357,11 @@ def simulate_match_from_db(
             "move": s.move_name, "move_type": s.move_type, "damage": s.damage,
             "reversed": s.was_reversed, "is_near_fall": s.is_near_fall,
             "is_finisher": s.is_finisher, "is_finish": s.is_finish,
+            **({"is_signature": True} if s.is_signature else {}),
             "crowd_reaction": s.crowd_reaction,
             "highlight_tier": (3 if s.is_finisher or s.is_finish else
-                               2 if s.is_near_fall or s.was_reversed or s.damage >= HIGHLIGHT_DAMAGE_THRESHOLD else 1),
+                               2 if (s.is_near_fall or s.was_reversed or s.is_signature
+                                     or s.damage >= HIGHLIGHT_DAMAGE_THRESHOLD) else 1),
             "description": s.description,
             "is_botch": s.is_botch,
             "botch_severity": s.botch_severity,
