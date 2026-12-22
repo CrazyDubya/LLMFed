@@ -48,6 +48,8 @@ class ChampionshipDB(Base):
     # Title unification and splits (game_service.unification_service): no foreign keys, ids only.
     unified_into_id = Column(String, nullable=True)
     parent_id = Column(String, nullable=True)
+    # Set while a promoter has retired the title (game_service.title_retirement_service); cleared on revival.
+    retired_on = Column(String(10), nullable=True)
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
 
