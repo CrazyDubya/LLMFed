@@ -21,7 +21,7 @@ from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import promo_judge
+from game_service import promo_craft_service, promo_judge
 from game_service.promo_service import generate_promo
 from game_service.ticker_query_helpers import get_wrestler_federation
 from models.game_models import GameWrestlerDB, PlayerDB, PromoBattleDB, PromoDB, WorldDB
@@ -128,6 +128,11 @@ def _apply(db: Session, battle: PromoBattleDB, winner: Optional[GameWrestlerDB],
             "winner": {"popularity": WIN_POPULARITY, "morale": WIN_MORALE},
             "loser": {"morale": LOSS_MORALE},
         })
+    craft = promo_craft_service.after_battle(
+        db, winner.id if winner else None, loser.id if loser else None,
+        battle.challenger_wrestler_id, battle.opponent_wrestler_id)
+    if craft:
+        effects["promo_craft"] = craft
     stories = _shared_story_heat(db, battle.challenger_wrestler_id, battle.opponent_wrestler_id)
     if stories:
         effects["storyline_heat"] = {"amount": STORY_HEAT, "storylines": stories}
