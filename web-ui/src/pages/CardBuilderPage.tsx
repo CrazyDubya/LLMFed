@@ -1,9 +1,15 @@
 import { useState, useEffect, useRef } from 'react';
+import CopyLastCard from '../components/CopyLastCard';
+import FormStrip from '../components/FormStrip';
+import { useFederationForm } from '../hooks/useFederationForm';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
-import { api, type AngleKind, type HypePackage, type JointShowInfo, type ShowSummary, type SlotFormat } from '../api/client';
+import { api, STAKES_LABELS, type AngleKind, type HypePackage, type JointShowInfo, type MatchStakes, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';
+import ForecastPanel from '../components/ForecastPanel';
+import LengthSweetSpot from '../components/LengthSweetSpot';
+import CelebrityPanel from '../components/CelebrityPanel';
 import DraftCardPanel from '../components/DraftCardPanel';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
@@ -42,6 +48,8 @@ const MATCH_FORMATS: Record<string, MatchFormatInfo> = {
     hint: 'Two teams of three, four or five. Pick one whole team, then the other. Nobody can win until everyone is in.' },
   elimination_chamber: { label: 'Elimination Chamber', count: 6, finishes: ['pinfall', 'submission'],
     hint: 'The first two you pick start; the rest come out of the pods in the order you pick them.' },
+  gauntlet: { label: 'Gauntlet', count: 3, max: 6, finishes: ['pinfall', 'submission'],
+    hint: 'The first wrestler you pick faces the rest one at a time, in the order you pick them, and has to beat them all.' },
 };
 type MatchFormat = keyof typeof MATCH_FORMATS;
 
@@ -187,6 +195,12 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [plannedWinner, setPlannedWinner] = useState('');
   const [plannedFinish, setPlannedFinish] = useState('pinfall');
   const [stipulation, setStipulation] = useState('');
+  const [stakes, setStakes] = useState<MatchStakes | ''>('');
+  const [runInHelper, setRunInHelper] = useState('');
+  const [matchMinutes, setMatchMinutes] = useState<number | null>(null);
+  const [runInHelps, setRunInHelps] = useState('');
+  // Stakes need a one-on-one match: exactly two wrestlers on opposite sides.
+  const stakesAllowed = selectedWrestlers.length === 2 && maxCount === 2 && activeMatchType !== 'tag_team';
   const [isTitleMatch, setIsTitleMatch] = useState(false);
   const [selectedChampionship, setSelectedChampionship] = useState('');
   const missingChampionship = isTitleMatch && !championships.some(c => c.id === selectedChampionship);
@@ -238,6 +252,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const removing = useRef(false);
   const [error, setError] = useState('');
   const [presetStatus, setPresetStatus] = useState<'saving' | 'saved' | null>(null);
+  const form = useFederationForm(federationId);
   const saveInFlight = useRef(false);
   const bookingInFlight = useRef(false);
   const liveRefresh = useRef<AbortController | null>(null);
@@ -335,6 +350,10 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         planned_winner_id: plannedWinner || undefined,
         planned_finish: allowedFinishes.includes(plannedFinish) ? plannedFinish : allowedFinishes[0],
         stipulation: stipulation || undefined,
+        stakes: stakesAllowed && stakes ? stakes : undefined,
+        interference: stakesAllowed && runInHelper && selectedWrestlers.includes(runInHelps)
+          ? { helper_id: runInHelper, helps_id: runInHelps } : undefined,
+        planned_duration_minutes: matchMinutes ?? undefined,
         is_title_match: isTitleMatch,
         championship_id: isTitleMatch ? selectedChampionship : undefined,
         slot_id: matchSlotId ?? undefined,
@@ -344,6 +363,10 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       setParticipantSearch('');
       setPlannedWinner('');
       setStipulation('');
+      setStakes('');
+      setRunInHelper('');
+      setRunInHelps('');
+      setMatchMinutes(null);
       setIsTitleMatch(false);
       setMatchSlotId(null);
       await loadData();
@@ -489,6 +512,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             </p>
           </div>
           <div className="flex gap-3">
+            {canDraft && !joint && <CopyLastCard showId={showId} onCopied={() => { void refreshCard(); }} />}
             {ownsShow && <button type="button" onClick={saveAsPreset} disabled={presetStatus === 'saving'}
               className="rounded border border-amber-700 px-4 py-2 text-sm text-amber-300 hover:border-amber-500 disabled:opacity-50">
               {presetStatus === 'saving' ? 'Saving…' : 'Save as Preset'}
@@ -660,6 +684,14 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
               })
             )}
           </div>
+          {canDraft && segments.some(seg => seg.match_id && !seg.is_completed) && (
+            <ForecastPanel showId={showId} cardKey={segments.map(seg => `${seg.id}:${seg.position}`).join('|')}
+              onApplyOrder={canReorder ? async order => {
+                const card = await api.reorderCard(showId, order);
+                setSegments(card.segments);
+              } : undefined} />
+          )}
+          {canDraft && <CelebrityPanel showId={showId} />}
         </div>
 
         {/* Match Booking Form */}
@@ -743,6 +775,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                     >
                       <span className="font-medium">{w.name}</span>
                       <span className="text-gray-500 ml-2">Pop: {w.popularity}</span>
+                      <FormStrip entry={form[w.id]} />
                       <span className={`ml-2 text-xs px-1 rounded ${
                         w.alignment === 'face' ? 'bg-blue-900/50 text-blue-300' :
                         w.alignment === 'heel' ? 'bg-red-900/50 text-red-300' :
@@ -761,6 +794,10 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
 
             {activeMatchType === 'singles' && firstSelected && secondSelected && (
               <MatchupHistory worldId={show.world_id} first={firstSelected} second={secondSelected} />
+            )}
+            {selectedWrestlers.length >= 2 && (
+              <LengthSweetSpot worldId={show.world_id} wrestlerIds={selectedWrestlers} minutes={matchMinutes}
+                onUse={setMatchMinutes} />
             )}
 
             {/* Planned Winner */}
@@ -815,6 +852,54 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 </label>
               )}
             </div>
+
+            {/* Stakes */}
+            {stakesAllowed && (
+              <div>
+                <label htmlFor="segment-stakes" className="block text-sm text-gray-400 mb-1">Stakes (optional)</label>
+                <select id="segment-stakes" value={stakes}
+                  onChange={e => setStakes(e.target.value as MatchStakes | '')}
+                  className="w-full bg-surface border border-gray-700 rounded p-2 text-white text-sm">
+                  <option value="">Nothing on the line</option>
+                  {(Object.keys(STAKES_LABELS) as MatchStakes[]).map(k => (
+                    <option key={k} value={k}>{STAKES_LABELS[k]}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Booked interference */}
+            {stakesAllowed && (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label htmlFor="segment-run-in" className="block text-sm text-gray-400 mb-1">Run-in (optional)</label>
+                  <select id="segment-run-in" value={runInHelper} onChange={e => setRunInHelper(e.target.value)}
+                    className="w-full bg-surface border border-gray-700 rounded p-2 text-white text-sm">
+                    <option value="">No run-in</option>
+                    {roster.filter(w => !selectedWrestlers.includes(w.id)).map(w => (
+                      <option key={w.id} value={w.id}>{w.name}</option>
+                    ))}
+                  </select>
+                </div>
+                {runInHelper && (
+                  <div>
+                    <label htmlFor="segment-run-in-helps" className="block text-sm text-gray-400 mb-1">To help</label>
+                    <select id="segment-run-in-helps" value={runInHelps} onChange={e => setRunInHelps(e.target.value)}
+                      className="w-full bg-surface border border-gray-700 rounded p-2 text-white text-sm">
+                      <option value="">Pick a side</option>
+                      {selectedWrestlers.map(id => (
+                        <option key={id} value={id}>{roster.find(w => w.id === id)?.name ?? id}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {runInHelper && (
+                  <p className="col-span-2 text-xs text-gray-500">
+                    The referee catches a run-in about one time in four, and a catch can disqualify the side it helps.
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Title Match */}
             <div className="flex items-center gap-3">
@@ -893,10 +978,11 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       <option value="interview">Backstage interview</option>
                       <option value="backstage">Backstage confrontation</option>
                       <option value="attack">Attack</option>
+                      <option value="betrayal">Betrayal (splits a stable)</option>
                     </select>
                   </div>}
                   <div>
-                    <label htmlFor="segment-speaker" className="text-xs text-gray-400 block mb-1">{segmentKind === 'attack' && isAngle ? 'Attacker' : 'Speaker'}</label>
+                    <label htmlFor="segment-speaker" className="text-xs text-gray-400 block mb-1">{isAngle && segmentKind === 'attack' ? 'Attacker' : isAngle && segmentKind === 'betrayal' ? 'Turns on the group' : 'Speaker'}</label>
                     <select id="segment-speaker"
                       className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       value={promoWrestler}
@@ -935,7 +1021,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                     </label>
                   )}
                   <div>
-                    <label htmlFor="segment-target" className="text-xs text-gray-400 block mb-1">{needsTarget ? 'Target' : 'Target (optional)'}</label>
+                    <label htmlFor="segment-target" className="text-xs text-gray-400 block mb-1">{segmentKind === 'betrayal' ? 'Stablemate they turn on' : needsTarget ? 'Target' : 'Target (optional)'}</label>
                     <select id="segment-target"
                       className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       value={promoTarget}

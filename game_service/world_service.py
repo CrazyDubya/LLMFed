@@ -121,13 +121,19 @@ def calculate_venue_cost(region: str, capacity: int) -> float:
     return VENUE_TIERS[venue_tier_for_capacity(capacity)][2]
 
 
-def get_venue_markets(fed: GameFederationDB) -> list[dict]:
+def get_venue_markets(fed: GameFederationDB, db: Session | None = None, on_date: str | None = None) -> list[dict]:
     strengths = fed.regional_strength or {}
+    if db is not None:
+        from game_service import crowd_memory_service
+        memories = {region: crowd_memory_service.memory(db, fed, region, on_date) for region in REGIONS}
+    else:
+        memories = {}
     return [
         {
             "region": region,
             "regional_strength": strengths.get(region, 50),
             "is_home_region": region == fed.home_region,
+            "crowd_memory": memories.get(region),
             "tiers": [
                 {
                     "tier": tier, "min_capacity": minimum, "suggested_capacity": capacity,
