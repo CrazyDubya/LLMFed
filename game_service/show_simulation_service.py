@@ -680,7 +680,9 @@ def _simulate_match_segment(
             for note in crowd_read.notes:
                 events.append(note)
         seg.actual_duration_minutes = result.duration_ticks
-        match_ratings.append(result.match_rating)
+        # Kickoff matches air free before the paid show and don't count toward its rating.
+        if not (match.notes or {}).get("kickoff"):
+            match_ratings.append(result.match_rating)
 
         # Update show momentum from this match's crowd heat
         # Good matches lift the crowd, bad ones cool them

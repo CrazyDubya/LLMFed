@@ -804,3 +804,30 @@ it('puts a second title on the line when the two champions meet', async () => {
     championship_id: 'belt', unify_championship_id: 'intl',
   }));
 });
+
+it('puts a match on a pay-per-view kickoff', async () => {
+  const bookMatch = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options: RequestInit) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/shows/show/card': { show: { name: 'Big Show', show_type: 'ppv' }, segments: [] },
+      '/game/federations/fed/roster': [
+        { id: 'a', name: 'First Wrestler' },
+        { id: 'b', name: 'Second Wrestler' },
+      ],
+      '/game/federations/fed/championships': [],
+    };
+    if (path === '/game/shows/show/matches') bookMatch(JSON.parse(options.body as string));
+    return Response.json(responses[path] ?? {});
+  }));
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('button', { name: /First Wrestler/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Second Wrestler/ }));
+  fireEvent.click(screen.getByRole('checkbox', { name: /Kickoff pre-show/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Book Match/ }));
+  expect(bookMatch).toHaveBeenCalledWith(expect.objectContaining({ kickoff: true }));
+});

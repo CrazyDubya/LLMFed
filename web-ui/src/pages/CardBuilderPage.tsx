@@ -107,7 +107,7 @@ function formatClock(minutes: number): string {
   return `${hours}:${rest}`;
 }
 
-type CardShow = Pick<ShowSummary, 'name' | 'game_date' | 'venue' | 'is_completed' | 'is_canceled' | 'federation_id'>
+type CardShow = Pick<ShowSummary, 'name' | 'game_date' | 'venue' | 'is_completed' | 'is_canceled' | 'federation_id'> & Partial<Pick<ShowSummary, 'show_type'>>
   & { world_id: string };
 
 function MatchupHistory({ worldId, first, second }: { worldId: string; first: Wrestler; second: Wrestler }) {
@@ -198,6 +198,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [stakes, setStakes] = useState<MatchStakes | ''>('');
   const [runInHelper, setRunInHelper] = useState('');
   const [unifyWith, setUnifyWith] = useState('');
+  const [kickoff, setKickoff] = useState(false);
   const [matchMinutes, setMatchMinutes] = useState<number | null>(null);
   const [runInHelps, setRunInHelps] = useState('');
   // Stakes need a one-on-one match: exactly two wrestlers on opposite sides.
@@ -364,6 +365,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         is_title_match: isTitleMatch,
         championship_id: isTitleMatch ? selectedChampionship : undefined,
         unify_championship_id: unifyWith && unifyOptions.some(c => c.id === unifyWith) ? unifyWith : undefined,
+        kickoff: kickoff && show?.show_type === 'ppv' ? true : undefined,
         slot_id: matchSlotId ?? undefined,
       });
       // Reset form and reload
@@ -377,6 +379,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       setMatchMinutes(null);
       setIsTitleMatch(false);
       setUnifyWith('');
+      setKickoff(false);
       setMatchSlotId(null);
       await loadData();
     } catch (err) {
@@ -939,6 +942,13 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             </div>
             {planChallenger?.name && (
               <p className="text-sm text-amber-300">Plan says next challenger: {planChallenger.name}</p>
+            )}
+            {show?.show_type === 'ppv' && (
+              <label className="flex items-center gap-2 text-sm text-gray-400 cursor-pointer">
+                <input type="checkbox" checked={kickoff} onChange={e => setKickoff(e.target.checked)}
+                  className="rounded bg-surface border-gray-700" />
+                Kickoff pre-show (free, before the paid card)
+              </label>
             )}
             {unifyOptions.length > 0 && (
               <label className="flex items-center gap-2 text-sm text-gray-400">
