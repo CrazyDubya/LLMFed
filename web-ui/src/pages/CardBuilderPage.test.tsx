@@ -389,6 +389,35 @@ it('books an attack, which needs a target, through the angle route', async () =>
   expect(bookAngle).toHaveBeenCalledWith('show', 'attack', 'a', 'b', false);
 });
 
+it('books a contract signing with how it ends', async () => {
+  const bookAngle = vi.spyOn(api, 'bookAngle').mockResolvedValue({});
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/shows/show/card': { show: { name: 'Test Show' }, segments: [] },
+      '/game/federations/fed/roster': [
+        { id: 'a', name: 'First Wrestler' },
+        { id: 'b', name: 'Second Wrestler' },
+      ],
+      '/game/federations/fed/championships': [],
+    };
+    return Response.json(responses[path] ?? {});
+  }));
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('button', { name: '+ Add Promo Segment' }));
+  fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'signing' } });
+  fireEvent.change(screen.getByLabelText('Speaker'), { target: { value: 'a' } });
+  fireEvent.change(screen.getByLabelText('Target'), { target: { value: 'b' } });
+  fireEvent.change(screen.getByLabelText('How it ends'), { target: { value: 'brawl' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Book Segment' }));
+  await screen.findByRole('button', { name: '+ Add Promo Segment' });
+  expect(bookAngle).toHaveBeenCalledWith('show', 'signing', 'a', 'b', false, 'brawl');
+});
+
 it('shows the booked speaker and optional target on the current card', async () => {
   const promo = { segment_type: 'promo', description: 'Promo segment', participants: [] };
   const responses: Record<string, unknown> = {

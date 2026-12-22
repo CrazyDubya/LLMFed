@@ -471,6 +471,7 @@ def api_book_angle(
             seg = svc_book_angle_segment(
                 db, show_id, data.kind, data.wrestler_id, data.target_wrestler_id,
                 description=data.description, booked_by_federation_id=side if joint else None,
+                ends=data.ends,
             )
         db.commit()
         db.refresh(seg)

@@ -839,9 +839,11 @@ class ShowSegmentResponse(BaseModel):
 
 
 class AngleBookingRequest(BaseModel):
-    kind: Literal["backstage", "interview", "attack", "betrayal"]
+    kind: Literal["backstage", "interview", "attack", "betrayal", "signing"]
     wrestler_id: str
     target_wrestler_id: Optional[str] = None
+    # A contract signing ends with both names on the line or with a brawl (game_service.contract_signing_service).
+    ends: Optional[Literal["clean", "brawl"]] = None
     description: Optional[str] = Field(default=None, max_length=300)
     # Keep the lead's name off the card until the show runs: a debut, a return or a legend.
     surprise: bool = False

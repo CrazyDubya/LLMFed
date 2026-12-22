@@ -229,6 +229,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [promoTarget, setPromoTarget] = useState('');
   const [promoTurn, setPromoTurn] = useState('');
   const [segmentKind, setSegmentKind] = useState<'promo' | AngleKind>('promo');
+  const [signingEnds, setSigningEnds] = useState<'clean' | 'brawl'>('clean');
   const isAngle = segmentKind !== 'promo' && !promoSlotId;
   const needsTarget = isAngle && segmentKind !== 'interview';
   const [surprise, setSurprise] = useState(false);
@@ -997,6 +998,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       <option value="backstage">Backstage confrontation</option>
                       <option value="attack">Attack</option>
                       <option value="betrayal">Betrayal (splits a stable)</option>
+                      <option value="signing">Contract signing (books a PPV match)</option>
                     </select>
                   </div>}
                   <div>
@@ -1066,6 +1068,15 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       ))}
                     </select>
                   </div>}
+                  {isAngle && segmentKind === 'signing' && <div>
+                    <label htmlFor="signing-ends" className="text-xs text-gray-400 block mb-1">How it ends</label>
+                    <select id="signing-ends" value={signingEnds} disabled={booking}
+                      onChange={e => setSigningEnds(e.target.value === 'brawl' ? 'brawl' : 'clean')}
+                      className="w-full bg-surface border border-gray-700 rounded p-2 text-white text-sm">
+                      <option value="clean">Both sign</option>
+                      <option value="brawl">The table goes over</option>
+                    </select>
+                  </div>}
                   <button
                     onClick={async () => {
                       if (bookingInFlight.current || !promoWrestler || removing.current || (promoSlotId && !promoSlot)) return;
@@ -1074,7 +1085,11 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                         setBooking(true);
                         setError('');
                         if (isAngle) {
-                          await api.bookAngle(showId, segmentKind as AngleKind, promoWrestler, promoTarget || undefined, surprise);
+                          if (segmentKind === 'signing') {
+                            await api.bookAngle(showId, 'signing', promoWrestler, promoTarget || undefined, surprise, signingEnds);
+                          } else {
+                            await api.bookAngle(showId, segmentKind as AngleKind, promoWrestler, promoTarget || undefined, surprise);
+                          }
                         } else if (selectedTurn) {
                           await api.bookPromo(
                             showId, promoWrestler, promoTarget || undefined, undefined, promoSlotId || undefined, selectedTurn,
