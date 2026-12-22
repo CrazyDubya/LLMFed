@@ -100,3 +100,15 @@ it('describes a finished invasion from your side', () => {
   };
   expect(invasionLine(done)).toBe("CWI's Rook crashed your Friday Fury: it went your way");
 });
+
+it('says how a rival AI books its cards', async () => {
+  vi.spyOn(api, 'getRivals').mockResolvedValue({
+    ...base,
+    rivals: [{ ...base.rivals[0], booker_style: { key: 'chaos', label: 'Chaos',
+      description: 'Gimmick matches, stipulations and messy finishes all over the card.' } }],
+  });
+  render(<RivalsPanel worldId="w" />);
+  fireEvent.click(await screen.findByRole('button', { name: /Margo Pike/ }));
+  expect(screen.getByTestId('rival-booker-style').textContent)
+    .toBe('Books like: Chaos. Gimmick matches, stipulations and messy finishes all over the card.');
+});

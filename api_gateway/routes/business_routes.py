@@ -19,6 +19,7 @@ router = APIRouter(prefix="/game", tags=["game-business"])
 class BusinessLevers(BaseModel):
     ticket_level: Optional[str] = Field(default=None, pattern=r"^(cheap|standard|premium)$")
     production_level: Optional[str] = Field(default=None, pattern=r"^(lean|standard|lavish)$")
+    medical_level: Optional[str] = Field(default=None, pattern=r"^(none|basic|good|elite)$")
 
 
 class TvMove(BaseModel):
@@ -64,7 +65,8 @@ def api_business(federation_id: str, current_user: TokenData = Depends(get_curre
 def api_set_levers(federation_id: str, data: BusinessLevers, current_user: TokenData = Depends(get_current_user),
                    db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
     world, fed = _office(db, current_user, federation_id)
-    return _act(db, world, fed, lambda: business_office.set_levers(db, fed, data.ticket_level, data.production_level))
+    return _act(db, world, fed, lambda: business_office.set_levers(
+        db, fed, data.ticket_level, data.production_level, data.medical_level))
 
 
 @router.post("/federations/{federation_id}/business/tv")

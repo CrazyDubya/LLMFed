@@ -1,0 +1,1 @@
+- **Referee per match**: the card builder has a Referee picker with the promotion's active referees, and AI promotions put their most experienced referees on the main event and title matches.

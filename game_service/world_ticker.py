@@ -20,7 +20,7 @@ from game_service.ticker_query_helpers import (
 )
 from game_service import (
     backstage_talk_service, briefcase_service, business_office, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
-    incident_service, multiplayer_service, promoter_deal_service, rng, tick_feed,
+    business_cycle_service, culture_service, finance_service, incident_service, multiplayer_service, promoter_deal_service, rng, tick_feed,
 )
 from models.core_models import PlayerDB
 from models import ids
@@ -253,6 +253,7 @@ class WorldTicker:
         self._safe_tick("Press", lambda: self._press_tick(new_date))
         self._safe_tick("Surprises", lambda: self._surprise_tick(new_date))
         self._safe_tick("Hype packages", lambda: self._hype_tick(new_date))
+        self._safe_tick("Owner targets", lambda: self._owner_target_tick(new_date))
         # 12c. Rival promoters: invasions resolve after their show, grudges cool, sore rivals strike
         self._safe_tick("Rival promoters", lambda: self._rival_tick(new_date))
 
@@ -277,6 +278,11 @@ class WorldTicker:
         # 17b. Scenario goal: won, lost, or still going
         self._safe_tick("Scenario", lambda: self._scenario_tick(new_date))
 
+        # 17c. Followers hear what changed for wrestlers they follow
+        # Sunday's highlight package goes out before follow alerts are read (game_service.highlight_service).
+        self._safe_tick("Highlight package", lambda: self._highlight_tick(new_date))
+        self._safe_tick("Follow alerts", lambda: self._follow_tick(new_date))
+
         # 18. Reset daily LLM budget window and log spend
         self._reset_llm_budget()
 
@@ -286,6 +292,15 @@ class WorldTicker:
             "events": list(self.events),
             "feed": self.feed,
         }
+
+    def _highlight_tick(self, new_date: str) -> None:
+        from game_service import highlight_service
+        if highlight_service.tick(self.db, self.world, new_date):
+            self.events.append("This week's highlight package is out.")
+
+    def _follow_tick(self, new_date: str) -> None:
+        from game_service import follow_service
+        follow_service.tick(self.db, self.world, new_date)
 
     def _scenario_tick(self, new_date: str) -> None:
         from game_service import scenario_service
@@ -431,6 +446,10 @@ class WorldTicker:
     def _hype_tick(self, game_date: str):
         from game_service import feud_story
         self.events.extend(feud_story.tick(self.db, self.world, game_date))
+
+    def _owner_target_tick(self, game_date: str):
+        from game_service import owner_target_service
+        owner_target_service.tick(self.db, self.world, game_date, self._log_event)
 
     def _brand_tick(self, game_date: str):
         from game_service import brand_service
@@ -643,9 +662,11 @@ class WorldTicker:
             ).all()
             total_salary = sum(c.salary_weekly for c in contracts)
 
-            # Add TV deal income
+            # Add TV deal income; networks pay more in a boom and less in a slump.
             operations = random.uniform(5000, 20000)  # Operating costs
-            income = fed.tv_deal_value + fed.weekly_revenue
+            tv_money = (fed.tv_deal_value or 0.0) * business_cycle_service.multiplier(
+                self.world, self.world.current_game_date)
+            income = tv_money + fed.weekly_revenue
             expenses = total_salary + operations
             # The business office: sponsors, production, the TV contract's clause, last week's sheet.
             office = business_office.settle_week(
@@ -658,6 +679,17 @@ class WorldTicker:
 
             fed.budget += income - expenses
             fed.weekly_expenses = round(expenses, 2)
+            culture_service.weekly(self.db, fed)
+            # Write the week down for the promotion's financial statements (game_service.finance_service).
+            try:
+                week = finance_service.record_week(
+                    self.db, fed, self.world.current_game_date, tv=tv_money,
+                    shows_net=fed.weekly_revenue or 0.0, sponsors=office["income"], salaries=total_salary,
+                    operations=operations, production=office["expense"] - office.get("medical", 0.0),
+                    medical=office.get("medical", 0.0))
+                week.budget_after = round(fed.budget, 2)
+            except Exception as e:
+                logger.warning("Finance week failed for federation %s: %s", fed.id, e)
             fed.weekly_revenue = 0  # Reset for next week
 
             # Prestige adjusts slowly based on finances and show quality
@@ -1194,8 +1226,31 @@ class WorldTicker:
         from game_service import merch_service
         self.events.extend(merch_service.monthly(self.db, self.world, game_date, self._log_event))
 
+        # Named before the month's summary goes out, so the summary can mention it.
+        from game_service import feud_of_month_service
+        try:
+            feud = feud_of_month_service.tick(self.db, self.world, game_date)
+            if feud is not None:
+                self.events.append(f"Feud of the month: {feud['name']}.")
+        except Exception as e:
+            logger.warning("Feud of the month failed for world %s: %s", self.world.id, e)
+
+        from game_service import monthly_summary_service
+        try:
+            if monthly_summary_service.tick(self.db, self.world, game_date) is not None:
+                self.events.append("The month in wrestling is out.")
+        except Exception as e:
+            logger.warning("Monthly summary failed for world %s: %s", self.world.id, e)
+
         if game_date.endswith("-12-31"):
             self._generate_year_end_summary(game_date)
+            from game_service import league_season_service
+            try:
+                crowned = league_season_service.tick(self.db, self.world, game_date, self._log_event)
+                if crowned:
+                    self.events.append(f"LEAGUE CHAMPION: {crowned['name']}")
+            except Exception as e:
+                logger.warning("League season failed for world %s: %s", self.world.id, e)
 
     def _lifecycle_weekly(self, game_date: str):
         """Thursdays: goals, locker room dynamics, mentors, conditioning."""
@@ -1245,6 +1300,14 @@ class WorldTicker:
             update_locker_room_dynamics(self.db, fed, game_date)
             if fed.is_npc:
                 auto_assign_mentors(self.db, fed, game_date)
+            from game_service import mentorship_service
+            mentorship_service.weekly(
+                self.db, fed, game_date,
+                notify=lambda line, fid=fed.id: self._private_event(line, federation_ids=[fid]))
+
+        from game_service import clause_service
+        clause_service.weekly(self.db, self.world.id, game_date,
+                              notify=lambda line, fid: self._private_event(line, federation_ids=[fid]))
 
         conditioning_data = load_conditioning_data(self.db, self.world.id, game_date)
         for w in wrestlers:

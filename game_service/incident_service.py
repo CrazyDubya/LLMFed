@@ -209,7 +209,9 @@ def roll(db: Session, world: WorldDB, fed: GameFederationDB, game_date: str) -> 
         return None
     with rng.seeded(rng.world_seed(world), f"incident:{stable_key(fed.id)}:{game_date}", world.id):
         roster = [w for w in _roster(db, fed.id) if w.id not in _involved(db, fed.id)]
-        if len(roster) < 2 or random.random() >= daily_chance(roster):
+        from game_service import culture_service
+        chance = daily_chance(roster) * culture_service.incident_multiplier(fed)
+        if len(roster) < 2 or random.random() >= chance:
             return None
         kind = random.choice(KINDS)
         rookies = _rookies(roster)
