@@ -1219,6 +1219,15 @@ class WorldTicker:
         from game_service import merch_service
         self.events.extend(merch_service.monthly(self.db, self.world, game_date, self._log_event))
 
+        # Named before the month's summary goes out, so the summary can mention it.
+        from game_service import feud_of_month_service
+        try:
+            feud = feud_of_month_service.tick(self.db, self.world, game_date)
+            if feud is not None:
+                self.events.append(f"Feud of the month: {feud['name']}.")
+        except Exception as e:
+            logger.warning("Feud of the month failed for world %s: %s", self.world.id, e)
+
         from game_service import monthly_summary_service
         try:
             if monthly_summary_service.tick(self.db, self.world, game_date) is not None:
