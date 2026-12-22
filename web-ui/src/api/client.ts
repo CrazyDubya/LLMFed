@@ -299,6 +299,22 @@ export interface TagRankings {
     contender_team_id: string | null; contender_team: string | null }[];
 }
 
+export interface RatingsPoint {
+  show_id: string;
+  date: string;
+  name: string;
+  type: string;
+  rating: number | null;
+  tv_rating: number;
+  viewers: number | null;
+}
+
+export interface RatingsHistory {
+  federation_id: string;
+  points: RatingsPoint[];
+  trend: { per_show: number; direction: 'rising' | 'falling' | 'flat' } | null;
+}
+
 export interface CardCopyReport {
   show_id: string;
   source_show_id: string;
@@ -2965,6 +2981,9 @@ export const api = {
 
   getTagRankings: (federationId: string, signal?: AbortSignal) =>
     request<TagRankings>(`/federations/${encodeURIComponent(federationId)}/tag-rankings`, { signal }),
+
+  getRatingsHistory: (federationId: string, signal?: AbortSignal) =>
+    request<RatingsHistory>(`/federations/${encodeURIComponent(federationId)}/ratings-history`, { signal }),
 
   copyLastCard: (showId: string) =>
     request<CardCopyReport>(`/shows/${encodeURIComponent(showId)}/copy-last-card`, { method: 'POST' }),
