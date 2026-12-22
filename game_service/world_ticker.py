@@ -20,7 +20,7 @@ from game_service.ticker_query_helpers import (
 )
 from game_service import (
     backstage_talk_service, briefcase_service, business_office, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
-    finance_service, incident_service, multiplayer_service, promoter_deal_service, rng, tick_feed,
+    culture_service, finance_service, incident_service, multiplayer_service, promoter_deal_service, rng, tick_feed,
 )
 from models.core_models import PlayerDB
 from models import ids
@@ -670,6 +670,7 @@ class WorldTicker:
 
             fed.budget += income - expenses
             fed.weekly_expenses = round(expenses, 2)
+            culture_service.weekly(self.db, fed)
             # Write the week down for the promotion's financial statements (game_service.finance_service).
             try:
                 week = finance_service.record_week(
