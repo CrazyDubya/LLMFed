@@ -295,6 +295,15 @@ export interface SpendForecast {
   spent_today_usd?: number; model?: string; warning: string | null; reason: string | null;
 }
 
+export interface StatementLine { key: string; label: string; amount: number; }
+
+export interface QuarterStatement {
+  quarter: string; weeks: number; from: string; to: string; income: StatementLine[]; costs: StatementLine[];
+  other: StatementLine; total_income: number; total_costs: number; net: number; budget_at_end: number | null;
+}
+
+export interface FinancialStatements { federation_id: string; quarters: QuarterStatement[]; }
+
 export interface Referee {
   id: string; name: string; trait: 'strict' | 'lenient' | 'slow_count'; label: string; active: boolean; matches: number;
 }
@@ -3059,6 +3068,9 @@ export const api = {
 
   getResultsSheet: (showId: string, signal?: AbortSignal) =>
     requestText(`/shows/${encodeURIComponent(showId)}/results-sheet`, signal),
+
+  getStatements: (federationId: string, signal?: AbortSignal) =>
+    request<FinancialStatements>(`/federations/${encodeURIComponent(federationId)}/statements`, { signal }),
 
   getReferees: (federationId: string, signal?: AbortSignal) =>
     request<RefereeRoster>(`/federations/${encodeURIComponent(federationId)}/referees`, { signal }),
