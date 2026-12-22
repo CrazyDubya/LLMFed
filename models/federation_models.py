@@ -391,3 +391,17 @@ class RefereeDB(Base):
     trait = Column(String(20), nullable=False)  # strict, lenient, slow_count
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, default=_utc_now)
+
+
+class FinanceWeekDB(Base):
+    """One promotion's money for one week, line by line (game_service.finance_service)."""
+    __tablename__ = "finance_weeks"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
+    week_ending = Column(String(10), nullable=False)
+    lines = Column(JSON, nullable=False, default=dict)  # category -> amount; costs are negative
+    net = Column(Float, nullable=False, default=0.0)
+    budget_after = Column(Float, nullable=True)
+    created_at = Column(DateTime, default=_utc_now)

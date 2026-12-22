@@ -66,6 +66,7 @@ from api_gateway.routes.feud_template_routes import router as feud_template_rout
 from api_gateway.routes.manager_fit_routes import router as manager_fit_router
 from api_gateway.routes.workload_routes import router as workload_router
 from api_gateway.routes.referee_routes import router as referee_router
+from api_gateway.routes.finance_routes import router as finance_router
 
 router = APIRouter()
 
@@ -122,6 +123,7 @@ router.include_router(feud_template_router)
 router.include_router(manager_fit_router)
 router.include_router(workload_router)
 router.include_router(referee_router)
+router.include_router(finance_router)
 router.include_router(business_router)
 router.include_router(assistant_router)
 router.include_router(briefcase_router)

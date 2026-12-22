@@ -20,7 +20,7 @@ from game_service.ticker_query_helpers import (
 )
 from game_service import (
     backstage_talk_service, briefcase_service, business_office, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
-    incident_service, multiplayer_service, promoter_deal_service, rng, tick_feed,
+    finance_service, incident_service, multiplayer_service, promoter_deal_service, rng, tick_feed,
 )
 from models.core_models import PlayerDB
 from models import ids
@@ -670,6 +670,15 @@ class WorldTicker:
 
             fed.budget += income - expenses
             fed.weekly_expenses = round(expenses, 2)
+            # Write the week down for the promotion's financial statements (game_service.finance_service).
+            try:
+                week = finance_service.record_week(
+                    self.db, fed, self.world.current_game_date, tv=fed.tv_deal_value or 0.0,
+                    shows_net=fed.weekly_revenue or 0.0, sponsors=office["income"], salaries=total_salary,
+                    operations=operations, production=office["expense"])
+                week.budget_after = round(fed.budget, 2)
+            except Exception as e:
+                logger.warning("Finance week failed for federation %s: %s", fed.id, e)
             fed.weekly_revenue = 0  # Reset for next week
 
             # Prestige adjusts slowly based on finances and show quality
