@@ -34,6 +34,7 @@ FILL_STEP, FILL_FLOOR, FILL_CAP, FILL_START = 0.03, 0.5, 0.95, 0.6
 BONUS_PER_TARGET = 10_000.0
 SWEEP_PRESTIGE = 1
 HISTORY = 4
+CLOSE_BUDGET = "close_budget"  # key in an open row's results: the balance on the quarter's last day
 
 
 def quarter_of(day: str) -> Tuple[str, str, str]:
@@ -99,7 +100,9 @@ def _actuals(db: Session, fed: GameFederationDB, row: OwnerTargetDB, through: st
     end = min(through, row.ends_on)
     shows = _shows(db, fed.id, row.starts_on, end)
     avg = _averages(shows)
-    money = round(float(fed.budget or 0) - float(row.start_budget or 0), 2)
+    closing = (row.results or {}).get(CLOSE_BUDGET) if through >= row.ends_on else None
+    balance = float(fed.budget or 0) if closing is None else float(closing)
+    money = round(balance - float(row.start_budget or 0), 2)
     out = {}
     for key, target in (row.targets or {}).items():
         actual = money if key == MONEY else avg.get(key)
@@ -143,6 +146,12 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Optional[Callab
                     GameFederationDB.is_active.isnot(False))
             .order_by(GameFederationDB.id).all())
     for fed in feds:
+        # On a quarter's last day, note the balance, so grading tomorrow isn't
+        # swayed by tomorrow's takings or payroll.
+        for row in (db.query(OwnerTargetDB)
+                    .filter(OwnerTargetDB.federation_id == fed.id, OwnerTargetDB.status == "open",
+                            OwnerTargetDB.ends_on == game_date).all()):
+            row.results = {**(row.results or {}), CLOSE_BUDGET: float(fed.budget or 0)}
         for row in (db.query(OwnerTargetDB)
                     .filter(OwnerTargetDB.federation_id == fed.id, OwnerTargetDB.status == "open",
                             OwnerTargetDB.ends_on < game_date)

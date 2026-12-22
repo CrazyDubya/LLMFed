@@ -435,8 +435,10 @@ def restore_snapshot(
         # Rewinding a world in place keeps its current host.
         world_data.pop("host_user_id", None)
     player_links: List[tuple] = []
+    follows: List[Dict[str, Any]] = []
     if not create_new_world:
         player_links = _detach_player_links(db, new_world_id)
+        follows = _detach_follows(db, new_world_id)
         _delete_existing_world_data(db, new_world_id, model_by_table)
         if preserve_ids:
             _expunge_deleted_rows(db, model_by_table, set(id_map.values()))
@@ -494,6 +496,8 @@ def restore_snapshot(
 
     if player_links:
         _reattach_player_links(db, player_links, tables, id_map)
+    if follows:
+        _reattach_follows(db, follows, new_world_id, tables, id_map)
 
     if create_new_world:
         lineage = _branch_lineage(state["world"], tables, id_map, snapshot_id)
@@ -629,6 +633,53 @@ def _detach_player_links(db: Session, world_id: str) -> List[tuple]:
     if players:
         db.flush()
     return links
+
+
+def _detach_follows(db: Session, world_id: str) -> List[Dict[str, Any]]:
+    """Record and remove the world's wrestler follows before overwrite.
+
+    Follows belong to people, not to checkpoints, but each one points at a
+    wrestler row that the overwrite deletes and writes again. They are taken
+    off first so the delete isn't blocked, then put back on the restored rows.
+    """
+    from models.notification_models import WrestlerFollowDB
+
+    rows = db.query(WrestlerFollowDB).filter(WrestlerFollowDB.world_id == world_id).all()
+    saved = [{"id": f.id, "user_id": f.user_id, "wrestler_id": f.wrestler_id, "created_at": f.created_at}
+             for f in rows]
+    if rows:
+        db.query(WrestlerFollowDB).filter(WrestlerFollowDB.world_id == world_id).delete(synchronize_session=False)
+        db.flush()
+    return saved
+
+
+def _reattach_follows(
+    db: Session,
+    follows: List[Dict[str, Any]],
+    world_id: str,
+    tables: Dict[str, List[Dict[str, Any]]],
+    id_map: Dict[str, str],
+) -> None:
+    """Put follows back on the restored wrestlers.
+
+    A wrestler the checkpoint doesn't have loses its follows. The last seen
+    state is cleared, so the next daily check takes a fresh look instead of
+    alerting on everything the rewind undid.
+    """
+    from models.notification_models import WrestlerFollowDB
+
+    wrestler_ids = {
+        row["id"]: id_map[row["id"]]
+        for row in tables.get("game_wrestlers", [])
+        if row.get("id") in id_map
+    }
+    for f in follows:
+        new_id = wrestler_ids.get(f["wrestler_id"])
+        if new_id is None:
+            continue
+        db.add(WrestlerFollowDB(id=f["id"], user_id=f["user_id"], world_id=world_id, wrestler_id=new_id,
+                                last_state=None, created_at=f["created_at"]))
+    db.flush()
 
 
 def _reattach_player_links(
