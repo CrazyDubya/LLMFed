@@ -77,6 +77,9 @@ def show_page(db: Session, show: ShowDB) -> Dict:
                 row["finish"] = m.finish_description
                 if isinstance(stakes, dict) and stakes.get("result"):
                     row["stakes_result"] = stakes["result"]
+                controversy = (m.notes or {}).get("controversy") if isinstance(m.notes, dict) else None
+                if isinstance(controversy, dict) and controversy.get("text"):
+                    row["controversy"] = controversy["text"]
         rows.append(row)
 
     match_rows = [r for r in rows if r["type"] == "match"]

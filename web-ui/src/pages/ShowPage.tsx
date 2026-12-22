@@ -140,6 +140,9 @@ export default function ShowPage() {
                   <p className="text-xs text-gray-300">{s.winners.join(' & ')} won.{s.finish ? ` ${s.finish}` : ''}</p>
                 )}
                 {played && s.stakes_result && <p className="text-xs text-gray-200">{s.stakes_result}</p>}
+                {played && s.controversy && (
+                  <p className="text-xs text-amber-300" data-testid="segment-controversy">Controversial: {s.controversy}</p>
+                )}
               </li>
             ))}
           </ol>
