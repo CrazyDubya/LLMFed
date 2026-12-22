@@ -1226,7 +1226,10 @@ export interface BrandsView {
   draft_day: string;
   brands: (BrandPlan & { id: string; day_name: string; wrestlers: BrandWrestler[] })[];
   unassigned: BrandWrestler[];
-  draft_week: { year: number; opened: string; draft_day: string; trades: number } | null;
+  draft_week: {
+    year: number; opened: string; draft_day: string; trades: number;
+    preview?: { round: number; pick: number; brand: string; wrestler: string }[];
+  } | null;
   last_draft: {
     year: number; total: number;
     picks: { round: number; pick: number; brand: string; wrestler: string }[];
