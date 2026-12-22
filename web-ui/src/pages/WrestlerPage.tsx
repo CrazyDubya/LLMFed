@@ -58,6 +58,14 @@ export default function WrestlerPage() {
           {page.signatures && page.signatures.length > 0 && (
             <p className="text-sm text-gray-400" data-testid="signature-moves">Signature moves: {page.signatures.join(', ')}</p>
           )}
+          {page.promo_craft && (
+            <p className="text-sm text-gray-400" data-testid="promo-craft">
+              Charisma {page.promo_craft.charisma}
+              {page.promo_craft.needed === null
+                ? ' (as good as talking alone can make it)'
+                : ` · promo craft ${page.promo_craft.points}/${page.promo_craft.needed} to the next point`}
+            </p>
+          )}
         </header>
 
         <section aria-label="Record">

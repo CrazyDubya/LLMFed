@@ -1011,6 +1011,7 @@ export interface WrestlerPage {
   is_injured: boolean;
   finisher: string | null;
   signatures?: string[];
+  promo_craft?: { charisma: number; points: number; needed: number | null; cap: number } | null;
   is_hall_of_famer: boolean;
   record: WrestlerPageRecord;
   titles: {

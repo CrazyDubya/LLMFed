@@ -155,7 +155,7 @@ def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: Optional[str]) -
         "against": [names.get(w, "Unknown") for w in feud_people[s.id] if w != wrestler.id],
     } for s in sorted(feuds, key=lambda s: (s.status in ("resolved", "abandoned"), -(s.heat or 0)))]
 
-    from game_service import intent_service
+    from game_service import intent_service, promo_craft_service
     fed_id = intent_service.active_federation_id(db, wrestler.world_id, wrestler.id)
     fed = db.get(GameFederationDB, fed_id) if fed_id else None
     total = len(results)
@@ -166,6 +166,7 @@ def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: Optional[str]) -
         "finisher": move_names.finisher_name(wrestler.finisher_name, wrestler.name, wrestler.finisher_type),
         "signatures": [s[0] for s in (wrestler.signature_moves or []) if isinstance(s, (list, tuple)) and s],
         "is_hall_of_famer": bool(wrestler.is_hall_of_famer),
+        "promo_craft": promo_craft_service.progress(wrestler.stats),
         "record": {
             "matches": total, "wins": wins, "losses": losses, "draws": draws,
             "win_rate": round(wins / total, 3) if total else 0.0,
