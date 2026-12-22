@@ -929,10 +929,11 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       <option value="interview">Backstage interview</option>
                       <option value="backstage">Backstage confrontation</option>
                       <option value="attack">Attack</option>
+                      <option value="betrayal">Betrayal (splits a stable)</option>
                     </select>
                   </div>}
                   <div>
-                    <label htmlFor="segment-speaker" className="text-xs text-gray-400 block mb-1">{segmentKind === 'attack' && isAngle ? 'Attacker' : 'Speaker'}</label>
+                    <label htmlFor="segment-speaker" className="text-xs text-gray-400 block mb-1">{isAngle && segmentKind === 'attack' ? 'Attacker' : isAngle && segmentKind === 'betrayal' ? 'Turns on the group' : 'Speaker'}</label>
                     <select id="segment-speaker"
                       className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       value={promoWrestler}
@@ -971,7 +972,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                     </label>
                   )}
                   <div>
-                    <label htmlFor="segment-target" className="text-xs text-gray-400 block mb-1">{needsTarget ? 'Target' : 'Target (optional)'}</label>
+                    <label htmlFor="segment-target" className="text-xs text-gray-400 block mb-1">{segmentKind === 'betrayal' ? 'Stablemate they turn on' : needsTarget ? 'Target' : 'Target (optional)'}</label>
                     <select id="segment-target"
                       className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       value={promoTarget}

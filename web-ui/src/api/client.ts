@@ -2526,7 +2526,7 @@ const tournamentPath = (worldId: string, fedId: string) =>
   `/worlds/${worldId}/federations/${fedId}/tournaments`;
 
 // Auth
-export type AngleKind = 'backstage' | 'interview' | 'attack';
+export type AngleKind = 'backstage' | 'interview' | 'attack' | 'betrayal';
 
 export const api = {
   register: (data: { email: string; username: string; password: string; display_name?: string }) =>
