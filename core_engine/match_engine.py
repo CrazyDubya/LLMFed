@@ -27,7 +27,8 @@ from core_engine.match_constants import (
     BOTCH_DIFFICULTY_FACTOR, BOTCH_AERIAL_BONUS, BOTCH_MAX_CHANCE,
     BOTCH_MINOR_THRESHOLD, BOTCH_BAD_THRESHOLD,
     REVERSAL_BASE_CHANCE_DIVISOR, REVERSAL_DAMAGE_MULTIPLIER,
-    INTERFERENCE_CATCH_CHANCE, INTERFERENCE_DQ_CHANCE,
+    INTERFERENCE_CATCH_CHANCE, INTERFERENCE_DQ_CHANCE, BOOKED_INTERFERENCE_CATCH_CHANCE,
+    BOOKED_INTERFERENCE_DAMAGE, BOOKED_INTERFERENCE_MOMENTUM,
     INTERFERENCE_MAX_CHANCE, INTERFERENCE_DAMAGE,
     INTERFERENCE_MOMENTUM_LOSS, INTERFERENCE_MOMENTUM_GAIN,
     NEAR_FALL_CHANCE, NEAR_FALL_HEALTH_THRESHOLD, MULTI_NEAR_FALL_CHANCE,
@@ -142,6 +143,7 @@ class ManagerContext:
     interference_skill: int = 50
     cunning: int = 50
     specialization: str = "all_around"
+    booked: bool = False  # a run-in the promoter booked (game_service.interference_service): it always happens
 
 
 @dataclass
@@ -1035,7 +1037,7 @@ class MatchSimulator:
             base_chance = mgr.interference_skill / 100.0
             cunning_bonus = mgr.cunning / 200.0
             chance = base_chance * 0.4 + cunning_bonus * 0.2 + 0.05
-            chance = min(INTERFERENCE_MAX_CHANCE, chance)
+            chance = 1.0 if mgr.booked else min(INTERFERENCE_MAX_CHANCE, chance)
 
             if random.random() > chance:
                 continue
@@ -1043,7 +1045,8 @@ class MatchSimulator:
             self._interference_happened = True
 
             # Did they get caught?
-            caught = random.random() < referees.scaled(INTERFERENCE_CATCH_CHANCE, self._ref["catch"])
+            catch = BOOKED_INTERFERENCE_CATCH_CHANCE if mgr.booked else INTERFERENCE_CATCH_CHANCE
+            caught = random.random() < referees.scaled(catch, self._ref["catch"])
             if caught:
                 # DQ finish — defender wins by disqualification
                 if match_rules.allows(self.match_type, "disqualification") and random.random() < referees.scaled(INTERFERENCE_DQ_CHANCE, self._ref["dq"]):
@@ -1061,6 +1064,17 @@ class MatchSimulator:
                         crowd_reaction="The crowd is furious!",
                         heat_change=-5,
                         description=desc,
+                    )
+                elif mgr.booked:
+                    return MatchSpot(
+                        tick=self.tick, attacker_id=attacker.wrestler_id,
+                        defender_id=defender.wrestler_id,
+                        move_name="Ejected",
+                        move_type="interference", damage=0,
+                        crowd_reaction="The referee throws them out!",
+                        heat_change=2,
+                        description=(f"{mgr.manager_name} runs in to help {attacker.name}, but the referee sees it "
+                                     f"and throws {mgr.manager_name} out of ringside!"),
                     )
                 else:
                     # Caught but only warned/ejected
@@ -1082,14 +1096,20 @@ class MatchSimulator:
                     mgr=mgr.manager_name, attacker=attacker.name,
                     defender=defender.name
                 )
-                defender.health -= INTERFERENCE_DAMAGE
-                self._update_momentum(defender, -INTERFERENCE_MOMENTUM_LOSS)
-                self._update_momentum(attacker, INTERFERENCE_MOMENTUM_GAIN)
+                damage = BOOKED_INTERFERENCE_DAMAGE if mgr.booked else INTERFERENCE_DAMAGE
+                defender.health -= damage
+                self._update_momentum(defender, -(BOOKED_INTERFERENCE_MOMENTUM if mgr.booked
+                                                  else INTERFERENCE_MOMENTUM_LOSS))
+                self._update_momentum(attacker, BOOKED_INTERFERENCE_MOMENTUM if mgr.booked
+                                      else INTERFERENCE_MOMENTUM_GAIN)
+                if mgr.booked:
+                    desc = (f"{mgr.manager_name} runs in behind the referee's back and lays out {defender.name}! "
+                            f"{attacker.name} takes over.")
                 return MatchSpot(
                     tick=self.tick, attacker_id=attacker.wrestler_id,
                     defender_id=defender.wrestler_id,
-                    move_name="Manager Interference",
-                    move_type="interference", damage=INTERFERENCE_DAMAGE,
+                    move_name="Run-in" if mgr.booked else "Manager Interference",
+                    move_type="interference", damage=damage,
                     crowd_reaction="The crowd boos the cheating!",
                     heat_change=-3 if attacker.alignment == "heel" else 2,
                     description=desc,

@@ -17,7 +17,7 @@ from models.game_models import (
     GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB,
 )
 from game_service import brand_service, commentary_service, promoter_deal_service
-from game_service import feud_story, stakes_service
+from game_service import feud_story, interference_service, stakes_service
 from game_service.world_service import get_venue_markets, lock_world_for_tick, require_federation_owner
 from game_service.show_service import (
     create_show as svc_create_show, book_match as svc_book_match,
@@ -374,6 +374,9 @@ def api_book_match(
         )
         if data.stakes:
             stakes_service.attach(db, db.get(MatchDB, seg.match_id), data.stakes)
+        if data.interference:
+            interference_service.attach(db, db.get(MatchDB, seg.match_id), side or show.federation_id,
+                                        data.interference.helper_id, data.interference.helps_id)
         if joint:
             seg.booked_by_federation_id = side
         db.commit()

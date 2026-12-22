@@ -193,6 +193,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [plannedFinish, setPlannedFinish] = useState('pinfall');
   const [stipulation, setStipulation] = useState('');
   const [stakes, setStakes] = useState<MatchStakes | ''>('');
+  const [runInHelper, setRunInHelper] = useState('');
+  const [runInHelps, setRunInHelps] = useState('');
   // Stakes need a one-on-one match: exactly two wrestlers on opposite sides.
   const stakesAllowed = selectedWrestlers.length === 2 && maxCount === 2 && activeMatchType !== 'tag_team';
   const [isTitleMatch, setIsTitleMatch] = useState(false);
@@ -345,6 +347,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         planned_finish: allowedFinishes.includes(plannedFinish) ? plannedFinish : allowedFinishes[0],
         stipulation: stipulation || undefined,
         stakes: stakesAllowed && stakes ? stakes : undefined,
+        interference: stakesAllowed && runInHelper && selectedWrestlers.includes(runInHelps)
+          ? { helper_id: runInHelper, helps_id: runInHelps } : undefined,
         is_title_match: isTitleMatch,
         championship_id: isTitleMatch ? selectedChampionship : undefined,
         slot_id: matchSlotId ?? undefined,
@@ -355,6 +359,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       setPlannedWinner('');
       setStipulation('');
       setStakes('');
+      setRunInHelper('');
+      setRunInHelps('');
       setIsTitleMatch(false);
       setMatchSlotId(null);
       await loadData();
@@ -849,6 +855,39 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                     <option key={k} value={k}>{STAKES_LABELS[k]}</option>
                   ))}
                 </select>
+              </div>
+            )}
+
+            {/* Booked interference */}
+            {stakesAllowed && (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label htmlFor="segment-run-in" className="block text-sm text-gray-400 mb-1">Run-in (optional)</label>
+                  <select id="segment-run-in" value={runInHelper} onChange={e => setRunInHelper(e.target.value)}
+                    className="w-full bg-surface border border-gray-700 rounded p-2 text-white text-sm">
+                    <option value="">No run-in</option>
+                    {roster.filter(w => !selectedWrestlers.includes(w.id)).map(w => (
+                      <option key={w.id} value={w.id}>{w.name}</option>
+                    ))}
+                  </select>
+                </div>
+                {runInHelper && (
+                  <div>
+                    <label htmlFor="segment-run-in-helps" className="block text-sm text-gray-400 mb-1">To help</label>
+                    <select id="segment-run-in-helps" value={runInHelps} onChange={e => setRunInHelps(e.target.value)}
+                      className="w-full bg-surface border border-gray-700 rounded p-2 text-white text-sm">
+                      <option value="">Pick a side</option>
+                      {selectedWrestlers.map(id => (
+                        <option key={id} value={id}>{roster.find(w => w.id === id)?.name ?? id}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {runInHelper && (
+                  <p className="col-span-2 text-xs text-gray-500">
+                    The referee catches a run-in about one time in four, and a catch can disqualify the side it helps.
+                  </p>
+                )}
               </div>
             )}
 

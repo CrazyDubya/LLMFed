@@ -214,6 +214,14 @@ def simulate_match_from_db(
                 ))
     except Exception:
         pass  # Manager integration is optional
+    # A run-in the promoter booked goes first (game_service.interference_service).
+    try:
+        from game_service import interference_service
+        booked = interference_service.context(db, match)
+        if booked is not None:
+            managers.insert(0, booked)
+    except Exception as e:
+        logger.warning("Booked interference failed for match %s: %s", match.id, e)
 
     # Calculate rivalry heat and trust between participants
     rivalry_heat = 0
@@ -365,6 +373,11 @@ def simulate_match_from_db(
     match.crowd_heat = result.crowd_heat
     match.duration_minutes = result.duration_ticks  # 1 tick ≈ 1 minute
     match.is_completed = True
+    try:
+        from game_service import interference_service
+        interference_service.record(match, result.spots)
+    except Exception as e:
+        logger.warning("Recording booked interference failed for match %s: %s", match.id, e)
     match.simulation_log = [
         {
             "tick": s.tick, "attacker": s.attacker_id, "defender": s.defender_id,
