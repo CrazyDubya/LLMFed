@@ -26,7 +26,7 @@ from models.game_schemas import (
 )
 from models.game_models import (
     ShowDB, ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB, GameWrestlerDB,
-    ScoutingShortlistEntryDB, WorldDB,
+    ScoutingShortlistEntryDB, WorldDB, WrestlerStatsDB,
 )
 from game_service.fan_service import fan_base_from_json
 from game_service.show_service import booked_segment_counts
@@ -239,7 +239,8 @@ def api_list_scouting_shortlist(
     federation = _scouting_federation(db, federation_id)
     require_federation_read_access(db, current_user, federation.world_id, federation.id)
     rows = (
-        db.query(GameWrestlerDB.id, GameWrestlerDB.name, GameWrestlerDB.is_active, GameFederationDB.name)
+        db.query(GameWrestlerDB.id, GameWrestlerDB.name, GameWrestlerDB.is_active, GameFederationDB.name,
+                 ScoutingShortlistEntryDB.scout_level)
         .select_from(ScoutingShortlistEntryDB)
         .join(GameWrestlerDB, GameWrestlerDB.id == ScoutingShortlistEntryDB.wrestler_id)
         .outerjoin(ContractDB, and_(
@@ -257,16 +258,41 @@ def api_list_scouting_shortlist(
         )
         .order_by(ScoutingShortlistEntryDB.created_at, GameWrestlerDB.id, ContractDB.start_date.desc(), ContractDB.id)
     )
+    from game_service import scouting_service
     prospects = {}
-    for wrestler_id, name, is_active, signed_by in rows:
+    for wrestler_id, name, is_active, signed_by, level in rows:
         if wrestler_id not in prospects:
+            stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == wrestler_id).first()
             prospects[wrestler_id] = ScoutingShortlistResponse(
                 wrestler_id=wrestler_id,
                 wrestler_name=name,
                 status="inactive" if not is_active else "signed" if signed_by else "free_agent",
                 signed_federation_name=signed_by,
+                scout_level=level or 0,
+                report=scouting_service.report(federation.id, wrestler_id, stats, level or 0),
             )
     return list(prospects.values())
+
+
+@router.post("/federations/{federation_id}/scouting-shortlist/{wrestler_id}/scout")
+def api_scout_prospect(
+    federation_id: str,
+    wrestler_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Send a scout: one level closer to the prospect's real numbers, paid from the budget."""
+    from game_service import scouting_service
+    federation = _scouting_federation(db, federation_id)
+    require_world_write_access(db, current_user, federation.world_id, federation_id)
+    wrestler = _scouting_wrestler(db, wrestler_id, federation.world_id)
+    try:
+        result = scouting_service.scout(db, federation, wrestler)
+    except scouting_service.ScoutingError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e))
+    db.commit()
+    return result
 
 
 @router.post("/federations/{federation_id}/scouting-shortlist", status_code=204)

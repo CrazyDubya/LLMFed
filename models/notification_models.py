@@ -18,7 +18,7 @@ from sqlalchemy import JSON, Column, DateTime, ForeignKey, String, Text, UniqueC
 from models.db_models import Base
 from models.ids import new_id
 
-__all__ = ["NotificationDB", "PushSubscriptionDB", "NotificationPrefsDB"]
+__all__ = ["NotificationDB", "PushSubscriptionDB", "NotificationPrefsDB", "WrestlerFollowDB"]
 
 
 def _utc_now():
@@ -71,3 +71,24 @@ class NotificationPrefsDB(Base):
     user_id = Column(String, ForeignKey("users.id"), primary_key=True)
     kinds = Column(JSON, nullable=False, default=dict)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+
+
+class WrestlerFollowDB(Base):
+    """A person following a wrestler (game_service.follow_service).
+
+    Like the bell inbox this is a person's own list, not world state, so
+    checkpoints don't copy it. ``last_state`` is what the wrestler looked like
+    when last checked, so the daily check can say what changed.
+    """
+    __tablename__ = "wrestler_follows"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
+    world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
+    wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
+    last_state = Column(JSON(none_as_null=True), nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "wrestler_id", name="uq_wrestler_follow_user_wrestler"),
+    )

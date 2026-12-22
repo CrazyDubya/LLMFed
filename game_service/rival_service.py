@@ -32,6 +32,7 @@ from typing import Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import booker_style_service as booker_styles
 from game_service import llm_policy, rng
 from models.core_models import PlayerDB
 from models.game_models import (
@@ -669,6 +670,7 @@ def view(db: Session, world: WorldDB, player_fed_id: str) -> dict:
             "promoter": {"name": person.name, "style": person.style, "style_label": STYLE_LABELS[person.style],
                          "catchphrase": person.catchphrase, "respects": person.respects,
                          "despises": person.despises},
+            "booker_style": booker_styles.describe(fed),
             "regard": regard, "mood": _mood(regard),
             "grudges": list(reversed(st.grudges or [])) if st else [],
             "truce_until": st.truce_until if st and _in_truce(st, day) else None,

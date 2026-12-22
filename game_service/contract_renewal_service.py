@@ -142,6 +142,9 @@ def _sign(db: Session, renewal: ContractRenewalDB, salary: float, game_date: str
     old_end, old_salary = contract.end_date, contract.salary_weekly
     contract.end_date = advance_game_date(old_end, renewal.length_weeks * 7)
     contract.salary_weekly = salary
+    if renewal.offer_clauses:
+        from game_service import clause_service
+        contract.clauses = clause_service.build(renewal.offer_clauses, game_date)
     name, fed_name = _names(db, renewal)
     _close(renewal, "signed", game_date, f"Signed for {_money(salary)}, {renewal.length_weeks} weeks more.")
     wrestler = db.get(GameWrestlerDB, renewal.wrestler_id)
@@ -419,19 +422,26 @@ def _league_check(db: Session, renewal: ContractRenewalDB, salary: float) -> Non
 
 
 def promoter_offer(db: Session, renewal: ContractRenewalDB, salary: float, length_weeks: Optional[int],
-                   game_date: str, log_event: Callable) -> ContractRenewalDB:
-    """The promoter offers terms. An AI wrestler answers at once; a wrestler player answers later."""
+                   game_date: str, log_event: Callable, clauses: Optional[list] = None) -> ContractRenewalDB:
+    """The promoter offers terms. An AI wrestler answers at once; a wrestler player answers later.
+
+    Clauses (game_service.clause_service) make the wrestler take less money to sign.
+    """
+    from game_service import clause_service
     _require(renewal, "open", "countered")
     salary, renewal.length_weeks = _salary(salary), _length(length_weeks)
+    offered = clause_service.clean(clauses)
     _league_check(db, renewal, salary)
     renewal.offer_salary = salary
+    renewal.offer_clauses = offered or None
+    ask = clause_service.effective_ask(renewal.ask_salary, offered)
     renewal.offers_made = (renewal.offers_made or 0) + 1
     if wrestler_player(db, renewal) is not None:
         renewal.status, renewal.outcome = "offered", None
         _alert_wrestler_offer(db, renewal)
         return renewal
     wrestler = db.get(GameWrestlerDB, renewal.wrestler_id)
-    if salary >= renewal.ask_salary:
+    if salary >= ask:
         _sign(db, renewal, salary, game_date, log_event)
     elif renewal.offers_made >= MAX_OFFERS:
         if wrestler is not None:
@@ -440,9 +450,9 @@ def promoter_offer(db: Session, renewal: ContractRenewalDB, salary: float, lengt
         name, fed_name = _names(db, renewal)
         log_event("contract_not_renewed", _leaving_line(name, fed_name, "walked"),
                   [renewal.wrestler_id, renewal.federation_id], importance=5)
-    elif salary >= renewal.ask_salary * COUNTER_SHARE:
-        renewal.status, renewal.counter_salary = "countered", renewal.ask_salary
-        renewal.outcome = f"Close. They'll sign for {_money(renewal.ask_salary)}."
+    elif salary >= ask * COUNTER_SHARE:
+        renewal.status, renewal.counter_salary = "countered", _round(ask)
+        renewal.outcome = f"Close. They'll sign for {_money(renewal.counter_salary)}."
     else:
         if wrestler is not None:
             wrestler.morale = max(0, (wrestler.morale or 50) - 3)
@@ -545,4 +555,12 @@ def serialize(db: Session, renewal: ContractRenewalDB) -> dict:
         "closed_date": renewal.closed_date, "outcome": renewal.outcome, "agent_line": renewal.agent_line,
         # Another federation has bid for the wrestler for when this deal ends.
         "rival_bid": renewal.status in OPEN and _rival_bid_pending(db, renewal.contract_id),
+        "offer_clauses": list(renewal.offer_clauses or []),
+        "market_value": _market_value(db, renewal.wrestler_id),
     }
+
+
+def _market_value(db: Session, wrestler_id: str) -> Optional[dict]:
+    from game_service import market_value_service
+    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    return market_value_service.for_wrestler(db, wrestler) if wrestler is not None else None

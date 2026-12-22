@@ -8,6 +8,7 @@ and tag-specific action logic (tag-in, hot tag, double-team).
 import random
 from typing import List, Dict, Optional
 
+from core_engine import referees
 from core_engine.match_constants import (
     FINISHER_MOMENTUM_THRESHOLD, NEAR_FALL_CHANCE,
     TAG_IN_TICKS_THRESHOLD, TAG_IN_STAMINA_THRESHOLD, TAG_IN_CHANCE,
@@ -91,7 +92,7 @@ def simulate_tag_match(sim, participants: List[MatchParticipantState]) -> MatchR
                 sim.spots.append(finish_spot)
                 return sim._build_result(finish_spot, attacker, defender, participants)
 
-        if sim.tick > target_length * 0.6 and random.random() < NEAR_FALL_CHANCE:
+        if sim.tick > target_length * 0.6 and random.random() < referees.scaled(NEAR_FALL_CHANCE, sim._ref["near_fall"]):
             near_fall = sim._near_fall(attacker, defender)
             if near_fall:
                 sim.spots.append(near_fall)
