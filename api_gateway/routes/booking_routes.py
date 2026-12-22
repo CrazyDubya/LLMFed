@@ -14,10 +14,11 @@ from models.game_schemas import (
     MatchBooking, CardReorderRequest, ShowPresetResponse, JointShowInfo, JointShowSide, VenueMarketResponse,
 )
 from models.game_models import (
-    GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB,
+    GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB, WorldDB,
 )
-from game_service import brand_service, commentary_service, promoter_deal_service
-from game_service import feud_story
+from game_service import referee_service
+from game_service import brand_service, clash_service, clause_service, commentary_service, promoter_deal_service
+from game_service import feud_story, interference_service, kickoff_service, stakes_service, unification_service
 from game_service.world_service import get_venue_markets, lock_world_for_tick, require_federation_owner
 from game_service.show_service import (
     create_show as svc_create_show, book_match as svc_book_match,
@@ -130,7 +131,9 @@ def api_list_venue_markets(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    return get_venue_markets(_require_booking_federation(db, current_user, federation_id))
+    fed = _require_booking_federation(db, current_user, federation_id)
+    world = db.get(WorldDB, fed.world_id)
+    return get_venue_markets(fed, db, world.current_game_date if world else None)
 
 
 def _get_preset_or_404(db: Session, federation: GameFederationDB, preset_id: str) -> ShowPresetDB:
@@ -202,7 +205,9 @@ def api_create_show(
         _handle_value_error(e)
     db.commit()
     db.refresh(show)
-    return ShowResponse.model_validate(show)
+    clash = clash_service.warning(db, show)
+    return ShowResponse.model_validate(show).model_copy(
+        update={"clash_warning": clash["message"] if clash else None})
 
 
 # ---------------------------------------------------------------------------
@@ -355,6 +360,8 @@ def api_book_match(
     joint = _make_room(db, show, side)
 
     try:
+        # A wrestler with creative control in their contract won't be booked to lose.
+        clause_service.check_planned_finish(db, data.participant_ids, data.planned_winner_id)
         seg = svc_book_match(
             db, show_id, show.world_id,
             wrestler_ids=data.participant_ids,
@@ -372,6 +379,17 @@ def api_book_match(
             slot_id=data.slot_id,
             title_federation_id=side,
         )
+        if data.stakes:
+            stakes_service.attach(db, db.get(MatchDB, seg.match_id), data.stakes)
+        if data.interference:
+            interference_service.attach(db, db.get(MatchDB, seg.match_id), side or show.federation_id,
+                                        data.interference.helper_id, data.interference.helps_id)
+        if data.unify_championship_id:
+            unification_service.attach(db, db.get(MatchDB, seg.match_id), data.unify_championship_id)
+        if data.kickoff:
+            kickoff_service.mark(db, show, seg)
+        if data.referee_id:
+            referee_service.assign(db, db.get(MatchDB, seg.match_id), side or show.federation_id, data.referee_id)
         if joint:
             seg.booked_by_federation_id = side
         db.commit()
@@ -379,6 +397,27 @@ def api_book_match(
         return ShowSegmentResponse.model_validate(seg)
     except ValueError as e:
         _handle_value_error(e)
+
+
+@router.post("/shows/{show_id}/copy-last-card")
+def api_copy_last_card(
+    show_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """Book the promotion's last played card again on this show, skipping what can't be rebooked."""
+    from game_service import card_copy_service
+
+    show = _get_show_or_404(db, show_id)
+    side = _booking_side(db, current_user.user_id, show)
+    if side != show.federation_id or promoter_deal_service.joint_deal(db, show.id) is not None:
+        raise HTTPException(status_code=409, detail="Copying a card works on your own shows, not joint ones.")
+    try:
+        report = card_copy_service.copy_last(db, show)
+    except card_copy_service.CopyError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    db.commit()
+    return report
 
 
 # ---------------------------------------------------------------------------
@@ -439,6 +478,7 @@ def api_book_angle(
             seg = svc_book_angle_segment(
                 db, show_id, data.kind, data.wrestler_id, data.target_wrestler_id,
                 description=data.description, booked_by_federation_id=side if joint else None,
+                ends=data.ends,
             )
         db.commit()
         db.refresh(seg)
