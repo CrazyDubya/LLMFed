@@ -1,0 +1,1 @@
+- **Retired titles**: retiring a title in the Workshop now ends the champion's reign in the history as "retired" and notes the day. The Titles tab lists retired titles with their last champion, and Bring back returns one vacant, continuing the same lineage.

@@ -14,7 +14,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any
 
-from core_engine import match_rules, match_story
+from core_engine import match_rules, match_story, referees
 
 from core_engine.match_constants import (
     # Momentum thresholds
@@ -27,7 +27,8 @@ from core_engine.match_constants import (
     BOTCH_DIFFICULTY_FACTOR, BOTCH_AERIAL_BONUS, BOTCH_MAX_CHANCE,
     BOTCH_MINOR_THRESHOLD, BOTCH_BAD_THRESHOLD,
     REVERSAL_BASE_CHANCE_DIVISOR, REVERSAL_DAMAGE_MULTIPLIER,
-    INTERFERENCE_CATCH_CHANCE, INTERFERENCE_DQ_CHANCE,
+    INTERFERENCE_CATCH_CHANCE, INTERFERENCE_DQ_CHANCE, BOOKED_INTERFERENCE_CATCH_CHANCE,
+    BOOKED_INTERFERENCE_DAMAGE, BOOKED_INTERFERENCE_MOMENTUM,
     INTERFERENCE_MAX_CHANCE, INTERFERENCE_DAMAGE,
     INTERFERENCE_MOMENTUM_LOSS, INTERFERENCE_MOMENTUM_GAIN,
     NEAR_FALL_CHANCE, NEAR_FALL_HEALTH_THRESHOLD, MULTI_NEAR_FALL_CHANCE,
@@ -120,6 +121,7 @@ class MatchSpot:
     was_reversed: bool = False
     reversal_move: Optional[str] = None
     is_finisher: bool = False
+    is_signature: bool = False
     is_near_fall: bool = False
     is_finish: bool = False
     finish_type: Optional[str] = None  # pinfall, submission, count_out, disqualification
@@ -141,6 +143,7 @@ class ManagerContext:
     interference_skill: int = 50
     cunning: int = 50
     specialization: str = "all_around"
+    booked: bool = False  # a run-in the promoter booked (game_service.interference_service): it always happens
 
 
 @dataclass
@@ -186,7 +189,8 @@ class MatchSimulator:
                  stipulation: str = None, managers: List[ManagerContext] = None,
                  rivalry_heat: int = 0, show_momentum: int = 50,
                  venue_capacity: int = None, match_type: str = None,
-                 title_prestige: int = None, story_stakes: str = None):
+                 title_prestige: int = None, story_stakes: str = None,
+                 referee_trait: str = None):
         self.planned_winner_id = planned_winner_id
         self.title_prestige = title_prestige  # the belt's prestige, for title matches
         self.match_type = match_type
@@ -207,6 +211,8 @@ class MatchSimulator:
         self._trust_penalty = 0.0  # Set by caller from relationship trust_level
         self._teams: Dict[str, Any] = {}
         self.story_stakes = story_stakes  # "blowoff", "feud" or None (core_engine.match_story)
+        self.referee_trait = referee_trait  # core_engine.referees: strict, lenient, slow_count or None
+        self._ref = referees.multipliers(referee_trait)
         self._story_cast = None
         self._story_target = None
 
@@ -227,6 +233,9 @@ class MatchSimulator:
         if self.match_type == "elimination_chamber" and len(participants) >= 3:
             from core_engine import big_matches
             return big_matches.elimination_chamber(self, participants)
+        if self.match_type == "gauntlet" and len(participants) >= 3:
+            from core_engine import big_matches
+            return big_matches.gauntlet(self, participants)
 
         # Detect tag match: 4+ participants with team assignments
         teams = set(p.team for p in participants if p.team is not None)
@@ -280,7 +289,7 @@ class MatchSimulator:
                     self.spots.append(finish_spot)
                     return self._build_result(finish_spot, attacker, defender, participants)
 
-            if self.tick > target_length * 0.6 and random.random() < NEAR_FALL_CHANCE:
+            if self.tick > target_length * 0.6 and random.random() < referees.scaled(NEAR_FALL_CHANCE, self._ref["near_fall"]):
                 near_fall = self._near_fall(attacker, defender)
                 if near_fall:
                     self.spots.append(near_fall)
@@ -362,7 +371,7 @@ class MatchSimulator:
                         self.spots.append(elim_spot)
 
             # Near-falls add drama
-            if self.tick > target_length * 0.5 and random.random() < MULTI_NEAR_FALL_CHANCE:
+            if self.tick > target_length * 0.5 and random.random() < referees.scaled(MULTI_NEAR_FALL_CHANCE, self._ref["near_fall"]):
                 near_fall = self._near_fall(attacker, defender)
                 if near_fall:
                     self.spots.append(near_fall)
@@ -461,7 +470,7 @@ class MatchSimulator:
                     self.spots.append(finish_spot)
                     return self._build_result(finish_spot, attacker, defender, participants)
 
-            if self.tick > target_length * 0.6 and random.random() < NEAR_FALL_CHANCE:
+            if self.tick > target_length * 0.6 and random.random() < referees.scaled(NEAR_FALL_CHANCE, self._ref["near_fall"]):
                 near_fall = self._near_fall(attacker, defender)
                 if near_fall:
                     self.spots.append(near_fall)
@@ -561,6 +570,7 @@ class MatchSimulator:
                 move_name=sig_name,
                 move_type=sig_type,
                 damage=damage,
+                is_signature=True,
                 description=f"{attacker.name} hits the {sig_name}! Signature move!",
                 crowd_reaction="The crowd erupts for the signature move!",
                 heat_change=random.randint(3, 6),
@@ -1030,7 +1040,7 @@ class MatchSimulator:
             base_chance = mgr.interference_skill / 100.0
             cunning_bonus = mgr.cunning / 200.0
             chance = base_chance * 0.4 + cunning_bonus * 0.2 + 0.05
-            chance = min(INTERFERENCE_MAX_CHANCE, chance)
+            chance = 1.0 if mgr.booked else min(INTERFERENCE_MAX_CHANCE, chance)
 
             if random.random() > chance:
                 continue
@@ -1038,10 +1048,11 @@ class MatchSimulator:
             self._interference_happened = True
 
             # Did they get caught?
-            caught = random.random() < INTERFERENCE_CATCH_CHANCE
+            catch = BOOKED_INTERFERENCE_CATCH_CHANCE if mgr.booked else INTERFERENCE_CATCH_CHANCE
+            caught = random.random() < referees.scaled(catch, self._ref["catch"])
             if caught:
                 # DQ finish — defender wins by disqualification
-                if match_rules.allows(self.match_type, "disqualification") and random.random() < INTERFERENCE_DQ_CHANCE:
+                if match_rules.allows(self.match_type, "disqualification") and random.random() < referees.scaled(INTERFERENCE_DQ_CHANCE, self._ref["dq"]):
                     self._dq_triggered = True
                     desc = random.choice(INTERFERENCE_CAUGHT).format(
                         mgr=mgr.manager_name, attacker=attacker.name,
@@ -1056,6 +1067,17 @@ class MatchSimulator:
                         crowd_reaction="The crowd is furious!",
                         heat_change=-5,
                         description=desc,
+                    )
+                elif mgr.booked:
+                    return MatchSpot(
+                        tick=self.tick, attacker_id=attacker.wrestler_id,
+                        defender_id=defender.wrestler_id,
+                        move_name="Ejected",
+                        move_type="interference", damage=0,
+                        crowd_reaction="The referee throws them out!",
+                        heat_change=2,
+                        description=(f"{mgr.manager_name} runs in to help {attacker.name}, but the referee sees it "
+                                     f"and throws {mgr.manager_name} out of ringside!"),
                     )
                 else:
                     # Caught but only warned/ejected
@@ -1077,14 +1099,20 @@ class MatchSimulator:
                     mgr=mgr.manager_name, attacker=attacker.name,
                     defender=defender.name
                 )
-                defender.health -= INTERFERENCE_DAMAGE
-                self._update_momentum(defender, -INTERFERENCE_MOMENTUM_LOSS)
-                self._update_momentum(attacker, INTERFERENCE_MOMENTUM_GAIN)
+                damage = BOOKED_INTERFERENCE_DAMAGE if mgr.booked else INTERFERENCE_DAMAGE
+                defender.health -= damage
+                self._update_momentum(defender, -(BOOKED_INTERFERENCE_MOMENTUM if mgr.booked
+                                                  else INTERFERENCE_MOMENTUM_LOSS))
+                self._update_momentum(attacker, BOOKED_INTERFERENCE_MOMENTUM if mgr.booked
+                                      else INTERFERENCE_MOMENTUM_GAIN)
+                if mgr.booked:
+                    desc = (f"{mgr.manager_name} runs in behind the referee's back and lays out {defender.name}! "
+                            f"{attacker.name} takes over.")
                 return MatchSpot(
                     tick=self.tick, attacker_id=attacker.wrestler_id,
                     defender_id=defender.wrestler_id,
-                    move_name="Manager Interference",
-                    move_type="interference", damage=INTERFERENCE_DAMAGE,
+                    move_name="Run-in" if mgr.booked else "Manager Interference",
+                    move_type="interference", damage=damage,
                     crowd_reaction="The crowd boos the cheating!",
                     heat_change=-3 if attacker.alignment == "heel" else 2,
                     description=desc,

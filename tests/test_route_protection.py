@@ -32,7 +32,7 @@ from models.core_models import UserDB, WorldSpectatorDB
 from models.db_models import Base
 from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, PlayerActionDB, PromoterDealDB,
-    WorldDB,
+    MentorshipDB, TagTeamDB, WorldDB,
 )
 
 OWNER, OUTSIDER = "owner-user", "outsider-user"
@@ -48,21 +48,26 @@ OPEN_ON_PURPOSE: Dict[Tuple[str, str], str] = {}
 # scouting shortlist, audience) are for its own players and are not listed here.
 SPECTATOR_READS = {
     ("GET", "/game/worlds/{world_id}/promotion-war"),
+    ("GET", "/game/worlds/{world_id}/monthly-summary"),  # public results, title changes and signings
     ("GET", "/game/analytics/world/{world_id}/head-to-head"),
     ("GET", "/game/analytics/world/{world_id}/leaderboard"),
     ("GET", "/game/analytics/world/{world_id}/match-quality"),
     ("GET", "/game/analytics/world/{world_id}/summary"),
     ("GET", "/game/analytics/world/{world_id}/wrestler/{wrestler_id}"),
     ("GET", "/game/championships/{championship_id}/history"),
+    ("GET", "/game/championships/{championship_id}/lineage"),  # history across unifications
     ("GET", "/game/championships/{championship_id}/page"),
     ("GET", "/game/federations/{federation_id}"),
     ("GET", "/game/federations/{federation_id}/championships"),
+    ("GET", "/game/federations/{federation_id}/championships/retired"),  # retired titles, like title histories
     ("GET", "/game/federations/{federation_id}/roster"),
+    ("GET", "/game/federations/{federation_id}/form"),  # public results beside the roster
     ("GET", "/game/federations/{federation_id}/shows"),
     ("GET", "/game/matches/{match_id}"),
     ("GET", "/game/matches/{match_id}/play-by-play"),
     ("GET", "/game/shows/{show_id}/card"),
     ("GET", "/game/shows/{show_id}/page"),
+    ("GET", "/game/shows/{show_id}/results-sheet"),  # the show page written out as text
     ("GET", "/game/stables/{stable_id}"),
     ("GET", "/game/storylines/{storyline_id}/story"),
     ("GET", "/game/worlds/{world_id}"),
@@ -256,7 +261,15 @@ def _seed(w: World) -> None:
             terms={"give_wrestler_ids": [], "get_wrestler_ids": [], "cash": 0, "salaries": {}},
             proposed_on=today, respond_by=today)
         db.add(deal)
+        team = TagTeamDB(world_id=wid, name="Protection Test Team", wrestler1_id=wrestlers[1],
+                         wrestler2_id=wrestlers[2], is_active=True)
+        db.add(team)
+        mentorship = MentorshipDB(world_id=wid, federation_id=fid, mentor_id=wrestlers[1],
+                                  protege_id=wrestlers[2], started_date=today, is_active=True)
+        db.add(mentorship)
         db.commit()
+        ids["team_id"] = team.id
+        ids["mentorship_id"] = mentorship.id
         ids["intent_id"] = intent.id
         ids["renewal_id"] = renewal.id
         ids["deal_id"] = deal.id
@@ -373,6 +386,12 @@ def _seed(w: World) -> None:
         db.add(dream)
         db.flush()
         ids["dream_id"] = dream.id
+        from models.game_models import DebutVignetteDB
+        vignette = DebutVignetteDB(world_id=wid, federation_id=fid, wrestler_id=ids["wrestlers"][2],
+                                   started_on=today, weeks=2)
+        db.add(vignette)
+        db.flush()
+        ids["vignette_id"] = vignette.id
     ids["bot_token"] = bot["token"]
 
     invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)
