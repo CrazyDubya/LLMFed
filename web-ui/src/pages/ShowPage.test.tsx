@@ -76,6 +76,17 @@ it('keeps an upcoming show to its card', async () => {
   expect(screen.getByText('ALSO ON THE CARD')).toBeTruthy();
 });
 
+it('shows what was on the line and what it did', async () => {
+  vi.spyOn(api, 'getShowPage').mockResolvedValue({
+    ...played,
+    segments: [{ ...played.segments[0], stakes: 'Loser Leaves Town',
+      stakes_result: 'Dax lost to Cole and has to leave town until 2027-11-01.' }],
+  });
+  renderAt('/show/s1/page');
+  expect((await screen.findByTestId('segment-stakes')).textContent).toBe('On the line: Loser Leaves Town');
+  expect(screen.getByText('Dax lost to Cole and has to leave town until 2027-11-01.')).toBeTruthy();
+});
+
 it('lists a title lineage', async () => {
   const title: TitlePageData = {
     championship_id: 't1', world_id: 'w1', name: 'World Title', federation: 'Pro Wrestling World', prestige: 80,
@@ -178,3 +189,17 @@ it('renders full storytelling on a completed show page and hides spoilers on an 
   expect(screen.queryByRole('region', { name: 'House show report' })).toBeNull();
 });
 
+it('saves the results as a text file once the show has run', async () => {
+  vi.spyOn(api, 'getShowPage').mockResolvedValue(played);
+  const sheet = vi.spyOn(api, 'getResultsSheet').mockResolvedValue('Fall Brawl\n');
+  const names: string[] = [];
+  vi.stubGlobal('URL', { ...URL, createObjectURL: () => 'blob:x', revokeObjectURL: () => undefined });
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    names.push(this.download);
+  });
+  renderAt('/show/s1/page');
+  fireEvent.click(await screen.findByRole('button', { name: 'Results as text' }));
+  await vi.waitFor(() => expect(names).toEqual(['fall-brawl-results.txt']));
+  expect(sheet).toHaveBeenCalledWith('s1');
+  vi.unstubAllGlobals();
+});

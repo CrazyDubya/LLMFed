@@ -69,6 +69,9 @@ def show_page(db: Session, show: ShowDB) -> Dict:
             "names": [names.get(p.wrestler_id, "Unknown") for p in parts.get(m.id, [])] if m else [],
         }
         winner_name = None
+        stakes = (m.notes or {}).get("stakes") if m is not None and isinstance(m.notes, dict) else None
+        if isinstance(stakes, dict):
+            row["stakes"] = stakes.get("label")
         if played:
             row["rating"] = (m.match_rating if m else seg.rating)
             if m:
@@ -76,6 +79,8 @@ def show_page(db: Session, show: ShowDB) -> Dict:
                 row["winners"] = winners
                 row["finish"] = m.finish_description
                 winner_name = names.get(m.winner_id) if m.winner_id else (winners[0] if winners else None)
+                if isinstance(stakes, dict) and stakes.get("result"):
+                    row["stakes_result"] = stakes["result"]
         row.update(show_storytelling.segment_storytelling(
             seg, m, completed=played, winner_name=winner_name, fan_mix=fan_mix,
         ))
