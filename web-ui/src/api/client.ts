@@ -299,6 +299,16 @@ export interface TagRankings {
     contender_team_id: string | null; contender_team: string | null }[];
 }
 
+export interface RepackageResult {
+  wrestler_id: string;
+  old_name: string;
+  name: string;
+  alignment: string;
+  archetype: string;
+  popularity_before: number;
+  popularity: number;
+}
+
 export interface RatingsPoint {
   show_id: string;
   date: string;
@@ -2981,6 +2991,10 @@ export const api = {
 
   getTagRankings: (federationId: string, signal?: AbortSignal) =>
     request<TagRankings>(`/federations/${encodeURIComponent(federationId)}/tag-rankings`, { signal }),
+
+  repackageWrestler: (federationId: string, wrestlerId: string, body: { name?: string; alignment: string; archetype?: string }) =>
+    request<RepackageResult>(`/federations/${encodeURIComponent(federationId)}/wrestlers/${encodeURIComponent(wrestlerId)}/repackage`,
+      { method: 'POST', body: JSON.stringify(body) }),
 
   getRatingsHistory: (federationId: string, signal?: AbortSignal) =>
     request<RatingsHistory>(`/federations/${encodeURIComponent(federationId)}/ratings-history`, { signal }),
