@@ -1267,6 +1267,10 @@ class WorldTicker:
             update_locker_room_dynamics(self.db, fed, game_date)
             if fed.is_npc:
                 auto_assign_mentors(self.db, fed, game_date)
+            from game_service import mentorship_service
+            mentorship_service.weekly(
+                self.db, fed, game_date,
+                notify=lambda line, fid=fed.id: self._private_event(line, federation_ids=[fid]))
 
         conditioning_data = load_conditioning_data(self.db, self.world.id, game_date)
         for w in wrestlers:

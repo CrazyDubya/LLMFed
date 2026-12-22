@@ -1,0 +1,1 @@
+- **Mentorship**: promoters pair a veteran with a rookie on the roster screen; the rookie gains a point of psychology each week up to five below the mentor (never above 80), then graduates.
