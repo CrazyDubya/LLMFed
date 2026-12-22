@@ -1275,3 +1275,37 @@ it('scouts a shortlisted free agent and shows the narrower ranges', async () => 
   fireEvent.click(region.getByRole('button', { name: 'Scout Nova Reyes' }));
   await vi.waitFor(() => expect(region.getByTestId('scouting-report').textContent).toContain('Ring 55-75'));
 });
+
+it('lets two wrestlers shake hands after their feud ends', async () => {
+  let shook = false;
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === '/game/federations/hs-fed/storylines/feud/handshake' && options?.method === 'POST') {
+      shook = true;
+      return Response.json({ storyline_id: 'feud', date: '2026-01-01', until: '2026-03-02', wrestlers: [] });
+    }
+    if (path.startsWith('/game/worlds/hs-world/storylines')) {
+      return Response.json([{
+        id: 'feud', name: 'Ace vs Brute', storyline_type: 'feud', status: 'resolved', heat: 80,
+        resolution: 'Ace beat Brute to end it', end_date: '2026-01-01', participants: [],
+        handshake: shook ? { date: '2026-01-01', until: '2026-03-02' } : null,
+        handshake_until: shook ? null : '2026-01-15',
+      }]);
+    }
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'hs-user', username: 'promoter' },
+      '/game/worlds/hs-world': { current_game_date: '2026-01-01' },
+      '/game/federations/hs-fed': { name: 'Summit Wrestling' },
+    };
+    return Response.json(responses[path] ?? (path.endsWith('/audience') ? { current: null, shows: [] } : []));
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'hs-world', federationId: 'hs-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter/storylines');
+  render(<App />);
+  expect(await screen.findByText(/won't feud again for 60 days/)).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Shake hands' }));
+  expect((await screen.findByTestId('storyline-handshake')).textContent)
+    .toBe('They shook hands on 2026-01-01. No new feud between them until 2026-03-02.');
+  expect(screen.queryByRole('button', { name: 'Shake hands' })).toBeNull();
+});

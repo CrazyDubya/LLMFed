@@ -697,6 +697,10 @@ class StorylineResponse(BaseModel):
     end_date: Optional[str] = None
     resolution: Optional[str] = None
     blowoff: Optional[Dict[str, Any]] = None
+    # The respect handshake after the blowoff, if any: {date, until} (game_service.respect_service).
+    handshake: Optional[Dict[str, Any]] = None
+    # The last day a handshake can still follow the blowoff, while one can.
+    handshake_until: Optional[str] = None
     participants: List[Dict[str, Any]] = []
 
     model_config = ConfigDict(from_attributes=True)
