@@ -477,6 +477,13 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
     except Exception as e:
         logger.warning("Milestones failed for show %s: %s", show.id, e)
 
+    # A referee's bad call is followed up once: a press item and, one-on-one, a rematch feud.
+    try:
+        from game_service import controversy_service
+        events.extend(controversy_service.on_show(db, show, fed, segments))
+    except Exception as e:
+        logger.warning("Controversy follow-up failed for show %s: %s", show.id, e)
+
     # Generate news from show results
     try:
         news_svc = _get_news_service()
