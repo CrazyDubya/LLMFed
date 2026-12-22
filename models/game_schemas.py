@@ -603,7 +603,8 @@ class MatchBooking(BaseModel):
             "For handicap, list three or four: the first works alone against the rest. "
             "i_quit and last_man_standing take two, six_way six and eight_way eight. "
             "war_games takes six, eight or ten: the first half is one team, the second half the other. "
-            "elimination_chamber takes six: the first two start, the rest come out of the pods in order."
+            "elimination_chamber takes six: the first two start, the rest come out of the pods in order. "
+            "gauntlet takes three to six: the first faces the rest one at a time, in the order listed."
         ),
     )
     planned_winner_id: Optional[str] = None  # Promoter's planned finish
