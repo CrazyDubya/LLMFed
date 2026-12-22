@@ -585,6 +585,11 @@ class VenueMarketResponse(BaseModel):
 # Match Booking
 # ---------------------------------------------------------------------------
 
+class InterferenceBooking(BaseModel):
+    helper_id: str
+    helps_id: str
+
+
 class MatchBooking(BaseModel):
     match_type: MatchType = Field(default=MatchType.SINGLES)
     stipulation: Optional[str] = None
@@ -606,6 +611,10 @@ class MatchBooking(BaseModel):
     planned_duration_minutes: int = Field(default=15, ge=5, le=60)
     segment_position: Optional[int] = None
     slot_id: Optional[str] = None
+    # Loser leaves town, career against career or hair against hair (game_service.stakes_service).
+    stakes: Optional[Literal["loser_leaves_town", "career", "hair"]] = None
+    # A run-in for one side of a singles match (game_service.interference_service).
+    interference: Optional[InterferenceBooking] = None
 
 
 class SegmentBooking(BaseModel):
@@ -806,7 +815,7 @@ class ShowSegmentResponse(BaseModel):
     promo_turn_alignment: Optional[str] = None
     promo_turn_result: Optional[str] = None
     booked_by_federation_id: Optional[str] = None
-    angle_kind: Optional[str] = None  # backstage, interview or attack
+    angle_kind: Optional[str] = None  # backstage, interview, attack or betrayal
     # A surprise debut, return or legend. Hidden (with the cast) from anyone who can't book the show.
     surprise_type: Optional[str] = None
     surprise_leaked: Optional[bool] = None
@@ -816,7 +825,7 @@ class ShowSegmentResponse(BaseModel):
 
 
 class AngleBookingRequest(BaseModel):
-    kind: Literal["backstage", "interview", "attack"]
+    kind: Literal["backstage", "interview", "attack", "betrayal"]
     wrestler_id: str
     target_wrestler_id: Optional[str] = None
     description: Optional[str] = Field(default=None, max_length=300)

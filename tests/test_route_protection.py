@@ -58,11 +58,13 @@ SPECTATOR_READS = {
     ("GET", "/game/federations/{federation_id}"),
     ("GET", "/game/federations/{federation_id}/championships"),
     ("GET", "/game/federations/{federation_id}/roster"),
+    ("GET", "/game/federations/{federation_id}/form"),  # public results beside the roster
     ("GET", "/game/federations/{federation_id}/shows"),
     ("GET", "/game/matches/{match_id}"),
     ("GET", "/game/matches/{match_id}/play-by-play"),
     ("GET", "/game/shows/{show_id}/card"),
     ("GET", "/game/shows/{show_id}/page"),
+    ("GET", "/game/shows/{show_id}/results-sheet"),  # the show page written out as text
     ("GET", "/game/stables/{stable_id}"),
     ("GET", "/game/storylines/{storyline_id}/story"),
     ("GET", "/game/worlds/{world_id}"),
@@ -372,6 +374,12 @@ def _seed(w: World) -> None:
         db.add(dream)
         db.flush()
         ids["dream_id"] = dream.id
+        from models.game_models import DebutVignetteDB
+        vignette = DebutVignetteDB(world_id=wid, federation_id=fid, wrestler_id=ids["wrestlers"][2],
+                                   started_on=today, weeks=2)
+        db.add(vignette)
+        db.flush()
+        ids["vignette_id"] = vignette.id
     ids["bot_token"] = bot["token"]
 
     invite = w.ok(c.post(f"/game/worlds/{wid}/invites", json={}), 201)

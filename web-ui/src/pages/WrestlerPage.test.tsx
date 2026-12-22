@@ -17,7 +17,7 @@ afterEach(() => {
 
 const ace: WrestlerPageData = {
   wrestler_id: 'ace', world_id: 'w1', name: 'Ace', alignment: 'face', popularity: 72, hometown: 'Reno',
-  federation: 'PWW', is_injured: false, finisher: 'Ace Driver', is_hall_of_famer: false,
+  federation: 'PWW', is_injured: false, finisher: 'Ace Driver', signatures: ['Ace Cutter', 'Big Boot'], is_hall_of_famer: false,
   record: { matches: 4, wins: 3, losses: 1, draws: 0, win_rate: 0.75, avg_rating: 3.25,
     current_streak: { kind: 'loss', count: 1 }, longest_win_streak: 3 },
   titles: [{ championship_id: 't1', title: 'World Title', reign_start: '2026-01-01', reign_end: '2026-02-22',
@@ -69,6 +69,7 @@ it('shows a wrestler\'s record, titles, best matches, rivals and allies', async 
   expect(screen.getByRole('link', { name: 'Cole' }).getAttribute('href')).toBe('/wrestlers/cole');
   expect(screen.getByRole('link', { name: 'Bad Blood' }).getAttribute('href')).toMatch(/^\/feuds\//);
   expect(screen.getByText(/with Brute/)).toBeTruthy();
+  expect(screen.getByTestId('signature-moves').textContent).toBe('Signature moves: Ace Cutter, Big Boot');
 });
 
 it('says so when a wrestler has no matches yet', async () => {

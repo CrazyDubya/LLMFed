@@ -206,7 +206,8 @@ it('sends one removal request and refreshes only the card once it succeeds', asy
   expect(cardRequests()).toHaveLength(1);
   await act(async () => finishRemoval());
   expect(cardRequests()).toHaveLength(2);
-  expect(fetchMock.mock.calls.filter(([path]) => path.startsWith('/game/federations/'))).toHaveLength(2);
+  expect(fetchMock.mock.calls.filter(([path]) => path.startsWith('/game/federations/') && !path.endsWith('/form'))).toHaveLength(2);
+  expect(fetchMock.mock.calls.filter(([path]) => path === '/game/federations/fed/form')).toHaveLength(1);
   expect(screen.queryByText('Main event bout')).toBeNull();
   expect(removePromo.disabled).toBe(false);
 });
@@ -285,7 +286,8 @@ it.each([
 
   await send('tick', '2026-01-04');
   expect(getCard).toHaveBeenCalledTimes(3);
-  expect(fetchMock.mock.calls.map(([path]) => path).filter(path => path.startsWith('/game/federations/fed/'))).toEqual([
+  // The form guide is read once with the page, not with the booking lists.
+  expect(fetchMock.mock.calls.map(([path]) => path).filter(path => path.startsWith('/game/federations/fed/') && !path.endsWith('/form'))).toEqual([
     '/game/federations/fed/roster',
     '/game/federations/fed/championships',
   ]);
@@ -372,6 +374,9 @@ it('books an attack, which needs a target, through the angle route', async () =>
   render(<App />);
 
   fireEvent.click(await screen.findByRole('button', { name: '+ Add Promo Segment' }));
+  fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'betrayal' } });
+  expect(screen.getByLabelText('Turns on the group')).toBeTruthy();
+  expect(screen.getByLabelText('Stablemate they turn on')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'attack' } });
   expect(screen.queryByLabelText('Booked promo turn (NPCs only)')).toBeNull();
   fireEvent.change(screen.getByLabelText('Attacker'), { target: { value: 'a' } });
@@ -702,4 +707,36 @@ it('lets the guest of a joint supershow book and remove only their own half', as
 
   fireEvent.click(screen.getByRole('button', { name: 'Remove Atlas vs Blaze' }));
   await waitFor(() => expect(removeSegment).toHaveBeenCalledTimes(1));
+});
+
+it('books a run-in for one side of a singles match', async () => {
+  const wrestlers = [
+    { id: 'a', name: 'First Wrestler' },
+    { id: 'b', name: 'Second Wrestler' },
+    { id: 'c', name: 'Third Wrestler' },
+  ];
+  const bookMatch = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options: RequestInit) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'user', username: 'promoter' },
+      '/game/shows/show/card': { show: { name: 'Test Show' }, segments: [] },
+      '/game/federations/fed/roster': wrestlers,
+      '/game/federations/fed/championships': [],
+    };
+    if (path === '/game/shows/show/matches') bookMatch(JSON.parse(options.body as string));
+    return Response.json(responses[path] ?? {});
+  }));
+  Object.entries({ token: 'test-token', worldId: 'world', federationId: 'fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/show/show/book');
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('button', { name: /First Wrestler/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Second Wrestler/ }));
+  fireEvent.change(screen.getByLabelText('Run-in (optional)'), { target: { value: 'c' } });
+  fireEvent.change(screen.getByLabelText('To help'), { target: { value: 'b' } });
+  expect(screen.getByText(/catches a run-in about one time in four/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /Book Match/ }));
+  await screen.findByRole('button', { name: 'Book Match (0 wrestlers)' });
+  expect(bookMatch.mock.calls[0][0].interference).toEqual({ helper_id: 'c', helps_id: 'b' });
 });
