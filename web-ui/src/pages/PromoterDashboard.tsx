@@ -40,6 +40,7 @@ import BusinessOfficePanel from '../components/BusinessOfficePanel';
 import OwnerTargetsPanel from '../components/OwnerTargetsPanel';
 import DebutVignettesPanel from '../components/DebutVignettesPanel';
 import RepackagePanel from '../components/RepackagePanel';
+import FeudTemplatePanel from '../components/FeudTemplatePanel';
 import AchievementsPanel from '../components/AchievementsPanel';
 import FollowingPanel from '../components/FollowingPanel';
 import MerchPanel from '../components/MerchPanel';
@@ -498,6 +499,7 @@ export default function PromoterDashboard() {
                 className="px-4 py-2 bg-amber-700 hover:bg-amber-600 text-white rounded text-sm"
               >{showStorylineForm ? 'Cancel' : 'Start Storyline'}</button>
             </div>
+            {federationId && <FeudTemplatePanel federationId={federationId} roster={roster} onStarted={loadData} />}
             {showStorylineForm && (
               <div className="bg-panel rounded-lg border border-amber-800/50 p-5">
                 <h3 className="text-amber-300 font-semibold mb-4">Start New Storyline</h3>

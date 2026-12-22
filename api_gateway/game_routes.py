@@ -62,6 +62,7 @@ from api_gateway.routes.follow_routes import router as follow_router
 from api_gateway.routes.form_routes import router as form_router
 from api_gateway.routes.ratings_history_routes import router as ratings_history_router
 from api_gateway.routes.repackage_routes import router as repackage_router
+from api_gateway.routes.feud_template_routes import router as feud_template_router
 
 router = APIRouter()
 
@@ -114,6 +115,7 @@ router.include_router(follow_router)
 router.include_router(form_router)
 router.include_router(ratings_history_router)
 router.include_router(repackage_router)
+router.include_router(feud_template_router)
 router.include_router(business_router)
 router.include_router(assistant_router)
 router.include_router(briefcase_router)
