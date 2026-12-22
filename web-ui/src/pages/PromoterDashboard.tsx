@@ -13,6 +13,7 @@ import SchedulerControls from '../components/SchedulerControls';
 import CheckpointsPanel from '../components/CheckpointsPanel';
 import LLMPanel from '../components/LLMPanel';
 import MultiplayerPanel from '../components/MultiplayerPanel';
+import LeagueTablePanel from '../components/LeagueTablePanel';
 import LeaguePanel from '../components/LeaguePanel';
 import BotSeatsPanel from '../components/BotSeatsPanel';
 import ScenarioPanel from '../components/ScenarioPanel';
@@ -745,6 +746,7 @@ export default function PromoterDashboard() {
               <HistoryPanel worldId={worldId} />
               <MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={setTurn} />
               <LeaguePanel worldId={worldId} dayKey={worldData?.current_game_date} />
+              <LeagueTablePanel worldId={worldId} dayKey={worldData?.current_game_date} />
               <BotSeatsPanel worldId={worldId} />
               <RivalsPanel worldId={worldId} dayKey={worldData?.current_game_date} />
               <PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} />

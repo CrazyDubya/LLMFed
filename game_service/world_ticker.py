@@ -1228,6 +1228,13 @@ class WorldTicker:
 
         if game_date.endswith("-12-31"):
             self._generate_year_end_summary(game_date)
+            from game_service import league_season_service
+            try:
+                crowned = league_season_service.tick(self.db, self.world, game_date, self._log_event)
+                if crowned:
+                    self.events.append(f"LEAGUE CHAMPION: {crowned['name']}")
+            except Exception as e:
+                logger.warning("League season failed for world %s: %s", self.world.id, e)
 
     def _lifecycle_weekly(self, game_date: str):
         """Thursdays: goals, locker room dynamics, mentors, conditioning."""
