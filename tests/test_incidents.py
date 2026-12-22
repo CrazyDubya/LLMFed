@@ -251,7 +251,11 @@ def test_a_refusal_keeps_them_apart_until_its_settled(db):
     incidents.check_booking(db, "home", ["home0", "home1"])
 
 
-def test_left_a_week_it_is_ignored_and_the_room_notices(db):
+def test_left_a_week_it_is_ignored_and_the_room_notices(db, monkeypatch):
+    # The same tick may roll a brand-new incident, whose morale hit would land on this roster;
+    # switch that roll off so the test only measures what the ignored one costs.
+    monkeypatch.setattr(incidents, "BASE_CHANCE", 0.0)
+    monkeypatch.setattr(incidents, "MAX_CHANCE", 0.0)
     _roster(db, "home", 3)
     row = _incident(db, on="2026-03-20")
     feed = Feed()
