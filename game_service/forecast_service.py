@@ -23,6 +23,7 @@ from typing import Any, Dict, List
 
 from sqlalchemy.orm import Session
 
+from core_engine import crowd
 from core_engine.match_db_integration import _build_stat_modifiers
 from core_engine.match_engine import MatchParticipantState, MatchSimulator
 from game_service import business_office, house_shows, rng
@@ -101,7 +102,8 @@ def _match_forecast(db: Session, show: ShowDB, seg: ShowSegmentDB, match: MatchD
         if ids else {}
     base = {"segment_id": seg.id, "match_id": match.id, "position": seg.position, "match_type": match.match_type,
             "is_title_match": bool(match.is_title_match), "wrestlers": [names.get(i, "?") for i in ids],
-            "main_event": main_event}
+            "main_event": main_event,
+            "decider": len(ids) == 2 and crowd.is_decider(crowd.series_tally(db, match, ids))}
     if len(_states(wrestlers, stats, parts)) < 2:
         return {**base, "rating": None, "reason": "Needs two wrestlers with stats."}
 

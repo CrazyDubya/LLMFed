@@ -55,6 +55,7 @@ export default function ForecastPanel({ showId, cardKey }: ForecastPanelProps) {
             {forecast.matches.map(match => (
               <li key={match.segment_id} data-testid="forecast-match" className="flex flex-wrap gap-x-2">
                 <span className="text-gray-200">{match.wrestlers.join(' vs ')}</span>
+                {match.decider && <span className="text-xs text-amber-300" data-testid="forecast-decider">decider: one win each</span>}
                 {match.rating ? (
                   <span className="text-gray-400">{rangeText(match.rating, stars)} stars</span>
                 ) : <span className="text-gray-500">{match.reason}</span>}
