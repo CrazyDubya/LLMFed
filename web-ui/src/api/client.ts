@@ -496,6 +496,7 @@ export interface MatchForecast {
   is_title_match: boolean;
   wrestlers: string[];
   main_event: boolean;
+  decider?: boolean;
   rating: ForecastRange | null;
   reason?: string;
   planned_winner?: string | null;

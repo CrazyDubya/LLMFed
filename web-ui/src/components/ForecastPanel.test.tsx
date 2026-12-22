@@ -13,7 +13,7 @@ const forecast: CardForecast = {
   show_id: 's', name: 'Monday Brawl', show_type: 'weekly', game_date: '2026-06-02', house_show: false,
   matches: [
     { segment_id: 'g1', match_id: 'm1', position: 1, match_type: 'singles', is_title_match: false,
-      wrestlers: ['Cole', 'Dax'], main_event: false, rating: { low: 1.8, mid: 2.2, high: 2.6 },
+      wrestlers: ['Cole', 'Dax'], main_event: false, decider: true, rating: { low: 1.8, mid: 2.2, high: 2.6 },
       planned_winner: null, likely_winner: 'Cole', likely_winner_share: 0.6 },
     { segment_id: 'g2', match_id: 'm2', position: 2, match_type: 'singles', is_title_match: true,
       wrestlers: ['Ace', 'Brute'], main_event: true, rating: { low: 3.4, mid: 3.9, high: 4.3 },
@@ -37,6 +37,8 @@ it('forecasts on request and shows each match, the show and the money', async ()
   expect(rows[0].textContent).toContain('Cole vs Dax');
   expect(rows[0].textContent).toContain('2.2 (1.8 to 2.6) stars');
   expect(rows[0].textContent).toContain('Cole wins 60% of runs');
+  expect(rows[0].textContent).toContain('decider: one win each');
+  expect(rows[1].textContent).not.toContain('decider');
   expect(rows[1].textContent).toContain('planned: Ace');
   expect(rows[2].textContent).toContain('Needs two wrestlers with stats.');
   expect(screen.getByTestId('forecast-show-rating').textContent).toBe('3.3 (2.9 to 3.7) stars');
