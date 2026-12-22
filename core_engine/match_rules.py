@@ -22,6 +22,10 @@ Kept apart from the engine so booking, the simulator and the UI read one table.
 * ``elimination_chamber``: six wrestlers, two in the ring and four locked in
   pods that open one at a time. Every pin or submission eliminates someone;
   the last one left wins. No disqualifications or count-outs.
+* ``gauntlet``: the first wrestler booked against everyone else, one at a
+  time (two to five in a row), carrying their fatigue from fall to fall. A pin
+  or a submission settles each fall; the first wrestler wins only by beating
+  them all, and whoever beats them wins the match.
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ RULES: Dict[str, dict] = {
     "mixed_tag": {"sizes": (4,), "finishes": NORMAL_FINISHES, "label": "Mixed tag"},
     "war_games": {"sizes": (6, 8, 10), "finishes": CLEAN_FINISHES, "label": "War Games"},
     "elimination_chamber": {"sizes": (6,), "finishes": CLEAN_FINISHES, "label": "Elimination Chamber"},
+    "gauntlet": {"sizes": (3, 4, 5, 6), "finishes": CLEAN_FINISHES, "label": "Gauntlet"},
 }
 
 # Match types fought between two teams of two: the first two wrestlers booked
@@ -76,6 +81,8 @@ def check_size(match_type: str, count: int) -> None:
         raise ValueError("Handicap matches take three or four wrestlers: one alone against two or three")
     if match_type == "war_games":
         raise ValueError("War Games takes two teams of three, four or five: six, eight or ten wrestlers")
+    if match_type == "gauntlet":
+        raise ValueError("A gauntlet takes three to six wrestlers: the first one booked against two to five in a row")
     raise ValueError(f"{rule['label']} matches take exactly {allowed[0]} wrestlers")
 
 

@@ -1,4 +1,4 @@
-// Who came in when, and who went out when: War Games and the Elimination Chamber.
+// Who came in when, and who went out when: War Games, the Elimination Chamber and the gauntlet.
 
 export interface MatchEntry {
   id: string;
@@ -18,7 +18,7 @@ export interface MatchElimination {
 }
 
 export interface MatchOrder {
-  kind: 'war_games' | 'elimination_chamber';
+  kind: 'war_games' | 'elimination_chamber' | 'gauntlet';
   advantage?: number;
   entries: MatchEntry[];
   eliminations?: MatchElimination[];
@@ -35,6 +35,10 @@ export function entryLine(order: MatchOrder | null | undefined): string | null {
     const names = order.entries.map(e => (e.minute === 0 ? `${e.name} (started)` : `${e.name} (${e.minute} min)`));
     const advantage = order.advantage === 0 || order.advantage === 1 ? teamName(order, order.advantage) : '';
     return (advantage ? `${advantage} won the advantage. ` : '') + `In order: ${names.join(', ')}.`;
+  }
+  if (order.kind === 'gauntlet') {
+    const [runner, ...rest] = order.entries;
+    return `${runner.name} took them on in order: ${rest.map(e => `${e.name} (${e.minute} min)`).join(', ')}.`;
   }
   const names = order.entries.map(e => (e.pod ? `${e.name} (pod ${e.pod}, ${e.minute} min)` : `${e.name} (started)`));
   return `In order: ${names.join(', ')}.`;

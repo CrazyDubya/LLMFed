@@ -559,8 +559,9 @@ def book_angle_segment(db: Session, show_id: str, kind: str, wrestler_id: str,
                        target_wrestler_id: str | None = None, *, description: str | None = None,
                        position: int | None = None,
                        booked_by_federation_id: str | None = None,
-                       allow_unsigned_lead: bool = False) -> ShowSegmentDB:
-    """Book a backstage confrontation, an interview or an attack onto an open card."""
+                       allow_unsigned_lead: bool = False,
+                       ends: str | None = None) -> ShowSegmentDB:
+    """Book a backstage confrontation, an interview, an attack or a contract signing onto an open card."""
     from game_service import angle_service, brand_service
     show = _require_editable_card(db, show_id)
     _require_free_segment_position(db, show_id, position)
@@ -591,7 +592,7 @@ def book_angle_segment(db: Session, show_id: str, kind: str, wrestler_id: str,
         db, show, kind, wrestlers[wrestler_id],
         wrestlers.get(target_wrestler_id) if target_wrestler_id else None,
         position=position, description=description,
-        booked_by_federation_id=booked_by_federation_id,
+        booked_by_federation_id=booked_by_federation_id, ends=ends,
     )
 
 
