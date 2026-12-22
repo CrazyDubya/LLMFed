@@ -587,11 +587,19 @@ class CrowdMemoryResponse(BaseModel):
     fill_change: float
 
 
+class SaturationResponse(BaseModel):
+    region: str
+    shows: int
+    free: int
+    fill_change: float
+
+
 class VenueMarketResponse(BaseModel):
     region: str
     regional_strength: float
     is_home_region: bool
     crowd_memory: Optional[CrowdMemoryResponse] = None
+    saturation: Optional[SaturationResponse] = None
     tiers: list[VenueTierResponse]
 
 

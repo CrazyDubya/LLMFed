@@ -2038,6 +2038,8 @@ export interface VenueMarket {
   regional_strength: number;
   is_home_region: boolean;
   crowd_memory?: { show: string; rating: number; date: string; days_ago: number; fill_change: number } | null;
+  /** Shows in this region in the 30 days before; past the free ones, each thins the crowd. */
+  saturation?: { region: string; shows: number; free: number; fill_change: number } | null;
   tiers: {
     tier: string;
     min_capacity: number;
