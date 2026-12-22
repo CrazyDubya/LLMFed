@@ -289,6 +289,15 @@ export interface RankedTeam {
   new: boolean;
 }
 
+export interface WorkloadRow {
+  wrestler_id: string; name: string; matches: number; minutes: number; matches_this_week: number;
+  condition: number | null; injury_risk: number; injured: boolean; warnings: ('overworked' | 'worn')[];
+}
+
+export interface Workload {
+  federation_id: string; as_of: string; window_days: number; overwork_per_week: number; wrestlers: WorkloadRow[];
+}
+
 export interface ManagerFitPair {
   manager_id: string; manager_name: string; manager_busy: boolean;
   wrestler_id: string; wrestler_name: string;
@@ -3032,6 +3041,9 @@ export const api = {
 
   getResultsSheet: (showId: string, signal?: AbortSignal) =>
     requestText(`/shows/${encodeURIComponent(showId)}/results-sheet`, signal),
+
+  getWorkload: (federationId: string, signal?: AbortSignal) =>
+    request<Workload>(`/federations/${encodeURIComponent(federationId)}/workload`, { signal }),
 
   getManagerFit: (federationId: string, signal?: AbortSignal) =>
     request<ManagerFit>(`/federations/${encodeURIComponent(federationId)}/manager-fit`, { signal }),

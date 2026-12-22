@@ -41,6 +41,7 @@ import OwnerTargetsPanel from '../components/OwnerTargetsPanel';
 import DebutVignettesPanel from '../components/DebutVignettesPanel';
 import RepackagePanel from '../components/RepackagePanel';
 import ManagerFitPanel from '../components/ManagerFitPanel';
+import WorkloadPanel from '../components/WorkloadPanel';
 import FeudTemplatePanel from '../components/FeudTemplatePanel';
 import AchievementsPanel from '../components/AchievementsPanel';
 import FollowingPanel from '../components/FollowingPanel';
@@ -336,6 +337,7 @@ export default function PromoterDashboard() {
             <DebutVignettesPanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <RepackagePanel federationId={federationId} roster={roster} onDone={loadData} />
             <ManagerFitPanel worldId={worldId} federationId={federationId} dayKey={worldData?.current_game_date} />
+            <WorkloadPanel federationId={federationId} dayKey={worldData?.current_game_date} />
           </div>
         )}
 
