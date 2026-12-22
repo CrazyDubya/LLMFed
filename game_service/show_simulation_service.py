@@ -335,7 +335,8 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
         show.overall_rating = round(2.5 * prestige_factor, 1)
     # Production values from the business office lift or dent every show a little.
     from game_service import business_office
-    lift = business_office.production_lift(db, show.federation_id)
+    from game_service import culture_service
+    lift = business_office.production_lift(db, show.federation_id) + culture_service.show_lift(db, show.federation_id)
     if lift:
         show.overall_rating = round(min(5.0, max(0.0, show.overall_rating + lift)), 1)
 
@@ -367,6 +368,17 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
                 fed.weekly_revenue -= show.venue_cost
             if show.region and not house_shows.is_house(show):
                 grow_show_market(fed, show.region, show.overall_rating, attendance / (show.capacity or 5000))
+
+    # A celebrity guest: mainstream pull, their fee, and any trouble on air.
+    try:
+        from game_service import celebrity_service
+        celebrity = celebrity_service.apply_to_show(db, show, fed, ticket_price)
+        if celebrity is not None:
+            attendance = show.attendance
+            events.append(celebrity["line"])
+            log_event("celebrity", celebrity["line"], [show.federation_id], 6 if celebrity["botched"] else 4)
+    except Exception as e:
+        logger.warning("Celebrity guest failed for show %s: %s", show.id, e)
 
     # Viewers segment by segment, ending on the TV rating.
     try:
@@ -436,6 +448,27 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
                 wrestler = draw_context.wrestlers.get(p.wrestler_id)
                 if wrestler:
                     wrestler.draw_rating = round(new_draw, 1)
+
+    # Debut vignettes: a debut on this card, or one more vignette for the rest.
+    try:
+        from game_service import vignette_service
+        events.extend(vignette_service.on_show(db, show, fed, segments, log_event))
+    except Exception as e:
+        logger.warning("Vignettes failed for show %s: %s", show.id, e)
+
+    # Repackaged wrestlers: a fresh-start pop in their first match since.
+    try:
+        from game_service import repackage_service
+        events.extend(repackage_service.on_show(db, show, fed, segments))
+    except Exception as e:
+        logger.warning("Repackage fresh starts failed for show %s: %s", show.id, e)
+
+    # Record chases: news and an alert when someone on this card closes in on a record.
+    try:
+        from game_service import record_chase_service
+        events.extend(record_chase_service.on_show(db, show, fed, segments))
+    except Exception as e:
+        logger.warning("Record chases failed for show %s: %s", show.id, e)
 
     # Generate news from show results
     try:
@@ -752,6 +785,11 @@ def _complete_promo(
         seg.promo_turn_result = turn.description
     seg.is_completed = True
     seg.rating = rating
+    if seg.promo_id:
+        from game_service import promo_craft_service
+        promo = db.get(PromoDB, seg.promo_id)
+        if promo is not None:
+            promo_craft_service.after_promo(db, promo.wrestler_id, rating)
 
 
 def _simulate_promo_turn(db: Session, seg: ShowSegmentDB, show: ShowDB) -> GameNarrativeLogDB | None:

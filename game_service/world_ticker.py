@@ -20,7 +20,7 @@ from game_service.ticker_query_helpers import (
 )
 from game_service import (
     backstage_talk_service, briefcase_service, business_office, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
-    incident_service, multiplayer_service, promoter_deal_service, rng, tick_feed,
+    culture_service, finance_service, incident_service, multiplayer_service, promoter_deal_service, rng, tick_feed,
 )
 from models.core_models import PlayerDB
 from models import ids
@@ -253,6 +253,7 @@ class WorldTicker:
         self._safe_tick("Press", lambda: self._press_tick(new_date))
         self._safe_tick("Surprises", lambda: self._surprise_tick(new_date))
         self._safe_tick("Hype packages", lambda: self._hype_tick(new_date))
+        self._safe_tick("Owner targets", lambda: self._owner_target_tick(new_date))
         # 12c. Rival promoters: invasions resolve after their show, grudges cool, sore rivals strike
         self._safe_tick("Rival promoters", lambda: self._rival_tick(new_date))
 
@@ -277,6 +278,9 @@ class WorldTicker:
         # 17b. Scenario goal: won, lost, or still going
         self._safe_tick("Scenario", lambda: self._scenario_tick(new_date))
 
+        # 17c. Followers hear what changed for wrestlers they follow
+        self._safe_tick("Follow alerts", lambda: self._follow_tick(new_date))
+
         # 18. Reset daily LLM budget window and log spend
         self._reset_llm_budget()
 
@@ -286,6 +290,10 @@ class WorldTicker:
             "events": list(self.events),
             "feed": self.feed,
         }
+
+    def _follow_tick(self, new_date: str) -> None:
+        from game_service import follow_service
+        follow_service.tick(self.db, self.world, new_date)
 
     def _scenario_tick(self, new_date: str) -> None:
         from game_service import scenario_service
@@ -431,6 +439,10 @@ class WorldTicker:
     def _hype_tick(self, game_date: str):
         from game_service import feud_story
         self.events.extend(feud_story.tick(self.db, self.world, game_date))
+
+    def _owner_target_tick(self, game_date: str):
+        from game_service import owner_target_service
+        owner_target_service.tick(self.db, self.world, game_date, self._log_event)
 
     def _brand_tick(self, game_date: str):
         from game_service import brand_service
@@ -658,6 +670,16 @@ class WorldTicker:
 
             fed.budget += income - expenses
             fed.weekly_expenses = round(expenses, 2)
+            culture_service.weekly(self.db, fed)
+            # Write the week down for the promotion's financial statements (game_service.finance_service).
+            try:
+                week = finance_service.record_week(
+                    self.db, fed, self.world.current_game_date, tv=fed.tv_deal_value or 0.0,
+                    shows_net=fed.weekly_revenue or 0.0, sponsors=office["income"], salaries=total_salary,
+                    operations=operations, production=office["expense"])
+                week.budget_after = round(fed.budget, 2)
+            except Exception as e:
+                logger.warning("Finance week failed for federation %s: %s", fed.id, e)
             fed.weekly_revenue = 0  # Reset for next week
 
             # Prestige adjusts slowly based on finances and show quality
@@ -1245,6 +1267,10 @@ class WorldTicker:
             update_locker_room_dynamics(self.db, fed, game_date)
             if fed.is_npc:
                 auto_assign_mentors(self.db, fed, game_date)
+            from game_service import mentorship_service
+            mentorship_service.weekly(
+                self.db, fed, game_date,
+                notify=lambda line, fid=fed.id: self._private_event(line, federation_ids=[fid]))
 
         conditioning_data = load_conditioning_data(self.db, self.world.id, game_date)
         for w in wrestlers:

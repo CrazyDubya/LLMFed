@@ -131,6 +131,7 @@ class WrestlerStatsDB(Base):
     toughness = Column(Integer, default=50)
     # Out-of-ring stats
     charisma = Column(Integer, default=50)
+    promo_xp = Column(Integer, default=0, server_default="0", nullable=False)  # Promo craft progress toward the next charisma point
     mic_skill = Column(Integer, default=50)
     psychology = Column(Integer, default=50)  # Ring psychology / storytelling
     selling = Column(Integer, default=50)     # Ability to sell moves
