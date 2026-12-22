@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type LLMMode, type LLMUsageReport } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import SpendForecastLine from './SpendForecastLine';
 import { LLM_MODES, LLM_MODE_LABELS, formatUsd, llmStatusLine } from '../utils/llm';
 
 interface LLMPanelProps {
@@ -157,6 +158,10 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
           <div className="text-xs text-gray-500">
             {report.today.calls} LLM {report.today.calls === 1 ? 'call' : 'calls'} today
           </div>
+          {report.settings.mode !== 'off' && (
+            <SpendForecastLine worldId={worldId}
+              refreshKey={`${report.settings.mode}:${report.settings.daily_budget_usd}:${report.today.cost_usd}`} />
+          )}
 
           <button
             type="submit"

@@ -50,6 +50,29 @@ from api_gateway.routes.press_routes import router as press_router
 from api_gateway.routes.rival_routes import router as rival_router
 from api_gateway.routes.first_month_routes import router as first_month_router
 from api_gateway.routes.bot_routes import router as bot_router
+from api_gateway.routes.rankings_routes import router as rankings_router
+from api_gateway.routes.forecast_routes import router as forecast_router
+from api_gateway.routes.owner_target_routes import router as owner_target_router
+from api_gateway.routes.vignette_routes import router as vignette_router
+from api_gateway.routes.celebrity_routes import router as celebrity_router
+from api_gateway.routes.achievement_routes import router as achievement_router
+from api_gateway.routes.search_routes import router as search_router
+from api_gateway.routes.export_routes import router as export_router
+from api_gateway.routes.follow_routes import router as follow_router
+from api_gateway.routes.form_routes import router as form_router
+from api_gateway.routes.ratings_history_routes import router as ratings_history_router
+from api_gateway.routes.repackage_routes import router as repackage_router
+from api_gateway.routes.feud_template_routes import router as feud_template_router
+from api_gateway.routes.manager_fit_routes import router as manager_fit_router
+from api_gateway.routes.workload_routes import router as workload_router
+from api_gateway.routes.referee_routes import router as referee_router
+from api_gateway.routes.finance_routes import router as finance_router
+from api_gateway.routes.team_name_routes import router as team_name_router
+from api_gateway.routes.length_routes import router as length_router
+from api_gateway.routes.culture_routes import router as culture_router
+from api_gateway.routes.mentorship_routes import router as mentorship_router
+from api_gateway.routes.business_cycle_routes import router as business_cycle_router
+from api_gateway.routes.unification_routes import router as unification_router
 
 router = APIRouter()
 
@@ -90,6 +113,29 @@ router.include_router(press_router)
 router.include_router(rival_router)
 router.include_router(first_month_router)
 router.include_router(bot_router)
+router.include_router(rankings_router)
+router.include_router(forecast_router)
+router.include_router(owner_target_router)
+router.include_router(vignette_router)
+router.include_router(celebrity_router)
+router.include_router(achievement_router)
+router.include_router(search_router)
+router.include_router(export_router)
+router.include_router(follow_router)
+router.include_router(form_router)
+router.include_router(ratings_history_router)
+router.include_router(repackage_router)
+router.include_router(feud_template_router)
+router.include_router(manager_fit_router)
+router.include_router(workload_router)
+router.include_router(referee_router)
+router.include_router(finance_router)
+router.include_router(team_name_router)
+router.include_router(length_router)
+router.include_router(culture_router)
+router.include_router(mentorship_router)
+router.include_router(business_cycle_router)
+router.include_router(unification_router)
 router.include_router(business_router)
 router.include_router(assistant_router)
 router.include_router(briefcase_router)
