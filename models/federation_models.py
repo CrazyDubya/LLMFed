@@ -132,6 +132,8 @@ class ScoutingShortlistEntryDB(Base):
     id = Column(String, primary_key=True, default=_uuid)
     federation_id = Column(String, ForeignKey("game_federations.id", ondelete="CASCADE"), nullable=False)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id", ondelete="CASCADE"), nullable=False)
+    # How closely the promotion has scouted them, 0 to 3 (game_service.scouting_service).
+    scout_level = Column(Integer, nullable=False, default=0, server_default="0")
     created_at = Column(DateTime, nullable=False, default=_utc_now)
 
     __table_args__ = (

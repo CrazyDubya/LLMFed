@@ -78,7 +78,7 @@ import { useCreativePlan } from '../hooks/useCreativePlan';
 import NotificationBell from '../components/NotificationBell';
 import WrestlerLink from '../components/WrestlerLink';
 import InjuryStatus from '../components/InjuryStatus';
-import type { Injury } from '../api/client';
+import type { Injury, StatRange } from '../api/client';
 
 export interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
@@ -99,7 +99,7 @@ export default function PromoterDashboard() {
     advancing, dayActionPending, scoutingPending, error, setError,
     receipt, dismissReceipt,
     onTick, onShowCompleted, onReconnect,
-    loadData, advanceDay, signWrestler, dissolveStable, setProspectStar, retryScoutingBoard,
+    loadData, advanceDay, signWrestler, dissolveStable, setProspectStar, scoutProspect, retryScoutingBoard,
     makeTalentOffer,
   } = usePromoterData(worldId, federationId);
   const form = useFederationForm(federationId, worldData?.current_game_date);
@@ -365,7 +365,7 @@ export default function PromoterDashboard() {
               {prospects?.length === 0 && <p className="mt-3 text-sm text-gray-400">No wrestlers shortlisted yet. Star a free agent below to add them.</p>}
               {!!prospects?.length && (
                 <ul className="mt-3 divide-y divide-gray-800 border-t border-gray-800">
-                  {prospects.map(({ wrestler_id, wrestler_name, status, signed_federation_name }) => (
+                  {prospects.map(({ wrestler_id, wrestler_name, status, signed_federation_name, report }) => (
                     <li key={wrestler_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
                       <div>
                         <p className="text-white">{wrestler_name}</p>
@@ -374,7 +374,28 @@ export default function PromoterDashboard() {
                             Unavailable · {status === 'inactive' ? 'Inactive' : `Signed by ${signed_federation_name}`}
                           </p>
                         )}
+                        {report && (
+                          <p className="text-xs text-gray-400" data-testid="scouting-report">
+                            {report.exact ? 'Fully scouted: ' : `Scouting level ${report.level} of ${report.max_level}: `}
+                            {[['Ring', report.ring], ['Charisma', report.stats.charisma], ['Mic', report.stats.mic_skill],
+                              ['Psychology', report.stats.psychology]]
+                              .filter((pair): pair is [string, StatRange] => Boolean(pair[1]))
+                              .map(([label, r]) => `${label} ${r.low === r.high ? r.low : `${r.low}-${r.high}`}`)
+                              .join(' · ')}
+                          </p>
+                        )}
                       </div>
+                      {report && !report.exact && status === 'free_agent' && (
+                        <button
+                          type="button"
+                          onClick={() => void scoutProspect(wrestler_id)}
+                          disabled={scoutingPending || scoutingBoard?.loadError}
+                          aria-label={`Scout ${wrestler_name}`}
+                          className="rounded border border-gray-700 px-3 py-1 text-xs text-gray-300 enabled:hover:border-amber-400 disabled:opacity-50"
+                        >
+                          Scout (${(report.next_cost ?? 0).toLocaleString()})
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setProspectStar(wrestler_id, false)}
