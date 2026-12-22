@@ -629,6 +629,8 @@ class MatchBooking(BaseModel):
     interference: Optional[InterferenceBooking] = None
     # A second title on the line: champion against champion, one title retires into the other.
     unify_championship_id: Optional[str] = None
+    # A free match on a pay-per-view's kickoff pre-show (game_service.kickoff_service).
+    kickoff: bool = False
 
 
 class SegmentBooking(BaseModel):
