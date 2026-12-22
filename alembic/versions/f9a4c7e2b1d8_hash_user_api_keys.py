@@ -1,7 +1,7 @@
 """Hash existing plaintext user API keys with SHA-256 in place.
 
 Revision ID: f9a4c7e2b1d8
-Revises: e3b8f1a6c2d9
+Revises: b4d6f8a0c2e5
 """
 
 import hashlib
@@ -11,7 +11,7 @@ from alembic import context, op
 import sqlalchemy as sa
 
 revision = "f9a4c7e2b1d8"
-down_revision = "e3b8f1a6c2d9"
+down_revision = "b4d6f8a0c2e5"
 branch_labels = None
 depends_on = None
 
