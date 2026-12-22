@@ -50,6 +50,16 @@ from api_gateway.routes.press_routes import router as press_router
 from api_gateway.routes.rival_routes import router as rival_router
 from api_gateway.routes.first_month_routes import router as first_month_router
 from api_gateway.routes.bot_routes import router as bot_router
+from api_gateway.routes.rankings_routes import router as rankings_router
+from api_gateway.routes.forecast_routes import router as forecast_router
+from api_gateway.routes.owner_target_routes import router as owner_target_router
+from api_gateway.routes.vignette_routes import router as vignette_router
+from api_gateway.routes.celebrity_routes import router as celebrity_router
+from api_gateway.routes.achievement_routes import router as achievement_router
+from api_gateway.routes.search_routes import router as search_router
+from api_gateway.routes.export_routes import router as export_router
+from api_gateway.routes.follow_routes import router as follow_router
+from api_gateway.routes.form_routes import router as form_router
 
 router = APIRouter()
 
@@ -90,6 +100,16 @@ router.include_router(press_router)
 router.include_router(rival_router)
 router.include_router(first_month_router)
 router.include_router(bot_router)
+router.include_router(rankings_router)
+router.include_router(forecast_router)
+router.include_router(owner_target_router)
+router.include_router(vignette_router)
+router.include_router(celebrity_router)
+router.include_router(achievement_router)
+router.include_router(search_router)
+router.include_router(export_router)
+router.include_router(follow_router)
+router.include_router(form_router)
 router.include_router(business_router)
 router.include_router(assistant_router)
 router.include_router(briefcase_router)
