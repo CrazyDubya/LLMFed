@@ -40,6 +40,7 @@ import BusinessOfficePanel from '../components/BusinessOfficePanel';
 import OwnerTargetsPanel from '../components/OwnerTargetsPanel';
 import DebutVignettesPanel from '../components/DebutVignettesPanel';
 import RepackagePanel from '../components/RepackagePanel';
+import ManagerFitPanel from '../components/ManagerFitPanel';
 import FeudTemplatePanel from '../components/FeudTemplatePanel';
 import AchievementsPanel from '../components/AchievementsPanel';
 import FollowingPanel from '../components/FollowingPanel';
@@ -334,6 +335,7 @@ export default function PromoterDashboard() {
           <div className="mt-4 space-y-4">
             <DebutVignettesPanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <RepackagePanel federationId={federationId} roster={roster} onDone={loadData} />
+            <ManagerFitPanel worldId={worldId} federationId={federationId} dayKey={worldData?.current_game_date} />
           </div>
         )}
 

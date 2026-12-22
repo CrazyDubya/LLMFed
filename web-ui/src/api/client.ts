@@ -289,6 +289,14 @@ export interface RankedTeam {
   new: boolean;
 }
 
+export interface ManagerFitPair {
+  manager_id: string; manager_name: string; manager_busy: boolean;
+  wrestler_id: string; wrestler_name: string;
+  score: number; gap: number; gap_points: number; alignment_points: number; archetype_points: number;
+}
+
+export interface ManagerFit { federation_id: string; top: ManagerFitPair[]; pairs: ManagerFitPair[]; }
+
 export interface TagRankings {
   federation_id: string;
   as_of: string;
@@ -3012,6 +3020,9 @@ export const api = {
 
   getResultsSheet: (showId: string, signal?: AbortSignal) =>
     requestText(`/shows/${encodeURIComponent(showId)}/results-sheet`, signal),
+
+  getManagerFit: (federationId: string, signal?: AbortSignal) =>
+    request<ManagerFit>(`/federations/${encodeURIComponent(federationId)}/manager-fit`, { signal }),
 
   getTagRankings: (federationId: string, signal?: AbortSignal) =>
     request<TagRankings>(`/federations/${encodeURIComponent(federationId)}/tag-rankings`, { signal }),
