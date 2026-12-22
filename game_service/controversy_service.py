@@ -18,7 +18,7 @@ from typing import List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import record_book
+from game_service import record_book, respect_service
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB, StorylineDB,
     StorylineParticipantDB, WorldNewsDB,
@@ -58,7 +58,8 @@ def follow_up(db: Session, show: ShowDB, match: MatchDB) -> Optional[str]:
     rematch = None
     if winner is not None and loser is not None and len(people) == 2 \
             and _signed_with(db, winner.id, show.federation_id) and _signed_with(db, loser.id, show.federation_id) \
-            and not _already_feuding(db, winner.id, loser.id):
+            and not _already_feuding(db, winner.id, loser.id) \
+            and not respect_service.at_peace(db, winner.id, loser.id, show.game_date):
         rematch = StorylineDB(
             world_id=show.world_id, federation_id=show.federation_id,
             name=f"Unfinished business: {loser.name} vs {winner.name}"[:200], storyline_type="feud",

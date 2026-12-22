@@ -2840,6 +2840,12 @@ export const api = {
     return request<any[]>(`/worlds/${worldId}/storylines${query ? `?${query}` : ''}`);
   },
 
+  respectHandshake: (federationId: string, storylineId: string) =>
+    request<{ storyline_id: string; date: string; until: string;
+      wrestlers: { id: string; name: string; popularity: number }[] }>(
+      `/federations/${encodeURIComponent(federationId)}/storylines/${encodeURIComponent(storylineId)}/handshake`,
+      { method: 'POST' }),
+
   createStoryline: (worldId: string, data: {
     wrestler_ids: string[]; storyline_type?: string;
     name?: string; description?: string; federation_id?: string;
