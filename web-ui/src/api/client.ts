@@ -987,6 +987,7 @@ export interface WrestlerPage {
   federation: string | null;
   is_injured: boolean;
   finisher: string | null;
+  signatures?: string[];
   is_hall_of_famer: boolean;
   record: WrestlerPageRecord;
   titles: {

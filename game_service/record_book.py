@@ -14,6 +14,7 @@ from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from core_engine import move_names
 from game_service.show_page_service import _days, _names
 from models.game_models import (
     ChampionshipDB, ChampionshipHistoryDB, GameFederationDB, GameWrestlerDB, MatchDB,
@@ -162,7 +163,9 @@ def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: Optional[str]) -
         "wrestler_id": wrestler.id, "world_id": wrestler.world_id, "name": wrestler.name,
         "alignment": wrestler.alignment, "popularity": wrestler.popularity, "hometown": wrestler.hometown,
         "federation": fed.name if fed else None, "is_injured": bool(wrestler.is_injured),
-        "finisher": wrestler.finisher_name, "is_hall_of_famer": bool(wrestler.is_hall_of_famer),
+        "finisher": move_names.finisher_name(wrestler.finisher_name, wrestler.name, wrestler.finisher_type),
+        "signatures": [s[0] for s in (wrestler.signature_moves or []) if isinstance(s, (list, tuple)) and s],
+        "is_hall_of_famer": bool(wrestler.is_hall_of_famer),
         "record": {
             "matches": total, "wins": wins, "losses": losses, "draws": draws,
             "win_rate": round(wins / total, 3) if total else 0.0,

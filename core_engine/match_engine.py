@@ -120,6 +120,7 @@ class MatchSpot:
     was_reversed: bool = False
     reversal_move: Optional[str] = None
     is_finisher: bool = False
+    is_signature: bool = False
     is_near_fall: bool = False
     is_finish: bool = False
     finish_type: Optional[str] = None  # pinfall, submission, count_out, disqualification
@@ -561,6 +562,7 @@ class MatchSimulator:
                 move_name=sig_name,
                 move_type=sig_type,
                 damage=damage,
+                is_signature=True,
                 description=f"{attacker.name} hits the {sig_name}! Signature move!",
                 crowd_reaction="The crowd erupts for the signature move!",
                 heat_change=random.randint(3, 6),
