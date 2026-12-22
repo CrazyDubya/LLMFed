@@ -879,11 +879,13 @@ it.each([
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
   fireEvent.click(await screen.findByRole('link', { name: 'Talent Offers' }));
-  fireEvent.change(await screen.findByLabelText('Wrestler'), { target: { value: 'ivy' } });
-  fireEvent.change(screen.getByLabelText('Offer type'), { target: { value: kind } });
-  expect(screen.getByRole('option', { name: label })).toBeTruthy();
-  fireEvent.change(screen.getByLabelText('Weekly salary'), { target: { value: '2000' } });
-  const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send offer' });
+  const offerHeading = await screen.findByRole('heading', { name: 'Make a talent offer' });
+  const offerSection = within(offerHeading.closest('section')!);
+  fireEvent.change(offerSection.getByLabelText('Wrestler'), { target: { value: 'ivy' } });
+  fireEvent.change(offerSection.getByLabelText('Offer type'), { target: { value: kind } });
+  expect(offerSection.getByRole('option', { name: label })).toBeTruthy();
+  fireEvent.change(offerSection.getByLabelText('Weekly salary'), { target: { value: '2000' } });
+  const send = offerSection.getByRole<HTMLButtonElement>('button', { name: 'Send offer' });
   act(() => {
     fireEvent.click(send);
     fireEvent.click(send);
