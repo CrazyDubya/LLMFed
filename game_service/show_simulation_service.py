@@ -784,6 +784,11 @@ def _complete_promo(
         seg.promo_turn_result = turn.description
     seg.is_completed = True
     seg.rating = rating
+    if seg.promo_id:
+        from game_service import promo_craft_service
+        promo = db.get(PromoDB, seg.promo_id)
+        if promo is not None:
+            promo_craft_service.after_promo(db, promo.wrestler_id, rating)
 
 
 def _simulate_promo_turn(db: Session, seg: ShowSegmentDB, show: ShowDB) -> GameNarrativeLogDB | None:
