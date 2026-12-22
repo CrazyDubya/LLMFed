@@ -712,6 +712,7 @@ export interface ContractRenewal {
   closed_date: string | null;
   outcome: string | null;
   rival_bid?: boolean;
+  market_value?: { index: number; band: string; parts: { popularity: number; stars: number; age: number; demand: number } } | null;
   /** What the wrestler's agent said when they asked for more. Flavour only: it never changes the deal. */
   agent_line?: string | null;
 }
@@ -1012,6 +1013,7 @@ export interface WrestlerPage {
   is_injured: boolean;
   finisher: string | null;
   signatures?: string[];
+  market_value?: { index: number; band: string; parts: { popularity: number; stars: number; age: number; demand: number } } | null;
   promo_craft?: { charisma: number; points: number; needed: number | null; cap: number } | null;
   is_hall_of_famer: boolean;
   record: WrestlerPageRecord;

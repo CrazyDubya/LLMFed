@@ -1,0 +1,1 @@
+- **Market value index**: every wrestler has a 0-100 market value from popularity, recent match stars, age against their peak and rival offers, shown on their page and in contract renewals.

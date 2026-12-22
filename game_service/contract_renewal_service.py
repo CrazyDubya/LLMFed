@@ -545,4 +545,11 @@ def serialize(db: Session, renewal: ContractRenewalDB) -> dict:
         "closed_date": renewal.closed_date, "outcome": renewal.outcome, "agent_line": renewal.agent_line,
         # Another federation has bid for the wrestler for when this deal ends.
         "rival_bid": renewal.status in OPEN and _rival_bid_pending(db, renewal.contract_id),
+        "market_value": _market_value(db, renewal.wrestler_id),
     }
+
+
+def _market_value(db: Session, wrestler_id: str) -> Optional[dict]:
+    from game_service import market_value_service
+    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    return market_value_service.for_wrestler(db, wrestler) if wrestler is not None else None
