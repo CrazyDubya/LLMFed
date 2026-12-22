@@ -172,6 +172,8 @@ class ContractDB(Base):
     # Set on the stand-in contract a wrestler works under while on loan. The
     # home contract waits with status "loaned" until the loan ends.
     loan_deal_id = Column(String, nullable=True, index=True)
+    # Clauses (game_service.clause_service): {"creative_control": {}, "no_trade": {}, "title_guarantee": {...}}
+    clauses = Column(JSON(none_as_null=True), nullable=True)
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
 

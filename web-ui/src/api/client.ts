@@ -729,6 +729,7 @@ export interface ContractRenewal {
   closed_date: string | null;
   outcome: string | null;
   rival_bid?: boolean;
+  offer_clauses?: ContractClause[];
   market_value?: { index: number; band: string; parts: { popularity: number; stars: number; age: number; demand: number } } | null;
   /** What the wrestler's agent said when they asked for more. Flavour only: it never changes the deal. */
   agent_line?: string | null;
@@ -2571,6 +2572,7 @@ const tournamentPath = (worldId: string, fedId: string) =>
   `/worlds/${worldId}/federations/${fedId}/tournaments`;
 
 // Auth
+export type ContractClause = 'creative_control' | 'title_guarantee' | 'no_trade';
 export type AngleKind = 'backstage' | 'interview' | 'attack' | 'betrayal' | 'signing';
 
 export const api = {
@@ -3555,10 +3557,13 @@ export const api = {
       `/wrestlers/${encodeURIComponent(wrestlerId)}/renewal`, { signal },
     ),
 
-  offerRenewal: (renewalId: string, salaryWeekly: number, lengthWeeks?: number) =>
+  offerRenewal: (renewalId: string, salaryWeekly: number, lengthWeeks?: number, clauses?: ContractClause[]) =>
     request<ContractRenewal>(`/renewals/${encodeURIComponent(renewalId)}/offer`, {
       method: 'POST',
-      body: JSON.stringify({ salary_weekly: salaryWeekly, ...(lengthWeeks ? { length_weeks: lengthWeeks } : {}) }),
+      body: JSON.stringify({
+        salary_weekly: salaryWeekly, ...(lengthWeeks ? { length_weeks: lengthWeeks } : {}),
+        ...(clauses && clauses.length ? { clauses } : {}),
+      }),
     }),
 
   counterRenewal: (renewalId: string, salaryWeekly: number) =>
