@@ -184,6 +184,10 @@ def process_match_aftermath(
     # 11. Going-into-business consequences — discipline, locker room heat, trust destruction
     _process_shoot_consequences(db, match, game_date)
 
+    # 12. Stakes: loser leaves town, career against career, hair against hair
+    from game_service import stakes_service
+    stakes_service.settle(db, match, winners, losers, game_date)
+
     # _get_wrestler() now uses Session.get(), which (unlike the filtered
     # queries used elsewhere in this module) does not autoflush — flush
     # explicitly so every wrestler mutation above is visible to callers
