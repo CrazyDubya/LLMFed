@@ -233,6 +233,9 @@ class MatchSimulator:
         if self.match_type == "elimination_chamber" and len(participants) >= 3:
             from core_engine import big_matches
             return big_matches.elimination_chamber(self, participants)
+        if self.match_type == "gauntlet" and len(participants) >= 3:
+            from core_engine import big_matches
+            return big_matches.gauntlet(self, participants)
 
         # Detect tag match: 4+ participants with team assignments
         teams = set(p.team for p in participants if p.team is not None)

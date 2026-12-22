@@ -47,6 +47,8 @@ const MATCH_FORMATS: Record<string, MatchFormatInfo> = {
     hint: 'Two teams of three, four or five. Pick one whole team, then the other. Nobody can win until everyone is in.' },
   elimination_chamber: { label: 'Elimination Chamber', count: 6, finishes: ['pinfall', 'submission'],
     hint: 'The first two you pick start; the rest come out of the pods in the order you pick them.' },
+  gauntlet: { label: 'Gauntlet', count: 3, max: 6, finishes: ['pinfall', 'submission'],
+    hint: 'The first wrestler you pick faces the rest one at a time, in the order you pick them, and has to beat them all.' },
 };
 type MatchFormat = keyof typeof MATCH_FORMATS;
 
