@@ -289,6 +289,12 @@ export interface RankedTeam {
   new: boolean;
 }
 
+export interface SpendForecast {
+  world_id: string; mode: string; budget_usd: number | null; estimate_usd: number; calls: number; shows: number;
+  taped_calls: number; by_feature: Record<string, { calls: number; per_call_usd: number; cost_usd: number; priced_from: string }>;
+  spent_today_usd?: number; model?: string; warning: string | null; reason: string | null;
+}
+
 export interface WorkloadRow {
   wrestler_id: string; name: string; matches: number; minutes: number; matches_this_week: number;
   condition: number | null; injury_risk: number; injured: boolean; warnings: ('overworked' | 'worn')[];
@@ -2973,6 +2979,9 @@ export const api = {
   // Per-world LLM settings and spend
   getLLMUsage: (worldId: string, signal?: AbortSignal) =>
     request<LLMUsageReport>(`/worlds/${encodeURIComponent(worldId)}/llm-usage`, { signal }),
+
+  getSpendForecast: (worldId: string, signal?: AbortSignal) =>
+    request<SpendForecast>(`/worlds/${encodeURIComponent(worldId)}/llm-spend-forecast`, { signal }),
 
   updateLLMSettings: (worldId: string, update: LLMSettingsUpdate) =>
     request<{ world_id: string; settings: LLMSettings; server_enabled: boolean }>(
