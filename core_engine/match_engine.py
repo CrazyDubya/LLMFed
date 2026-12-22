@@ -14,7 +14,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any
 
-from core_engine import match_rules, match_story
+from core_engine import match_rules, match_story, referees
 
 from core_engine.match_constants import (
     # Momentum thresholds
@@ -187,7 +187,8 @@ class MatchSimulator:
                  stipulation: str = None, managers: List[ManagerContext] = None,
                  rivalry_heat: int = 0, show_momentum: int = 50,
                  venue_capacity: int = None, match_type: str = None,
-                 title_prestige: int = None, story_stakes: str = None):
+                 title_prestige: int = None, story_stakes: str = None,
+                 referee_trait: str = None):
         self.planned_winner_id = planned_winner_id
         self.title_prestige = title_prestige  # the belt's prestige, for title matches
         self.match_type = match_type
@@ -208,6 +209,8 @@ class MatchSimulator:
         self._trust_penalty = 0.0  # Set by caller from relationship trust_level
         self._teams: Dict[str, Any] = {}
         self.story_stakes = story_stakes  # "blowoff", "feud" or None (core_engine.match_story)
+        self.referee_trait = referee_trait  # core_engine.referees: strict, lenient, slow_count or None
+        self._ref = referees.multipliers(referee_trait)
         self._story_cast = None
         self._story_target = None
 
@@ -281,7 +284,7 @@ class MatchSimulator:
                     self.spots.append(finish_spot)
                     return self._build_result(finish_spot, attacker, defender, participants)
 
-            if self.tick > target_length * 0.6 and random.random() < NEAR_FALL_CHANCE:
+            if self.tick > target_length * 0.6 and random.random() < referees.scaled(NEAR_FALL_CHANCE, self._ref["near_fall"]):
                 near_fall = self._near_fall(attacker, defender)
                 if near_fall:
                     self.spots.append(near_fall)
@@ -363,7 +366,7 @@ class MatchSimulator:
                         self.spots.append(elim_spot)
 
             # Near-falls add drama
-            if self.tick > target_length * 0.5 and random.random() < MULTI_NEAR_FALL_CHANCE:
+            if self.tick > target_length * 0.5 and random.random() < referees.scaled(MULTI_NEAR_FALL_CHANCE, self._ref["near_fall"]):
                 near_fall = self._near_fall(attacker, defender)
                 if near_fall:
                     self.spots.append(near_fall)
@@ -462,7 +465,7 @@ class MatchSimulator:
                     self.spots.append(finish_spot)
                     return self._build_result(finish_spot, attacker, defender, participants)
 
-            if self.tick > target_length * 0.6 and random.random() < NEAR_FALL_CHANCE:
+            if self.tick > target_length * 0.6 and random.random() < referees.scaled(NEAR_FALL_CHANCE, self._ref["near_fall"]):
                 near_fall = self._near_fall(attacker, defender)
                 if near_fall:
                     self.spots.append(near_fall)
@@ -1040,10 +1043,10 @@ class MatchSimulator:
             self._interference_happened = True
 
             # Did they get caught?
-            caught = random.random() < INTERFERENCE_CATCH_CHANCE
+            caught = random.random() < referees.scaled(INTERFERENCE_CATCH_CHANCE, self._ref["catch"])
             if caught:
                 # DQ finish — defender wins by disqualification
-                if match_rules.allows(self.match_type, "disqualification") and random.random() < INTERFERENCE_DQ_CHANCE:
+                if match_rules.allows(self.match_type, "disqualification") and random.random() < referees.scaled(INTERFERENCE_DQ_CHANCE, self._ref["dq"]):
                     self._dq_triggered = True
                     desc = random.choice(INTERFERENCE_CAUGHT).format(
                         mgr=mgr.manager_name, attacker=attacker.name,
