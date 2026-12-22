@@ -663,6 +663,7 @@ export interface AssistantEntry {
 // Business office
 export type TicketLevel = 'cheap' | 'standard' | 'premium';
 export type ProductionLevel = 'lean' | 'standard' | 'lavish';
+export type MedicalLevel = 'none' | 'basic' | 'good' | 'elite';
 
 export interface BusinessSponsor {
   id: string;
@@ -682,6 +683,8 @@ export interface BusinessOffice {
   production_level: ProductionLevel;
   ticket_levels: Record<TicketLevel, { price: number; fill: number }>;
   production_levels: Record<ProductionLevel, { weekly: number; rating: number }>;
+  medical_level?: MedicalLevel;
+  medical_levels?: Record<MedicalLevel, { weekly: number; days: number }>;
   tv_contract: {
     network: string; weekly_fee: number; min_rating: number; strikes: number; strikes_to_cut: number; days_left: number;
   } | null;
@@ -3503,7 +3506,9 @@ export const api = {
   getBusinessOffice: (fedId: string, signal?: AbortSignal) =>
     request<BusinessOffice>(`/federations/${encodeURIComponent(fedId)}/business`, { signal }),
 
-  setBusinessLevers: (fedId: string, levers: { ticket_level?: TicketLevel; production_level?: ProductionLevel }) =>
+  setBusinessLevers: (fedId: string, levers: {
+    ticket_level?: TicketLevel; production_level?: ProductionLevel; medical_level?: MedicalLevel;
+  }) =>
     request<BusinessOffice>(`/federations/${encodeURIComponent(fedId)}/business/levers`, {
       method: 'PUT', body: JSON.stringify(levers),
     }),

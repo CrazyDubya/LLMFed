@@ -27,12 +27,13 @@ from models.game_models import FinanceWeekDB, GameFederationDB, ShowDB
 
 PPV_PRICE = 49.99
 INCOME = ("tv", "gates", "ppv", "merch", "sponsors")
-COSTS = ("salaries", "merch_to_talent", "venue", "operations", "production")
+COSTS = ("salaries", "merch_to_talent", "venue", "operations", "production", "medical")
 OTHER = "other_show_money"
 LABELS = {
     "tv": "TV money", "gates": "Ticket gates", "ppv": "PPV buys", "merch": "Merchandise", "sponsors": "Sponsors",
     "salaries": "Salaries", "merch_to_talent": "Wrestlers' merchandise cut", "venue": "Venue hire",
-    "operations": "Operations", "production": "Production", OTHER: "Other show money",
+    "operations": "Operations", "production": "Production", "medical": "Medical staff",
+    OTHER: "Other show money",
 }
 
 
@@ -59,11 +60,12 @@ def _show_lines(db: Session, fed_id: str, week_ending: str) -> Dict[str, float]:
 
 
 def record_week(db: Session, fed: GameFederationDB, week_ending: str, *, tv: float, shows_net: float,
-                sponsors: float, salaries: float, operations: float, production: float) -> FinanceWeekDB:
+                sponsors: float, salaries: float, operations: float, production: float,
+                medical: float = 0.0) -> FinanceWeekDB:
     """Write down the week just settled. ``shows_net`` is what the week's shows put in the budget."""
     lines = {"tv": float(tv or 0), **_show_lines(db, fed.id, week_ending), "sponsors": float(sponsors or 0),
              "salaries": -float(salaries or 0), "operations": -float(operations or 0),
-             "production": -float(production or 0)}
+             "production": -float(production or 0), "medical": -float(medical or 0)}
     show_parts = sum(lines[k] for k in ("gates", "ppv", "merch", "merch_to_talent", "venue"))
     lines[OTHER] = float(shows_net or 0) - show_parts
     lines = {k: round(v, 2) for k, v in lines.items()}
