@@ -265,6 +265,7 @@ class WorldTicker:
         await self._safe_tick("Press", lambda: self._press_tick(new_date))
         await self._safe_tick("Surprises", lambda: self._surprise_tick(new_date))
         await self._safe_tick("Hype packages", lambda: self._hype_tick(new_date))
+        await self._safe_tick("Owner targets", lambda: self._owner_target_tick(new_date))
         # 12c. Rival promoters: invasions resolve after their show, grudges cool, sore rivals strike
         await self._safe_tick("Rival promoters", lambda: self._rival_tick(new_date))
 
@@ -289,6 +290,9 @@ class WorldTicker:
         # 17b. Scenario goal: won, lost, or still going
         await self._safe_tick("Scenario", lambda: self._scenario_tick(new_date))
 
+        # 17c. Followers hear what changed for wrestlers they follow
+        await self._safe_tick("Follow alerts", lambda: self._follow_tick(new_date))
+
         # 18. Reset daily LLM budget window and log spend
         self._reset_llm_budget()
 
@@ -298,6 +302,11 @@ class WorldTicker:
             "events": list(self.events),
             "feed": self.feed,
         }
+
+    async def _follow_tick(self, new_date: str) -> None:
+        await self._ensure_world()
+        from game_service import follow_service
+        await follow_service.tick(self.db, self.world, new_date)
 
     async def _scenario_tick(self, new_date: str) -> None:
         await self._ensure_world()
@@ -433,6 +442,11 @@ class WorldTicker:
         await self._ensure_world()
         from game_service import feud_story
         self.events.extend(await feud_story.tick(self.db, self.world, game_date))
+
+    async def _owner_target_tick(self, game_date: str):
+        await self._ensure_world()
+        from game_service import owner_target_service
+        await owner_target_service.tick(self.db, self.world, game_date, self._log_event)
 
     async def _brand_tick(self, game_date: str):
         await self._ensure_world()
