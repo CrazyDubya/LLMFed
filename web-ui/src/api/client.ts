@@ -1315,6 +1315,8 @@ export interface Rival {
   federation_name: string;
   short_name: string;
   promoter: RivalPromoter;
+  /** How their AI books cards: purist, sports entertainment or chaos. Older servers leave it out. */
+  booker_style?: { key: string; label: string; description: string };
   regard: number;
   mood: string;
   grudges: RivalGrudge[];
