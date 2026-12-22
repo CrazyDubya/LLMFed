@@ -429,13 +429,14 @@ export interface CelebrityOptions {
 
 export interface VignetteRun {
   id: string;
+  kind?: 'debut' | 'return';
   wrestler_id: string;
   wrestler: string | null;
   started_on: string;
   weeks: number;
   aired: number;
   anticipation: number;
-  status: 'running' | 'debuted' | 'canceled';
+  status: 'running' | 'debuted' | 'returned' | 'canceled';
   ended_on: string | null;
   pop_gain: number | null;
   overdue: boolean;
@@ -447,6 +448,7 @@ export interface VignetteListing {
   federation_id: string;
   runs: VignetteRun[];
   eligible: { wrestler_id: string; name: string }[];
+  returning?: { wrestler_id: string; name: string; back_on: string | null }[];
   weeks: [number, number];
 }
 
@@ -3075,9 +3077,9 @@ export const api = {
   getVignettes: (federationId: string, signal?: AbortSignal) =>
     request<VignetteListing>(`/federations/${encodeURIComponent(federationId)}/vignettes`, { signal }),
 
-  startVignettes: (federationId: string, wrestlerId: string, weeks: number) =>
+  startVignettes: (federationId: string, wrestlerId: string, weeks: number, kind: 'debut' | 'return' = 'debut') =>
     request<VignetteRun>(`/federations/${encodeURIComponent(federationId)}/vignettes`,
-      { method: 'POST', body: JSON.stringify({ wrestler_id: wrestlerId, weeks }) }),
+      { method: 'POST', body: JSON.stringify({ wrestler_id: wrestlerId, weeks, kind }) }),
 
   cancelVignettes: (vignetteId: string) =>
     request<VignetteRun>(`/vignettes/${encodeURIComponent(vignetteId)}`, { method: 'DELETE' }),

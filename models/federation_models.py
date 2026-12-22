@@ -356,7 +356,8 @@ class DebutVignetteDB(Base):
     weeks = Column(Integer, nullable=False)
     aired = Column(Integer, nullable=False, default=0)
     anticipation = Column(Integer, nullable=False, default=0)
-    status = Column(String(10), nullable=False, default="running")  # running, debuted, canceled
+    status = Column(String(10), nullable=False, default="running")  # running, debuted, returned, canceled
+    kind = Column(String(10), nullable=False, default="debut", server_default="debut")  # debut, return
     ended_on = Column(String(10), nullable=True)
     pop_gain = Column(Integer, nullable=True)
     log = Column(JSON(none_as_null=True), nullable=True)  # one entry per show that aired one
