@@ -26,14 +26,24 @@ import PressPanel from '../components/PressPanel';
 import FirstMonthPanel from '../components/FirstMonthPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import RivalsPanel from '../components/RivalsPanel';
+import WorldSearch from '../components/WorldSearch';
+import FormStrip from '../components/FormStrip';
+import { useFederationForm } from '../hooks/useFederationForm';
+import ExportsPanel from '../components/ExportsPanel';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
 import NeedsYouPanel from '../components/NeedsYouPanel';
 import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
 import NewsTab from './promoter-tabs/NewsTab';
 import BusinessOfficePanel from '../components/BusinessOfficePanel';
+import OwnerTargetsPanel from '../components/OwnerTargetsPanel';
+import DebutVignettesPanel from '../components/DebutVignettesPanel';
+import AchievementsPanel from '../components/AchievementsPanel';
+import FollowingPanel from '../components/FollowingPanel';
 import MerchPanel from '../components/MerchPanel';
 import AssistantPanel from '../components/AssistantPanel';
+import RankingsPanel from '../components/RankingsPanel';
+import TagRankingsPanel from '../components/TagRankingsPanel';
 import BriefcasePanel from '../components/BriefcasePanel';
 import WorkshopPanel from '../components/WorkshopPanel';
 import BookShowForm from './promoter-tabs/BookShowForm';
@@ -85,6 +95,7 @@ export default function PromoterDashboard() {
     loadData, advanceDay, signWrestler, dissolveStable, setProspectStar, retryScoutingBoard,
     makeTalentOffer,
   } = usePromoterData(worldId, federationId);
+  const form = useFederationForm(federationId, worldData?.current_game_date);
   const prospects = scoutingBoard?.entries;
   const starredIds = new Set(prospects?.map(prospect => prospect.wrestler_id));
   const budget: number = federation?.budget ?? 0;
@@ -153,6 +164,7 @@ export default function PromoterDashboard() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 sm:gap-4">
+            <WorldSearch worldId={worldId} />
             <span className={`basis-full text-sm sm:basis-auto ${isNegativeBudget ? 'text-red-400' : 'text-green-400'}`}>
               Budget: {isNegativeBudget ? '-' : ''}${roundedBudgetMagnitude.toLocaleString()}
             </span>
@@ -227,6 +239,12 @@ export default function PromoterDashboard() {
         {tab === 'warroom' && federationId && (
           <FirstMonthPanel worldId={worldId} dayKey={worldData?.current_game_date} onOpen={setTab} />
         )}
+        {tab === 'warroom' && federationId && (
+          <AchievementsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+        )}
+        {tab === 'warroom' && (
+          <FollowingPanel worldId={worldId} dayKey={worldData?.current_game_date} />
+        )}
         {tab === 'warroom' && (
           <AudiencePanel
             data={audience?.data ?? null}
@@ -276,7 +294,7 @@ export default function PromoterDashboard() {
                   const mgr = managerMap[w.id];
                   return (
                     <tr key={w.id} className="border-t border-gray-800 hover:bg-surface/50">
-                      <RowHeader className="p-3 text-white"><WrestlerLink id={w.id} name={w.name} /></RowHeader>
+                      <RowHeader className="p-3 text-white"><WrestlerLink id={w.id} name={w.name} /><FormStrip entry={form[w.id]} /></RowHeader>
                       <TableCell className="p-3"><AlignmentBadge alignment={w.alignment} /></TableCell>
                       <TableCell className="p-3">
                         {faction ? (
@@ -310,6 +328,11 @@ export default function PromoterDashboard() {
                 )}
               </TableBody>
             </DataTable>
+          </div>
+        )}
+        {tab === 'roster' && federationId && (
+          <div className="mt-4">
+            <DebutVignettesPanel federationId={federationId} dayKey={worldData?.current_game_date} />
           </div>
         )}
 
@@ -441,6 +464,8 @@ export default function PromoterDashboard() {
         {/* ========== CHAMPIONSHIPS TAB ========== */}
         {tab === 'titles' && (
           <div className="space-y-3">
+            {federationId && <RankingsPanel federationId={federationId} dayKey={worldData?.current_game_date} />}
+            {federationId && <TagRankingsPanel federationId={federationId} dayKey={worldData?.current_game_date} />}
             {federationId && <BriefcasePanel federationId={federationId} dayKey={worldData?.current_game_date} />}
             {championships.map(c => (
               <div key={c.id} className="bg-panel rounded-lg border border-gray-800 p-4">
@@ -643,8 +668,10 @@ export default function PromoterDashboard() {
 
         {tab === 'business' && federationId && (
           <div className="space-y-4">
+            <OwnerTargetsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <BusinessOfficePanel federationId={federationId} dayKey={worldData?.current_game_date} />
             <MerchPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <ExportsPanel federationId={federationId} federationName={federation?.short_name || federation?.name} />
           </div>
         )}
 
