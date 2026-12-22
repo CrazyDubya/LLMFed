@@ -59,6 +59,7 @@ from api_gateway.routes.achievement_routes import router as achievement_router
 from api_gateway.routes.search_routes import router as search_router
 from api_gateway.routes.export_routes import router as export_router
 from api_gateway.routes.follow_routes import router as follow_router
+from api_gateway.routes.form_routes import router as form_router
 
 router = APIRouter()
 
@@ -108,6 +109,7 @@ router.include_router(achievement_router)
 router.include_router(search_router)
 router.include_router(export_router)
 router.include_router(follow_router)
+router.include_router(form_router)
 router.include_router(business_router)
 router.include_router(assistant_router)
 router.include_router(briefcase_router)

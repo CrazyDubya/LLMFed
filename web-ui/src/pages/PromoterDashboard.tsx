@@ -27,6 +27,8 @@ import FirstMonthPanel from '../components/FirstMonthPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import RivalsPanel from '../components/RivalsPanel';
 import WorldSearch from '../components/WorldSearch';
+import FormStrip from '../components/FormStrip';
+import { useFederationForm } from '../hooks/useFederationForm';
 import ExportsPanel from '../components/ExportsPanel';
 import WarRoomTab from './promoter-tabs/WarRoomTab';
 import NeedsYouPanel from '../components/NeedsYouPanel';
@@ -89,6 +91,7 @@ export default function PromoterDashboard() {
     loadData, advanceDay, signWrestler, dissolveStable, setProspectStar, retryScoutingBoard,
     makeTalentOffer,
   } = usePromoterData(worldId, federationId);
+  const form = useFederationForm(federationId, worldData?.current_game_date);
   const prospects = scoutingBoard?.entries;
   const starredIds = new Set(prospects?.map(prospect => prospect.wrestler_id));
   const budget: number = federation?.budget ?? 0;
@@ -287,7 +290,7 @@ export default function PromoterDashboard() {
                   const mgr = managerMap[w.id];
                   return (
                     <tr key={w.id} className="border-t border-gray-800 hover:bg-surface/50">
-                      <td className="p-3 text-white"><WrestlerLink id={w.id} name={w.name} /></td>
+                      <td className="p-3 text-white"><WrestlerLink id={w.id} name={w.name} /><FormStrip entry={form[w.id]} /></td>
                       <td className="p-3"><AlignmentBadge alignment={w.alignment} /></td>
                       <td className="p-3">
                         {faction ? (
