@@ -595,6 +595,9 @@ export interface CardForecast {
     gate?: ForecastRange;
     venue_cost?: number;
     ppv_buys?: ForecastRange;
+    /** An annual event's name from its past editions; only once it has one. */
+    event_prestige?: { prestige: number; editions: number; buys_multiplier: number;
+      past: { date: string; rating: number }[] };
     revenue?: ForecastRange;
     tv_rating?: ForecastRange;
   };
