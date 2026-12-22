@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from core_engine import match_rules
 from game_service import show_simulation_service as sim
+from game_service import team_name_service
 from game_service.show_service import lock_open_show
 from models.federation_models import GameFederationDB
 from models.show_models import MatchDB, MatchEventDB, MatchParticipantDB, PromoDB, ShowDB
@@ -213,11 +214,17 @@ def _segment_title(db: Session, seg, names: Dict[str, str]) -> str:
         parts = _competitors(db, seg.match_id)
         match = db.get(MatchDB, seg.match_id)
         sides: Dict = {}
+        side_ids: Dict = {}
         for p in parts:
             key = p.booked_team if match and match_rules.wins_as_side(match.match_type) and p.booked_team is not None \
                 else p.wrestler_id
             sides.setdefault(key, []).append(names.get(p.wrestler_id, "Unknown"))
-        title = " vs ".join(" & ".join(side) for side in sides.values()) or "Match"
+            side_ids.setdefault(key, []).append(p.wrestler_id)
+        labels = []
+        for key, side in sides.items():
+            team = team_name_service.team_for(db, side_ids[key]) if len(side) == 2 else None
+            labels.append(f"{team.name} ({' & '.join(side)})" if team is not None else " & ".join(side))
+        title = " vs ".join(labels) or "Match"
         if match and match.is_title_match:
             title += " (title match)"
         return title
