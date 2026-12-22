@@ -312,6 +312,7 @@ class ContractRenewalDB(Base):
     ask_salary = Column(Float, nullable=False)  # what the wrestler wants per week
     offer_salary = Column(Float, nullable=True)  # the federation's latest offer
     counter_salary = Column(Float, nullable=True)  # the other side's latest counter
+    offer_clauses = Column(JSON(none_as_null=True), nullable=True)  # clauses in the promoter's latest offer
     length_weeks = Column(Integer, nullable=False, default=52)
     offers_made = Column(Integer, nullable=False, default=0)
     deadline = Column(String(10), nullable=False)  # the contract's end date

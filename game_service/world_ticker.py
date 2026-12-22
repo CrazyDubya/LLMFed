@@ -1282,6 +1282,10 @@ class WorldTicker:
                 self.db, fed, game_date,
                 notify=lambda line, fid=fed.id: self._private_event(line, federation_ids=[fid]))
 
+        from game_service import clause_service
+        clause_service.weekly(self.db, self.world.id, game_date,
+                              notify=lambda line, fid: self._private_event(line, federation_ids=[fid]))
+
         conditioning_data = load_conditioning_data(self.db, self.world.id, game_date)
         for w in wrestlers:
             update_conditioning(self.db, w, game_date, conditioning_data=conditioning_data)
