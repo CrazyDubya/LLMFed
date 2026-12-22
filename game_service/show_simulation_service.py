@@ -470,6 +470,13 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
     except Exception as e:
         logger.warning("Record chases failed for show %s: %s", show.id, e)
 
+    # Milestones: a 100th match, a 50th win, five years with the promotion. Each fires once.
+    try:
+        from game_service import milestone_service
+        events.extend(milestone_service.on_show(db, show, fed, segments))
+    except Exception as e:
+        logger.warning("Milestones failed for show %s: %s", show.id, e)
+
     # Generate news from show results
     try:
         news_svc = _get_news_service()
