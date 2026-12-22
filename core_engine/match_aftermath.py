@@ -148,6 +148,9 @@ def process_match_aftermath(
     title_change = None
     if match.is_title_match and match.championship_id:
         title_change = _handle_title_result(db, match, winners, losers, game_date)
+        if (match.notes or {}).get("unify_with"):
+            from game_service import unification_service
+            unification_service.settle(db, match, game_date)
 
     # 2. Popularity & morale shifts
     _update_popularity_morale(db, match, winners, losers)
@@ -183,6 +186,10 @@ def process_match_aftermath(
 
     # 11. Going-into-business consequences — discipline, locker room heat, trust destruction
     _process_shoot_consequences(db, match, game_date)
+
+    # 12. Stakes: loser leaves town, career against career, hair against hair
+    from game_service import stakes_service
+    stakes_service.settle(db, match, winners, losers, game_date)
 
     # _get_wrestler() now uses Session.get(), which (unlike the filtered
     # queries used elsewhere in this module) does not autoflush — flush

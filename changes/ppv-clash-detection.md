@@ -1,0 +1,1 @@
+- **PPV clash detection**: a pay-per-view on the same night as a rival's loses buyers by prestige share (two equal promotions keep 75% each, never below half), and booking or forecasting such a show warns about it.
