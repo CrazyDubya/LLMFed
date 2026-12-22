@@ -1,6 +1,6 @@
 """While you were away: a player's digest of the days they missed."""
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
 from api_gateway.security import TokenData, get_current_user
-from game_service import away_digest_service
+from game_service import away_digest_service, needs_you_service
 from game_service.world_service import get_player_for_user, get_world
 from models.core_models import PlayerDB, WorldDB
 
@@ -30,6 +30,18 @@ class AwayDigestResponse(BaseModel):
     opener: str
     written_by_ai: bool
     sections: Dict[str, DigestSection]
+
+
+class NeedsYouItem(BaseModel):
+    kind: str
+    text: str
+    screen: str
+    due: Optional[str] = None
+
+
+class NeedsYouResponse(BaseModel):
+    items: List[NeedsYouItem]
+    more: int
 
 
 def _player_and_world(db: Session, user: TokenData, world_id: str) -> tuple[PlayerDB, WorldDB]:
@@ -64,3 +76,14 @@ def api_mark_digest_seen(
     player, world = _player_and_world(db, current_user, world_id)
     away_digest_service.mark_seen(player, world)
     db.commit()
+
+
+@router.get("/worlds/{world_id}/needs-you", response_model=NeedsYouResponse)
+def api_get_needs_you(
+    world_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """The decisions waiting on your promotion today, soonest first. Only your own records."""
+    player, world = _player_and_world(db, current_user, world_id)
+    return needs_you_service.build(db, world, player)

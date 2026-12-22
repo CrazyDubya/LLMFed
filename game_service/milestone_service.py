@@ -1,0 +1,132 @@
+"""Milestones: a 100th match, a 50th win, five years with one promotion.
+
+After a player-run promotion's show, everyone who wrestled on it is checked
+for round numbers:
+
+- matches: 100, 250, 500, 1,000;
+- wins: 50, 100, 250, 500;
+- years with their current promotion (from their first contract there that
+  is still part of one unbroken run of active contracts): 5, 10, 15, 20.
+
+Each milestone fires once per wrestler, ever: it is written to their career
+highlights under its own key, and that key is checked before anything is
+announced. A news item goes out, and the player who runs the wrestler's
+promotion (or plays the wrestler) gets an alert.
+"""
+from __future__ import annotations
+
+from datetime import date
+from typing import Dict, List, Optional
+
+from sqlalchemy.orm import Session
+
+from game_service import notification_service, record_book
+from models.game_models import (
+    CareerHighlightDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB,
+    WorldNewsDB,
+)
+from models.ids import stable_key
+
+MATCH_MARKS = (100, 250, 500, 1000)
+WIN_MARKS = (50, 100, 250, 500)
+YEAR_MARKS = (5, 10, 15, 20)
+SIGNIFICANCE = {"matches": 6, "wins": 7, "years": 6}
+
+
+def _ordinal(n: int) -> str:
+    if 10 <= n % 100 <= 20:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n:,}{suffix}"
+
+
+def _counts(db: Session, world_id: str, wrestler_id: str) -> Dict[str, int]:
+    rows = (db.query(MatchParticipantDB.is_winner)
+            .join(MatchDB, MatchDB.id == MatchParticipantDB.match_id)
+            .filter(MatchDB.world_id == world_id, MatchDB.is_completed.is_(True),
+                    MatchParticipantDB.wrestler_id == wrestler_id,
+                    MatchParticipantDB.role.notin_(record_book.NOT_WRESTLING)).all())
+    return {"matches": len(rows), "wins": sum(1 for (won,) in rows if won)}
+
+
+def tenure_years(db: Session, wrestler_id: str, federation_id: str, today: str) -> int:
+    """Whole years since the start of the wrestler's current run at this promotion."""
+    contracts = (db.query(ContractDB)
+                 .filter(ContractDB.wrestler_id == wrestler_id, ContractDB.federation_id == federation_id)
+                 .order_by(ContractDB.start_date.desc()).all())
+    active = [c for c in contracts if c.status == "active" and c.start_date]
+    if not active:
+        return 0
+    start = active[0].start_date
+    # Walk back through earlier contracts that ran straight into this run.
+    for c in contracts:
+        if c.start_date and c.start_date < start and c.end_date and c.end_date >= start:
+            start = c.start_date
+    try:
+        now, began = date.fromisoformat(today[:10]), date.fromisoformat(start[:10])
+    except (TypeError, ValueError):
+        return 0
+    years = now.year - began.year - ((now.month, now.day) < (began.month, began.day))
+    return max(0, years)
+
+
+def due(db: Session, world_id: str, wrestler: GameWrestlerDB, federation_id: Optional[str], today: str) -> List[Dict]:
+    """Milestones the wrestler has reached and that have not been marked yet."""
+    counts = _counts(db, world_id, wrestler.id)
+    reached = [("matches", m) for m in MATCH_MARKS if counts["matches"] >= m]
+    reached += [("wins", m) for m in WIN_MARKS if counts["wins"] >= m]
+    fed_key = stable_key(federation_id)[:8] if federation_id else None
+    if federation_id:
+        years = tenure_years(db, wrestler.id, federation_id, today)
+        reached += [("years", m) for m in YEAR_MARKS if years >= m]
+    keys = {h for (h,) in db.query(CareerHighlightDB.highlight_type).filter(
+        CareerHighlightDB.wrestler_id == wrestler.id, CareerHighlightDB.highlight_type.like("ms_%"))}
+    out = []
+    for kind, mark in reached:
+        key = f"ms_{kind}_{mark}" + (f"_{fed_key}" if kind == "years" else "")
+        if key not in keys:
+            out.append({"kind": kind, "mark": mark, "key": key})
+    return out
+
+
+def _sentence(kind: str, mark: int, name: str, fed_name: str) -> tuple:
+    if kind == "matches":
+        return f"MILESTONE: {name} wrestles their {_ordinal(mark)} match", \
+            f"{name} has now wrestled {mark:,} matches."
+    if kind == "wins":
+        return f"MILESTONE: {name} picks up their {_ordinal(mark)} win", \
+            f"{name} has now won {mark:,} matches."
+    return f"MILESTONE: {name} marks {mark} years with {fed_name}", \
+        f"{name} has been with {fed_name} for {mark} straight years."
+
+
+def on_show(db: Session, show: ShowDB, fed: Optional[GameFederationDB], segments) -> List[str]:
+    if fed is None or fed.is_npc is not False:
+        return []
+    match_ids = [s.match_id for s in segments if s.segment_type == "match" and s.match_id]
+    if not match_ids:
+        return []
+    ids = sorted({wid for (wid,) in db.query(MatchParticipantDB.wrestler_id).filter(
+        MatchParticipantDB.match_id.in_(match_ids), MatchParticipantDB.role.notin_(record_book.NOT_WRESTLING))})
+    lines = []
+    for wrestler in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(ids)).order_by(GameWrestlerDB.id):
+        home = (db.query(ContractDB.federation_id)
+                .filter(ContractDB.wrestler_id == wrestler.id, ContractDB.status == "active")
+                .order_by(ContractDB.federation_id).first())
+        home_id = home[0] if home else None
+        home_fed = db.get(GameFederationDB, home_id) if home_id else None
+        for m in due(db, show.world_id, wrestler, home_id, show.game_date):
+            head, body = _sentence(m["kind"], m["mark"], wrestler.name, home_fed.name if home_fed else "")
+            db.add(CareerHighlightDB(wrestler_id=wrestler.id, highlight_type=m["key"], description=body,
+                                     game_date=show.game_date, significance=SIGNIFICANCE[m["kind"]]))
+            db.add(WorldNewsDB(world_id=show.world_id, headline=head[:200], body=body, category="milestone",
+                               game_date=show.game_date, is_kayfabe=True, source="Milestones",
+                               related_entities=[wrestler.id]))
+            notification_service.notify_players(
+                db, show.world_id, "milestone", head.replace("MILESTONE: ", ""), body,
+                federation_ids=[home_id] if home_id else [], wrestler_ids=[wrestler.id],
+                link=f"/wrestlers/{wrestler.id}", key=f"{m['key']}:{wrestler.id}")
+            lines.append(head.replace("MILESTONE: ", "") + ".")
+        db.flush()
+    return lines
