@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type AdvanceJob } from '../api/client';
 import AdvanceJobControl from './AdvanceJobControl';
@@ -7,6 +7,7 @@ import AdvanceJobControl from './AdvanceJobControl';
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 const job = (over: Partial<AdvanceJob> = {}): AdvanceJob => ({
@@ -50,4 +51,60 @@ it('says why an advance could not start', async () => {
 
   fireEvent.click(screen.getByRole('button', { name: 'To next PPV' }));
   expect((await screen.findByRole('alert')).textContent).toBe('You have no PPV coming up.');
+});
+
+it('recovers progress and completion without new WebSocket events', async () => {
+  vi.useFakeTimers();
+  const getAdvance = vi.spyOn(api, 'getAdvance')
+    .mockResolvedValueOnce(job({ days_done: 1 }))
+    .mockResolvedValueOnce(job({ days_done: 3 }))
+    .mockResolvedValue(job({ days_done: 4, status: 'done' }));
+
+  await act(async () => { render(<AdvanceJobControl worldId="w" events={[]} />); });
+  expect(screen.getByText('Advancing to Summer Siege: day 1 of 4')).toBeDefined();
+
+  await act(async () => { await vi.advanceTimersToNextTimerAsync(); });
+  expect(getAdvance).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('Advancing to Summer Siege: day 3 of 4')).toBeDefined();
+
+  await act(async () => { await vi.advanceTimersToNextTimerAsync(); });
+  expect(screen.getByText('Summer Siege is tomorrow. Its card is open to book.')).toBeDefined();
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(getAdvance).toHaveBeenCalledTimes(3);
+});
+
+it('shows a stop failure while the advance is still running', async () => {
+  vi.spyOn(api, 'getAdvance').mockResolvedValue(job({ days_done: 1 }));
+  vi.spyOn(api, 'stopAdvance').mockRejectedValue(new Error('Could not stop the advance.'));
+  const { rerender } = render(<AdvanceJobControl worldId="w" events={[]} />);
+
+  const stop = await screen.findByRole('button', { name: 'Stop' });
+  await act(async () => { fireEvent.click(stop); });
+  expect(screen.getByRole('alert').textContent).toBe('Could not stop the advance.');
+  expect(screen.getByText('Advancing to Summer Siege: day 1 of 4')).toBeDefined();
+
+  rerender(<AdvanceJobControl worldId="w" events={[{ type: 'advance', job: job({ days_done: 4, status: 'done' }) }]} />);
+  expect(screen.getByText('Summer Siege is tomorrow. Its card is open to book.')).toBeDefined();
+});
+
+it('refreshes a running advance immediately after the WebSocket reconnects', async () => {
+  vi.useFakeTimers();
+  const getAdvance = vi.spyOn(api, 'getAdvance')
+    .mockResolvedValueOnce(job({ days_done: 1 }))
+    .mockResolvedValue(job({ days_done: 2 }));
+  const { rerender, unmount } = render(
+    <AdvanceJobControl worldId="w" events={[]} wsConnected={false} />,
+  );
+  await act(async () => {});
+  expect(getAdvance).toHaveBeenCalledTimes(1);
+
+  rerender(<AdvanceJobControl worldId="w" events={[]} wsConnected />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(getAdvance).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('Advancing to Summer Siege: day 2 of 4')).toBeDefined();
+
+  unmount();
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(getAdvance).toHaveBeenCalledTimes(2);
 });

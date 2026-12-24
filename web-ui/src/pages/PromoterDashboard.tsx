@@ -212,7 +212,7 @@ export default function PromoterDashboard() {
                 >
                   Next Week
                 </button>
-                <AdvanceJobControl worldId={worldId} events={eventLog} disabled={dayActionPending} />
+                <AdvanceJobControl worldId={worldId} events={eventLog} wsConnected={wsConnected} disabled={dayActionPending} />
               </>
             )}
             <NotificationBell />
