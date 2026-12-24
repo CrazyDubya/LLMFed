@@ -105,11 +105,13 @@ def _stat(db: Session, w: GameWrestlerDB, name: str) -> int:
     return getattr(s, name, 50) or 50
 
 
-def _competitors(db: Session, match: MatchDB) -> list[GameWrestlerDB]:
-    return db.query(GameWrestlerDB).join(
+def _opponents(db: Session, match: MatchDB, wrestler_id: str) -> list[GameWrestlerDB]:
+    competitors = db.query(GameWrestlerDB, MatchParticipantDB).join(
         MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id,
     ).filter(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor").order_by(
         MatchParticipantDB.id).all()
+    team = next((p.booked_team for w, p in competitors if w.id == wrestler_id), None)
+    return [w for w, p in competitors if w.id != wrestler_id and (team is None or p.booked_team != team)]
 
 
 def _show(db: Session, match: MatchDB) -> Optional[ShowDB]:
@@ -129,9 +131,8 @@ def next_match(db: Session, world: WorldDB, wrestler_id: str) -> Optional[tuple[
     return rows[0] if rows else None
 
 
-def _opponent(db: Session, match: MatchDB, wrestler_id: str) -> Optional[GameWrestlerDB]:
-    others = [w for w in _competitors(db, match) if w.id != wrestler_id]
-    return max(others, key=lambda w: (w.popularity or 0, w.id)) if others else None
+def _lead_opponent(opponents: list[GameWrestlerDB]) -> Optional[GameWrestlerDB]:
+    return max(opponents, key=lambda w: (w.popularity or 0, w.id), default=None)
 
 
 def played(db: Session, match_id: str, wrestler_id: str) -> Optional[PlayedMatchDB]:
@@ -175,14 +176,15 @@ def view(db: Session, world: WorldDB, wrestler_id: str) -> dict:
         return {"match": None}
     match, show = found
     w = db.get(GameWrestlerDB, wrestler_id)
-    opp = _opponent(db, match, wrestler_id)
+    opponents = _opponents(db, match, wrestler_id)
+    opp = _lead_opponent(opponents)
     row = played(db, match.id, wrestler_id)
     beats = list(row.beats or []) if row else []
     nxt = BEATS[len(beats)] if len(beats) < len(BEATS) else None
     edge, crowd = (row.edge, row.crowd) if row else (0, 0)
     return {
         "match": {"id": match.id, "show": show.name, "date": show.game_date,
-                  "opponents": [x.name for x in _competitors(db, match) if x.id != wrestler_id],
+                  "opponents": [x.name for x in opponents],
                   "stipulation": match.stipulation},
         "beats": beats,
         "next": None if nxt is None else {
@@ -218,7 +220,7 @@ def call(db: Session, world: WorldDB, wrestler_id: str, match_id: str, key: str)
     if chosen is None:
         raise ValueError(f"That isn't a call for {beat['title'].lower()}")
     w = db.get(GameWrestlerDB, wrestler_id)
-    opp = _opponent(db, match, wrestler_id)
+    opp = _lead_opponent(_opponents(db, match, wrestler_id))
     if chosen.get("mine", 1) is SAFE:
         success, (edge, crowd) = None, chosen["win"]
     else:
