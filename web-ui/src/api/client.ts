@@ -464,6 +464,16 @@ export interface FollowedWrestler {
   last_match: { date: string; show: string; show_id: string; result: 'won' | 'lost' | 'drew'; rating: number | null } | null;
 }
 
+export interface CupEntrant { name: string; federation: string }
+export interface CupView {
+  year: number | null; stage: 'entries' | 'running' | 'over' | null; host: string | null;
+  brackets: { key: string; name: string; winner: CupEntrant | null;
+    rounds: { round: number; bouts: { a: CupEntrant | null; b: CupEntrant | null; winner: string | null }[] }[] }[];
+  nights: { show_id: string; name: string; date: string; done: boolean }[];
+  entries: { gender: 'male' | 'female'; key: string; chosen: string[]; roster: { wrestler_id: string; name: string }[] }[] | null;
+  past: { year: number; host: string; winners: Record<string, { name: string; federation: string }> }[];
+}
+
 export interface PactPerson { wrestler_id: string; name: string; contract_end_date: string | null; max_loan_weeks: number }
 export interface PromotionPact {
   id: string; kind: 'bet' | 'no_poach' | 'dare'; price: number | null; target: string | null; measure: string | null;
@@ -3475,6 +3485,13 @@ export const api = {
     request<SubjectFollows>(
       `/worlds/${encodeURIComponent(worldId)}/follows/${subject.kind}/${encodeURIComponent(subject.id)}`,
       { method: following ? 'PUT' : 'DELETE' }),
+
+  getCup: (federationId: string, signal?: AbortSignal) =>
+    request<CupView>(`/federations/${encodeURIComponent(federationId)}/cup`, { signal }),
+
+  enterCup: (federationId: string, gender: 'male' | 'female', wrestlerIds: string[]) =>
+    request<CupView>(`/federations/${encodeURIComponent(federationId)}/cup`,
+      { method: 'PUT', body: JSON.stringify({ gender, wrestler_ids: wrestlerIds }) }),
 
   getPacts: (federationId: string, signal?: AbortSignal) =>
     request<PactsView>(`/federations/${encodeURIComponent(federationId)}/pacts`, { signal }),
