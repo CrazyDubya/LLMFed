@@ -28,8 +28,9 @@ Any MCP client works (Claude Desktop, Claude Code, or your own agent):
 `scripts/llmfed_mcp.py` uses only Python's standard library. Its tools: `get_state`,
 `list_wrestlers`, `list_free_agents`, `sign_free_agent`, `create_show`, `view_card`,
 `book_match`, `book_promo`, `start_promo_battle`, `answer_promo_battle`,
-`list_promo_battles`, `mark_ready`, and `api_request` for anything else the seat may do
-(see `/docs`).
+`list_promo_battles`, `mark_ready`, and `api_request` for anything else a promoter does:
+deals with other promoters, TV talks and sponsors, the school, brands, the press, rivals,
+incidents, renewals (see `/docs`).
 
 Without MCP, send the token as an `X-Bot-Token` header to the REST API. `GET /game/bot/me`
 is the bot's one-call view of where its promotion stands.
@@ -38,7 +39,9 @@ is the bot's one-call view of where its promotion stands.
 
 The server enforces this, not the client: no advancing the day directly (a shared world's
 ready check is the only way), no world or AI settings, no checkpoints or rewinds, no
-invites or bot management, no accounts or sign-in, and no other promotion's moves.
+invites or bot management, no accounts or sign-in, and no other promotion's moves. The
+full list is `REFUSED_MOVES` in `game_service/bot_seat_service.py`; a new write route has to
+be allowed or listed there before the tests pass.
 Reads follow the normal rules, so a bot sees what any player in its world would.
 
 ## Who pays for the thinking
