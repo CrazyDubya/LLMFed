@@ -10,6 +10,8 @@ export interface AdvanceJobResponse {
   days_done: number;
   until?: string | null;
   ppv_name?: string | null;
+  skip_id?: string | null;
+  note?: string | null;
   start_date: string;
   target_date: string;
   game_date: string;
@@ -71,6 +73,10 @@ export interface AgentUpdateData {
   federation_id?: string | null;
 }
 
+export interface Agreement {
+  stop_on?: string[];
+}
+
 export interface AngleBookingRequest {
   kind: 'backstage' | 'interview' | 'attack' | 'betrayal' | 'signing' | 'celebration';
   wrestler_id: string;
@@ -80,10 +86,6 @@ export interface AngleBookingRequest {
   ends?: 'clean' | 'brawl' | null;
   description?: string | null;
   surprise?: boolean;
-}
-
-export interface Answer {
-  job?: string | null;
 }
 
 export interface AnswerRequest {
@@ -195,6 +197,10 @@ export interface Booth {
 export interface BotCreate {
   name: string;
   federation_name?: string | null;
+}
+
+export interface BotNotes {
+  notes: string;
 }
 
 export interface BotSettings {
@@ -404,6 +410,11 @@ export interface Envelope {
   weeks?: number;
 }
 
+export interface Estate {
+  will?: Record<string, unknown> | null;
+  note?: Record<string, unknown> | null;
+}
+
 export interface EventContext {
   event_id: string;
   event_type: string;
@@ -515,6 +526,11 @@ export interface ForSale {
   for_sale: boolean;
 }
 
+export interface Further {
+  years?: number | null;
+  stop_on?: string[] | null;
+}
+
 export interface GigRequest {
   gig: string;
 }
@@ -526,6 +542,11 @@ export interface GuestCall {
 export interface GuestLine {
   spot_index: number;
   line: string;
+}
+
+export interface GuidanceChange {
+  mode?: string | null;
+  guidance?: Record<string, unknown>;
 }
 
 export interface Hire {
@@ -711,6 +732,11 @@ export interface Lesson {
   skill: 'mic_skill' | 'charisma' | 'cunning' | 'interference_skill';
 }
 
+export interface Life {
+  heir: string;
+  sheet: Record<string, unknown>;
+}
+
 export interface LifeEventAnswer {
   response: 'time_off' | 'help' | 'money' | 'privacy';
 }
@@ -876,6 +902,16 @@ export interface NewName {
   name?: string | null;
 }
 
+export interface NewOrder {
+  move: string;
+  params?: Record<string, unknown>;
+  when?: Record<string, unknown> | null;
+  fallback?: string;
+  repeat?: string;
+  expires_on?: string | null;
+  after_order_id?: string | null;
+}
+
 export interface NewRole {
   player_type: string;
   federation_name?: string | null;
@@ -892,6 +928,12 @@ export interface NewRole {
   manager_archetype?: string | null;
   manager_catchphrase?: string | null;
   mode: 'new';
+}
+
+export interface NewRun {
+  years: number;
+  name?: string | null;
+  stop_on?: string[];
 }
 
 export interface NewTitle {
@@ -935,6 +977,10 @@ export interface NotificationItem {
 
 export interface OfferAnswer {
   yes: boolean;
+}
+
+export interface OrderList {
+  order_ids: string[];
 }
 
 export interface PPVCalendarCreate {
@@ -1135,6 +1181,12 @@ export interface PrompterHintRequest {
   hints: Record<string, unknown>;
 }
 
+export interface Proposal {
+  seasons: number;
+  stop_on?: string[];
+  play_between?: number;
+}
+
 export interface ProtectRequest {
   protected?: boolean;
 }
@@ -1208,6 +1260,11 @@ export interface ResponseRequest {
 
 export interface Rest {
   resting: boolean;
+}
+
+export interface Return {
+  moment_id: string;
+  name: string;
 }
 
 export interface RingChoice {
@@ -1670,6 +1727,7 @@ export interface UserRegister {
   username: string;
   password: string;
   display_name?: string | null;
+  signup_code?: string | null;
 }
 
 export interface UserResponse {
@@ -1922,6 +1980,10 @@ export interface api_gateway__routes__crowdfund_routes__Card {
   matches: string[][];
 }
 
+export interface api_gateway__routes__franchise_routes__Answer {
+  key?: string | null;
+}
+
 export interface api_gateway__routes__puzzle_routes__Card {
   card: string[][];
 }
@@ -1929,6 +1991,10 @@ export interface api_gateway__routes__puzzle_routes__Card {
 export interface api_gateway__routes__rival_routes__TalkRequest {
   approach: string;
   words?: string | null;
+}
+
+export interface api_gateway__routes__second_career_routes__Answer {
+  job?: string | null;
 }
 
 export interface api_gateway__routes__talk_routes__TalkRequest {

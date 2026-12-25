@@ -322,7 +322,7 @@ def handle(client: Client, message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return ok({"tools": [_listing(n, t) for n, t in TOOLS.items()]})
     if method == "tools/call":
         params = message.get("params") or {}
-        tool = TOOLS.get(params.get("name"))
+        tool = TOOLS.get(str(params.get("name")))
         if tool is None:
             return {"jsonrpc": "2.0", "id": msg_id,
                     "error": {"code": -32602, "message": f"Unknown tool: {params.get('name')}"}}

@@ -156,6 +156,7 @@ async def launch(job: advance_jobs.AdvanceJob, db: Session) -> None:
 
 def _skip_day(sessions: sessionmaker, job: advance_jobs.AdvanceJob) -> Optional[str]:
     from game_service.franchise import skips
+    assert job.skip_id
     with sessions() as db, get_world_lock(job.world_id):
         note = skips.after_day(db, job.skip_id)
         db.commit()
@@ -164,6 +165,7 @@ def _skip_day(sessions: sessionmaker, job: advance_jobs.AdvanceJob) -> Optional[
 
 def _skip_over(sessions: sessionmaker, job: advance_jobs.AdvanceJob) -> None:
     from game_service.franchise import skips
+    assert job.skip_id
     with sessions() as db, get_world_lock(job.world_id):
         skips.finish(db, job.skip_id, job.status, job.note)
         db.commit()

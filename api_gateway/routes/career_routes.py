@@ -304,7 +304,7 @@ def api_ask_partner(world_id: str, wrestler_id: str, body: TeamAsk, current_user
     try:
         player_teams.ask(db, world, wrestler_id, body.partner_id)
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _team_done(db, world, wrestler_id)
 
 
@@ -317,7 +317,7 @@ def api_answer_partner(world_id: str, wrestler_id: str, team_offer_id: str, body
     try:
         player_teams.answer(db, world, wrestler_id, team_offer_id, body.yes, narrative_logger(db, world))
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _team_done(db, world, wrestler_id)
 
 
@@ -329,7 +329,7 @@ def api_train_team(world_id: str, wrestler_id: str, current_user: TokenData = De
     try:
         player_teams.train(db, world, wrestler_id)
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _team_done(db, world, wrestler_id)
 
 
@@ -341,5 +341,5 @@ def api_leave_team(world_id: str, wrestler_id: str, current_user: TokenData = De
     try:
         player_teams.leave(db, world, wrestler_id, narrative_logger(db, world))
     except ValueError as e:
-        raise _fail(db, e)
+        raise rollback_value_error(db, e)
     return _team_done(db, world, wrestler_id)

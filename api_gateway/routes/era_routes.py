@@ -147,7 +147,8 @@ def launch(run_id: str, db: Session) -> None:
     _playing.add(run_id)
     task = asyncio.get_running_loop().create_task(play(run_id, sessions))
     _tasks.add(task)
-    task.add_done_callback(lambda t: (_tasks.discard(t), _playing.discard(run_id)))
+    task.add_done_callback(_tasks.discard)
+    task.add_done_callback(lambda _: _playing.discard(run_id))
 
 
 # -- the routes --------------------------------------------------------------

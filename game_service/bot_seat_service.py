@@ -210,6 +210,15 @@ _FEDERATION_MOVES: tuple = (
     ({"PUT"}, r"franchise/(guidance|orders)"),
     ({"POST"}, rf"franchise/(orders|decisions/{_ID}/answer)"),
     ({"DELETE"}, rf"franchise/orders/{_ID}"),
+    ({"POST"}, r"owner-targets/argue|show-scouts|contest(/save)?|crowdfund(/quote)?|festival/booth"),
+    ({"PUT"}, r"kayfabe|persona|cup|ring|rookie-draft"),
+    ({"POST"}, r"pacts"),
+    ({"PUT", "DELETE"}, rf"pacts/{_ID}|sealed-bids/{_ID}"),
+    ({"POST"}, rf"road-agents|second-careers/{_ID}|festival/shows/{_ID}"),
+    ({"DELETE"}, rf"road-agents/{_ID}|writers/{_ID}"),
+    ({"POST"}, rf"writers/{_ID}|writers/pitches/{_ID}|couples(/{_ID}/(rival|split))?"),
+    ({"PUT"}, rf"writers/{_ID}/rest|name-rights/{_ID}|touring-title/challenger"),
+    ({"POST"}, rf"name-rights/{_ID}/(buy|new-name)|touring-title(/(join|leave))?"),
 )
 
 # Moves on one show, wrestler, deal and so on. Each route checks the thing is the caller's own.
@@ -229,6 +238,9 @@ _OWN_THING_MOVES: tuple = (
     ({"DELETE"}, rf"(manager-bonds|vignettes)/{_ID}"),
     ({"POST"}, rf"managers/{_ID}/promo"),
     ({"PUT", "DELETE"}, rf"wrestlers/{_ID}/follow"),
+    ({"POST"}, rf"life-events/{_ID}/respond|matches/{_ID}/booth|shows/{_ID}/commission/licence"),
+    ({"PUT"}, rf"wrestlers/{_ID}/moves|matches/{_ID}/my-stars|shows/{_ID}/(benefit|commission|matches/{_ID}/road-agent)"),
+    ({"DELETE"}, rf"shows/{_ID}/benefit"),
 )
 
 # Moves in the seat's own world, under /game/worlds/{world}/. They act for the caller's promotion.
@@ -237,7 +249,7 @@ _WORLD_MOVES: tuple = (
     ({"POST"}, rf"promo-battles(/{_ID}/answer)?"),
     ({"POST", "DELETE"}, r"ready"),
     ({"PUT", "DELETE"}, rf"pickem/shows/{_ID}/matches/{_ID}"),
-    ({"POST"}, rf"live/{_ID}/(start|next|audible|react)"),
+    ({"POST"}, rf"live/{_ID}/(start|next|audible|react|trouble)"),
     ({"PUT"}, rf"season/awards/{_ID}/vote"),
     ({"POST"}, r"season/challenges"),
     ({"DELETE"}, rf"season/challenges/{_ID}"),
@@ -253,6 +265,9 @@ _WORLD_MOVES: tuple = (
     ({"POST"}, rf"rivals/{_ID}/talks|rivals/invasions(/{_ID}/(call-off|response))?"),
     ({"POST"}, rf"skips/{_ID}/(agree|decline)"),
     ({"PUT"}, rf"eras/{_ID}/(estate|heir)"),
+    ({"POST"}, rf"rivals/calls/{_ID}/answer|contests/{_ID}/vote|fantasy/swap"),
+    ({"PUT"}, r"fantasy"),
+    ({"PUT", "DELETE"}, rf"follows/{_ID}/{_ID}"),
 )
 
 # Every write route a bot seat is refused on purpose, by the route's own path. A new write route has
@@ -262,12 +277,15 @@ REFUSED_MOVES: Dict[str, str] = {
         r"/game/auth/.*|/game/(new-game|worlds|players)|/game/notifications/.*|/game/worlds/\{world_id\}/spectators.*"),
     "the host's own controls": (
         r"/game/worlds/\{world_id\}/(invites.*|bots.*|bot-settings|turn|league|league-clock|llm-settings|tick"
-        r"|advance(/stop)?)|/game/deals/\{deal_id\}/host|/scheduler/.*"),
+        r"|advance(/stop)?|chat-channel.*|sandbox.*|skips|skips/\{skip_id\}/resume|eras|eras/\{run_id\}(/(go|stop|return))?)"
+        r"|/game/deals/\{deal_id\}/host|/scheduler/.*"),
     "checkpoints and rewinds": r"/game/snapshots.*",
-    "a wrestler player's own career": r"/game/worlds/\{world_id\}/career/\{wrestler_id\}/.*",
+    "seats that aren't a promotion's owner": (
+        r"/game/worlds/\{world_id\}/(career/\{wrestler_id\}/.*|my-manager/.*|booker/.*|campaign/next)"),
     "extras that spend the world's AI or stand outside the league": (
-        r"/game/federations/\{federation_id\}/(assistant|roster/import)|/game/shows/\{show_id\}/interviews/draft"
-        r"|/game/worlds/\{world_id\}/dream-matches"),
+        r"/game/federations/\{federation_id\}/(assistant|roster/import|bake-off(/stop)?)"
+        r"|/game/shows/\{show_id\}/(interviews/draft|revoice/\{match_id\})"
+        r"|/game/worlds/\{world_id\}/dream-(matches|supercards)|/game/puzzle"),
     "the old agent simulator": r"/agents.*|/federations.*|/engine/.*|/prompter/.*|/metrics/.*",
 }
 
@@ -280,7 +298,7 @@ def _write_patterns(world_id: str, federation_id: str) -> List[tuple[set, re.Pat
     rules += [
         ({"PUT"}, r"/game/bot/notes"),
         ({"POST"}, rf"/game/worlds/{w}/federations/{f}/(talent-offers|tournaments"
-                   rf"|tournaments/{_ID}/bouts/{_ID}/book)"),
+                   rf"|tournaments/crowns|tournaments/{_ID}/bouts/{_ID}/book)"),
         ({"POST"}, rf"/worlds/{w}/federations/{f}/ppv-calendar(/{_ID}/show)?"),
         ({"PATCH", "DELETE"}, rf"/worlds/{w}/federations/{f}/ppv-calendar/{_ID}"),
     ]
