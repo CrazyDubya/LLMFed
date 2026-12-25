@@ -2777,6 +2777,12 @@ export interface SecondCareers {
   working: { id: string; name: string; job: string; since: string }[];
 }
 
+export interface MyStars { match_id: string; yours: number | null; game: number | null; average: number | null; raters: number }
+export interface MyStarRow {
+  match_id: string; show_id: string; show: string; date: string; names: string[]; yours: number; game: number | null; apart: number | null;
+}
+export interface MyStarList { count: number; lean: number | null; favorites: MyStarRow[]; arguments: MyStarRow[] }
+
 export interface Contest {
   federation_id: string; federation: string; title: string; status: 'on' | 'over'; week: number; closes: string | null;
   started: string; again: string; challenge: { name: string; tests: string } | null; bottom: string[];
@@ -3687,6 +3693,15 @@ export const api = {
   answerSecondCareer: (federationId: string, wrestlerId: string, job: string | null) =>
     request<SecondCareers>(`/federations/${encodeURIComponent(federationId)}/second-careers/${encodeURIComponent(wrestlerId)}`,
       { method: 'POST', body: JSON.stringify({ job }) }),
+
+  getMyStars: (matchId: string, signal?: AbortSignal) =>
+    request<MyStars>(`/matches/${encodeURIComponent(matchId)}/my-stars`, { signal }),
+
+  rateMatch: (matchId: string, stars: number | null) =>
+    request<MyStars>(`/matches/${encodeURIComponent(matchId)}/my-stars`, { method: 'PUT', body: JSON.stringify({ stars }) }),
+
+  getMyStarList: (worldId: string, signal?: AbortSignal) =>
+    request<MyStarList>(`/worlds/${encodeURIComponent(worldId)}/my-stars`, { signal }),
 
   getContests: (worldId: string, signal?: AbortSignal) =>
     request<ContestPage>(`/worlds/${encodeURIComponent(worldId)}/contests`, { signal }),

@@ -1370,6 +1370,10 @@ export interface StableUpdate {
   group_finisher_name?: string | null;
 }
 
+export interface Stars {
+  stars?: number | null;
+}
+
 export interface StartBattleRequest {
   challenger_wrestler_id: string;
   opponent_wrestler_id: string;
