@@ -462,6 +462,18 @@ export interface FollowedWrestler {
   last_match: { date: string; show: string; show_id: string; result: 'won' | 'lost' | 'drew'; rating: number | null } | null;
 }
 
+export interface GhostWeek { week: string; crowd: number; rating: number | null; money: number | null }
+export type GhostScore = Omit<GhostWeek, 'week'>;
+export interface GhostRace {
+  federation_id: string;
+  /** The run you're racing: one a rewind threw away, or the world this one branched from. */
+  ghost: { started_on: string; ended_on: string; world_name: string | null; weeks: number; finished: boolean } | null;
+  weeks: { week: string; you: GhostWeek; them: GhostWeek }[];
+  raced?: number;
+  you: GhostScore | null;
+  them: GhostScore | null;
+}
+
 export interface Followable { kind: 'promotion' | 'title'; id: string; name: string }
 
 export interface SubjectFollows {
@@ -3381,6 +3393,9 @@ export const api = {
     request<SubjectFollows>(
       `/worlds/${encodeURIComponent(worldId)}/follows/${subject.kind}/${encodeURIComponent(subject.id)}`,
       { method: following ? 'PUT' : 'DELETE' }),
+
+  getGhost: (federationId: string, signal?: AbortSignal) =>
+    request<GhostRace>(`/federations/${encodeURIComponent(federationId)}/ghost`, { signal }),
 
   searchWorld: (worldId: string, q: string, signal?: AbortSignal) =>
     request<WorldSearch>(`/worlds/${encodeURIComponent(worldId)}/search?q=${encodeURIComponent(q)}`, { signal }),

@@ -195,3 +195,19 @@ class SnapshotDB(Base):
     data = Column(LargeBinary, nullable=False)
     created_at = Column(DateTime, nullable=False, default=_utc_now, index=True)
 
+
+class GhostRunDB(Base):
+    """A promotion's weeks that a rewind threw away (game_service.ghost_service).
+
+    Checkpoints don't copy it, and it names its promotion without a foreign key: a rewind
+    removes the promotion's row and puts it back with the same id.
+    """
+    __tablename__ = "ghost_runs"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
+    federation_id = Column(String, nullable=False, index=True)
+    started_on = Column(String(10), nullable=False)
+    ended_on = Column(String(10), nullable=False)
+    weeks = Column(JSON, nullable=False, default=list)  # [{week, crowd, rating, money}], oldest first
+    created_at = Column(DateTime, default=_utc_now)

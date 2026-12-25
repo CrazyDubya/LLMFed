@@ -308,9 +308,10 @@ def _model_classes_by_table() -> Dict[str, Any]:
         # Alerts are a person's inbox, not world state: a rewind or a branch doesn't copy them.
         # Dream matches are the same: a person's exhibitions, never canon (game_service.dream_match_service).
         # So are the lists of what a person follows (game_service.follow_service, subject_follow_service).
+        # A ghost is what a rewind threw away, so a rewind has to leave it (game_service.ghost_service).
         if table.name in {"players", "player_actions", "world_snapshots", "world_invites", "world_spectators",
                           "llm_tape", "bot_seats", "notifications", "push_subscriptions", "notification_prefs",
-                          "dream_matches", "wrestler_follows", "subject_follows"}:
+                          "dream_matches", "wrestler_follows", "subject_follows", "ghost_runs"}:
             continue
         if (table.name in owned or "world_id" in table.c
                 or any(fk.column.table.name in owned for fk in table.foreign_keys)):
