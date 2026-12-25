@@ -104,11 +104,6 @@ class MatchParticipantState:
     pronouns: str = ""  # "she/her" etc., for the LLM narrative; empty when unknown
 
 
-def _pronoun_note(participants) -> str:
-    known = [f"{p.name} ({p.pronouns})" for p in participants if getattr(p, "pronouns", "")]
-    return ("Pronouns: " + ", ".join(known) + ".\n") if known else ""
-
-
 @dataclass
 class MatchSpot:
     """A single moment/event in the match."""
@@ -1164,27 +1159,6 @@ class MatchSimulator:
                       HIGHLIGHT_DAMAGE_THRESHOLD or s.is_near_fall or s.is_finisher or s.is_finish]
         narrative_parts = [s.description for s in highlights[-5:]]  # Last 5 highlights
         narrative = " ".join(narrative_parts)
-
-        # LLM-as-journalist: generate a vivid match narrative
-        from game_service import llm_policy
-        if llm_policy.allowed("match_narrative"):
-            try:
-                from game_service.character_agent import generate_match_narrative
-                llm_narrative = generate_match_narrative(
-                    winner_name=attacker.name,
-                    loser_name=defender.name,
-                    finish_type=finish_spot.finish_type or "pinfall",
-                    finish_description=finish_spot.description,
-                    rating=base_rating,
-                    key_spots=narrative_parts,
-                    stipulation=self.stipulation or "",
-                    is_title_match=self.is_title_match,
-                    pronoun_note=_pronoun_note(participants),
-                )
-                if llm_narrative and len(llm_narrative.strip()) > 20:
-                    narrative = llm_narrative
-            except Exception:
-                pass  # Keep template narrative
 
         # Collect botch events for post-match processing
         botch_events = []

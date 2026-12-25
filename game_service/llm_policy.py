@@ -13,7 +13,7 @@ Two switches decide whether an LLM call happens:
       }
 
   ``key_moments`` covers the few calls that matter most per show (promos,
-  storyline booking, match finishes, narratives, commentary, fan reviews);
+  storyline booking, match finishes, commentary, fan reviews);
   ``full`` adds the high-volume ones (daily character agency, social posts,
   memory). ``overrides`` force a single feature on or off.
 
@@ -52,7 +52,6 @@ KEY_MOMENT_FEATURES = frozenset({
     "world_builder",
     "storyline_booker",
     "match_finish",
-    "match_narrative",
     "commentary",
     "fan_review",
     "backstage_talk",

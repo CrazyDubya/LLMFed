@@ -57,7 +57,7 @@ def test_normalize_drops_bad_values():
 @pytest.mark.parametrize("mode,feature,expected", [
     ("off", "promo", False),
     ("key_moments", "promo", True),
-    ("key_moments", "match_narrative", True),
+    ("key_moments", "commentary", True),
     ("key_moments", "social", False),
     ("key_moments", "character_agency", False),
     ("full", "social", True),
