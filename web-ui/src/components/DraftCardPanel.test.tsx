@@ -82,3 +82,26 @@ it('shows why a draft could not be made and lets you discard one', async () => {
   expect(screen.getByRole('button', { name: 'Draft my card' })).toBeDefined();
   expect(screen.queryByText('Dash vs Echo')).toBeNull();
 });
+
+it('sends the promoter\'s orders and says which couldn\'t be followed', async () => {
+  const send = vi.spyOn(api, 'draftCard').mockResolvedValue({
+    ...draft, missed_orders: ['You asked for 9 matches; this card has 2.'],
+  });
+  const roster = [{ id: 'ace', name: 'Ace' }, { id: 'dash', name: 'Dash' }];
+  render(<DraftCardPanel showId="show" roster={roster} onBooked={() => {}} />);
+  fireEvent.change(screen.getByLabelText('Order'), { target: { value: 'winners' } });
+  fireEvent.change(screen.getByLabelText('Wrestler'), { target: { value: 'dash' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add order' }));
+  fireEvent.change(screen.getByLabelText('Order'), { target: { value: 'keep_apart' } });
+  fireEvent.change(screen.getByLabelText('Wrestler'), { target: { value: 'ace' } });
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: 'dash' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add order' }));
+  fireEvent.change(screen.getByLabelText('Matches'), { target: { value: '9' } });
+  expect(screen.getByText('Dash: has to win')).toBeDefined();
+  expect(screen.getByText('Keep Ace and Dash apart')).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Draft my card' }));
+  expect(await screen.findByText('You asked for 9 matches; this card has 2.')).toBeDefined();
+  expect(send).toHaveBeenCalledWith('show', {
+    must_use: [], winners: ['dash'], keep_off: [], keep_apart: [['ace', 'dash']], matches: 9,
+  });
+});

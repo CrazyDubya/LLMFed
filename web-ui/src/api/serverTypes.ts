@@ -265,6 +265,14 @@ export interface DigestSection {
   more: number;
 }
 
+export interface DraftOrders {
+  must_use?: string[];
+  keep_off?: string[];
+  keep_apart?: ([string, string])[];
+  winners?: string[];
+  matches?: number | null;
+}
+
 export interface DraftSegment {
   kind: 'match' | 'promo';
   participant_ids?: string[];

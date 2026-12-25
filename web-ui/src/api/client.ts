@@ -2924,8 +2924,10 @@ export const api = {
   getShowCard: (showId: string, signal?: AbortSignal) =>
     request<any>(`/shows/${showId}/card`, { signal }),
 
-  draftCard: (showId: string) =>
-    request<CardDraft>(`/shows/${showId}/card-draft`, { method: 'POST' }),
+  draftCard: (showId: string, orders?: DraftOrders) =>
+    request<CardDraft>(`/shows/${showId}/card-draft`, {
+      method: 'POST', ...(orders ? { body: JSON.stringify(orders) } : {}),
+    }),
 
   bookCardDraft: (showId: string, segments: CardDraftBooking[]) =>
     request<any>(`/shows/${showId}/card-draft/book`, { method: 'POST', body: JSON.stringify({ segments }) }),
@@ -3762,6 +3764,16 @@ export interface CardDraft {
   segments: CardDraftSegment[];
   left_out: { id: string; name: string; why: string }[];
   builds_to: string | null;
+  /** Orders that couldn't be followed, in words. */
+  missed_orders?: string[];
+}
+
+export interface DraftOrders {
+  must_use?: string[];
+  keep_off?: string[];
+  keep_apart?: [string, string][];
+  winners?: string[];
+  matches?: number | null;
 }
 
 export interface CardDraftBooking {
