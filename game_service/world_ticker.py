@@ -77,6 +77,10 @@ FRIDAY = 4
 SATURDAY = 5
 SUNDAY = 6
 ZERO_HEAT_GRACE_DAYS = 7
+# Of every ticket dollar, what the crew, the trucks and the building take: the bigger the show, the more of it.
+STAGING_SHARE, STAGING_PRESTIGE = 0.3, 0.4
+MONEY_LIFTS_UP_TO = 60  # money alone raises prestige to here
+PRESTIGE_FADES_FROM = 65  # and above here it has to be earned again and again
 
 
 # ---------------------------------------------------------------------------
@@ -683,7 +687,10 @@ class WorldTicker:
             total_salary = sum(c.salary_weekly for c in contracts)
 
             # Add TV deal income; networks pay more in a boom and less in a slump.
-            operations = random.uniform(5000, 20000)  # Operating costs
+            # Running the office, and the crew, trucks and building behind every ticket sold.
+            staging = STAGING_SHARE + STAGING_PRESTIGE * ((fed.prestige or 0) / 100) ** 2
+            operations = random.uniform(5000, 20000) + staging * finance_service.week_gates(
+                self.db, fed.id, self.world.current_game_date)
             tv_money = (fed.tv_deal_value or 0.0) * business_cycle_service.multiplier(
                 self.world, self.world.current_game_date)
             income = tv_money + fed.weekly_revenue
@@ -715,8 +722,13 @@ class WorldTicker:
             # Prestige adjusts slowly based on finances and show quality
             if fed.budget < 0:
                 fed.prestige = max(0, fed.prestige - 1)
-            elif fed.budget > 200000:
-                fed.prestige = min(100, fed.prestige + random.randint(0, 1))
+            else:
+                # Money buys a small name, not a great one, and a great one fades unless the shows keep it up.
+                luck = random.random()
+                if fed.budget > 200000 and fed.prestige < MONEY_LIFTS_UP_TO and luck < 0.5:
+                    fed.prestige += 1
+                elif fed.prestige > PRESTIGE_FADES_FROM and luck < (fed.prestige - PRESTIGE_FADES_FROM) / 40:
+                    fed.prestige -= 1
 
     # ------------------------------------------------------------------
     # Phase 6: World events
@@ -1333,7 +1345,8 @@ class WorldTicker:
         for w in wrestlers:
             update_conditioning(self.db, w, game_date, conditioning_data=conditioning_data)
 
-        from game_service import school_service
+        from game_service import ai_roster_service, school_service
+        ai_roster_service.weekly(self.db, self.world, game_date, self._log_event)
         self.events.extend(school_service.tick(self.db, self.world, game_date, self._log_event))
 
     def _lifecycle_daily_ring_rust(self, game_date: str):
