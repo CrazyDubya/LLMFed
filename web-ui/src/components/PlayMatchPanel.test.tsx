@@ -18,6 +18,19 @@ const first: PlayMatchView = {
   ] },
 };
 
+it('keeps picks sealed until the other player has made theirs', async () => {
+  const pick = { beat: 'opening', title: 'The opening', call: 'fly', label: 'Take to the air early', edge: 0, crowd: 0 };
+  vi.spyOn(api, 'getPlayMatch').mockResolvedValue({
+    ...first, with: { wrestler_id: 'b', name: 'Bolt', picked: 1 },
+    beats: [{ ...pick, success: true, line: 'It works, and Bolt is reeling.', theirs: 'Sell it', together: 'You set each other up perfectly.' },
+      { ...pick, beat: 'heat', title: 'The heat', success: null, sealed: true, line: 'Sealed until Bolt picks theirs.' }],
+  });
+  render(<PlayMatchPanel worldId="w" wrestlerId="s" />);
+  expect(await screen.findByText(/Bolt is a player too, and has picked 1 of 5/)).toBeTruthy();
+  expect(screen.getByText('They picked: Sell it. You set each other up perfectly.')).toBeTruthy();
+  expect(screen.getByText('Sealed until Bolt picks theirs.')).toBeTruthy();
+});
+
 it('shows nothing without a booked match', async () => {
   vi.spyOn(api, 'getPlayMatch').mockResolvedValue({ match: null });
   const { container } = render(<PlayMatchPanel worldId="w" wrestlerId="s" />);

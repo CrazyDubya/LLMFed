@@ -896,6 +896,10 @@ export interface PlayedBeat {
   /** null for a safe call, which isn't rolled. */
   success: boolean | null;
   edge: number; crowd: number; line: string;
+  /** Not played yet: the other player hasn't picked this beat. */
+  sealed?: boolean;
+  /** What the other player picked and how the two went together, once both are in. */
+  theirs?: string; together?: string | null;
 }
 
 export interface PlayMatchView {
@@ -911,6 +915,8 @@ export interface PlayMatchView {
   /** What the calls are worth when the show runs: starting momentum and stars. */
   momentum?: number; stars?: number;
   beats_total?: number;
+  /** The other player in this match, and how many beats they've picked. */
+  with?: { wrestler_id: string; name: string; picked: number } | null;
 }
 
 export interface BookerTalkView {
