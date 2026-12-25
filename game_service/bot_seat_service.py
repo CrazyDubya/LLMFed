@@ -6,8 +6,9 @@ The agent acts through the normal API with an ``X-Bot-Token`` header. The
 token works only for that seat:
 
 * reads (``GET``) of the game, which the usual world checks keep to its world;
-* a promoter's moves for its own federation: booking shows and matches,
-  signing talent, renewals, talks, storylines, promo battles, and the ready
+* a promoter's moves for its own federation, the same ones a person has:
+  booking, signing, renewals, talks, incidents, deals with other promoters,
+  the business office, the school, brands, the press, rivals, and the ready
   check in a shared world.
 
 It can never advance the day directly, change the world's settings or AI
@@ -185,28 +186,91 @@ def seat_for_token(db: Session, token: str) -> Optional[BotSeatDB]:
 _ID = r"[^/]+"
 
 
+# A promoter's moves on their own promotion, under /game/federations/{their federation}/.
+_FEDERATION_MOVES: tuple = (
+    ({"POST"}, rf"scouting-shortlist(/{_ID}/scout)?"),
+    ({"DELETE"}, rf"(scouting-shortlist|show-presets)/{_ID}"),
+    ({"POST"}, r"shows|talks|deals|vignettes|feud-templates|briefcase/cash-in"),
+    ({"PUT"}, r"vision|locker-culture"),
+    ({"POST"}, r"vision/regenerate"),
+    ({"POST"}, rf"championships(/{_ID}/(split|revive|retire))?"),
+    ({"PATCH"}, rf"championships/{_ID}"),
+    ({"POST"}, rf"wrestlers(/{_ID}/repackage)?"),
+    ({"PATCH"}, rf"wrestlers/{_ID}"),
+    ({"POST"}, rf"injuries/{_ID}|storylines/{_ID}/handshake|tag-teams/{_ID}/name"),
+    ({"POST"}, rf"mentorships(/{_ID}/end)?"),
+    ({"PUT"}, r"business/levers"),
+    ({"POST"}, r"business/(tv|sponsors)"),
+)
+
+# Moves on one show, wrestler, deal and so on. Each route checks the thing is the caller's own.
+_OWN_THING_MOVES: tuple = (
+    ({"POST"}, rf"intents/{_ID}/resolve"),
+    ({"POST"}, rf"incidents/{_ID}/respond"),
+    ({"POST"}, rf"renewals/{_ID}/(accept|accept-counter|counter|offer|release|walk)"),
+    ({"POST"}, rf"deals/{_ID}/(accept|decline|withdraw)"),
+    ({"POST"}, rf"shows/{_ID}/(angles|card-draft|card-draft/book|celebrity|copy-last-card|interviews"
+               r"|matches|preset|promos)"),
+    ({"PATCH"}, rf"shows/{_ID}/card/order"),
+    ({"DELETE"}, rf"shows/{_ID}/(celebrity|segments/{_ID})"),
+    ({"PATCH"}, rf"stables/{_ID}(/members/{_ID}/role)?"),
+    ({"POST"}, rf"stables/{_ID}/members"),
+    ({"DELETE"}, rf"stables/{_ID}/members/{_ID}"),
+    ({"PATCH"}, rf"storylines/{_ID}"),
+    ({"DELETE"}, rf"(manager-bonds|vignettes)/{_ID}"),
+    ({"POST"}, rf"managers/{_ID}/promo"),
+    ({"PUT", "DELETE"}, rf"wrestlers/{_ID}/follow"),
+)
+
+# Moves in the seat's own world, under /game/worlds/{world}/. They act for the caller's promotion.
+_WORLD_MOVES: tuple = (
+    ({"POST"}, r"actions|digest/seen|first-month/dismiss|manager-bonds|managers|promos|stables|storylines"),
+    ({"POST"}, rf"promo-battles(/{_ID}/answer)?"),
+    ({"POST", "DELETE"}, r"ready"),
+    ({"PUT", "DELETE"}, rf"pickem/shows/{_ID}/matches/{_ID}"),
+    ({"POST"}, rf"live/{_ID}/(start|next|audible|react)"),
+    ({"PUT"}, rf"season/awards/{_ID}/vote"),
+    ({"POST"}, r"season/challenges"),
+    ({"DELETE"}, rf"season/challenges/{_ID}"),
+    ({"PUT"}, rf"career/pitches/{_ID}"),
+    ({"POST"}, r"school|school/scouting"),
+    ({"PUT"}, r"school/(level|coach)"),
+    ({"POST"}, rf"school/trainees/{_ID}/(enroll|call-up)"),
+    ({"DELETE"}, rf"school/trainees/{_ID}"),
+    ({"POST", "DELETE"}, r"brands"),
+    ({"PUT"}, rf"brands/{_ID}|brand-roster/{_ID}(/protect)?|brand-titles/{_ID}|brand-ppvs/{_ID}"),
+    ({"POST"}, r"brand-trades"),
+    ({"POST"}, rf"press/(leaks|conferences/{_ID}/answers)"),
+    ({"POST"}, rf"rivals/{_ID}/talks|rivals/invasions(/{_ID}/(call-off|response))?"),
+)
+
+# Every write route a bot seat is refused on purpose, by the route's own path. A new write route has
+# to be allowed above or listed here: tests/test_bot_seats.py fails until someone decides.
+REFUSED_MOVES: Dict[str, str] = {
+    "accounts, joining and starting worlds": (
+        r"/game/auth/.*|/game/(new-game|worlds|players)|/game/notifications/.*|/game/worlds/\{world_id\}/spectators.*"),
+    "the host's own controls": (
+        r"/game/worlds/\{world_id\}/(invites.*|bots.*|bot-settings|turn|league|league-clock|llm-settings|tick"
+        r"|advance(/stop)?)|/game/deals/\{deal_id\}/host|/scheduler/.*"),
+    "checkpoints and rewinds": r"/game/snapshots.*",
+    "a wrestler player's own career": r"/game/worlds/\{world_id\}/career/\{wrestler_id\}/.*",
+    "extras that spend the world's AI or stand outside the league": (
+        r"/game/federations/\{federation_id\}/(assistant|roster/import)|/game/shows/\{show_id\}/interviews/draft"
+        r"|/game/worlds/\{world_id\}/dream-matches"),
+    "the old agent simulator": r"/agents.*|/federations.*|/engine/.*|/prompter/.*|/metrics/.*",
+}
+
+
 def _write_patterns(world_id: str, federation_id: str) -> List[tuple[set, re.Pattern]]:
     w, f = re.escape(world_id), re.escape(federation_id)
-    rules = [
-        ({"POST"}, rf"/game/federations/{f}/(scouting-shortlist|shows|talks|vision|vision/regenerate)"),
-        ({"PUT"}, rf"/game/federations/{f}/vision"),
-        ({"DELETE"}, rf"/game/federations/{f}/(scouting-shortlist|show-presets)/{_ID}"),
-        ({"POST"}, rf"/game/intents/{_ID}/resolve"),
-        ({"POST"}, rf"/game/renewals/{_ID}/(accept|accept-counter|counter|offer|release|walk)"),
-        ({"POST"}, rf"/game/shows/{_ID}/(card-draft|card-draft/book|matches|preset|promos)"),
-        ({"PATCH"}, rf"/game/shows/{_ID}/card/order"),
-        ({"DELETE"}, rf"/game/shows/{_ID}/segments/{_ID}"),
-        ({"PATCH"}, rf"/game/stables/{_ID}(/members/{_ID}/role)?"),
-        ({"POST"}, rf"/game/stables/{_ID}/members"),
-        ({"DELETE"}, rf"/game/stables/{_ID}/members/{_ID}"),
-        ({"PATCH"}, rf"/game/storylines/{_ID}"),
-        ({"DELETE"}, rf"/game/manager-bonds/{_ID}"),
-        ({"POST"}, rf"/game/worlds/{w}/(actions|digest/seen|manager-bonds|managers|promos|stables|storylines"
-                   rf"|promo-battles|promo-battles/{_ID}/answer)"),
-        ({"POST", "DELETE"}, rf"/game/worlds/{w}/ready"),
+    rules = [(methods, rf"/game/federations/{f}/({tail})") for methods, tail in _FEDERATION_MOVES]
+    rules += [(methods, rf"/game/({tail})") for methods, tail in _OWN_THING_MOVES]
+    rules += [(methods, rf"/game/worlds/{w}/({tail})") for methods, tail in _WORLD_MOVES]
+    rules += [
         ({"POST"}, rf"/game/worlds/{w}/federations/{f}/(talent-offers|tournaments"
                    rf"|tournaments/{_ID}/bouts/{_ID}/book)"),
         ({"POST"}, rf"/worlds/{w}/federations/{f}/ppv-calendar(/{_ID}/show)?"),
+        ({"PATCH", "DELETE"}, rf"/worlds/{w}/federations/{f}/ppv-calendar/{_ID}"),
     ]
     return [(methods, re.compile(pattern + r"/?")) for methods, pattern in rules]
 
