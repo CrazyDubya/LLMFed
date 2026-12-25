@@ -215,20 +215,44 @@ def test_signing_keeps_to_the_owners_limits(db):
     world = _world(db)
     d = _desk(db, world)
     best = autopilot.signing_options(d, short=True)[0].key
-    guidance.save(db, d.fed, changes={"avoid": [best], "limits": {"salary_max": 11_000}})
+    guidance.save(db, d.fed, changes={"avoid": [best], "limits": {"roster_max": 5, "roster_min": 2}})
     for _ in range(3):
         autopilot.staffing(d)
     signed = db.query(ContractDB).filter_by(federation_id=d.fed.id, status="active").all()
-    assert signed and all(c.salary_weekly <= 11_000 and c.wrestler_id != best and c.end_date for c in signed)
+    assert 2 <= len(signed) <= 5 and all(c.wrestler_id != best and c.end_date for c in signed)
+    guidance.save(db, d.fed, changes={"limits": {"salary_max": 100}})
+    assert all(o.blocked for o in autopilot.signing_options(d, short=True) if o.key != "nothing")
+
+
+def test_a_broke_promotion_can_still_get_back_on_its_feet(db):
+    world = _world(db, budget=-80_000.0)
+    d = _desk(db, world)
+    autopilot.staffing(d)
+    here = autopilot.roster(d)
+    assert len(here) >= 2
+    kinds = [autopilot.divisions.gender_of(w) for w in here]
+    assert max(kinds.count(k) for k in kinds) >= 2  # two who can face each other
+    autopilot.schedule_week(d)
+    show = db.query(ShowDB).filter_by(federation_id=d.fed.id, is_completed=False).first()
+    assert show is not None and show.capacity <= 1200
+
+
+def test_with_room_for_one_raise_the_owners_favourite_gets_it(db):
+    world = _world(db)
+    d = _desk(db, world)
+    people = _sign(d, 3)
+    star = people[-1]
+    guidance.save(db, d.fed, changes={"build_around": [star.id]})
+    order = sorted(people, key=lambda w: -autopilot._worth(d, w))
+    assert order[0].id == star.id
 
 
 def test_a_new_promotion_gets_a_crew_it_can_pay(db):
     world = _world(db, budget=50_000.0)
     d = _desk(db, world)
-    autopilot.business(d)
     autopilot.staffing(d)
     count = db.query(ContractDB).filter_by(federation_id=d.fed.id, status="active").count()
-    assert count >= 2
+    assert count >= autopilot.MIN_TO_RUN
     payroll = sum(c.salary_weekly for c in db.query(ContractDB).filter_by(federation_id=d.fed.id, status="active"))
     assert payroll <= 50_000
 

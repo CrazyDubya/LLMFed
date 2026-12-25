@@ -26,6 +26,8 @@ from models.game_models import (
 
 # A free agent the autopilot signs gets a year, so a roster can turn over.
 NEW_DEAL_DAYS = 364
+# What the Free Agents screen offers anyone. The autopilot pays what its owner's own click would.
+SIGNING_PAY = 2000.0
 
 
 class MoveError(ValueError):
@@ -99,7 +101,6 @@ def _money(amount: float) -> str:
 # -- people ------------------------------------------------------------------
 
 def sign(d: Desk, p: Mapping[str, Any]) -> str:
-    from game_service import contract_renewal_service
     from game_service.player_action_handler import PlayerActionHandler, get_active_contract
 
     wrestler = _wrestler(d, p.get("wrestler_id"))
@@ -107,7 +108,7 @@ def sign(d: Desk, p: Mapping[str, Any]) -> str:
         raise MoveError(f"{wrestler.name} isn't wrestling.")
     if get_active_contract(d.db, wrestler.id) is not None:
         raise MoveError(f"{wrestler.name} is under contract.")
-    salary = float(p.get("salary") or contract_renewal_service.market_salary(d.db, wrestler))
+    salary = float(p.get("salary") or SIGNING_PAY)
     handler = PlayerActionHandler(d.db, d.world, d.log_event)
     result = handler.execute(PlayerActionDB(
         world_id=d.world.id, player_id=d.player.id if d.player else None, action_type="sign_wrestler",
@@ -318,7 +319,7 @@ def answer_deal(d: Desk, p: Mapping[str, Any]) -> str:
 def set_culture(d: Desk, p: Mapping[str, Any]) -> str:
     from game_service import culture_service
     culture_service.set_culture(d.fed, p.get("culture"))
-    return f"The locker room is now run {culture_service.effects(d.fed)['label'].lower()}."
+    return f"Set the locker room's culture to {culture_service.effects(d.fed)['label'].lower()}."
 
 
 def take_challenge(d: Desk, p: Mapping[str, Any]) -> str:

@@ -330,18 +330,23 @@ def _pay_blocks(d: Desk, salary: float, payroll: float, short: bool) -> Optional
     cash, floor, crew = d.fed.budget or 0.0, limits["cash_floor"], league_rules.standing(d.db, d.fed.id)[0] + 1
     missing = max(0, MIN_TO_RUN - crew)
     wages = payroll + salary * (1 + missing)
-    if cash - wages < 0:
-        return f"{_money(wages)} a week in wages is more than we have"
     weeks = 6 if short else 13
     coming = weeks * (income(d, crew + missing) - wages) + next_ppv_money(d, weeks)
-    if cash + coming < floor:
-        return f"it would take cash under the {_money(floor)} you want kept"
-    return None
+    if cash - wages >= 0 and cash + coming >= floor:
+        return None
+    if crew <= MIN_TO_RUN and _small_show(d) >= payroll + salary:
+        return None  # broke or not, a show with them on it pays for itself, and no show never will
+    return f"{_money(wages)} a week in wages is more than we have" if cash - wages < 0 \
+        else f"it would take cash under the {_money(floor)} you want kept"
+
+
+def _small_show(d: Desk) -> float:
+    """What a club show should clear in a week, on a careful guess."""
+    return show_nets(d.fed)["club"][2] * CAREFUL
 
 
 def signing_options(d: Desk, *, short: bool) -> List[Option]:
     """The best few free agents for this franchise, and the choice of nobody."""
-    from game_service import contract_renewal_service
     g = d.guidance
     signed = d.db.query(ContractDB.wrestler_id).filter(ContractDB.world_id == d.world.id, ContractDB.status == "active")
     free = d.db.query(GameWrestlerDB).filter(
@@ -351,13 +356,16 @@ def signing_options(d: Desk, *, short: bool) -> List[Option]:
     here = roster(d)
     women = sum(divisions.gender_of(w) == "female" for w in here)
     men = len(here) - women
+    mixed = divisions.intergender(d.world)
     work = ring(d, [w.id for w in free])
     count, payroll = league_rules.standing(d.db, d.fed.id)
 
     def need(w: GameWrestlerDB) -> float:
-        # Two of a kind can't have a match; a division needs bodies.
-        same = women if divisions.gender_of(w) == "female" else men
-        return 0.5 if same < 2 else 0.25 if same < 4 else 0.0
+        # One of a kind has nobody to face, so finish a pair before starting another; then a division needs bodies.
+        same, other = (women, men) if divisions.gender_of(w) == "female" else (men, women)
+        if mixed:
+            return 0.5 if same + other < 2 else 0.0
+        return 1.0 if same == 1 else 0.0 if same == 0 and other == 1 else 0.3 if same < 4 else 0.0
 
     weights = g["priorities"]
     free.sort(key=lambda w: (-(sum(weights[f] * v for f, v in person_gives(w, work.get(w.id, 50)).items())
@@ -372,7 +380,7 @@ def signing_options(d: Desk, *, short: bool) -> List[Option]:
     # Under a cap, a roster still to be filled has to share what's left.
     share = (min(caps) - payroll) / (g["limits"]["roster_min"] - count) if caps and short else None
     for w in looked:
-        salary = contract_renewal_service.market_salary(d.db, w)
+        salary = moves.SIGNING_PAY
         gives = person_gives(w, work.get(w.id, 50))
         gives["money"] = cost(d, salary) - (clamp(salary / max(share, 1.0) - 1, 0, 1.0) * 0.6 if share is not None else 0)
         gives["quality"] = gives["quality"] + need(w)
@@ -433,12 +441,23 @@ def buying(d: Desk) -> None:
     choose(d, "buyout", options, weight=3, ask="Should we buy a rival's wrestler?")
 
 
+def _worth(d: Desk, w: Optional[GameWrestlerDB]) -> float:
+    """What a wrestler is worth to this owner, by their own priorities."""
+    if w is None:
+        return 0.0
+    wanted = 100.0 if w.id in d.guidance["build_around"] else 50.0 if w.id in d.guidance["protect"] else 0.0
+    gives = person_gives(w, ring(d, [w.id]).get(w.id, 50))
+    return wanted + sum(d.guidance["priorities"][f] * v for f, v in gives.items())
+
+
 def renewals(d: Desk) -> None:
     g = d.guidance
     talks = d.db.query(ContractRenewalDB).filter(
         ContractRenewalDB.federation_id == d.fed.id, ContractRenewalDB.status.in_(("open", "countered")),
         ContractRenewalDB.deadline <= ledger.after(d.today, RENEW_BEFORE_DAYS), ContractRenewalDB.deadline > d.today,
     ).order_by(ContractRenewalDB.deadline, ContractRenewalDB.id).all()
+    # There may not be room for everyone's raise, so the ones worth most to this owner go first.
+    talks.sort(key=lambda t: -_worth(d, d.db.get(GameWrestlerDB, t.wrestler_id)))
     count, payroll = league_rules.standing(d.db, d.fed.id)
     for talk in talks:
         w = d.db.get(GameWrestlerDB, talk.wrestler_id)
@@ -465,6 +484,10 @@ def renewals(d: Desk) -> None:
                    {"wrestler_id": w.id, "share": 0.9, "weeks": 52},
                    blocked or ("they have already come back with a price" if talk.status == "countered"
                                or talk.offers_made else None)),
+            Option("flat", f"Offer what they make now, {_money(talk.current_salary or 0)} a week",
+                   {**keep, "money": cost(d, talk.current_salary or 0), "loyalty": -0.1}, 0.6, "renew",
+                   {"wrestler_id": w.id, "salary": talk.current_salary, "weeks": 52},
+                   "they have already turned that down" if talk.offers_made else None),
             Option("let_go", "Let the deal run out",
                    {"money": -cost(d, ask) * 1.1, "loyalty": -0.25, "youth": -0.3 * youth(w.age), "stars": 0.3,
                     "quality": 0.35}, 0.0, "let_go", {"wrestler_id": w.id}, gone_reason),
@@ -499,7 +522,7 @@ def requests(d: Desk) -> None:
                    {"request_id": intent.id, "answer": "grant", "note": f"Autopilot: {note}"}, blocked),
             Option("deny", "Say no", {"loyalty": -0.25, "tradition": 0.1, "quality": -leans / 2}, 0.0, "answer_request",
                    {"request_id": intent.id, "answer": "deny", "note": f"Autopilot: {note}"}),
-        ], weight=2 if intent.intent_type == "release_request" else 1, subject_id=intent.wrestler_id, label=intent.id,
+        ], subject_id=intent.wrestler_id, label=intent.id,
             ask=f"{moves.request_words(d.db, intent)}: yes or no?")
 
 
