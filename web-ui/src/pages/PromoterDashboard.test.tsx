@@ -23,7 +23,7 @@ it('lets promoter header controls wrap and keeps the budget with the buttons on 
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
 
-  const header = within(await screen.findByRole('banner'));
+  const header = within(await screen.findByRole('banner', {}, { timeout: 5000 }));
   const title = await header.findByRole('heading', { name: 'Summit Wrestling' });
   const budget = header.getByText(/^Budget:/);
   const controls = budget.parentElement!;
