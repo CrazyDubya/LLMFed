@@ -1164,6 +1164,14 @@ export interface TouringTitle {
   said?: { joined: string[]; refused: string[]; invited: string[] };
 }
 
+export interface BookerCareer {
+  name: number; purse: number; most: number;
+  job: { federation_id: string; promotion: string; since: string; wage: number; confidence: number; owner: string } | null;
+  offers: { federation_id: string; promotion: string; prestige: number; wage: number; until: string }[];
+  openings: { federation_id: string; promotion: string; prestige: number; wage: number; applied: boolean; barred: boolean }[];
+  past: { fed: string; name: string; from: string; to: string; why: string }[];
+}
+
 interface PuzzleGo {
   score: number; card: string[][]; parts: { matches: number; crowd: number; story: number }; ratings: number[]; flow: number;
 }
@@ -2347,6 +2355,8 @@ export interface WrestlerGoal {
 
 export interface PlayerOptions {
   player_type: PlayerType;
+  /** A promoter who works for somebody else's promotion. */
+  hired?: boolean;
   manager_name?: string;
   manager_gender?: 'male' | 'female' | 'non_binary';
   manager_alignment?: string;
@@ -3946,6 +3956,20 @@ export const api = {
   chooseChallenger: (fedId: string, wrestlerId: string | null) =>
     request<TouringTitle>(`/federations/${encodeURIComponent(fedId)}/touring-title/challenger`,
       { method: 'PUT', body: JSON.stringify({ wrestler_id: wrestlerId }) }),
+
+  getBooker: (worldId: string, signal?: AbortSignal) =>
+    request<{ career: BookerCareer | null }>(`/worlds/${encodeURIComponent(worldId)}/booker`, { signal }),
+
+  applyBookerJob: (worldId: string, federationId: string) =>
+    request<{ career: BookerCareer | null }>(`/worlds/${encodeURIComponent(worldId)}/booker/apply`,
+      { method: 'POST', body: JSON.stringify({ federation_id: federationId }) }),
+
+  acceptBookerJob: (worldId: string, federationId: string) =>
+    request<{ career: BookerCareer | null }>(`/worlds/${encodeURIComponent(worldId)}/booker/accept`,
+      { method: 'POST', body: JSON.stringify({ federation_id: federationId }) }),
+
+  resignBookerJob: (worldId: string) =>
+    request<{ career: BookerCareer | null }>(`/worlds/${encodeURIComponent(worldId)}/booker/resign`, { method: 'POST' }),
 
   getPuzzle: (signal?: AbortSignal) => request<Puzzle>('/puzzle', { signal }),
 
