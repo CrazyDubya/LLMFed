@@ -7,6 +7,7 @@ from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime
 
 from models.game_models import MatchType
+from models.scenario_schemas import CustomScenario
 
 
 class TalentOfferCreate(BaseModel):
@@ -93,6 +94,8 @@ class WorldCreate(BaseModel):
     # Build the world around a description ("1987 territory days"), or start a scenario.
     premise: Optional[str] = Field(default=None, max_length=500)
     scenario: Optional[str] = Field(default=None, max_length=40)
+    # A scenario the host wrote or loaded from a file (game_service.scenario_service.CustomScenario).
+    custom_scenario: Optional[CustomScenario] = None
     # Give the world a past before play starts: 0, 10, 20 or 30 years of history.
     history_years: int = Field(default=0, ge=0, le=30)
 

@@ -252,6 +252,18 @@ export interface CultureChoice {
   culture: string;
 }
 
+export interface CustomScenario {
+  title: string;
+  pitch?: string;
+  premise?: string;
+  weeks: number;
+  kind: 'budget' | 'prestige' | 'prestige_rank' | 'fans_multiple' | 'star';
+  target: number;
+  start_budget?: number;
+  start_prestige?: number;
+  bankrupt_loses?: boolean;
+}
+
 export interface DealProposal {
   kind: 'loan' | 'trade' | 'supershow';
   partner_federation_id: string;
@@ -1498,6 +1510,7 @@ export interface WorldCreate {
   world_config?: Record<string, unknown>;
   premise?: string | null;
   scenario?: string | null;
+  custom_scenario?: CustomScenario | null;
   history_years?: number;
 }
 

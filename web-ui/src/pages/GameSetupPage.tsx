@@ -3,8 +3,9 @@ import { skipToken, useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useGame } from '../context/GameContext';
-import { api, type Player, type PlayerOptions } from '../api/client';
+import { api, type CustomScenario, type Player, type PlayerOptions } from '../api/client';
 import InviteJoin from '../components/InviteJoin';
+import { scenarioProblem } from '../utils/scenarioFile';
 import WorldStartPicker, { type WorldStart } from '../components/WorldStartPicker';
 import { HISTORY_CHOICES } from '../utils/history';
 import { EmptyState, Tabs, tabPanelProps } from '../components/ui';
@@ -152,6 +153,11 @@ export default function GameSetupPage() {
       setError('Pick a scenario first, or choose another way to start.');
       return;
     }
+    const wrong = start.kind === 'custom' ? scenarioProblem(start.custom) : null;
+    if (wrong) {
+      setError(wrong);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -170,12 +176,14 @@ export default function GameSetupPage() {
 
       const world: {
         name: string; is_multiplayer?: boolean; max_players?: number; premise?: string; scenario?: string;
+        custom_scenario?: CustomScenario;
         history_years?: number; world_config?: Record<string, unknown>;
       } =
         shared ? { name: worldName, is_multiplayer: true, max_players: 4 } : { name: worldName };
       if (intergender) world.world_config = { intergender: true };
       if (start.kind === 'premise' && start.premise.trim()) world.premise = start.premise.trim();
       if (start.kind === 'scenario' && start.scenario) world.scenario = start.scenario;
+      if (start.kind === 'custom') world.custom_scenario = start.custom;
       if (historyYears) world.history_years = historyYears;
       const player = await api.createNewGame({ world, player: playerData });
       openGame(player.world_id, player);
@@ -429,8 +437,8 @@ export default function GameSetupPage() {
 
             <button
               onClick={() => setStep('wrestler')}
-              disabled={start.kind === 'scenario'}
-              title={start.kind === 'scenario' ? 'Scenarios are played as a promoter' : undefined}
+              disabled={start.kind === 'scenario' || start.kind === 'custom'}
+              title={start.kind === 'scenario' || start.kind === 'custom' ? 'Scenarios are played as a promoter' : undefined}
               className="bg-panel rounded-lg p-8 border border-gray-800 hover:border-amber-500 transition-colors text-left group disabled:opacity-40 disabled:hover:border-gray-800"
             >
               <div className="text-4xl mb-4">&#128170;</div>

@@ -1549,6 +1549,21 @@ export interface PickemCard {
   matches: PickemMatch[];
 }
 
+export type ScenarioGoal = 'budget' | 'prestige' | 'prestige_rank' | 'fans_multiple' | 'star';
+
+/** A scenario the host wrote or loaded from a file (game_service.scenario_service.CustomScenario). */
+export interface CustomScenario {
+  title: string;
+  pitch: string;
+  premise: string;
+  weeks: number;
+  kind: ScenarioGoal;
+  target: number;
+  start_budget: number;
+  start_prestige: number;
+  bankrupt_loses: boolean;
+}
+
 export interface ScenarioProgress {
   id: string;
   title: string;
@@ -2665,7 +2680,7 @@ export const api = {
   createNewGame: (data: {
     world: {
       name: string; is_multiplayer?: boolean; max_players?: number; premise?: string; scenario?: string;
-      history_years?: number; world_config?: Record<string, unknown>;
+      custom_scenario?: CustomScenario; history_years?: number; world_config?: Record<string, unknown>;
     };
     player: PlayerOptions;
   }) =>
