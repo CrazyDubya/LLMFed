@@ -873,6 +873,12 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
 
     # Sort by booking style for card placement (best wrestlers in main event)
     wrestlers = _sort_roster_by_style(db, wrestlers, booking_style)
+    if fed.is_npc is False:
+        # Two who refuse to work together stay off the same card until their promoter settles it.
+        from game_service import incident_service
+        wrestlers = incident_service.keep_apart(db, fed.id, wrestlers)
+        if len(wrestlers) < 2:
+            return []
 
     # Championships for potential title matches
     championships = brand_service.titles_for_show(show, db.query(ChampionshipDB).filter(
