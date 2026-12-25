@@ -256,6 +256,8 @@ def test_left_a_week_it_is_ignored_and_the_room_notices(db, monkeypatch):
     monkeypatch.setattr(incidents, "roll", lambda *_: None)
     _roster(db, "home", 3)
     row = _incident(db, on="2026-03-20")
+    # This world has no seed, so a new incident could roll today and move morale too. Only the stale one counts here.
+    _w(db).world_config = {**(_w(db).world_config or {}), incidents.SETTING: False}
     feed = Feed()
     incidents.tick(db, _w(db), TODAY, feed)
     assert row.status == "ignored"

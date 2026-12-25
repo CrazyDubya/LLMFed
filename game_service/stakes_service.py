@@ -206,6 +206,14 @@ def _after(day: str, days: int) -> str:
     return (date.fromisoformat(day) + timedelta(days=days)).isoformat()
 
 
+def _hosting_federation_id(db: Session, match: MatchDB) -> Optional[str]:
+    """The promotion whose show the match was on, if it was on one."""
+    from models.game_models import ShowDB, ShowSegmentDB
+    row = (db.query(ShowDB.federation_id).join(ShowSegmentDB, ShowSegmentDB.show_id == ShowDB.id)
+           .filter(ShowSegmentDB.match_id == match.id).first())
+    return row[0] if row else None
+
+
 def settle(db: Session, match: MatchDB, winners: List[MatchParticipantDB], losers: List[MatchParticipantDB],
            game_date: str) -> Optional[str]:
     """Apply a finished match's stakes. Returns the line that says what happened, if anything did."""
@@ -226,7 +234,9 @@ def settle(db: Session, match: MatchDB, winners: List[MatchParticipantDB], loser
     vacated: List[str] = []
     if kind == LEAVES_TOWN:
         back = _after(game_date, LEAVE_DAYS)
-        vacated = [t.name for t in vacate_wrestler_titles(db, loser, game_date, reason="left town")]
+        # Leaving town means leaving the promotion that ran the match, so only its titles go.
+        vacated = [t.name for t in vacate_wrestler_titles(db, loser, game_date, reason="left town",
+                                                          federation_id=_hosting_federation_id(db, match))]
         loser.is_injured = True
         loser.injury_return_date = back
         loser.injury = {"plan": LEFT_TOWN_PLAN, "weeks": LEAVE_DAYS // 7, "since": game_date,
