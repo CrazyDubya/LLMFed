@@ -16,6 +16,9 @@ import { getErrorMessage } from '../utils/errors';
 
 type SetupSection = 'continue' | 'new' | 'join' | 'watch';
 
+const SEAT_CHOICES = [2, 3, 4, 5, 6, 7, 8] as const;
+const DEFAULT_SEATS = 5;
+
 const SECTIONS: ReadonlyArray<{ key: SetupSection; label: string }> = [
   { key: 'continue', label: 'Continue' },
   { key: 'new', label: 'New world' },
@@ -127,6 +130,8 @@ export default function GameSetupPage() {
   const [hired, setHired] = useState(false);
   const [pack, setPack] = useState<ContentPack | null>(null);
   const [shared, setShared] = useState(false);
+  const [seats, setSeats] = useState(DEFAULT_SEATS);
+  const [starterRosters, setStarterRosters] = useState(true);
   const [historyYears, setHistoryYears] = useState(0);
   const [start, setStart] = useState<WorldStart>({ kind: 'classic' });
   const [error, setError] = useState('');
@@ -195,8 +200,12 @@ export default function GameSetupPage() {
         custom_scenario?: CustomScenario;
         history_years?: number; world_config?: Record<string, unknown>;
       } =
-        shared ? { name: worldName, is_multiplayer: true, max_players: 4 } : { name: worldName };
-      if (intergender || pack) world.world_config = { ...(intergender && { intergender: true }), ...(pack && { content_pack: pack }) };
+        shared ? { name: worldName, is_multiplayer: true, max_players: seats } : { name: worldName };
+      const config: Record<string, unknown> = {};
+      if (intergender) config.intergender = true;
+      if (pack) config.content_pack = pack;
+      if (shared && starterRosters) config.starter_rosters = true;
+      if (Object.keys(config).length) world.world_config = config;
       if (start.kind === 'premise' && start.premise.trim()) world.premise = start.premise.trim();
       if (start.kind === 'scenario' && start.scenario) world.scenario = start.scenario;
       if (start.kind === 'custom') world.custom_scenario = start.custom;
@@ -401,10 +410,42 @@ export default function GameSetupPage() {
             <span>
               Shared world
               <span className="block text-xs text-gray-500">
-                Invite up to three friends to run rival promotions or wrestlers, or just watch.
+                Play with friends and AI agents, each running a rival promotion or a wrestler, or just watching.
               </span>
             </span>
           </label>
+          {shared && (
+            <div className="mt-3 ml-6 space-y-3">
+              <label className="flex items-center gap-2 text-sm text-gray-300">
+                Players, including you
+                <select
+                  value={seats}
+                  onChange={e => setSeats(Number(e.target.value))}
+                  className="bg-surface border border-gray-700 rounded px-2 py-1 text-white"
+                >
+                  {SEAT_CHOICES.map(n => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </label>
+              <p className="text-xs text-gray-500">
+                Up to four of them can be AI agents. You add those from the World tab once you're in.
+              </p>
+              <label className="flex items-start gap-2 text-sm text-gray-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={starterRosters}
+                  onChange={e => setStarterRosters(e.target.checked)}
+                  className="mt-1 accent-amber-500"
+                />
+                <span>
+                  Starter rosters
+                  <span className="block text-xs text-gray-500">
+                    Every promoter begins with eight evenly matched wrestlers. Off, you all start empty and share
+                    a handful of free agents.
+                  </span>
+                </span>
+              </label>
+            </div>
+          )}
           <label className="mt-3 flex items-start gap-2 text-sm text-gray-300 cursor-pointer">
             <input
               type="checkbox"

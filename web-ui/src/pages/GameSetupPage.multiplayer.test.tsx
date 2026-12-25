@@ -47,8 +47,30 @@ it('starts a shared world when asked', async () => {
   await vi.waitFor(() => expect(calls.some(c => c.path === '/game/new-game')).toBe(true));
   const created = calls.find(c => c.path === '/game/new-game')!;
   expect(created.body).toEqual(expect.objectContaining({
-    world: { name: 'My Wrestling World', is_multiplayer: true, max_players: 4 },
+    world: {
+      name: 'My Wrestling World', is_multiplayer: true, max_players: 5, world_config: { starter_rosters: true },
+    },
   }));
+});
+
+it('lets the host pick how many play and start everyone empty', async () => {
+  const calls = stubApi({
+    'POST /game/new-game': () => Response.json(
+      { id: 'p-1', world_id: 'shared-1', player_type: 'promoter', federation_id: 'fed-1' }, { status: 201 },
+    ),
+  });
+  render(<App />);
+
+  expect(screen.queryByLabelText('Players, including you')).toBeNull();
+  fireEvent.click(await screen.findByRole('checkbox', { name: /Shared world/ }));
+  fireEvent.change(screen.getByLabelText('Players, including you'), { target: { value: '3' } });
+  fireEvent.click(screen.getByRole('checkbox', { name: /Starter rosters/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Promoter Mode/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start as Promoter' }));
+
+  await vi.waitFor(() => expect(calls.some(c => c.path === '/game/new-game')).toBe(true));
+  expect((calls.find(c => c.path === '/game/new-game')!.body as { world: unknown }).world)
+    .toEqual({ name: 'My Wrestling World', is_multiplayer: true, max_players: 3 });
 });
 
 const preview = (overrides: Record<string, unknown> = {}) => () => Response.json({
