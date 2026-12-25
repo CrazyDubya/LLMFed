@@ -77,6 +77,7 @@ def _states(wrestlers: List[GameWrestlerDB], stats: Dict[str, WrestlerStatsDB],
             finisher_name=w.finisher_name or "Finisher", alignment=w.alignment or "face", team=p.team,
             signature_moves=sigs, charisma_style=personality.get("charisma_style", "humble"),
             pronouns=PRONOUNS.get(w.gender or "male", "he/him"),
+            weight_kg=w.weight_kg or 100, height_cm=w.height_cm or 185,
         ))
     return out
 

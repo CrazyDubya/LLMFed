@@ -25,6 +25,7 @@ PHASES = ("shine", "control", "hope", "comeback", "finish")
 PHASE_LABEL = {"shine": "Shine", "control": "Heat", "hope": "Hope spots",
                "comeback": "Comeback", "finish": "Finish"}
 BEAT_BONUS = 0.08
+SIZE_BEAT = "size"
 STEER_KEEP = 0.5     # chance the story leader keeps control when a switch was coming
 STEER_TAKE = 0.35    # chance the story leader takes control from the other side
 
@@ -106,7 +107,7 @@ def _offense_share(spots, phase: str, wrestler_id: str) -> float | None:
 
 
 def read(spots, cast: Sides, *, winner_id: str | None, finish_type: str | None,
-         interference: bool, stakes: str | None) -> StoryRead:
+         interference: bool, stakes: str | None, big_lift: bool = False) -> StoryRead:
     story = StoryRead()
     shine = _offense_share(spots, "shine", cast.hero)
     if shine is not None and shine >= 0.5:
@@ -120,6 +121,9 @@ def read(spots, cast: Sides, *, winner_id: str | None, finish_type: str | None,
     comeback = _offense_share(spots, "comeback", winner_id) if winner_id else None
     if comeback is not None and comeback >= 0.5:
         story.beats.append("comeback")
+
+    if big_lift:  # the smaller one finally got the giant up (core_engine.size)
+        story.beats.append(SIZE_BEAT)
 
     finish = (finish_type or "").lower()
     screwy = interference or finish in SCREWY_FINISHES

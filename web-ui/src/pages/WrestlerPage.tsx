@@ -1,5 +1,6 @@
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { build } from '../utils/build';
 import { api, type WrestlerPageRecord } from '../api/client';
 import WrestlerLink from '../components/WrestlerLink';
 import FollowButton from '../components/FollowButton';
@@ -49,7 +50,7 @@ export default function WrestlerPage() {
             <FollowButton wrestlerId={page.wrestler_id} />
           </div>
           <p className="text-sm text-gray-400">
-            {[page.alignment, page.federation ?? 'free agent', page.hometown, `popularity ${page.popularity}`]
+            {[page.alignment, page.federation ?? 'free agent', page.hometown, build(page.height_cm, page.weight_kg), `popularity ${page.popularity}`]
               .filter(Boolean).join(' · ')}
             {page.is_injured && ' · injured'}
             {page.is_hall_of_famer && ' · Hall of Fame'}

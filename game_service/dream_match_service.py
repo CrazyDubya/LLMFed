@@ -194,6 +194,7 @@ def _state(entrant: Dict[str, Any], row: Dict[str, Any], stats: Dict[str, Any]) 
         signature_moves=sigs,
         charisma_style=personality.get("charisma_style", "humble"),
         pronouns=PRONOUNS.get(row.get("gender") or "male", "he/him"),
+        weight_kg=row.get("weight_kg") or 100, height_cm=row.get("height_cm") or 185,
     )
 
 

@@ -14,7 +14,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any
 
-from core_engine import match_rules, match_story, referees
+from core_engine import match_rules, match_story, referees, size
 
 from core_engine.match_constants import (
     # Momentum thresholds
@@ -102,6 +102,8 @@ class MatchParticipantState:
     charisma_style: str = "humble"  # cocky, humble, intense, funny, mysterious
     hometown_bonus: bool = False  # True if wrestling in home region
     pronouns: str = ""  # "she/her" etc., for the LLM narrative; empty when unknown
+    weight_kg: int = 100
+    height_cm: int = 185
 
 
 @dataclass
@@ -210,6 +212,7 @@ class MatchSimulator:
         self._ref = referees.multipliers(referee_trait)
         self._story_cast = None
         self._story_target = None
+        self.size = size.SizeStory()  # who could lift whom (core_engine.size)
 
     def simulate(self, participants: List[MatchParticipantState]) -> MatchResult:
         """Run the full match simulation."""
@@ -586,6 +589,26 @@ class MatchSimulator:
         # Hometown advantage: small damage boost
         if attacker.hometown_bonus:
             damage = int(damage * HOMETOWN_DAMAGE_MULTIPLIER)
+
+        damage = int(damage * size.reach(attacker, defender, move_name))
+
+        # A lift on someone much heavier can fail, and means more when it finally comes off.
+        lift = self.size.lift(attacker, defender, move_name)
+        if lift == "failed":
+            return MatchSpot(
+                tick=self.tick, attacker_id=defender.wrestler_id, defender_id=attacker.wrestler_id,
+                move_name="Body Press", move_type="power", damage=max(BASE_DAMAGE_MIN, base_damage // 2),
+                was_reversed=True, reversal_move="Body Press",
+                description=size.failed_line(attacker, defender, move_name),
+                crowd_reaction="The crowd gasps at the size difference.", heat_change=1,
+            )
+        if lift == "big":
+            return MatchSpot(
+                tick=self.tick, attacker_id=attacker.wrestler_id, defender_id=defender.wrestler_id,
+                move_name=move_name, move_type=move_type, damage=int(damage * size.BIG_LIFT_DAMAGE) + 1,
+                description=size.lifted_line(attacker, defender, move_name),
+                crowd_reaction="The building shakes! They can't believe it!", heat_change=6,
+            )
 
         # --- BOTCH CHECK: moves can go wrong ---
         is_botch, botch_severity, damage = self._check_botch(
@@ -1137,7 +1160,8 @@ class MatchSimulator:
         if self._story_cast is None:
             return None
         return match_story.read(self.spots, self._story_cast, winner_id=winner_id, finish_type=finish_type,
-                                interference=self._interference_happened, stakes=self.story_stakes)
+                                interference=self._interference_happened, stakes=self.story_stakes,
+                                big_lift=self.size.big_lifts > 0)
 
     def _calculate_heat(self) -> int:
         """Calculate final crowd heat level.  Delegates to match_rating module."""
