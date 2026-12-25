@@ -20,6 +20,7 @@ const ShowPage = lazy(() => import('./pages/ShowPage'));
 const TitlePage = lazy(() => import('./pages/TitlePage'));
 const FeudPage = lazy(() => import('./pages/FeudPage'));
 const WrestlerPage = lazy(() => import('./pages/WrestlerPage'));
+const MeetingPage = lazy(() => import('./pages/MeetingPage'));
 const RecordsPage = lazy(() => import('./pages/RecordsPage'));
 
 const queryClient = new QueryClient();
@@ -91,6 +92,7 @@ function AppRoutes() {
       <Route path="/feuds/:storylineId" element={<Screen><FeudPage /></Screen>} />
       <Route path="/wrestlers/:wrestlerId" element={<Screen><WrestlerPage /></Screen>} />
       <Route path="/records" element={<Screen><RecordsPage /></Screen>} />
+      <Route path="/meeting" element={<Screen><MeetingPage /></Screen>} />
       <Route path="/shows" element={<Screen><ShowsHubPage /></Screen>} />
       <Route path="/tournaments/:tournamentId?" element={<Screen><TournamentsPage /></Screen>} />
       <Route path="/watch/:worldId" element={<Screen><WatchPage /></Screen>} />
