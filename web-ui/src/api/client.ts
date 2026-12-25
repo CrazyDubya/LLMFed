@@ -2763,6 +2763,14 @@ export interface CinematicOptions {
   shown_lately: number;
 }
 
+export interface RoadAgent {
+  id: string; name: string; speciality: string; label: string; suits: string; reads: number; worth: number; retired: boolean;
+}
+export interface RoadAgents {
+  agents: RoadAgent[]; candidates: RoadAgent[]; most: number; wage: number; a_night: number;
+  matches: { match_id: string; names: string[]; agent_id: string | null; suited: string[] }[];
+}
+
 export interface Contest {
   federation_id: string; federation: string; title: string; status: 'on' | 'over'; week: number; closes: string | null;
   started: string; again: string; challenge: { name: string; tests: string } | null; bottom: string[];
@@ -3651,6 +3659,21 @@ export const api = {
   getMagazine: (worldId: string, month?: string, signal?: AbortSignal) =>
     request<{ months: string[]; issue: MagazineIssue | null }>(
       `/worlds/${encodeURIComponent(worldId)}/magazine${month ? `?month=${encodeURIComponent(month)}` : ''}`, { signal }),
+
+  getRoadAgents: (federationId: string, showId: string, signal?: AbortSignal) =>
+    request<RoadAgents>(`/federations/${encodeURIComponent(federationId)}/road-agents?show_id=${encodeURIComponent(showId)}`, { signal }),
+
+  hireRoadAgent: (federationId: string, showId: string, wrestlerId: string) =>
+    request<RoadAgents>(`/federations/${encodeURIComponent(federationId)}/road-agents?show_id=${encodeURIComponent(showId)}`,
+      { method: 'POST', body: JSON.stringify({ wrestler_id: wrestlerId }) }),
+
+  letRoadAgentGo: (federationId: string, showId: string, wrestlerId: string) =>
+    request<RoadAgents>(`/federations/${encodeURIComponent(federationId)}/road-agents/${encodeURIComponent(wrestlerId)}?show_id=${encodeURIComponent(showId)}`,
+      { method: 'DELETE' }),
+
+  assignRoadAgent: (showId: string, matchId: string, wrestlerId: string | null) =>
+    request<RoadAgents>(`/shows/${encodeURIComponent(showId)}/matches/${encodeURIComponent(matchId)}/road-agent`,
+      { method: 'PUT', body: JSON.stringify({ wrestler_id: wrestlerId }) }),
 
   getContests: (worldId: string, signal?: AbortSignal) =>
     request<ContestPage>(`/worlds/${encodeURIComponent(worldId)}/contests`, { signal }),

@@ -19,6 +19,7 @@ import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo'
 import { formatSlot, matchFormatLabel } from '../utils/showSlots';
 import { stakesFor } from '../utils/stakes';
 import { formatSurprise, surpriseLeakNote, type SurpriseDetails } from '../utils/surprise';
+import RoadAgentsPanel from '../components/RoadAgentsPanel';
 import { Skeleton } from '../components/ui';
 
 interface MatchFormatInfo {
@@ -738,6 +739,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
               } : undefined} />
           )}
           {canDraft && <CelebrityPanel showId={showId} roster={roster} />}
+          {canDraft && federationId && <RoadAgentsPanel federationId={federationId} showId={showId} cardKey={segments.map(seg => seg.id).join('|')} />}
         </div>
 
         {/* Match Booking Form */}

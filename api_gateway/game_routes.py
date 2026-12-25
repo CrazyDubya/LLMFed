@@ -16,6 +16,7 @@ from api_gateway.routes.campaign_routes import router as campaign_router
 from api_gateway.routes.contest_routes import router as contest_router
 from api_gateway.routes.magazine_routes import router as magazine_router
 from api_gateway.routes.cup_routes import router as cup_router
+from api_gateway.routes.road_agent_routes import router as road_agent_router
 from api_gateway.routes.rookie_draft_routes import router as rookie_draft_router
 from api_gateway.routes.sealed_bid_routes import router as sealed_bid_router
 from api_gateway.routes.show_scout_routes import router as show_scout_router
@@ -141,6 +142,7 @@ router.include_router(magazine_router)
 router.include_router(contest_router)
 router.include_router(campaign_router)
 router.include_router(sealed_bid_router)
+router.include_router(road_agent_router)
 router.include_router(rookie_draft_router)
 router.include_router(show_scout_router)
 router.include_router(manager_career_router)

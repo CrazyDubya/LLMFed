@@ -104,6 +104,10 @@ export interface AssignRequest {
   brand_id: string;
 }
 
+export interface Assignment {
+  wrestler_id?: string | null;
+}
+
 export interface AssistantQuestion {
   question: string;
 }
@@ -477,6 +481,10 @@ export interface GuestCall {
 export interface GuestLine {
   spot_index: number;
   line: string;
+}
+
+export interface Hire {
+  wrestler_id: string;
 }
 
 export interface HostDecision {
