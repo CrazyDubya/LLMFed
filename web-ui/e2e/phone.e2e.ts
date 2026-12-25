@@ -97,5 +97,6 @@ test('a promoter hands over, skips ahead and plays an era from a phone', async (
   await expect(page.getByText(/is ready\. Open it from/)).toBeVisible({ timeout: 60_000 })
   await page.getByRole('link', { name: 'your worlds' }).click()
   await expect(page).toHaveURL(/\/setup/)
+  await expect(page.getByText(/the long run, 2\d{3}/).first()).toBeVisible()
   await fits(page, '9-your-worlds')
 })

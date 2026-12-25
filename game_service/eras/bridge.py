@@ -38,6 +38,7 @@ MEDICAL = ("none", "basic", "good")
 # The host's own settings go along. AI storytelling doesn't: it spends money, so a new world starts with it as any other.
 HOUSE_RULES = ("intergender", "women_share", "tick_mode", "league_clock", "feud_of_the_month", "highlight_packages")
 RICHEST = 20_000.0
+PAY_SHARE = 0.5  # of what a house takes in, about what wages settle at in a long run
 LAST_YEAR = 2999  # the game's calendar stops being a calendar soon after this
 
 
@@ -186,14 +187,27 @@ def _people(db: Session, state: State, dice: random.Random, world: WorldDB, hous
         home = houses.get(c.federation_id) if c is not None else None
         p.house = home.id if home is not None else None
         p.pay = float(c.salary_weekly or 0) * 52 / 1000 if home is not None else 0.0
-        p.until = max(state.year, _year_of(c.end_date, state.year) + offset) if home is not None else 0
+        # The game writes short deals and renews them as they come up. Here they'd all end in one season, so spread them out.
+        p.until = max(state.year, _year_of(c.end_date, state.year) + offset) + dice.randint(0, 3) if home is not None else 0
         p.out, p.ref = 0, w.id
         out[w.id] = p
     state.people = sorted(out.values(), key=lambda p: (-p.star, p.id))
+    _settle_pay(state)
     paid = sum(p.pay for p in state.people if p.house)
     worth = sum(season.ask(state, p, 0.45) for p in state.people if p.house) or 1.0
     state.wage = max(0.05, min(4.0, state.wage * (paid / worth if paid else 1.0)))
     return out
+
+
+def _settle_pay(state: State) -> None:
+    """A week's pay in the game is worth more than a long run's houses could carry for years. Who earns more than whom
+    stays as it was; how much comes down to what each house takes in, so nobody goes under just by coming in."""
+    for h in state.houses:
+        mine = [p for p in state.people if p.house == h.id]
+        carries, owed = (h.fans * season.SPEND + h.tv) * PAY_SHARE, sum(p.pay for p in mine)
+        if owed > carries:
+            for p in mine:
+                p.pay *= carries / owed
 
 
 def _titles(db: Session, state: State, world: WorldDB, houses: Dict[str, House], people: Dict[str, Person], known: Dict[str, Any]) -> None:

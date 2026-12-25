@@ -59,7 +59,7 @@ export default function FranchiseQueue({ desk, busy, act, federationId }: Franch
   const blank = (need: string, value: string, set: (v: string) => void, forMove: string) => {
     const options = choicesFor(desk, forMove, need);
     return (
-      <label key={need} className="block text-xs text-gray-400">
+      <label key={need} className="block max-w-full text-xs text-gray-400">
         {LABELS[need] ?? need}
         {options ? (
           <select value={value} className={`${field} mt-1 block`} onChange={e => set(e.target.value)}>
@@ -120,7 +120,7 @@ export default function FranchiseQueue({ desk, busy, act, federationId }: Franch
       </ol>
 
       <div className="flex flex-wrap items-end gap-3 border-t border-gray-800 pt-3">
-        <label className="block text-xs text-gray-400">
+        <label className="block max-w-full text-xs text-gray-400">
           Plan a move
           <select value={move} className={`${field} mt-1 block`} onChange={e => { setMove(e.target.value); setBlanks({}); }}>
             <option value="">Pick a move…</option>
@@ -130,7 +130,7 @@ export default function FranchiseQueue({ desk, busy, act, federationId }: Franch
         {needs.map(n => blank(n, blanks[n] ?? '', v => setBlanks({ ...blanks, [n]: v }), move))}
         {move && (
           <>
-            <label className="block text-xs text-gray-400">
+            <label className="block max-w-full text-xs text-gray-400">
               When
               <select value={when} className={`${field} mt-1 block`} onChange={e => { setWhen(e.target.value); setWhenBlanks({}); }}>
                 {desk.whens.map(w => <option key={w.key} value={w.key}>{w.label}</option>)}
@@ -138,7 +138,7 @@ export default function FranchiseQueue({ desk, busy, act, federationId }: Franch
             </label>
             {whenNeeds.map(n => blank(n, whenBlanks[n] ?? '', v => setWhenBlanks({ ...whenBlanks, [n]: v }), ''))}
             {desk.queue.length > 0 && (
-              <label className="block text-xs text-gray-400">
+              <label className="block max-w-full text-xs text-gray-400">
                 After
                 <select value={after} className={`${field} mt-1 block`} onChange={e => setAfter(e.target.value)}>
                   <option value="">Nothing in particular</option>
@@ -146,7 +146,7 @@ export default function FranchiseQueue({ desk, busy, act, federationId }: Franch
                 </select>
               </label>
             )}
-            <label className="block text-xs text-gray-400">
+            <label className="block max-w-full text-xs text-gray-400">
               If it can't be done
               <select value={fallback} className={`${field} mt-1 block`} onChange={e => setFallback(e.target.value)}>
                 {Object.entries(FALLBACKS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
