@@ -64,6 +64,7 @@ const ManagerFitPanel = lazy(() => import('../components/ManagerFitPanel'));
 const WorkloadPanel = lazy(() => import('../components/WorkloadPanel'));
 const RefereesPanel = lazy(() => import('../components/RefereesPanel'));
 const LockerCulturePanel = lazy(() => import('../components/LockerCulturePanel'));
+const KayfabePanel = lazy(() => import('../components/KayfabePanel'));
 const MentorshipPanel = lazy(() => import('../components/MentorshipPanel'));
 const FeudTemplatePanel = lazy(() => import('../components/FeudTemplatePanel'));
 const MerchPanel = lazy(() => import('../components/MerchPanel'));
@@ -368,6 +369,7 @@ export default function PromoterDashboard() {
             <Boundary name="workload"><WorkloadPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="referees"><RefereesPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="locker culture"><LockerCulturePanel federationId={federationId} /></Boundary>
+            <Boundary name="kayfabe policy"><KayfabePanel federationId={federationId} /></Boundary>
             <Boundary name="mentorship"><MentorshipPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
           </div>
         )}

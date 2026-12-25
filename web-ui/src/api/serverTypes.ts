@@ -523,6 +523,12 @@ export interface JointShowSide {
   name: string;
 }
 
+export interface KayfabeChoice {
+  strictness?: 'loose' | 'middle' | 'strict' | null;
+  worked_shoots?: boolean | null;
+  social?: 'strict_kayfabe' | 'guided' | 'free' | null;
+}
+
 export interface LLMSettingsUpdate {
   mode?: string | null;
   daily_budget_usd?: number | null;
