@@ -38,6 +38,8 @@ MEDICAL = ("none", "basic", "good")
 # The host's own settings go along. AI storytelling doesn't: it spends money, so a new world starts with it as any other.
 HOUSE_RULES = ("intergender", "women_share", "tick_mode", "league_clock", "feud_of_the_month", "highlight_packages")
 RICHEST = 20_000.0
+CUSHION = 0.45  # of a season's takings
+LEAST = 8  # wrestlers a house comes in with
 PAY_SHARE = 0.5  # of what a house takes in, about what wages settle at in a long run
 LAST_YEAR = 2999  # the game's calendar stops being a calendar soon after this
 
@@ -112,6 +114,9 @@ def _house(db: Session, state: State, dice: random.Random, fed: GameFederationDB
     prestige = _between(fed.prestige, 40)
     cash = max(-5_000.0, min(RICHEST, float(fed.budget or 0) / 1000))
     fans = 15 + prestige * 2.1 * (0.6 + _between(fed.momentum, 50) / 125)
+    if cash >= 0:
+        # The game counts a week's money, a long run a season's. Every house opens with enough to get through its first.
+        cash = max(cash, fans * season.SPEND * CUSHION)
     style = STYLE_OF.get(fed.style, "spectacle")
     if h is None:
         user = db.get(UserDB, player.user_id) if player is not None else None
@@ -192,11 +197,33 @@ def _people(db: Session, state: State, dice: random.Random, world: WorldDB, hous
         p.out, p.ref = 0, w.id
         out[w.id] = p
     state.people = sorted(out.values(), key=lambda p: (-p.star, p.id))
+    _undercard(state, dice)
     _settle_pay(state)
     paid = sum(p.pay for p in state.people if p.house)
     worth = sum(season.ask(state, p, 0.45) for p in state.people if p.house) or 1.0
     state.wage = max(0.05, min(4.0, state.wage * (paid / worth if paid else 1.0)))
     return out
+
+
+def _undercard(state: State, dice: random.Random) -> None:
+    """A young world only knows its main names, a few to a promotion. Everyone else who was always there turns up now,
+    so a house can open its doors in the first season."""
+    def someone() -> Person:
+        p = season.new_person(state, dice, state.year)
+        p.born -= dice.randint(2, 12)
+        p.debut, p.skill = p.born + 20, min(p.ceiling, p.skill * dice.uniform(1.0, 1.4))
+        p.star = dice.uniform(6, 26)
+        p.peak = max(p.peak, p.star)
+        state.people.append(p)
+        return p
+
+    for h in state.houses:
+        for _ in range(LEAST - sum(p.house == h.id for p in state.people)):
+            p = someone()
+            p.house, p.until = h.id, state.year + dice.randint(0, 3)
+            p.pay = season.ask(state, p, 0.45)
+    for _ in range(2 * len(state.houses) - sum(p.house is None for p in state.people)):
+        someone()
 
 
 def _settle_pay(state: State) -> None:
