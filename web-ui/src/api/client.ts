@@ -1644,6 +1644,9 @@ export interface PromoterDeal {
   starts_on: string | null;
   ends_on: string | null;
   outcome: string | null;
+  /** What an AI promoter said with an offer still waiting on you. */
+  said?: string | null;
+  with_ai?: boolean;
   loan?: {
     wrestler: DealWrestler;
     lender_federation_id: string;
@@ -1705,7 +1708,7 @@ export interface FederationDeals {
   };
   roster: DealableWrestler[];
   shows?: DealableShow[];
-  partners: { federation_id: string; name: string; roster: DealableWrestler[] }[];
+  partners: { federation_id: string; name: string; is_ai?: boolean; roster: DealableWrestler[] }[];
   deals: PromoterDeal[];
   waiting_on_you: number;
 }
