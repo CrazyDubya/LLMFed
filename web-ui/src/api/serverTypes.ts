@@ -946,6 +946,11 @@ export interface PactOffer {
   theirs?: string | null;
 }
 
+export interface Pair {
+  a: string;
+  b: string;
+}
+
 export interface PersonaChoice {
   style: 'shark' | 'old_school' | 'showman' | 'upstart';
   name?: string | null;
@@ -1186,6 +1191,10 @@ export interface RingChoice {
   ring: string;
 }
 
+export interface Rival {
+  write_in: boolean;
+}
+
 export interface RosterFile {
   format: string;
   version: number;
@@ -1362,6 +1371,10 @@ export interface SpectatorResponse {
   username?: string | null;
   since?: string | null;
   is_you?: boolean;
+}
+
+export interface Split {
+  turns?: boolean;
 }
 
 export interface Spoken {
