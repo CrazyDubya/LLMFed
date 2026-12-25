@@ -15,6 +15,7 @@ from api_gateway.routes.bake_off_routes import router as bake_off_router
 from api_gateway.routes.benefit_routes import router as benefit_router
 from api_gateway.routes.campaign_routes import router as campaign_router
 from api_gateway.routes.contest_routes import router as contest_router
+from api_gateway.routes.motion_routes import router as motion_router
 from api_gateway.routes.magazine_routes import router as magazine_router
 from api_gateway.routes.cup_routes import router as cup_router
 from api_gateway.routes.ring_routes import router as ring_router
@@ -145,6 +146,7 @@ router.include_router(pact_router)
 router.include_router(cup_router)
 router.include_router(benefit_router)
 router.include_router(magazine_router)
+router.include_router(motion_router)
 router.include_router(contest_router)
 router.include_router(campaign_router)
 router.include_router(sealed_bid_router)
