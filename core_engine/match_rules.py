@@ -132,3 +132,15 @@ HANDICAP_HOLD_BONUS = 0.35
 HANDICAP_DOUBLE_TEAM_CHANCE = 0.12
 HANDICAP_DOUBLE_TEAM_DAMAGE = 6
 HANDICAP_TAG_CHANCE = 0.3
+# A celebrity teaming with the wrestler who'd otherwise be alone (game_service.celebrity_service).
+GUEST_SPOT_CHANCE = 0.18
+GUEST_GOOD = (
+    "{p} tags in {g}, who cracks {o} with a right hand! The place goes wild!",
+    "{g} comes off the ropes and takes {o} down! They've been training for this!",
+    "{g} and {p} hit {o} from both sides! That's teamwork!",
+)
+GUEST_BAD = (
+    "{p} tags in {g}, who trips over the bottom rope. {o} can't believe it.",
+    "{g} swings at {o}, misses badly, and {p} has to come and get them.",
+    "{o} chases {g} right back to the apron, and {p} pays for it.",
+)

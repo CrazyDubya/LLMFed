@@ -187,7 +187,7 @@ class MatchSimulator:
                  rivalry_heat: int = 0, show_momentum: int = 50,
                  venue_capacity: int = None, match_type: str = None,
                  title_prestige: int = None, story_stakes: str = None,
-                 referee_trait: str = None):
+                 referee_trait: str = None, guest: Optional[Dict[str, Any]] = None):
         self.planned_winner_id = planned_winner_id
         self.title_prestige = title_prestige  # the belt's prestige, for title matches
         self.match_type = match_type
@@ -210,6 +210,7 @@ class MatchSimulator:
         self.story_stakes = story_stakes  # "blowoff", "feud" or None (core_engine.match_story)
         self.referee_trait = referee_trait  # core_engine.referees: strict, lenient, slow_count or None
         self._ref = referees.multipliers(referee_trait)
+        self.guest = guest  # a celebrity teaming with whoever stands alone in a handicap match
         self._story_cast = None
         self._story_target = None
         self.size = size.SizeStory()  # who could lift whom (core_engine.size)
@@ -440,7 +441,13 @@ class MatchSimulator:
             self.spots.append(spot)
             self._apply_spot(spot, attacker, defender)
 
-            if not alone_on_offense and len(side) > 1 and random.random() < match_rules.HANDICAP_DOUBLE_TEAM_CHANCE:
+            if self.guest and random.random() < match_rules.GUEST_SPOT_CHANCE:
+                self._guest_spot(alone, partner)
+                alone_on_offense = not self.guest["embarrassed"]
+                continue
+
+            if not self.guest and not alone_on_offense and len(side) > 1 \
+                    and random.random() < match_rules.HANDICAP_DOUBLE_TEAM_CHANCE:
                 helper = side[(legal + 1) % len(side)]
                 alone.health -= match_rules.HANDICAP_DOUBLE_TEAM_DAMAGE
                 self._update_momentum(alone, -NORMAL_HIT_MOMENTUM_LOSS)
@@ -496,6 +503,24 @@ class MatchSimulator:
             duration_ticks=self.tick,
             spots=self.spots,
         )
+
+    def _guest_spot(self, partner: MatchParticipantState, opponent: MatchParticipantState) -> None:
+        """The celebrity gets the tag. It counts as their partner's work, since only wrestlers are on the record."""
+        name = self.guest["name"]
+        if self.guest["embarrassed"]:
+            line = random.choice(match_rules.GUEST_BAD).format(g=name, p=partner.name, o=opponent.name)
+            spot = MatchSpot(tick=self.tick, attacker_id=opponent.wrestler_id, defender_id=partner.wrestler_id,
+                             move_name="Rescue", move_type="brawling", damage=3, description=line,
+                             crowd_reaction="The crowd laughs, and not in a good way.", heat_change=-3)
+            self._apply_spot(spot, opponent, partner)
+        else:
+            line = random.choice(match_rules.GUEST_GOOD).format(g=name, p=partner.name, o=opponent.name)
+            spot = MatchSpot(tick=self.tick, attacker_id=partner.wrestler_id, defender_id=opponent.wrestler_id,
+                             move_name="Celebrity Tag", move_type="brawling", damage=4 + self.guest["skill"] // 20,
+                             description=line, crowd_reaction="Every phone in the building is up!", heat_change=4)
+            self._apply_spot(spot, partner, opponent)
+            partner.stamina = min(100.0, partner.stamina + 4)  # a breather on the apron
+        self.spots.append(spot)
 
     def _simulate_tag_match(self, participants: List[MatchParticipantState]) -> MatchResult:
         """Simulate a tag team match.  Delegates to tag_match_simulator module."""

@@ -505,6 +505,8 @@ export interface CelebrityBooking {
   fee: number;
   status: 'booked' | 'appeared' | 'canceled';
   outcome: { line: string; botched: boolean; attendance_added: number } | null;
+  /** Only for a celebrity who will wrestle. Readiness is 0 to 100, the risk 0 to 1. */
+  training?: { partner: string; now: number; by_show: number; match_booked: boolean; risk: number } | null;
 }
 
 export interface CelebrityOptions {
@@ -513,6 +515,8 @@ export interface CelebrityOptions {
   pool: Celebrity[];
   roles: { key: string; label: string }[];
   fatigued: boolean;
+  train_days?: number;
+  min_train_days?: number;
 }
 
 export interface VignetteRun {
@@ -3332,9 +3336,9 @@ export const api = {
   getCelebrityOptions: (showId: string, signal?: AbortSignal) =>
     request<CelebrityOptions>(`/shows/${encodeURIComponent(showId)}/celebrity`, { signal }),
 
-  bookCelebrity: (showId: string, celebrity: string, role: string) =>
+  bookCelebrity: (showId: string, celebrity: string, role: string, wrestling?: { partner_id: string; trainer_id?: string }) =>
     request<CelebrityBooking>(`/shows/${encodeURIComponent(showId)}/celebrity`,
-      { method: 'POST', body: JSON.stringify({ celebrity, role }) }),
+      { method: 'POST', body: JSON.stringify({ celebrity, role, ...(wrestling ?? {}) }) }),
 
   cancelCelebrity: (showId: string) =>
     request<CelebrityBooking>(`/shows/${encodeURIComponent(showId)}/celebrity`, { method: 'DELETE' }),

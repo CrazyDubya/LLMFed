@@ -329,6 +329,7 @@ def simulate_match_from_db(
         title_prestige=_title_prestige(db, match),
         story_stakes=_story_stakes(db, match, participant_states),
         referee_trait=referee_trait,
+        guest=getattr(match, "_guest", None),
     )
     simulator._trust_penalty = trust_penalty
 
