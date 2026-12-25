@@ -5,6 +5,7 @@ import { useGame } from '../context/GameContext';
 import { backTarget } from '../utils/backTarget';
 import { api, ApiError, type HouseShowReport, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';
 import GuestBooth from '../components/GuestBooth';
+import MyStars from '../components/MyStars';
 import RadioMode from '../components/RadioMode';
 import RingView from '../components/RingView';
 import RevoicePanel from '../components/RevoicePanel';
@@ -357,6 +358,8 @@ export default function ShowViewerPage() {
                           winnerName={seg.participants.find(p => p.wrestler_id === match.winner_id)?.name ?? null}
                           fanMix={fanMix}
                         />
+
+                        <Boundary name="your stars"><MyStars matchId={match.id} /></Boundary>
 
                         {/* Play-by-play controls */}
                         <div className="flex gap-2 mt-3">
