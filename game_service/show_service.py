@@ -259,6 +259,9 @@ def create_show(db: Session, world_id: str, federation_id: str,
     current_game_date = world.current_game_date if world else None
     resolved_date = game_date if game_date is not None else (current_game_date or "2026-01-01")
     validate_show_date(resolved_date, current_game_date)
+    from game_service import pact_service
+    if show_type != "ppv" and pact_service.is_dark(db, federation_id, resolved_date):
+        raise ValueError("You lost a bet: no weekly TV that week. A pay-per-view can still run.")
     show = ShowDB(
         world_id=world_id,
         federation_id=federation_id,

@@ -20,7 +20,7 @@ from game_service.ticker_query_helpers import (
 )
 from game_service import (
     backstage_talk_service, briefcase_service, business_office, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
-    ai_deal_service, business_cycle_service, culture_service, finance_service, incident_service, life_event_service, multiplayer_service, promoter_deal_service, rng, tick_feed,
+    ai_deal_service, business_cycle_service, culture_service, finance_service, incident_service, life_event_service, multiplayer_service, pact_service, promoter_deal_service, rng, tick_feed,
 )
 from models.core_models import PlayerDB
 from models import ids
@@ -269,6 +269,8 @@ class WorldTicker:
         self._safe_tick("Promoter deals", lambda: promoter_deal_service.process_deals(
             self.db, self.world, new_date, self._log_event, self._private_event,
         ))
+        self._safe_tick("Pacts between promotions", lambda: pact_service.tick(
+            self.db, self.world, new_date, self._log_event, self._private_event))
         self._safe_tick("AI deals", lambda: ai_deal_service.tick(self.db, self.world, new_date))
         # Then renewal talks, so a deal signed today
         # extends the contract before expiry looks at it.
@@ -521,6 +523,9 @@ class WorldTicker:
 
     def _npc_book_weekly_show(self, fed: GameFederationDB, brand=None):
         """NPC federation auto-books a weekly show, building toward next PPV."""
+        if pact_service.is_dark(self.db, fed.id, self.world.current_game_date):
+            self.events.append(f"{fed.short_name or fed.name} is off the air this week: they lost a bet.")
+            return
         show_svc = _get_show_service()
 
         # Check if we're in a PPV build window

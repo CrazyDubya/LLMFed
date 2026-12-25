@@ -462,6 +462,20 @@ export interface FollowedWrestler {
   last_match: { date: string; show: string; show_id: string; result: 'won' | 'lost' | 'drew'; rating: number | null } | null;
 }
 
+export interface PactPerson { wrestler_id: string; name: string; contract_end_date: string | null; max_loan_weeks: number }
+export interface PromotionPact {
+  id: string; kind: 'bet'; status: 'proposed' | 'active' | 'collecting' | 'settled' | 'void' | 'declined' | 'withdrawn' | 'expired';
+  with: string; yours: boolean; stake: 'star' | 'dark' | null; your_star: string | null; their_star: string | null;
+  respond_by: string; starts_on: string | null; ends_on: string | null;
+  standing: { you: number | null; them: number | null } | null; won: boolean | null; outcome: string | null;
+}
+export interface PactOffer { pact_kind: 'bet'; partner_federation_id: string; stake?: 'star' | 'dark'; mine?: string; theirs?: string }
+export interface PactsView {
+  federation_id: string; bet_weeks: number; loan_weeks: number; average: number | null; roster: PactPerson[];
+  partners: { federation_id: string; name: string; is_ai: boolean; average: number | null; roster: PactPerson[] }[];
+  pacts: PromotionPact[];
+}
+
 export interface PromoterPersona {
   federation_id: string; style: string | null; name: string; since: string | null; can_change_from: string | null;
   like_minded: string[];
@@ -3457,6 +3471,19 @@ export const api = {
     request<SubjectFollows>(
       `/worlds/${encodeURIComponent(worldId)}/follows/${subject.kind}/${encodeURIComponent(subject.id)}`,
       { method: following ? 'PUT' : 'DELETE' }),
+
+  getPacts: (federationId: string, signal?: AbortSignal) =>
+    request<PactsView>(`/federations/${encodeURIComponent(federationId)}/pacts`, { signal }),
+
+  offerPact: (federationId: string, offer: PactOffer) =>
+    request<PactsView>(`/federations/${encodeURIComponent(federationId)}/pacts`, { method: 'POST', body: JSON.stringify(offer) }),
+
+  answerPact: (federationId: string, pactId: string, yes: boolean) =>
+    request<PactsView>(`/federations/${encodeURIComponent(federationId)}/pacts/${encodeURIComponent(pactId)}`,
+      { method: 'PUT', body: JSON.stringify({ yes }) }),
+
+  withdrawPact: (federationId: string, pactId: string) =>
+    request<PactsView>(`/federations/${encodeURIComponent(federationId)}/pacts/${encodeURIComponent(pactId)}`, { method: 'DELETE' }),
 
   getPersona: (federationId: string, signal?: AbortSignal) =>
     request<PromoterPersona>(`/federations/${encodeURIComponent(federationId)}/persona`, { signal }),

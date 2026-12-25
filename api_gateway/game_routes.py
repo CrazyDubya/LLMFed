@@ -12,6 +12,7 @@ from api_gateway.routes.world_routes import router as world_router
 from api_gateway.routes.federation_routes import router as federation_router
 from api_gateway.routes.wrestler_routes import router as wrestler_router
 from api_gateway.routes.bake_off_routes import router as bake_off_router
+from api_gateway.routes.pact_routes import router as pact_router
 from api_gateway.routes.booking_routes import router as booking_router
 from api_gateway.routes.storyline_routes import router as storyline_router
 from api_gateway.routes.stable_manager_routes import router as stable_manager_router
@@ -126,6 +127,7 @@ router.include_router(follow_router)
 router.include_router(form_router)
 router.include_router(ratings_history_router)
 router.include_router(bake_off_router)
+router.include_router(pact_router)
 router.include_router(repackage_router)
 router.include_router(feud_template_router)
 router.include_router(manager_fit_router)

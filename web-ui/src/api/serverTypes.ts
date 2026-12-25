@@ -816,6 +816,18 @@ export interface PPVCalendarEdit {
   scheduled_date: string;
 }
 
+export interface PactAnswer {
+  yes: boolean;
+}
+
+export interface PactOffer {
+  pact_kind: 'bet';
+  partner_federation_id: string;
+  stake?: 'star' | 'dark' | null;
+  mine?: string | null;
+  theirs?: string | null;
+}
+
 export interface PersonaChoice {
   style: 'shark' | 'old_school' | 'showman' | 'upstart';
   name?: string | null;
