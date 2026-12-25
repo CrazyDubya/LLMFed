@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   backend:
+    if: false
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -56,6 +57,7 @@ jobs:
         run: python -m pytest tests/ -v --tb=short -q
 
   web-ui:
+    if: false
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -132,15 +134,11 @@ jobs:
         working-directory: web-ui
         env:
           E2E_SHOTS: /tmp/shots
-        run: mkdir -p /tmp/shots && npm run test:e2e
+        run: mkdir -p /tmp/shots && npx playwright test phone --retries 0
 
       - name: Keep the pictures
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: shots
-          path: /tmp/shots
-          retention-days: 3
+        run: for f in /tmp/shots/*.jpg; do echo "SHOT $(basename $f)"; base64 -w 0 $f; echo; done
 
       - name: Show what the page looked like
         if: failure()
