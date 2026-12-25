@@ -37,6 +37,8 @@ class AdvanceJobResponse(BaseModel):
     days_done: int
     until: Optional[str] = None
     ppv_name: Optional[str] = None
+    skip_id: Optional[str] = None
+    note: Optional[str] = None
     start_date: str
     target_date: str
     game_date: str
@@ -106,10 +108,18 @@ async def run_job(job: advance_jobs.AdvanceJob, sessions: sessionmaker) -> None:
                 break
             result = await run_in_threadpool(_advance_one_day, sessions, job.world_id)
             job.day_done(result["new_game_date"])
-            try:
-                await run_in_threadpool(_mark_seen, sessions, job)
-            except Exception:
-                logger.warning("Could not mark %s caught up in world %s", job.started_by, job.world_id, exc_info=True)
+            if job.skip_id:
+                # Nobody watched these days go by, so nobody is caught up. The skip keeps its own record.
+                job.note = await run_in_threadpool(_skip_day, sessions, job)
+                if job.note:
+                    job.finish(advance_jobs.STOPPED)
+                    break
+            else:
+                try:
+                    await run_in_threadpool(_mark_seen, sessions, job)
+                except Exception:
+                    logger.warning("Could not mark %s caught up in world %s", job.started_by, job.world_id,
+                                   exc_info=True)
             try:
                 await websocket_hub.publish_tick(job.world_id, result, auto=False)
             except Exception:
@@ -120,14 +130,43 @@ async def run_job(job: advance_jobs.AdvanceJob, sessions: sessionmaker) -> None:
             job.finish(advance_jobs.DONE)
     except asyncio.CancelledError:
         job.finish(advance_jobs.FAILED, "The server restarted partway through. The days before it were kept.")
-        raise
+        raise  # a skip stays "running" in its row, and can be picked up again
     except Exception:
         logger.exception("Advance job %s failed in world %s", job.id, job.world_id)
         job.finish(
             advance_jobs.FAILED,
             f"The advance stopped on day {job.days_done + 1}. The days before it were kept.",
         )
+    if job.skip_id:
+        try:
+            await run_in_threadpool(_skip_over, sessions, job)
+        except Exception:
+            logger.exception("Could not close season skip %s", job.skip_id)
     await _publish(job)
+
+
+async def launch(job: advance_jobs.AdvanceJob, db: Session) -> None:
+    """Start a claimed job in the background."""
+    sessions = sessionmaker(bind=db.get_bind(), autoflush=False)
+    await _publish(job)
+    task = asyncio.get_running_loop().create_task(run_job(job, sessions))
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+
+
+def _skip_day(sessions: sessionmaker, job: advance_jobs.AdvanceJob) -> Optional[str]:
+    from game_service.franchise import skips
+    with sessions() as db, get_world_lock(job.world_id):
+        note = skips.after_day(db, job.skip_id)
+        db.commit()
+        return note
+
+
+def _skip_over(sessions: sessionmaker, job: advance_jobs.AdvanceJob) -> None:
+    from game_service.franchise import skips
+    with sessions() as db, get_world_lock(job.world_id):
+        skips.finish(db, job.skip_id, job.status, job.note)
+        db.commit()
 
 
 def _mark_seen(sessions: sessionmaker, job: advance_jobs.AdvanceJob) -> None:
@@ -152,11 +191,7 @@ async def api_start_advance(
     message, with an ``advance`` message carrying the job's progress.
     """
     job = await run_in_threadpool(_start, db, world_id, data, current_user)
-    sessions = sessionmaker(bind=db.get_bind(), autoflush=False)
-    await _publish(job)
-    task = asyncio.get_running_loop().create_task(run_job(job, sessions))
-    _tasks.add(task)
-    task.add_done_callback(_tasks.discard)
+    await launch(job, db)
     return job.to_dict()
 
 

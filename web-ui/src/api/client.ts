@@ -615,6 +615,60 @@ export interface FranchiseOrderInput {
   after_order_id?: string;
 }
 
+export interface SeasonChapter {
+  year: number;
+  start: string;
+  end: string;
+  public: {
+    awards: string[];
+    promotions: { federation_id: string; name: string; prestige: number; shows: number; average_rating: number | null }[];
+    champions: { title: string; holder: string | null }[];
+  };
+  yours: {
+    budget: [number, number];
+    prestige: [number, number];
+    plan: string | null;
+    shows: number;
+    average_rating: number | null;
+    best_show: { name: string; date: string; rating: number | null } | null;
+    biggest_feud: string | null;
+    titles: string[];
+    joined: string[];
+    left: string[];
+    decisions: { date: string; headline: string; reason: string | null; outcome: string | null; source: string }[];
+    decisions_made: number;
+  } | null;
+}
+
+export interface SeasonSkip {
+  id: string;
+  status: 'proposed' | 'running' | 'done' | 'stopped' | 'failed' | 'canceled';
+  seasons: number;
+  from_date: string;
+  until_date: string;
+  days_total: number;
+  days_done: number;
+  proposed_by: string;
+  yours: boolean;
+  paused: boolean;
+  you_agreed: boolean;
+  waiting_for: string[];
+  stop_reason: string | null;
+  stop_detail: string | null;
+  chapters: SeasonChapter[];
+}
+
+export interface SeasonSkips {
+  today: string;
+  can_propose: boolean;
+  shared: boolean;
+  max_seasons: number;
+  stops: Record<string, string>;
+  rhythm: { play: number; skip: number; next: string | null } | null;
+  current: SeasonSkip | null;
+  last: SeasonSkip | null;
+}
+
 export interface OwnerTargets {
   federation_id: string;
   has_board: boolean;
@@ -3353,6 +3407,17 @@ export const api = {
   cancelVignettes: (vignetteId: string) =>
     request<VignetteRun>(`/vignettes/${encodeURIComponent(vignetteId)}`, { method: 'DELETE' }),
 
+  getSeasonSkips: (worldId: string, signal?: AbortSignal) =>
+    request<SeasonSkips>(`/worlds/${encodeURIComponent(worldId)}/skips`, { signal }),
+
+  proposeSeasonSkip: (worldId: string, body: { seasons: number; stop_on: string[]; play_between: number }) =>
+    request<SeasonSkips>(`/worlds/${encodeURIComponent(worldId)}/skips`, { method: 'POST', body: JSON.stringify(body) }),
+
+  answerSeasonSkip: (worldId: string, skipId: string, answer: 'agree' | 'decline' | 'resume', stopOn: string[] = []) =>
+    request<SeasonSkips>(`/worlds/${encodeURIComponent(worldId)}/skips/${encodeURIComponent(skipId)}/${answer}`, {
+      method: 'POST', ...(answer === 'agree' ? { body: JSON.stringify({ stop_on: stopOn }) } : {}),
+    }),
+
   getFranchise: (federationId: string, signal?: AbortSignal) =>
     request<FranchiseDesk>(`/federations/${encodeURIComponent(federationId)}/franchise`, { signal }),
 
@@ -3867,6 +3932,10 @@ export interface AdvanceJob {
   days_done: number;
   until: string | null;
   ppv_name: string | null;
+  /** Set when the days belong to a stretch of skipped seasons. */
+  skip_id?: string | null;
+  /** Why it stopped, for everyone. */
+  note?: string | null;
   start_date: string;
   target_date: string;
   game_date: string;

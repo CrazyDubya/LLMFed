@@ -29,7 +29,7 @@ from game_service.intent_service import create_intent
 from models.federation_models import ContractRenewalDB
 from models.core_models import UserDB, WorldSpectatorDB
 from models.db_models import Base
-from models.franchise_models import FranchiseDecisionDB, FranchiseOrderDB
+from models.franchise_models import FranchiseDecisionDB, FranchiseOrderDB, SeasonSkipDB
 from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, PlayerActionDB, PromoterDealDB,
     MentorshipDB, TagTeamDB, WorldDB,
@@ -273,9 +273,12 @@ def _seed(w: World) -> None:
                                  due_when={"type": "cash_over", "amount": 9e9}, created_on=today)
         decision = FranchiseDecisionDB(world_id=wid, federation_id=fid, tick=1, game_date=today, kind="culture",
                                        status="waiting", headline="How should the locker room be run?")
-        db.add_all([order, decision])
+        # Already past its season, so agreeing is answered without playing a year.
+        skip = SeasonSkipDB(world_id=wid, proposed_by=player["id"], seasons=1, from_date="2025-01-01",
+                            until_date="2026-01-01", days_total=365)
+        db.add_all([order, decision, skip])
         db.commit()
-        ids["order_id"], ids["decision_id"] = order.id, decision.id
+        ids["order_id"], ids["decision_id"], ids["skip_id"] = order.id, decision.id, skip.id
         ids["team_id"] = team.id
         ids["mentorship_id"] = mentorship.id
         ids["intent_id"] = intent.id
