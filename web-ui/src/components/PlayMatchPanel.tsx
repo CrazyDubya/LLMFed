@@ -60,6 +60,12 @@ export default function PlayMatchPanel({ worldId, wrestlerId, dayKey }: PlayMatc
         {versus} at {match.show}, {match.date}{match.stipulation ? ` (${match.stipulation})` : ''}.
         Your calls tilt the odds and the crowd when the show runs it. A call can't be taken back.
       </p>
+      {view.with && (
+        <p className="text-xs text-amber-300">
+          {view.with.name} is a player too, and has picked {view.with.picked} of {view.beats_total ?? 5}. Picks are sealed until
+          you've both made one, then they play off each other. You can pick ahead.
+        </p>
+      )}
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
 
       {beats.length > 0 && (
@@ -70,6 +76,7 @@ export default function PlayMatchPanel({ worldId, wrestlerId, dayKey }: PlayMatc
               <span className={b.success === false ? 'text-red-400' : b.success ? 'text-green-400' : 'text-gray-400'}>
                 {b.line}
               </span>
+              {b.theirs && <span className="block text-gray-500">They picked: {b.theirs}. {b.together}</span>}
             </li>
           ))}
         </ol>
@@ -90,6 +97,7 @@ export default function PlayMatchPanel({ worldId, wrestlerId, dayKey }: PlayMatc
         </div>
       ) : (
         <p className="text-xs text-gray-300">
+          {beats.some(b => b.sealed) ? 'Your picks are all in. Any still sealed at the bell are played on their own. ' : ''}
           Every beat is called. You go in with {signed(view.momentum ?? 0)} momentum, and the crowd moves the
           rating {signed(view.stars ?? 0)} stars.
         </p>

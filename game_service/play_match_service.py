@@ -17,12 +17,15 @@ What the calls add up to goes into the match when the show runs it:
 
 Beats the player didn't get to are left to the match engine. Once the show
 has run the match, the calls are spent.
+
+When another player is on the other side, picks stay sealed until both have
+made one for the same beat (see ``shared_call_service``).
 """
 
 from __future__ import annotations
 
 import random
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
@@ -41,7 +44,7 @@ SAFE = None  # a call that isn't rolled
 # stat, the opponent's stat it's measured against, a nudge to the odds, and what
 # success and failure are worth as (edge, crowd). "cheat" calls roll whether the
 # referee sees it instead.
-BEATS = (
+BEATS: tuple[dict[str, Any], ...] = (
     {"key": "opening", "title": "The opening", "text": "The bell rings. How do you start?", "calls": (
         {"key": "lock_up", "label": "Lock up and out-wrestle them", "mine": "technical", "theirs": "technical",
          "nudge": 0.0, "win": (1, 0), "lose": (-1, 0)},
@@ -112,7 +115,7 @@ def _competitors(db: Session, match: MatchDB) -> list[GameWrestlerDB]:
         MatchParticipantDB.id).all()
 
 
-def _show(db: Session, match: MatchDB) -> Optional[ShowDB]:
+def show_of(db: Session, match: MatchDB) -> Optional[ShowDB]:
     seg = db.query(ShowSegmentDB).filter(ShowSegmentDB.match_id == match.id).first()
     return db.get(ShowDB, seg.show_id) if seg else None
 
@@ -129,7 +132,7 @@ def next_match(db: Session, world: WorldDB, wrestler_id: str) -> Optional[tuple[
     return rows[0] if rows else None
 
 
-def _opponent(db: Session, match: MatchDB, wrestler_id: str) -> Optional[GameWrestlerDB]:
+def opponent(db: Session, match: MatchDB, wrestler_id: str) -> Optional[GameWrestlerDB]:
     others = [w for w in _competitors(db, match) if w.id != wrestler_id]
     return max(others, key=lambda w: (w.popularity or 0, w.id)) if others else None
 
@@ -160,7 +163,16 @@ def _chance(db: Session, w: GameWrestlerDB, opp: Optional[GameWrestlerDB], call:
     return _clamp(0.5 + (mine - theirs) / 100 + call.get("nudge", 0.0), 0.1, 0.9)
 
 
-def _outcome_line(call: dict, success: Optional[bool], w: GameWrestlerDB, opp: Optional[GameWrestlerDB]) -> str:
+def roll_call(db: Session, world: WorldDB, show: ShowDB, w: GameWrestlerDB, opp: Optional[GameWrestlerDB], beat: str,
+              chosen: dict, nudge: float = 0.0) -> tuple[Optional[bool], tuple[int, int]]:
+    """Whether a call works, and what it's worth as (edge, crowd). A safe call isn't rolled."""
+    if chosen.get("mine", 1) is SAFE:
+        return None, chosen["win"]
+    success = _roll(world, show, w, beat) < _clamp(_chance(db, w, opp, chosen) + nudge, 0.05, 0.95)
+    return success, chosen["win"] if success else chosen["lose"]
+
+
+def outcome_line(call: dict, success: Optional[bool], w: GameWrestlerDB, opp: Optional[GameWrestlerDB]) -> str:
     them = opp.name if opp else "your opponent"
     if success is None:
         return "You play it safe."
@@ -175,11 +187,12 @@ def view(db: Session, world: WorldDB, wrestler_id: str) -> dict:
         return {"match": None}
     match, show = found
     w = db.get(GameWrestlerDB, wrestler_id)
-    opp = _opponent(db, match, wrestler_id)
+    opp = opponent(db, match, wrestler_id)
     row = played(db, match.id, wrestler_id)
     beats = list(row.beats or []) if row else []
     nxt = BEATS[len(beats)] if len(beats) < len(BEATS) else None
     edge, crowd = (row.edge, row.crowd) if row else (0, 0)
+    from game_service import shared_call_service
     return {
         "match": {"id": match.id, "show": show.name, "date": show.game_date,
                   "opponents": [x.name for x in _competitors(db, match) if x.id != wrestler_id],
@@ -195,7 +208,7 @@ def view(db: Session, world: WorldDB, wrestler_id: str) -> dict:
         "done": nxt is None,
         "edge": edge, "crowd": crowd,
         "momentum": momentum_boost(edge), "stars": rating_swing(crowd),
-        "beats_total": len(BEATS),
+        "beats_total": len(BEATS), "with": shared_call_service.status(db, match, wrestler_id),
     }
 
 
@@ -218,15 +231,19 @@ def call(db: Session, world: WorldDB, wrestler_id: str, match_id: str, key: str)
     if chosen is None:
         raise ValueError(f"That isn't a call for {beat['title'].lower()}")
     w = db.get(GameWrestlerDB, wrestler_id)
-    opp = _opponent(db, match, wrestler_id)
-    if chosen.get("mine", 1) is SAFE:
-        success, (edge, crowd) = None, chosen["win"]
-    else:
-        success = _roll(world, show, w, beat["key"]) < _chance(db, w, opp, chosen)
-        edge, crowd = chosen["win"] if success else chosen["lose"]
+    opp = opponent(db, match, wrestler_id)
+    from game_service import shared_call_service
+    them = shared_call_service.other_player(db, match, wrestler_id)
+    if them is not None:
+        row.beats = [*beats, shared_call_service.seal(beat, chosen, _label(chosen, w), them)]
+        db.flush()
+        shared_call_service.after_pick(db, world, match, show, row, them)
+        db.flush()
+        return row
+    success, (edge, crowd) = roll_call(db, world, show, w, opp, beat["key"], chosen)
     beats.append({"beat": beat["key"], "title": beat["title"], "call": chosen["key"], "label": _label(chosen, w),
                   "success": success, "edge": edge, "crowd": crowd,
-                  "line": _outcome_line(chosen, success, w, opp)})
+                  "line": outcome_line(chosen, success, w, opp)})
     row.beats = beats
     row.edge = (row.edge or 0) + edge
     row.crowd = (row.crowd or 0) + crowd
@@ -250,14 +267,22 @@ def for_match(db: Session, match: MatchDB) -> list[PlayedMatchDB]:
 
 
 def boosts(db: Session, match: MatchDB) -> dict[str, int]:
+    from game_service import shared_call_service
+    shared_call_service.open_sealed(db, match)
     return {row.wrestler_id: momentum_boost(row.edge) for row in for_match(db, match)}
 
 
 def settle(db: Session, match: MatchDB, rating: float) -> tuple[float, list[tuple[str, str]]]:
     """After the match engine has run: move the rating by the crowd, spend the calls, and say what happened."""
     lines = []
-    for row in for_match(db, match):
-        rating = round(_clamp(rating + rating_swing(row.crowd), 0.0, 5.0), 2)
+    rows = for_match(db, match)
+    swing = sum(rating_swing(row.crowd) for row in rows)
+    if len(rows) > 1:
+        from game_service import shared_call_service
+        swing = _clamp(swing, shared_call_service.MIN_SWING, shared_call_service.MAX_SWING)
+    if rows:
+        rating = round(_clamp(rating + swing, 0.0, 5.0), 2)
+    for row in rows:
         row.used = True
         w = db.get(GameWrestlerDB, row.wrestler_id)
         lines.append((f"{w.name if w else 'A wrestler'} called their own match ({len(row.beats)} of {len(BEATS)} "
