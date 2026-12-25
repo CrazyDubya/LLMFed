@@ -2679,7 +2679,7 @@ const tournamentPath = (worldId: string, fedId: string) =>
 
 // Auth
 export type ContractClause = 'creative_control' | 'title_guarantee' | 'no_trade';
-export type AngleKind = 'backstage' | 'interview' | 'attack' | 'betrayal' | 'signing';
+export type AngleKind = 'backstage' | 'interview' | 'attack' | 'betrayal' | 'signing' | 'celebration';
 
 export const api = {
   register: (data: { email: string; username: string; password: string; display_name?: string }) =>
@@ -3016,12 +3016,12 @@ export const api = {
   },
 
   bookAngle: (showId: string, kind: AngleKind, wrestlerId: string, targetId?: string, surprise = false,
-    ends?: 'clean' | 'brawl') =>
+    ends?: 'clean' | 'brawl', group?: { partners: string[]; against: string[] }) =>
     request<any>(`/shows/${showId}/angles`, {
       method: 'POST',
       body: JSON.stringify({
         kind, wrestler_id: wrestlerId, target_wrestler_id: targetId || null, surprise,
-        ...(kind === 'signing' && ends ? { ends } : {}),
+        ...(kind === 'signing' && ends ? { ends } : {}), ...(group ?? {}),
       }),
     }),
 

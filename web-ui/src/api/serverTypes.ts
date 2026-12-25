@@ -72,9 +72,11 @@ export interface AgentUpdateData {
 }
 
 export interface AngleBookingRequest {
-  kind: 'backstage' | 'interview' | 'attack' | 'betrayal' | 'signing';
+  kind: 'backstage' | 'interview' | 'attack' | 'betrayal' | 'signing' | 'celebration';
   wrestler_id: string;
   target_wrestler_id?: string | null;
+  partners?: string[];
+  against?: string[];
   ends?: 'clean' | 'brawl' | null;
   description?: string | null;
   surprise?: boolean;

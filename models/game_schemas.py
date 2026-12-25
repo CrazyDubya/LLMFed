@@ -863,9 +863,12 @@ class ShowSegmentResponse(BaseModel):
 
 
 class AngleBookingRequest(BaseModel):
-    kind: Literal["backstage", "interview", "attack", "betrayal", "signing"]
+    kind: Literal["backstage", "interview", "attack", "betrayal", "signing", "celebration"]
     wrestler_id: str
     target_wrestler_id: Optional[str] = None
+    # Who stands with each side: six people in all (game_service.angle_service).
+    partners: List[str] = Field(default_factory=list, max_length=5)
+    against: List[str] = Field(default_factory=list, max_length=4)
     # A contract signing ends with both names on the line or with a brawl (game_service.contract_signing_service).
     ends: Optional[Literal["clean", "brawl"]] = None
     description: Optional[str] = Field(default=None, max_length=300)

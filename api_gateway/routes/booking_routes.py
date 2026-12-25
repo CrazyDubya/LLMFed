@@ -469,6 +469,8 @@ def api_book_angle(
     joint = _make_room(db, show, side)
     try:
         if data.surprise:
+            if data.partners or data.against:
+                raise ValueError("A surprise works with one arrival: book the group without it")
             from game_service import surprise_service
             seg = surprise_service.book(
                 db, show, data.kind, data.wrestler_id, data.target_wrestler_id,
@@ -478,7 +480,7 @@ def api_book_angle(
             seg = svc_book_angle_segment(
                 db, show_id, data.kind, data.wrestler_id, data.target_wrestler_id,
                 description=data.description, booked_by_federation_id=side if joint else None,
-                ends=data.ends,
+                ends=data.ends, partners=data.partners, against=data.against,
             )
         db.commit()
         db.refresh(seg)
