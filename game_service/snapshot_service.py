@@ -308,7 +308,8 @@ def _model_classes_by_table() -> Dict[str, Any]:
         # Alerts are a person's inbox, not world state: a rewind or a branch doesn't copy them.
         # Dream matches are the same: a person's exhibitions, never canon (game_service.dream_match_service).
         # So is the list of wrestlers a person follows (game_service.follow_service).
-        if table.name in {"players", "player_actions", "world_snapshots", "world_invites", "world_spectators",
+        # A long run is its own copy of history, played from the world but never part of it (game_service.eras).
+        if table.name in {"era_runs", "era_pages", "era_moments", "players", "player_actions", "world_snapshots", "world_invites", "world_spectators",
                           "llm_tape", "bot_seats", "notifications", "push_subscriptions", "notification_prefs",
                           "dream_matches", "wrestler_follows"}:
             continue

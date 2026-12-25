@@ -25,6 +25,7 @@ from agent_service.database import get_db_sync
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
 from game_service import advance_jobs
+from game_service.eras import runs as era_runs
 from game_service.intent_service import create_intent
 from models.federation_models import ContractRenewalDB
 from models.core_models import UserDB, WorldSpectatorDB
@@ -278,6 +279,9 @@ def _seed(w: World) -> None:
                             until_date="2026-01-01", days_total=365)
         db.add_all([order, decision, skip])
         db.commit()
+        run = era_runs.create(db, db.get(WorldDB, wid), player["user_id"], 1)
+        db.commit()
+        ids["run_id"], ids["moment_id"] = run.id, era_runs.now(db, run).id
         ids["order_id"], ids["decision_id"], ids["skip_id"] = order.id, decision.id, skip.id
         ids["team_id"] = team.id
         ids["mentorship_id"] = mentorship.id
@@ -476,6 +480,7 @@ def _sample(schema: Dict[str, Any], comps: Dict[str, Any], ids: Dict[str, Any], 
 
 # Bodies the schema alone can't get right.
 BODY_OVERRIDES: Dict[Tuple[str, str], Any] = {
+    ("POST", "/game/worlds/{world_id}/eras/{run_id}/return"): lambda ids: {"moment_id": ids["moment_id"], "name": "Back"},
     ("POST", "/game/worlds/{world_id}/season/challenges"): lambda ids: {"key": "sellout"},
     ("POST", "/game/worlds/{world_id}/brands"): lambda ids: {"brands": [
         {"name": "Gold", "show_name": "Route Sunday", "show_day": 6},

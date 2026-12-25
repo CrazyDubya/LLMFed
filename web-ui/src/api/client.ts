@@ -669,6 +669,133 @@ export interface SeasonSkips {
   last: SeasonSkip | null;
 }
 
+export interface EraRunBrief {
+  id: string;
+  name: string;
+  status: 'ready' | 'running' | 'stopped' | 'stuck' | 'failed';
+  note: string | null;
+  began: number;
+  year: number;
+  until: number;
+  stop_on: string[];
+  stopping: boolean;
+}
+
+export interface EraLifeEvent { year: number; age: number; what: string }
+
+export interface EraWill {
+  by: string;
+  year: number;
+  heir: string;
+  shares: Record<string, number>;
+  cut: string[];
+  terms: { kind: string; what: string | number | null; say: string }[];
+  words: string;
+  written: string;
+}
+
+export interface EraNoteRead { by: string; to: string; year: number; text: string; treated: string; why: string }
+
+/** Who you are in a world that came out of a long run. */
+export interface EraEstate {
+  generation: number;
+  since: number;
+  life: {
+    name: string;
+    born: number;
+    relation?: string;
+    events?: EraLifeEvent[];
+    memories?: { year: number; about: string; wrong?: string }[];
+    people?: { name: string; is: string; why: string; close: string }[];
+  };
+  note: EraNoteRead | null;
+  terms: { say: string }[];
+  regent: { name: string; until: number } | null;
+}
+
+export interface EraRuns {
+  runs: EraRunBrief[];
+  host: boolean;
+  longest: number;
+  stops: Record<string, string>;
+  from_year: number;
+  came_from: { year: number; era: string; year_offset: number } | null;
+  estate: EraEstate | null;
+  worlds: { id: string; name: string }[];
+}
+
+export interface EraLaw {
+  name: string;
+  year: number;
+  by: string;
+  why: string;
+  share: number;
+  changes: Record<string, number>;
+  kind: string | null;
+  times: number;
+}
+
+export interface EraRunView extends EraRunBrief {
+  houses: {
+    id: number; name: string; short: string; style: string; founded: number; generation: number; owner: string; since: number;
+    prestige: number; fans: number; customs: string[]; event: string | null; fallen: number | null; regent: string | null; hall: number;
+    seat: string | null; mine: boolean; titles: { name: string; holder: string | null; lineage: number }[];
+  }[];
+  mine: {
+    id: number;
+    name: string;
+    cash: number;
+    will: EraWill | null;
+    note: { text: string; to: string; lean: Record<string, number> } | null;
+    read: EraNoteRead | null;
+    terms: { say: string }[];
+    heirs: { name: string; born: number; age: number; relation: string; life?: { events: EraLifeEvent[] } }[];
+    owner: { name: string; age: number; since: number };
+    titles: { id: number; name: string }[];
+    enemies: { id: number; name: string; feeling: number }[];
+  } | null;
+  era: { name: string; began: number; laws: EraLaw[]; rules: { key: string; means: string; value: number; low: number; high: number; first: number }[] };
+  records: Record<string, { value?: number; rating?: number; what: string; who?: string; house?: string; year: number }>;
+  books: { name: string; kind: string; began: number; count: number; last: { year: number; house: string; who: string | null }[] }[];
+  totals: Record<string, number>;
+  legends: { id: number; name: string; year: number; tale: string; true: { house: string; reigns: number; wins: number; debut: number; retired: number } }[];
+  moments: { id: string; year: number; label: string; now: boolean }[];
+  pages: Record<string, number>;
+}
+
+export interface EraHandover {
+  year: number;
+  house: number;
+  house_name: string;
+  from: string;
+  to: string;
+  why: string;
+  steps: string[];
+  will?: EraWill;
+}
+
+export interface EraPage {
+  kind: string;
+  year: number;
+  to?: number;
+  from?: number;
+  name?: string;
+  next?: string;
+  era?: string;
+  laws?: string[];
+  ended_by?: { act: string; name: string; why: string; by: string; share: number };
+  news?: { text: string; weight: number; year?: number }[];
+  standings?: { id: number; name: string; owner: string; prestige: number; fans: number; rating: number; cash?: number }[];
+  champions?: { title: string; who: string }[];
+  handovers?: EraHandover[];
+  decisions?: { kind: string; pick: string; why: string; year?: number; options: FranchiseOption[] }[];
+  decided?: number;
+  on_top?: string | null;
+  law?: string;
+  why?: string;
+  what?: string;
+}
+
 export interface OwnerTargets {
   federation_id: string;
   has_board: boolean;
@@ -3406,6 +3533,41 @@ export const api = {
 
   cancelVignettes: (vignetteId: string) =>
     request<VignetteRun>(`/vignettes/${encodeURIComponent(vignetteId)}`, { method: 'DELETE' }),
+
+  getEraRuns: (worldId: string, signal?: AbortSignal) =>
+    request<EraRuns>(`/worlds/${encodeURIComponent(worldId)}/eras`, { signal }),
+
+  createEraRun: (worldId: string, body: { years: number; name?: string; stop_on: string[] }) =>
+    request<EraRunView>(`/worlds/${encodeURIComponent(worldId)}/eras`, { method: 'POST', body: JSON.stringify(body) }),
+
+  getEraRun: (worldId: string, runId: string, signal?: AbortSignal) =>
+    request<EraRunView>(`/worlds/${encodeURIComponent(worldId)}/eras/${encodeURIComponent(runId)}`, { signal }),
+
+  getEraPages: (worldId: string, runId: string, kind: string, before?: number, signal?: AbortSignal) =>
+    request<{ pages: EraPage[]; before: number | null }>(
+      `/worlds/${encodeURIComponent(worldId)}/eras/${encodeURIComponent(runId)}/pages?kind=${kind}&limit=20${before == null ? '' : `&before=${before}`}`,
+      { signal }),
+
+  goEraRun: (worldId: string, runId: string, body: { years?: number; stop_on?: string[] } = {}) =>
+    request<EraRunBrief>(`/worlds/${encodeURIComponent(worldId)}/eras/${encodeURIComponent(runId)}/go`, { method: 'POST', body: JSON.stringify(body) }),
+
+  stopEraRun: (worldId: string, runId: string) =>
+    request<EraRunBrief>(`/worlds/${encodeURIComponent(worldId)}/eras/${encodeURIComponent(runId)}/stop`, { method: 'POST' }),
+
+  removeEraRun: (worldId: string, runId: string) =>
+    request<void>(`/worlds/${encodeURIComponent(worldId)}/eras/${encodeURIComponent(runId)}`, { method: 'DELETE' }),
+
+  saveEraEstate: (worldId: string, runId: string, body: { will: Partial<EraWill> | null; note: { text: string; about: string[] } | null }) =>
+    request<EraRunView>(`/worlds/${encodeURIComponent(worldId)}/eras/${encodeURIComponent(runId)}/estate`, { method: 'PUT', body: JSON.stringify(body) }),
+
+  saveEraHeir: (worldId: string, runId: string, heir: string, sheet: unknown) =>
+    request<EraRunView>(`/worlds/${encodeURIComponent(worldId)}/eras/${encodeURIComponent(runId)}/heir`,
+      { method: 'PUT', body: JSON.stringify({ heir, sheet }) }),
+
+  returnFromEra: (worldId: string, runId: string, momentId: string, name: string) =>
+    request<{ world_id: string; name: string; agents: { name: string; federation: string; token: string }[] }>(
+      `/worlds/${encodeURIComponent(worldId)}/eras/${encodeURIComponent(runId)}/return`,
+      { method: 'POST', body: JSON.stringify({ moment_id: momentId, name }) }),
 
   getSeasonSkips: (worldId: string, signal?: AbortSignal) =>
     request<SeasonSkips>(`/worlds/${encodeURIComponent(worldId)}/skips`, { signal }),

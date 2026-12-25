@@ -76,6 +76,16 @@ def _sign(d, count, gender=None):
 
 # -- deciding ----------------------------------------------------------------
 
+def test_deciding_quickly_picks_the_same():
+    rng = random.Random(8)
+    for turn in range(400):
+        options = [Option(str(i), "x", {f: rng.uniform(-1, 1) for f in rng.sample(list(EVEN), 4)}, rng.random() * 0.5,
+                          blocked="no" if rng.random() < 0.2 else None) for i in range(5)]
+        weights, lean = {f: rng.uniform(0, 10) for f in EVEN}, {"money": 1.4} if turn % 2 else None
+        slow = decide("signing", options, weights, 4.0, random.Random(turn), lean)
+        assert decide("signing", options, weights, 4.0, random.Random(turn), lean, tell=False).chosen is slow.chosen
+
+
 def test_guidance_changes_the_pick_in_the_way_it_says():
     options = [Option("cheap", "Cheap", {"money": 0.6}), Option("star", "Star", {"stars": 0.8, "money": -0.4})]
     thrifty = decide("signing", options, {**EVEN, "money": 10, "stars": 2}, 5, random.Random(1))
