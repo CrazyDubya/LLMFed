@@ -264,6 +264,12 @@ export default function PromoterDashboard() {
 
         {/* ========== WAR ROOM TAB ========== */}
         {tab === 'warroom' && worldId && (
+          <p className="mb-2 text-sm">
+            <Link to="/meeting" className="text-amber-300 underline-offset-2 hover:underline">Hold the Monday meeting</Link>
+            <span className="text-gray-400">: every decision for the week, in order, then play it.</span>
+          </p>
+        )}
+        {tab === 'warroom' && worldId && (
           <Boundary name="needs you"><NeedsYouPanel worldId={worldId} dayKey={worldData?.current_game_date} onOpen={setTab} /></Boundary>
         )}
         {tab === 'warroom' && federationId && (
