@@ -5,6 +5,7 @@ import { useGame } from '../context/GameContext';
 import { backTarget } from '../utils/backTarget';
 import { api, ApiError, type HouseShowReport, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';
 import GuestBooth from '../components/GuestBooth';
+import RadioMode from '../components/RadioMode';
 import RevoicePanel from '../components/RevoicePanel';
 import { Boundary } from '../components/ui';
 import { useWorldSocket } from '../hooks/useWorldSocket';
@@ -411,6 +412,7 @@ export default function ShowViewerPage() {
                                   Commentary
                                 </label>
                               )}
+                              <Boundary name="radio"><RadioMode spots={replay.spots} booth={booth} /></Boundary>
                               {booth && (
                                 <section aria-label="Commentary intro" className="mt-2 space-y-1 text-sm">
                                   <p className="text-xs text-gray-500">
