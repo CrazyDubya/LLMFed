@@ -670,7 +670,7 @@ it('shows written world news separately from the Live Feed', async () => {
 
   // The live feed sits on the World screen and keeps what arrived meanwhile.
   fireEvent.click(screen.getByRole('link', { name: 'World' }));
-  expect(screen.getByText('Live Feed')).toBeTruthy();
+  expect(await screen.findByText('Live Feed')).toBeTruthy();
   expect(screen.getByText(liveEvent)).toBeTruthy();
 });
 
@@ -914,7 +914,7 @@ it('signs once and advances one day when Sign is clicked twice while pending', a
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next Day' }).disabled).toBe(true);
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next Week' }).disabled).toBe(true);
   fireEvent.click(screen.getByRole('link', { name: 'Factions (1)' }));
-  fireEvent.click(screen.getByRole('heading', { name: 'The Wolfpack' }));
+  fireEvent.click(await screen.findByRole('heading', { name: 'The Wolfpack' }));
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Dissolve' }).disabled).toBe(true);
   fireEvent.click(screen.getByRole('link', { name: 'Free Agents (1)' }));
 
