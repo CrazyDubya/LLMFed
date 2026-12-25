@@ -7,6 +7,7 @@ Goals: goal_service.py | Politics: politics_service.py | Data: lifecycle_constan
 
 import logging
 import random
+import re
 from datetime import datetime, timedelta
 from typing import List, Optional, Tuple
 
@@ -500,11 +501,20 @@ def calculate_body_modifier(attacker_weight: int, defender_weight: int) -> dict:
     return dict(LC.BODY_MOD_NEUTRAL)
 
 
+def specialist_skill(*labels: str | None) -> str | None:
+    """The specialist stat a match works, from its type or its stipulation text."""
+    for label in labels:
+        key = re.sub(r"[^a-z0-9]+", "_", (label or "").lower()).strip("_").removesuffix("_match")
+        if key in LC.STIPULATION_SPECIALIST_MAP:
+            return LC.STIPULATION_SPECIALIST_MAP[key]
+    return None
+
+
 def calculate_stipulation_bonus(stats: WrestlerStatsDB, stipulation: str) -> float:
     """Stipulation specialist bonus multiplier (1.0 - 1.5)."""
     if not stipulation:
         return 1.0
-    attr = LC.STIPULATION_SPECIALIST_MAP.get(stipulation.lower().replace(" ", "_"))
+    attr = specialist_skill(stipulation)
     if not attr:
         return 1.0
     spec = getattr(stats, attr, 0) or 0
@@ -599,11 +609,9 @@ def update_conditioning(db: Session, wrestler: GameWrestlerDB, game_date: str, c
     stats.conditioning_level = cond
 
 
-def grow_specialization(stats: WrestlerStatsDB, stipulation: str):
-    """Increase specialization from working a stipulation match."""
-    if not stipulation:
-        return
-    attr = LC.STIPULATION_SPECIALIST_MAP.get(stipulation.lower().replace(" ", "_"))
+def grow_specialization(stats: WrestlerStatsDB, *labels: str | None):
+    """Increase specialization from working a gimmick match, given its type and stipulation."""
+    attr = specialist_skill(*labels)
     if attr:
         old = getattr(stats, attr, 0) or 0
         setattr(stats, attr, min(LC.MAX_STAT_CAP, old + LC.SPECIALIZATION_GROWTH))

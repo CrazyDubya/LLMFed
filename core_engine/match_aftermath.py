@@ -630,19 +630,19 @@ def _post_match_lifecycle(db: Session, match: MatchDB,
     """Post-match lifecycle hooks: career highlights and specialization growth."""
     try:
         from game_service.wrestler_lifecycle_service import (
-            check_match_highlights, grow_specialization,
+            check_match_highlights, grow_specialization, specialist_skill,
         )
 
         for p in participants:
             check_match_highlights(db, match, p.wrestler_id, game_date)
 
-            # Grow specialization from stipulation matches
-            if match.stipulation:
+            # Grow specialization from cage, ladder and hardcore matches
+            if specialist_skill(match.match_type, match.stipulation):
                 stats = db.query(WrestlerStatsDB).filter(
                     WrestlerStatsDB.wrestler_id == p.wrestler_id
                 ).first()
                 if stats:
-                    grow_specialization(stats, match.stipulation)
+                    grow_specialization(stats, match.match_type, match.stipulation)
     except Exception as e:
         logger.warning(f"Lifecycle post-match hook failed: {e}")
 
