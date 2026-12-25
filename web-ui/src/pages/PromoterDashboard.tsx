@@ -69,7 +69,7 @@ import RenewalsPanel from '../components/RenewalsPanel';
 import DealsPanel from '../components/DealsPanel';
 import LockerRoomTab from './promoter-tabs/LockerRoomTab';
 import CreativeTab from './promoter-tabs/CreativeTab';
-import { AlignmentBadge, CheckboxList, HeatBar, RoleBadge, Skeleton } from '../components/ui';
+import { AlignmentBadge, Boundary, CheckboxList, HeatBar, RoleBadge, Skeleton } from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
 import PromoBattlePanel from '../components/PromoBattlePanel';
 import HistoryPanel from '../components/HistoryPanel';
@@ -250,50 +250,54 @@ export default function PromoterDashboard() {
         </div>
       )}
       <DayActionReceipt receipt={receipt} onDismiss={dismissReceipt} />
-      {worldId && <AwayDigestPanel worldId={worldId} kind="promoter" />}
+      {worldId && <Boundary name="away digest"><AwayDigestPanel worldId={worldId} kind="promoter" /></Boundary>}
 
       {/* Screen content */}
       <div className="max-w-7xl mx-auto px-6 mt-6">
 
         {/* ========== WAR ROOM TAB ========== */}
         {tab === 'warroom' && worldId && (
-          <NeedsYouPanel worldId={worldId} dayKey={worldData?.current_game_date} onOpen={setTab} />
+          <Boundary name="needs you"><NeedsYouPanel worldId={worldId} dayKey={worldData?.current_game_date} onOpen={setTab} /></Boundary>
         )}
         {tab === 'warroom' && federationId && (
-          <FirstMonthPanel worldId={worldId} dayKey={worldData?.current_game_date} onOpen={setTab} />
+          <Boundary name="first month"><FirstMonthPanel worldId={worldId} dayKey={worldData?.current_game_date} onOpen={setTab} /></Boundary>
         )}
         {tab === 'warroom' && federationId && (
-          <AchievementsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+          <Boundary name="achievements"><AchievementsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
         )}
         {tab === 'warroom' && (
-          <FollowingPanel worldId={worldId} dayKey={worldData?.current_game_date} />
+          <Boundary name="following"><FollowingPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
         )}
         {tab === 'warroom' && (
-          <AudiencePanel
-            data={audience?.data ?? null}
-            error={audience?.error}
-            pending={audience?.pending}
-            retry={retryAudience}
-            loadOlder={loadOlderAudience}
-          />
+          <Boundary name="audience">
+            <AudiencePanel
+              data={audience?.data ?? null}
+              error={audience?.error}
+              pending={audience?.pending}
+              retry={retryAudience}
+              loadOlder={loadOlderAudience}
+            />
+          </Boundary>
         )}
         {tab === 'warroom' && (
-          <WarRoomTab
-            roster={roster}
-            stables={stables}
-            managerBonds={managerBonds}
-            storylines={storylines}
-            stableMemberMap={stableMemberMap}
-            managerMap={managerMap}
-            loadData={loadData}
-            setError={setError}
-            setShowStableForm={setShowStableForm}
-            setShowManagerForm={setShowManagerForm}
-            setShowStorylineForm={setShowStorylineForm}
-            setShowAssignForm={setShowAssignForm}
-            setFormData={setFormData}
-            setTab={setTab}
-          />
+          <Boundary name="war room">
+            <WarRoomTab
+              roster={roster}
+              stables={stables}
+              managerBonds={managerBonds}
+              storylines={storylines}
+              stableMemberMap={stableMemberMap}
+              managerMap={managerMap}
+              loadData={loadData}
+              setError={setError}
+              setShowStableForm={setShowStableForm}
+              setShowManagerForm={setShowManagerForm}
+              setShowStorylineForm={setShowStorylineForm}
+              setShowAssignForm={setShowAssignForm}
+              setFormData={setFormData}
+              setTab={setTab}
+            />
+          </Boundary>
         )}
 
         {/* ========== ROSTER TAB ========== */}
@@ -355,13 +359,13 @@ export default function PromoterDashboard() {
         )}
         {tab === 'roster' && federationId && (
           <div className="mt-4 space-y-4">
-            <DebutVignettesPanel federationId={federationId} dayKey={worldData?.current_game_date} />
-            <RepackagePanel federationId={federationId} roster={roster} onDone={loadData} />
-            <ManagerFitPanel worldId={worldId} federationId={federationId} dayKey={worldData?.current_game_date} />
-            <WorkloadPanel federationId={federationId} dayKey={worldData?.current_game_date} />
-            <RefereesPanel federationId={federationId} dayKey={worldData?.current_game_date} />
-            <LockerCulturePanel federationId={federationId} />
-            <MentorshipPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+            <Boundary name="debut vignettes"><DebutVignettesPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="repackage"><RepackagePanel federationId={federationId} roster={roster} onDone={loadData} /></Boundary>
+            <Boundary name="manager fit"><ManagerFitPanel worldId={worldId} federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="workload"><WorkloadPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="referees"><RefereesPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="locker culture"><LockerCulturePanel federationId={federationId} /></Boundary>
+            <Boundary name="mentorship"><MentorshipPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
           </div>
         )}
 
@@ -473,29 +477,33 @@ export default function PromoterDashboard() {
 
         {tab === 'talent' && federationId && (
           <>
-            <RenewalsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
-            <DealsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
-            <IncidentsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
-            <BackstagePanel federationId={federationId} dayKey={worldData?.current_game_date} />
-            <PitchInboxPanel worldId={worldId} dayKey={worldData?.current_game_date} />
-            <SchoolPanel worldId={worldId} dayKey={worldData?.current_game_date} />
-            <BrandsPanel worldId={worldId} dayKey={worldData?.current_game_date} />
-            <PromoBattlePanel
-              worldId={worldId}
-              speakers={roster.map(w => ({ id: w.id, name: w.name }))}
-              dayKey={worldData?.current_game_date}
-            />
+            <Boundary name="renewals"><RenewalsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="deals"><DealsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="incidents"><IncidentsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="backstage"><BackstagePanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="pitch inbox"><PitchInboxPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="school"><SchoolPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="brands"><BrandsPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="promo battle">
+              <PromoBattlePanel
+                worldId={worldId}
+                speakers={roster.map(w => ({ id: w.id, name: w.name }))}
+                dayKey={worldData?.current_game_date}
+              />
+            </Boundary>
           </>
         )}
         {tab === 'talent' && (
-          <TalentOffersTab
-            market={talentMarket?.data}
-            error={talentMarket?.error}
-            budget={budget}
-            busy={dayActionPending}
-            onSubmit={makeTalentOffer}
-            onRetry={loadData}
-          />
+          <Boundary name="talent offers">
+            <TalentOffersTab
+              market={talentMarket?.data}
+              error={talentMarket?.error}
+              budget={budget}
+              busy={dayActionPending}
+              onSubmit={makeTalentOffer}
+              onRetry={loadData}
+            />
+          </Boundary>
         )}
 
         {/* ========== SHOWS TAB ========== */}
@@ -503,21 +511,23 @@ export default function PromoterDashboard() {
           <ShowsList shows={shows} today={worldData?.current_game_date || '2026-01-01'} bookFormId="book-show" />
         )}
         {worldId && federationId && (
-          <BookShowForm key={federationId} id="book-show" federationId={federationId} worldId={worldId}
-            visible={tab === 'shows'}
-            currentDate={worldData?.current_game_date || '2026-01-01'}
-            defaultName={`${federation?.short_name || 'My'} Live Event`}
-            defaultVenue={`${federation?.home_region || 'Local'} Arena`}
-            refreshShows={loadData} />
+          <Boundary name="the booking form">
+            <BookShowForm key={federationId} id="book-show" federationId={federationId} worldId={worldId}
+              visible={tab === 'shows'}
+              currentDate={worldData?.current_game_date || '2026-01-01'}
+              defaultName={`${federation?.short_name || 'My'} Live Event`}
+              defaultVenue={`${federation?.home_region || 'Local'} Arena`}
+              refreshShows={loadData} />
+          </Boundary>
         )}
 
         {/* ========== CHAMPIONSHIPS TAB ========== */}
         {tab === 'titles' && (
           <div className="space-y-3">
-            {federationId && <RankingsPanel federationId={federationId} dayKey={worldData?.current_game_date} />}
-            {federationId && <TagRankingsPanel federationId={federationId} dayKey={worldData?.current_game_date} />}
-            {federationId && <TeamNamesPanel federationId={federationId} dayKey={worldData?.current_game_date} />}
-            {federationId && <BriefcasePanel federationId={federationId} dayKey={worldData?.current_game_date} />}
+            {federationId && <Boundary name="rankings"><RankingsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
+            {federationId && <Boundary name="tag rankings"><TagRankingsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
+            {federationId && <Boundary name="team names"><TeamNamesPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
+            {federationId && <Boundary name="briefcase"><BriefcasePanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
             {championships.map(c => (
               <div key={c.id} className="bg-panel rounded-lg border border-gray-800 p-4">
                 <h3 className="text-amber-400 font-medium">{c.name}</h3>
@@ -537,7 +547,7 @@ export default function PromoterDashboard() {
               </div>
             ))}
             {championships.length === 0 && <div className="text-center text-gray-500 py-8">No championships</div>}
-            {federationId && <RetiredTitlesPanel federationId={federationId} refreshKey={worldData?.current_game_date} onRevived={loadData} />}
+            {federationId && <Boundary name="retired titles"><RetiredTitlesPanel federationId={federationId} refreshKey={worldData?.current_game_date} onRevived={loadData} /></Boundary>}
           </div>
         )}
 
@@ -550,7 +560,7 @@ export default function PromoterDashboard() {
                 className="px-4 py-2 bg-amber-700 hover:bg-amber-600 text-white rounded text-sm"
               >{showStorylineForm ? 'Cancel' : 'Start Storyline'}</button>
             </div>
-            {federationId && <FeudTemplatePanel federationId={federationId} roster={roster} onStarted={loadData} />}
+            {federationId && <Boundary name="feud template"><FeudTemplatePanel federationId={federationId} roster={roster} onStarted={loadData} /></Boundary>}
             {showStorylineForm && (
               <div className="bg-panel rounded-lg border border-amber-800/50 p-5">
                 <h3 className="text-amber-300 font-semibold mb-4">Start New Storyline</h3>
@@ -683,110 +693,118 @@ export default function PromoterDashboard() {
 
         {/* ========== FACTIONS TAB ========== */}
         {tab === 'factions' && (
-          <FactionsTab
-            worldId={worldId}
-            roster={roster}
-            stables={stables}
-            stableMemberMap={stableMemberMap}
-            expandedStable={expandedStable}
-            setExpandedStable={setExpandedStable}
-            showStableForm={showStableForm}
-            setShowStableForm={setShowStableForm}
-            formData={formData}
-            setFormData={setFormData}
-            loadData={loadData}
-            dayActionPending={dayActionPending}
-            dissolveStable={dissolveStable}
-            setError={setError}
-          />
+          <Boundary name="factions">
+            <FactionsTab
+              worldId={worldId}
+              roster={roster}
+              stables={stables}
+              stableMemberMap={stableMemberMap}
+              expandedStable={expandedStable}
+              setExpandedStable={setExpandedStable}
+              showStableForm={showStableForm}
+              setShowStableForm={setShowStableForm}
+              formData={formData}
+              setFormData={setFormData}
+              loadData={loadData}
+              dayActionPending={dayActionPending}
+              dissolveStable={dissolveStable}
+              setError={setError}
+            />
+          </Boundary>
         )}
 
         {/* ========== RELATIONSHIPS TAB ========== */}
         {tab === 'relationships' && (
-          <RelationshipsTab
-            worldId={worldId}
-            federationId={federationId}
-            roster={roster}
-            managers={managers}
-            managerBonds={managerBonds}
-            managerMap={managerMap}
-            showManagerForm={showManagerForm}
-            setShowManagerForm={setShowManagerForm}
-            showAssignForm={showAssignForm}
-            setShowAssignForm={setShowAssignForm}
-            formData={formData}
-            setFormData={setFormData}
-            loadData={loadData}
-            setError={setError}
-          />
+          <Boundary name="relationships">
+            <RelationshipsTab
+              worldId={worldId}
+              federationId={federationId}
+              roster={roster}
+              managers={managers}
+              managerBonds={managerBonds}
+              managerMap={managerMap}
+              showManagerForm={showManagerForm}
+              setShowManagerForm={setShowManagerForm}
+              showAssignForm={showAssignForm}
+              setShowAssignForm={setShowAssignForm}
+              formData={formData}
+              setFormData={setFormData}
+              loadData={loadData}
+              setError={setError}
+            />
+          </Boundary>
         )}
 
         {tab === 'news' && (
           <div className="space-y-4">
-            {federationId && <PressPanel worldId={worldId} dayKey={worldData?.current_game_date} />}
-            <NewsTab news={news} worldId={worldId} />
+            {federationId && <Boundary name="press"><PressPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>}
+            <Boundary name="news"><NewsTab news={news} worldId={worldId} /></Boundary>
           </div>
         )}
 
-        {tab === 'assistant' && federationId && <AssistantPanel federationId={federationId} />}
+        {tab === 'assistant' && federationId && <Boundary name="assistant"><AssistantPanel federationId={federationId} /></Boundary>}
 
         {tab === 'workshop' && federationId && (
-          <WorkshopPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+          <Boundary name="workshop"><WorkshopPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
         )}
 
         {tab === 'business' && federationId && (
           <div className="space-y-4">
-            <OwnerTargetsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
-            <BusinessOfficePanel federationId={federationId} dayKey={worldData?.current_game_date} />
-            <RatingsHistoryPanel federationId={federationId} dayKey={worldData?.current_game_date} />
-            <FinancialStatementsPanel federationId={federationId} dayKey={worldData?.current_game_date} />
-            <MerchPanel federationId={federationId} dayKey={worldData?.current_game_date} />
-            <ExportsPanel federationId={federationId} federationName={federation?.short_name || federation?.name} />
+            <Boundary name="owner targets"><OwnerTargetsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="business office"><BusinessOfficePanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="ratings history"><RatingsHistoryPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="financial statements"><FinancialStatementsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="merch"><MerchPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="exports"><ExportsPanel federationId={federationId} federationName={federation?.short_name || federation?.name} /></Boundary>
           </div>
         )}
 
         {tab === 'creative' && (
-          <CreativeTab
-            plan={creativePlan.data}
-            error={creativePlan.error}
-            saving={creativePlan.saving}
-            onSave={creativePlan.save}
-            onRegenerate={creativePlan.regenerate}
-            onRetry={creativePlan.reload}
-          />
+          <Boundary name="creative">
+            <CreativeTab
+              plan={creativePlan.data}
+              error={creativePlan.error}
+              saving={creativePlan.saving}
+              onSave={creativePlan.save}
+              onRegenerate={creativePlan.regenerate}
+              onRetry={creativePlan.reload}
+            />
+          </Boundary>
         )}
 
         {tab === 'lockerroom' && (
-          <LockerRoomTab
-            data={lockerRoom.data}
-            error={lockerRoom.error}
-            busyId={lockerRoom.busyId}
-            onResolve={lockerRoom.resolve}
-            onRetry={lockerRoom.reload}
-          />
+          <Boundary name="locker room">
+            <LockerRoomTab
+              data={lockerRoom.data}
+              error={lockerRoom.error}
+              busyId={lockerRoom.busyId}
+              onResolve={lockerRoom.resolve}
+              onRetry={lockerRoom.reload}
+            />
+          </Boundary>
         )}
 
         {/* ========== WORLD: the shared world, once, instead of under every screen ========== */}
         {tab === 'world' && (
           <div className="grid grid-cols-1 gap-4 pb-8 lg:grid-cols-3">
             <div className="space-y-4 lg:col-span-2">
-              <ScenarioPanel worldId={worldId} dayKey={worldData?.current_game_date} />
-              <LiveShowPanel worldId={worldId} dayKey={worldData?.current_game_date} />
-              <PickemPanel worldId={worldId} dayKey={worldData?.current_game_date} />
-              <SeasonPanel worldId={worldId} dayKey={worldData?.current_game_date} />
-              <HistoryPanel worldId={worldId} />
-              <MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={setTurn} />
-              <LeaguePanel worldId={worldId} dayKey={worldData?.current_game_date} />
-              <LeagueTablePanel worldId={worldId} dayKey={worldData?.current_game_date} />
-              <BotSeatsPanel worldId={worldId} />
-              <RivalsPanel worldId={worldId} dayKey={worldData?.current_game_date} />
-              <PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} />
-              <LiveFeed events={eventLog} connected={wsConnected} />
+              <Boundary name="scenario"><ScenarioPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+              <Boundary name="the live show"><LiveShowPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+              <Boundary name="the pick'em"><PickemPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+              <Boundary name="season"><SeasonPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+              <Boundary name="history"><HistoryPanel worldId={worldId} /></Boundary>
+              <Boundary name="multiplayer"><MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={setTurn} /></Boundary>
+              <Boundary name="league"><LeaguePanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+              <Boundary name="league table"><LeagueTablePanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+              <Boundary name="bot seats"><BotSeatsPanel worldId={worldId} /></Boundary>
+              <Boundary name="rivals"><RivalsPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+              <Boundary name="promotion war"><PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+              <Boundary name="live feed"><LiveFeed events={eventLog} connected={wsConnected} /></Boundary>
             </div>
             <div className="space-y-4">
-              <SchedulerControls />
-              <CheckpointsPanel worldId={worldId} />
-              <LLMPanel worldId={worldId} />
+              <Boundary name="scheduler controls"><SchedulerControls /></Boundary>
+              <Boundary name="checkpoints"><CheckpointsPanel worldId={worldId} /></Boundary>
+              <Boundary name="AI settings"><LLMPanel worldId={worldId} /></Boundary>
               <Link
                 to="/shows"
                 className="block w-full px-4 py-2.5 bg-panel border border-gray-800 hover:border-amber-800 text-amber-400 rounded-lg text-sm text-center transition"

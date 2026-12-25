@@ -3,6 +3,7 @@ import { skipToken, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { Boundary } from '../components/ui';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import PickemPanel from '../components/PickemPanel';
 import LiveShowPanel from '../components/LiveShowPanel';
@@ -175,11 +176,11 @@ export default function WatchPage() {
             </ul>
           </section>
           <div className="space-y-4">
-            <LiveShowPanel worldId={worldId} dayKey={world.data?.current_game_date} />
-            <PickemPanel worldId={worldId} dayKey={world.data?.current_game_date} />
-            <SeasonPanel worldId={worldId} dayKey={world.data?.current_game_date} />
-            <HistoryPanel worldId={worldId} />
-            <PromotionWarPanel worldId={worldId} dayKey={world.data?.current_game_date} />
+            <Boundary name="the live show"><LiveShowPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
+            <Boundary name="the pick'em"><PickemPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
+            <Boundary name="season"><SeasonPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
+            <Boundary name="history"><HistoryPanel worldId={worldId} /></Boundary>
+            <Boundary name="promotion war"><PromotionWarPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
           </div>
         </div>
       </div>
