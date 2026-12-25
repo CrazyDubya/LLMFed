@@ -32,6 +32,7 @@ from models.core_models import UserDB, WorldSpectatorDB
 from models.db_models import Base
 from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, PlayerActionDB, PromoterDealDB,
+    PromotionPactDB,
     MentorshipDB, TagTeamDB, WorldDB,
 )
 
@@ -265,7 +266,10 @@ def _seed(w: World) -> None:
             world_id=wid, kind="trade", proposer_federation_id=fid, partner_federation_id=other.id,
             terms={"give_wrestler_ids": [], "get_wrestler_ids": [], "cash": 0, "salaries": {}},
             proposed_on=today, respond_by=today)
-        db.add(deal)
+        pact = PromotionPactDB(
+            world_id=wid, kind="bet", status="proposed", proposer_federation_id=fid, partner_federation_id=other.id,
+            terms={"stake": "dark"}, proposed_on=today, respond_by=today)
+        db.add_all([deal, pact])
         team = TagTeamDB(world_id=wid, name="Protection Test Team", wrestler1_id=wrestlers[1],
                          wrestler2_id=wrestlers[2], is_active=True)
         db.add(team)
@@ -278,6 +282,7 @@ def _seed(w: World) -> None:
         ids["intent_id"] = intent.id
         ids["renewal_id"] = renewal.id
         ids["deal_id"] = deal.id
+        ids["pact_id"] = pact.id
     ids["today"] = today
     year, month, day = (int(x) for x in today.split("-"))
     ids["later"] = f"{year + 1}-{month:02d}-{min(day, 28):02d}"
@@ -462,6 +467,8 @@ def _sample(schema: Dict[str, Any], comps: Dict[str, Any], ids: Dict[str, Any], 
         return known
     if "enum" in schema:
         return schema["enum"][0]
+    if "const" in schema:
+        return schema["const"]
     choices = re.fullmatch(r"\^\(([\w|]+)\)\$", schema.get("pattern", ""))
     if choices:
         return choices.group(1).split("|")[-1]
