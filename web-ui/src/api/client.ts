@@ -462,6 +462,12 @@ export interface FollowedWrestler {
   last_match: { date: string; show: string; show_id: string; result: 'won' | 'lost' | 'drew'; rating: number | null } | null;
 }
 
+export interface PromoterPersona {
+  federation_id: string; style: string | null; name: string; since: string | null; can_change_from: string | null;
+  like_minded: string[];
+  options: { key: string; label: string; blurb: string; rivals: string; wrestlers: string; press: string }[];
+}
+
 export interface PlayerTeamView {
   team: { id: string; name: string; partner: string; with_player: boolean; chemistry: number; wins: number;
     losses: number; can_train_from: string | null } | null;
@@ -3451,6 +3457,13 @@ export const api = {
     request<SubjectFollows>(
       `/worlds/${encodeURIComponent(worldId)}/follows/${subject.kind}/${encodeURIComponent(subject.id)}`,
       { method: following ? 'PUT' : 'DELETE' }),
+
+  getPersona: (federationId: string, signal?: AbortSignal) =>
+    request<PromoterPersona>(`/federations/${encodeURIComponent(federationId)}/persona`, { signal }),
+
+  setPersona: (federationId: string, style: string, name: string) =>
+    request<PromoterPersona>(`/federations/${encodeURIComponent(federationId)}/persona`,
+      { method: 'PUT', body: JSON.stringify({ style, name }) }),
 
   getPlayerTeam: (worldId: string, wrestlerId: string, signal?: AbortSignal) =>
     request<PlayerTeamView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/team`, { signal }),

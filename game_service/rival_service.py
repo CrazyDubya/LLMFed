@@ -296,28 +296,30 @@ def _voice(person: RivalPromoterDB, fed: GameFederationDB, player_fed: GameFeder
 def _decide(db: Session, world: WorldDB, person: RivalPromoterDB, st: RivalStandingDB, approach: str,
             day: str, player_fed: GameFederationDB) -> tuple[str, int, str]:
     """(outcome, regard change, what the rival makes of it) from rules only."""
+    from game_service import promoter_persona_service as personas
     style = person.style
+    shift = personas.rival_shift(player_fed, style, approach)
     if approach == "respect":
         if st.regard < -50:
             return "unmoved", UNMOVED_REGARD, "Too sore at them for kind words to matter."
-        return "warmed", REGARD["respect"][style], "You appreciate being shown respect."
+        return "warmed", max(1, REGARD["respect"][style] + shift), "You appreciate being shown respect."
     if approach == "trash_talk":
-        change = REGARD["trash_talk"][style]
+        change = min(-1, REGARD["trash_talk"][style] + shift)
         if style in ("shark", "showman"):
             return "fired_back", change, "You enjoy the back and forth and hit back harder."
         return "insulted", change, "You take it personally and won't forget it."
     if approach == "truce":
         if st.regard >= TRUCE_NEEDS and not _fresh_grudge(st, day):
-            return "truce", REGARD["truce"][style], "A truce suits you for now, but you don't trust them."
+            return "truce", REGARD["truce"][style] + shift, "A truce suits you for now, but you don't trust them."
         return "refused", REFUSED_REGARD, "It's too soon and you are still sore."
     if approach == "apologize":
         if not st.grudges or st.regard < APOLOGY_REFUSED_BELOW:
             return "unmoved", UNMOVED_REGARD, "An apology changes nothing for you."
-        return "forgave", REGARD["apologize"][style], "You accept the apology and let the latest grudge go."
+        return "forgave", REGARD["apologize"][style] + shift, "You accept the apology and let the latest grudge go."
     # challenge
     if _in_truce(st, day):
         return "challenge_refused", 0, "You have a truce and you keep your word."
-    if style in CHALLENGE_TAKERS or st.regard <= INVADE_BELOW:
+    if style in CHALLENGE_TAKERS or st.regard <= INVADE_BELOW or personas.dares_everyone(player_fed):
         return "challenge_taken", -3, "You accept the dare and will send your people to crash their show."
     return "challenge_refused", REFUSED_REGARD, "You don't take bait."
 
