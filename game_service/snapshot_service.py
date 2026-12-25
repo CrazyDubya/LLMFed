@@ -518,6 +518,7 @@ def restore_snapshot(
                 "player_type": created_player.player_type,
                 "federation_id": created_player.federation_id,
                 "wrestler_id": created_player.wrestler_id,
+                "manager_id": created_player.manager_id,
             }
 
     db.commit()
@@ -623,10 +624,11 @@ def _detach_player_links(db: Session, world_id: str) -> List[tuple]:
     from models.core_models import PlayerDB
 
     players = db.query(PlayerDB).filter(PlayerDB.world_id == world_id).all()
-    links = [(player, player.federation_id, player.wrestler_id) for player in players]
+    links = [(player, player.federation_id, player.wrestler_id, player.manager_id) for player in players]
     for player in players:
         player.federation_id = None
         player.wrestler_id = None
+        player.manager_id = None
     if players:
         db.flush()
     return links
@@ -649,9 +651,11 @@ def _reattach_player_links(
         for row in tables.get("game_wrestlers", [])
         if row.get("id") in id_map
     }
-    for player, old_fed_id, old_wrestler_id in player_links:
+    manager_ids = {row["id"]: id_map[row["id"]] for row in tables.get("managers", []) if row.get("id") in id_map}
+    for player, old_fed_id, old_wrestler_id, old_manager_id in player_links:
         player.federation_id = fed_ids.get(old_fed_id) if old_fed_id else None
         player.wrestler_id = wrestler_ids.get(old_wrestler_id) if old_wrestler_id else None
+        player.manager_id = manager_ids.get(old_manager_id) if old_manager_id else None
     db.flush()
 
 
@@ -688,7 +692,7 @@ def _setup_branch_player_and_npcs(
         except ValueError as e:
             raise BranchRoleError("Cannot create a player in this branch") from e
     elif branch_player is not None:
-        claimed_fed_id = claimed_wrestler_id = None
+        claimed_fed_id = claimed_wrestler_id = claimed_manager_id = None
         player_type = branch_player.player_type
         if isinstance(branch_role, ExistingBranchRole):
             player_type = branch_role.player_type
@@ -720,12 +724,21 @@ def _setup_branch_player_and_npcs(
                     "did not exist when this checkpoint was saved."
                 )
 
+        elif player_type == "manager" and branch_player.manager_id:
+            claimed_manager_id = id_map.get(branch_player.manager_id)
+            if claimed_manager_id is None:
+                raise BranchPlayerMissingError(
+                    "Cannot open this checkpoint as a branch: your manager "
+                    "did not exist when this checkpoint was saved."
+                )
+
         created_player = PlayerDB(
             user_id=branch_player.user_id,
             world_id=branch_world_id,
             player_type=player_type,
             federation_id=claimed_fed_id,
             wrestler_id=claimed_wrestler_id,
+            manager_id=claimed_manager_id,
         )
         db.add(created_player)
 

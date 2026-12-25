@@ -3,7 +3,7 @@ import { skipToken, useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useGame } from '../context/GameContext';
-import { api, type CustomScenario, type Player, type PlayerOptions } from '../api/client';
+import { api, type CustomScenario, type ManagerStyle, type Player, type PlayerOptions, type PlayerType } from '../api/client';
 import InviteJoin from '../components/InviteJoin';
 import { scenarioProblem } from '../utils/scenarioFile';
 import WorldStartPicker, { type WorldStart } from '../components/WorldStartPicker';
@@ -107,7 +107,7 @@ export default function GameSetupPage() {
     }
   };
 
-  const [step, setStep] = useState<'mode' | 'promoter' | 'wrestler'>('mode');
+  const [step, setStep] = useState<'mode' | PlayerType>('mode');
   const current: SetupSection = step !== 'mode' ? 'new' : picked ?? (hasSomethingToContinue ? 'continue' : 'new');
   const [worldName, setWorldName] = useState('My Wrestling World');
   const [fedName, setFedName] = useState('');
@@ -115,6 +115,10 @@ export default function GameSetupPage() {
   const [wrestlerName, setWrestlerName] = useState('');
   const [wrestlerGimmick, setWrestlerGimmick] = useState('');
   const [wrestlerStyle, setWrestlerStyle] = useState('allrounder');
+  const [managerName, setManagerName] = useState('');
+  const [catchphrase, setCatchphrase] = useState('');
+  const [managerStyle, setManagerStyle] = useState<ManagerStyle>('scheming_manager');
+  const [managerSide, setManagerSide] = useState('heel');
   const [alignment, setAlignment] = useState('face');
   const [division, setDivision] = useState<'male' | 'female' | 'non_binary'>('male');
   const [intergender, setIntergender] = useState(false);
@@ -125,7 +129,7 @@ export default function GameSetupPage() {
   const [loading, setLoading] = useState(false);
   const openGame = (worldId: string, player: Player, extraWorldIds?: string[]) => {
     setGame(worldId, player, extraWorldIds);
-    navigate(player.player_type === 'promoter' ? '/promoter' : '/wrestler');
+    navigate(`/${player.player_type}`);
   };
 
   const openCheckpointBranch = async (snapshotId: string) => {
@@ -148,7 +152,7 @@ export default function GameSetupPage() {
     }
   };
 
-  const startGame = async (playerType: 'promoter' | 'wrestler') => {
+  const startGame = async (playerType: PlayerType) => {
     if (start.kind === 'scenario' && !start.scenario) {
       setError('Pick a scenario first, or choose another way to start.');
       return;
@@ -166,6 +170,11 @@ export default function GameSetupPage() {
       if (playerType === 'promoter') {
         playerData.federation_name = fedName || 'My Wrestling Federation';
         playerData.federation_description = fedDesc;
+      } else if (playerType === 'manager') {
+        playerData.manager_name = managerName.trim() || 'The Agent';
+        playerData.manager_archetype = managerStyle;
+        playerData.manager_alignment = managerSide;
+        if (catchphrase.trim()) playerData.manager_catchphrase = catchphrase.trim();
       } else {
         playerData.wrestler_name = wrestlerName || 'The Rookie';
         playerData.wrestler_gimmick = wrestlerGimmick;
@@ -449,6 +458,21 @@ export default function GameSetupPage() {
               </p>
               <div className="mt-4 text-xs text-gray-500">Character RPG / Career Mode</div>
             </button>
+
+            <button
+              onClick={() => setStep('manager')}
+              disabled={start.kind === 'scenario' || start.kind === 'custom'}
+              title={start.kind === 'scenario' || start.kind === 'custom' ? 'Scenarios are played as a promoter' : undefined}
+              className="bg-panel rounded-lg p-8 border border-gray-800 hover:border-amber-500 transition-colors text-left group disabled:opacity-40 disabled:hover:border-gray-800"
+            >
+              <div className="text-4xl mb-4">&#128188;</div>
+              <h2 className="text-xl text-white mb-2 group-hover:text-amber-400">Manager Mode</h2>
+              <p className="text-gray-400 text-sm">
+                Sign wrestlers from any promotion, do their talking, push the bookers for title shots
+                and live off your cut of their pay.
+              </p>
+              <div className="mt-4 text-xs text-gray-500">Talent Agency / Mouthpiece</div>
+            </button>
           </div>
         )}
 
@@ -488,6 +512,56 @@ export default function GameSetupPage() {
               </button>
             </div>
           </div>
+        )}
+
+        {step === 'manager' && (
+          <form
+            className="bg-panel rounded-lg p-6 border border-gray-800 space-y-4"
+            onSubmit={e => { e.preventDefault(); void startGame('manager'); }}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl text-white">Create Your Manager</h2>
+              <button type="button" onClick={() => setStep('mode')} className="text-gray-500 hover:text-gray-300 text-sm">Back</button>
+            </div>
+            <div>
+              <label htmlFor="setup-manager-name" className="text-sm text-gray-400 block mb-1">Your Name</label>
+              <input id="setup-manager-name" value={managerName} maxLength={100} onChange={e => setManagerName(e.target.value)}
+                className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
+                placeholder="e.g. Max Vane" />
+            </div>
+            <div>
+              <label htmlFor="setup-catchphrase" className="text-sm text-gray-400 block mb-1">Catchphrase</label>
+              <input id="setup-catchphrase" value={catchphrase} maxLength={200} onChange={e => setCatchphrase(e.target.value)}
+                className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none" />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="setup-manager-style" className="text-sm text-gray-400 block mb-1">Style</label>
+                <select id="setup-manager-style" value={managerStyle} onChange={e => setManagerStyle(e.target.value as ManagerStyle)}
+                  className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none">
+                  <option value="scheming_manager">Schemer</option>
+                  <option value="corporate_suit">Suit</option>
+                  <option value="flamboyant_mouthpiece">Loudmouth</option>
+                  <option value="enforcer_type">Enforcer</option>
+                  <option value="old_school">Old school</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="setup-manager-side" className="text-sm text-gray-400 block mb-1">Alignment</label>
+                <select id="setup-manager-side" value={managerSide} onChange={e => setManagerSide(e.target.value)}
+                  className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none">
+                  <option value="heel">Heel (Villain)</option>
+                  <option value="face">Face (Fan Favorite)</option>
+                  <option value="tweener">Tweener</option>
+                </select>
+              </div>
+            </div>
+            {error && <p className="text-red-400 text-sm">{error}</p>}
+            <button type="submit" disabled={loading}
+              className="w-full py-3 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 text-white font-semibold rounded transition-colors">
+              {loading ? 'Creating World...' : 'Start as Manager'}
+            </button>
+          </form>
         )}
 
         {step === 'wrestler' && (

@@ -184,6 +184,11 @@ class PlayerActionHandler:
                 raise ValueError(f"{label} not found in this world")
             entities[field] = targets
 
+        from game_service import manager_career_service
+        for target in entities.get("manager_id", []) + entities.get("bond_id", []):
+            if manager_career_service.player_of(self.db, getattr(target, "manager_id", target.id)):
+                raise ValueError("Somebody plays that manager; they pick their own clients")
+
         # Calls without a player are also used by trusted in-process services.
         if player is None:
             return

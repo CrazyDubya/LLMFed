@@ -15,6 +15,7 @@ import BookerTalkPanel from '../components/BookerTalkPanel';
 import PlayMatchPanel from '../components/PlayMatchPanel';
 import PlayerTeamPanel from '../components/PlayerTeamPanel';
 import FanMailPanel from '../components/FanMailPanel';
+import ManagerOffersPanel from '../components/ManagerOffersPanel';
 import MyRequestsPanel from '../components/MyRequestsPanel';
 import ContractTalksPanel from '../components/ContractTalksPanel';
 import SchedulerControls from '../components/SchedulerControls';
@@ -446,6 +447,7 @@ export default function WrestlerDashboard() {
         <div className="mt-8 grid grid-cols-1 lg:grid-cols-3 gap-4 pb-8">
           <div className="lg:col-span-2 space-y-4">
             <Boundary name="contract talks"><ContractTalksPanel wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="manager offers"><ManagerOffersPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="my requests"><MyRequestsPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="fan mail"><FanMailPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="promo battle">

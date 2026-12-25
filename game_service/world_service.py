@@ -682,6 +682,11 @@ def stage_player(db: Session, user_id: str, world_id: str, player_type: str,
     elif player_type == "wrestler":
         wrestler = _create_player_wrestler(db, world, kwargs)
         player.wrestler_id = wrestler.id
+    elif player_type == "manager":
+        from game_service import manager_career_service
+        player.manager_id = manager_career_service.create(
+            db, world, **{k: kwargs.get(f"manager_{k}") for k in ("name", "gender", "alignment", "archetype", "catchphrase")},
+        ).id
     else:
         raise ValueError(f"Invalid player type: {player_type}")
 

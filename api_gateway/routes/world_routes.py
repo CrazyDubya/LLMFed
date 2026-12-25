@@ -164,6 +164,9 @@ def api_create_player(
             wrestler_alignment=data.wrestler_alignment,
             wrestler_style=data.wrestler_style,
             wrestler_gender=data.wrestler_gender,
+            manager_name=data.manager_name, manager_gender=data.manager_gender,
+            manager_alignment=data.manager_alignment, manager_archetype=data.manager_archetype,
+            manager_catchphrase=data.manager_catchphrase,
         )
         return PlayerResponse.model_validate(player)
     except invite_service.InviteError as e:

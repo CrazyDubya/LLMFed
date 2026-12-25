@@ -53,7 +53,7 @@ export default function MeetingPage() {
     return () => clearInterval(timer);
   }, [worldId, running, load]);
 
-  if (!worldId || playerType === 'wrestler') return <Navigate to="/setup" replace />;
+  if (!worldId || (playerType && playerType !== 'promoter')) return <Navigate to="/setup" replace />;
 
   const play = async () => {
     setError('');

@@ -94,12 +94,12 @@ class Api:
     def __init__(self, small, client, token):
         self.small, self.client, self._token = small, client, token
 
-    def player(self, user_id, *, fed=None, wrestler=None):
+    def player(self, user_id, *, fed=None, wrestler=None, manager=None):
         if self.small.db.get(UserDB, user_id) is None:
             self.small.add(UserDB(id=user_id, username=user_id, email=f"{user_id}@example.test", password_hash="x"))
         return self.small.add(PlayerDB(
-            user_id=user_id, world_id="w", player_type="promoter" if fed else "wrestler", federation_id=fed,
-            wrestler_id=wrestler, is_active=True))
+            user_id=user_id, world_id="w", player_type="promoter" if fed else "manager" if manager else "wrestler",
+            federation_id=fed, wrestler_id=wrestler, manager_id=manager, is_active=True))
 
     def as_user(self, user_id):
         self._token.user_id = user_id

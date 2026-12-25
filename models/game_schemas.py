@@ -319,7 +319,7 @@ TurnStatus.model_rebuild()
 # ---------------------------------------------------------------------------
 
 class PlayerOptions(BaseModel):
-    player_type: str = Field(pattern=r"^(promoter|wrestler)$")
+    player_type: str = Field(pattern=r"^(promoter|wrestler|manager)$")
     # If promoter: create or join a federation
     federation_name: Optional[str] = Field(default=None, max_length=100)
     federation_description: Optional[str] = None
@@ -329,6 +329,13 @@ class PlayerOptions(BaseModel):
     wrestler_alignment: Optional[str] = Field(default="face", pattern=r"^(face|heel|tweener)$")
     wrestler_style: Optional[str] = None  # technical, brawler, highflyer, powerhouse, allrounder
     wrestler_gender: Optional[str] = Field(default=None, pattern=r"^(male|female|non_binary)$")
+    # If manager: who you are at ringside
+    manager_name: Optional[str] = Field(default=None, max_length=100)
+    manager_gender: Optional[str] = Field(default=None, pattern=r"^(male|female|non_binary)$")
+    manager_alignment: Optional[str] = Field(default=None, pattern=r"^(face|heel|tweener)$")
+    manager_archetype: Optional[str] = Field(
+        default=None, pattern=r"^(scheming_manager|corporate_suit|flamboyant_mouthpiece|enforcer_type|old_school)$")
+    manager_catchphrase: Optional[str] = Field(default=None, max_length=200)
 
 
 class PlayerCreate(PlayerOptions):
@@ -349,6 +356,7 @@ class PlayerResponse(BaseModel):
     player_type: str
     federation_id: Optional[str]
     wrestler_id: Optional[str]
+    manager_id: Optional[str] = None
     is_active: bool
     created_at: datetime
 
