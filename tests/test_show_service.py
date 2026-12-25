@@ -304,11 +304,10 @@ def test_tournament_booking_locks_world_before_show(db_session, world_with_fed):
 
 @pytest.fixture
 def world_with_fed(db_session):
-    """Create a world and return (world, first_federation)."""
+    """Create a world and return it with its biggest federation; a random one can have a single wrestler."""
     world = create_world(db_session, "Show Test World", world_config={"intergender": True})
-    fed = db_session.query(GameFederationDB).filter(
-        GameFederationDB.world_id == world.id
-    ).first()
+    fed = max(db_session.query(GameFederationDB).filter_by(world_id=world.id), key=lambda f: db_session.query(
+        ContractDB).filter_by(federation_id=f.id, status="active").count())
     return world, fed
 
 
