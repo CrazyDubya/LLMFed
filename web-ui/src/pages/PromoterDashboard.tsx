@@ -40,6 +40,7 @@ const LeagueTablePanel = lazy(() => import('../components/LeagueTablePanel'));
 const RetiredTitlesPanel = lazy(() => import('../components/RetiredTitlesPanel'));
 const LeaguePanel = lazy(() => import('../components/LeaguePanel'));
 const BotSeatsPanel = lazy(() => import('../components/BotSeatsPanel'));
+const CampaignPanel = lazy(() => import('../components/CampaignPanel'));
 const ScenarioPanel = lazy(() => import('../components/ScenarioPanel'));
 const PickemPanel = lazy(() => import('../components/PickemPanel'));
 const LiveShowPanel = lazy(() => import('../components/LiveShowPanel'));
@@ -810,6 +811,7 @@ export default function PromoterDashboard() {
         {tab === 'world' && (
           <div className="grid grid-cols-1 gap-4 pb-8 lg:grid-cols-3">
             <div className="space-y-4 lg:col-span-2">
+              <Boundary name="campaign"><CampaignPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
               <Boundary name="scenario"><ScenarioPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
               <Boundary name="the live show"><LiveShowPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
               <Boundary name="the pick'em"><PickemPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>

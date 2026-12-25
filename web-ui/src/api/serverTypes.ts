@@ -260,6 +260,10 @@ export interface CoachRequest {
   wrestler_id?: string | null;
 }
 
+export interface Company {
+  wrestler_ids?: string[] | null;
+}
+
 export interface CrowdMemoryResponse {
   show: string;
   rating: number;

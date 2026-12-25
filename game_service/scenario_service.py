@@ -15,7 +15,7 @@ game so it always says what is really being measured.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Mapping, Optional
 
@@ -25,6 +25,7 @@ from models.game_models import ContractDB, GameFederationDB, GameWrestlerDB, Pla
 from models.scenario_schemas import CustomScenario
 
 CONFIG_KEY = "scenario"
+CAMPAIGN_ID = "campaign"  # five chapters in a row (game_service.campaign_service)
 ACTIVE, WON, LOST = "active", "won", "lost"
 
 
@@ -111,14 +112,22 @@ def from_custom(data: Mapping[str, Any]) -> Scenario:
 
 
 def get(scenario_id: Optional[str]) -> Optional[Scenario]:
+    if scenario_id == CAMPAIGN_ID:
+        from game_service.campaign_service import CHAPTERS
+        return CHAPTERS[0]
     return _BY_ID.get(scenario_id or "")
 
 
 def catalog() -> List[Dict[str, Any]]:
+    from game_service.campaign_service import CHAPTERS
+    campaign = replace(
+        CHAPTERS[0], title="The long climb: a campaign",
+        pitch="Five chapters, from a bingo hall to the top. Your name and your most loyal wrestlers come with you.")
     return [{
         "id": s.id, "title": s.title, "pitch": s.pitch, "goal": s.goal, "weeks": s.weeks,
         "start_budget": s.start_budget, "start_prestige": s.start_prestige,
-    } for s in SCENARIOS]
+        "chapters": len(CHAPTERS) if s.id == CAMPAIGN_ID else 1,
+    } for s in [*SCENARIOS, campaign]]
 
 
 def _state(world: WorldDB) -> Optional[Dict[str, Any]]:

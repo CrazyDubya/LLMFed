@@ -1040,6 +1040,17 @@ export interface ScenarioInfo {
   weeks: number;
   start_budget: number;
   start_prestige: number;
+  /** More than one when it's a campaign. */
+  chapters?: number;
+}
+
+export interface Campaign {
+  chapter: number; chapters: number; status: 'active' | 'won' | 'lost'; complete: boolean;
+  past: { chapter: number; title: string; status: string; result: string | null }[];
+  brought: { prestige?: number; money?: number; wrestlers?: string[] };
+  next: { chapter: number; title: string; pitch: string; goal: string; weeks: number; retry: boolean } | null;
+  can_continue: boolean; next_world_id: string | null; pick: number;
+  followers: { id: string; name: string; popularity: number | null; morale: number | null }[];
 }
 
 export interface LiveTonight {
@@ -2944,6 +2955,13 @@ export const api = {
 
   listScenarios: (signal?: AbortSignal) =>
     request<ScenarioInfo[]>('/scenarios', { signal }),
+
+  getCampaign: (worldId: string, signal?: AbortSignal) =>
+    request<{ campaign: Campaign | null }>(`/worlds/${encodeURIComponent(worldId)}/campaign`, { signal }),
+
+  continueCampaign: (worldId: string, wrestlerIds: string[]) =>
+    request<Player & { world_id: string }>(`/worlds/${encodeURIComponent(worldId)}/campaign/next`,
+      { method: 'POST', body: JSON.stringify({ wrestler_ids: wrestlerIds }) }),
 
   getWorldScenario: (worldId: string, signal?: AbortSignal) =>
     request<{ scenario: ScenarioProgress | null }>(`/worlds/${encodeURIComponent(worldId)}/scenario`, { signal }),

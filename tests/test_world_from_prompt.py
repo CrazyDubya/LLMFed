@@ -328,7 +328,7 @@ def api(db, monkeypatch):
 
 def test_http_round_trip(api):
     catalog = api("host").get("/game/scenarios").json()
-    assert {s["id"] for s in catalog} == {s.id for s in scenario_service.SCENARIOS}
+    assert {s["id"] for s in catalog} == {"campaign", *(s.id for s in scenario_service.SCENARIOS)}
     made = api("host").post("/game/new-game", json={
         "world": {"name": "Prompted", "premise": "lucha libre in the 90s", "scenario": "territory"},
         "player": {"player_type": "promoter", "federation_name": "Mine"},
