@@ -135,6 +135,28 @@ MORALE_RECOVERY = 2
 RELEASE_REQUEST_CHANCE = 0.3
 
 
+# How big a building an AI promotion books for a weekly show.
+CAPACITY_SHOWS = 4          # recent shows it goes by
+CAPACITY_FILL = 0.85        # it aims to fill this much of the seats
+CAPACITY_RANGE = (500, 18_000)
+
+
+def weekly_capacity(recent: list, prestige: int | None, wobble: float = 0.0) -> int:
+    """Seats for the next weekly show: a little more than it has been drawing.
+
+    ``recent`` is (attendance, capacity) of its last weekly shows. A new
+    promotion goes by its prestige. A sold-out run moves up a size at a time,
+    and nobody books a building their name can't justify.
+    """
+    low, high = CAPACITY_RANGE
+    ceiling = min(high, 1_500 + (prestige or 0) * 165)
+    if recent:
+        want = sum(drew for drew, _ in recent) / len(recent) / CAPACITY_FILL
+    else:
+        want = 1_000 + (prestige or 0) * 60
+    return int(round(max(low, min(ceiling, want * (1 + wobble))) / 100.0) * 100)
+
+
 def weekly_morale_change(morale: int, streak: int, days_unbooked: int, underpaid: bool = False) -> int:
     """How much one week moves morale. A week with nothing to complain about heals a little."""
     change = 0
@@ -510,8 +532,14 @@ class WorldTicker:
             show_name = brand.show_name if show_name == f"{fed.short_name or fed.name} Weekly" \
                 else f"{brand.show_name}: {show_name.removeprefix(f'{fed.short_name or fed.name} ')}"
             show_name = show_name[:100]
-        weekly_cap = random.randint(2000, 10000)
         from game_service.world_service import pick_venue
+        weekly_cap = weekly_capacity(
+            self.db.query(ShowDB.attendance, ShowDB.capacity).filter(
+                ShowDB.federation_id == fed.id, ShowDB.show_type == "weekly", ShowDB.is_completed.is_(True),
+                ShowDB.attendance.isnot(None), ShowDB.brand_id == (brand.id if brand is not None else None),
+            ).order_by(ShowDB.game_date.desc(), ShowDB.id).limit(CAPACITY_SHOWS).all(),
+            fed.prestige, random.uniform(-0.1, 0.1),
+        )
         weekly_venue = pick_venue(fed.home_region or "Northeast", weekly_cap)
         show = show_svc.create_show(
             self.db, self.world.id, fed.id,
