@@ -94,7 +94,13 @@ test('a promoter hands over, skips ahead and plays an era from a phone', async (
 
   // Come back into a full world as whoever runs the house now.
   await page.getByRole('button', { name: 'Make that world' }).click()
-  await expect(page.getByText(/is ready\. Open it from/)).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByText(/is ready, and it's listed above/)).toBeVisible({ timeout: 60_000 })
+  await fits(page, '9-worlds')
+  await page.getByRole('button', { name: /^Open .*the long run/ }).click()
+  // The franchise still answers to the same player, a hundred years on.
+  await expect(page.getByText(/21\d\d-01-01/).first()).toBeVisible({ timeout: 30_000 })
+  await fits(page, '10-back-in')
+})
   await page.getByRole('link', { name: 'your worlds' }).click()
   await expect(page).toHaveURL(/\/setup/)
   await expect(page.getByText(/the long run, 2\d{3}/).first()).toBeVisible()
