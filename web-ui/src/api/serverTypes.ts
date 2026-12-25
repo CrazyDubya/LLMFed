@@ -1130,6 +1130,10 @@ export interface ResponseRequest {
   response: string;
 }
 
+export interface RingChoice {
+  ring: string;
+}
+
 export interface RosterFile {
   format: string;
   version: number;
