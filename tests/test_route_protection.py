@@ -374,6 +374,12 @@ def _seed(w: World) -> None:
         db.add(invasion)
         db.flush()
         ids["invasion_id"] = invasion.id
+        from models.game_models import RivalCallDB
+        call = RivalCallDB(world_id=wid, rival_federation_id=rival_fed.id, player_federation_id=fid, game_date=today,
+                           answer_by=ids["later"], kind="dare", topic={"stake": 10}, line="Route test?")
+        db.add(call)
+        db.flush()
+        ids["call_id"] = call.id
         from models.game_models import BackstageIncidentDB
         incident = BackstageIncidentDB(world_id=wid, federation_id=fid, kind="fight", wrestler_id=ids["wrestlers"][0],
                                        other_id=ids["wrestlers"][1], occurred_on=today, summary="Route test.",

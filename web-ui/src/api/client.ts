@@ -1406,6 +1406,19 @@ export interface RivalTalk {
   voiced_by_ai: boolean;
 }
 
+export interface RivalCall {
+  id: string;
+  rival_federation_id: string;
+  kind: 'complaint' | 'offer' | 'dare';
+  line: string;
+  status: 'ringing' | 'running' | 'answered' | 'missed';
+  game_date: string;
+  answer_by: string;
+  outcome: string | null;
+  regard_change: number;
+  choices: { key: string; label: string }[];
+}
+
 export interface Invasion {
   id: string;
   direction: 'in' | 'out';
@@ -1428,6 +1441,8 @@ export interface RivalsView {
   max_invaders: number;
   rivals: Rival[];
   talks: RivalTalk[];
+  /** Rivals who rang you. Older servers leave it out. */
+  calls?: RivalCall[];
   invasions: Invasion[];
   roster: { id: string; name: string; popularity: number }[];
 }
@@ -3526,6 +3541,10 @@ export const api = {
   talkToRival: (worldId: string, rivalId: string, approach: string, words?: string) =>
     request<RivalsView>(`/worlds/${encodeURIComponent(worldId)}/rivals/${encodeURIComponent(rivalId)}/talks`,
       { method: 'POST', body: JSON.stringify({ approach, words: words || null }) }),
+
+  answerRivalCall: (worldId: string, callId: string, answer: string) =>
+    request<RivalsView>(`/worlds/${encodeURIComponent(worldId)}/rivals/calls/${encodeURIComponent(callId)}/answer`,
+      { method: 'POST', body: JSON.stringify({ answer }) }),
 
   planInvasion: (worldId: string, showId: string, wrestlerIds: string[]) =>
     request<RivalsView>(`/worlds/${encodeURIComponent(worldId)}/rivals/invasions`,

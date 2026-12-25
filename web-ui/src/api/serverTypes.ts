@@ -196,6 +196,10 @@ export interface BusinessLevers {
   medical_level?: string | null;
 }
 
+export interface CallAnswer {
+  answer: string;
+}
+
 export interface CardReorderRequest {
   segment_order: string[];
 }
