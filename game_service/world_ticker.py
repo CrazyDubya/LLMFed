@@ -1610,71 +1610,14 @@ class WorldTicker:
             self.events.append(f"New Year's Resolution: {boosted} wrestlers got a morale boost")
 
     def _seasonal_king_of_the_ring(self, game_date: str):
-        """Q2 event: King of the Ring tournament across all NPC feds.
-
-        Picks top 8 by popularity per federation, runs a properly seeded
-        single-elimination bracket via tournament_service, and crowns a
-        winner with +10 popularity.
-        """
-        from game_service.tournament_service import (
-            TournamentFormat, create_tournament, record_match_result,
-        )
-
-        npc_feds = get_npc_federations(self.db, self.world.id)
-
-        for fed in npc_feds:
-            wrestler_ids = self._get_fed_roster_ids(fed)
-            wrestlers = self.db.query(GameWrestlerDB).filter(
-                GameWrestlerDB.id.in_(wrestler_ids),
-                GameWrestlerDB.is_active,
-                GameWrestlerDB.is_injured.is_(False),
-            ).order_by(GameWrestlerDB.popularity.desc()).limit(8).all()
-
-            if len(wrestlers) < 4:
-                continue
-
-            by_id = {w.id: w for w in wrestlers}
-            # Rank 1 = most popular, so the seeded bracket keeps top seeds
-            # apart for as long as possible, same as a real KOTR draw.
-            rankings = {w.id: i + 1 for i, w in enumerate(wrestlers)}
-
-            bracket = create_tournament(
-                name=f"{fed.short_name or fed.name} King of the Ring",
-                format=TournamentFormat.SINGLE_ELIMINATION,
-                wrestler_ids=[w.id for w in wrestlers],
-                wrestler_names={w.id: w.name for w in wrestlers},
-                rankings=rankings,
-                stakes="King of the Ring crown",
-            )
-
-            while not bracket.is_complete:
-                pending = bracket.get_pending_matches()
-                if not pending:
-                    break
-                for match in pending:
-                    w1 = by_id[match.participant_a_id]
-                    w2 = by_id[match.participant_b_id]
-                    w1_score = w1.popularity + random.randint(-20, 20)
-                    w2_score = w2.popularity + random.randint(-20, 20)
-                    winner_id = w1.id if w1_score >= w2_score else w2.id
-                    record_match_result(bracket, match.match_id, winner_id)
-
-            if not bracket.winner_id:
-                continue
-
-            king = by_id[bracket.winner_id]
-            old_pop = king.popularity
-            king.popularity = min(100, king.popularity + 10)
-
-            self._log_event(
-                "seasonal_event",
-                f"KING OF THE RING: {king.name} wins the {fed.short_name or fed.name} "
-                f"King of the Ring tournament! (Pop {old_pop} → {king.popularity})",
-                [king.id], importance=8,
-            )
-            self.events.append(
-                f"King of the Ring: {king.name} crowned in {fed.short_name or fed.name}!"
-            )
+        """June 1: AI promotions seed King and Queen of the Ring, fought out on their own shows."""
+        from game_service import crown_service
+        self.events.extend(crown_service.open_season(self.db, self.world, self._log_event))
+        for player in self.db.query(PlayerDB).filter_by(world_id=self.world.id, player_type="promoter", is_active=True):
+            if player.federation_id:
+                self._private_event(
+                    "[SEASON] It's King and Queen of the Ring season. Start your own brackets on the "
+                    "Tournaments page any time before August.", federation_ids=[player.federation_id])
 
     # ------------------------------------------------------------------
     # Year-end summary

@@ -73,6 +73,7 @@ SPECTATOR_READS = {
     ("GET", "/game/worlds/{world_id}"),
     ("GET", "/game/worlds/{world_id}/federations"),
     ("GET", "/game/worlds/{world_id}/federations/{federation_id}/tournaments"),
+    ("GET", "/game/worlds/{world_id}/federations/{federation_id}/tournaments/crowns"),
     ("GET", "/game/worlds/{world_id}/federations/{federation_id}/tournaments/{tournament_id}"),
     ("GET", "/game/worlds/{world_id}/free-agents"),
     ("GET", "/game/worlds/{world_id}/manager-bonds"),

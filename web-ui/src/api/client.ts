@@ -24,6 +24,18 @@ export interface World {
   world_config?: { seed?: number | null; [key: string]: unknown };
 }
 
+export interface Crown {
+  gender: 'male' | 'female';
+  name: string;
+  tournament_id: string | null;
+  entrants: string[];
+}
+
+export interface Crowns {
+  open: boolean;
+  crowns: Crown[];
+}
+
 export type TalentOfferKind = 'expiring' | 'buyout';
 
 export interface TalentOfferTerms {
@@ -2722,6 +2734,15 @@ export const api = {
   }) => request<Tournament>(tournamentPath(worldId, fedId), {
     method: 'POST', body: JSON.stringify(data),
   }),
+
+  /** King and Queen of the Ring for this promotion. Each can be started once a year, in June or July. */
+  getCrowns: (worldId: string, fedId: string, signal?: AbortSignal) =>
+    request<Crowns>(`${tournamentPath(worldId, fedId)}/crowns`, { signal }),
+
+  startCrown: (worldId: string, fedId: string, gender: Crown['gender']) =>
+    request<Tournament>(`${tournamentPath(worldId, fedId)}/crowns`, {
+      method: 'POST', body: JSON.stringify({ gender }),
+    }),
 
   bookTournamentBout: (worldId: string, fedId: string, id: string, boutId: string, showId: string) =>
     request<Tournament>(`${tournamentPath(worldId, fedId)}/${id}/bouts/${boutId}/book`, {

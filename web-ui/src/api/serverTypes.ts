@@ -244,6 +244,10 @@ export interface CrowdMemoryResponse {
   fill_change: number;
 }
 
+export interface CrownStart {
+  gender: 'male' | 'female';
+}
+
 export interface CultureChoice {
   culture: string;
 }
