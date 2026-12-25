@@ -140,7 +140,7 @@ def test_the_list_shows_last_match_and_hides_books_from_outsiders(db):
 
 
 def test_checkpoints_do_not_copy_follows():
-    assert "wrestler_follows" not in snapshot_service._model_classes_by_table()
+    assert not {"wrestler_follows", "subject_follows"} & set(snapshot_service._model_classes_by_table())
 
 
 # -- routes -----------------------------------------------------------------
