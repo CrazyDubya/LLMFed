@@ -251,7 +251,9 @@ def test_a_refusal_keeps_them_apart_until_its_settled(db):
     incidents.check_booking(db, "home", ["home0", "home1"])
 
 
-def test_left_a_week_it_is_ignored_and_the_room_notices(db):
+def test_left_a_week_it_is_ignored_and_the_room_notices(db, monkeypatch):
+    # Nothing new today: a second incident would move the same morale.
+    monkeypatch.setattr(incidents, "BASE_CHANCE", 0.0)
     _roster(db, "home", 3)
     row = _incident(db, on="2026-03-20")
     feed = Feed()
