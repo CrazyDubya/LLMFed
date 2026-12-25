@@ -2527,6 +2527,10 @@ export interface DreamMatch {
     is_finish: boolean; is_near_fall: boolean; is_finisher: boolean }[];
 }
 
+export interface DreamPick { match_type: DreamFormat; entrants: { source: string; wrestler_id: string }[] }
+
+export interface Supercard { rating: number; flow: number; crowd: number; stadium: number; matches: DreamMatch[] }
+
 export interface DreamMatchesView {
   formats: { key: DreamFormat; label: string; size: number }[];
   sources: DreamSource[];
@@ -3363,6 +3367,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ match_type: matchType, entrants }),
     }),
+
+  runSupercard: (worldId: string, matches: DreamPick[]) =>
+    request<Supercard>(`/worlds/${encodeURIComponent(worldId)}/dream-supercards`, { method: 'POST', body: JSON.stringify({ matches }) }),
 
   getDreamMatch: (worldId: string, dreamId: string, signal?: AbortSignal) =>
     request<DreamMatch>(`/worlds/${encodeURIComponent(worldId)}/dream-matches/${encodeURIComponent(dreamId)}`,
