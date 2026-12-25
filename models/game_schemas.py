@@ -631,6 +631,12 @@ class InterferenceBooking(BaseModel):
     helps_id: str
 
 
+class CinematicBooking(BaseModel):
+    """Film it off site: a story and a place (game_service.cinematic_service)."""
+    story: Literal["score", "nightmare", "chase", "memories", "hunt"]
+    place: Literal["arena", "scrapyard", "house", "town", "harbor"]
+
+
 class MatchBooking(BaseModel):
     match_type: MatchType = Field(default=MatchType.SINGLES)
     stipulation: Optional[str] = None
@@ -661,6 +667,8 @@ class MatchBooking(BaseModel):
     unify_championship_id: Optional[str] = None
     # A free match on a pay-per-view's kickoff pre-show (game_service.kickoff_service).
     kickoff: bool = False
+    # A filmed match with no live crowd, rated on its story (game_service.cinematic_service).
+    cinematic: Optional[CinematicBooking] = None
     # Who referees it: one of the promotion's own active referees (game_service.referee_service).
     referee_id: Optional[str] = None
 

@@ -11,6 +11,7 @@ import { useWorldSocket } from '../hooks/useWorldSocket';
 import ForecastPanel from '../components/ForecastPanel';
 import LengthSweetSpot from '../components/LengthSweetSpot';
 import CelebrityPanel from '../components/CelebrityPanel';
+import CinematicPicker from '../components/CinematicPicker';
 import DraftCardPanel from '../components/DraftCardPanel';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
@@ -208,6 +209,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [unifyWith, setUnifyWith] = useState('');
   const [kickoff, setKickoff] = useState(false);
   const [refereeId, setRefereeId] = useState('');
+  const [film, setFilm] = useState<{ story: string; place: string } | null>(null);
   const [matchMinutes, setMatchMinutes] = useState<number | null>(null);
   const [runInHelps, setRunInHelps] = useState('');
   // Stakes need a one-on-one match: exactly two wrestlers on opposite sides.
@@ -394,6 +396,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         unify_championship_id: unifyWith && unifyOptions.some(c => c.id === unifyWith) ? unifyWith : undefined,
         kickoff: kickoff && show?.show_type === 'ppv' ? true : undefined,
         referee_id: refereeId && activeReferees.some(r => r.id === refereeId) ? refereeId : undefined,
+        cinematic: film && ['singles', 'tag_team'].includes(activeMatchType) ? film : undefined,
         slot_id: matchSlotId ?? undefined,
       });
       // Reset form and reload
@@ -409,6 +412,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       setUnifyWith('');
       setKickoff(false);
       setRefereeId('');
+      setFilm(null);
       setMatchSlotId(null);
       await loadData();
     } catch (err) {
@@ -984,6 +988,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                   className="rounded bg-surface border-gray-700" />
                 Kickoff pre-show (free, before the paid card)
               </label>
+            )}
+            {showId && ['singles', 'tag_team'].includes(activeMatchType) && selectedWrestlers.length === (activeMatchType === 'singles' ? 2 : 4) && (
+              <CinematicPicker showId={showId} wrestlerIds={selectedWrestlers} value={film} onChange={setFilm} />
             )}
             {activeReferees.length > 0 && (
               <label className="flex items-center gap-2 text-sm text-gray-400">

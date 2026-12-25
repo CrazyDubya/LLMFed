@@ -193,6 +193,14 @@ def simulate_match_from_db(
             match.is_title_match = False
             match.championship_id = None
 
+    # Filmed off site: settled on its story, with no ring, crowd or referee (game_service.cinematic_service).
+    if (match.notes or {}).get("cinematic"):
+        from game_service import cinematic_service
+        from models.show_models import ShowDB as _FilmShow, ShowSegmentDB as _FilmSegment
+        film_show = db.query(_FilmShow).join(_FilmSegment, _FilmSegment.show_id == _FilmShow.id).filter(
+            _FilmSegment.match_id == match.id).first()
+        return cinematic_service.film(db, match, participants_db, film_show)
+
     # Determine card position (may be set by world ticker, fallback to heuristic)
     card_position = getattr(match, "card_position", None) or "midcard"
     if match.is_title_match and card_position == "midcard":
