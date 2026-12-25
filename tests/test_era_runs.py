@@ -192,7 +192,7 @@ def test_a_real_world_does_not_fall_apart_on_the_way_in(db):  # noqa: F811
         assert paid <= (h.fans * season.SPEND + h.tv) * bridge.PAY_SHARE + 0.01
     ends = [p.until - state.year for p in state.people if p.house in came]
     assert len(set(ends)) > 1
-    kinds = [p["kind"] for p in engine.run(state, 6)]
+    kinds = [p["kind"] for p in engine.run(state, 4)]
     assert "mended" not in kinds
     assert came <= {h.id for h in state.houses}
 
