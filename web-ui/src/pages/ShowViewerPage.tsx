@@ -487,6 +487,11 @@ export default function ShowViewerPage() {
                                   <span className="font-semibold text-gray-400">Recap:</span> {booth.recap}
                                 </p>
                               )}
+                              {booth?.report && (
+                                <p className="mt-2 text-sm text-gray-300">
+                                  <span className="font-semibold text-gray-400">Match report:</span> {booth.report}
+                                </p>
+                              )}
                             </div>
                           );
                         })()}

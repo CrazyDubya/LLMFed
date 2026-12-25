@@ -1765,6 +1765,8 @@ export interface MatchCommentary {
   intro: Omit<CommentaryLine, 'spot_index'>[];
   lines: CommentaryLine[];
   recap: string;
+  /** A short written report, when the AI called the match. */
+  report?: string | null;
   generated_date: string | null;
 }
 
