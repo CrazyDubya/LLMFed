@@ -1027,6 +1027,18 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                 used.add(wid)
             booked_tag = True
 
+    if not booked_tag:
+        # Two players who team up shouldn't wait on a coin toss for a match together.
+        from game_service import player_team_service
+        four = player_team_service.booking_for(db, show, wrestlers, used, mixed)
+        if four:
+            seg = _book_match(db, show, show.world_id, position=next_position + len(segments), wrestler_ids=four,
+                              match_type="tag_team")
+            segments.append(seg)
+            card_priority[seg.id] = 2
+            used.update(four)
+            booked_tag = True
+
     # --- Granted wrestler requests (intents) and dark matches ---
     # Requests the booker granted (player match requests and open challenges,
     # agent challenges and title shots) get booked here, up to

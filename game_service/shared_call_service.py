@@ -41,14 +41,17 @@ def _style(call: str) -> str:
 
 
 def other_player(db: Session, match: MatchDB, wrestler_id: str) -> Optional[GameWrestlerDB]:
-    """The one other player's wrestler on the other side, when there is exactly one."""
+    """The other player's wrestler, when there are exactly two players in the match and they're opponents."""
     parts = {p.wrestler_id: p for p in db.query(MatchParticipantDB).filter(
         MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor")}
     me = parts.get(wrestler_id)
     played = [wid for (wid,) in db.query(PlayerDB.wrestler_id).filter(
         PlayerDB.world_id == match.world_id, PlayerDB.is_active.is_(True), PlayerDB.wrestler_id.in_(parts))
-        if wid != wrestler_id and (me is None or me.booked_team is None or parts[wid].booked_team != me.booked_team)]
-    return db.get(GameWrestlerDB, played[0]) if len(played) == 1 else None
+        if wid != wrestler_id]
+    if len(played) != 1 or (me is not None and me.booked_team is not None
+                            and parts[played[0]].booked_team == me.booked_team):
+        return None
+    return db.get(GameWrestlerDB, played[0])
 
 
 def seal(beat: dict, call: dict, label: str, them: GameWrestlerDB) -> Dict[str, Any]:

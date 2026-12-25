@@ -31,6 +31,15 @@ it('keeps picks sealed until the other player has made theirs', async () => {
   expect(screen.getByText('Sealed until Bolt picks theirs.')).toBeTruthy();
 });
 
+it('waits for a tag partner whose call is next', async () => {
+  vi.spyOn(api, 'getPlayMatch').mockResolvedValue({ ...first, partner: 'Bo', wait_for: 'Bo', beats: [
+    { beat: 'opening', title: 'The opening', call: 'brawl', label: 'Brawl', success: true, edge: 1, crowd: 1, line: 'It works.', by: 'Ace' }] });
+  render(<PlayMatchPanel worldId="w" wrestlerId="s" />);
+  expect(await screen.findByText("The opening is Bo's to call.")).toBeTruthy();
+  expect(screen.getByRole('listitem').textContent).toContain('Ace: Brawl.');
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
 it('shows nothing without a booked match', async () => {
   vi.spyOn(api, 'getPlayMatch').mockResolvedValue({ match: null });
   const { container } = render(<PlayMatchPanel worldId="w" wrestlerId="s" />);

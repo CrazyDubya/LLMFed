@@ -13,6 +13,7 @@ import CareerSoFar from '../components/CareerSoFar';
 import CareerModePanel from '../components/CareerModePanel';
 import BookerTalkPanel from '../components/BookerTalkPanel';
 import PlayMatchPanel from '../components/PlayMatchPanel';
+import PlayerTeamPanel from '../components/PlayerTeamPanel';
 import FanMailPanel from '../components/FanMailPanel';
 import MyRequestsPanel from '../components/MyRequestsPanel';
 import ContractTalksPanel from '../components/ContractTalksPanel';
@@ -399,6 +400,7 @@ export default function WrestlerDashboard() {
             <Boundary name="career so far"><CareerSoFar wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="history"><HistoryPanel worldId={worldId} /></Boundary>
             <Boundary name="career mode"><CareerModePanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="tag team"><PlayerTeamPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="play match"><PlayMatchPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="booker talk"><BookerTalkPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
           </div>

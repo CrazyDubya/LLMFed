@@ -462,6 +462,13 @@ export interface FollowedWrestler {
   last_match: { date: string; show: string; show_id: string; result: 'won' | 'lost' | 'drew'; rating: number | null } | null;
 }
 
+export interface PlayerTeamView {
+  team: { id: string; name: string; partner: string; with_player: boolean; chemistry: number; wins: number;
+    losses: number; can_train_from: string | null } | null;
+  offers: { id: string; from: string; to: string; yours: boolean }[];
+  choices: { wrestler_id: string; name: string; why_not: string | null }[];
+}
+
 export interface MeetingItem { text: string; screen: string | null; show_id: string | null; empty?: boolean }
 export interface Meeting {
   federation_id: string;
@@ -900,6 +907,8 @@ export interface PlayedBeat {
   sealed?: boolean;
   /** What the other player picked and how the two went together, once both are in. */
   theirs?: string; together?: string | null;
+  /** Which partner called it, in a tag match between two players on one side. */
+  by?: string;
 }
 
 export interface PlayMatchView {
@@ -917,6 +926,8 @@ export interface PlayMatchView {
   beats_total?: number;
   /** The other player in this match, and how many beats they've picked. */
   with?: { wrestler_id: string; name: string; picked: number } | null;
+  /** A tag partner who's a player: you take turns. wait_for is their name when the next call is theirs. */
+  partner?: string | null; wait_for?: string | null;
 }
 
 export interface BookerTalkView {
@@ -3440,6 +3451,26 @@ export const api = {
     request<SubjectFollows>(
       `/worlds/${encodeURIComponent(worldId)}/follows/${subject.kind}/${encodeURIComponent(subject.id)}`,
       { method: following ? 'PUT' : 'DELETE' }),
+
+  getPlayerTeam: (worldId: string, wrestlerId: string, signal?: AbortSignal) =>
+    request<PlayerTeamView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/team`, { signal }),
+
+  askPartner: (worldId: string, wrestlerId: string, partnerId: string) =>
+    request<PlayerTeamView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/team`,
+      { method: 'POST', body: JSON.stringify({ partner_id: partnerId }) }),
+
+  answerPartner: (worldId: string, wrestlerId: string, offerId: string, yes: boolean) =>
+    request<PlayerTeamView>(
+      `/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/team/offers/${encodeURIComponent(offerId)}`,
+      { method: 'PUT', body: JSON.stringify({ yes }) }),
+
+  trainTeam: (worldId: string, wrestlerId: string) =>
+    request<PlayerTeamView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/team/train`,
+      { method: 'POST' }),
+
+  leaveTeam: (worldId: string, wrestlerId: string) =>
+    request<PlayerTeamView>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/team`,
+      { method: 'DELETE' }),
 
   getMeeting: (worldId: string, signal?: AbortSignal) =>
     request<Meeting>(`/worlds/${encodeURIComponent(worldId)}/meeting`, { signal }),
