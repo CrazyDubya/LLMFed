@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from api_gateway.websocket_hub import websocket_endpoint, start_reaper, stop_reaper, manager
 from api_gateway.routes.metrics_routes import router as metrics_router
 from api_gateway.routes.core_routes import router as core_router
+from api_gateway.routes.mcp_routes import router as mcp_router
 from api_gateway.game_routes import router as game_router
 from api_gateway.logging_config import setup_logging, logging_middleware
 from api_gateway.error_handlers import register_error_handlers
@@ -199,7 +200,7 @@ async def add_security_headers(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-    response.headers["Content-Security-Policy"] = "default-src 'self'"
+    response.headers.setdefault("Content-Security-Policy", "default-src 'self'")
     return response
 
 
@@ -214,6 +215,7 @@ register_error_handlers(app)
 app.include_router(game_router)
 app.include_router(core_router)
 app.include_router(metrics_router)
+app.include_router(mcp_router)
 
 
 # ---------------------------------------------------------------------------
