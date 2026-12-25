@@ -35,6 +35,7 @@ class TalentOfferTarget(BaseModel):
     salary_weekly: float | None  # None for another promoter's wrestler: their payroll is private
     can_make_expiring_offer: bool
     buyout_fee: float | None
+    pact_price: float | None = None  # what signing them costs on top, under a no-poach pact you agreed
 
 
 class TalentMarketResponse(BaseModel):

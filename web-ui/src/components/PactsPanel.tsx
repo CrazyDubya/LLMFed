@@ -8,17 +8,22 @@ const stars = (n: number | null) => n === null ? 'no shows yet' : `${n.toFixed(2
 
 const STATUS: Record<PromotionPact['status'], string> = {
   proposed: 'Waiting for an answer', active: 'On', collecting: 'Paying up', settled: 'Settled', void: 'Off',
-  declined: 'Turned down', withdrawn: 'Taken back', expired: 'No answer',
+  broken: 'Broken', declined: 'Turned down', withdrawn: 'Taken back', expired: 'No answer',
 };
 
+const dollars = (n: number | null) => `$${(n ?? 0).toLocaleString('en-US')}`;
+
 function stakeWords(p: PromotionPact): string {
+  if (p.kind === 'no_poach') return `no poaching, ${dollars(p.price)} to break it`;
   return p.stake === 'star' ? `${p.your_star} against ${p.their_star}` : 'a week off the air';
 }
 
-/** Bets between promotions: the better four weeks of shows wins, and the loser really pays. */
+/** What you've agreed with other promotions: bets the loser really pays, and promises not to poach. */
 export default function PactsPanel({ federationId, dayKey }: { federationId: string; dayKey?: string | null }) {
   const [view, setView] = useState<PactsView | null>(null);
   const [partner, setPartner] = useState('');
+  const [kind, setKind] = useState<PactOffer['pact_kind']>('bet');
+  const [price, setPrice] = useState('');
   const [stake, setStake] = useState<'star' | 'dark'>('dark');
   const [mine, setMine] = useState('');
   const [theirs, setTheirs] = useState('');
@@ -36,7 +41,8 @@ export default function PactsPanel({ federationId, dayKey }: { federationId: str
   if (!view || (view.partners.length === 0 && view.pacts.length === 0)) return null;
   const them = view.partners.find(p => p.federation_id === partner);
   const canLend = (roster: PactsView['roster']) => roster.filter(w => w.max_loan_weeks >= view.loan_weeks);
-  const ready = !!them && (stake === 'dark' || (!!mine && !!theirs));
+  const cost = price === '' ? view.price.suggested : Number(price);
+  const ready = !!them && (kind === 'no_poach' ? cost >= view.price.min && cost <= view.price.max : stake === 'dark' || (!!mine && !!theirs));
 
   const act = async (fn: () => Promise<PactsView>) => {
     setBusy(true);
@@ -52,15 +58,17 @@ export default function PactsPanel({ federationId, dayKey }: { federationId: str
       setBusy(false);
     }
   };
-  const offer = (): PactOffer => ({ pact_kind: 'bet', partner_federation_id: partner, stake, ...(stake === 'star' ? { mine, theirs } : {}) });
+  const offer = (): PactOffer => kind === 'no_poach' ? { pact_kind: kind, partner_federation_id: partner, price: cost } : ({ pact_kind: 'bet', partner_federation_id: partner, stake, ...(stake === 'star' ? { mine, theirs } : {}) });
 
   return (
     <section className="bg-panel rounded-lg border border-gray-800 p-4 space-y-3" aria-labelledby="pacts-heading">
       <div>
-        <h3 id="pacts-heading" className="text-sm font-semibold text-amber-300">Bet against another promotion</h3>
+        <h3 id="pacts-heading" className="text-sm font-semibold text-amber-300">Bets and pacts with other promotions</h3>
         <p className="text-xs text-gray-400">
-          {view.bet_weeks} weeks, and the better average show wins. The loser lends a star for {view.loan_weeks} weeks or runs no
-          weekly TV for one. You&apos;ve averaged {stars(view.average)} over the last four weeks.
+          {kind === 'bet'
+            ? <>{view.bet_weeks} weeks, and the better average show wins. The loser lends a star for {view.loan_weeks} weeks or runs no
+              weekly TV for one. You&apos;ve averaged {stars(view.average)} over the last four weeks.</>
+            : 'For half a year neither side signs the other\'s people. Whoever does pays the price on the spot. Loans and trades are fine.'}
         </p>
       </div>
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
@@ -74,7 +82,7 @@ export default function PactsPanel({ federationId, dayKey }: { federationId: str
                 {p.status === 'proposed' && (p.yours
                   ? <button type="button" className={button} disabled={busy} onClick={() => void act(() => api.withdrawPact(federationId, p.id))}>Take it back</button>
                   : <span className="flex gap-2">
-                    <button type="button" className={button} disabled={busy} onClick={() => void act(() => api.answerPact(federationId, p.id, true))}>Take the bet</button>
+                    <button type="button" className={button} disabled={busy} onClick={() => void act(() => api.answerPact(federationId, p.id, true))}>{p.kind === 'bet' ? 'Take the bet' : 'Agree'}</button>
                     <button type="button" className={button} disabled={busy} onClick={() => void act(() => api.answerPact(federationId, p.id, false))}>No thanks</button>
                   </span>)}
               </div>
@@ -87,19 +95,31 @@ export default function PactsPanel({ federationId, dayKey }: { federationId: str
 
       {view.partners.length > 0 && (
         <div className="grid gap-2 sm:grid-cols-2">
-          <label className="text-xs text-gray-400 space-y-1"><span>Against</span>
+          <label className="text-xs text-gray-400 space-y-1"><span>What</span>
+            <select className={field} value={kind} onChange={e => setKind(e.target.value as PactOffer['pact_kind'])}>
+              <option value="bet">A bet on whose shows are better</option>
+              <option value="no_poach">A pact not to poach</option>
+            </select>
+          </label>
+          <label className="text-xs text-gray-400 space-y-1"><span>With</span>
             <select className={field} value={partner} onChange={e => { setPartner(e.target.value); setTheirs(''); }}>
               <option value="">Pick a promotion</option>
               {view.partners.map(p => <option key={p.federation_id} value={p.federation_id}>{p.name} ({stars(p.average)})</option>)}
             </select>
           </label>
-          <label className="text-xs text-gray-400 space-y-1"><span>The loser</span>
+          {kind === 'no_poach' && (
+            <label className="text-xs text-gray-400 space-y-1"><span>What breaking it costs</span>
+              <input type="number" className={field} min={view.price.min} max={view.price.max} step={1000} placeholder={String(view.price.suggested)}
+                value={price} onChange={e => setPrice(e.target.value)} />
+            </label>
+          )}
+          {kind === 'bet' && <label className="text-xs text-gray-400 space-y-1"><span>The loser</span>
             <select className={field} value={stake} onChange={e => setStake(e.target.value as 'star' | 'dark')}>
               <option value="dark">runs no weekly TV for a week</option>
               <option value="star">lends a star for {view.loan_weeks} weeks</option>
             </select>
-          </label>
-          {stake === 'star' && them && ([['You put up', mine, setMine, view.roster], ['They put up', theirs, setTheirs, them.roster]] as const).map(
+          </label>}
+          {kind === 'bet' && stake === 'star' && them && ([['You put up', mine, setMine, view.roster], ['They put up', theirs, setTheirs, them.roster]] as const).map(
             ([label, value, set, roster]) => (
               <label key={label} className="text-xs text-gray-400 space-y-1"><span>{label}</span>
                 <select className={field} value={value} onChange={e => set(e.target.value)}>
@@ -109,7 +129,7 @@ export default function PactsPanel({ federationId, dayKey }: { federationId: str
               </label>
             ))}
           <button type="button" className={button} disabled={busy || !ready} onClick={() => void act(() => api.offerPact(federationId, offer()))}>
-            Offer the bet
+            {kind === 'bet' ? 'Offer the bet' : 'Offer the pact'}
           </button>
         </div>
       )}

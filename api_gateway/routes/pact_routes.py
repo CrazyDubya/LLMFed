@@ -17,9 +17,11 @@ router = APIRouter(prefix="/game", tags=["game-pacts"])
 
 
 class PactOffer(BaseModel):
-    pact_kind: Literal["bet"]
+    pact_kind: Literal["bet", "no_poach"]
     partner_federation_id: str = Field(min_length=1, max_length=64)
     stake: Optional[Literal["star", "dark"]] = None
+    price: Optional[int] = Field(default=None, ge=pact_service.MIN_PRICE, le=pact_service.MAX_PRICE,
+                                 description="What breaking a no-poach pact costs")
     mine: Optional[str] = Field(default=None, max_length=64, description="Your wrestler on the line, for a star bet")
     theirs: Optional[str] = Field(default=None, max_length=64, description="Their wrestler on the line, for a star bet")
 
