@@ -4,6 +4,7 @@ World management service - creating worlds, players, and managing game state.
 
 import logging
 import random
+from dataclasses import replace
 from typing import Optional
 from datetime import datetime, timedelta
 from sqlalchemy import update
@@ -366,16 +367,17 @@ def _stage_world(db: Session, name: str, description: str = None,
                  is_multiplayer: bool = False, max_players: int = 1,
                  world_config: dict = None, host_user_id: str = None,
                  premise: str = None, scenario: str = None, history_years: int = 0,
-                 custom_scenario: dict = None) -> WorldDB:
-    from game_service import history_service, scenario_service
+                 custom_scenario: dict = None, chapter=None, start_date: str = None) -> WorldDB:
+    from game_service import campaign_service, history_service, scenario_service
 
     config = dict(world_config or {})
     config.pop("blueprint", None)
     config.pop(scenario_service.CONFIG_KEY, None)  # set only by the server
     config.pop(history_service.CONFIG_KEY, None)
+    config.pop(campaign_service.CONFIG_KEY, None)
     if history_years not in history_service.HISTORY_CHOICES:
         raise ValueError("History runs 0, 10, 20 or 30 years.")
-    picked = scenario_service.get(scenario) if scenario else None
+    picked = chapter or (scenario_service.get(scenario) if scenario else None)
     if scenario and picked is None:
         raise ValueError(f"Unknown scenario: {scenario}")
     if custom_scenario:
@@ -402,7 +404,7 @@ def _stage_world(db: Session, name: str, description: str = None,
     db.flush()  # Get world.id
 
     with rng.seeded(seed, "create", world_id=world.id):
-        blueprint = _blueprint_for(db, world, premise)
+        blueprint = _blueprint_for(db, world, premise, start_date)
         _populate_world(db, world, blueprint)
     if history_years:
         db.flush()
@@ -410,10 +412,18 @@ def _stage_world(db: Session, name: str, description: str = None,
             history_service.chronicle(db, world, history_years)
     if picked is not None:
         scenario_service.start(world, picked)
+        if chapter is None and scenario == scenario_service.CAMPAIGN_ID:
+            campaign_service.begin(world)
     return world
 
 
-def _blueprint_for(db: Session, world: WorldDB, premise: Optional[str]):
+def stage_chapter(db: Session, name: str, chapter, *, host_user_id: str, start_date: str,
+                  config: dict = None) -> WorldDB:
+    """A later chapter of a campaign: a new world that starts on the day the last one ended. Doesn't commit."""
+    return _stage_world(db, name, world_config=config, host_user_id=host_user_id, chapter=chapter, start_date=start_date)
+
+
+def _blueprint_for(db: Session, world: WorldDB, premise: Optional[str], start_date: Optional[str] = None):
     """The world's plan from its premise, or None for a classic random world."""
     from game_service import llm_policy, world_blueprint
 
@@ -421,6 +431,8 @@ def _blueprint_for(db: Session, world: WorldDB, premise: Optional[str]):
         return None
     with llm_policy.world_scope(db, world):
         blueprint = world_blueprint.build(premise, world.current_game_date or "2026-01-01")
+    if start_date:
+        blueprint = replace(blueprint, start_date=start_date)
     world.current_game_date = blueprint.start_date
     if not world.description:
         world.description = blueprint.backstory[:1000]

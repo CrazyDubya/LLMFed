@@ -102,7 +102,7 @@ export default function WorldStartPicker({ value, onChange }: WorldStartPickerPr
                   <span className="block font-semibold">{s.title}</span>
                   <span className="block text-xs text-gray-400">{s.pitch}</span>
                   <span className="block text-xs text-amber-400 mt-1">
-                    Goal: {s.goal} in {s.weeks} weeks · start with {money(s.start_budget)}
+                    {(s.chapters ?? 1) > 1 && `${s.chapters} chapters. First `}{(s.chapters ?? 1) > 1 ? 'goal' : 'Goal'}: {s.goal} in {s.weeks} weeks · start with {money(s.start_budget)}
                   </span>
                 </button>
               </li>
