@@ -20,6 +20,7 @@ from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import touring_title_service
 from models.game_models import (
     ChampionshipDB, ChampionshipHistoryDB, GameNarrativeLogDB, GameWrestlerDB, MatchDB, MatchParticipantDB,
 )
@@ -61,6 +62,8 @@ def attach(db: Session, match: MatchDB, unify_id: str) -> Dict:
         raise UnificationError("Both titles need a champion to unify them.")
     if set(_competitors(db, match)) != {keep.current_holder_id, other.current_holder_id}:
         raise UnificationError("The two champions have to be the two wrestlers in the match.")
+    for shared in (keep, other):
+        touring_title_service.check_free(db, shared, "unify")
     match.notes = {**(match.notes or {}), "unify_with": other.id}
     return {"keep": keep.id, "retire": other.id}
 
