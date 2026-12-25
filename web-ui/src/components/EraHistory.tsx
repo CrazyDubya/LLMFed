@@ -7,7 +7,7 @@ import { optionLine } from './FranchiseRecord';
 const button = 'rounded border border-gray-700 px-3 py-1 text-xs text-gray-200 hover:border-amber-500 disabled:opacity-40';
 const n = (value: number) => value.toLocaleString('en-US');
 const VIEWS = [['now', 'The houses'], ['season', 'Seasons'], ['generation', 'Generations'], ['era', 'Eras'], ['laws', 'Laws and records'], ['legends', 'Legends'],
-  ['trouble', 'Trouble']] as const;
+  ['wishes', 'Wishes'], ['trouble', 'Trouble']] as const;
 type View = (typeof VIEWS)[number][0];
 
 function Handover({ h }: { h: EraHandover }) {
@@ -109,6 +109,30 @@ function Pages({ worldId, run, kind }: { worldId: string; run: EraRunView; kind:
   );
 }
 
+function Wishes({ wishes }: { wishes: EraRunView['wishes'] }) {
+  const [copied, setCopied] = useState('');
+  if (!wishes.length) return <p className="text-gray-500">This world hasn't asked for anything its own rules can't give it.</p>;
+  return (
+    <>
+      <p className="text-xs text-gray-400">Things this world keeps needing that the game doesn't have. A world can't change the game itself. Copy one out to have it built as a draft.</p>
+      <ul className="divide-y divide-gray-800">
+        {wishes.map(w => (
+          <li key={w.title} className="space-y-1 py-2">
+            <p className="text-gray-100">{w.title}{w.times > 1 ? `, asked ${n(w.times)} times` : ''}</p>
+            <p className="text-xs text-gray-300">{w.why} {w.could}</p>
+            <ul className="list-disc pl-4 text-xs text-gray-400" aria-label={`What they tried for ${w.title}`}>
+              {w.tried.map(t => <li key={`${t.year}-${t.did}`}>{showYear(t.year)}: {t.did}</li>)}
+            </ul>
+            <button type="button" className={button} onClick={() => {
+              navigator.clipboard.writeText(w.request).then(() => setCopied(w.title), () => setCopied(''));
+            }}>{copied === w.title ? 'Copied' : 'Copy as a request'}</button>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 /** Everything a long run left behind, from last season to its first era. */
 export default function EraHistory({ worldId, run }: { worldId: string; run: EraRunView }) {
   const [view, setView] = useState<View>('now');
@@ -169,6 +193,7 @@ export default function EraHistory({ worldId, run }: { worldId: string; run: Era
           ))}
         </ul>
       ))}
+      {view === 'wishes' && <Wishes wishes={run.wishes} />}
       {(view === 'season' || view === 'generation' || view === 'era' || view === 'trouble') && <Pages key={view} worldId={worldId} run={run} kind={view} />}
     </section>
   );

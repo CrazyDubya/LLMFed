@@ -155,6 +155,8 @@ class State:
     watch: Optional[Dict[str, Any]] = None
     mended: List[List[Any]] = field(default_factory=list)  # [year, problem] lately
     refounded: Optional[int] = None  # when every law was last torn up
+    tried: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)  # trouble -> what was done about it, until it becomes a wish
+    wishes: List[Dict[str, Any]] = field(default_factory=list)  # what this world needs that its rules can't give it (eras.wishes)
 
     def new_id(self) -> int:
         self.next_id += 1
