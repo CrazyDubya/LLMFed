@@ -359,6 +359,11 @@ export interface LockerCultureOption {
   key: string; label: string; blurb: string; incidents: number; morale: number; show_lift: number;
 }
 export interface LockerCulture { federation_id: string; culture: string; options: LockerCultureOption[]; }
+export interface KayfabePolicy {
+  federation_id: string; strictness: string; social: string; worked_shoots: boolean;
+  levels: { key: string; label: string; blurb: string }[];
+  social_options: { key: string; label: string; blurb: string }[];
+}
 export interface MentorshipPair {
   id: string; started: string | null; mentor_id: string; mentor: string; protege_id: string; protege: string;
   skill: string; skill_name: string; level: number; cap: number;
@@ -3278,6 +3283,14 @@ export const api = {
   setLockerCulture: (federationId: string, culture: string) =>
     request<LockerCulture>(`/federations/${encodeURIComponent(federationId)}/locker-culture`, {
       method: 'PUT', body: JSON.stringify({ culture }),
+    }),
+
+  getKayfabe: (federationId: string, signal?: AbortSignal) =>
+    request<KayfabePolicy>(`/federations/${encodeURIComponent(federationId)}/kayfabe`, { signal }),
+
+  setKayfabe: (federationId: string, change: { strictness?: string; social?: string; worked_shoots?: boolean }) =>
+    request<KayfabePolicy>(`/federations/${encodeURIComponent(federationId)}/kayfabe`, {
+      method: 'PUT', body: JSON.stringify(change),
     }),
 
   getMentorships: (federationId: string, signal?: AbortSignal) =>
