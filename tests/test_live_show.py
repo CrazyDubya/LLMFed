@@ -290,7 +290,8 @@ def test_live_ppv_applies_opening_promo_turn_before_match_aftermath(db, monkeypa
     show_service.book_promo_segment(
         db, show.id, wrestler_id=speaker.id, turn_wrestler_id=speaker.id, turn_alignment="heel",
     )
-    show_service.book_match(db, show.id, world.id, [speaker.id, opponent.id], planned_winner_id=speaker.id)
+    bout = show_service.book_match(
+        db, show.id, world.id, [speaker.id, opponent.id], planned_winner_id=speaker.id)
     db.commit()
     alignments_at_bell = []
     simulate_match = match_engine.simulate_match_from_db
@@ -307,7 +308,8 @@ def test_live_ppv_applies_opening_promo_turn_before_match_aftermath(db, monkeypa
 
     assert alignments_at_bell == ["heel"]
     assert speaker.alignment == "heel"
-    assert speaker.alignment_momentum != 0
+    # The turn resets momentum and the match then moves it, except in a time limit draw, which moves nobody's.
+    assert (speaker.alignment_momentum == 0) == (db.get(MatchDB, bout.match_id).finish_type == "time_limit_draw")
 
 
 def test_live_ppv_cannot_remove_aired_promo_after_a_match_runs(db):
