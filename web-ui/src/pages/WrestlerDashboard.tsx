@@ -26,6 +26,7 @@ import PromotionWarPanel from '../components/PromotionWarPanel';
 import PromoBattlePanel from '../components/PromoBattlePanel';
 import ContestPanel from '../components/ContestPanel';
 import HistoryPanel from '../components/HistoryPanel';
+import MagazinePanel from '../components/MagazinePanel';
 import { Boundary, Tabs, tabPanelProps } from '../components/ui';
 import NotificationBell from '../components/NotificationBell';
 
@@ -401,6 +402,7 @@ export default function WrestlerDashboard() {
             </section>
             <Boundary name="career so far"><CareerSoFar wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="contest"><ContestPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="magazine"><MagazinePanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="history"><HistoryPanel worldId={worldId} /></Boundary>
             <Boundary name="career mode"><CareerModePanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="tag team"><PlayerTeamPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
