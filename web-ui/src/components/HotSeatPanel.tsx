@@ -27,7 +27,7 @@ export default function HotSeatPanel({ worldId, onSeated = () => window.location
         throw new Error('They have to join this world first, with an invite from its host.');
       });
       takeSeat({ id: user.id, name: user.display_name || user.username }, worldId,
-        { id: them.user.id, name: them.user.display_name || them.user.username, token: them.access_token, player });
+        { id: them.user.id, name: them.user.display_name || them.user.username, token: them.access_token, refreshToken: them.refresh_token, player });
       onSeated();
     } catch (e) {
       setError(getErrorMessage(e));

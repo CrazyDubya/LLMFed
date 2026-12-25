@@ -25,6 +25,24 @@ it('swaps who is signed in, behind a cover, and back again', () => {
   expect(localStorage.getItem('wrestlerId')).toBe('x1');
 });
 
+it('never leaves one player able to renew the sign-in of another', () => {
+  localStorage.setItem('refreshToken', 'r1');
+  takeSeat({ id: 'u1', name: 'Ana' }, 'w', { ...bea, refreshToken: 'r2' });
+  localStorage.setItem('token', 't1-renewed');
+  localStorage.setItem('refreshToken', 'r1-renewed');
+  passOn();
+  expect([localStorage.getItem('token'), localStorage.getItem('refreshToken')]).toEqual(['t2', 'r2']);
+  passOn();
+  expect([localStorage.getItem('token'), localStorage.getItem('refreshToken')]).toEqual(['t1-renewed', 'r1-renewed']);
+});
+
+it('leaves nothing to renew when the next player has no renewal', () => {
+  localStorage.setItem('refreshToken', 'r1');
+  takeSeat({ id: 'u1', name: 'Ana' }, 'w', bea);
+  passOn();
+  expect(localStorage.getItem('refreshToken')).toBeNull();
+});
+
 it('seats each person once and four at most', () => {
   takeSeat({ id: 'u1', name: 'Ana' }, 'w', bea);
   expect(() => takeSeat({ id: 'u1', name: 'Ana' }, 'w', bea)).toThrow('already have a seat');

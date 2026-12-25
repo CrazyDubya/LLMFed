@@ -98,6 +98,28 @@ jobs:
         working-directory: web-ui
         run: npm run build
 
+  image:
+    # The one-command way to run the game: build it, start it, open the web app.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and start
+        run: docker compose up --build --detach
+
+      - name: Open the web app and the API
+        run: |
+          curl --fail --silent --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8091/health
+          curl --fail --silent -H 'Accept: text/html' http://localhost:8091/play | grep '<div id="root">'
+          curl --fail --silent http://localhost:8091/game/auth/signup
+
+      - name: Show the server's log
+        if: failure()
+        run: docker compose logs
+
   e2e:
     # Whole journeys in a real browser against the real backend, with the
     # fake LLM so nothing is billed.
@@ -131,6 +153,10 @@ jobs:
       - name: Install web UI dependencies
         working-directory: web-ui
         run: npm ci
+
+      - name: Build the web UI for the server to serve
+        working-directory: web-ui
+        run: npm run build
 
       - name: Install the browser
         working-directory: web-ui

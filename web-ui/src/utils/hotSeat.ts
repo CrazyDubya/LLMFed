@@ -7,7 +7,7 @@
  */
 import type { Player } from '../api/client';
 
-export interface Seat { userId: string; name: string; token: string; game: Record<string, string> }
+export interface Seat { userId: string; name: string; token: string; refreshToken?: string; game: Record<string, string> }
 export interface HotSeat { worldId: string; seats: Seat[]; turn: number; covered: boolean }
 
 export const HOT_SEAT_KEY = 'hotSeat';
@@ -33,16 +33,16 @@ function gameOf(worldId: string, player: Player): Record<string, string> {
 }
 
 /** Seat somebody beside whoever is signed in now. */
-export function takeSeat(me: { id: string; name: string }, worldId: string, them: { id: string; name: string; token: string; player: Player }): HotSeat {
+export function takeSeat(me: { id: string; name: string }, worldId: string, them: { id: string; name: string; token: string; refreshToken?: string; player: Player }): HotSeat {
   const now = readHotSeat();
   const seats = now?.worldId === worldId ? now.seats : [{
-    userId: me.id, name: me.name, token: localStorage.getItem('token') ?? '',
+    userId: me.id, name: me.name, token: localStorage.getItem('token') ?? '', refreshToken: localStorage.getItem('refreshToken') ?? undefined,
     game: Object.fromEntries(GAME_KEYS.flatMap(k => { const v = localStorage.getItem(k); return v ? [[k, v]] : []; })),
   }];
   if (seats.some(s => s.userId === them.id)) throw new Error('They already have a seat.');
   if (seats.length >= MOST_SEATS) throw new Error(`Up to ${MOST_SEATS} people can share a device.`);
   const table = {
-    worldId, seats: [...seats, { userId: them.id, name: them.name, token: them.token, game: gameOf(worldId, them.player) }],
+    worldId, seats: [...seats, { userId: them.id, name: them.name, token: them.token, refreshToken: them.refreshToken, game: gameOf(worldId, them.player) }],
     turn: now?.worldId === worldId ? now.turn : 0, covered: false,
   };
   save(table);
@@ -56,12 +56,18 @@ export function passOn(): void {
   const table = readHotSeat();
   if (!table) return;
   const turn = (table.turn + 1) % table.seats.length, seat = table.seats[turn];
+  // Their sign-in may have been renewed during their turn, so keep the newest one for next time.
+  const seats = table.seats.map((s, i) => i === table.turn
+    ? { ...s, token: localStorage.getItem('token') ?? s.token, refreshToken: localStorage.getItem('refreshToken') ?? undefined } : s);
   localStorage.setItem('token', seat.token);
+  // Left behind, the last player's would sign them back in when this token runs out.
+  if (seat.refreshToken) localStorage.setItem('refreshToken', seat.refreshToken);
+  else localStorage.removeItem('refreshToken');
   for (const key of GAME_KEYS) {
     if (seat.game[key]) localStorage.setItem(key, seat.game[key]);
     else localStorage.removeItem(key);
   }
-  save({ ...table, turn, covered: true });
+  save({ ...table, seats, turn, covered: true });
 }
 
 /** The next person has the device: take the cover off. */

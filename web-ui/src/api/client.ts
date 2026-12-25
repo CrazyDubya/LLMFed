@@ -3340,17 +3340,69 @@ function getToken(): string | null {
   return localStorage.getItem('token');
 }
 
+/** Fired when a new access token replaces an expired one, so the live feed can reconnect with it. */
+export const SESSION_REFRESHED = 'llmfed:session-refreshed';
+
+export function saveSession(session: { access_token: string; refresh_token?: string }): void {
+  localStorage.setItem('token', session.access_token);
+  if (session.refresh_token) localStorage.setItem('refreshToken', session.refresh_token);
+}
+
+export function clearSession(): void {
+  localStorage.removeItem('token');
+  localStorage.removeItem('refreshToken');
+}
+
+let refreshing: Promise<boolean> | null = null;
+
+/** Swap the refresh token for a new pair. Calls that expire together share one swap. */
+function refreshSession(): Promise<boolean> {
+  refreshing ??= (async () => {
+    const refreshToken = localStorage.getItem('refreshToken');
+    if (!refreshToken) return false;
+    const res = await fetch(`${API_BASE}/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+    if (!res.ok) {
+      if (res.status === 401) localStorage.removeItem('refreshToken');
+      return false;
+    }
+    const renewed = await res.json();
+    // Somebody else may have been signed in on this device meanwhile (a hot seat passed on).
+    if (localStorage.getItem('refreshToken') !== refreshToken) return false;
+    saveSession(renewed);
+    globalThis.dispatchEvent?.(new Event(SESSION_REFRESHED));
+    return true;
+  })().catch(() => false).finally(() => { refreshing = null; });
+  return refreshing;
+}
+
+/** A signed-in call. An access token lasts 30 minutes; an expired one is renewed and the call made once more. */
+async function signedFetch(path: string, options: RequestInit = {}): Promise<Response> {
+  // A call made as somebody else, like seating the next player on this device, isn't this session's to renew.
+  if ((options.headers as Record<string, string> | undefined)?.Authorization) return fetch(path, options);
+  let sent: string | null = null;
+  const send = () => {
+    const token = sent = getToken();
+    const headers = { ...(options.headers as Record<string, string> || {}) };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    return fetch(path, { ...options, headers });
+  };
+  const res = await send();
+  if (res.status !== 401 || !sent || path === `${API_BASE}/auth/login`) return res;
+  // Another call may have renewed the sign-in while this one was on its way.
+  return getToken() !== sent || await refreshSession() ? send() : res;
+}
+
 async function requestJson<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = getToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string> || {}),
   };
-  if (token && !headers['Authorization']) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
 
-  const res = await fetch(path, { ...options, headers });
+  const res = await signedFetch(path, { ...options, headers });
 
   if (!res.ok) {
     const body: { detail?: unknown; message?: unknown } | null = await res.json().catch(() => null);
@@ -3368,10 +3420,7 @@ function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 async function requestText(path: string, signal?: AbortSignal): Promise<string> {
-  const token = getToken();
-  const res = await fetch(`${API_BASE}${path}`, {
-    signal, headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
+  const res = await signedFetch(`${API_BASE}${path}`, { signal });
   if (!res.ok) {
     const body: { detail?: unknown; message?: unknown } | null = await res.json().catch(() => null);
     const message = [body?.detail, body?.message, res.statusText]
@@ -3391,13 +3440,15 @@ export type ContractClause = 'creative_control' | 'title_guarantee' | 'no_trade'
 export type AngleKind = 'backstage' | 'interview' | 'attack' | 'betrayal' | 'signing' | 'celebration';
 
 export const api = {
-  register: (data: { email: string; username: string; password: string; display_name?: string }) =>
-    request<{ access_token: string; user: User }>('/auth/register', {
+  getSignupRules: (signal?: AbortSignal) => request<{ code_required: boolean }>('/auth/signup', { signal }),
+
+  register: (data: { email: string; username: string; password: string; display_name?: string; signup_code?: string }) =>
+    request<{ access_token: string; refresh_token?: string; user: User }>('/auth/register', {
       method: 'POST', body: JSON.stringify(data),
     }),
 
   login: (data: { username: string; password: string }) =>
-    request<{ access_token: string; user: User }>('/auth/login', {
+    request<{ access_token: string; refresh_token?: string; user: User }>('/auth/login', {
       method: 'POST', body: JSON.stringify(data),
     }),
 
