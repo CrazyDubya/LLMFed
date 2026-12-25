@@ -58,7 +58,8 @@ def test_the_story_settles_it_and_nobody_is_hurt(studio):
     assert db.get(GameWrestlerDB, "ana").win_streak == 1  # it still counts
 
 
-def test_a_poor_fit_is_a_poor_match_and_each_one_wears_it_out(studio):
+def test_a_poor_fit_is_a_poor_match_and_each_one_wears_it_out(studio, monkeypatch):
+    monkeypatch.setattr(cinema.random, "uniform", lambda low, high: (low + high) / 2)  # luck moves a film 0.4 either way
     s = studio.small
     stats = []
     for i, (people, story) in enumerate(((["cy", "di"], "score"), (["ana", "bo"], "score"), (["ana", "bo"], "score"))):

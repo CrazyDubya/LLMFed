@@ -106,7 +106,8 @@ def test_it_stops_when_my_house_changes_hands(db):  # noqa: F811
     seen = runs.view(db, run, "ann")
     assert seen["mine"]["owner"]["name"] != "Ann Vale"
     last = runs.pages(db, run, "ann", "season", limit=1)[0]
-    assert last["handovers"][-1]["private"]["values"]
+    mine = [h for h in last["handovers"] if h["house"] == seen["mine"]["id"]]  # other houses can change hands that year too
+    assert mine[-1]["private"]["values"]
 
 
 def test_secrets_stay_with_their_owner(db):  # noqa: F811
