@@ -159,6 +159,10 @@ export interface BakeOffStart {
   bookers?: ('workrate' | 'entertainment' | 'storyline' | 'hardcore')[] | null;
 }
 
+export interface Board {
+  wrestler_ids: string[];
+}
+
 export interface BookDraftRequest {
   segments: DraftSegment[];
 }
@@ -604,6 +608,7 @@ export interface LeagueRules {
   deadline?: string | null;
   host_veto: boolean;
   sealed_bids?: boolean;
+  rookie_draft?: boolean;
 }
 
 export interface LeagueRulesUpdate {
@@ -614,6 +619,7 @@ export interface LeagueRulesUpdate {
   deadline?: string | null;
   host_veto?: boolean | null;
   sealed_bids?: boolean | null;
+  rookie_draft?: boolean | null;
 }
 
 export interface LeagueTeam {

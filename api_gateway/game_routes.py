@@ -14,6 +14,7 @@ from api_gateway.routes.wrestler_routes import router as wrestler_router
 from api_gateway.routes.bake_off_routes import router as bake_off_router
 from api_gateway.routes.campaign_routes import router as campaign_router
 from api_gateway.routes.cup_routes import router as cup_router
+from api_gateway.routes.rookie_draft_routes import router as rookie_draft_router
 from api_gateway.routes.sealed_bid_routes import router as sealed_bid_router
 from api_gateway.routes.show_scout_routes import router as show_scout_router
 from api_gateway.routes.manager_career_routes import router as manager_career_router
@@ -136,6 +137,7 @@ router.include_router(pact_router)
 router.include_router(cup_router)
 router.include_router(campaign_router)
 router.include_router(sealed_bid_router)
+router.include_router(rookie_draft_router)
 router.include_router(show_scout_router)
 router.include_router(manager_career_router)
 router.include_router(repackage_router)

@@ -14,6 +14,8 @@ are left alone.
   year, no trades or loans. They open again on Jan 1.
 - **Sealed bids:** a star whose deal runs out can't be signed on the spot. Every
   promotion hands in one secret bid and one night settles it.
+- **Rookie draft:** each January the promoters pick from a class of newcomers in
+  turn, worst record first.
 - **Host veto:** when the host turns it on, a trade or loan between two other
   promoters waits for the host's word once both have said yes. If the host
   says nothing in three days it goes through. The host's own deals don't wait.
@@ -42,6 +44,7 @@ DEFAULTS: Dict[str, Any] = {
     "deadline": "11-01",  # month-day; trades and loans close from here to Dec 31
     "host_veto": False,
     "sealed_bids": True,  # a star whose deal runs out goes to a sealed-bid night (sealed_bid_service)
+    "rookie_draft": True,  # newcomers are picked in turn each January (rookie_draft_service)
 }
 MAX_CAP = 10_000_000.0
 MAX_ROSTER = 200
@@ -93,7 +96,7 @@ def configure(world: WorldDB, **changes: Any) -> Dict[str, Any]:
     for key, value in changes.items():
         if key not in DEFAULTS:
             raise LeagueRuleError(f"Unknown league rule: {key}.")
-        if key in ("on", "host_veto", "sealed_bids"):
+        if key in ("on", "host_veto", "sealed_bids", "rookie_draft"):
             out[key] = bool(value)
         elif key == "salary_cap":
             if value is None:

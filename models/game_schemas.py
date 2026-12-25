@@ -270,6 +270,7 @@ class LeagueRules(BaseModel):
     deadline: Optional[str] = None  # month-day, e.g. "11-01"; None is no deadline
     host_veto: bool
     sealed_bids: bool = True
+    rookie_draft: bool = True
 
 
 class LeagueRulesUpdate(BaseModel):
@@ -281,6 +282,7 @@ class LeagueRulesUpdate(BaseModel):
     deadline: Optional[str] = Field(default=None, max_length=5)
     host_veto: Optional[bool] = None
     sealed_bids: Optional[bool] = None
+    rookie_draft: Optional[bool] = None
 
 
 class LeagueTeam(BaseModel):

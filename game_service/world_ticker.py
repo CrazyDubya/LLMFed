@@ -20,7 +20,7 @@ from game_service.ticker_query_helpers import (
 )
 from game_service import (
     backstage_talk_service, briefcase_service, business_office, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
-    adopted_town_service, ai_deal_service, business_cycle_service, culture_service, cup_service, finance_service, incident_service, life_event_service, manager_career_service, multiplayer_service, pact_service, promoter_deal_service, rng, sealed_bid_service, show_scout_service, tick_feed,
+    adopted_town_service, ai_deal_service, business_cycle_service, culture_service, cup_service, finance_service, incident_service, life_event_service, manager_career_service, multiplayer_service, pact_service, promoter_deal_service, rng, rookie_draft_service, sealed_bid_service, show_scout_service, tick_feed,
 )
 from models.core_models import PlayerDB
 from models import ids
@@ -311,6 +311,8 @@ class WorldTicker:
 
         # 11. Inter-federation dynamics
         self._safe_tick("Talent market", lambda: self._inter_federation_dynamics(new_date))
+        self._safe_tick("Rookie draft", lambda: self.events.extend(rookie_draft_service.tick(
+            self.db, self.world, new_date, self._log_event, self._private_event)))
         self._safe_tick("Sealed bids", lambda: self.events.extend(sealed_bid_service.tick(
             self.db, self.world, new_date, self._log_event, self._private_event)))
 
