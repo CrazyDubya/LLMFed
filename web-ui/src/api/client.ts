@@ -1107,6 +1107,10 @@ export interface LiveAudible {
   for_wrestler_id?: string;
 }
 
+export interface Moveset {
+  moves: { name: string; move: string; kind: string }[]; own: boolean; can_change: boolean; choices: Record<string, string[]>;
+}
+
 /** Enough to draw a wrestler. The seed settles everything the other facts don't, and doesn't change with the ring name. */
 export interface Portrait {
   name: string; seed: number;
@@ -3770,6 +3774,12 @@ export const api = {
 
   getMotion: (worldId: string, year?: string, signal?: AbortSignal) =>
     request<Motion>(`/worlds/${encodeURIComponent(worldId)}/motion${year ? `?year=${year}` : ''}`, { signal }),
+
+  getMoveset: (wrestlerId: string, signal?: AbortSignal) =>
+    request<Moveset>(`/wrestlers/${encodeURIComponent(wrestlerId)}/moves`, { signal }),
+
+  setMoveset: (wrestlerId: string, moves: { move: string; name: string }[] | null) =>
+    request<Moveset>(`/wrestlers/${encodeURIComponent(wrestlerId)}/moves`, { method: 'PUT', body: JSON.stringify({ moves }) }),
 
   getContests: (worldId: string, signal?: AbortSignal) =>
     request<ContestPage>(`/worlds/${encodeURIComponent(worldId)}/contests`, { signal }),

@@ -104,6 +104,7 @@ class MatchParticipantState:
     pronouns: str = ""  # "she/her" etc., for the LLM narrative; empty when unknown
     weight_kg: int = 100
     height_cm: int = 185
+    moves: list = field(default_factory=list)  # their own set: [(what it's called, which move it is, type), ...]
 
 
 @dataclass
@@ -605,8 +606,8 @@ class MatchSimulator:
             )
 
         # --- Standard move selection ---
-        category = self._pick_move_category(attacker)
-        move_name, base_damage, move_type = random.choice(MOVES[category])
+        move_name, base_move, base_damage, category = self._pick_move(attacker)
+        move_type = category
 
         # Calculate actual damage based on stats
         attack_stat = attacker.stats.get(category, STAT_BASELINE)
@@ -620,10 +621,10 @@ class MatchSimulator:
         if attacker.hometown_bonus:
             damage = int(damage * HOMETOWN_DAMAGE_MULTIPLIER)
 
-        damage = int(damage * size.reach(attacker, defender, move_name))
+        damage = int(damage * size.reach(attacker, defender, base_move))
 
         # A lift on someone much heavier can fail, and means more when it finally comes off.
-        lift = self.size.lift(attacker, defender, move_name)
+        lift = self.size.lift(attacker, defender, base_move)
         if lift == "failed":
             return MatchSpot(
                 tick=self.tick, attacker_id=defender.wrestler_id, defender_id=attacker.wrestler_id,
@@ -656,8 +657,7 @@ class MatchSimulator:
 
         if not is_botch and random.random() < reversal_chance:
             was_reversed = True
-            rev_cat = self._pick_move_category(defender)
-            reversal_move, rev_dmg, _ = random.choice(MOVES[rev_cat])
+            reversal_move, _, rev_dmg, _ = self._pick_move(defender)
             damage = int(rev_dmg * REVERSAL_DAMAGE_MULTIPLIER)
 
         # Build description
@@ -847,6 +847,18 @@ class MatchSimulator:
             return random.choice(categories)
         weights = [w / total for w in weights]
         return random.choices(categories, weights=weights, k=1)[0]
+
+    def _pick_move(self, wrestler: MatchParticipantState) -> tuple[str, str, int, str]:
+        """(what it's called, which move it is, base damage, kind): from their own set, or the shared list without one.
+
+        Damage is drawn for the kind of move either way, so no set is stronger than another of the same kinds.
+        """
+        if wrestler.moves:
+            name, base, kind = random.choice(wrestler.moves)
+            return name, base, random.choice(MOVES[kind])[1], kind
+        kind = self._pick_move_category(wrestler)
+        name, damage, _ = random.choice(MOVES[kind])
+        return name, name, damage, kind
 
     def _apply_spot(self, spot: MatchSpot, attacker: MatchParticipantState,
                     defender: MatchParticipantState):
