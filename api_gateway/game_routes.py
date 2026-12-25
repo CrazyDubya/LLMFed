@@ -15,6 +15,7 @@ from api_gateway.routes.booking_routes import router as booking_router
 from api_gateway.routes.storyline_routes import router as storyline_router
 from api_gateway.routes.stable_manager_routes import router as stable_manager_router
 from api_gateway.routes.skip_routes import router as skip_router
+from api_gateway.routes.era_routes import router as era_router
 from api_gateway.routes.snapshot_routes import router as snapshot_router
 from api_gateway.routes.analytics_routes import router as analytics_router
 from api_gateway.routes.tournament_routes import router as tournament_router
@@ -119,6 +120,7 @@ router.include_router(rankings_router)
 router.include_router(forecast_router)
 router.include_router(franchise_router)
 router.include_router(skip_router)
+router.include_router(era_router)
 router.include_router(owner_target_router)
 router.include_router(vignette_router)
 router.include_router(celebrity_router)

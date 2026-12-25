@@ -67,6 +67,13 @@ def condition_risk(condition: Optional[int]) -> float:
     return 1.0 + (MAX_CONDITION_RISK - 1.0) * (SAFE_CONDITION - c) / (SAFE_CONDITION - WORN_CONDITION)
 
 
+def law_risk(world: Optional[WorldDB]) -> float:
+    """How much more or less the ring hurts under this world's own laws (game_service.eras.laws). 1 in an ordinary world."""
+    rules = (((world.world_config or {}).get("eras") or {}).get("rules") or {}) if world is not None else {}
+    danger = rules.get("danger")
+    return 1.0 if not isinstance(danger, (int, float)) else round(0.4 + 1.7 * max(0.0, min(1.0, danger)), 2)
+
+
 def body_part(move_types: Iterable[str] = (), rand: Callable[[], float] = random.random) -> str:
     """The part the offense they took would hurt: mostly the most common kind, else anywhere."""
     counts: dict[str, int] = {}

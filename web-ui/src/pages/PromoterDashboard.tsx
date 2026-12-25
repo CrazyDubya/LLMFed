@@ -41,6 +41,7 @@ import RelationshipsTab from './promoter-tabs/RelationshipsTab';
 import NewsTab from './promoter-tabs/NewsTab';
 import BusinessOfficePanel from '../components/BusinessOfficePanel';
 import SeasonSkipPanel from '../components/SeasonSkipPanel';
+import EraPanel from '../components/EraPanel';
 import FranchisePanel from '../components/FranchisePanel';
 import OwnerTargetsPanel from '../components/OwnerTargetsPanel';
 import DebutVignettesPanel from '../components/DebutVignettesPanel';
@@ -742,6 +743,8 @@ export default function PromoterDashboard() {
             <FranchisePanel key={federationId} federationId={federationId} dayKey={worldData?.current_game_date} />
           </div>
         )}
+
+        {tab === 'eras' && <EraPanel worldId={worldId} />}
 
         {tab === 'business' && federationId && (
           <div className="space-y-4">

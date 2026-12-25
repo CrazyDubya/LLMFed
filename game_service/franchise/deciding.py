@@ -82,8 +82,13 @@ def weigh(option: Option, weights: Mapping[str, float], boldness: float,
 
 
 def decide(kind: str, options: Sequence[Option], weights: Mapping[str, float], boldness: float,
-           rng: random.Random, lean: Optional[Mapping[str, float]] = None) -> Decision:
-    """Pick the best option that isn't ruled out. ``chosen`` is None when every one is."""
+           rng: random.Random, lean: Optional[Mapping[str, float]] = None, tell: bool = True) -> Decision:
+    """Pick the best option that isn't ruled out. ``chosen`` is None when every one is.
+
+    ``tell`` False makes the same pick and keeps nothing about it, for runs of a million seasons.
+    """
+    if not tell:
+        return Decision(kind, _pick(options, weights, boldness, rng, lean), [], "")
     open_, shut = [], []
     for option in options:
         if option.blocked:
@@ -94,6 +99,24 @@ def decide(kind: str, options: Sequence[Option], weights: Mapping[str, float], b
     open_.sort(key=lambda w: (-w.score, w.option.key))
     chosen = open_[0].option if open_ else None
     return Decision(kind, chosen, open_ + shut, explain(open_, shut))
+
+
+def _pick(options: Sequence[Option], weights: Mapping[str, float], boldness: float, rng: random.Random,
+          lean: Optional[Mapping[str, float]]) -> Optional[Option]:
+    """What :func:`decide` would choose. The same sums in the same order, so the answer never differs."""
+    best, top, care = None, 0.0, 1.0 - float(boldness) / MAX_WEIGHT
+    for option in options:
+        if option.blocked:
+            continue
+        score = 0
+        for factor, value in option.gives.items():
+            score += float(weights.get(factor, DEFAULT_WEIGHT)) / DEFAULT_WEIGHT * float(value) * (float(lean.get(factor, 1.0)) if lean else 1.0)
+        if option.risk:
+            score += -float(option.risk) * care
+        score += rng.random() * TASTE
+        if best is None or score > top or score == top and option.key < best.key:
+            best, top = option, score
+    return best
 
 
 def _and(words: Sequence[str]) -> str:
