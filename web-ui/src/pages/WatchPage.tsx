@@ -8,6 +8,7 @@ import PromotionWarPanel from '../components/PromotionWarPanel';
 import PickemPanel from '../components/PickemPanel';
 import LiveShowPanel from '../components/LiveShowPanel';
 import SeasonPanel from '../components/SeasonPanel';
+import ContestPanel from '../components/ContestPanel';
 import HistoryPanel from '../components/HistoryPanel';
 import { getErrorMessage } from '../utils/errors';
 
@@ -179,6 +180,7 @@ export default function WatchPage() {
             <Boundary name="the live show"><LiveShowPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
             <Boundary name="the pick'em"><PickemPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
             <Boundary name="season"><SeasonPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
+            <Boundary name="contest"><ContestPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
             <Boundary name="history"><HistoryPanel worldId={worldId} /></Boundary>
             <Boundary name="promotion war"><PromotionWarPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
           </div>

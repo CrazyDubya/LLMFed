@@ -2747,6 +2747,15 @@ export interface LeagueRules {
   rookie_draft?: boolean;
 }
 
+export interface Contest {
+  federation_id: string; federation: string; title: string; status: 'on' | 'over'; week: number; closes: string | null;
+  started: string; again: string; challenge: { name: string; tests: string } | null; bottom: string[];
+  your_vote: string | null; saved: boolean; save: string | null; winner: string | null; story: string[];
+  hopefuls: { id: string; name: string; age: number; style: string; out: number | null; score: number | null }[];
+}
+
+export interface ContestPage { contests: Contest[]; weekly_cost: number; hopefuls: number; salary: number }
+
 export interface RookieDraft {
   on: boolean; rounds: number; salary: number; years: number; night: string | null; ranked: boolean; in_it: boolean;
   class: { id: string; name: string; age: number; gender: string; style: string; low: number; high: number; talks: string }[];
@@ -3618,6 +3627,21 @@ export const api = {
 
   revoiceMatch: (showId: string, matchId: string) =>
     request<RevoiceView>(`/shows/${encodeURIComponent(showId)}/revoice/${encodeURIComponent(matchId)}`, { method: 'POST' }),
+
+  getContests: (worldId: string, signal?: AbortSignal) =>
+    request<ContestPage>(`/worlds/${encodeURIComponent(worldId)}/contests`, { signal }),
+
+  startContest: (federationId: string, title: string) =>
+    request<ContestPage>(`/federations/${encodeURIComponent(federationId)}/contest`,
+      { method: 'POST', body: JSON.stringify({ title }) }),
+
+  overruleContest: (federationId: string, wrestlerId: string) =>
+    request<ContestPage>(`/federations/${encodeURIComponent(federationId)}/contest/save`,
+      { method: 'POST', body: JSON.stringify({ wrestler_id: wrestlerId }) }),
+
+  voteInContest: (worldId: string, federationId: string, wrestlerId: string) =>
+    request<ContestPage>(`/worlds/${encodeURIComponent(worldId)}/contests/${encodeURIComponent(federationId)}/vote`,
+      { method: 'POST', body: JSON.stringify({ wrestler_id: wrestlerId }) }),
 
   getRookieDraft: (federationId: string, signal?: AbortSignal) =>
     request<RookieDraft>(`/federations/${encodeURIComponent(federationId)}/rookie-draft`, { signal }),
