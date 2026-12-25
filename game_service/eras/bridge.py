@@ -267,7 +267,7 @@ def to_world(db: Session, run: EraRunDB, moment: EraMomentDB, source: WorldDB, h
     config = {k: v for k, v in (source.world_config or {}).items() if k in HOUSE_RULES}
     seed = rng.normalize_seed(random.Random(f"{state.seed}:world:{moment.id}").randrange(2 ** 31))
     config[rng.SEED_KEY] = seed
-    config[CONFIG] = {"run": run.id, "moment": moment.id, "year_offset": state.year - year, "year": state.year, "era": state.era.name,
+    config[CONFIG] = {"run": run.id, "from": source.id, "moment": moment.id, "year_offset": state.year - year, "year": state.year, "era": state.era.name,
                       "rules": dict(state.era.rules)}
     config["blueprint"] = {"premise": f"The year {say_year(state.year)}, {state.era.name}", "source": "eras", "backstory": backstory(state),
                            "themes": [], "rivalries": []}
