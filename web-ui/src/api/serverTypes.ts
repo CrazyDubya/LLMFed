@@ -271,6 +271,11 @@ export interface CultureChoice {
   culture: string;
 }
 
+export interface CupEntry {
+  gender: 'male' | 'female';
+  wrestler_ids: string[];
+}
+
 export interface CustomScenario {
   title: string;
   pitch?: string;
