@@ -402,6 +402,8 @@ class AudienceSegmentChange(BaseModel):
 class AudienceImpact(BaseModel):
     merch_revenue: float
     segments: Dict[str, AudienceSegmentChange]
+    # What the crowd noticed besides the wrestling (game_service.show_reaction_service).
+    noticed: List[str] = []
 
 
 class AudienceShow(BaseModel):
