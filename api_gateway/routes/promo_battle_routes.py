@@ -18,15 +18,23 @@ router = APIRouter(prefix="/game", tags=["game-promo-battles"])
 MAX_PROMO_CHARS = 4000
 
 
+class Spoken(BaseModel):
+    """How it was said, timed by the browser: seconds from first word to last, and stops of over a second."""
+    seconds: float = Field(gt=0, le=1800, allow_inf_nan=False)
+    pauses: int = Field(ge=0, le=500)
+
+
 class StartBattleRequest(BaseModel):
     challenger_wrestler_id: str
     opponent_wrestler_id: str
     content: str = Field(min_length=1, max_length=MAX_PROMO_CHARS)
     promo_type: str = Field(default="in_ring", pattern=r"^(in_ring|backstage|interview)$")
+    spoken: Optional[Spoken] = None
 
 
 class AnswerRequest(BaseModel):
     content: str = Field(min_length=1, max_length=MAX_PROMO_CHARS)
+    spoken: Optional[Spoken] = None
 
 
 def _world(db: Session, world_id: str) -> WorldDB:
@@ -91,6 +99,7 @@ def api_start_battle(
             battle = battles.start_battle(
                 db, world, current_user.user_id, data.challenger_wrestler_id,
                 data.opponent_wrestler_id, data.content, data.promo_type,
+                data.spoken.model_dump() if data.spoken else None,
             )
     except ValueError as e:
         raise _fail(db, e) from e
@@ -112,7 +121,8 @@ def api_answer_battle(
     require_world_write_access(db, current_user, world_id)
     try:
         with llm_policy.world_scope(db, world):
-            battle = battles.respond(db, world, current_user.user_id, battle_id, data.content)
+            battle = battles.respond(db, world, current_user.user_id, battle_id, data.content,
+                                     data.spoken.model_dump() if data.spoken else None)
     except ValueError as e:
         raise _fail(db, e) from e
     db.commit()

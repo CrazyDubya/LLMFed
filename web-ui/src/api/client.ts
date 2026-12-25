@@ -2783,6 +2783,9 @@ export interface MyStarRow {
 }
 export interface MyStarList { count: number; lean: number | null; favorites: MyStarRow[]; arguments: MyStarRow[] }
 
+/** How a promo was said, timed in the browser. No sound is kept or sent to the game. */
+export interface SpokenDelivery { seconds: number; pauses: number }
+
 export interface Contest {
   federation_id: string; federation: string; title: string; status: 'on' | 'over'; week: number; closes: string | null;
   started: string; again: string; challenge: { name: string; tests: string } | null; bottom: string[];
@@ -4097,12 +4100,12 @@ export const api = {
   listPromoBattles: (worldId: string, wrestlerId?: string, signal?: AbortSignal) =>
     request<PromoBattleList>(`/worlds/${encodeURIComponent(worldId)}/promo-battles${wrestlerId ? `?wrestler_id=${encodeURIComponent(wrestlerId)}` : ''}`, { signal }),
 
-  startPromoBattle: (worldId: string, body: { challenger_wrestler_id: string; opponent_wrestler_id: string; content: string; promo_type?: string }) =>
+  startPromoBattle: (worldId: string, body: { challenger_wrestler_id: string; opponent_wrestler_id: string; content: string; promo_type?: string; spoken?: SpokenDelivery }) =>
     request<PromoBattle>(`/worlds/${encodeURIComponent(worldId)}/promo-battles`, { method: 'POST', body: JSON.stringify(body) }),
 
-  answerPromoBattle: (worldId: string, battleId: string, content: string) =>
+  answerPromoBattle: (worldId: string, battleId: string, content: string, spoken?: SpokenDelivery) =>
     request<PromoBattle>(`/worlds/${encodeURIComponent(worldId)}/promo-battles/${encodeURIComponent(battleId)}/answer`, {
-      method: 'POST', body: JSON.stringify({ content }),
+      method: 'POST', body: JSON.stringify({ content, spoken }),
     }),
 
   // Booker's assistant
