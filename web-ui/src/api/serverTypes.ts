@@ -1808,6 +1808,7 @@ export interface WrestlerResponse {
   is_injured: boolean;
   injury_return_date?: string | null;
   injury?: Record<string, unknown> | null;
+  portrait?: Record<string, unknown> | null;
   created_at: string;
 }
 

@@ -477,6 +477,7 @@ class WrestlerResponse(BaseModel):
     is_injured: bool
     injury_return_date: Optional[str] = None
     injury: Optional[dict] = None
+    portrait: Optional[dict] = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

@@ -77,7 +77,9 @@ def show_page(db: Session, show: ShowDB) -> Dict:
     matches = {m.id: m for m in db.query(MatchDB).filter(
         MatchDB.id.in_([s.match_id for s in segments if s.match_id])).all()} if segments else {}
     parts = {mid: _competitors(db, mid) for mid in matches}
-    names = _names(db, [p.wrestler_id for ps in parts.values() for p in ps])
+    people = {w.id: w for w in db.query(GameWrestlerDB).filter(
+        GameWrestlerDB.id.in_({p.wrestler_id for ps in parts.values() for p in ps}))} if parts else {}
+    names = {wid: w.name for wid, w in people.items()}
     titles = {c.id: c.name for c in db.query(ChampionshipDB).filter(
         ChampionshipDB.id.in_([m.championship_id for m in matches.values() if m.championship_id])).all()} \
         if matches else {}
@@ -91,6 +93,7 @@ def show_page(db: Session, show: ShowDB) -> Dict:
             "championship_id": m.championship_id if m and m.is_title_match else None,
             "championship": titles.get(m.championship_id) if m and m.is_title_match else None,
             "names": [names.get(p.wrestler_id, "Unknown") for p in parts.get(m.id, [])] if m else [],
+            "faces": [people[p.wrestler_id].portrait for p in parts.get(m.id, []) if p.wrestler_id in people] if m else [],
         }
         stakes = (m.notes or {}).get("stakes") if m is not None and isinstance(m.notes, dict) else None
         if isinstance(stakes, dict):
@@ -140,6 +143,7 @@ def show_page(db: Session, show: ShowDB) -> Dict:
             "federation": (fed.short_name or fed.name) if fed else None,
             "date": show.game_date, "venue": show.venue,
             "main_event": main["names"] if main else [],
+            "main_event_faces": main["faces"] if main else [],
             "main_event_title": main["championship"] if main else None,
             "undercard": [r["title"] for r in match_rows[:-1]][:UNDERCARD_ON_POSTER],
             "result": (" & ".join(main["winners"]) + " won") if played and main and main.get("winners") else None,

@@ -1107,6 +1107,12 @@ export interface LiveAudible {
   for_wrestler_id?: string;
 }
 
+/** Enough to draw a wrestler. The seed settles everything the other facts don't, and doesn't change with the ring name. */
+export interface Portrait {
+  name: string; seed: number;
+  gender?: string | null; height_cm?: number | null; weight_kg?: number | null; alignment?: string | null; age?: number | null;
+}
+
 export interface ShowPageSegment {
   segment_id: string;
   position: number;
@@ -1115,6 +1121,7 @@ export interface ShowPageSegment {
   championship_id: string | null;
   championship: string | null;
   names: string[];
+  faces?: Portrait[];
   rating?: number | null;
   winners?: string[];
   finish?: string | null;
@@ -1131,6 +1138,7 @@ export interface PosterData {
   date: string;
   venue: string | null;
   main_event: string[];
+  main_event_faces?: Portrait[];
   main_event_title: string | null;
   undercard: string[];
   result: string | null;
@@ -1228,6 +1236,7 @@ export interface InjuryPlanResult {
 
 export interface WrestlerPage {
   wrestler_id: string;
+  portrait?: Portrait;
   world_id: string;
   name: string;
   alignment: string;

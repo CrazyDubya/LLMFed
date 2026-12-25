@@ -26,6 +26,7 @@ import { useLockerRoom } from '../hooks/useLockerRoom';
 import { useTurnStatus } from '../hooks/useTurnStatus';
 import { useCreativePlan } from '../hooks/useCreativePlan';
 import NotificationBell from '../components/NotificationBell';
+import Face from '../components/Face';
 import WrestlerLink from '../components/WrestlerLink';
 import InjuryStatus from '../components/InjuryStatus';
 import type { Injury, StatRange } from '../api/client';
@@ -346,7 +347,12 @@ export default function PromoterDashboard() {
                   const mgr = managerMap[w.id];
                   return (
                     <tr key={w.id} className="border-t border-gray-800 hover:bg-surface/50">
-                      <td className="p-3 text-white"><WrestlerLink id={w.id} name={w.name} /><FormStrip entry={form[w.id]} /></td>
+                      <td className="p-3 text-white">
+                        <div className="flex items-center gap-2">
+                          {w.portrait && <Face who={w.portrait} size={32} />}
+                          <div><WrestlerLink id={w.id} name={w.name} /><FormStrip entry={form[w.id]} /></div>
+                        </div>
+                      </td>
                       <td className="p-3"><AlignmentBadge alignment={w.alignment} /></td>
                       <td className="p-3">
                         {faction ? (

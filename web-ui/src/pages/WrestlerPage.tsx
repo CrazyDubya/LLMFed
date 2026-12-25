@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { build } from '../utils/build';
 import { api, type WrestlerPageRecord } from '../api/client';
 import WrestlerLink from '../components/WrestlerLink';
+import Face from '../components/Face';
 import FollowButton from '../components/FollowButton';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
@@ -46,7 +47,10 @@ export default function WrestlerPage() {
         </div>
         <header>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-2xl font-bold text-amber-400">{page.name}</h1>
+            <div className="flex items-center gap-3">
+              {page.portrait && <Face who={page.portrait} size={80} />}
+              <h1 className="text-2xl font-bold text-amber-400">{page.name}</h1>
+            </div>
             <FollowButton wrestlerId={page.wrestler_id} />
           </div>
           <p className="text-sm text-gray-400">
