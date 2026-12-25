@@ -879,7 +879,8 @@ it.each([
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
   fireEvent.click(await screen.findByRole('link', { name: 'Talent Offers' }));
-  fireEvent.change(await screen.findByLabelText('Wrestler'), { target: { value: 'ivy' } });
+  // The tab before this one can still be on screen, and it has a Wrestler field too.
+  fireEvent.change(await screen.findByLabelText('Wrestler', { selector: '#talent-target' }), { target: { value: 'ivy' } });
   fireEvent.change(screen.getByLabelText('Offer type'), { target: { value: kind } });
   expect(screen.getByRole('option', { name: label })).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Weekly salary'), { target: { value: '2000' } });
