@@ -1,10 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
-import { api, type ScenarioInfo } from '../api/client';
+import { api, type CustomScenario, type ScenarioInfo } from '../api/client';
+import { blankScenario } from '../utils/scenarioFile';
+import ScenarioWriter from './ScenarioWriter';
 
 export type WorldStart =
   | { kind: 'classic' }
   | { kind: 'premise'; premise: string }
-  | { kind: 'scenario'; scenario: string };
+  | { kind: 'scenario'; scenario: string }
+  | { kind: 'custom'; custom: CustomScenario };
 
 interface WorldStartPickerProps {
   value: WorldStart;
@@ -22,7 +25,7 @@ function money(n: number) {
   return `$${Math.round(n).toLocaleString()}`;
 }
 
-/** How a new world starts: random, built around a premise, or a scenario with a goal. */
+/** How a new world starts: random, built around a premise, a scenario with a goal, or one you write or load. */
 export default function WorldStartPicker({ value, onChange }: WorldStartPickerProps) {
   const { data: scenarios = [] } = useQuery({
     queryKey: ['scenarios'],
@@ -50,7 +53,16 @@ export default function WorldStartPicker({ value, onChange }: WorldStartPickerPr
           onClick={() => onChange({ kind: 'scenario', scenario: value.kind === 'scenario' ? value.scenario : '' })}>
           Scenario
         </button>
+        <button type="button" role="radio" aria-checked={value.kind === 'custom'}
+          className={optionClass(value.kind === 'custom')}
+          onClick={() => onChange({ kind: 'custom', custom: value.kind === 'custom' ? value.custom : blankScenario() })}>
+          Write your own
+        </button>
       </div>
+
+      {value.kind === 'custom' && (
+        <ScenarioWriter value={value.custom} onChange={custom => onChange({ kind: 'custom', custom })} />
+      )}
 
       {value.kind === 'premise' && (
         <div className="mt-3">

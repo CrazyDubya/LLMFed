@@ -346,3 +346,65 @@ def test_http_bad_scenario(api):
     response = api("host").post("/game/new-game", json={
         "world": {"name": "Bad", "scenario": "nope"}, "player": {"player_type": "promoter"}})
     assert response.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# A scenario the host wrote
+# ---------------------------------------------------------------------------
+
+OWN = {"title": "The  comeback", "pitch": "Nobody believes in you.", "premise": "lucha libre in the 90s", "weeks": 10,
+       "kind": "prestige", "target": 40, "start_budget": 12_000, "start_prestige": 12, "bankrupt_loses": True}
+
+
+def _own_game(db, **changes):
+    db.commit()  # create_new_game opens its own transaction
+    player = create_new_game(db, "host", {"name": "Mine", "custom_scenario": {**OWN, **changes},
+                                          "world_config": {"seed": 3}},
+                             {"player_type": "promoter", "federation_name": "Mine"})
+    return db.get(WorldDB, player.world_id), player
+
+
+def test_own_scenario_sets_the_start_and_writes_its_goal(db):
+    world, player = _own_game(db)
+    got = scenario_service.progress(db, world)
+    fed = db.get(GameFederationDB, player.federation_id)
+    assert (fed.budget, fed.prestige) == (12_000, 12)
+    assert (got["id"], got["title"], got["pitch"]) == ("custom", "The comeback", "Nobody believes in you.")
+    assert got["goal"] == "Reach 40 prestige without going broke" and got["days_left"] == 70
+
+
+def test_own_scenario_can_be_won_or_lost_broke(db):
+    world, player = _own_game(db)
+    db.get(GameFederationDB, player.federation_id).prestige = 41
+    assert scenario_service.check(db, world, world.current_game_date)
+    assert world.world_config["scenario"]["status"] == "won"
+    broke, player = _own_game(db)
+    db.get(GameFederationDB, player.federation_id).budget = -1
+    scenario_service.check(db, broke, broke.current_game_date)
+    assert broke.world_config["scenario"]["status"] == "lost"
+
+
+@pytest.mark.parametrize("changes", [
+    {"weeks": 3}, {"kind": "world_peace"}, {"target": 101}, {"target": 12}, {"title": "  "},
+    {"kind": "budget", "target": 12_000}, {"start_budget": 0}, {"kind": "prestige_rank", "target": 0},
+])
+def test_impossible_scenarios_are_refused(api, changes):
+    response = api("host").post("/game/new-game", json={
+        "world": {"name": "Bad", "custom_scenario": {**OWN, **changes}}, "player": {"player_type": "promoter"}})
+    assert response.status_code == 422, response.text
+
+
+def test_own_scenario_over_http(api):
+    made = api("host").post("/game/new-game", json={
+        "world": {"name": "Own", "custom_scenario": OWN},
+        "player": {"player_type": "promoter", "federation_name": "Mine"}})
+    assert made.status_code == 201, made.text
+    got = api("host").get(f"/game/worlds/{made.json()['world_id']}/scenario").json()["scenario"]
+    assert got["title"] == "The comeback"
+
+
+def test_own_scenario_and_a_fixed_one_together_are_refused(api):
+    both = api("host").post("/game/new-game", json={
+        "world": {"name": "Both", "custom_scenario": OWN, "scenario": "territory"},
+        "player": {"player_type": "promoter"}})
+    assert both.status_code == 400

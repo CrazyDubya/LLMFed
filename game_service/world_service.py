@@ -338,14 +338,17 @@ def _generate_npc_wrestler(world_id: str, year: int = 2026, plan=None, *,
 def create_world(db: Session, name: str, description: str = None,
                  is_multiplayer: bool = False, max_players: int = 1,
                  world_config: dict = None, host_user_id: str = None,
-                 premise: str = None, scenario: str = None, history_years: int = 0) -> WorldDB:
+                 premise: str = None, scenario: str = None, history_years: int = 0,
+                 custom_scenario: dict = None) -> WorldDB:
     """Create a new game world with NPC federations and wrestlers.
 
     ``premise`` builds the world around a description (game_service.world_blueprint);
-    ``scenario`` starts one of the hand-made scenarios (game_service.scenario_service).
+    ``scenario`` starts one of the hand-made scenarios (game_service.scenario_service);
+    ``custom_scenario`` starts one the host wrote.
     """
     world = _stage_world(db, name, description, is_multiplayer, max_players, world_config, host_user_id,
-                         premise=premise, scenario=scenario, history_years=history_years)
+                         premise=premise, scenario=scenario, history_years=history_years,
+                         custom_scenario=custom_scenario)
     db.commit()
     db.refresh(world)
     logger.info("Created world '%s'", name)
@@ -355,7 +358,8 @@ def create_world(db: Session, name: str, description: str = None,
 def _stage_world(db: Session, name: str, description: str = None,
                  is_multiplayer: bool = False, max_players: int = 1,
                  world_config: dict = None, host_user_id: str = None,
-                 premise: str = None, scenario: str = None, history_years: int = 0) -> WorldDB:
+                 premise: str = None, scenario: str = None, history_years: int = 0,
+                 custom_scenario: dict = None) -> WorldDB:
     from game_service import history_service, scenario_service
 
     config = dict(world_config or {})
@@ -367,6 +371,10 @@ def _stage_world(db: Session, name: str, description: str = None,
     picked = scenario_service.get(scenario) if scenario else None
     if scenario and picked is None:
         raise ValueError(f"Unknown scenario: {scenario}")
+    if custom_scenario:
+        if picked is not None:
+            raise ValueError("Pick a scenario or write your own, not both.")
+        picked = scenario_service.from_custom(custom_scenario)
     if picked is not None:
         premise = picked.premise
     seed = rng.normalize_seed(config.get(rng.SEED_KEY))
