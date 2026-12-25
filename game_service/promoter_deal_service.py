@@ -21,7 +21,7 @@ wrestler on pays them.
 
 from __future__ import annotations
 
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set
 
 from sqlalchemy.orm import Session
 
@@ -254,7 +254,7 @@ def _new_deal(db: Session, world: WorldDB, kind: str, proposer: GameFederationDB
 
 
 def _loan_terms(db: Session, world: WorldDB, proposer: GameFederationDB, partner: GameFederationDB,
-                wrestler_id: str, weeks: int, fee: float, exclude_deal_id: Optional[str] = None) -> dict:
+                wrestler_id: Any, weeks: Any, fee: Any, exclude_deal_id: Optional[str] = None) -> dict:
     if not isinstance(weeks, int) or isinstance(weeks, bool) or not MIN_LOAN_WEEKS <= weeks <= MAX_LOAN_WEEKS:
         raise ValueError(f"A loan runs {MIN_LOAN_WEEKS} to {MAX_LOAN_WEEKS} weeks.")
     fee = _money_in(fee, "loan fee")
@@ -368,7 +368,7 @@ def _host_show(db: Session, world: WorldDB, host: GameFederationDB, show_id: Opt
 
 
 def _supershow_terms(db: Session, world: WorldDB, proposer: GameFederationDB, partner: GameFederationDB,
-                     show_id: Optional[str], guest_share: int, segments_each: int,
+                     show_id: Optional[str], guest_share: Any, segments_each: Any,
                      exclude_deal_id: Optional[str] = None) -> dict:
     for value, low, high, what in (
         (guest_share, MIN_GUEST_SHARE, MAX_GUEST_SHARE, "guest's share of the gate"),
@@ -694,8 +694,8 @@ def end_loan(db: Session, world: WorldDB, deal: PromoterDealDB, game_date: str, 
 # Views
 # -----------------------------------------------------------------
 
-def _wrestler(names: Dict[str, str], wrestler_id: str, salaries: Optional[dict] = None) -> dict:
-    row = {"wrestler_id": wrestler_id, "name": names.get(wrestler_id, "Unknown")}
+def _wrestler(names: Dict[str, str], wrestler_id: Optional[str], salaries: Optional[dict] = None) -> dict:
+    row: Dict[str, Any] = {"wrestler_id": wrestler_id, "name": names.get(wrestler_id or "", "Unknown")}
     if salaries is not None:
         row["salary_weekly"] = salaries.get(wrestler_id)
     return row

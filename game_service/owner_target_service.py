@@ -21,7 +21,7 @@ AI-run promotions have no board to answer to here.
 from __future__ import annotations
 
 from datetime import date, timedelta
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -67,9 +67,10 @@ def _goals(db: Session, fed: GameFederationDB, starts_on: str) -> Dict[str, dict
     prev_end = (date.fromisoformat(starts_on) - timedelta(days=1)).isoformat()
     _label, prev_start, _ = quarter_of(prev_end)
     last = _averages(_shows(db, fed.id, prev_start, prev_end))
-    rating = RATING_START if last[RATING] is None else round(
-        _clamp(last[RATING] + RATING_STEP, RATING_FLOOR, RATING_CAP), 1)
-    fill = FILL_START if last[FILL] is None else round(_clamp(last[FILL] + FILL_STEP, FILL_FLOOR, FILL_CAP), 2)
+    last_rating, last_fill = last[RATING], last[FILL]
+    rating = RATING_START if last_rating is None else round(
+        _clamp(last_rating + RATING_STEP, RATING_FLOOR, RATING_CAP), 1)
+    fill = FILL_START if last_fill is None else round(_clamp(last_fill + FILL_STEP, FILL_FLOOR, FILL_CAP), 2)
     return {
         RATING: {"label": LABELS[RATING], "goal": rating, "last_quarter": last[RATING]},
         FILL: {"label": LABELS[FILL], "goal": fill, "last_quarter": last[FILL]},
@@ -95,7 +96,7 @@ def current(db: Session, fed: GameFederationDB, today: str) -> Optional[OwnerTar
     return row
 
 
-def _actuals(db: Session, fed: GameFederationDB, row: OwnerTargetDB, through: str) -> Dict[str, dict]:
+def _actuals(db: Session, fed: GameFederationDB, row: OwnerTargetDB, through: str) -> Dict[str, Any]:
     end = min(through, row.ends_on)
     shows = _shows(db, fed.id, row.starts_on, end)
     avg = _averages(shows)

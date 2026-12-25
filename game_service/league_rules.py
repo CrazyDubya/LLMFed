@@ -148,7 +148,7 @@ def _fed_name(db: Session, federation_id: str) -> str:
 def check(db: Session, world: Optional[WorldDB], federation_id: Optional[str], *,
           add_wrestlers: int = 0, add_salary: float = 0.0) -> None:
     """Refuse a move that would break the rules for this promotion. Moves that only help pass."""
-    if not applies(db, world, federation_id):
+    if federation_id is None or not applies(db, world, federation_id):
         return
     r = rules(world)
     count, payroll = standing(db, federation_id)
@@ -201,7 +201,7 @@ def check_deal(db: Session, world: WorldDB, kind: str, proposer_id: str, partner
     changes: Dict[str, List[float]] = {proposer_id: [0, 0.0], partner_id: [0, 0.0]}
     if kind == "loan":
         salary = float(terms.get("salary_weekly") or 0)
-        borrower, lender = terms.get("borrower_federation_id"), terms.get("lender_federation_id")
+        borrower, lender = str(terms.get("borrower_federation_id")), str(terms.get("lender_federation_id"))
         changes[borrower] = [1, salary]
         changes[lender] = [-1, -salary]
     else:
