@@ -1710,7 +1710,7 @@ class WorldTicker:
         voted = season_service.announce(self.db, self.world, game_date)
         voted_categories = {a.category for a in voted}
         awards = season_service.award_lines(voted)
-        if "wrestler" in voted_categories:
+        if voted_categories & {"wrestler", "wrestler_men", "wrestler_women"}:
             wrestler_of_year = None
         if "show" in voted_categories:
             best_show = None
