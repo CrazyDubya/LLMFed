@@ -1,0 +1,1 @@
+- **Re-voice an old show.** A past show whose matches were called from stock lines can be called again by the AI booth. It says what it will cost first, works one match at a time, and never changes a result.

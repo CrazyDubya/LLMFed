@@ -1978,6 +1978,13 @@ export interface MatchCommentary {
   generated_date: string | null;
 }
 
+export interface RevoiceView {
+  matches: { match_id: string; title: string; state: 'written' | 'ready' | 'gone' }[];
+  ready: number;
+  blocked: string | null;
+  price_usd: number;
+}
+
 export interface PlayByPlayResponse {
   spots?: Record<string, unknown>[];
   commentary?: MatchCommentary | null;
@@ -3522,6 +3529,12 @@ export const api = {
     request<SubjectFollows>(
       `/worlds/${encodeURIComponent(worldId)}/follows/${subject.kind}/${encodeURIComponent(subject.id)}`,
       { method: following ? 'PUT' : 'DELETE' }),
+
+  getRevoice: (showId: string, signal?: AbortSignal) =>
+    request<RevoiceView>(`/shows/${encodeURIComponent(showId)}/revoice`, { signal }),
+
+  revoiceMatch: (showId: string, matchId: string) =>
+    request<RevoiceView>(`/shows/${encodeURIComponent(showId)}/revoice/${encodeURIComponent(matchId)}`, { method: 'POST' }),
 
   getMyManager: (worldId: string, signal?: AbortSignal) =>
     request<MyManager>(`/worlds/${encodeURIComponent(worldId)}/my-manager`, { signal }),

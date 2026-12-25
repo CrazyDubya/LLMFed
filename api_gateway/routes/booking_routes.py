@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_write_access
+from api_gateway.dependencies import require_host_if_shared, require_world_write_access
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     ShowBookingRequest, ShowResponse, ShowSegmentResponse, ShowCardResponse,
@@ -16,7 +16,7 @@ from models.game_schemas import (
 from models.game_models import (
     GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB, WorldDB,
 )
-from game_service import referee_service
+from game_service import llm_policy, referee_service, revoice_service
 from game_service import brand_service, clash_service, clause_service, commentary_service, promoter_deal_service
 from game_service import feud_story, interference_service, kickoff_service, stakes_service, unification_service
 from game_service.world_service import get_venue_markets, lock_world_for_tick, require_federation_owner
@@ -554,3 +554,43 @@ def api_get_play_by_play(
         "order": (match.notes or {}).get("order"),
         "highlights_kept": bool((match.notes or {}).get("highlights_only")),
     }
+
+
+# ---------------------------------------------------------------------------
+# Re-voice an old show
+# ---------------------------------------------------------------------------
+
+def _revoice_world(db: Session, user: TokenData, show: ShowDB) -> WorldDB:
+    """Whoever runs the promotion spends the budget; for an AI promotion, the host in a shared world."""
+    fed = db.get(GameFederationDB, show.federation_id)
+    played = fed is not None and fed.is_npc is False
+    require_world_write_access(db, user, show.world_id, show.federation_id if played else None)
+    if not played:
+        require_host_if_shared(db, user, show.world_id, "spend AI budget on another promotion's show")
+    return db.get(WorldDB, show.world_id)
+
+
+@router.get("/shows/{show_id}/revoice")
+def api_revoice_view(show_id: str, current_user: TokenData = Depends(get_current_user),
+                     db: Session = Depends(get_db_sync)):
+    """Which of a past show's matches the AI booth could call properly, and about what it costs."""
+    show = _get_show_or_404(db, show_id)
+    world = _revoice_world(db, current_user, show)
+    with llm_policy.world_scope(db, world):
+        return revoice_service.view(db, world, show)
+
+
+@router.post("/shows/{show_id}/revoice/{match_id}")
+def api_revoice(show_id: str, match_id: str, current_user: TokenData = Depends(get_current_user),
+                db: Session = Depends(get_db_sync)):
+    """Have the AI booth call one match again. Results don't change."""
+    show = _get_show_or_404(db, show_id)
+    world = _revoice_world(db, current_user, show)
+    try:
+        with llm_policy.world_scope(db, world):
+            result = revoice_service.revoice(db, world, show, match_id)
+    except revoice_service.RevoiceError as e:
+        db.commit()  # a call that came back unusable still cost money, and the ledger says so
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    db.commit()
+    return result
