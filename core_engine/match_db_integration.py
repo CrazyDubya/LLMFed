@@ -115,7 +115,8 @@ def simulate_match_from_db(
 
     interference_map = getattr(match, "_manager_interference", {})
 
-    from game_service import ring_service
+    from game_service import moveset_service, ring_service
+    changed_moves = moveset_service.chosen(db, match.world_id)
     ring_mods = ring_service.multipliers(getattr(match, "_ring", None))  # the ring the show put up
 
     # Build participant states with morale modifier
@@ -181,6 +182,7 @@ def simulate_match_from_db(
             pronouns=PRONOUNS.get(getattr(wrestler, "gender", None) or "male", "he/him"),
             weight_kg=wrestler.weight_kg or 100,
             height_cm=wrestler.height_cm or 185,
+            moves=moveset_service.of(wrestler.id, stats, changed_moves),
         )
         for name, times in ring_mods.items():
             state.stats[name] = int(state.stats[name] * times)

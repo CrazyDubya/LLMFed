@@ -802,6 +802,15 @@ export interface MentorshipRequest {
   protege_id: string;
 }
 
+export interface Move {
+  move: string;
+  name?: string | null;
+}
+
+export interface Moves {
+  moves?: Move[] | null;
+}
+
 export interface NarrativeLogResponse {
   id: number;
   game_date: string;

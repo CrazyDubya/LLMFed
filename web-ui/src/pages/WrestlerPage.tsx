@@ -4,6 +4,7 @@ import { build } from '../utils/build';
 import { api, type WrestlerPageRecord } from '../api/client';
 import WrestlerLink from '../components/WrestlerLink';
 import Face from '../components/Face';
+import MovesetPanel from '../components/MovesetPanel';
 import FollowButton from '../components/FollowButton';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
@@ -83,6 +84,8 @@ export default function WrestlerPage() {
             </p>
           )}
         </header>
+
+        <MovesetPanel wrestlerId={page.wrestler_id} />
 
         <section aria-label="Record">
           <h2 className="text-sm font-semibold text-gray-300 mb-1">Record</h2>
