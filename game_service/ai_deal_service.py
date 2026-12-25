@@ -101,6 +101,12 @@ def margin(style: str, regard: int) -> float:
     return max(0.0, MARGIN[style] - REGARD_SWING * regard / 100)
 
 
+def _want(style: str, regard: int, player: GameFederationDB) -> float:
+    """The margin they want from this player, whose own reputation counts too."""
+    from game_service import promoter_persona_service
+    return max(0.0, margin(style, regard) + promoter_persona_service.deal_margin(player))
+
+
 # -- what a wrestler is worth ----------------------------------------------------------
 
 def _market_salary(wrestler: GameWrestlerDB, stats: Optional[WrestlerStatsDB]) -> int:
@@ -191,7 +197,7 @@ def weigh(db: Session, world: WorldDB, deal: PromoterDealDB, ai: GameFederationD
         return "no", "sore", None
     if _refusals(db, world, ai.id, player.id, deal.id) >= PATIENCE:
         return "no", "enough", None
-    want = margin(style, regard)
+    want = _want(style, regard, player)
     terms = dict(deal.terms or {})
     look = Appraiser(db, world, style)
     roster = _roster(db, ai.id)
@@ -292,7 +298,7 @@ def warm(db: Session, world: WorldDB, ai: GameFederationDB, player: GameFederati
 def _offer(db: Session, world: WorldDB, player: GameFederationDB, ai: GameFederationDB) -> Optional[PromoterDealDB]:
     """An AI promotion asks to borrow, or trade for, one of the player's better wrestlers."""
     style, regard = _style(db, ai), _regard(db, ai, player.id)
-    want = margin(style, regard)
+    want = _want(style, regard, player)
     yours = deals.dealable(db, world, player.id)
     ranked = [w.id for w in _roster(db, player.id)]
     top = [y for y in yours if y["wrestler_id"] in set(ranked[:max(3, len(ranked) // 2)])]

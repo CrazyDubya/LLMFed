@@ -816,6 +816,11 @@ export interface PPVCalendarEdit {
   scheduled_date: string;
 }
 
+export interface PersonaChoice {
+  style: 'shark' | 'old_school' | 'showman' | 'upstart';
+  name?: string | null;
+}
+
 export interface PickRequest {
   wrestler_id: string;
 }
