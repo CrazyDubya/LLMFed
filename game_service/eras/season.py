@@ -419,7 +419,12 @@ def wrestle(x: Season, h: House, roster: List[Person], pair: Optional[tuple]) ->
     pool = featured if len(featured) > 3 else fit
     total, best, best_say = 0.0, -1.0, ""
     for i in range(BIG_MATCHES):
-        a, b = cards[i] if i < len(cards) else rng.sample(pool, 2)
+        if i < len(cards):
+            a, b = cards[i]
+        else:
+            a = rng.choice(pool)
+            others = [p for p in pool if p is not a]
+            b = rng.choice([p for p in others if (p.gender == "female") == (a.gender == "female")] or others)
         work = (a.skill + b.skill) / 200 * (0.45 + contest * 0.55) + (a.mic + b.mic) / 200 * (0.55 - contest * 0.55)
         score = 0.7 + work * 3.6 + lift + (0.35 if i < len(cards) else 0) + rng.gauss(0, 0.35) - (a.wear + b.wear) / 420
         score = max(0.2, min(5.0, score))

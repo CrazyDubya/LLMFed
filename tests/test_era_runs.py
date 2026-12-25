@@ -182,6 +182,26 @@ def test_coming_back_to_a_full_world_that_plays(db):  # noqa: F811
     assert longer.began == 2146 and longer.year == 2186
 
 
+def test_an_open_belt_goes_where_its_champion_is(db):  # noqa: F811
+    world = _world(db)
+    run = runs.create(db, world, "ann", 5)
+    moment = db.query(EraMomentDB).filter_by(run_id=run.id, is_now=1).one()
+    state = from_dict(moment.state)
+    for t in state.titles:
+        t.division = "open"
+        t.holder = next((p.id for p in state.people if p.house == t.house and p.gender == "female"), None)
+    moment.state = to_dict(state)
+    db.commit()
+    back = bridge.to_world(db, run, moment, world, "ann", "Belts")["world"]
+    db.commit()
+    people = {w.id: w.gender for w in db.query(GameWrestlerDB).filter_by(world_id=back.id)}
+    held = [(c.division, people[c.current_holder_id]) for c in db.query(ChampionshipDB).filter_by(world_id=back.id) if c.current_holder_id]
+    assert held and set(held) == {("women", "female")}
+    for fed in db.query(GameFederationDB).filter_by(world_id=back.id):
+        assert {"men", "women"} <= {c.division for c in db.query(ChampionshipDB).filter_by(federation_id=fed.id)}
+    WorldTicker(db, back.id).tick(10)
+
+
 def test_a_far_off_year_gets_a_calendar_the_game_can_keep(db):  # noqa: F811
     world = _world(db)
     run = runs.create(db, world, "ann", 5)

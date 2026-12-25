@@ -244,7 +244,8 @@ def test_a_child_heir_gets_a_regent_until_grown():
     assert any(h["why"] == "came of age" for p in _pages(pages, "season") for h in p["handovers"])
 
 
-def test_no_heir_is_a_choice_of_its_own():
+def test_no_heir_is_a_choice_of_its_own(monkeypatch):
+    monkeypatch.setattr(succession, "raise_heirs", lambda x, h: None)
     state, house = _dying()
     house.heirs = []
     page = _run(state, 1)[0]

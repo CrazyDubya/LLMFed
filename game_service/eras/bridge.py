@@ -315,12 +315,17 @@ def _build(db: Session, world: WorldDB, state: State, today: str, seats: Dict[in
             db.add(ContractDB(world_id=world.id, wrestler_id=w.id, federation_id=feds[p.house].id, status="active",
                               salary_weekly=round(max(400.0, min(20_000.0, p.pay * 1000 / 52)), 2), start_date=today, end_date=ends.isoformat(),
                               is_exclusive=True))
+    covered: Dict[int, set] = {}
     for t in state.titles:
         if t.house not in feds:
             continue
         holder = people.get(t.holder)
-        c = ChampionshipDB(world_id=world.id, federation_id=feds[t.house].id, name=t.name[:100], prestige=round(t.prestige),
-                           division=t.division if t.division != "open" or mixed else divisions.MEN,
+        division = t.division
+        if division == "open" and not mixed:
+            # This world keeps the divisions apart, so an open belt goes to whichever its champion is in.
+            division = divisions.WOMEN if holder is not None and holder.gender == divisions.FEMALE else divisions.MEN
+        covered.setdefault(t.house, set()).add(division)
+        c = ChampionshipDB(world_id=world.id, federation_id=feds[t.house].id, name=t.name[:100], prestige=round(t.prestige), division=division,
                            current_holder_id=holder.id if holder is not None else None,
                            current_reign_start=(day - timedelta(days=60 + 365 * min(5, max(0, state.year - 1 - t.since)))).isoformat() if holder else None)
         db.add(c)
@@ -328,10 +333,8 @@ def _build(db: Session, world: WorldDB, state: State, today: str, seats: Dict[in
         origin["titles"][c.id] = t.id
     for fed_id in feds:
         # A belt for the division a house has nobody crowned in yet.
-        mine = [t for t in state.titles if t.house == fed_id]
         for division, label in ((divisions.OPEN if mixed else divisions.MEN, "World"), (divisions.WOMEN, "Women's")):
-            covers = any(t.division in (division, "open") for t in mine) if division != divisions.WOMEN else any(t.division == "women" for t in mine)
-            if not covers:
+            if division not in covered.get(fed_id, ()):
                 db.add(ChampionshipDB(world_id=world.id, federation_id=feds[fed_id].id, name=f"{feds[fed_id].short_name} {label} Championship",
                                       prestige=20, division=division))
     _hall(db, world, state, today, taken)
