@@ -497,9 +497,15 @@ def api_get_match(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Get match result details."""
+    """Get match result details. Before the match runs, only its bookers see the planned finish."""
     match = _get_match_or_404(db, match_id)
-    return MatchResultResponse.model_validate(match)
+    result = MatchResultResponse.model_validate(match)
+    if not match.is_completed:
+        show = db.query(ShowDB).join(ShowSegmentDB, ShowSegmentDB.show_id == ShowDB.id).filter(
+            ShowSegmentDB.match_id == match.id).first()
+        if show is None or not _can_book(db, current_user.user_id, show):
+            result.winner_id = result.finish_type = result.finish_description = None
+    return result
 
 
 # ---------------------------------------------------------------------------
