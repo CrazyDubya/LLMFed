@@ -967,6 +967,8 @@ class WorldTicker:
 
     def _process_morale(self, game_date: str):
         """Weekly (Mondays): morale moves with streaks, booking and pay."""
+        from game_service import career_asks
+
         if get_day_of_week(game_date) != MONDAY:
             return
         wrestlers = [
@@ -993,14 +995,16 @@ class WorldTicker:
             if change:
                 w.morale = max(0, min(100, w.morale + change))
 
-            # Very low morale: wrestler may request release
-            if w.morale < 20 and w.is_npc and random.random() < RELEASE_REQUEST_CHANCE:
-                self._log_event(
-                    "release_request",
-                    f"{w.name} has requested their release (morale: {w.morale})",
-                    [w.id], importance=7,
-                )
-                self.events.append(f"{w.name} requests release!")
+            # Rock bottom: they ask the booker for their release, in the Locker Room.
+            if contract and w.morale < 20 and w.is_npc and random.random() < RELEASE_REQUEST_CHANCE:
+                ask = career_asks.ask_for_release(self.db, self.world, w, contract, game_date)
+                if ask is not None:
+                    self._log_event(
+                        "release_request",
+                        f"{w.name} has requested their release",
+                        [w.id, ask.federation_id], importance=7,
+                    )
+                    self.events.append(f"{w.name} requests release!")
 
     def _days_between(self, date1: str, date2: str) -> int:
         """Calculate days between two YYYY-MM-DD strings."""
