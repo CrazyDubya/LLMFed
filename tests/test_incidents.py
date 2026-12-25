@@ -252,7 +252,8 @@ def test_a_refusal_keeps_them_apart_until_its_settled(db):
 
 
 def test_left_a_week_it_is_ignored_and_the_room_notices(db, monkeypatch):
-    monkeypatch.setattr(incidents, "daily_chance", lambda roster: 0)  # nothing new breaks out in the same week
+    # The day may also bring new trouble, which moves morale by itself; this is about the old one.
+    monkeypatch.setattr(incidents, "roll", lambda *_: None)
     _roster(db, "home", 3)
     row = _incident(db, on="2026-03-20")
     feed = Feed()

@@ -20,7 +20,6 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from agent_service.database import get_db_sync
 from api_gateway.main import app
@@ -184,8 +183,11 @@ class World:
 
 
 @pytest.fixture(scope="module")
-def world():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+def world(tmp_path_factory):
+    # A file, so each session has its own connection as in the real app. In memory they'd share one,
+    # and a request closing its session would undo half of a day that's advancing in the background.
+    path = tmp_path_factory.mktemp("routes") / "worlds.db"
+    engine = create_engine(f"sqlite:///{path}", connect_args={"check_same_thread": False, "timeout": 60})
     Base.metadata.create_all(engine)
     sessions = sessionmaker(bind=engine, autoflush=False)
     with sessions.begin() as db:
