@@ -212,6 +212,15 @@ def open_early(db: Session, contract: ContractDB, wrestler: GameWrestlerDB, game
 def process_renewals(db: Session, world: WorldDB, game_date: str,
                      log_event: Callable, private_event: Callable) -> None:
     """Close talks whose contract ran out, then open talks for contracts entering the window."""
+    # Someone who retired or signed elsewhere in the middle of talks has nothing left to talk about. Left open,
+    # one such talk would stop everyone's renewals until its deadline.
+    for renewal in db.query(ContractRenewalDB).join(ContractDB, ContractDB.id == ContractRenewalDB.contract_id).filter(
+        ContractRenewalDB.world_id == world.id,
+        ContractRenewalDB.status.in_(OPEN),
+        ContractDB.status != "active",
+    ).order_by(ContractRenewalDB.id).all():
+        _close(renewal, "lapsed", game_date, "The contract ended before the talks did.")
+
     for renewal in db.query(ContractRenewalDB).filter(
         ContractRenewalDB.world_id == world.id,
         ContractRenewalDB.status.in_(OPEN),
