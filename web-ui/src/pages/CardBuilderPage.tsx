@@ -614,6 +614,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 {canDraft && (
                   <DraftCardPanel
                     showId={showId}
+                    roster={roster}
                     onBooked={card => {
                       setShow(card.show);
                       setSegments(card.segments);
