@@ -14,18 +14,15 @@ seeded once per module; the promoter's destructive calls run last.
 from __future__ import annotations
 
 import re
-import time
 from typing import Any, Dict, List, Tuple
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from agent_service.database import get_db_sync
 from api_gateway.main import app
-from api_gateway.routes import era_routes
 from api_gateway.security import TokenData, get_current_user
 from game_service import advance_jobs
 from game_service.eras import runs as era_runs
@@ -169,8 +166,11 @@ class World:
 
 
 @pytest.fixture(scope="module")
-def world():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+def world(tmp_path_factory):
+    # A file, so each session has its own connection as in the real app. In memory they'd share one,
+    # and a request closing its session would undo half of a day that's advancing in the background.
+    path = tmp_path_factory.mktemp("routes") / "worlds.db"
+    engine = create_engine(f"sqlite:///{path}", connect_args={"check_same_thread": False, "timeout": 60})
     Base.metadata.create_all(engine)
     sessions = sessionmaker(bind=engine, autoflush=False)
     with sessions.begin() as db:
@@ -550,10 +550,6 @@ def test_the_worlds_own_promoter_gets_past_the_door(world, method, path):
     job = advance_jobs.current(world.ids["world_id"])
     if job is not None:
         assert job.finished.wait(60)
-    # So does a long run.
-    end = time.time() + 60
-    while era_routes._playing and time.time() < end:
-        time.sleep(0.05)
     assert response.status_code < 500, f"{method} {path}: {response.status_code} {response.text[:300]}"
     assert response.status_code not in (401, 404, 422), (
         f"{method} {path} gave the promoter {response.status_code}: {response.text[:300]}")
