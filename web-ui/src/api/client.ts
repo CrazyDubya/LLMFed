@@ -5050,6 +5050,8 @@ export interface CardDraft {
   builds_to: string | null;
   /** Orders that couldn't be followed, in words. */
   missed_orders?: string[];
+  /** What was changed, or will be paid, to keep the region's commission happy. */
+  notes?: string[];
 }
 
 export interface DraftOrders {

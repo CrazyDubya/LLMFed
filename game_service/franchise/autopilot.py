@@ -781,7 +781,7 @@ def show_day(fed: GameFederationDB) -> int:
 
 def schedule_week(d: Desk) -> None:
     """Put this week's TV on the calendar, unless the owner already has something on."""
-    from game_service import brand_service, show_service
+    from game_service import brand_service, commission_service, pact_service, show_service
     from game_service.world_service import VENUES
     from game_service.ppv_calendar_service import get_next_ppv
     if brand_service.brands(d.db, d.fed.id):
@@ -793,6 +793,8 @@ def schedule_week(d: Desk) -> None:
     if len(fit) < 2 or (not divisions.intergender(d.world) and max(fit.count(g) for g in set(fit)) < 2):
         return  # nobody to put against anybody
     for night, brand in nights:
+        if pact_service.is_dark(d.db, d.fed.id, night):
+            continue  # a lost bet: no TV that week
         near = [ledger.after(night, n) for n in range(-3, 4)] if brand is None else [night]
         clash = d.db.query(ShowDB.id).filter(
             ShowDB.federation_id == d.fed.id, ShowDB.game_date.in_(near), ShowDB.is_canceled.is_(False),
@@ -800,7 +802,8 @@ def schedule_week(d: Desk) -> None:
         if clash or d.db.query(PPVEventDB.id).filter(PPVEventDB.federation_id == d.fed.id,
                                                      PPVEventDB.scheduled_date == night).first():
             continue
-        region = d.fed.home_region if d.fed.home_region in VENUES else "Northeast"
+        region = commission_service.licensed_region(
+            d.db, d.fed, d.fed.home_region if d.fed.home_region in VENUES else "Northeast", d.today)
         fill = _fill(d.fed)
         options, budget = [], max(d.fed.budget or 0, 30_000.0)
         for tier, (capacity, rent, net) in show_nets(d.fed).items():

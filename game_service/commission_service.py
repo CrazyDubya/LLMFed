@@ -12,7 +12,8 @@ rules, so it isn't punished for them. State is one note per world.
 from __future__ import annotations
 
 from datetime import date, timedelta
-from typing import Any, Dict, List, Optional
+from types import SimpleNamespace
+from typing import Any, Dict, Iterable, List, Optional, Set
 
 from sqlalchemy.orm import Session
 
@@ -65,6 +66,81 @@ def _matches(db: Session, show_id: str) -> List[MatchDB]:
         ShowSegmentDB.show_id == show_id).order_by(ShowSegmentDB.position).all()
 
 
+def _tired(db: Session, show: ShowDB, people: Iterable[str]) -> Set[str]:
+    """Which of them wrestle on another show too soon before this one."""
+    return {w for (w,) in db.query(MatchParticipantDB.wrestler_id).join(
+        ShowSegmentDB, ShowSegmentDB.match_id == MatchParticipantDB.match_id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).filter(
+        MatchParticipantDB.wrestler_id.in_(set(people)), MatchParticipantDB.role == "competitor", ShowDB.id != show.id,
+        ShowDB.is_canceled.is_(False), ShowDB.game_date <= show.game_date,
+        ShowDB.game_date > _after(show.game_date, -REST_DAYS)).distinct()}
+
+
+def suit(db: Session, show: ShowDB, entries: List[Dict[str, Any]]) -> List[str]:
+    """Change a suggested card so it keeps the rules where the show is, and say what changed.
+
+    A match a wrestler was promised, and the briefcase match, stay as they are: those are the promoter's to weigh up.
+    """
+    fed = db.get(GameFederationDB, show.federation_id)
+    if fed is None or fed.is_npc:
+        return []
+    region = crowd_memory_service.market_of(show, fed)
+    rules, notes = BY_REGION.get(region or "", ()), []
+    matches = [e for e in entries if e["kind"] == "match"]
+
+    def kept(entry: Dict[str, Any]) -> bool:
+        return bool(entry.get("request_id")) or "briefcase" in (entry.get("stipulation") or "").lower()
+
+    def hardcore(entry: Dict[str, Any]) -> bool:
+        return business_office._is_hardcore(SimpleNamespace(match_type=entry["match_type"], stipulation=entry["stipulation"]))
+
+    if "hardcore" in rules:
+        rough = [e for e in matches if hardcore(e)]
+        for e in (e for e in rough if not kept(e)):
+            e.update(stipulation=None, planned_finish="pinfall", match_type={
+                2: "singles", 3: "triple_threat", 4: "fatal_four_way"}.get(len(e["participants"]), e["match_type"]))
+        if any(not kept(e) for e in rough):
+            notes.append(f"No hardcore matches: the {region} doesn't allow them.")
+        if any(kept(e) for e in rough):
+            notes.append(f"One match here breaks the {region}'s ban on hardcore matches, and that's a fine.")
+    drop = []
+    if "rest" in rules:
+        tired = _tired(db, show, (p["id"] for e in matches for p in e["participants"]))
+        drop = [e for e in matches if tired & {p["id"] for p in e["participants"]} and not kept(e) and not e["is_title_match"]]
+        if len(matches) - len(drop) < 1:
+            drop = []
+        elif drop:
+            notes.append(f"Left off whoever wrestled in the last {REST_DAYS} days, as the {region} asks.")
+    if "limit" in rules:
+        left = [e for e in matches if e not in drop]
+        spare = [e for e in left[:-1] if not kept(e) and not e["is_title_match"]][:max(0, len(left) - MOST_MATCHES)]
+        if spare:
+            drop += spare
+            notes.append(f"Kept to {MOST_MATCHES} matches, the most the {region} allows.")
+    entries[:] = [e for e in entries if not any(e is d for d in drop)]
+    if "doctor" in rules and not has_doctor(db, show):
+        notes.append(f"Booking this also hires a ringside doctor for ${DOCTOR_COST:,}, as the {region} asks.")
+    return notes
+
+
+def has_doctor(db: Session, show: ShowDB) -> bool:
+    return show.id in _note(db, show.world_id)["doctors"]
+
+
+def hire_if_asked(db: Session, show: ShowDB) -> None:
+    """Hire the doctor a suggested card said it would, where the region wants one."""
+    fed = db.get(GameFederationDB, show.federation_id)
+    if fed is not None and not fed.is_npc and "doctor" in BY_REGION.get(crowd_memory_service.market_of(show, fed) or "", ()) \
+            and not has_doctor(db, show):
+        hire_doctor(db, show, True)
+
+
+def licensed_region(db: Session, fed: GameFederationDB, first: str, today: str) -> str:
+    """``first`` if the promotion may run there, or the most easygoing region where it may."""
+    note = _note(db, fed.world_id)
+    order = [first, *sorted(BY_REGION, key=lambda r: (len(BY_REGION[r]), r))]
+    return next((r for r in order if not _banned_until(_file(note, fed.id, r), today)), first)
+
+
 def broken(db: Session, show: ShowDB, region: Optional[str], doctor: bool) -> Dict[str, str]:
     """Which rules this card breaks, each with who or what does it."""
     rules = BY_REGION.get(region or "", ())
@@ -81,12 +157,9 @@ def broken(db: Session, show: ShowDB, region: Optional[str], doctor: bool) -> Di
     if "rest" in rules and matches:
         here = {w for (w,) in db.query(MatchParticipantDB.wrestler_id).filter(
             MatchParticipantDB.match_id.in_([m.id for m in matches]), MatchParticipantDB.role == "competitor")}
-        tired = db.query(GameWrestlerDB.name).join(MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id).join(
-            ShowSegmentDB, ShowSegmentDB.match_id == MatchParticipantDB.match_id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id).filter(
-            GameWrestlerDB.id.in_(here), MatchParticipantDB.role == "competitor", ShowDB.id != show.id, ShowDB.is_canceled.is_(False),
-            ShowDB.game_date <= show.game_date, ShowDB.game_date > _after(show.game_date, -REST_DAYS)).distinct().order_by(GameWrestlerDB.name)
-        names = [n for (n,) in tired]
-        if names:
+        tired = _tired(db, show, here)
+        if tired:
+            names = [n for (n,) in db.query(GameWrestlerDB.name).filter(GameWrestlerDB.id.in_(tired)).order_by(GameWrestlerDB.name)]
             out["rest"] = f"Working too soon: {', '.join(names)}."
     return out
 

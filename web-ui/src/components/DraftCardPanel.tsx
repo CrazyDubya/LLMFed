@@ -144,6 +144,9 @@ export default function DraftCardPanel({ showId, roster = [], onBooked }: DraftC
           {(draft.missed_orders ?? []).map(line => (
             <p key={line} className="mt-2 text-sm text-amber-300">{line}</p>
           ))}
+          {(draft.notes ?? []).map(line => (
+            <p key={line} className="mt-2 text-sm text-gray-300">{line}</p>
+          ))}
           {draft.left_out.length > 0 && (
             <p className="mt-2 text-sm text-gray-400">
               Left off: {draft.left_out.map(w => `${w.name} (${w.why.toLowerCase()})`).join(', ')}

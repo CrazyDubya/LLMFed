@@ -13,6 +13,7 @@ const draft: CardDraft = {
   show_id: 'show',
   builds_to: 'Spring Slam',
   left_out: [{ id: 'hawk', name: 'Hawk', why: 'Injured' }],
+  notes: ['Booking this also hires a ringside doctor for $1,500, as the Northeast asks.'],
   segments: [
     {
       kind: 'match', reason: 'Dash asked for this match and you granted it.',

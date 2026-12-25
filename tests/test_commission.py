@@ -116,3 +116,40 @@ def test_the_routes(small_api):
     assert small_api.put("/shows/tv/commission", {"doctor": True})["rules"][0]["broken"] is None
     small_api.post("/shows/tv/commission/licence", status=409)
     small_api.get("/shows/none/commission", status=404)
+
+
+def _entry(*people, match_type="singles", stipulation=None, title=False, request=None):
+    return {"kind": "match", "participants": [{"id": p, "name": p} for p in people], "match_type": match_type,
+            "stipulation": stipulation, "is_title_match": title, "planned_finish": "pinfall", "request_id": request}
+
+
+def test_a_suggested_card_keeps_the_rules(road):
+    show = road.show("tv", "war", day="2026-03-02", region="Northeast")
+    rough = _entry("w0", "w1", stipulation="Street Fight")
+    ladder = _entry("w0", "w1", "w2", match_type="ladder")
+    promised = _entry("w2", "w3", stipulation="No DQ", request="r1")
+    said = commission.suit(road.db, show, card := [rough, ladder, promised])
+    assert len(card) == 3 and rough["stipulation"] is None and ladder["match_type"] == "triple_threat"
+    assert promised["stipulation"] == "No DQ"
+    assert ["No hardcore" in said[0], "that's a fine" in said[1], "$1,500" in said[2]] == [True] * 3
+    commission.hire_if_asked(road.db, show)
+    assert commission.has_doctor(road.db, show) and len(commission.suit(road.db, show, [_entry("w0", "w1")])) == 0
+
+    road.match("y", [], ["w0", "w1"], show=_card(road, "yesterday", "Midwest", matches=()).id, position=1, is_completed=False)
+    soon = road.show("soon", "war", day="2026-03-03", region="Midwest")
+    commission.suit(road.db, soon, card := [_entry("w0", "w2"), _entry("w2", "w3"), _entry("w1", "w3", title=True)])
+    assert [e["participants"][0]["id"] for e in card] == ["w2", "w1"]
+    long = road.show("long", "war", day="2026-03-20", region="Southwest")
+    commission.suit(road.db, long, card := [_entry("w0", "w1", title=n == 0) for n in range(9)])
+    assert len(card) == commission.MOST_MATCHES and card[0]["is_title_match"]
+    ai = road.show("npc", "ai", day="2026-03-20", region="Northeast")
+    assert commission.suit(road.db, ai, [_entry("w0", "w1", stipulation="No DQ")]) == []
+
+
+def test_somewhere_else_to_run_while_the_licence_is_gone(road):
+    assert commission.licensed_region(road.db, road.war, "Northeast", "2026-03-20") == "Northeast"
+    note = commission._note(road.db, "w")
+    commission._put(note, "war", "Northeast", {"warned": True, "strikes": [], "banned_on": "2026-03-10"})
+    commission.world_notes.save(road.db, "w", commission.KEY, note)
+    assert commission.licensed_region(road.db, road.war, "Northeast", "2026-03-20") == "Southeast"
+    assert commission.licensed_region(road.db, road.war, "Northeast", "2026-05-10") == "Northeast"

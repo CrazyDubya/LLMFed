@@ -249,11 +249,14 @@ def draft(db: Session, show: ShowDB, orders: Optional[draft_orders.Orders] = Non
         else:
             entry.update({"wrestler_id": it["wrestler_id"], "wrestler_name": names.get(it["wrestler_id"], "Unknown")})
         out.append(entry)
+    from game_service import commission_service
+    notes = commission_service.suit(db, show, out)
     missed = _follow_orders(db, show, out, orders) if orders else []
     return {
         "show_id": show.id,
         "segments": out,
         "missed_orders": missed,
+        "notes": notes,
         "left_out": _left_out(db, show.federation_id),
         "builds_to": next_ppv.name if next_ppv is not None else None,
     }
@@ -292,6 +295,8 @@ def book(db: Session, show: ShowDB, segments: List[dict]) -> List[ShowSegmentDB]
         raise
     except ValueError as exc:
         raise DraftError(str(exc)) from exc
+    from game_service import commission_service
+    commission_service.hire_if_asked(db, show)
     return booked
 
 
