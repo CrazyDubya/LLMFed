@@ -10,6 +10,7 @@ import logging
 from sqlalchemy import cast, String
 from sqlalchemy.orm import Session
 
+from core_engine import match_rules
 from models.game_models import (
     MatchDB, MatchParticipantDB, GameWrestlerDB, WrestlerStatsDB,
     ChampionshipDB, ChampionshipHistoryDB, WrestlerHistoryDB,
@@ -133,7 +134,7 @@ def process_match_aftermath(
     db: Session, match: MatchDB, game_date: str, *, alignment_turns: list[GameNarrativeLogDB] | None = None,
 ) -> GameNarrativeLogDB | None:
     """Process all consequences of a completed match and return its title-change event, if any."""
-    if not match.is_completed or not match.winner_id:
+    if not match.is_completed:
         return
 
     participants = db.query(MatchParticipantDB).filter(
@@ -142,6 +143,10 @@ def process_match_aftermath(
     ).all()
 
     if len(participants) < 2:
+        return
+
+    if not match.winner_id:
+        _process_draw(db, match, participants, game_date)
         return
 
     winners = [p for p in participants if p.is_winner]
@@ -200,6 +205,31 @@ def process_match_aftermath(
     # that refresh() or re-query these rows before the caller commits.
     db.flush()
     return title_change
+
+
+def _process_draw(db: Session, match: MatchDB, participants: list, game_date: str) -> None:
+    """Nobody won, but they did wrestle: the ring rust, history and chemistry of any other match.
+
+    A draw ends a winning or a losing run, moves nobody's popularity, and
+    leaves a title where it was. Botches and refusals still have consequences.
+    """
+    rating = match.match_rating or 0
+    for p in participants:
+        w = _get_wrestler(db, p.wrestler_id)
+        if not w:
+            continue
+        w.last_booked_date = game_date
+        w.win_streak = 0
+        db.add(WrestlerHistoryDB(
+            wrestler_id=p.wrestler_id, game_date=game_date, event_type="match_draw",
+            description=f"Fought to a draw ({rating:.1f} stars)",
+            details={"match_id": match.id, "rating": match.match_rating, "finish": match.finish_type},
+        ))
+    _update_relationships(db, match, participants, game_date)
+    _post_match_lifecycle(db, match, participants, game_date)
+    _process_botch_consequences(db, match, game_date)
+    _process_shoot_consequences(db, match, game_date)
+    db.flush()
 
 
 def belt_is_safe(match: MatchDB) -> bool:
@@ -483,8 +513,8 @@ def _update_relationships(db: Session, match: MatchDB,
 
 
 def _update_tag_team_records(db: Session, match: MatchDB, participants: list):
-    """Update tag team win/loss records if this was a tag match."""
-    if match.match_type != "tag_team":
+    """Update tag team win/loss records after any match fought side against side."""
+    if not (match_rules.wins_as_side(match.match_type) or match.match_type == "handicap"):
         return
 
     winners = {p.wrestler_id for p in participants if p.is_winner}
