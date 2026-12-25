@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
 import { api, ApiError, type User } from '../api/client';
+import { endHotSeat } from '../utils/hotSeat';
 
 type Session =
   | { status: 'signedOut'; token: null }
@@ -62,6 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = () => {
+    endHotSeat();
     localStorage.removeItem('token');
     setSession({ status: 'signedOut', token: null });
   };

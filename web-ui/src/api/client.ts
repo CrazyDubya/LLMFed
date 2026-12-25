@@ -3042,7 +3042,7 @@ async function requestJson<T>(path: string, options: RequestInit = {}): Promise<
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string> || {}),
   };
-  if (token) {
+  if (token && !headers['Authorization']) {
     headers['Authorization'] = `Bearer ${token}`;
   }
 
@@ -3128,8 +3128,8 @@ export const api = {
   getWorld: (worldId: string, signal?: AbortSignal) =>
     request<World>(`/worlds/${worldId}`, { signal }),
 
-  getMyPlayer: (worldId: string) =>
-    request<Player>(`/worlds/${worldId}/my-player`),
+  getMyPlayer: (worldId: string, asToken?: string) =>
+    request<Player>(`/worlds/${worldId}/my-player`, asToken ? { headers: { Authorization: `Bearer ${asToken}` } } : undefined),
 
   // Players
   createPlayer: (data: PlayerCreateData) =>
