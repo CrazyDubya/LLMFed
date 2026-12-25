@@ -176,6 +176,8 @@ def simulate_match_from_db(
             signature_moves=sig_moves,
             charisma_style=charisma_style,
             pronouns=PRONOUNS.get(getattr(wrestler, "gender", None) or "male", "he/him"),
+            weight_kg=wrestler.weight_kg or 100,
+            height_cm=wrestler.height_cm or 185,
         )
         participant_states.append(state)
 

@@ -1087,6 +1087,8 @@ export interface WrestlerPage {
   is_injured: boolean;
   finisher: string | null;
   signatures?: string[];
+  height_cm?: number | null;
+  weight_kg?: number | null;
   market_value?: { index: number; band: string; parts: { popularity: number; stars: number; age: number; demand: number } } | null;
   promo_craft?: { charisma: number; points: number; needed: number | null; cap: number } | null;
   is_hall_of_famer: boolean;
