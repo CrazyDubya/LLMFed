@@ -1,0 +1,1 @@
+- **Year-end awards by division:** the men and the women each have their own Wrestler of the Year and Rising Star, with their own nominees to vote on. Past years keep the shared awards they were given.
