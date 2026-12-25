@@ -2730,6 +2730,16 @@ export interface LeagueRules {
   roster_max: number;
   deadline: string | null;
   host_veto: boolean;
+  /** A star whose deal runs out goes to a sealed-bid night. */
+  sealed_bids?: boolean;
+}
+
+export interface SealedBids {
+  on: boolean; star: number; days: number;
+  weeks: { min: number; max: number; usual: number };
+  open: { wrestler_id: string; name: string; night: string; popularity: number | null; worth: number;
+    yours: { salary: number; weeks: number } | null }[];
+  past: { wrestler_id: string; name: string; date: string; bids: number; winner: string | null }[];
 }
 
 export interface LeagueTeam {
@@ -3581,6 +3591,17 @@ export const api = {
 
   revoiceMatch: (showId: string, matchId: string) =>
     request<RevoiceView>(`/shows/${encodeURIComponent(showId)}/revoice/${encodeURIComponent(matchId)}`, { method: 'POST' }),
+
+  getSealedBids: (federationId: string, signal?: AbortSignal) =>
+    request<SealedBids>(`/federations/${encodeURIComponent(federationId)}/sealed-bids`, { signal }),
+
+  handInBid: (federationId: string, wrestlerId: string, salary: number, weeks: number) =>
+    request<SealedBids>(`/federations/${encodeURIComponent(federationId)}/sealed-bids/${encodeURIComponent(wrestlerId)}`,
+      { method: 'PUT', body: JSON.stringify({ salary, weeks }) }),
+
+  takeBidBack: (federationId: string, wrestlerId: string) =>
+    request<SealedBids>(`/federations/${encodeURIComponent(federationId)}/sealed-bids/${encodeURIComponent(wrestlerId)}`,
+      { method: 'DELETE' }),
 
   getShowScouts: (federationId: string, signal?: AbortSignal) =>
     request<ShowScouts>(`/federations/${encodeURIComponent(federationId)}/show-scouts`, { signal }),
