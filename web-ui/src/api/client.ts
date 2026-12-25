@@ -462,10 +462,20 @@ export interface FollowedWrestler {
   last_match: { date: string; show: string; show_id: string; result: 'won' | 'lost' | 'drew'; rating: number | null } | null;
 }
 
+export interface Followable { kind: 'promotion' | 'title'; id: string; name: string }
+
+export interface SubjectFollows {
+  limit: number;
+  following: (Followable & { about: string })[];
+  options: Followable[];
+}
+
 export interface Follows {
   world_id: string;
   limit: number;
   following: FollowedWrestler[];
+  /** Promotions and titles. Older servers leave it out. */
+  subjects?: SubjectFollows;
 }
 
 export interface FollowState {
@@ -3366,6 +3376,11 @@ export const api = {
 
   setFollow: (wrestlerId: string, following: boolean) =>
     request<FollowState>(`/wrestlers/${encodeURIComponent(wrestlerId)}/follow`, { method: following ? 'PUT' : 'DELETE' }),
+
+  setSubjectFollow: (worldId: string, subject: Followable, following: boolean) =>
+    request<SubjectFollows>(
+      `/worlds/${encodeURIComponent(worldId)}/follows/${subject.kind}/${encodeURIComponent(subject.id)}`,
+      { method: following ? 'PUT' : 'DELETE' }),
 
   searchWorld: (worldId: string, q: string, signal?: AbortSignal) =>
     request<WorldSearch>(`/worlds/${encodeURIComponent(worldId)}/search?q=${encodeURIComponent(q)}`, { signal }),

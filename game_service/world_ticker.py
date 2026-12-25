@@ -362,8 +362,9 @@ class WorldTicker:
             self.events.append("This week's highlight package is out.")
 
     def _follow_tick(self, new_date: str) -> None:
-        from game_service import follow_service
+        from game_service import follow_service, subject_follow_service
         follow_service.tick(self.db, self.world, new_date)
+        subject_follow_service.tick(self.db, self.world, new_date)
 
     def _scenario_tick(self, new_date: str) -> None:
         from game_service import scenario_service
