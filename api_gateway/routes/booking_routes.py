@@ -1,8 +1,9 @@
 """Booking routes: show creation, card edits, match details and play-by-play."""
 
 import logging
-from typing import Optional
+from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
@@ -14,9 +15,9 @@ from models.game_schemas import (
     MatchBooking, CardReorderRequest, ShowPresetResponse, JointShowInfo, JointShowSide, VenueMarketResponse,
 )
 from models.game_models import (
-    GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB, WorldDB,
+    GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB, UserDB, WorldDB,
 )
-from game_service import llm_policy, referee_service, revoice_service
+from game_service import guest_call_service, llm_policy, referee_service, revoice_service
 from game_service import brand_service, clash_service, clause_service, commentary_service, promoter_deal_service
 from game_service import feud_story, interference_service, kickoff_service, stakes_service, unification_service
 from game_service.world_service import get_venue_markets, lock_world_for_tick, require_federation_owner
@@ -549,11 +550,54 @@ def api_get_play_by_play(
         "crowd_heat": match.crowd_heat,
         "duration_minutes": match.duration_minutes,
         "spots": log,
-        "commentary": commentary,
+        "commentary": guest_call_service.without_accounts(commentary),
         "story": (match.notes or {}).get("story"),
         "order": (match.notes or {}).get("order"),
         "highlights_kept": bool((match.notes or {}).get("highlights_only")),
     }
+
+
+# ---------------------------------------------------------------------------
+# Take the booth
+# ---------------------------------------------------------------------------
+
+class GuestLine(BaseModel):
+    spot_index: int = Field(ge=0)
+    line: str = Field(max_length=guest_call_service.LINE_CHARS)
+
+
+class GuestCall(BaseModel):
+    lines: List[GuestLine] = Field(max_length=guest_call_service.MOMENTS)
+
+
+@router.get("/matches/{match_id}/booth")
+def api_booth_moments(match_id: str, current_user: TokenData = Depends(get_current_user),
+                      db: Session = Depends(get_db_sync)):
+    """The moments of a match a guest announcer calls."""
+    match = _get_match_or_404(db, match_id)
+    require_world_write_access(db, current_user, match.world_id)
+    try:
+        return {"moments": guest_call_service.moments(db, match)}
+    except guest_call_service.GuestCallError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+
+
+@router.post("/matches/{match_id}/booth")
+def api_take_the_booth(match_id: str, body: GuestCall, current_user: TokenData = Depends(get_current_user),
+                       db: Session = Depends(get_db_sync)):
+    """Call a match yourself and have it scored. Results don't change."""
+    match = _get_match_or_404(db, match_id)
+    require_world_write_access(db, current_user, match.world_id)
+    user = db.get(UserDB, current_user.user_id)
+    try:
+        with llm_policy.world_scope(db, db.get(WorldDB, match.world_id)):
+            result = guest_call_service.call(db, match, current_user.user_id, user.username if user else "Guest",
+                                             {row.spot_index: row.line for row in body.lines})
+    except guest_call_service.GuestCallError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    db.commit()
+    return result
 
 
 # ---------------------------------------------------------------------------

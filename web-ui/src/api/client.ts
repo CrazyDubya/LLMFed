@@ -1976,7 +1976,19 @@ export interface MatchCommentary {
   /** A short written report, when the AI called the match. */
   report?: string | null;
   generated_date: string | null;
+  /** Calls players wrote themselves, newest first. */
+  guests?: GuestCall[];
 }
+
+export interface GuestCall {
+  name: string;
+  score: number;
+  verdict: string;
+  judge: 'rules' | 'llm';
+  lines: { spot_index: number; line: string; score: number; note: string }[];
+}
+
+export interface BoothMoment { spot_index: number; is_finish: boolean; what: string }
 
 export interface RevoiceView {
   matches: { match_id: string; title: string; state: 'written' | 'ready' | 'gone' }[];
@@ -3529,6 +3541,12 @@ export const api = {
     request<SubjectFollows>(
       `/worlds/${encodeURIComponent(worldId)}/follows/${subject.kind}/${encodeURIComponent(subject.id)}`,
       { method: following ? 'PUT' : 'DELETE' }),
+
+  getBoothMoments: (matchId: string, signal?: AbortSignal) =>
+    request<{ moments: BoothMoment[] }>(`/matches/${encodeURIComponent(matchId)}/booth`, { signal }),
+
+  takeTheBooth: (matchId: string, lines: { spot_index: number; line: string }[]) =>
+    request<GuestCall>(`/matches/${encodeURIComponent(matchId)}/booth`, { method: 'POST', body: JSON.stringify({ lines }) }),
 
   getRevoice: (showId: string, signal?: AbortSignal) =>
     request<RevoiceView>(`/shows/${encodeURIComponent(showId)}/revoice`, { signal }),
