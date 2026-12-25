@@ -9,7 +9,7 @@ from sqlalchemy import JSON, Column, DateTime, ForeignKey, Index, Integer, Strin
 from models.db_models import Base
 from models.ids import new_id
 
-__all__ = ["FranchiseGuidanceDB", "FranchiseOrderDB", "FranchiseDecisionDB"]
+__all__ = ["FranchiseGuidanceDB", "FranchiseOrderDB", "FranchiseDecisionDB", "SeasonSkipDB"]
 
 
 def _utc_now():
@@ -84,3 +84,29 @@ class FranchiseDecisionDB(Base):
     outcome_on = Column(String(10), nullable=True)
     answer_by = Column(String(10), nullable=True)  # when a waiting decision settles itself
     created_at = Column(DateTime, default=_utc_now)
+
+
+class SeasonSkipDB(Base):
+    """A stretch of seasons the franchises play by themselves while their owners are away (game_service.franchise.skips)."""
+    __tablename__ = "season_skips"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
+    proposed_by = Column(String, nullable=False)  # player id
+    seasons = Column(Integer, nullable=False)
+    from_date = Column(String(10), nullable=False)
+    until_date = Column(String(10), nullable=False)
+    status = Column(String(10), nullable=False, default="proposed")  # proposed, running, done, stopped, failed, canceled
+    # {player_id: {"stop_on": [...]}} for everyone who has agreed. What stops it for one owner is theirs alone.
+    agreed = Column(JSON, nullable=False, default=dict)
+    # {federation_id: {"budget", "prestige", ...}}: where each franchise stood when it started.
+    started_with = Column(JSON, nullable=False, default=dict)
+    # Written as each season ends: {"year", "public": {...}, "private": {federation_id: {...}}}
+    chapters = Column(JSON, nullable=False, default=list)
+    stop_reason = Column(String(200), nullable=True)  # for everyone
+    stop_details = Column(JSON, nullable=False, default=dict)  # {federation_id: "why"}, for that owner alone
+    snapshot_id = Column(String, nullable=True)
+    days_total = Column(Integer, nullable=False)
+    days_done = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=_utc_now)
+    finished_at = Column(DateTime, nullable=True)

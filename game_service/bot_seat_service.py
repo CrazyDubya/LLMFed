@@ -206,6 +206,7 @@ def _write_patterns(world_id: str, federation_id: str) -> List[tuple[set, re.Pat
         ({"POST"}, rf"/game/worlds/{w}/(actions|digest/seen|manager-bonds|managers|promos|stables|storylines"
                    rf"|promo-battles|promo-battles/{_ID}/answer)"),
         ({"POST", "DELETE"}, rf"/game/worlds/{w}/ready"),
+        ({"POST"}, rf"/game/worlds/{w}/skips/{_ID}/(agree|decline)"),
         ({"POST"}, rf"/game/worlds/{w}/federations/{f}/(talent-offers|tournaments"
                    rf"|tournaments/{_ID}/bouts/{_ID}/book)"),
         ({"POST"}, rf"/worlds/{w}/federations/{f}/ppv-calendar(/{_ID}/show)?"),

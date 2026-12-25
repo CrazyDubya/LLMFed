@@ -192,6 +192,9 @@ class WorldTicker:
         self._safe_tick("Franchise queue", self._franchise_queue_tick)
         self._safe_tick("Franchise autopilot", self._franchise_autopilot_tick)
 
+        if new_date.endswith("-01-01"):
+            self._safe_tick("Season rhythm", self._season_rhythm_tick)
+
         # 1b. Brands: tidy rosters, draft week, the yearly draft
         self._safe_tick("Brands", lambda: self._brand_tick(new_date))
 
@@ -305,6 +308,10 @@ class WorldTicker:
         autopilot.run_day(
             self.db, self.world, self._log_event, plan_ppvs=self._npc_vision_check,
             tell=lambda fed_id, line: self._private_event(line, federation_ids=[fed_id]))
+
+    def _season_rhythm_tick(self) -> None:
+        from game_service.franchise import skips
+        skips.rhythm_day(self.db, self.world)
 
     def _highlight_tick(self, new_date: str) -> None:
         from game_service import highlight_service
