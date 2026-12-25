@@ -1114,6 +1114,14 @@ export interface LiveAudible {
   for_wrestler_id?: string;
 }
 
+interface NamePrice { wrestler_id: string; name: string; price: number }
+export interface NameRights {
+  days: number;
+  owned: (NamePrice & { for_sale: boolean; until: string | null; works_for: string | null; signed_here: boolean })[];
+  buyable: NamePrice[];
+  settle: (NamePrice & { owner: string; for_sale: boolean; until: string | null })[];
+}
+
 export interface Moveset {
   moves: { name: string; move: string; kind: string }[]; own: boolean; can_change: boolean; choices: Record<string, string[]>;
 }
@@ -3781,6 +3789,20 @@ export const api = {
 
   getMotion: (worldId: string, year?: string, signal?: AbortSignal) =>
     request<Motion>(`/worlds/${encodeURIComponent(worldId)}/motion${year ? `?year=${year}` : ''}`, { signal }),
+
+  getNameRights: (fedId: string, signal?: AbortSignal) =>
+    request<NameRights>(`/federations/${encodeURIComponent(fedId)}/name-rights`, { signal }),
+
+  buyName: (fedId: string, wrestlerId: string) =>
+    request<NameRights>(`/federations/${encodeURIComponent(fedId)}/name-rights/${encodeURIComponent(wrestlerId)}/buy`, { method: 'POST' }),
+
+  setNameForSale: (fedId: string, wrestlerId: string, forSale: boolean) =>
+    request<NameRights>(`/federations/${encodeURIComponent(fedId)}/name-rights/${encodeURIComponent(wrestlerId)}`,
+      { method: 'PUT', body: JSON.stringify({ for_sale: forSale }) }),
+
+  newRingName: (fedId: string, wrestlerId: string, name: string | null) =>
+    request<NameRights>(`/federations/${encodeURIComponent(fedId)}/name-rights/${encodeURIComponent(wrestlerId)}/new-name`,
+      { method: 'POST', body: JSON.stringify({ name }) }),
 
   getMoveset: (wrestlerId: string, signal?: AbortSignal) =>
     request<Moveset>(`/wrestlers/${encodeURIComponent(wrestlerId)}/moves`, { signal }),
