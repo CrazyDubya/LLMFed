@@ -25,6 +25,7 @@ from game_service import rng
 from models.game_models import (
     GameFederationDB, GameWrestlerDB, RivalCallDB, RivalPromoterDB, RivalStandingDB, ShowDB, WorldDB,
 )
+from models.ids import stable_key
 
 RINGS_DAYS = 6
 QUIET_DAYS = 14  # after a call, before anyone rings again
@@ -143,7 +144,7 @@ def monday(db: Session, world: WorldDB, day: str, private_event: Callable) -> No
             st = rival_service._standing(db, fed.id, pid, create=False)
             if person is None or st is None:
                 continue
-            with rng.seeded(rng.world_seed(world), f"rival_call:{day}", f"{fed.id}:{pid}"):
+            with rng.seeded(rng.world_seed(world), f"rival_call:{day}:{stable_key(fed.id)}:{stable_key(pid)}", world.id):
                 call = _ring(db, world, person, st, day)
             if call is not None:
                 private_event(f"{person.name} of {rival_service._label(fed)} is on the phone: \"{call.line}\"",
@@ -224,7 +225,7 @@ def _answer_offer(db: Session, world: WorldDB, call: RivalCallDB, choice: str, p
     if who is None or who.is_injured or who.id not in {w.id for w in rival_service._roster(db, me.id)}:
         raise CallError(f"{topic['wrestler']} can't make it any more; turn the offer down")
     if choice == "more":
-        with rng.seeded(rng.world_seed(world), f"rival_more:{call.game_date}", f"{them.id}:{me.id}"):
+        with rng.seeded(rng.world_seed(world), f"rival_more:{call.game_date}:{stable_key(them.id)}:{stable_key(me.id)}", world.id):
             agreed = random.random() < MORE_ODDS[str(person.style)]
         if not agreed:
             return TURN_DOWN_REGARD, f"{person.name} walked away."

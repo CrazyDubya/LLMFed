@@ -39,6 +39,7 @@ from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, InvasionDB, RivalPromoterDB, RivalStandingDB, RivalTalkDB,
     ShowDB, WorldDB, WorldNewsDB,
 )
+from models.ids import stable_key
 
 FEATURE = "rival_promoter"
 STYLES = ("shark", "old_school", "showman", "upstart")
@@ -170,7 +171,7 @@ def ensure_rivals(db: Session, world: WorldDB) -> bool:
     players = _player_feds(db, world.id)
     for fed in _ai_feds(db, world.id):
         if promoter(db, fed.id) is None:
-            with rng.seeded(rng.world_seed(world), "rival_promoter", fed.id):
+            with rng.seeded(rng.world_seed(world), f"rival_promoter:{stable_key(fed.id)}", world.id):
                 style = random.choice(STYLES)
                 name = f"{random.choice(FIRST)} {random.choice(LAST)}"
                 for _ in range(10):
@@ -337,7 +338,7 @@ def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approac
     if ready and ready > day:
         raise ValueError(f"{person.name} won't take another call until {ready}")
     st = _standing(db, rival_id, player_fed_id)
-    with rng.seeded(rng.world_seed(world), f"rival_talk:{day}", f"{rival_id}:{player_fed_id}"):
+    with rng.seeded(rng.world_seed(world), f"rival_talk:{day}:{stable_key(rival_id)}:{stable_key(player_fed_id)}", world.id):
         outcome, change, meaning = _decide(db, world, person, st, approach, day, player_fed)
         st.regard = _clamp(st.regard + change)
         if outcome in ("insulted", "fired_back"):
@@ -581,7 +582,7 @@ def _ai_moves(db: Session, world: WorldDB, day: str, private_event: Callable) ->
                 continue
             if st.last_invasion_date and st.last_invasion_date > _days_after(day, -INVASION_COOLDOWN_DAYS):
                 continue
-            with rng.seeded(rng.world_seed(world), f"rival_move:{day}", f"{fed.id}:{pid}"):
+            with rng.seeded(rng.world_seed(world), f"rival_move:{day}:{stable_key(fed.id)}:{stable_key(pid)}", world.id):
                 go = random.random() < INVASION_ODDS[person.style]
             if not go:
                 continue
