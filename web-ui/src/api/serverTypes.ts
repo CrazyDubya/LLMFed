@@ -150,6 +150,10 @@ export interface AwayDigestResponse {
   sections: Record<string, DigestSection>;
 }
 
+export interface BakeOffStart {
+  bookers?: ('workrate' | 'entertainment' | 'storyline' | 'hardcore')[] | null;
+}
+
 export interface BookDraftRequest {
   segments: DraftSegment[];
 }

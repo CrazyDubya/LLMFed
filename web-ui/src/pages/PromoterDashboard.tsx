@@ -51,6 +51,7 @@ const PressPanel = lazy(() => import('../components/PressPanel'));
 const PromotionWarPanel = lazy(() => import('../components/PromotionWarPanel'));
 const RivalsPanel = lazy(() => import('../components/RivalsPanel'));
 const ExportsPanel = lazy(() => import('../components/ExportsPanel'));
+const BakeOffPanel = lazy(() => import('../components/BakeOffPanel'));
 const GhostPanel = lazy(() => import('../components/GhostPanel'));
 const RatingsHistoryPanel = lazy(() => import('../components/RatingsHistoryPanel'));
 const FinancialStatementsPanel = lazy(() => import('../components/FinancialStatementsPanel'));
@@ -759,6 +760,7 @@ export default function PromoterDashboard() {
           <div className="space-y-4">
             <Boundary name="owner targets"><OwnerTargetsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="business office"><BusinessOfficePanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="booker bake-off"><BakeOffPanel federationId={federationId} /></Boundary>
             <Boundary name="last run"><GhostPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="ratings history"><RatingsHistoryPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="financial statements"><FinancialStatementsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>

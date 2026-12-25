@@ -462,6 +462,28 @@ export interface FollowedWrestler {
   last_match: { date: string; show: string; show_id: string; result: 'won' | 'lost' | 'drew'; rating: number | null } | null;
 }
 
+export interface BakeOffRow {
+  booker: string;
+  label: string;
+  shows: number;
+  rating: number;
+  fans: number;
+  money: number;
+  prestige: number;
+  popularity: number;
+  best_match: { who: string; stars: number; show: string } | null;
+  points: number;
+  best_at: string[];
+}
+export interface BakeOff {
+  federation_id: string;
+  weeks: number;
+  bookers: { key: string; label: string; blurb: string }[];
+  job: { status: 'running' | 'done' | 'stopped' | 'failed'; bookers: string[]; started_on: string; now: string | null;
+    days_done: number; days_total: number } | null;
+  result: { started_on: string; weeks: number; rows: BakeOffRow[] } | null;
+}
+
 export interface GhostWeek { week: string; crowd: number; rating: number | null; money: number | null }
 export type GhostScore = Omit<GhostWeek, 'week'>;
 export interface GhostRace {
@@ -3393,6 +3415,16 @@ export const api = {
     request<SubjectFollows>(
       `/worlds/${encodeURIComponent(worldId)}/follows/${subject.kind}/${encodeURIComponent(subject.id)}`,
       { method: following ? 'PUT' : 'DELETE' }),
+
+  getBakeOff: (federationId: string, signal?: AbortSignal) =>
+    request<BakeOff>(`/federations/${encodeURIComponent(federationId)}/bake-off`, { signal }),
+
+  startBakeOff: (federationId: string, bookers: string[]) =>
+    request<BakeOff>(`/federations/${encodeURIComponent(federationId)}/bake-off`,
+      { method: 'POST', body: JSON.stringify({ bookers }) }),
+
+  stopBakeOff: (federationId: string) =>
+    request<BakeOff>(`/federations/${encodeURIComponent(federationId)}/bake-off/stop`, { method: 'POST' }),
 
   getGhost: (federationId: string, signal?: AbortSignal) =>
     request<GhostRace>(`/federations/${encodeURIComponent(federationId)}/ghost`, { signal }),
