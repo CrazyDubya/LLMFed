@@ -188,6 +188,10 @@ export interface BookerTalkRequest {
   championship_id?: string | null;
 }
 
+export interface Booth {
+  wrestler_ids: string[];
+}
+
 export interface BotCreate {
   name: string;
   federation_name?: string | null;

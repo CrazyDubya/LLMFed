@@ -347,8 +347,12 @@ def attendance_for(
     from game_service import saturation_service
     saturated = saturation_service.fill_change(db, show, fed)
 
+    # Festival week: a travelling crowd, split between everyone in town.
+    from game_service import festival_service
+    festival = festival_service.fill_change(db, show) or 0.0
+
     fill_rate = (base_fill + card_bonus + momentum_bonus + event_bonus + regional_bonus + noise + levers["fill"]
-                 + remembered + saturated)
+                 + remembered + saturated + festival)
     # The business cycle: booms fill buildings, slumps empty them.
     from game_service import business_cycle_service
     from models.game_models import WorldDB

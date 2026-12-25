@@ -20,7 +20,7 @@ from game_service.ticker_query_helpers import (
 )
 from game_service import (
     backstage_talk_service, briefcase_service, business_office, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
-    adopted_town_service, ai_deal_service, business_cycle_service, contest_service, culture_service, cup_service, fantasy_service, finance_service, incident_service, life_event_service, manager_career_service, multiplayer_service, name_rights_service, pact_service, promoter_deal_service, rng, road_agent_service, rookie_draft_service, sealed_bid_service, second_career_service, show_scout_service, tick_feed, writers_room_service,
+    adopted_town_service, ai_deal_service, business_cycle_service, contest_service, culture_service, cup_service, fantasy_service, festival_service, finance_service, incident_service, life_event_service, manager_career_service, multiplayer_service, name_rights_service, pact_service, promoter_deal_service, rng, road_agent_service, rookie_draft_service, sealed_bid_service, second_career_service, show_scout_service, tick_feed, writers_room_service,
 )
 from models.core_models import PlayerDB
 from models import ids
@@ -245,6 +245,10 @@ class WorldTicker:
         self._npc_decisions()
         self._create_due_promoter_ppvs(new_date)
         self._player_vision_tick(new_date)
+
+        # 2b. Festival week sends the computer-run promotions' shows to one region, before they run.
+        self._safe_tick("Festival week", lambda: self.events.extend(festival_service.daily(
+            self.db, self.world, new_date, self._log_event, self._private_event)))
 
         # 3. Simulate shows scheduled for the outgoing or incoming day.
         self._simulate_shows(old_date, new_date)
