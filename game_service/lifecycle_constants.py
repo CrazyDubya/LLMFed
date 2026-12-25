@@ -123,7 +123,8 @@ CREATIVE_CONTROL_DIVISOR = 200
 # ---------------------------------------------------------------------------
 
 # Mentor qualification
-MENTOR_MIN_PSYCHOLOGY = 50
+MENTOR_MIN_PSYCHOLOGY = 50  # to run the wrestling school
+MENTOR_MIN_SKILL = 60  # in what they teach a rookie one to one
 MENTOR_BONUS_DIVISOR = 200
 
 # Debut readiness

@@ -218,27 +218,17 @@ def update_public_perception(wrestler: GameWrestlerDB) -> str:
 def assign_mentor(db: Session, federation: GameFederationDB,
                   protege: GameWrestlerDB, mentor: GameWrestlerDB,
                   game_date: str) -> Optional[MentorshipDB]:
-    """Assign a veteran mentor to a young wrestler."""
-    mentor_stats = _get_wrestler_stats(db, mentor.id)
-    if not mentor_stats or (mentor_stats.psychology or 0) < LC.MENTOR_MIN_PSYCHOLOGY:
+    """Pair a young wrestler with a veteran who has something to teach them."""
+    from game_service import mentorship_service as mentors
+    stats = _get_wrestler_stats(db, mentor.id)
+    skill = mentors.lesson(stats, _get_wrestler_stats(db, protege.id))
+    if stats is None or skill is None:
         return None
-
-    bonus = ((mentor_stats.psychology or 50) + (mentor_stats.work_ethic or 50)) / LC.MENTOR_BONUS_DIVISOR
-    m = MentorshipDB(
-        world_id=federation.world_id,
-        mentor_id=mentor.id,
-        protege_id=protege.id,
-        federation_id=federation.id,
-        started_date=game_date,
-        skill_focus=mentor.finisher_type or "technical",
-        mentor_bonus=round(bonus, 2),
-    )
-    db.add(m)
-    return m
+    return mentors.make(db, federation, mentor.id, protege.id, game_date, skill, stats)
 
 
 def auto_assign_mentors(db: Session, federation: GameFederationDB, game_date: str):
-    """NPC federation auto-assigns mentors to unmentored rookies."""
+    """NPC federation auto-assigns mentors to unmentored rookies, one mentorship to a rookie."""
     contracts = db.query(ContractDB).filter(
         ContractDB.federation_id == federation.id,
         ContractDB.status == "active",
@@ -256,7 +246,6 @@ def auto_assign_mentors(db: Session, federation: GameFederationDB, game_date: st
     mentored_ids = set(
         m.protege_id for m in db.query(MentorshipDB).filter(
             MentorshipDB.federation_id == federation.id,
-            MentorshipDB.is_active,
         ).all()
     )
     mentoring_ids = set(

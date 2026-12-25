@@ -361,12 +361,12 @@ export interface LockerCultureOption {
 export interface LockerCulture { federation_id: string; culture: string; options: LockerCultureOption[]; }
 export interface MentorshipPair {
   id: string; started: string | null; mentor_id: string; mentor: string; protege_id: string; protege: string;
-  psychology: number | null; cap: number;
+  skill: string; skill_name: string; level: number; cap: number;
 }
 export interface MentorshipOverview {
   federation_id: string; pairs: MentorshipPair[]; cap: number;
-  mentors: { id: string; name: string; psychology: number }[];
-  rookies: { id: string; name: string; psychology: number | null }[];
+  mentors: { id: string; name: string; teaches: { skill: string; name: string; level: number; cap: number }[] }[];
+  rookies: { id: string; name: string; levels: Record<string, number> }[];
 }
 
 export interface WorkloadRow {
