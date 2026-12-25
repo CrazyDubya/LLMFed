@@ -57,6 +57,7 @@ const LooseEndsPanel = lazy(() => import('../components/LooseEndsPanel'));
 const PersonaPanel = lazy(() => import('../components/PersonaPanel'));
 const PactsPanel = lazy(() => import('../components/PactsPanel'));
 const ShowScoutPanel = lazy(() => import('../components/ShowScoutPanel'));
+const SecondCareersPanel = lazy(() => import('../components/SecondCareersPanel'));
 const MagazinePanel = lazy(() => import('../components/MagazinePanel'));
 const ContestPanel = lazy(() => import('../components/ContestPanel'));
 const RookieDraftPanel = lazy(() => import('../components/RookieDraftPanel'));
@@ -830,6 +831,7 @@ export default function PromoterDashboard() {
               {federationId && <Boundary name="bets"><PactsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
               {worldId && <Boundary name="magazine"><MagazinePanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>}
               {worldId && <Boundary name="contest"><ContestPanel worldId={worldId} federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
+              {federationId && <Boundary name="life after the ring"><SecondCareersPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
               {federationId && <Boundary name="show scouts"><ShowScoutPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
               <Boundary name="rivals"><RivalsPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
               <Boundary name="promotion war"><PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
