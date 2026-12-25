@@ -688,8 +688,9 @@ def _simulate_match_segment(
     from game_service import celebrity_service
     guest = None if filmed else celebrity_service.guest_for_match(db, show, match)
     match._guest = guest
-    from game_service import adopted_town_service
+    from game_service import adopted_town_service, ring_service
     match._adopted_ids = adopted_town_service.ids_at(db, show)
+    match._ring = ring_service.ring_of(db, show.world_id, show.federation_id)
 
     title_change = None
     try:

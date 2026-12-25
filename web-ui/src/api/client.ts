@@ -2786,6 +2786,11 @@ export interface MyStarList { count: number; lean: number | null; favorites: MyS
 /** How a promo was said, timed in the browser. No sound is kept or sent to the game. */
 export interface SpokenDelivery { seconds: number; pauses: number }
 
+export interface Rings {
+  ring: string; cost: number; roster: number; again: string | null;
+  rings: { id: string; label: string; about: string; helps: string[]; hurts: string[]; better_for: number; worse_for: number }[];
+}
+
 export interface Contest {
   federation_id: string; federation: string; title: string; status: 'on' | 'over'; week: number; closes: string | null;
   started: string; again: string; challenge: { name: string; tests: string } | null; bottom: string[];
@@ -3705,6 +3710,12 @@ export const api = {
 
   getMyStarList: (worldId: string, signal?: AbortSignal) =>
     request<MyStarList>(`/worlds/${encodeURIComponent(worldId)}/my-stars`, { signal }),
+
+  getRings: (federationId: string, signal?: AbortSignal) =>
+    request<Rings>(`/federations/${encodeURIComponent(federationId)}/ring`, { signal }),
+
+  chooseRing: (federationId: string, ring: string) =>
+    request<Rings>(`/federations/${encodeURIComponent(federationId)}/ring`, { method: 'PUT', body: JSON.stringify({ ring }) }),
 
   getContests: (worldId: string, signal?: AbortSignal) =>
     request<ContestPage>(`/worlds/${encodeURIComponent(worldId)}/contests`, { signal }),
