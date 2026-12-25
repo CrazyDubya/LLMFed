@@ -20,7 +20,7 @@ from game_service.ticker_query_helpers import (
 )
 from game_service import (
     backstage_talk_service, briefcase_service, business_office, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
-    ai_deal_service, business_cycle_service, culture_service, finance_service, incident_service, multiplayer_service, promoter_deal_service, rng, tick_feed,
+    ai_deal_service, business_cycle_service, culture_service, finance_service, incident_service, life_event_service, multiplayer_service, promoter_deal_service, rng, tick_feed,
 )
 from models.core_models import PlayerDB
 from models import ids
@@ -320,6 +320,9 @@ class WorldTicker:
 
         # 14. Persona & social media (Group 7)
         self._persona_tick(new_date)
+        self._safe_tick("Life events", lambda: life_event_service.tick(
+            self.db, self.world, new_date, self._private_event,
+        ))
 
         # 15. Stable/faction internal dynamics (Wednesdays + Saturdays)
         self._stable_dynamics_tick(new_date)

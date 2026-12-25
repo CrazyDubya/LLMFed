@@ -24,6 +24,19 @@ export interface World {
   world_config?: { seed?: number | null; [key: string]: unknown };
 }
 
+export type LifeEventResponse = 'time_off' | 'help' | 'money' | 'privacy';
+
+export interface LifeEvents {
+  federation_id: string;
+  game_date: string;
+  waiting: {
+    id: string; wrestler_id: string; name: string; event_type: string; summary: string; game_date: string;
+    answer_by: string; in_confidence: boolean; good_news: boolean; responses: LifeEventResponse[];
+    help_cost: number; money_cost: number;
+  }[];
+  recent: { id: string; name: string; outcome: string; on: string }[];
+}
+
 export interface Crown {
   gender: 'male' | 'female';
   name: string;
@@ -3634,6 +3647,15 @@ export const api = {
 
   getFederationIncidents: (fedId: string, signal?: AbortSignal) =>
     request<FederationIncidents>(`/federations/${encodeURIComponent(fedId)}/incidents`, { signal }),
+
+  /** What's happening in your wrestlers' own lives, waiting on a word from you. */
+  getLifeEvents: (fedId: string, signal?: AbortSignal) =>
+    request<LifeEvents>(`/federations/${encodeURIComponent(fedId)}/life-events`, { signal }),
+
+  answerLifeEvent: (eventId: string, response: LifeEventResponse) =>
+    request<LifeEvents>(`/life-events/${encodeURIComponent(eventId)}/respond`, {
+      method: 'POST', body: JSON.stringify({ response }),
+    }),
 
   respondToIncident: (incidentId: string, response: IncidentResponseKind, weeks?: number) =>
     request<BackstageIncident>(`/incidents/${encodeURIComponent(incidentId)}/respond`, {

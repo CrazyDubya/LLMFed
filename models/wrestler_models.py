@@ -371,6 +371,10 @@ class LifeEventDB(Base):
     was_used_in_storyline = Column(Boolean, default=False)
     is_active = Column(Boolean, default=True)  # Ongoing vs resolved
     resolved_date = Column(String(10), nullable=True)
+    # What their promoter did about it (game_service.life_event_service).
+    response = Column(String(20), nullable=True)
+    responded_on = Column(String(10), nullable=True)
+    outcome = Column(Text, nullable=True)
     created_at = Column(DateTime, default=_utc_now)
 
     wrestler = relationship("GameWrestlerDB", back_populates="life_events")
