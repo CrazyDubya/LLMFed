@@ -1386,6 +1386,7 @@ export interface TurnStatus {
 export interface TvMove {
   move: string;
   ask?: number | null;
+  network?: string | null;
 }
 
 export interface UserLogin {
