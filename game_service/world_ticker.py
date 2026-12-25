@@ -20,7 +20,7 @@ from game_service.ticker_query_helpers import (
 )
 from game_service import (
     backstage_talk_service, briefcase_service, business_office, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
-    adopted_town_service, ai_deal_service, business_cycle_service, contest_service, culture_service, cup_service, finance_service, incident_service, life_event_service, manager_career_service, multiplayer_service, pact_service, promoter_deal_service, rng, road_agent_service, rookie_draft_service, sealed_bid_service, second_career_service, show_scout_service, tick_feed,
+    adopted_town_service, ai_deal_service, business_cycle_service, contest_service, culture_service, cup_service, finance_service, incident_service, life_event_service, manager_career_service, multiplayer_service, name_rights_service, pact_service, promoter_deal_service, rng, road_agent_service, rookie_draft_service, sealed_bid_service, second_career_service, show_scout_service, tick_feed,
 )
 from models.core_models import PlayerDB
 from models import ids
@@ -286,6 +286,8 @@ class WorldTicker:
             self.db, self.world, new_date, self._log_event, self._private_event,
         ))
         self._safe_tick("Contracts", lambda: self._check_contracts(new_date))
+        self._safe_tick("Name rights", lambda: self.events.extend(name_rights_service.daily(
+            self.db, self.world, new_date, self._log_event, self._private_event)))
         # 7b. Promises made in backstage talks: kept, broken, or void
         self._safe_tick("Backstage promises", lambda: backstage_talk_service.check_promises(
             self.db, self.world.id, new_date, self._private_event,

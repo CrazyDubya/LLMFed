@@ -75,6 +75,7 @@ const NewsTab = lazy(() => import('./promoter-tabs/NewsTab'));
 const BusinessOfficePanel = lazy(() => import('../components/BusinessOfficePanel'));
 const OwnerTargetsPanel = lazy(() => import('../components/OwnerTargetsPanel'));
 const DebutVignettesPanel = lazy(() => import('../components/DebutVignettesPanel'));
+const NameRightsPanel = lazy(() => import('../components/NameRightsPanel'));
 const RepackagePanel = lazy(() => import('../components/RepackagePanel'));
 const ManagerFitPanel = lazy(() => import('../components/ManagerFitPanel'));
 const WorkloadPanel = lazy(() => import('../components/WorkloadPanel'));
@@ -392,6 +393,7 @@ export default function PromoterDashboard() {
           <div className="mt-4 space-y-4">
             <Boundary name="debut vignettes"><DebutVignettesPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="repackage"><RepackagePanel federationId={federationId} roster={roster} onDone={loadData} /></Boundary>
+            <Boundary name="name rights"><NameRightsPanel federationId={federationId} dayKey={worldData?.current_game_date} onDone={loadData} /></Boundary>
             <Boundary name="manager fit"><ManagerFitPanel worldId={worldId} federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="workload"><WorkloadPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="referees"><RefereesPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>

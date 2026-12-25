@@ -480,6 +480,10 @@ export interface FeudStoryResponse {
   packages?: FeudPackage[];
 }
 
+export interface ForSale {
+  for_sale: boolean;
+}
+
 export interface GigRequest {
   gig: string;
 }
@@ -835,6 +839,10 @@ export interface NeedsYouResponse {
 export interface NewGameCreate {
   world: WorldCreate;
   player: PlayerOptions;
+}
+
+export interface NewName {
+  name?: string | null;
 }
 
 export interface NewRole {
