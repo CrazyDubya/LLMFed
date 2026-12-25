@@ -6,6 +6,7 @@ import { backTarget } from '../utils/backTarget';
 import { api, ApiError, type HouseShowReport, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';
 import GuestBooth from '../components/GuestBooth';
 import RadioMode from '../components/RadioMode';
+import RingView from '../components/RingView';
 import RevoicePanel from '../components/RevoicePanel';
 import { Boundary } from '../components/ui';
 import { useWorldSocket } from '../hooks/useWorldSocket';
@@ -63,6 +64,8 @@ interface PlayByPlaySpot {
   highlight_tier: number;
   description: string;
   phase?: string;
+  attacker?: string | null;
+  defender?: string | null;
 }
 
 type PlayByPlayState =
@@ -411,6 +414,9 @@ export default function ShowViewerPage() {
                                   />
                                   Commentary
                                 </label>
+                              )}
+                              {!replay.spots.some(spot => spot.move_type === 'scene') && (
+                                <Boundary name="ring view"><RingView spots={replay.spots} people={seg.participants.filter(p => p.role === 'competitor').map(p => ({ id: p.wrestler_id, name: p.name, team: p.team }))} /></Boundary>
                               )}
                               <Boundary name="radio"><RadioMode spots={replay.spots} booth={booth} /></Boundary>
                               {booth && (
