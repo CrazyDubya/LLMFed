@@ -31,7 +31,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from models.game_models import (
-    BotSeatDB, ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, PlayerDB, ShowDB, UserDB, WorldDB,
+    BotSeatDB, ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, PlayerDB, ShowDB, UserDB, WorldDB, WorldStateDB,
 )
 
 TOKEN_PREFIX = "lfb_"
@@ -267,6 +267,7 @@ def _write_patterns(world_id: str, federation_id: str) -> List[tuple[set, re.Pat
     rules += [(methods, rf"/game/({tail})") for methods, tail in _OWN_THING_MOVES]
     rules += [(methods, rf"/game/worlds/{w}/({tail})") for methods, tail in _WORLD_MOVES]
     rules += [
+        ({"PUT"}, r"/game/bot/notes"),
         ({"POST"}, rf"/game/worlds/{w}/federations/{f}/(talent-offers|tournaments"
                    rf"|tournaments/{_ID}/bouts/{_ID}/book)"),
         ({"POST"}, rf"/worlds/{w}/federations/{f}/ppv-calendar(/{_ID}/show)?"),
@@ -296,11 +297,72 @@ def touch(db: Session, seat: BotSeatDB) -> None:
 
 
 # ---------------------------------------------------------------------------
+# The bot's private notes: kept here so an agent that loses its own memory can carry on
+# ---------------------------------------------------------------------------
+
+NOTES_MAX = 8000
+
+
+def _notes_key(seat: BotSeatDB) -> str:
+    return f"bot_notes:{seat.id}"
+
+
+def notes(db: Session, seat: BotSeatDB) -> str:
+    row = db.query(WorldStateDB).filter_by(world_id=seat.world_id, key=_notes_key(seat)).first()
+    return row.value if row is not None and isinstance(row.value, str) else ""
+
+
+def save_notes(db: Session, seat: BotSeatDB, text: str) -> str:
+    row = db.query(WorldStateDB).filter_by(world_id=seat.world_id, key=_notes_key(seat)).first()
+    if row is None:
+        db.add(WorldStateDB(world_id=seat.world_id, key=_notes_key(seat), value=text))
+    else:
+        row.value = text
+    db.flush()
+    return text
+
+
+# ---------------------------------------------------------------------------
+# What a seat may do, listed for the agent
+# ---------------------------------------------------------------------------
+
+def moves(openapi: Dict[str, Any], world_id: str, federation_id: Optional[str], *,
+          reads: bool = False, search: str = "") -> List[Dict[str, Any]]:
+    """The routes this seat's token may call, with its own ids filled in, from the API's own description."""
+    schemas = (openapi.get("components") or {}).get("schemas") or {}
+    needle = search.strip().lower().rstrip("s")
+    out = []
+    for path, operations in (openapi.get("paths") or {}).items():
+        mine = path.replace("{world_id}", world_id).replace("{federation_id}", federation_id or "{federation_id}")
+        for method, operation in operations.items():
+            if (method.upper() == "GET") != reads or method.upper() not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
+                continue
+            if not allowed(method, mine, world_id, federation_id):
+                continue
+            about = (operation.get("description") or operation.get("summary") or "").strip().split("\n")[0]
+            entry: Dict[str, Any] = {"method": method.upper(), "path": mine, "about": about}
+            query = [p["name"] for p in operation.get("parameters") or [] if p.get("in") == "query"]
+            if query:
+                entry["query"] = query
+            content = ((operation.get("requestBody") or {}).get("content") or {}).get("application/json") or {}
+            ref = (content.get("schema") or {}).get("$ref")
+            if ref:
+                schema = schemas.get(ref.rsplit("/", 1)[-1]) or {}
+                required = set(schema.get("required") or [])
+                entry["body"] = {name: ("required" if name in required else "optional")
+                                 for name in schema.get("properties") or {}}
+            if needle and needle not in f"{mine} {about}".lower():
+                continue
+            out.append(entry)
+    return out
+
+
+# ---------------------------------------------------------------------------
 # The bot's own view: one compact read of where its promotion stands
 # ---------------------------------------------------------------------------
 
 def state(db: Session, seat: BotSeatDB) -> Dict[str, Any]:
-    from game_service import promo_battle_service, turn_service
+    from game_service import needs_you_service, promo_battle_service, turn_service
 
     world = db.get(WorldDB, seat.world_id)
     player = db.get(PlayerDB, seat.player_id)
@@ -321,8 +383,10 @@ def state(db: Session, seat: BotSeatDB) -> Dict[str, Any]:
                 "contract_ends": c.end_date,
             })
         roster.sort(key=lambda r: -(r["popularity"] or 0))
-        for s in db.query(ShowDB).filter(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(False)) \
-                .order_by(ShowDB.game_date).limit(5):
+        # A show whose day went by with nothing on it is never marked completed; it isn't upcoming either.
+        for s in db.query(ShowDB).filter(
+                ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.isnot(True),
+                ShowDB.game_date >= world.current_game_date).order_by(ShowDB.game_date).limit(5):
             shows.append({"id": s.id, "name": s.name, "game_date": s.game_date})
         for t in db.query(ChampionshipDB).filter(ChampionshipDB.federation_id == fed.id).all():
             holder = db.get(GameWrestlerDB, t.current_holder_id) if t.current_holder_id else None
@@ -343,7 +407,9 @@ def state(db: Session, seat: BotSeatDB) -> Dict[str, Any]:
         "roster": roster,
         "upcoming_shows": shows,
         "titles": titles,
+        "needs_you": needs_you_service.build(db, world, player) if world is not None and player is not None else None,
         "promo_battles_waiting": waiting,
+        "your_notes": notes(db, seat),
         "turn": turn,
         "uses_world_ai": uses_world_ai(world),
         "you_cannot": [
