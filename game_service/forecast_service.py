@@ -183,8 +183,8 @@ def forecast(db: Session, show: ShowDB) -> Dict[str, Any]:
         ppv = None
         if show.show_type == "ppv":
             base = vs.ppv_buys_before_noise(db, show, fed, card_draw)
-            ppv = {"low": max(1000, base - vs.PPV_BUYS_NOISE), "mid": max(1000, base),
-                   "high": max(1000, base + vs.PPV_BUYS_NOISE)}
+            ppv = {k: max(vs.PPV_FEWEST, round(base * (1 + n)))
+                   for k, n in (("low", -vs.PPV_BUYS_NOISE), ("mid", 0.0), ("high", vs.PPV_BUYS_NOISE))}
             money["ppv_buys"] = ppv
             from game_service import event_prestige_service
             legacy = event_prestige_service.prestige(db, show)
