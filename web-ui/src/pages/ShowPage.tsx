@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import EventPoster from '../components/EventPoster';
+import Face from '../components/Face';
 import MomentCards from '../components/MomentCards';
 import { savePicture } from '../utils/poster';
 import { getErrorMessage } from '../utils/errors';
@@ -122,6 +123,9 @@ export default function ShowPage() {
           <ol className="space-y-2">
             {page.segments.map(s => (
               <li key={s.segment_id} className="border border-gray-800 rounded p-2">
+                {s.faces && s.faces.length > 0 && (
+                  <div className="flex flex-wrap gap-1 mb-1">{s.faces.map(f => <Face key={f.seed} who={f} size={36} />)}</div>
+                )}
                 <div className="flex justify-between gap-2 text-sm">
                   <span className="text-gray-200">{s.title}</span>
                   {played && s.rating != null && <span className="text-amber-300">{s.rating.toFixed(1)}★</span>}

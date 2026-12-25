@@ -1,12 +1,12 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { api, type Championship, type FederationAudience, type PlayerAction, type ScoutingProspect, type TalentMarket, type TalentOfferTerms, type World, type WorldNewsArticle } from '../api/client';
+import { api, type Championship, type FederationAudience, type PlayerAction, type Portrait, type ScoutingProspect, type TalentMarket, type TalentOfferTerms, type World, type WorldNewsArticle } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { useDayActionReceipt } from './useDayActionReceipt';
 import type { WorldEvent } from './useWorldSocket';
 
 interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
-  condition: number; is_injured: boolean; is_npc: boolean;
+  condition: number; is_injured: boolean; is_npc: boolean; portrait?: Portrait;
 }
 
 type PromoterChampionship = Championship & { holderName: string | null };
