@@ -398,12 +398,7 @@ def process_promoter_offers(
             seller.budget += offer.buyout_fee
             source.status, source.end_date = "terminated", game_date
             adapt_departure(wrestler.id, seller.id, game_date)
-        for title in vacate_wrestler_titles(db, wrestler, game_date, reason="vacated", federation_id=seller.id):
-            log_event(
-                "title_vacated", f"The {title.name} is vacated after {wrestler.name} leaves {seller.name}",
-                [wrestler.id, title.id], importance=7,
-            )
-            events.append(f"TITLE VACATED: {title.name}")
+        _vacate_on_departure(db, wrestler, seller, events, log_event, game_date)
         _sign_offered_talent(
             db, world, offer, wrestler, buyer, events, log_event, game_date,
             end_date=advance_game_date(game_date, offer.contract_length_weeks * 7),
@@ -438,9 +433,24 @@ def _sign_offered_talent(
         fed.momentum = min(100, (fed.momentum or 50) + 3)
 
 
+def _vacate_on_departure(db: Session, wrestler: GameWrestlerDB, seller: GameFederationDB,
+                         events: List[str], log_event: Callable, game_date: str) -> None:
+    """A champion who signs elsewhere leaves the old promotion's belts behind."""
+    for title in vacate_wrestler_titles(db, wrestler, game_date, reason="vacated", federation_id=seller.id):
+        log_event(
+            "title_vacated", f"The {title.name} is vacated after {wrestler.name} leaves {seller.name}",
+            [wrestler.id, title.id], importance=7,
+        )
+        events.append(f"TITLE VACATED: {title.name}")
+
+
 def process_talent_offers(db: Session, world: WorldDB, events: List[str],
-                          log_event: Callable, game_date: str):
-    """Process pending talent offers -- NPC wrestlers decide."""
+                          log_event: Callable, game_date: str, adapt_departure: Callable | None = None):
+    """Process pending talent offers -- NPC wrestlers decide.
+
+    Leaving a running deal costs the buyer the same fee a player promoter pays
+    (``BUYOUT_WEEKS`` of the old salary), paid to the promotion that loses them.
+    """
     offers = db.query(TalentOfferDB).filter(
         TalentOfferDB.world_id == world.id,
         TalentOfferDB.status == "pending",
@@ -482,15 +492,36 @@ def process_talent_offers(db: Session, world: WorldDB, events: List[str],
             accept_chance -= 0.1  # Popular wrestlers are pickier
 
         if random.random() < accept_chance:
-            # Accept: end old contract, create new one
-            if current:
-                current.status = "terminated"
-                current.end_date = game_date
-
             fed = db.query(GameFederationDB).filter(
                 GameFederationDB.id == offer.federation_id
             ).first()
-            _sign_offered_talent(db, world, offer, wrestler, fed, events, log_event, game_date)
+            # Accept: buy out and end the old contract, create a new one
+            seller = db.get(GameFederationDB, current.federation_id) if current else None
+            if current:
+                fee = round((current.salary_weekly or 0) * BUYOUT_WEEKS, 2)
+                if fed is None or (fed.budget or 0) < fee:
+                    offer.status = "rejected"
+                    offer.outcome = "The promotion couldn't pay the buyout."
+                    continue
+                offer.buyout_fee = fee
+                fed.budget -= fee
+                current.status = "terminated"
+                current.end_date = game_date
+                if seller is not None:
+                    seller.budget = (seller.budget or 0) + fee
+                    if adapt_departure is not None:
+                        adapt_departure(wrestler.id, seller.id, game_date)
+                    _vacate_on_departure(db, wrestler, seller, events, log_event, game_date)
+                    buyer_name = fed.short_name or fed.name
+                    log_event(
+                        "talent_buyout",
+                        f"{buyer_name} pays {seller.short_name or seller.name} ${fee:,.0f} to buy out {wrestler.name}",
+                        [wrestler.id, seller.id, fed.id], importance=6,
+                    )
+            _sign_offered_talent(
+                db, world, offer, wrestler, fed, events, log_event, game_date,
+                end_date=advance_game_date(game_date, (offer.contract_length_weeks or 52) * 7),
+            )
             signed.add(wrestler.id)
         else:
             offer.status = "rejected"
