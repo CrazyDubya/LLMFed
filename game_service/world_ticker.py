@@ -1236,7 +1236,7 @@ class WorldTicker:
         self._lifecycle_daily_ring_rust(game_date)
 
     def _lifecycle_annual(self, game_date: str):
-        """Jan 1: Age wrestlers and roll PPV calendars. Apr 1: Hall of Fame."""
+        """Jan 1: Age wrestlers and roll PPV calendars. Mar 1 and Apr 1: the Hall of Fame ballot and induction."""
         from game_service.wrestler_lifecycle_service import (
             age_wrestlers, hall_of_fame_ceremony,
         )
@@ -1251,6 +1251,15 @@ class WorldTicker:
                     self.events.append(
                         f"{fed.short_name or fed.name}: {len(new_ppvs)} PPVs scheduled for new year"
                     )
+
+        if game_date.endswith("-03-01"):
+            from game_service import season_service
+            ballot = season_service.name_ballot(self.db, self.world, game_date)
+            if ballot is not None:
+                names = [n["label"] for n in ballot.nominees]
+                self._log_event("hall_of_fame_ballot",
+                                f"On the Hall of Fame ballot: {', '.join(names)}. Voting is open until Apr 1.",
+                                [n["id"] for n in ballot.nominees], importance=6)
 
         if game_date.endswith("-04-01"):
             inductee = hall_of_fame_ceremony(self.db, self.world.id, game_date)
