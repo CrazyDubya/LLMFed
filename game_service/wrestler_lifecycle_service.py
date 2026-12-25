@@ -650,6 +650,10 @@ def tick_persona(db: Session, world_id: str, game_date: str):
                 LifeEventDB.wrestler_id == wrestler.id, LifeEventDB.is_active,
             ).all()
         for event in active_events:
-            persona_service.process_life_event_effects(db, event)
+            persona_service.process_life_event_effects(db, event, game_date)
+        backstory = backstories.get(wrestler.id)
+        if not active_events and backstory is not None and \
+                (backstory.personal_life_stability or 0) < persona_service.SETTLED_STABILITY:
+            backstory.personal_life_stability = (backstory.personal_life_stability or 0) + 1
 
     db.flush()
