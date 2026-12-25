@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
+import { cleanup, fireEvent, render as bare, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type EraRunView, type EraRuns } from '../api/client';
 import EraPanel from './EraPanel';
+
+const setGame = vi.fn();
+const navigate = vi.fn();
+vi.mock('../context/GameContext', () => ({ useGame: () => ({ setGame }) }));
+vi.mock('react-router-dom', async () => ({ ...await vi.importActual<typeof import('react-router-dom')>('react-router-dom'), useNavigate: () => navigate }));
+const render = (ui: ReactElement) => bare(<MemoryRouter>{ui}</MemoryRouter>);
 
 afterEach(() => {
   cleanup();
@@ -25,7 +33,7 @@ const run = (part: Partial<EraRunView> = {}): EraRunView => ({
 });
 const list = (part: Partial<EraRuns> = {}): EraRuns => ({
   runs: [], host: true, longest: 1_000_000, stops: { handover: 'When my franchise changes hands', fall: 'When my franchise closes' }, from_year: 2026,
-  came_from: null, estate: null, ...part,
+  came_from: null, estate: null, worlds: [], ...part,
 });
 
 it('copies the world, takes a will and a note, then starts', async () => {
@@ -97,6 +105,11 @@ it('reads the history and comes back with new keys for the agents', async () => 
   const status = await screen.findByRole('status');
   expect(within(status).getByText(/Robo needs this new key/).textContent).toContain('key-1');
   expect(back).toHaveBeenCalledWith('w', 'r1', 'm1', 'Ours, 2126');
+  const me = { id: 'p2', player_type: 'promoter' } as Awaited<ReturnType<typeof api.getMyPlayer>>;
+  vi.spyOn(api, 'getMyPlayer').mockResolvedValue(me);
+  fireEvent.click(screen.getByRole('button', { name: 'Open Ours, 2126' }));
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith('/promoter'));
+  expect(setGame).toHaveBeenCalledWith('w2', me, ['w']);
 });
 
 it('shows the heir their life and the note only they can read, and leaves starting to the host', async () => {

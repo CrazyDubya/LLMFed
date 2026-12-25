@@ -721,6 +721,7 @@ export interface EraRuns {
   from_year: number;
   came_from: { year: number; era: string; year_offset: number } | null;
   estate: EraEstate | null;
+  worlds: { id: string; name: string }[];
 }
 
 export interface EraLaw {
