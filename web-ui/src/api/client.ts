@@ -686,6 +686,13 @@ export interface AssistantLookup {
   lines: string[];
 }
 
+/** Something the assistant set up. Nothing happens until the promoter confirms it. */
+export type AssistantDraft = { label: string; why: string; confirm: string; steps?: string[] } & (
+  | { kind: 'offer'; body: { renewal_id: string; salary_weekly: number; length_weeks: number; clauses: ContractClause[] } }
+  | { kind: 'talk'; body: { wrestler_id: string; approach: TalkApproach } }
+  | { kind: 'feud'; body: { kind: FeudTemplateKind; protagonist_id: string; antagonist_id: string } }
+);
+
 export interface AssistantEntry {
   question: string;
   answer: string;
@@ -697,6 +704,7 @@ export interface AssistantEntry {
   proposal: {
     show_id: string; show_name: string; game_date: string; builds_to?: string | null; segments: CardDraftSegment[];
   } | null;
+  drafts?: AssistantDraft[];
   game_date: string;
   asked_at: string;
 }
