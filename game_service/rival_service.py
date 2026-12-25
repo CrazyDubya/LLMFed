@@ -613,6 +613,10 @@ def tick(db: Session, world: WorldDB, game_date: str, private_event: Callable) -
     if date.fromisoformat(game_date).weekday() == MONDAY:
         _drift(db, world, game_date)
         events.extend(_ai_moves(db, world, game_date, private_event))
+    from game_service import rival_calls
+    rival_calls.daily(db, world, game_date, private_event)
+    if date.fromisoformat(game_date).weekday() == MONDAY:
+        rival_calls.monday(db, world, game_date, private_event)
     db.flush()
     return events
 
@@ -656,6 +660,7 @@ def _invasion_row(db: Session, inv: InvasionDB, player_fed_id: str) -> dict:
 
 
 def view(db: Session, world: WorldDB, player_fed_id: str) -> dict:
+    from game_service import rival_calls
     day = world.current_game_date
     rivals = []
     for fed in _ai_feds(db, world.id):
@@ -691,6 +696,7 @@ def view(db: Session, world: WorldDB, player_fed_id: str) -> dict:
         "max_invaders": MAX_INVADERS,
         "rivals": rivals,
         "talks": [_talk_row(t) for t in talks],
+        "calls": rival_calls.view(db, player_fed_id),
         "invasions": [_invasion_row(db, i, player_fed_id) for i in invasions],
         "roster": [{"id": w.id, "name": w.name, "popularity": w.popularity} for w in _roster(db, player_fed_id)],
     }
