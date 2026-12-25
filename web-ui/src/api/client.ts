@@ -1144,6 +1144,14 @@ export interface WritersRoom {
   pitches: { id: string; writer: string; kind: string; title: string; beats: string[] }[];
 }
 
+export interface Crowdfund {
+  now: {
+    status: 'open' | 'owed' | 'delivered' | 'broken' | 'missed' | 'off'; target: number; raised: number; backers: number;
+    until: string; by: string | null; how: string | null; matches: string[]; waiting: boolean;
+  } | null;
+  most: number; days: number; deliver_days: number; next: string | null; roster?: { id: string; name: string; popularity: number }[];
+}
+
 interface PuzzleGo {
   score: number; card: string[][]; parts: { matches: number; crowd: number; story: number }; ratings: number[]; flow: number;
 }
@@ -3898,6 +3906,17 @@ export const api = {
   answerWriterPitch: (fedId: string, pitchId: string, take: boolean) =>
     request<WritersRoom>(`/federations/${encodeURIComponent(fedId)}/writers/pitches/${encodeURIComponent(pitchId)}`,
       { method: 'POST', body: JSON.stringify({ take }) }),
+
+  getCrowdfund: (fedId: string, signal?: AbortSignal) =>
+    request<Crowdfund>(`/federations/${encodeURIComponent(fedId)}/crowdfund`, { signal }),
+
+  quoteCrowdfund: (fedId: string, matches: string[][]) =>
+    request<Record<string, number>>(`/federations/${encodeURIComponent(fedId)}/crowdfund/quote`,
+      { method: 'POST', body: JSON.stringify({ matches }) }),
+
+  startCrowdfund: (fedId: string, matches: string[][], aim: string) =>
+    request<Crowdfund>(`/federations/${encodeURIComponent(fedId)}/crowdfund`,
+      { method: 'POST', body: JSON.stringify({ matches, aim }) }),
 
   getPuzzle: (signal?: AbortSignal) => request<Puzzle>('/puzzle', { signal }),
 

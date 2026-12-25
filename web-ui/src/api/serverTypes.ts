@@ -231,8 +231,9 @@ export interface CallAnswer {
   answer: string;
 }
 
-export interface Card {
-  card: string[][];
+export interface Campaign {
+  matches: string[][];
+  aim: 'modest' | 'fair' | 'bold';
 }
 
 export interface CardReorderRequest {
@@ -1898,6 +1899,14 @@ export interface WrestlerStatsResponse {
 
 export interface api_gateway__routes__brand_routes__SplitRequest {
   brands: BrandPlan[];
+}
+
+export interface api_gateway__routes__crowdfund_routes__Card {
+  matches: string[][];
+}
+
+export interface api_gateway__routes__puzzle_routes__Card {
+  card: string[][];
 }
 
 export interface api_gateway__routes__rival_routes__TalkRequest {
