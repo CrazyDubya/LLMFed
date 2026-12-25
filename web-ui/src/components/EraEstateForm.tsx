@@ -10,7 +10,7 @@ interface EraEstateFormProps {
   onHeir: (heir: string, sheet: unknown) => void;
 }
 
-const field = 'rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm text-gray-100';
+const field = 'max-w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm text-gray-100';
 const button = 'rounded border border-gray-700 px-3 py-1 text-xs text-gray-200 hover:border-amber-500 disabled:opacity-40';
 const ABOUT: Record<string, string> = {
   money: 'Money', quality: 'Match quality', stars: 'Star power', prestige: 'Prestige', loyalty: 'The locker room', youth: 'Young talent',

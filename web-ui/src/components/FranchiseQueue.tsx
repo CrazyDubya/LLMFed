@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api, type FranchiseDesk, type FranchiseOrder } from '../api/client';
 import type { FranchisePartProps } from './FranchisePanel';
 
-const field = 'rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm text-gray-100';
+const field = 'max-w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm text-gray-100';
 const button = 'rounded border border-gray-700 px-2 py-1 text-xs text-gray-200 hover:border-amber-500 disabled:opacity-40';
 const FALLBACKS: Record<FranchiseOrder['fallback'], string> = {
   wait: 'keep trying', next_best: 'do the next best thing', skip: 'drop it', ask: 'ask me',

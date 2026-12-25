@@ -21,7 +21,7 @@ const LIMITS: { key: 'cash_floor' | 'payroll_max' | 'salary_max' | 'roster_min' 
   { key: 'salary_max', label: 'Most for one wrestler a week ($)' }, { key: 'roster_min', label: 'Smallest roster' },
   { key: 'roster_max', label: 'Largest roster' },
 ];
-const field = 'rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm text-gray-100';
+const field = 'max-w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm text-gray-100';
 const button = 'rounded border border-gray-700 px-3 py-1 text-xs text-gray-200 hover:border-amber-500 disabled:opacity-40';
 
 /** How the franchise should think: when it runs itself, what matters, its limits, its people, and what it asks first. */

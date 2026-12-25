@@ -111,6 +111,15 @@ function Pages({ worldId, run, kind }: { worldId: string; run: EraRunView; kind:
 
 function Wishes({ wishes }: { wishes: EraRunView['wishes'] }) {
   const [copied, setCopied] = useState('');
+  const [byHand, setByHand] = useState('');
+  const copy = async (w: EraRunView['wishes'][number]) => {
+    try {
+      await navigator.clipboard.writeText(w.request);
+      setCopied(w.title);
+    } catch {
+      setByHand(w.title); // No clipboard (an old browser, or not allowed): show the words to copy by hand.
+    }
+  };
   if (!wishes.length) return <p className="text-gray-500">This world hasn't asked for anything its own rules can't give it.</p>;
   return (
     <>
@@ -123,9 +132,8 @@ function Wishes({ wishes }: { wishes: EraRunView['wishes'] }) {
             <ul className="list-disc pl-4 text-xs text-gray-400" aria-label={`What they tried for ${w.title}`}>
               {w.tried.map(t => <li key={`${t.year}-${t.did}`}>{showYear(t.year)}: {t.did}</li>)}
             </ul>
-            <button type="button" className={button} onClick={() => {
-              navigator.clipboard.writeText(w.request).then(() => setCopied(w.title), () => setCopied(''));
-            }}>{copied === w.title ? 'Copied' : 'Copy as a request'}</button>
+            <button type="button" className={button} onClick={() => copy(w)}>{copied === w.title ? 'Copied' : 'Copy as a request'}</button>
+            {byHand === w.title && <pre className="whitespace-pre-wrap break-words text-xs text-gray-300">{w.request}</pre>}
           </li>
         ))}
       </ul>
