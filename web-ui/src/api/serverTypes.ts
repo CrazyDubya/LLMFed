@@ -202,6 +202,8 @@ export interface CashIn {
 export interface CelebrityBooking {
   celebrity: string;
   role?: string;
+  partner_id?: string | null;
+  trainer_id?: string | null;
 }
 
 export interface ChallengeRequest {

@@ -682,6 +682,10 @@ def _simulate_match_segment(
             boosts[wid] = boosts.get(wid, 0) + boost
         match._manager_interference = boosts
 
+    from game_service import celebrity_service
+    guest = celebrity_service.guest_for_match(db, show, match)
+    match._guest = guest
+
     title_change = None
     try:
         result = me.simulate_match_from_db(
@@ -698,6 +702,11 @@ def _simulate_match_segment(
             result.duration_ticks = max(3, round((result.duration_ticks or 10) * 0.6))
             match.match_rating = result.match_rating
             match.duration_minutes = result.duration_ticks
+        if guest is not None:
+            result.match_rating, line = celebrity_service.settle_match(db, guest, result.match_rating)
+            match.match_rating = result.match_rating
+            log_event("celebrity_match", line, [guest["partner_id"]], importance=6)
+            events.append(line)
         if kind == "go_long":
             _stretch(match, result, competitors)
         seg.is_completed = True

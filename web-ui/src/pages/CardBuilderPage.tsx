@@ -725,7 +725,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 setSegments(card.segments);
               } : undefined} />
           )}
-          {canDraft && <CelebrityPanel showId={showId} />}
+          {canDraft && <CelebrityPanel showId={showId} roster={roster} />}
         </div>
 
         {/* Match Booking Form */}
