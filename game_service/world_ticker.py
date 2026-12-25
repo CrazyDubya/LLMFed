@@ -264,6 +264,11 @@ class WorldTicker:
         # 8. Wrestler condition recovery
         self._safe_tick("Recovery", lambda: self._recover_conditions())
 
+        # 8b. Popularity settles toward recent form once a week
+        if get_day_of_week(new_date) == MONDAY:
+            from game_service import popularity_service
+            self._safe_tick("Popularity", lambda: popularity_service.weekly_settle(self.db, self.world, new_date))
+
         # 9. Morale processing
         self._safe_tick("Morale", lambda: self._process_morale(new_date))
 
