@@ -64,7 +64,7 @@ interface PlayByPlaySpot {
 type PlayByPlayState =
   | { status: 'loading' | 'error' }
   | { status: 'loaded'; spots: PlayByPlaySpot[]; commentary: MatchCommentary | null; story: MatchStory | null;
-      order: MatchOrder | null };
+      order: MatchOrder | null; highlightsKept: boolean };
 
 type Show = Pick<ShowSummary,
   'name' | 'game_date' | 'venue' | 'show_type' | 'is_completed' | 'is_canceled' |
@@ -147,6 +147,7 @@ export default function ShowViewerPage() {
           commentary: data.commentary ?? null,
           story: data.story ?? null,
           order: data.order ?? null,
+          highlightsKept: data.highlights_kept ?? false,
         },
       }));
     } catch {
@@ -414,6 +415,11 @@ export default function ShowViewerPage() {
                                     </p>
                                   ))}
                                 </section>
+                              )}
+                              {replay.highlightsKept && (
+                                <p className="mt-2 text-xs text-gray-400">
+                                  Matches over a year old keep their highlights only, unless they were classics.
+                                </p>
                               )}
                               <div className="mt-2 space-y-1 max-h-96 overflow-y-auto">
                                 {replay.spots
