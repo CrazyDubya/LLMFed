@@ -507,6 +507,13 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
     except Exception as e:
         logger.warning("Benefit failed for show %s: %s", show.id, e)
 
+    # The athletic commission's inspector writes up a player's show.
+    try:
+        from game_service import commission_service
+        events.extend(commission_service.on_show(db, show, fed, log_event))
+    except Exception as e:
+        logger.warning("Commission report failed for show %s: %s", show.id, e)
+
     # Generate news from show results
     try:
         news_svc = _get_news_service()

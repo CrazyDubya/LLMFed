@@ -15,6 +15,7 @@ from api_gateway.routes.bake_off_routes import router as bake_off_router
 from api_gateway.routes.benefit_routes import router as benefit_router
 from api_gateway.routes.campaign_routes import router as campaign_router
 from api_gateway.routes.contest_routes import router as contest_router
+from api_gateway.routes.commission_routes import router as commission_router
 from api_gateway.routes.festival_routes import router as festival_router
 from api_gateway.routes.writers_room_routes import router as writers_room_router
 from api_gateway.routes.puzzle_routes import router as puzzle_router
@@ -159,6 +160,7 @@ router.include_router(fantasy_router)
 router.include_router(puzzle_router)
 router.include_router(writers_room_router)
 router.include_router(festival_router)
+router.include_router(commission_router)
 router.include_router(contest_router)
 router.include_router(campaign_router)
 router.include_router(sealed_bid_router)

@@ -262,6 +262,8 @@ def create_show(db: Session, world_id: str, federation_id: str,
     from game_service import pact_service
     if show_type != "ppv" and pact_service.is_dark(db, federation_id, resolved_date):
         raise ValueError("You lost a bet: no weekly TV that week. A pay-per-view can still run.")
+    from game_service import commission_service
+    commission_service.check_booking(db, federation_id, region, show_type, current_game_date)
     show = ShowDB(
         world_id=world_id,
         federation_id=federation_id,

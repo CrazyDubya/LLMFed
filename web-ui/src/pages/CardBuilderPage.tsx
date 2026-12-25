@@ -11,6 +11,7 @@ import { useWorldSocket } from '../hooks/useWorldSocket';
 import ForecastPanel from '../components/ForecastPanel';
 import LengthSweetSpot from '../components/LengthSweetSpot';
 import BenefitPanel from '../components/BenefitPanel';
+import CommissionPanel from '../components/CommissionPanel';
 import CelebrityPanel from '../components/CelebrityPanel';
 import CinematicPicker from '../components/CinematicPicker';
 import DraftCardPanel from '../components/DraftCardPanel';
@@ -740,6 +741,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
               } : undefined} />
           )}
           {canDraft && <CelebrityPanel showId={showId} roster={roster} />}
+          {canDraft && <CommissionPanel showId={showId} cardKey={segments.map(seg => seg.id).join('|')} />}
           {canDraft && <BenefitPanel showId={showId} />}
           {canDraft && federationId && <RoadAgentsPanel federationId={federationId} showId={showId} cardKey={segments.map(seg => seg.id).join('|')} />}
         </div>
