@@ -84,6 +84,7 @@ const RefereesPanel = lazy(() => import('../components/RefereesPanel'));
 const LockerCulturePanel = lazy(() => import('../components/LockerCulturePanel'));
 const KayfabePanel = lazy(() => import('../components/KayfabePanel'));
 const MentorshipPanel = lazy(() => import('../components/MentorshipPanel'));
+const CouplesPanel = lazy(() => import('../components/CouplesPanel'));
 const FestivalPanel = lazy(() => import('../components/FestivalPanel'));
 const WritersRoomPanel = lazy(() => import('../components/WritersRoomPanel'));
 const FeudTemplatePanel = lazy(() => import('../components/FeudTemplatePanel'));
@@ -603,6 +604,7 @@ export default function PromoterDashboard() {
             </div>
             {federationId && <Boundary name="loose ends"><LooseEndsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
             {federationId && <Boundary name="writers' room"><WritersRoomPanel federationId={federationId} dayKey={worldData?.current_game_date} onStarted={loadData} /></Boundary>}
+            {federationId && <Boundary name="on-screen couples"><CouplesPanel federationId={federationId} dayKey={worldData?.current_game_date} onStarted={loadData} /></Boundary>}
             {federationId && <Boundary name="feud template"><FeudTemplatePanel federationId={federationId} roster={roster} onStarted={loadData} /></Boundary>}
             {showStorylineForm && (
               <div className="bg-panel rounded-lg border border-amber-800/50 p-5">

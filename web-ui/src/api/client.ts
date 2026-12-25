@@ -1114,6 +1114,11 @@ export interface LiveAudible {
   for_wrestler_id?: string;
 }
 
+interface Person { id: string; name: string }
+export interface Couples {
+  most: number; free: Person[]; couples: { a: Person; b: Person; since: string; weeks: number; word: string; rival: Person | null }[];
+}
+
 export interface Commission {
   region: string | null; rules: { key: string; text: string; broken: string | null }[];
   doctor: boolean; doctor_cost: number; wants_doctor: boolean; warned: boolean; strikes: number; strikes_most: number; fine: number;
@@ -3827,6 +3832,20 @@ export const api = {
 
   getMotion: (worldId: string, year?: string, signal?: AbortSignal) =>
     request<Motion>(`/worlds/${encodeURIComponent(worldId)}/motion${year ? `?year=${year}` : ''}`, { signal }),
+
+  getCouples: (fedId: string, signal?: AbortSignal) =>
+    request<Couples>(`/federations/${encodeURIComponent(fedId)}/couples`, { signal }),
+
+  pairCouple: (fedId: string, a: string, b: string) =>
+    request<Couples>(`/federations/${encodeURIComponent(fedId)}/couples`, { method: 'POST', body: JSON.stringify({ a, b }) }),
+
+  answerRival: (fedId: string, wrestlerId: string, writeIn: boolean) =>
+    request<Couples>(`/federations/${encodeURIComponent(fedId)}/couples/${encodeURIComponent(wrestlerId)}/rival`,
+      { method: 'POST', body: JSON.stringify({ write_in: writeIn }) }),
+
+  splitCouple: (fedId: string, wrestlerId: string, turns: boolean) =>
+    request<Couples>(`/federations/${encodeURIComponent(fedId)}/couples/${encodeURIComponent(wrestlerId)}/split`,
+      { method: 'POST', body: JSON.stringify({ turns }) }),
 
   getCommission: (showId: string, signal?: AbortSignal) =>
     request<Commission>(`/shows/${encodeURIComponent(showId)}/commission`, { signal }),
