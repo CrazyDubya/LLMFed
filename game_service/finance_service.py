@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from datetime import date, timedelta
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from sqlalchemy.orm import Session
 
@@ -87,8 +87,8 @@ def statements(db: Session, fed: GameFederationDB, quarters: int = 4) -> Dict:
         for w in rows:
             for k, v in (w.lines or {}).items():
                 totals[k] = totals.get(k, 0.0) + float(v)
-        income = [{"key": k, "label": LABELS[k], "amount": round(totals.get(k, 0.0), 2)} for k in INCOME]
-        costs = [{"key": k, "label": LABELS[k], "amount": round(totals.get(k, 0.0), 2)} for k in COSTS]
+        income: List[Dict[str, Any]] = [{"key": k, "label": LABELS[k], "amount": round(totals.get(k, 0.0), 2)} for k in INCOME]
+        costs: List[Dict[str, Any]] = [{"key": k, "label": LABELS[k], "amount": round(totals.get(k, 0.0), 2)} for k in COSTS]
         other = round(totals.get(OTHER, 0.0), 2)
         out.append({
             "quarter": label, "weeks": len(rows), "from": rows[0].week_ending, "to": rows[-1].week_ending,

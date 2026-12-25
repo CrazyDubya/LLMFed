@@ -52,6 +52,10 @@ jobs:
         if: matrix.group == 1
         run: flake8 . --count --show-source --statistics
 
+      - name: Check types with mypy
+        if: matrix.group == 1 && matrix.python-version == '3.12'
+        run: mypy
+
       - name: Run tests
         env:
           OPENAI_API_KEY: 'sk-test-not-real'
