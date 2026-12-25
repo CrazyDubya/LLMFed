@@ -20,8 +20,9 @@ from models.game_models import (
     ShowDB, ShowSegmentDB, WrestlerPushDB,
     GameNarrativeLogDB,
     MentorshipDB, CareerHighlightDB, HallOfFameDB,
-    LifeEventDB,
+    LifeEventDB, WorldDB,
 )
+from models.ids import stable_key
 import game_service.lifecycle_constants as LC
 from game_service.ticker_query_helpers import get_active_wrestlers
 
@@ -402,8 +403,8 @@ def compute_legacy_score(db: Session, wrestler_id: str) -> int:
     )
 
 
-def hall_of_fame_ceremony(db: Session, world_id: str, game_date: str):
-    """Annual Hall of Fame induction — run on April 1 each game year."""
+def hall_of_fame_eligible(db: Session, world_id: str) -> List[GameWrestlerDB]:
+    """The retired whose careers clear the Hall of Fame's bar and aren't in it yet, biggest legacy first."""
     inducted_ids = set(
         h.wrestler_id for h in db.query(HallOfFameDB).filter(
             HallOfFameDB.world_id == world_id,
@@ -416,20 +417,25 @@ def hall_of_fame_ceremony(db: Session, world_id: str, game_date: str):
         GameWrestlerDB.retirement_date != None,
     ).all()
 
-    best = None
-    best_score = 0
+    out = []
     for w in eligible:
         if w.id in inducted_ids:
             continue
-        score = compute_legacy_score(db, w.id)
-        w.legacy_score = score
-        if score > best_score and score > LC.HOF_MIN_LEGACY:
-            best = w
-            best_score = score
+        w.legacy_score = compute_legacy_score(db, w.id)
+        if w.legacy_score > LC.HOF_MIN_LEGACY:
+            out.append(w)
+    return sorted(out, key=lambda w: (-w.legacy_score, stable_key(w.id)))
 
-    if best:
+
+def hall_of_fame_ceremony(db: Session, world_id: str, game_date: str):
+    """Annual Hall of Fame induction, by ballot, on April 1 each game year."""
+    from game_service import season_service
+    world = db.get(WorldDB, world_id)
+    winner = season_service.decide_ballot(db, world, game_date) if world is not None else None
+    best = db.get(GameWrestlerDB, winner) if winner else None
+    if best and not best.is_hall_of_famer:
+        best_score = best.legacy_score or 0
         best.is_hall_of_famer = True
-        best.legacy_score = best_score
         db.add(HallOfFameDB(
             world_id=world_id,
             wrestler_id=best.id,
@@ -445,6 +451,7 @@ def hall_of_fame_ceremony(db: Session, world_id: str, game_date: str):
             involved_entities=[best.id],
             importance=10,
         ))
+        db.flush()
         return best
     return None
 

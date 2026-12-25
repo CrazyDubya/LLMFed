@@ -1,6 +1,7 @@
 """Seasons: a calendar for the year, year-end awards everyone votes on, and challenges with trophies.
 
-The year has fixed beats: the new year on Jan 1, the Hall of Fame on Apr 1,
+The year has fixed beats: the new year on Jan 1, the Hall of Fame ballot on
+Mar 1 and its induction on Apr 1,
 King of the Ring on Jun 1, award nominations on Dec 1 and the awards on Dec 31.
 Each award is decided by three blocs that weigh the same: the writers (a ballot
 built from the year's numbers, no LLM call), the fans (what the crowds and
@@ -48,8 +49,9 @@ CATEGORIES: List[Tuple[str, str]] = [
 SHARED = {"wrestler": "Wrestler of the Year", "rising_star": "Rising Star"}
 SPLIT_FROM = {"wrestler_men": "wrestler", "wrestler_women": "wrestler",
               "rising_men": "rising_star", "rising_women": "rising_star"}
-CATEGORY_NAMES = {**SHARED, **dict(CATEGORIES)}
-ORDER = {c: i for i, c in enumerate([*SHARED, *(c for c, _name in CATEGORIES)])}
+HALL_OF_FAME = "hall_of_fame"  # a ballot like the awards', decided on Apr 1
+CATEGORY_NAMES = {HALL_OF_FAME: "Hall of Fame", **SHARED, **dict(CATEGORIES)}
+ORDER = {c: i for i, c in enumerate([HALL_OF_FAME, *SHARED, *(c for c, _name in CATEGORIES)])}
 
 CHALLENGES: Dict[str, Dict] = {
     "four_star_show": {"title": "Run a 4-star show", "target": 1,
@@ -290,6 +292,47 @@ def nominate(db: Session, world: WorldDB, game_date: str) -> List[SeasonAwardDB]
     return made
 
 
+def name_ballot(db: Session, world: WorldDB, game_date: str) -> Optional[SeasonAwardDB]:
+    """The year's Hall of Fame shortlist: the retired with the biggest careers. Idempotent."""
+    from game_service.wrestler_lifecycle_service import hall_of_fame_eligible
+    year = year_of(game_date)
+    ballot = db.query(SeasonAwardDB).filter_by(world_id=world.id, year=year, category=HALL_OF_FAME).first()
+    if ballot is not None:
+        return ballot
+    short = hall_of_fame_eligible(db, world.id)[:NOMINEES]
+    if not short:
+        return None
+    ballot = SeasonAwardDB(
+        world_id=world.id, year=year, category=HALL_OF_FAME, status="nominated", nominated_date=game_date,
+        nominees=[{"id": w.id, "label": w.name, "writers": float(w.legacy_score or 0), "fans": float(w.popularity or 0),
+                   "detail": f"legacy {w.legacy_score}, {w.experience_years or 0} years in the ring"} for w in short],
+    )
+    db.add(ballot)
+    db.flush()
+    return ballot
+
+
+def decide_ballot(db: Session, world: WorldDB, game_date: str) -> Optional[str]:
+    """Count the Hall of Fame ballot and return who goes in. Names the shortlist first if Mar 1 was missed."""
+    ballot = name_ballot(db, world, game_date)
+    if ballot is None or ballot.status != "nominated":
+        return None
+    return _decide(db, world, ballot, game_date)
+
+
+def _decide(db: Session, world: WorldDB, award: SeasonAwardDB, game_date: str) -> Optional[str]:
+    t = tally(db, world, award)
+    if not t:
+        return None
+    winner = max(t, key=lambda i: (t[i]["total"], t[i]["writers"], t[i]["people"], stable_key(i)))
+    award.tally = t
+    award.winner_id = winner
+    award.winner_label = next((n["label"] for n in award.nominees if n["id"] == winner), None)
+    award.status = "awarded"
+    award.awarded_date = game_date
+    return winner
+
+
 def _bloc(scores: Dict[str, float]) -> Dict[str, int]:
     ranked = sorted(scores, key=lambda k: (-scores[k], stable_key(k)))
     return {k: BLOC_POINTS[i] if i < len(BLOC_POINTS) else 0 for i, k in enumerate(ranked)}
@@ -322,16 +365,8 @@ def announce(db: Session, world: WorldDB, game_date: str) -> List[SeasonAwardDB]
     nominate(db, world, game_date)
     done = []
     for award in db.query(SeasonAwardDB).filter_by(world_id=world.id, year=year, status="nominated").all():
-        t = tally(db, world, award)
-        if not t:
-            continue
-        winner = max(t, key=lambda i: (t[i]["total"], t[i]["writers"], t[i]["people"], stable_key(i)))
-        award.tally = t
-        award.winner_id = winner
-        award.winner_label = next((n["label"] for n in award.nominees if n["id"] == winner), None)
-        award.status = "awarded"
-        award.awarded_date = game_date
-        done.append(award)
+        if award.category != HALL_OF_FAME and _decide(db, world, award, game_date):
+            done.append(award)
     db.flush()
     return done
 
@@ -480,6 +515,7 @@ def check_challenges(db: Session, world: WorldDB, game_date: str,
 def _calendar(db: Session, world: WorldDB, year: int, federation_id: Optional[str]) -> List[Dict]:
     beats = [
         (f"{year}-01-01", "New year: wrestlers age a year and PPV calendars roll over"),
+        (f"{year}-03-01", "Hall of Fame shortlist named; voting opens"),
         (f"{year}-04-01", "Hall of Fame induction"),
         (f"{year}-06-01", "King of the Ring"),
         (f"{year}-12-01", "Award nominees named; voting opens"),
@@ -537,7 +573,7 @@ def _recap(db: Session, world: WorldDB, year: int) -> Dict:
         "fans": sum(s.attendance or 0 for s in shows),
         "title_changes": changes,
         "hall_of_fame": [hof_names.get(h.wrestler_id, "Unknown") for h in hof],
-        "winners": award_lines(awards),
+        "winners": award_lines([a for a in awards if a.category != HALL_OF_FAME]),
     }
 
 
