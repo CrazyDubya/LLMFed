@@ -465,8 +465,8 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
     stakes_service.check_sides(db, world_id, show.game_date, wrestler_ids, teams)
     incident_service.check_booking(db, show.federation_id, wrestler_ids)
     brand_service.check_title(db, show, championship if championship_id else None)
-    briefcase_service.check_booking(db, show, match_type, stipulation, len(wrestler_ids), is_title_match)
     booked = [wrestlers[wid] for wid in wrestler_ids]
+    briefcase_service.check_booking(db, show, match_type, stipulation, booked, is_title_match)
     if match_type == "mixed_tag":
         # A gimmick match: men and women share the ring even in a world that
         # keeps the divisions apart, as long as each team is a man and a woman.
@@ -1476,6 +1476,7 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
 
     is_crown_jewel = getattr(ppv_event, 'is_crown_jewel', False)
     group = divisions.largest_group(remaining, mixed)
+    ladder = [] if is_crown_jewel else briefcase_service.npc_ladder(db, show, fed, remaining)
     if is_crown_jewel and len(group) >= 6:
         # Crown Jewel battle royal with 6-10 participants
         br_count = min(len(group), 10)
@@ -1496,10 +1497,8 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
         segments.append(seg)
         position += 1
         remaining = [w for w in remaining if w.id not in used]
-    elif len(group) >= briefcase_service.MIN_LADDER_SIZE + 1 and briefcase_service.npc_should_contest(
-            db, show, fed, is_crown_jewel):
+    elif ladder:
         # The year's briefcase ladder match takes the multi-person slot
-        ladder = group[:briefcase_service.NPC_LADDER_SIZE]
         ladder_ids = [w.id for w in ladder]
         used.update(ladder_ids)
         winner = max(ladder, key=lambda w: _calculate_wrestler_score(w, push_map, PUSH_TIERS))

@@ -88,6 +88,7 @@ class BriefcaseDB(Base):
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     holder_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False)
+    division = Column(String(10), nullable=True)  # men, women or open; none on a case won before divisions had their own
     championship_id = Column(String, ForeignKey("championships.id"), nullable=True)
     won_match_id = Column(String, ForeignKey("matches.id"), nullable=True)
     won_on = Column(String(10), nullable=False)
