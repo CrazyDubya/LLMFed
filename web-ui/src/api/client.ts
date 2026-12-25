@@ -1114,6 +1114,16 @@ export interface LiveAudible {
   for_wrestler_id?: string;
 }
 
+interface PuzzleGo {
+  score: number; card: string[][]; parts: { matches: number; crowd: number; story: number }; ratings: number[]; flow: number;
+}
+export interface Puzzle {
+  day: string; matches: number; left: number; rules: string[]; streak: number; goes: PuzzleGo[];
+  roster: { id: string; name: string; gender: string; best: string; popularity: number; alignment: string; condition: number; weight_kg: number; seed: number }[];
+  board: { name: string; you: boolean; score: number; goes: number }[];
+  best_found: { score: number; card: string[][] } | null;
+}
+
 export interface Fantasy {
   year: string; size: number; cap: number; drafted: boolean; can_pick: boolean; next_swap: string | null;
   board: { name: string; points: number; you: boolean; pundit: boolean; picks: { id: string; name: string; points: number; left: string | null; price: number }[] }[];
@@ -3797,6 +3807,10 @@ export const api = {
 
   getMotion: (worldId: string, year?: string, signal?: AbortSignal) =>
     request<Motion>(`/worlds/${encodeURIComponent(worldId)}/motion${year ? `?year=${year}` : ''}`, { signal }),
+
+  getPuzzle: (signal?: AbortSignal) => request<Puzzle>('/puzzle', { signal }),
+
+  playPuzzle: (card: string[][]) => request<Puzzle>('/puzzle', { method: 'POST', body: JSON.stringify({ card }) }),
 
   getFantasy: (worldId: string, signal?: AbortSignal) =>
     request<Fantasy>(`/worlds/${encodeURIComponent(worldId)}/fantasy`, { signal }),

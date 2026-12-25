@@ -197,6 +197,20 @@ class SnapshotDB(Base):
     created_at = Column(DateTime, nullable=False, default=_utc_now, index=True)
 
 
+class PuzzleScoreDB(Base):
+    """One go at a day's booking puzzle (game_service.puzzle_service). It belongs to a person, not to a world."""
+    __tablename__ = "puzzle_scores"
+    __table_args__ = (UniqueConstraint("user_id", "day", "attempt", name="uq_puzzle_go"),)
+
+    id = Column(String, primary_key=True, default=_uuid)
+    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    day = Column(String(10), nullable=False, index=True)
+    attempt = Column(Integer, nullable=False)
+    score = Column(Integer, nullable=False)
+    card = Column(JSON, nullable=False, default=list)  # five pairs of the day's wrestler ids, opener first
+    created_at = Column(DateTime, default=_utc_now)
+
+
 class GhostRunDB(Base):
     """A promotion's weeks that a rewind threw away (game_service.ghost_service).
 

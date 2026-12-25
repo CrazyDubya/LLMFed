@@ -227,6 +227,10 @@ export interface CallAnswer {
   answer: string;
 }
 
+export interface Card {
+  card: string[][];
+}
+
 export interface CardReorderRequest {
   segment_order: string[];
 }

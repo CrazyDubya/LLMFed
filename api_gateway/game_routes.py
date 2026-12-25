@@ -15,6 +15,7 @@ from api_gateway.routes.bake_off_routes import router as bake_off_router
 from api_gateway.routes.benefit_routes import router as benefit_router
 from api_gateway.routes.campaign_routes import router as campaign_router
 from api_gateway.routes.contest_routes import router as contest_router
+from api_gateway.routes.puzzle_routes import router as puzzle_router
 from api_gateway.routes.fantasy_routes import router as fantasy_router
 from api_gateway.routes.name_rights_routes import router as name_rights_router
 from api_gateway.routes.moveset_routes import router as moveset_router
@@ -153,6 +154,7 @@ router.include_router(motion_router)
 router.include_router(moveset_router)
 router.include_router(name_rights_router)
 router.include_router(fantasy_router)
+router.include_router(puzzle_router)
 router.include_router(contest_router)
 router.include_router(campaign_router)
 router.include_router(sealed_bid_router)
