@@ -51,6 +51,9 @@ MOMENTUM_BITTER = -2
 MORALE_THRESHOLD_BITTER = 40
 MOMENTUM_MAX = 100
 
+# A belt can't change hands on these: beat the champion this way and they keep it.
+TITLE_SAFE_FINISHES = ("count_out", "countout", "disqualification", "dq")
+
 # Alignment turn
 FACE_TO_HEEL_THRESHOLD = -60
 HEEL_TO_FACE_THRESHOLD = 60
@@ -148,7 +151,7 @@ def process_match_aftermath(
     title_change = None
     if match.is_title_match and match.championship_id:
         title_change = _handle_title_result(db, match, winners, losers, game_date)
-        if (match.notes or {}).get("unify_with"):
+        if not belt_is_safe(match) and (match.notes or {}).get("unify_with"):
             from game_service import unification_service
             unification_service.settle(db, match, game_date)
 
@@ -199,6 +202,11 @@ def process_match_aftermath(
     return title_change
 
 
+def belt_is_safe(match: MatchDB) -> bool:
+    """Whether this finish leaves the title where it is, whoever won."""
+    return (match.finish_type or "") in TITLE_SAFE_FINISHES
+
+
 def _handle_title_result(db: Session, match: MatchDB,
                          winners: list, losers: list, game_date: str) -> GameNarrativeLogDB | None:
     """Handle championship title change or successful defense."""
@@ -247,6 +255,17 @@ def _handle_title_result(db: Session, match: MatchDB,
             description=f"{winner_name} successfully defends the {champ.name} ({champ.defenses} defenses)",
             involved_entities=[winner_id, champ.id],
             importance=7,
+        ))
+    elif belt_is_safe(match):
+        # Beaten, but not for the belt.
+        how = "count-out" if "count" in match.finish_type else "disqualification"
+        old_holder = _get_wrestler(db, old_holder_id) if old_holder_id else None
+        kept = f"{old_holder.name} keeps" if old_holder else "Nobody wins"
+        match.notes = {**(match.notes or {}), "title_kept": how}
+        db.add(GameNarrativeLogDB(
+            world_id=match.world_id, game_date=game_date, tick=0, event_type="title_retained",
+            description=f"{winner_name} wins by {how}, so {kept} the {champ.name}",
+            involved_entities=[i for i in (winner_id, old_holder_id, champ.id) if i], importance=6,
         ))
     else:
         # Title change!
