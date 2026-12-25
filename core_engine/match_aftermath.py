@@ -850,8 +850,17 @@ def _process_shoot_consequences(db: Session, match: MatchDB, game_date: str):
             if (fed.kayfabe_strictness or 50) > KAYFABE_STRICTNESS_THRESHOLD:
                 from game_service.world_ticker import advance_game_date
                 suspension_weeks = random.randint(*SHOOT_SUSPENSION_WEEKS_RANGE)
-                shooter.is_injured = True  # Use injury system for suspension
-                shooter.injury_return_date = advance_game_date(game_date, suspension_weeks * 7)
+                if shooter.is_injured and (shooter.injury_return_date or "") > game_date:
+                    # Hurt in the same match: the suspension runs while they heal.
+                    shooter.injury_return_date = max(
+                        shooter.injury_return_date, advance_game_date(game_date, suspension_weeks * 7))
+                else:
+                    shooter.is_injured = True  # off the roster like the injured, but not hurt
+                    shooter.injury_return_date = advance_game_date(game_date, suspension_weeks * 7)
+                    shooter.injury = {
+                        "plan": "suspended", "weeks": suspension_weeks, "since": game_date, "cause": "suspension",
+                        "body_part": None, "severity": None,
+                    }
                 db.add(GameNarrativeLogDB(
                     world_id=match.world_id,
                     game_date=game_date, tick=0,
