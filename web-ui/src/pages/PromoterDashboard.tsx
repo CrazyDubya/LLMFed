@@ -76,6 +76,7 @@ const WorkshopPanel = lazy(() => import('../components/WorkshopPanel'));
 const BookShowForm = lazy(() => import('./promoter-tabs/BookShowForm'));
 const TalentOffersTab = lazy(() => import('./promoter-tabs/TalentOffersTab'));
 const BackstagePanel = lazy(() => import('../components/BackstagePanel'));
+const LifeEventsPanel = lazy(() => import('../components/LifeEventsPanel'));
 const IncidentsPanel = lazy(() => import('../components/IncidentsPanel'));
 const RenewalsPanel = lazy(() => import('../components/RenewalsPanel'));
 const DealsPanel = lazy(() => import('../components/DealsPanel'));
@@ -481,6 +482,7 @@ export default function PromoterDashboard() {
           <>
             <Boundary name="renewals"><RenewalsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="deals"><DealsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="life events"><LifeEventsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="incidents"><IncidentsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="backstage"><BackstagePanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
             <Boundary name="pitch inbox"><PitchInboxPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>

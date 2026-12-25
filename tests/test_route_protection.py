@@ -381,6 +381,12 @@ def _seed(w: World) -> None:
         db.add(incident)
         db.flush()
         ids["incident_id"] = incident.id
+        from models.game_models import LifeEventDB
+        life = LifeEventDB(world_id=wid, wrestler_id=ids["wrestlers"][0], game_date=today, event_type="divorce",
+                           description="Route test.", severity=7, morale_impact=-5)
+        db.add(life)
+        db.flush()
+        ids["event_id"] = life.id
         from models.game_models import DreamMatchDB
         dream = DreamMatchDB(world_id=wid, user_id=OWNER, match_type="singles", entrants=[], winner_keys=[], spots=[])
         db.add(dream)

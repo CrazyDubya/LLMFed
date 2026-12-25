@@ -572,6 +572,10 @@ export interface LeakRequest {
   reporter_id: string;
 }
 
+export interface LifeEventAnswer {
+  response: 'time_off' | 'help' | 'money' | 'privacy';
+}
+
 export interface LoanTerms {
   wrestler_id: string;
   weeks: number;
