@@ -1138,6 +1138,7 @@ class WorldTicker:
             )
             inter_federation_service.process_talent_offers(
                 self.db, self.world, self.events, self._log_event, game_date,
+                self._adapt_vision_for_departure,
             )
             inter_federation_service.generate_talent_offers(
                 self.db, self.world, self.events, self._log_event, game_date,

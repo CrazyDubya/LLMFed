@@ -56,3 +56,12 @@ def fake_llm(monkeypatch):
     if character_agent is not None:
         monkeypatch.setattr(character_agent, "_llm_instance", None)
     yield llm.provider
+
+
+@pytest.fixture
+def small():
+    """A tiny world to fill by hand: see tests/small_world.py."""
+    from tests.small_world import small_world
+
+    with small_world() as world:
+        yield world
