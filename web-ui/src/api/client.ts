@@ -1114,6 +1114,12 @@ export interface LiveAudible {
   for_wrestler_id?: string;
 }
 
+interface Writer { id: string; name: string; skill: number; wage: number; taste: string }
+export interface WritersRoom {
+  most: number; looking: Writer[]; staff: (Writer & { spirits: string; tired: boolean; resting: boolean; straight: number })[];
+  pitches: { id: string; writer: string; kind: string; title: string; beats: string[] }[];
+}
+
 interface PuzzleGo {
   score: number; card: string[][]; parts: { matches: number; crowd: number; story: number }; ratings: number[]; flow: number;
 }
@@ -3807,6 +3813,23 @@ export const api = {
 
   getMotion: (worldId: string, year?: string, signal?: AbortSignal) =>
     request<Motion>(`/worlds/${encodeURIComponent(worldId)}/motion${year ? `?year=${year}` : ''}`, { signal }),
+
+  getWriters: (fedId: string, signal?: AbortSignal) =>
+    request<WritersRoom>(`/federations/${encodeURIComponent(fedId)}/writers`, { signal }),
+
+  hireWriter: (fedId: string, writerId: string) =>
+    request<WritersRoom>(`/federations/${encodeURIComponent(fedId)}/writers/${encodeURIComponent(writerId)}`, { method: 'POST' }),
+
+  letWriterGo: (fedId: string, writerId: string) =>
+    request<WritersRoom>(`/federations/${encodeURIComponent(fedId)}/writers/${encodeURIComponent(writerId)}`, { method: 'DELETE' }),
+
+  restWriter: (fedId: string, writerId: string, resting: boolean) =>
+    request<WritersRoom>(`/federations/${encodeURIComponent(fedId)}/writers/${encodeURIComponent(writerId)}/rest`,
+      { method: 'PUT', body: JSON.stringify({ resting }) }),
+
+  answerWriterPitch: (fedId: string, pitchId: string, take: boolean) =>
+    request<WritersRoom>(`/federations/${encodeURIComponent(fedId)}/writers/pitches/${encodeURIComponent(pitchId)}`,
+      { method: 'POST', body: JSON.stringify({ take }) }),
 
   getPuzzle: (signal?: AbortSignal) => request<Puzzle>('/puzzle', { signal }),
 

@@ -336,6 +336,10 @@ export interface DealProposal {
   supershow?: SupershowTerms | null;
 }
 
+export interface Decision {
+  take: boolean;
+}
+
 export interface DigestSection {
   lines: string[];
   more: number;
@@ -1164,6 +1168,10 @@ export interface Repackage {
 
 export interface ResponseRequest {
   response: string;
+}
+
+export interface Rest {
+  resting: boolean;
 }
 
 export interface RingChoice {
