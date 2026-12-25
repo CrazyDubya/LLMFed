@@ -9,7 +9,7 @@ from sqlalchemy.pool import StaticPool
 from models.db_models import Base
 from models.game_models import (
     ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB,
-    ShowDB, ShowSegmentDB, WorldDB, WrestlerStatsDB,
+    PlayerDB, ShowDB, ShowSegmentDB, UserDB, WorldDB, WrestlerStatsDB,
 )
 
 TODAY = "2026-03-02"  # a Monday
@@ -86,3 +86,38 @@ def small_world(**kw):
     finally:
         db.close()
         engine.dispose()
+
+
+class Api:
+    """The real routes over a small world. ``as_user`` says who is asking; ``player`` gives them a seat."""
+
+    def __init__(self, small, client, token):
+        self.small, self.client, self._token = small, client, token
+
+    def player(self, user_id, *, fed=None, wrestler=None):
+        if self.small.db.get(UserDB, user_id) is None:
+            self.small.add(UserDB(id=user_id, username=user_id, email=f"{user_id}@example.test", password_hash="x"))
+        return self.small.add(PlayerDB(
+            user_id=user_id, world_id="w", player_type="promoter" if fed else "wrestler", federation_id=fed,
+            wrestler_id=wrestler, is_active=True))
+
+    def as_user(self, user_id):
+        self._token.user_id = user_id
+        return self
+
+    def get(self, path, status=200, **kw):
+        return self._read(self.client.get(f"/game{path}", **kw), status)
+
+    def post(self, path, body=None, status=200, **kw):
+        return self._read(self.client.post(f"/game{path}", json=body, **kw), status)
+
+    def put(self, path, body=None, status=200, **kw):
+        return self._read(self.client.put(f"/game{path}", json=body, **kw), status)
+
+    def delete(self, path, status=200, **kw):
+        return self._read(self.client.delete(f"/game{path}", **kw), status)
+
+    @staticmethod
+    def _read(response, status):
+        assert response.status_code == status, f"{response.status_code}: {response.text[:600]}"
+        return response.json() if response.content else None

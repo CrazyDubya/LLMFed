@@ -882,14 +882,32 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     from game_service import divisions
     mixed = divisions.intergender(db.get(WorldDB, show.world_id))
 
+    # King and Queen of the Ring bouts go on first; the rest of the card is
+    # booked around whoever is in them.
+    crown_segments = []
+    if fed.is_npc:
+        from game_service import crown_service
+        crown_segments = crown_service.book_bouts(db, show)
+    in_bouts = {row[0] for row in db.query(MatchParticipantDB.wrestler_id).filter(
+        MatchParticipantDB.match_id.in_([s.match_id for s in crown_segments]))} if crown_segments else set()
+    if in_bouts:
+        wrestlers = [w for w in wrestlers if w.id not in in_bouts]
+        wrestler_ids = [wid for wid in wrestler_ids if wid not in in_bouts]
+
     # If this is a PPV with planned matches, book those first
     if ppv_event and (ppv_event.planned_main_event or ppv_event.planned_matches):
         segments = _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map, booking_style)
+        # The final sits just under the main event.
+        order = [*segments[:-1], *crown_segments, *segments[-1:]]
+        for spot, seg in enumerate(order, 1):
+            seg.position = spot
+        db.flush()
+        segments = order
         _referees_by_importance(db, show)
         return segments
 
-    next_position = db.query(ShowSegmentDB).filter(ShowSegmentDB.show_id == show.id).count() + 1
-    segments = []
+    segments = list(crown_segments)
+    next_position = db.query(ShowSegmentDB).filter(ShowSegmentDB.show_id == show.id).count() + 1 - len(segments)
     used = set()
     # Several booking sub-paths below each want a specific card slot (dark
     # match first, tag mid-card, climax storyline as main event, ...), but
@@ -898,7 +916,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     # let two of them claim the same position. Track an intended priority
     # per segment here instead, and renumber everything in one pass once
     # the whole card is decided (see below, after the regular-match loop).
-    card_priority: dict = {}
+    card_priority: dict = {seg.id: 4_000 for seg in crown_segments}  # high on the card, under the main event
 
     # Storyline-aware booking: feuding wrestlers should face each other
     from models.game_models import StorylineDB, StorylineParticipantDB
@@ -1122,7 +1140,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                     used.add(opp.id)
                 break  # One dark match max
 
-    num_matches = min(len(wrestlers) // 2, len(CARD_POSITIONS))
+    num_matches = min(len(wrestlers) // 2, max(1, len(CARD_POSITIONS) - len(crown_segments)))
     if booked_tag:
         num_matches = max(1, num_matches - 1)  # Already booked one
 

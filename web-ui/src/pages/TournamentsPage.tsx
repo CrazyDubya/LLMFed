@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api, type Tournament, type TournamentBout, type TournamentFormat } from '../api/client';
+import CrownPanel from '../components/CrownPanel';
 import { useGame } from '../context/GameContext';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import { getErrorMessage } from '../utils/errors';
@@ -93,6 +94,7 @@ function TournamentHub({ scope }: { scope: Scope }) {
       <Link to="/promoter" className={link}>← Promoter dashboard</Link>
       <h1 className="text-3xl font-bold text-amber-300">Tournaments</h1>
       <p className="text-gray-400">Seed your roster, book bouts on your shows, and follow the results round by round.</p>
+      <CrownPanel worldId={worldId} federationId={federationId} />
       <div className="grid gap-6 lg:grid-cols-2">
         <section className={panel} aria-label="Your tournaments">
           <h2 className="mb-4 text-xl font-semibold">Your tournaments</h2>

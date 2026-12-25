@@ -65,3 +65,27 @@ def small():
 
     with small_world() as world:
         yield world
+
+
+@pytest.fixture
+def small_api(small, monkeypatch):
+    """``small`` behind the real routes (see ``tests.small_world.Api``)."""
+    from fastapi.testclient import TestClient
+
+    from agent_service.database import get_db_sync
+    from api_gateway.main import app
+    from api_gateway.security import TokenData, get_current_user
+    from tests.small_world import Api
+
+    token = TokenData(user_id="nobody")
+
+    def database():
+        try:
+            yield small.db
+        finally:
+            small.db.rollback()  # what a request didn't commit is gone, as with its own session
+
+    monkeypatch.setitem(app.dependency_overrides, get_db_sync, database)
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: token)
+    small.db.commit()
+    return Api(small, TestClient(app, base_url="http://localhost"), token)
