@@ -32,6 +32,9 @@ interface MatchFormatInfo {
   even?: boolean;
 }
 
+/** Bigger matches a run-in can be booked in (game_service.interference_service). */
+const RUN_IN_MATCHES = new Set<string>(['tag_team', 'mixed_tag', 'handicap', 'triple_threat', 'fatal_four_way']);
+
 /** Angles that take a group on each side, up to six people (game_service.angle_service). */
 const GROUP_ANGLES = new Set<string>(['backstage', 'interview', 'attack', 'celebration']);
 
@@ -210,6 +213,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   // Stakes need a one-on-one match: exactly two wrestlers on opposite sides.
   const stakesAllowed = selectedWrestlers.length === 2 && maxCount === 2 && activeMatchType !== 'tag_team';
   // Teams and stables can put themselves on the line when the match has two sides.
+  const runInAllowed = stakesAllowed || (RUN_IN_MATCHES.has(activeMatchType) && selectedWrestlers.length > 2);
   const stakesOpen = stakesFor(activeMatchType, selectedWrestlers.length, stakesAllowed);
   const chosenStakes = stakes && stakesOpen.includes(stakes) ? stakes : '';
   const [isTitleMatch, setIsTitleMatch] = useState(false);
@@ -382,7 +386,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         planned_finish: allowedFinishes.includes(plannedFinish) ? plannedFinish : allowedFinishes[0],
         stipulation: stipulation || undefined,
         stakes: chosenStakes || undefined,
-        interference: stakesAllowed && runInHelper && selectedWrestlers.includes(runInHelps)
+        interference: runInAllowed && runInHelper && selectedWrestlers.includes(runInHelps)
           ? { helper_id: runInHelper, helps_id: runInHelps } : undefined,
         planned_duration_minutes: matchMinutes ?? undefined,
         is_title_match: isTitleMatch,
@@ -910,7 +914,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             )}
 
             {/* Booked interference */}
-            {stakesAllowed && (
+            {runInAllowed && (
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label htmlFor="segment-run-in" className="block text-sm text-gray-400 mb-1">Run-in (optional)</label>
@@ -936,7 +940,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 )}
                 {runInHelper && (
                   <p className="col-span-2 text-xs text-gray-500">
-                    The referee catches a run-in about one time in four, and a catch can disqualify the side it helps.
+                    The referee catches a run-in about one time in four.{' '}
+                    {['triple_threat', 'fatal_four_way'].includes(activeMatchType) ? 'With no sides to disqualify, they are only thrown out.'
+                      : 'A catch can disqualify the side it helps.'}
                   </p>
                 )}
               </div>
