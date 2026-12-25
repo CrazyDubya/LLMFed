@@ -879,8 +879,9 @@ it.each([
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
   fireEvent.click(await screen.findByRole('link', { name: 'Talent Offers' }));
-  fireEvent.change(await screen.findByLabelText('Wrestler'), { target: { value: 'ivy' } });
-  fireEvent.change(screen.getByLabelText('Offer type'), { target: { value: kind } });
+  const form = within((await screen.findByRole('button', { name: 'Send offer' }, { timeout: 5000 })).closest('form')!);
+  fireEvent.change(form.getByLabelText('Wrestler'), { target: { value: 'ivy' } });
+  fireEvent.change(form.getByLabelText('Offer type'), { target: { value: kind } });
   expect(screen.getByRole('option', { name: label })).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Weekly salary'), { target: { value: '2000' } });
   const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send offer' });

@@ -457,6 +457,7 @@ def _value(name: str, ids: Dict[str, Any]) -> Any:
         "participant_ids": w[:2], "wrestler_ids": w[:4], "founding_member_ids": [w[7], w[0]],
         "game_date": ids["later"], "scheduled_date": ids["later"],
         "name": "Route Test", "days": 1, "n_ticks": 1, "decision": "defer",
+        "writer_id": "route-test", "pitch_id": "route-test",
         "subject_kind": "title", "subject_id": ids.get("championship_id"),
         "challenger_wrestler_id": w[0], "opponent_wrestler_id": ids.get("rival_wrestler_id"),
     }
