@@ -970,7 +970,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 >
                   <option value="">Select championship</option>
                   {championships.map(c => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
+                    <option key={c.id} value={c.id}>{c.name}{c.weight_limit ? ` (${c.weight_limit})` : ''}</option>
                   ))}
                 </select>
               )}

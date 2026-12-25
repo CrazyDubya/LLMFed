@@ -14,7 +14,7 @@ from models.game_models import (
     GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
     ContractDB, ChampionshipDB,
 )
-from game_service import divisions, fan_service, name_pool, rng
+from game_service import divisions, fan_service, name_pool, rng, weights
 from game_service.goal_service import create_wrestler_goals
 
 logger = logging.getLogger(__name__)
@@ -55,7 +55,6 @@ FEDERATION_NAMES = [
 
 REGIONS = ["Northeast", "Southeast", "Midwest", "Southwest", "West Coast", "International"]
 STYLES = ["Sports Entertainment", "Strong Style", "Lucha Libre", "Technical", "Hardcore", "Old School"]
-WEIGHT_CLASSES = ["lightweight", "cruiserweight", "middleweight", "heavyweight", "super_heavyweight"]
 
 # Named venue pools by region — gives shows real character
 VENUES = {
@@ -293,6 +292,11 @@ def _generate_npc_wrestler(world_id: str, year: int = 2026, plan=None, *,
     sig_pool = SIGNATURE_MOVE_POOLS.get(archetype, SIGNATURE_MOVE_POOLS["anti_hero"])
     signature_moves = [list(sig) for sig in random.sample(sig_pool, min(3, len(sig_pool)))]
 
+    def weight_class() -> str:
+        # The class used to be drawn here. The draw stays, so a seed still makes the same roster.
+        random.choice(weights.CLASSES)
+        return weights.class_of(phys["weight_kg"])
+
     wrestler = GameWrestlerDB(
         world_id=world_id,
         name=name,
@@ -305,7 +309,7 @@ def _generate_npc_wrestler(world_id: str, year: int = 2026, plan=None, *,
         morale=random.randint(50, 90),
         age=age,
         experience_years=exp,
-        weight_class=random.choice(WEIGHT_CLASSES),
+        weight_class=weight_class(),
         finisher_name=finisher_name,
         finisher_type=finisher_type,
         signature_moves=signature_moves,

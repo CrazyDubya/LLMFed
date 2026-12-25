@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from game_service import divisions, promo_judge
+from game_service import divisions, promo_judge, weights
 from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, ShowDB,
     ShowSegmentDB, WorldDB, WrestlerStatsDB,
@@ -51,7 +51,7 @@ DEFAULT_SHARED_IMPORTS = False
 
 ALIGNMENTS = ("face", "heel", "tweener")
 FINISHER_TYPES = ("power", "submission", "aerial")
-WEIGHT_CLASSES = ("lightweight", "cruiserweight", "middleweight", "heavyweight", "super_heavyweight")
+WEIGHT_CLASSES = weights.CLASSES
 TITLE_WEIGHT_CLASSES = WEIGHT_CLASSES + ("open",)
 
 TEXT_LIMITS = {
@@ -150,6 +150,7 @@ def rules(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
         "genders": list(divisions.GENDERS), "alignments": list(ALIGNMENTS),
         "weight_classes": list(WEIGHT_CLASSES), "finisher_types": list(FINISHER_TYPES),
         "title_divisions": list(divisions.DIVISIONS), "title_weight_classes": list(TITLE_WEIGHT_CLASSES),
+        "title_limits": {c: weights.limit_text(c) for c in TITLE_WEIGHT_CLASSES if weights.limit_text(c)},
         "max_titles": MAX_TITLES, "titles": titles,
         "imports_allowed": imports_allowed(world),
         "text_limits": TEXT_LIMITS,
@@ -216,7 +217,7 @@ def _new_wrestler(db: Session, world: WorldDB, fed: GameFederationDB, data: Dict
         gimmick=_clean("gimmick", data.get("gimmick")) or "A newcomer with something to prove.",
         alignment=alignment, popularity=START_POPULARITY, condition=100, morale=75,
         age=age, experience_years=_experience(data.get("experience_years"), age),
-        weight_class=weight_class,
+        weight_class=weight_class, weight_kg=weights.TYPICAL[weight_class],
         hometown=_clean("hometown", data.get("hometown")),
         catchphrase=_clean("catchphrase", data.get("catchphrase")),
         entrance_music=_clean("entrance_music", data.get("entrance_music")),
@@ -337,11 +338,12 @@ def edit_title(db: Session, world: WorldDB, fed: GameFederationDB, title: Champi
         raise ValueError("Nothing to change")
     if "name" in fields and _title_name_taken(db, fed, fields["name"], except_id=title.id):
         raise ValueError(f"You already have a title called {fields['name']}")
-    if "division" in fields and title.current_holder_id:
+    if {"division", "weight_class"} & set(fields) and title.current_holder_id:
         holder = db.get(GameWrestlerDB, title.current_holder_id)
-        probe = ChampionshipDB(division=fields["division"])
+        probe = ChampionshipDB(division=fields.get("division", title.division),
+                               weight_class=fields.get("weight_class", title.weight_class))
         if holder is not None and not title.is_tag_team and not divisions.fits_title(holder, probe):
-            raise ValueError(f"{holder.name} holds it and doesn't fit that division; vacate it first")
+            raise ValueError(f"{holder.name} holds it and doesn't fit the title you're making it; vacate it first")
     for k, v in fields.items():
         setattr(title, k, v)
     db.flush()
