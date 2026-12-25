@@ -234,6 +234,7 @@ export interface ChampionshipResponse {
   name: string;
   prestige: number;
   weight_class: string | null;
+  weight_limit?: string | null;
   is_tag_team: boolean;
   division?: string;
   current_holder_id: string | null;

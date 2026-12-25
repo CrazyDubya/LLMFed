@@ -177,6 +177,7 @@ export interface WorkshopRules {
   finisher_types: string[];
   title_divisions: string[];
   title_weight_classes: string[];
+  title_limits?: Record<string, string>;
   max_titles: number;
   titles: number;
   imports_allowed: boolean;
@@ -2172,6 +2173,8 @@ export interface Championship {
   prestige: number;
   prestige_label?: string;
   defenses: number;
+  /** Who may wrestle for it, like "up to 205 lbs"; null when anyone can. */
+  weight_limit?: string | null;
 }
 
 export interface ChampionshipReign {

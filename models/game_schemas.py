@@ -737,6 +737,7 @@ class ChampionshipResponse(BaseModel):
     name: str
     prestige: int
     weight_class: Optional[str]
+    weight_limit: Optional[str] = None  # in words, like "up to 205 lbs"
     is_tag_team: bool
     division: str = "open"
     current_holder_id: Optional[str]
