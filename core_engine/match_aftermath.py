@@ -7,7 +7,6 @@ wrestler relationships/chemistry, history entries, and storyline triggers.
 
 import random
 import logging
-from sqlalchemy import cast, String
 from sqlalchemy.orm import Session
 
 from core_engine import match_rules
@@ -460,6 +459,10 @@ def _update_relationships(db: Session, match: MatchDB,
     # Pre-fetch wrestler alignment data for rivalry_heat calculations
     wrestlers_by_id = {wid: w for wid in wrestler_ids if (w := _get_wrestler(db, wid))}
 
+    # Feuds running between any two of them right now
+    from game_service.show_reaction_service import feuds_between
+    feuds = feuds_between(db, match.world_id, wrestlers_by_id)
+
     for i in range(len(wrestler_ids)):
         for j in range(i + 1, len(wrestler_ids)):
             w1, w2 = sorted([wrestler_ids[i], wrestler_ids[j]])
@@ -495,15 +498,8 @@ def _update_relationships(db: Session, match: MatchDB,
             if match.is_title_match:
                 heat_increase += HEAT_TITLE_MATCH
 
-            # Active storyline involving both wrestlers
-            if wr1 and wr2:
-                storyline_link = db.query(GameNarrativeLogDB).filter(
-                    GameNarrativeLogDB.world_id == match.world_id,
-                    cast(GameNarrativeLogDB.involved_entities, String).like(f'%"{w1}"%'),
-                    cast(GameNarrativeLogDB.involved_entities, String).like(f'%"{w2}"%'),
-                ).first()
-                if storyline_link:
-                    heat_increase += HEAT_STORYLINE_LINK
+            if frozenset((w1, w2)) in feuds:
+                heat_increase += HEAT_STORYLINE_LINK
 
             current_heat = rel.rivalry_heat or 0
             if heat_increase > 0:
