@@ -880,6 +880,7 @@ export interface NewRole {
   player_type: string;
   federation_name?: string | null;
   federation_description?: string | null;
+  hired?: boolean;
   wrestler_name?: string | null;
   wrestler_gimmick?: string | null;
   wrestler_alignment?: string | null;
@@ -1015,6 +1016,7 @@ export interface PlayerCreate {
   player_type: string;
   federation_name?: string | null;
   federation_description?: string | null;
+  hired?: boolean;
   wrestler_name?: string | null;
   wrestler_gimmick?: string | null;
   wrestler_alignment?: string | null;
@@ -1033,6 +1035,7 @@ export interface PlayerOptions {
   player_type: string;
   federation_name?: string | null;
   federation_description?: string | null;
+  hired?: boolean;
   wrestler_name?: string | null;
   wrestler_gimmick?: string | null;
   wrestler_alignment?: string | null;
@@ -1106,6 +1109,10 @@ export interface PromoResponse {
 export interface PromoWrestlerSummary {
   wrestler_id: string;
   name: string;
+}
+
+export interface Promotion {
+  federation_id: string;
 }
 
 export interface PromotionChange {

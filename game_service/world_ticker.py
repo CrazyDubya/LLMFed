@@ -20,7 +20,7 @@ from game_service.ticker_query_helpers import (
 )
 from game_service import (
     backstage_talk_service, briefcase_service, business_office, contract_renewal_service, inter_federation_service, llm_policy, llm_tape,
-    adopted_town_service, ai_deal_service, business_cycle_service, contest_service, crowdfund_service, couples_service, culture_service, cup_service, fantasy_service, festival_service, finance_service, incident_service, life_event_service, manager_career_service, multiplayer_service, name_rights_service, pact_service, promoter_deal_service, rng, road_agent_service, rookie_draft_service, sealed_bid_service, second_career_service, show_scout_service, tick_feed, touring_title_service, writers_room_service,
+    adopted_town_service, ai_deal_service, booker_service, business_cycle_service, contest_service, crowdfund_service, couples_service, culture_service, cup_service, fantasy_service, festival_service, finance_service, incident_service, life_event_service, manager_career_service, multiplayer_service, name_rights_service, pact_service, promoter_deal_service, rng, road_agent_service, rookie_draft_service, sealed_bid_service, second_career_service, show_scout_service, tick_feed, touring_title_service, writers_room_service,
 )
 from models.core_models import PlayerDB
 from models import ids
@@ -347,6 +347,8 @@ class WorldTicker:
         self._safe_tick("Surprises", lambda: self._surprise_tick(new_date))
         self._safe_tick("Hype packages", lambda: self._hype_tick(new_date))
         self._safe_tick("Owner targets", lambda: self._owner_target_tick(new_date))
+        self._safe_tick("Bookers for hire", lambda: self.events.extend(booker_service.tick(
+            self.db, self.world, new_date, self._log_event, self._private_event)))
         # 12c. Rival promoters: invasions resolve after their show, grudges cool, sore rivals strike
         self._safe_tick("Rival promoters", lambda: self._rival_tick(new_date))
 

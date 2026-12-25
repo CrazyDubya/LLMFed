@@ -91,6 +91,8 @@ const FestivalPanel = lazy(() => import('../components/FestivalPanel'));
 const WritersRoomPanel = lazy(() => import('../components/WritersRoomPanel'));
 const CrowdfundPanel = lazy(() => import('../components/CrowdfundPanel'));
 const TouringTitlePanel = lazy(() => import('../components/TouringTitlePanel'));
+const BookerPanel = lazy(() => import('../components/BookerPanel'));
+const BetweenJobs = lazy(() => import('../components/BetweenJobs'));
 const FeudTemplatePanel = lazy(() => import('../components/FeudTemplatePanel'));
 const MerchPanel = lazy(() => import('../components/MerchPanel'));
 const AssistantPanel = lazy(() => import('../components/AssistantPanel'));
@@ -198,6 +200,9 @@ export default function PromoterDashboard() {
     return <Navigate to="/promoter" replace />;
   }
 
+  if (worldId && !federationId) {
+    return <Boundary name="job market"><BetweenJobs worldId={worldId} onExit={exitGame} /></Boundary>;
+  }
   if (!worldId || !federationId) {
     return <div className="p-8 text-center text-gray-400">No active game. <button onClick={() => navigate('/setup')} className="text-amber-400">Start a new game</button></div>;
   }
@@ -283,6 +288,7 @@ export default function PromoterDashboard() {
 
       {/* Screen content */}
       <div className="max-w-7xl mx-auto px-6 mt-6">
+        {worldId && <Boundary name="your job"><BookerPanel worldId={worldId} dayKey={worldData?.current_game_date} hidden={tab !== 'warroom'} /></Boundary>}
 
         {/* ========== WAR ROOM TAB ========== */}
         {tab === 'warroom' && worldId && (

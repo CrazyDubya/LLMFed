@@ -124,6 +124,7 @@ export default function GameSetupPage() {
   const [alignment, setAlignment] = useState('face');
   const [division, setDivision] = useState<'male' | 'female' | 'non_binary'>('male');
   const [intergender, setIntergender] = useState(false);
+  const [hired, setHired] = useState(false);
   const [pack, setPack] = useState<ContentPack | null>(null);
   const [shared, setShared] = useState(false);
   const [historyYears, setHistoryYears] = useState(0);
@@ -171,8 +172,11 @@ export default function GameSetupPage() {
       const playerData: PlayerOptions = { player_type: playerType };
 
       if (playerType === 'promoter') {
-        playerData.federation_name = fedName || 'My Wrestling Federation';
-        playerData.federation_description = fedDesc;
+        if (hired) playerData.hired = true;
+        else {
+          playerData.federation_name = fedName || 'My Wrestling Federation';
+          playerData.federation_description = fedDesc;
+        }
       } else if (playerType === 'manager') {
         playerData.manager_name = managerName.trim() || 'The Agent';
         playerData.manager_archetype = managerStyle;
@@ -484,11 +488,21 @@ export default function GameSetupPage() {
         {step === 'promoter' && (
           <div className="bg-panel rounded-lg p-6 border border-gray-800">
             <div className="flex items-center justify-between mb-6">
-              <h2 className="text-xl text-white">Create Your Federation</h2>
+              <h2 className="text-xl text-white">{hired ? 'Get Hired' : 'Create Your Federation'}</h2>
               <button onClick={() => setStep('mode')} className="text-gray-500 hover:text-gray-300 text-sm">Back</button>
             </div>
             <div className="space-y-4">
-              <div>
+              <label className="flex items-start gap-2 text-sm text-gray-300 cursor-pointer">
+                <input type="checkbox" className="mt-1 accent-amber-500" checked={hired} disabled={start.kind === 'scenario' || start.kind === 'custom'}
+                  onChange={e => setHired(e.target.checked)} />
+                <span>
+                  Get hired instead
+                  <span className="block text-xs text-gray-500">
+                    Run somebody else's promotion. Its owner judges you each quarter and can sack you, and then you look for the next job.
+                  </span>
+                </span>
+              </label>
+              {!hired && <div>
                 <label htmlFor="setup-federation-name" className="text-sm text-gray-400 block mb-1">Federation Name</label>
                 <input id="setup-federation-name"
                   type="text"
@@ -497,8 +511,8 @@ export default function GameSetupPage() {
                   className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none"
                   placeholder="e.g. Apex Pro Wrestling"
                 />
-              </div>
-              <div>
+              </div>}
+              {!hired && <div>
                 <label htmlFor="setup-description" className="text-sm text-gray-400 block mb-1">Description</label>
                 <textarea id="setup-description"
                   value={fedDesc}
@@ -506,7 +520,7 @@ export default function GameSetupPage() {
                   className="w-full p-3 bg-surface border border-gray-700 rounded text-white focus:border-amber-500 focus:outline-none h-24 resize-none"
                   placeholder="A new indie promotion focused on..."
                 />
-              </div>
+              </div>}
               {error && <p className="text-red-400 text-sm">{error}</p>}
               <button
                 onClick={() => startGame('promoter')}

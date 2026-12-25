@@ -694,7 +694,10 @@ def stage_player(db: Session, user_id: str, world_id: str, player_type: str,
         player_type=player_type,
     )
 
-    if player_type == "promoter":
+    if player_type == "promoter" and kwargs.get("hired"):
+        from game_service import booker_service
+        booker_service.first_job(db, world, player)
+    elif player_type == "promoter":
         fed = _create_player_federation(db, world_id, kwargs)
         player.federation_id = fed.id
     elif player_type == "wrestler":

@@ -327,6 +327,8 @@ class PlayerOptions(BaseModel):
     # If promoter: create or join a federation
     federation_name: Optional[str] = Field(default=None, max_length=100)
     federation_description: Optional[str] = None
+    # If promoter: work for somebody else's promotion instead (game_service.booker_service)
+    hired: bool = False
     # If wrestler: create a character
     wrestler_name: Optional[str] = Field(default=None, max_length=100)
     wrestler_gimmick: Optional[str] = None
