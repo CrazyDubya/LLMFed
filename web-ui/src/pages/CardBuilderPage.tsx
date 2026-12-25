@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import AngleGroup from '../components/AngleGroup';
 import CopyLastCard from '../components/CopyLastCard';
 import FormStrip from '../components/FormStrip';
 import { useFederationForm } from '../hooks/useFederationForm';
@@ -29,6 +30,9 @@ interface MatchFormatInfo {
   /** Takes an even number of wrestlers (two equal teams). */
   even?: boolean;
 }
+
+/** Angles that take a group on each side, up to six people (game_service.angle_service). */
+const GROUP_ANGLES = new Set<string>(['backstage', 'interview', 'attack', 'celebration']);
 
 const MATCH_FORMATS: Record<string, MatchFormatInfo> = {
   singles: { label: 'Singles', count: 2 },
@@ -240,10 +244,15 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [promoTarget, setPromoTarget] = useState('');
   const [promoTurn, setPromoTurn] = useState('');
   const [segmentKind, setSegmentKind] = useState<'promo' | AngleKind>('promo');
+  const [surprise, setSurprise] = useState(false);
   const [signingEnds, setSigningEnds] = useState<'clean' | 'brawl'>('clean');
   const isAngle = segmentKind !== 'promo' && !promoSlotId;
-  const needsTarget = isAngle && segmentKind !== 'interview';
-  const [surprise, setSurprise] = useState(false);
+  const needsTarget = isAngle && segmentKind !== 'interview' && segmentKind !== 'celebration';
+  const [group, setGroup] = useState<{ partners: string[]; against: string[] }>({ partners: [], against: [] });
+  const canGroup = isAngle && !surprise && GROUP_ANGLES.has(segmentKind);
+  const cast = { partners: group.partners.filter(id => id !== promoWrestler && id !== promoTarget),
+    against: promoTarget ? group.against.filter(id => id !== promoWrestler && id !== promoTarget) : [] };
+  const castSize = cast.partners.length + cast.against.length + (promoWrestler ? 1 : 0) + (promoTarget ? 1 : 0);
   const { data: legends } = useQuery({
     queryKey: ['surprise-legends', worldId],
     queryFn: ({ signal }) => api.getWorldHistory(worldId!, signal),
@@ -1033,6 +1042,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       <option value="interview">Backstage interview</option>
                       <option value="backstage">Backstage confrontation</option>
                       <option value="attack">Attack</option>
+                      <option value="celebration">Celebration</option>
                       <option value="betrayal">Betrayal (splits a stable)</option>
                       <option value="signing">Contract signing (books a PPV match)</option>
                     </select>
@@ -1077,7 +1087,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                     </label>
                   )}
                   <div>
-                    <label htmlFor="segment-target" className="text-xs text-gray-400 block mb-1">{segmentKind === 'betrayal' ? 'Stablemate they turn on' : needsTarget ? 'Target' : 'Target (optional)'}</label>
+                    <label htmlFor="segment-target" className="text-xs text-gray-400 block mb-1">{segmentKind === 'betrayal' ? 'Stablemate they turn on' : isAngle && segmentKind === 'celebration' ? 'Who crashes it (optional)' : needsTarget ? 'Target' : 'Target (optional)'}</label>
                     <select id="segment-target"
                       className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       value={promoTarget}
@@ -1089,6 +1099,10 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       ))}
                     </select>
                   </div>
+                  {canGroup && promoWrestler && (
+                    <AngleGroup roster={roster} lead={promoWrestler} target={promoTarget} value={cast}
+                      full={castSize >= 6} onChange={setGroup} />
+                  )}
                   {!isAngle && <div>
                     <label htmlFor="promo-turn" className="text-xs text-gray-400 block mb-1">Booked promo turn (NPCs only)</label>
                     <select
@@ -1123,6 +1137,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                         if (isAngle) {
                           if (segmentKind === 'signing') {
                             await api.bookAngle(showId, 'signing', promoWrestler, promoTarget || undefined, surprise, signingEnds);
+                          } else if (canGroup && cast.partners.length + cast.against.length > 0) {
+                            await api.bookAngle(showId, segmentKind as AngleKind, promoWrestler, promoTarget || undefined, false, undefined, cast);
                           } else {
                             await api.bookAngle(showId, segmentKind as AngleKind, promoWrestler, promoTarget || undefined, surprise);
                           }
@@ -1138,6 +1154,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                         setPromoWrestler('');
                         setPromoTarget('');
                         setPromoTurn('');
+                        setGroup({ partners: [], against: [] });
                         setSurprise(false);
                         setSegmentKind('promo');
                         setPromoMode(false);

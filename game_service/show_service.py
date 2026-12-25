@@ -558,13 +558,16 @@ def book_promo_segment(db: Session, show_id: str,
 def book_angle_segment(db: Session, show_id: str, kind: str, wrestler_id: str,
                        target_wrestler_id: str | None = None, *, description: str | None = None,
                        position: int | None = None,
-                       booked_by_federation_id: str | None = None, ends: str | None = None) -> ShowSegmentDB:
-    """Book a backstage confrontation, an interview, an attack or a contract signing onto an open card."""
+                       booked_by_federation_id: str | None = None, ends: str | None = None,
+                       partners: list[str] | None = None, against: list[str] | None = None) -> ShowSegmentDB:
+    """Book an angle onto an open card: up to six people where the kind allows a group."""
     from game_service import angle_service, brand_service
     show = _require_editable_card(db, show_id)
     _require_free_segment_position(db, show_id, position)
     angle_service.validate(kind, wrestler_id, target_wrestler_id)
-    ids = {wid for wid in (wrestler_id, target_wrestler_id) if wid}
+    partners, against = list(partners or []), list(against or [])
+    angle_service.check_group(db, kind, wrestler_id, target_wrestler_id, partners, against)
+    ids = {wid for wid in (wrestler_id, target_wrestler_id, *partners, *against) if wid}
     wrestlers = {w.id: w for w in db.query(GameWrestlerDB).filter(
         GameWrestlerDB.world_id == show.world_id, GameWrestlerDB.id.in_(ids),
     )}
@@ -578,6 +581,7 @@ def book_angle_segment(db: Session, show_id: str, kind: str, wrestler_id: str,
         wrestlers.get(target_wrestler_id) if target_wrestler_id else None,
         position=position, description=description,
         booked_by_federation_id=booked_by_federation_id, ends=ends,
+        partners=[wrestlers[wid] for wid in partners], against=[wrestlers[wid] for wid in against],
     )
 
 
@@ -1332,7 +1336,15 @@ def _npc_angle(db: Session, show: ShowDB, segments: list, used: set) -> None:
         main.position -= 1
         db.flush()
         return
-    angle_service.add_to_card(db, show, kind, a, b, position=position)
+    # A stable doesn't leave its own alone out there.
+    busy = {*used, a.id, b.id}
+    partners = angle_service.company(db, a, busy)
+    against = angle_service.company(db, b, busy | {w.id for w in partners})
+    try:
+        brand_service.check_booking(db, show, {w.id for w in (*partners, *against)})
+    except ValueError:
+        partners = against = []
+    angle_service.add_to_card(db, show, kind, a, b, position=position, partners=partners, against=against)
 
 
 def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map, booking_style):
