@@ -90,6 +90,11 @@ export interface AnswersRequest {
   answers?: Record<string, string>;
 }
 
+export interface Approach {
+  wrestler_id: string;
+  cut: number;
+}
+
 export interface Argument {
   harder: 'rating' | 'fill' | 'money';
   trade_away?: 'rating' | 'fill' | 'money' | null;
@@ -614,6 +619,10 @@ export interface LeakRequest {
   reporter_id: string;
 }
 
+export interface Lesson {
+  skill: 'mic_skill' | 'charisma' | 'cunning' | 'interference_skill';
+}
+
 export interface LifeEventAnswer {
   response: 'time_off' | 'help' | 'money' | 'privacy';
 }
@@ -774,6 +783,11 @@ export interface NewRole {
   wrestler_alignment?: string | null;
   wrestler_style?: string | null;
   wrestler_gender?: string | null;
+  manager_name?: string | null;
+  manager_gender?: string | null;
+  manager_alignment?: string | null;
+  manager_archetype?: string | null;
+  manager_catchphrase?: string | null;
   mode: 'new';
 }
 
@@ -810,6 +824,10 @@ export interface NotificationItem {
   read: boolean;
 }
 
+export interface OfferAnswer {
+  yes: boolean;
+}
+
 export interface PPVCalendarCreate {
   name: string;
   scheduled_date: string;
@@ -842,6 +860,10 @@ export interface PersonaChoice {
 }
 
 export interface PickRequest {
+  wrestler_id: string;
+}
+
+export interface Pitch {
   wrestler_id: string;
 }
 
@@ -881,6 +903,11 @@ export interface PlayerCreate {
   wrestler_alignment?: string | null;
   wrestler_style?: string | null;
   wrestler_gender?: string | null;
+  manager_name?: string | null;
+  manager_gender?: string | null;
+  manager_alignment?: string | null;
+  manager_archetype?: string | null;
+  manager_catchphrase?: string | null;
   world_id: string;
   invite_code?: string | null;
 }
@@ -894,6 +921,11 @@ export interface PlayerOptions {
   wrestler_alignment?: string | null;
   wrestler_style?: string | null;
   wrestler_gender?: string | null;
+  manager_name?: string | null;
+  manager_gender?: string | null;
+  manager_alignment?: string | null;
+  manager_archetype?: string | null;
+  manager_catchphrase?: string | null;
 }
 
 export interface PlayerResponse {
@@ -903,6 +935,7 @@ export interface PlayerResponse {
   player_type: string;
   federation_id: string | null;
   wrestler_id: string | null;
+  manager_id?: string | null;
   is_active: boolean;
   created_at: string;
 }
@@ -1366,6 +1399,12 @@ export interface TalentOfferTarget {
   can_make_expiring_offer: boolean;
   buyout_fee: number | null;
   pact_price?: number | null;
+}
+
+export interface Talk {
+  wrestler_id: string;
+  words: string;
+  target_wrestler_id?: string | null;
 }
 
 export interface TapeSize {

@@ -296,6 +296,9 @@ class ManagerDB(Base):
     popularity = Column(Integer, default=30)     # 0-100
     heat = Column(Integer, default=30)           # 0-100, crowd reaction intensity
 
+    # A manager somebody plays: their money, name and clients' cuts (manager_career_service).
+    career = Column(JSON(none_as_null=True), nullable=True)
+
     # Status
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=_utc_now)

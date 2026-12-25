@@ -2154,12 +2154,44 @@ export interface FederationAudience {
   next_cursor: string | null;
 }
 
+export type PlayerType = 'promoter' | 'wrestler' | 'manager';
+export type ManagerStyle = 'scheming_manager' | 'corporate_suit' | 'flamboyant_mouthpiece' | 'enforcer_type' | 'old_school';
+
 export interface Player {
   id: string;
-  player_type: 'promoter' | 'wrestler';
+  player_type: PlayerType;
   federation_id?: string;
   wrestler_id?: string;
 }
+
+export type ManagerSkill = 'mic_skill' | 'charisma' | 'cunning' | 'interference_skill';
+
+export interface ManagerClient {
+  id: string; name: string; popularity: number; morale: number | null; alignment: string; promotion: string | null;
+  titles: string[]; contract_ends: string | null; cut: number; weekly: number; played: boolean; bond: number;
+  talk_in: number; pitch_in: number;
+}
+
+export interface MyManager {
+  manager: { id: string; name: string; alignment: string; archetype: string; catchphrase: string | null } & Record<ManagerSkill, number>;
+  money: number; earned: number; standing: number; room: number;
+  clients: ManagerClient[];
+  waiting: { id: string; name: string; cut: number; date: string }[];
+  lesson: { cost: number; wait: number; skills: ManagerSkill[] };
+  cut: { min: number; max: number; fair: number };
+  log: { date: string; text: string }[];
+}
+
+export interface ManagerProspect {
+  id: string; name: string; popularity: number; alignment: string; mic_skill: number; promotion: string | null;
+  played: boolean; odds: string; ask_in: number;
+}
+
+export interface ManagerOffer {
+  manager_id: string; name: string; cut: number; date: string; mic_skill: number; charisma: number; standing: number;
+}
+
+export type ManagerMove = { text: string; reason?: string; me: MyManager };
 
 export interface WrestlerGoal {
   id: number;
@@ -2168,7 +2200,12 @@ export interface WrestlerGoal {
 }
 
 export interface PlayerOptions {
-  player_type: 'promoter' | 'wrestler';
+  player_type: PlayerType;
+  manager_name?: string;
+  manager_gender?: 'male' | 'female' | 'non_binary';
+  manager_alignment?: string;
+  manager_archetype?: ManagerStyle;
+  manager_catchphrase?: string;
   federation_name?: string;
   federation_description?: string;
   wrestler_name?: string;
@@ -3485,6 +3522,40 @@ export const api = {
     request<SubjectFollows>(
       `/worlds/${encodeURIComponent(worldId)}/follows/${subject.kind}/${encodeURIComponent(subject.id)}`,
       { method: following ? 'PUT' : 'DELETE' }),
+
+  getMyManager: (worldId: string, signal?: AbortSignal) =>
+    request<MyManager>(`/worlds/${encodeURIComponent(worldId)}/my-manager`, { signal }),
+
+  getProspects: (worldId: string, search: string, signal?: AbortSignal) =>
+    request<ManagerProspect[]>(`/worlds/${encodeURIComponent(worldId)}/my-manager/prospects?search=${encodeURIComponent(search)}`, { signal }),
+
+  approachClient: (worldId: string, wrestlerId: string, cut: number) =>
+    request<ManagerMove>(`/worlds/${encodeURIComponent(worldId)}/my-manager/approach`,
+      { method: 'POST', body: JSON.stringify({ wrestler_id: wrestlerId, cut }) }),
+
+  talkForClient: (worldId: string, wrestlerId: string, words: string) =>
+    request<ManagerMove>(`/worlds/${encodeURIComponent(worldId)}/my-manager/talk`,
+      { method: 'POST', body: JSON.stringify({ wrestler_id: wrestlerId, words }) }),
+
+  pitchClient: (worldId: string, wrestlerId: string) =>
+    request<ManagerMove>(`/worlds/${encodeURIComponent(worldId)}/my-manager/pitch`,
+      { method: 'POST', body: JSON.stringify({ wrestler_id: wrestlerId }) }),
+
+  managerLesson: (worldId: string, skill: ManagerSkill) =>
+    request<ManagerMove>(`/worlds/${encodeURIComponent(worldId)}/my-manager/lesson`,
+      { method: 'POST', body: JSON.stringify({ skill }) }),
+
+  dropClient: (worldId: string, wrestlerId: string) =>
+    request<ManagerMove>(`/worlds/${encodeURIComponent(worldId)}/my-manager/clients/${encodeURIComponent(wrestlerId)}`,
+      { method: 'DELETE' }),
+
+  getManagerOffers: (worldId: string, wrestlerId: string, signal?: AbortSignal) =>
+    request<ManagerOffer[]>(`/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/manager-offers`, { signal }),
+
+  answerManager: (worldId: string, wrestlerId: string, managerId: string, yes: boolean) =>
+    request<{ text: string }>(
+      `/worlds/${encodeURIComponent(worldId)}/career/${encodeURIComponent(wrestlerId)}/manager-offers/${encodeURIComponent(managerId)}`,
+      { method: 'PUT', body: JSON.stringify({ yes }) }),
 
   getCup: (federationId: string, signal?: AbortSignal) =>
     request<CupView>(`/federations/${encodeURIComponent(federationId)}/cup`, { signal }),

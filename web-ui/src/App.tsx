@@ -10,6 +10,7 @@ import LoginPage from './pages/LoginPage';
 const GameSetupPage = lazy(() => import('./pages/GameSetupPage'));
 const PromoterDashboard = lazy(() => import('./pages/PromoterDashboard'));
 const WrestlerDashboard = lazy(() => import('./pages/WrestlerDashboard'));
+const ManagerDashboard = lazy(() => import('./pages/ManagerDashboard'));
 const ShowViewerPage = lazy(() => import('./pages/ShowViewerPage'));
 const CardBuilderPage = lazy(() => import('./pages/CardBuilderPage'));
 const ShowsHubPage = lazy(() => import('./pages/ShowsHubPage'));
@@ -43,6 +44,7 @@ function GameRoute() {
   const { playerType } = useGame();
   if (playerType === 'promoter') return <PromoterDashboard />;
   if (playerType === 'wrestler') return <WrestlerDashboard />;
+  if (playerType === 'manager') return <ManagerDashboard />;
   return <Navigate to="/setup" />;
 }
 
@@ -84,6 +86,7 @@ function AppRoutes() {
       <Route path="/setup" element={<Screen><GameSetupPage /></Screen>} />
       <Route path="/promoter/:screen?" element={<Screen><PromoterDashboard /></Screen>} />
       <Route path="/wrestler" element={<Screen><WrestlerDashboard /></Screen>} />
+      <Route path="/manager" element={<Screen><ManagerDashboard /></Screen>} />
       <Route path="/play" element={<Screen><GameRoute /></Screen>} />
       <Route path="/show/:showId" element={<Screen><ShowViewerPage /></Screen>} />
       <Route path="/show/:showId/book" element={<Screen><CardBuilderPage /></Screen>} />
