@@ -1049,6 +1049,11 @@ export interface PromoWrestlerSummary {
   name: string;
 }
 
+export interface PromotionChange {
+  budget?: number | null;
+  prestige?: number | null;
+}
+
 export interface PromotionWarResponse {
   world_id: string;
   game_date: string;
@@ -1745,6 +1750,15 @@ export interface WorldTickStatus {
   current_tick: number;
   events_today?: string[];
   pending_actions?: number;
+}
+
+export interface WrestlerChange {
+  popularity?: number | null;
+  morale?: number | null;
+  condition?: number | null;
+  stats?: Record<string, number> | null;
+  injured_weeks?: number | null;
+  contract_ends?: string | null;
 }
 
 export interface WrestlerDetailResponse {
