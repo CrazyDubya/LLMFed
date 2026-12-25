@@ -256,6 +256,10 @@ export interface ChallengeRequest {
   key: string;
 }
 
+export interface Challenger {
+  wrestler_id?: string | null;
+}
+
 export interface ChampionshipReignResponse {
   id: number;
   wrestler_id: string;
@@ -894,6 +898,12 @@ export interface NewTitle {
   division?: string;
   weight_class?: string | null;
   is_tag_team?: boolean;
+}
+
+export interface NewTour {
+  name: string;
+  division?: 'men' | 'women' | 'open';
+  invite: string[];
 }
 
 export interface NewWrestler {

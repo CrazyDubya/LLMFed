@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from game_service import divisions, promo_judge, weights
+from game_service import divisions, promo_judge, touring_title_service, weights
 from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, ShowDB,
     ShowSegmentDB, WorldDB, WrestlerStatsDB,
@@ -333,6 +333,7 @@ def _own_title(world: WorldDB, fed: GameFederationDB, title: Optional[Championsh
 def edit_title(db: Session, world: WorldDB, fed: GameFederationDB, title: ChampionshipDB,
                data: Dict[str, Any]) -> ChampionshipDB:
     title = _own_title(world, fed, title)
+    touring_title_service.check_free(db, title, "change")
     fields = _title_fields(data, partial=True)
     if not fields:
         raise ValueError("Nothing to change")
@@ -360,6 +361,7 @@ def _booked_unrun(db: Session, title: ChampionshipDB) -> bool:
 def retire_title(db: Session, world: WorldDB, fed: GameFederationDB, title: ChampionshipDB,
                  log_event) -> ChampionshipDB:
     title = _own_title(world, fed, title)
+    touring_title_service.check_free(db, title, "retire")
     if _booked_unrun(db, title):
         raise ValueError("That title is on an upcoming card; take the match off first")
     holder = db.get(GameWrestlerDB, title.current_holder_id) if title.current_holder_id else None

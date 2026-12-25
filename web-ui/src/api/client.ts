@@ -1152,6 +1152,18 @@ export interface Crowdfund {
   most: number; days: number; deliver_days: number; next: string | null; roster?: { id: string; name: string; popularity: number }[];
 }
 
+export interface TouringTitle {
+  tour: {
+    name: string; title_id: string; champion: string | null; since: string | null; defenses: number; home: string | null;
+    members: string[]; member: boolean; invited: boolean; next: string;
+    stop: { show: string; show_id: string; on: string; host: string; match: string } | null;
+    past: { on: string; show: string; host: string; match: string; rating: number | null; champion: string | null; changed: boolean }[];
+    roster?: { id: string; name: string }[]; challenger?: string | null; can_choose?: boolean;
+  } | null;
+  promotions: { id: string; name: string; played: boolean }[];
+  said?: { joined: string[]; refused: string[]; invited: string[] };
+}
+
 interface PuzzleGo {
   score: number; card: string[][]; parts: { matches: number; crowd: number; story: number }; ratings: number[]; flow: number;
 }
@@ -3917,6 +3929,23 @@ export const api = {
   startCrowdfund: (fedId: string, matches: string[][], aim: string) =>
     request<Crowdfund>(`/federations/${encodeURIComponent(fedId)}/crowdfund`,
       { method: 'POST', body: JSON.stringify({ matches, aim }) }),
+
+  getTouringTitle: (fedId: string, signal?: AbortSignal) =>
+    request<TouringTitle>(`/federations/${encodeURIComponent(fedId)}/touring-title`, { signal }),
+
+  startTouringTitle: (fedId: string, name: string, division: string, invite: string[]) =>
+    request<TouringTitle>(`/federations/${encodeURIComponent(fedId)}/touring-title`,
+      { method: 'POST', body: JSON.stringify({ name, division, invite }) }),
+
+  joinTouringTitle: (fedId: string) =>
+    request<TouringTitle>(`/federations/${encodeURIComponent(fedId)}/touring-title/join`, { method: 'POST' }),
+
+  leaveTouringTitle: (fedId: string) =>
+    request<TouringTitle>(`/federations/${encodeURIComponent(fedId)}/touring-title/leave`, { method: 'POST' }),
+
+  chooseChallenger: (fedId: string, wrestlerId: string | null) =>
+    request<TouringTitle>(`/federations/${encodeURIComponent(fedId)}/touring-title/challenger`,
+      { method: 'PUT', body: JSON.stringify({ wrestler_id: wrestlerId }) }),
 
   getPuzzle: (signal?: AbortSignal) => request<Puzzle>('/puzzle', { signal }),
 
