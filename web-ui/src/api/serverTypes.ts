@@ -88,6 +88,7 @@ export interface Answer {
 
 export interface AnswerRequest {
   content: string;
+  spoken?: Spoken | null;
 }
 
 export interface AnswersRequest {
@@ -1307,6 +1308,11 @@ export interface SpectatorResponse {
   is_you?: boolean;
 }
 
+export interface Spoken {
+  seconds: number;
+  pauses: number;
+}
+
 export interface SponsorMove {
   sponsor_id: string;
   action: string;
@@ -1379,6 +1385,7 @@ export interface StartBattleRequest {
   opponent_wrestler_id: string;
   content: string;
   promo_type?: string;
+  spoken?: Spoken | null;
 }
 
 export interface StartFeud {
