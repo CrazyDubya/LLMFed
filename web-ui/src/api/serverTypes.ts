@@ -337,6 +337,11 @@ export interface DigestSection {
   more: number;
 }
 
+export interface Draft {
+  wrestler_ids: string[];
+  name?: string | null;
+}
+
 export interface DraftOrders {
   must_use?: string[];
   keep_off?: string[];
@@ -1464,6 +1469,11 @@ export interface SupershowTerms {
   show_id: string;
   guest_share?: number;
   segments_each?: number;
+}
+
+export interface Swap {
+  out: string;
+  into: string;
 }
 
 export interface TalentMarketResponse {
