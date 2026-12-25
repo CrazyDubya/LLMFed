@@ -55,6 +55,9 @@ export default function WrestlerPage() {
             {page.is_injured && ' · injured'}
             {page.is_hall_of_famer && ' · Hall of Fame'}
           </p>
+          {page.second_career && (
+            <p className="text-sm text-gray-300">Now {page.second_career.job} at {page.second_career.federation}, since {page.second_career.since}</p>
+          )}
           {page.adopted_home && (
             <p className="text-sm text-gray-300">Adopted by the {page.adopted_home.region} crowd since {page.adopted_home.since}</p>
           )}

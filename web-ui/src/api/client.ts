@@ -1234,6 +1234,7 @@ export interface WrestlerPage {
   popularity: number;
   /** A market that took them in, and since when. */
   adopted_home?: { region: string; since: string } | null;
+  second_career?: { job: string; federation: string; since: string } | null;
   hometown: string | null;
   federation: string | null;
   is_injured: boolean;
@@ -2771,6 +2772,11 @@ export interface RoadAgents {
   matches: { match_id: string; names: string[]; agent_id: string | null; suited: string[] }[];
 }
 
+export interface SecondCareers {
+  asking: { id: string; name: string; answer_by: string; jobs: { id: string; label: string }[] }[];
+  working: { id: string; name: string; job: string; since: string }[];
+}
+
 export interface Contest {
   federation_id: string; federation: string; title: string; status: 'on' | 'over'; week: number; closes: string | null;
   started: string; again: string; challenge: { name: string; tests: string } | null; bottom: string[];
@@ -3674,6 +3680,13 @@ export const api = {
   assignRoadAgent: (showId: string, matchId: string, wrestlerId: string | null) =>
     request<RoadAgents>(`/shows/${encodeURIComponent(showId)}/matches/${encodeURIComponent(matchId)}/road-agent`,
       { method: 'PUT', body: JSON.stringify({ wrestler_id: wrestlerId }) }),
+
+  getSecondCareers: (federationId: string, signal?: AbortSignal) =>
+    request<SecondCareers>(`/federations/${encodeURIComponent(federationId)}/second-careers`, { signal }),
+
+  answerSecondCareer: (federationId: string, wrestlerId: string, job: string | null) =>
+    request<SecondCareers>(`/federations/${encodeURIComponent(federationId)}/second-careers/${encodeURIComponent(wrestlerId)}`,
+      { method: 'POST', body: JSON.stringify({ job }) }),
 
   getContests: (worldId: string, signal?: AbortSignal) =>
     request<ContestPage>(`/worlds/${encodeURIComponent(worldId)}/contests`, { signal }),

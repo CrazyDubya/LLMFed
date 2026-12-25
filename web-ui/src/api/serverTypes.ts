@@ -82,6 +82,10 @@ export interface AngleBookingRequest {
   surprise?: boolean;
 }
 
+export interface Answer {
+  job?: string | null;
+}
+
 export interface AnswerRequest {
   content: string;
 }
