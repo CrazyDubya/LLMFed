@@ -2340,13 +2340,19 @@ export interface LLMSettings {
   mode: LLMMode;
   daily_budget_usd: number | null;
   overrides: Record<string, boolean>;
+  /** Which pay-per-views part of the daily budget is saved for. */
+  big_nights?: BigNights;
+  big_night_share?: number;
 }
+
+export type BigNights = 'yours' | 'all' | 'none';
 
 export interface LLMSettingsUpdate {
   mode?: LLMMode;
   daily_budget_usd?: number;
   clear_daily_budget?: boolean;
   overrides?: Record<string, boolean>;
+  big_nights?: BigNights;
 }
 
 export interface LLMUsageDay {
@@ -2369,6 +2375,9 @@ export interface LLMUsageReport {
     budget_usd: number | null;
     remaining_usd: number | null;
     budget_reached: boolean;
+    /** Kept back for a big show within the next week of the game. */
+    held_usd?: number;
+    big_night?: { name: string; date: string } | null;
   };
   history: LLMUsageDay[];
   /** Date the server's LLM price table was last checked (YYYY-MM-DD). */
