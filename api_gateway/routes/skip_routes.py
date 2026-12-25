@@ -142,5 +142,6 @@ async def api_resume(world_id: str, skip_id: str, current_user: TokenData = Depe
         return _claim(db, world, player, skip, skips.left(skip))
 
     world, player, job = await run_in_threadpool(_act, db, world_id, current_user, act)
+    assert job is not None
     await advance_routes.launch(job, db)
     return skips.view(db, world, player)
