@@ -188,6 +188,9 @@ class WorldTicker:
 
         # 1. Process player actions
         self._process_player_actions(earliest_show_date=old_date)
+        # 1a. Franchises that run themselves: planned moves first, then the autopilot's own decisions
+        self._safe_tick("Franchise queue", self._franchise_queue_tick)
+        self._safe_tick("Franchise autopilot", self._franchise_autopilot_tick)
 
         # 1b. Brands: tidy rosters, draft week, the yearly draft
         self._safe_tick("Brands", lambda: self._brand_tick(new_date))
@@ -292,6 +295,16 @@ class WorldTicker:
             "events": list(self.events),
             "feed": self.feed,
         }
+
+    def _franchise_queue_tick(self) -> None:
+        from game_service.franchise import orders
+        orders.run_day(self.db, self.world, self._log_event)
+
+    def _franchise_autopilot_tick(self) -> None:
+        from game_service.franchise import autopilot
+        autopilot.run_day(
+            self.db, self.world, self._log_event, plan_ppvs=self._npc_vision_check,
+            tell=lambda fed_id, line: self._private_event(line, federation_ids=[fed_id]))
 
     def _highlight_tick(self, new_date: str) -> None:
         from game_service import highlight_service

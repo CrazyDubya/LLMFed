@@ -10,6 +10,7 @@ each line pointing at the screen where the promoter acts on it:
 - promises from backstage talks coming due;
 - promo battles where one of your wrestlers has been called out;
 - Locker Room requests waiting for an answer;
+- decisions your franchise kept for you;
 - the next show, when nothing is booked on it yet.
 
 Only the promotion's own records go in, so nothing here comes from a rival's
@@ -127,6 +128,11 @@ def _requests(db: Session, world_id: str, fed_id: str) -> List[Dict[str, Any]]:
                   "lockerroom")]
 
 
+def _franchise_calls(db: Session, fed_id: str) -> List[Dict[str, Any]]:
+    from game_service.franchise import ledger
+    return [_item("franchise", row.headline, "franchise", row.answer_by) for row in ledger.waiting(db, fed_id)]
+
+
 def _next_show(db: Session, world_id: str, fed_id: str, today: str) -> List[Dict[str, Any]]:
     show = db.query(ShowDB).filter(
         ShowDB.world_id == world_id, ShowDB.federation_id == fed_id,
@@ -147,7 +153,7 @@ def build(db: Session, world: WorldDB, player: PlayerDB) -> Dict[str, Any]:
     today = world.current_game_date
     dated, undated = [], []
     for item in (
-        _renewals(db, world.id, fed_id) + _deals(db, world.id, fed_id) + _promises(db, world.id, fed_id, today)
+        _franchise_calls(db, fed_id) + _renewals(db, world.id, fed_id) + _deals(db, world.id, fed_id) + _promises(db, world.id, fed_id, today)
         + _next_show(db, world.id, fed_id, today) + _incidents(db, world.id, fed_id)
         + _promo_battles(db, world.id, fed_id) + _requests(db, world.id, fed_id)
     ):

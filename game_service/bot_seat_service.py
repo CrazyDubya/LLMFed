@@ -189,7 +189,9 @@ def _write_patterns(world_id: str, federation_id: str) -> List[tuple[set, re.Pat
     w, f = re.escape(world_id), re.escape(federation_id)
     rules = [
         ({"POST"}, rf"/game/federations/{f}/(scouting-shortlist|shows|talks|vision|vision/regenerate)"),
-        ({"PUT"}, rf"/game/federations/{f}/vision"),
+        ({"PUT"}, rf"/game/federations/{f}/(vision|franchise/guidance|franchise/orders)"),
+        ({"POST"}, rf"/game/federations/{f}/franchise/(orders|decisions/{_ID}/answer)"),
+        ({"DELETE"}, rf"/game/federations/{f}/franchise/orders/{_ID}"),
         ({"DELETE"}, rf"/game/federations/{f}/(scouting-shortlist|show-presets)/{_ID}"),
         ({"POST"}, rf"/game/intents/{_ID}/resolve"),
         ({"POST"}, rf"/game/renewals/{_ID}/(accept|accept-counter|counter|offer|release|walk)"),

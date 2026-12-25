@@ -52,6 +52,7 @@ from api_gateway.routes.first_month_routes import router as first_month_router
 from api_gateway.routes.bot_routes import router as bot_router
 from api_gateway.routes.rankings_routes import router as rankings_router
 from api_gateway.routes.forecast_routes import router as forecast_router
+from api_gateway.routes.franchise_routes import router as franchise_router
 from api_gateway.routes.owner_target_routes import router as owner_target_router
 from api_gateway.routes.vignette_routes import router as vignette_router
 from api_gateway.routes.celebrity_routes import router as celebrity_router
@@ -115,6 +116,7 @@ router.include_router(first_month_router)
 router.include_router(bot_router)
 router.include_router(rankings_router)
 router.include_router(forecast_router)
+router.include_router(franchise_router)
 router.include_router(owner_target_router)
 router.include_router(vignette_router)
 router.include_router(celebrity_router)
