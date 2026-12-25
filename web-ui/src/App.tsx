@@ -1,23 +1,26 @@
+import { lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { GameProvider, useGame } from './context/GameContext';
 import { Boundary } from './components/ui';
 import LoginPage from './pages/LoginPage';
-import GameSetupPage from './pages/GameSetupPage';
-import PromoterDashboard from './pages/PromoterDashboard';
-import WrestlerDashboard from './pages/WrestlerDashboard';
-import ShowViewerPage from './pages/ShowViewerPage';
-import CardBuilderPage from './pages/CardBuilderPage';
-import ShowsHubPage from './pages/ShowsHubPage';
-import TournamentsPage from './pages/TournamentsPage';
-import WatchPage from './pages/WatchPage';
-import JoinPage from './pages/JoinPage';
-import ShowPage from './pages/ShowPage';
-import TitlePage from './pages/TitlePage';
-import FeudPage from './pages/FeudPage';
-import WrestlerPage from './pages/WrestlerPage';
-import RecordsPage from './pages/RecordsPage';
+
+// Each screen's code is fetched the first time it's opened.
+const GameSetupPage = lazy(() => import('./pages/GameSetupPage'));
+const PromoterDashboard = lazy(() => import('./pages/PromoterDashboard'));
+const WrestlerDashboard = lazy(() => import('./pages/WrestlerDashboard'));
+const ShowViewerPage = lazy(() => import('./pages/ShowViewerPage'));
+const CardBuilderPage = lazy(() => import('./pages/CardBuilderPage'));
+const ShowsHubPage = lazy(() => import('./pages/ShowsHubPage'));
+const TournamentsPage = lazy(() => import('./pages/TournamentsPage'));
+const WatchPage = lazy(() => import('./pages/WatchPage'));
+const JoinPage = lazy(() => import('./pages/JoinPage'));
+const ShowPage = lazy(() => import('./pages/ShowPage'));
+const TitlePage = lazy(() => import('./pages/TitlePage'));
+const FeudPage = lazy(() => import('./pages/FeudPage'));
+const WrestlerPage = lazy(() => import('./pages/WrestlerPage'));
+const RecordsPage = lazy(() => import('./pages/RecordsPage'));
 
 const queryClient = new QueryClient();
 
