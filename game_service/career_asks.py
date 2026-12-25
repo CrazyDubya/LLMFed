@@ -161,10 +161,33 @@ def _roll(world, label: str) -> float:
         return random.random()
 
 
-def tick(db: Session, world, game_date: str) -> List[WrestlerIntentDB]:
-    """Each day a few unhappy, tired, unused or underpaid wrestlers ask for something."""
+def _file(db: Session, world, wrestler: GameWrestlerDB, contract: ContractDB, ask_type: str, details: dict,
+          game_date: str) -> Optional[WrestlerIntentDB]:
     from game_service import intent_service
 
+    return intent_service.create_intent(
+        db, world.id, wrestler.id, ask_type, game_date, federation_id=contract.federation_id,
+        payload=dict(details, cost=COSTS[ask_type], source_reason=ask_type),
+    )
+
+
+def ask_for_release(db: Session, world, wrestler: GameWrestlerDB, contract: ContractDB,
+                    game_date: str) -> Optional[WrestlerIntentDB]:
+    """Someone at rock bottom asks out, unless their deal is nearly up or they're on loan.
+
+    None when they can't: they already have a request open, or the booker's desk is full this week.
+    """
+    days_left = _days_between(game_date, contract.end_date) if contract.end_date else None
+    if contract.loan_deal_id or (days_left is not None and days_left <= RELEASE_MIN_DAYS_LEFT):
+        return None
+    if _career_asks_this_week(db, contract.federation_id, game_date) >= WEEKLY_CAP:
+        return None
+    details = {"morale": wrestler.morale, "days_left": days_left}
+    return _file(db, world, wrestler, contract, "release_request", details, game_date)
+
+
+def tick(db: Session, world, game_date: str) -> List[WrestlerIntentDB]:
+    """Each day a few unhappy, tired, unused or underpaid wrestlers ask for something."""
     rows = db.query(GameWrestlerDB, ContractDB).join(
         ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
     ).filter(
@@ -188,11 +211,7 @@ def tick(db: Session, world, game_date: str) -> List[WrestlerIntentDB]:
         if wanted is None:
             continue
         ask_type, details = wanted
-        payload = dict(details, cost=COSTS[ask_type], source_reason=ask_type)
-        intent = intent_service.create_intent(
-            db, world.id, wrestler.id, ask_type, game_date,
-            federation_id=contract.federation_id, payload=payload,
-        )
+        intent = _file(db, world, wrestler, contract, ask_type, details, game_date)
         if intent is not None:
             created.append(intent)
     return created
