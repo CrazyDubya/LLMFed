@@ -2803,6 +2803,12 @@ export interface Sandbox {
     contract_ends: string | null; stats: Record<string, number | null> }[];
 }
 
+/** A year's race: each week's most popular wrestlers and most prestigious promotions, as [id, value], best first. */
+export interface Motion {
+  years: string[]; year: string | null; names: Record<string, string>;
+  weeks: { date: string; people: [string, number][]; promotions: [string, number][] }[];
+}
+
 export interface Contest {
   federation_id: string; federation: string; title: string; status: 'on' | 'over'; week: number; closes: string | null;
   started: string; again: string; challenge: { name: string; tests: string } | null; bottom: string[];
@@ -3752,6 +3758,9 @@ export const api = {
   }) =>
     request<Sandbox>(`/worlds/${encodeURIComponent(worldId)}/sandbox/wrestlers/${encodeURIComponent(wrestlerId)}`,
       { method: 'PATCH', body: JSON.stringify(change) }),
+
+  getMotion: (worldId: string, year?: string, signal?: AbortSignal) =>
+    request<Motion>(`/worlds/${encodeURIComponent(worldId)}/motion${year ? `?year=${year}` : ''}`, { signal }),
 
   getContests: (worldId: string, signal?: AbortSignal) =>
     request<ContestPage>(`/worlds/${encodeURIComponent(worldId)}/contests`, { signal }),

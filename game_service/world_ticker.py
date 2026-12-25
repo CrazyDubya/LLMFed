@@ -305,6 +305,8 @@ class WorldTicker:
                 self.db, self.world, new_date, self._log_event, self._private_event)))
             from game_service import popularity_service
             self._safe_tick("Popularity", lambda: popularity_service.weekly_settle(self.db, self.world, new_date))
+            from game_service import motion_service
+            self._safe_tick("Year in motion", lambda: motion_service.write_down(self.db, self.world, new_date))
 
         # 9. Morale processing
         self._safe_tick("Morale", lambda: self._process_morale(new_date))
