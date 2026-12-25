@@ -260,6 +260,7 @@ export interface ImportReport {
 }
 
 export interface Briefcase {
+  division: 'men' | 'women' | 'open';
   id: string;
   status: 'held' | 'pending' | 'cashed' | 'expired' | 'vacated';
   holder_id: string;
@@ -679,11 +680,9 @@ export interface Rankings {
 }
 
 export interface BriefcaseView {
-  briefcase: Briefcase | null;
-  can_contest: boolean;
-  contest_blocked_by: string | null;
+  briefcases: (Briefcase & { cash_in_shows: BriefcaseCashInShow[] })[];
+  divisions: { division: 'men' | 'women'; can_contest: boolean; blocked_by: string | null }[];
   history: Briefcase[];
-  cash_in_shows: BriefcaseCashInShow[];
 }
 
 export interface AssistantLookup {
@@ -3625,9 +3624,9 @@ export const api = {
   getBriefcase: (federationId: string, signal?: AbortSignal) =>
     request<BriefcaseView>(`/game/federations/${encodeURIComponent(federationId)}/briefcase`, { signal }),
 
-  cashInBriefcase: (federationId: string, showId: string) =>
+  cashInBriefcase: (federationId: string, showId: string, briefcaseId: string) =>
     request<BriefcaseView>(`/game/federations/${encodeURIComponent(federationId)}/briefcase/cash-in`,
-      { method: 'POST', body: JSON.stringify({ show_id: showId }) }),
+      { method: 'POST', body: JSON.stringify({ show_id: showId, briefcase_id: briefcaseId }) }),
 
   getInterviews: (showId: string, signal?: AbortSignal) =>
     request<InterviewView>(`/game/shows/${encodeURIComponent(showId)}/interviews`, { signal }),

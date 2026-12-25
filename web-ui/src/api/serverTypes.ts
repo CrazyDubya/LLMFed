@@ -197,6 +197,7 @@ export interface CardReorderRequest {
 
 export interface CashIn {
   show_id: string;
+  briefcase_id?: string | null;
 }
 
 export interface CelebrityBooking {
