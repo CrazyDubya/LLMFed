@@ -1533,6 +1533,7 @@ export interface VenueMarketResponse {
   is_home_region: boolean;
   crowd_memory?: CrowdMemoryResponse | null;
   saturation?: SaturationResponse | null;
+  favorites?: string[];
   tiers: VenueTierResponse[];
 }
 

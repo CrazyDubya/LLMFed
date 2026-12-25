@@ -685,6 +685,8 @@ def _simulate_match_segment(
     from game_service import celebrity_service
     guest = celebrity_service.guest_for_match(db, show, match)
     match._guest = guest
+    from game_service import adopted_town_service
+    match._adopted_ids = adopted_town_service.ids_at(db, show)
 
     title_change = None
     try:

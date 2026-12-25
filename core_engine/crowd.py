@@ -152,13 +152,16 @@ def read(db: Session, match, wrestlers: list, show, *, is_main_event: bool,
     if not wrestlers:
         return out
 
+    adopted = getattr(match, "_adopted_ids", None) or ()  # set by the show from adopted_town_service
     for w in wrestlers:
         pop = w.popularity if w.popularity is not None else 50
-        if is_hometown(w, show):
+        born = is_hometown(w, show)
+        if born or w.id in adopted:
             out.heat_delta += HOMETOWN_HEAT
             out.rating_delta += HOMETOWN_RATING
             out.hometown_ids.append(w.id)
-            out.notes.append(f"The hometown crowd explodes for {w.name}!")
+            out.notes.append(f"The hometown crowd explodes for {w.name}!" if born
+                             else f"They're not from here, but this crowd has adopted {w.name} and lets them know it!")
         elif pop >= STAR_POPULARITY:
             out.heat_delta += STAR_HEAT
             out.notes.append(
