@@ -2796,6 +2796,13 @@ export interface BenefitView {
   hurt: { id: string; name: string }[]; causes: { id: string; label: string }[];
 }
 
+export interface Sandbox {
+  since: string | null; why_not: string | null; stats: string[];
+  promotions: { id: string; name: string; budget: number; prestige: number | null }[];
+  wrestlers: { id: string; name: string; popularity: number | null; morale: number | null; condition: number | null; injured: boolean;
+    contract_ends: string | null; stats: Record<string, number | null> }[];
+}
+
 export interface Contest {
   federation_id: string; federation: string; title: string; status: 'on' | 'over'; week: number; closes: string | null;
   started: string; again: string; challenge: { name: string; tests: string } | null; bottom: string[];
@@ -3730,6 +3737,21 @@ export const api = {
 
   dropBenefit: (showId: string) =>
     request<BenefitView>(`/shows/${encodeURIComponent(showId)}/benefit`, { method: 'DELETE' }),
+
+  getSandbox: (worldId: string, signal?: AbortSignal) =>
+    request<Sandbox>(`/worlds/${encodeURIComponent(worldId)}/sandbox`, { signal }),
+
+  sandboxOn: (worldId: string) => request<Sandbox>(`/worlds/${encodeURIComponent(worldId)}/sandbox`, { method: 'POST' }),
+
+  sandboxPromotion: (worldId: string, federationId: string, change: { budget: number; prestige: number }) =>
+    request<Sandbox>(`/worlds/${encodeURIComponent(worldId)}/sandbox/promotions/${encodeURIComponent(federationId)}`,
+      { method: 'PATCH', body: JSON.stringify(change) }),
+
+  sandboxWrestler: (worldId: string, wrestlerId: string, change: {
+    popularity?: number; morale?: number; condition?: number; stats?: Record<string, number>; injured_weeks?: number; contract_ends?: string;
+  }) =>
+    request<Sandbox>(`/worlds/${encodeURIComponent(worldId)}/sandbox/wrestlers/${encodeURIComponent(wrestlerId)}`,
+      { method: 'PATCH', body: JSON.stringify(change) }),
 
   getContests: (worldId: string, signal?: AbortSignal) =>
     request<ContestPage>(`/worlds/${encodeURIComponent(worldId)}/contests`, { signal }),

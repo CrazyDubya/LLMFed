@@ -485,6 +485,9 @@ def drop_challenge(db: Session, world: WorldDB, federation_id: str, challenge_id
 def check_challenges(db: Session, world: WorldDB, game_date: str,
                      log_event: Optional[Callable] = None) -> List[SeasonChallengeDB]:
     """Update open challenges; met ones become trophies, and on Dec 31 the rest are missed."""
+    from game_service import sandbox_service
+    if sandbox_service.since(world):
+        return []
     finished = []
     feds = {}
     for ch in db.query(SeasonChallengeDB).filter_by(world_id=world.id, status="active").all():

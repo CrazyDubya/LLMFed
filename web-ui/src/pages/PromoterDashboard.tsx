@@ -63,6 +63,7 @@ const ContestPanel = lazy(() => import('../components/ContestPanel'));
 const RookieDraftPanel = lazy(() => import('../components/RookieDraftPanel'));
 const SealedBidsPanel = lazy(() => import('../components/SealedBidsPanel'));
 const RingPanel = lazy(() => import('../components/RingPanel'));
+const SandboxPanel = lazy(() => import('../components/SandboxPanel'));
 const GhostPanel = lazy(() => import('../components/GhostPanel'));
 const RatingsHistoryPanel = lazy(() => import('../components/RatingsHistoryPanel'));
 const FinancialStatementsPanel = lazy(() => import('../components/FinancialStatementsPanel'));
@@ -843,6 +844,7 @@ export default function PromoterDashboard() {
               <Boundary name="scheduler controls"><SchedulerControls /></Boundary>
               <Boundary name="checkpoints"><CheckpointsPanel worldId={worldId} /></Boundary>
               <Boundary name="AI settings"><LLMPanel worldId={worldId} /></Boundary>
+              {worldId && <Boundary name="sandbox"><SandboxPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>}
               <Link
                 to="/shows"
                 className="block w-full px-4 py-2.5 bg-panel border border-gray-800 hover:border-amber-800 text-amber-400 rounded-lg text-sm text-center transition"
