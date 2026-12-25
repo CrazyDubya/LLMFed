@@ -2791,6 +2791,11 @@ export interface Rings {
   rings: { id: string; label: string; about: string; helps: string[]; hurts: string[]; better_for: number; worse_for: number }[];
 }
 
+export interface BenefitView {
+  benefit: { for: string; given: number | null } | null; possible: boolean; wait_until: string | null;
+  hurt: { id: string; name: string }[]; causes: { id: string; label: string }[];
+}
+
 export interface Contest {
   federation_id: string; federation: string; title: string; status: 'on' | 'over'; week: number; closes: string | null;
   started: string; again: string; challenge: { name: string; tests: string } | null; bottom: string[];
@@ -3716,6 +3721,15 @@ export const api = {
 
   chooseRing: (federationId: string, ring: string) =>
     request<Rings>(`/federations/${encodeURIComponent(federationId)}/ring`, { method: 'PUT', body: JSON.stringify({ ring }) }),
+
+  getBenefit: (showId: string, signal?: AbortSignal) =>
+    request<BenefitView>(`/shows/${encodeURIComponent(showId)}/benefit`, { signal }),
+
+  planBenefit: (showId: string, who: { wrestler_id: string } | { cause: string }) =>
+    request<BenefitView>(`/shows/${encodeURIComponent(showId)}/benefit`, { method: 'PUT', body: JSON.stringify(who) }),
+
+  dropBenefit: (showId: string) =>
+    request<BenefitView>(`/shows/${encodeURIComponent(showId)}/benefit`, { method: 'DELETE' }),
 
   getContests: (worldId: string, signal?: AbortSignal) =>
     request<ContestPage>(`/worlds/${encodeURIComponent(worldId)}/contests`, { signal }),

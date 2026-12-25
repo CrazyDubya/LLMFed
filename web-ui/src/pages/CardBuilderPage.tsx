@@ -10,6 +10,7 @@ import { api, STAKES_LABELS, type AngleKind, type HypePackage, type JointShowInf
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import ForecastPanel from '../components/ForecastPanel';
 import LengthSweetSpot from '../components/LengthSweetSpot';
+import BenefitPanel from '../components/BenefitPanel';
 import CelebrityPanel from '../components/CelebrityPanel';
 import CinematicPicker from '../components/CinematicPicker';
 import DraftCardPanel from '../components/DraftCardPanel';
@@ -739,6 +740,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
               } : undefined} />
           )}
           {canDraft && <CelebrityPanel showId={showId} roster={roster} />}
+          {canDraft && <BenefitPanel showId={showId} />}
           {canDraft && federationId && <RoadAgentsPanel federationId={federationId} showId={showId} cardKey={segments.map(seg => seg.id).join('|')} />}
         </div>
 

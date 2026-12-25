@@ -168,6 +168,11 @@ export interface BakeOffStart {
   bookers?: ('workrate' | 'entertainment' | 'storyline' | 'hardcore')[] | null;
 }
 
+export interface Benefit {
+  wrestler_id?: string | null;
+  cause?: string | null;
+}
+
 export interface Board {
   wrestler_ids: string[];
 }

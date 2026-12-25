@@ -498,6 +498,13 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
     except Exception as e:
         logger.warning("Controversy follow-up failed for show %s: %s", show.id, e)
 
+    # A benefit night: the gate goes to somebody who needs it.
+    try:
+        from game_service import benefit_service
+        events.extend(benefit_service.on_show(db, show, fed, log_event))
+    except Exception as e:
+        logger.warning("Benefit failed for show %s: %s", show.id, e)
+
     # Generate news from show results
     try:
         news_svc = _get_news_service()
