@@ -14,6 +14,7 @@ seeded once per module; the promoter's destructive calls run last.
 from __future__ import annotations
 
 import re
+import time
 from typing import Any, Dict, List, Tuple
 
 import pytest
@@ -24,6 +25,7 @@ from sqlalchemy.pool import StaticPool
 
 from agent_service.database import get_db_sync
 from api_gateway.main import app
+from api_gateway.routes import era_routes
 from api_gateway.security import TokenData, get_current_user
 from game_service import advance_jobs
 from game_service.eras import runs as era_runs
@@ -548,6 +550,10 @@ def test_the_worlds_own_promoter_gets_past_the_door(world, method, path):
     job = advance_jobs.current(world.ids["world_id"])
     if job is not None:
         assert job.finished.wait(60)
+    # So does a long run.
+    end = time.time() + 60
+    while era_routes._playing and time.time() < end:
+        time.sleep(0.05)
     assert response.status_code < 500, f"{method} {path}: {response.status_code} {response.text[:300]}"
     assert response.status_code not in (401, 404, 422), (
         f"{method} {path} gave the promoter {response.status_code}: {response.text[:300]}")
