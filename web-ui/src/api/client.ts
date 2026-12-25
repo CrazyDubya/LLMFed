@@ -1125,7 +1125,13 @@ export interface PosterData {
   result: string | null;
 }
 
+/** Something from a show worth keeping as a picture. */
+export interface ShowMoment {
+  key: string; kind: 'title' | 'classic' | 'debut'; badge: string; headline: string; line: string; stars: number | null;
+}
+
 export interface ShowPage {
+  moments?: ShowMoment[];
   show_id: string;
   world_id: string;
   name: string;
