@@ -34,6 +34,8 @@ PARTS_BY_MOVE = {
     "technical": ("shoulder", "neck"),
 }
 SEVERITIES = ("minor", "moderate", "severe")
+# (roll below, shortest, longest) in weeks: 65% minor, 25% moderate, 10% severe, about four weeks on average.
+LENGTHS = ((0.65, 1, 3), (0.90, 4, 8), (1.0, 9, 16))
 PLANS = ("rest", "rush", "written_off", "time_off", "suspended", "left_town")
 
 # Being booked worn down: full risk at 70+ condition, double at 30 or under.
@@ -55,6 +57,13 @@ def severity_for(weeks: int) -> str:
     if weeks <= 8:
         return "moderate"
     return "severe"
+
+
+def weeks_out(rand: Callable[[], float] = random.random) -> int:
+    """How long a match injury keeps someone out: most are knocks, a few cost a season."""
+    roll, spread = rand(), rand()
+    low, high = next(((low, high) for share, low, high in LENGTHS if roll < share), LENGTHS[-1][1:])
+    return min(high, low + int(spread * (high - low + 1)))
 
 
 def condition_risk(condition: Optional[int]) -> float:

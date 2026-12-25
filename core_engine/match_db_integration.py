@@ -484,7 +484,7 @@ def simulate_match_from_db(
                 risk = injury_prone / INJURY_PRONE_DIVISOR * injuries.condition_risk(booked_condition) \
                     * injuries.law_risk(db.get(WorldDB, match.world_id) if match.world_id else None)
                 if random.random() < risk and not doctor_steps_in(match, wrestler):
-                    weeks = random.randint(2, 12)
+                    weeks = injuries.weeks_out()
                     # Use the match's actual game date for return date calculation
                     match_date = game_date or getattr(match, "game_date", None)
                     if not match_date and match.world_id:
