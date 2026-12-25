@@ -68,3 +68,18 @@ it('lets a watcher react', async () => {
   await waitFor(() => expect(react).toHaveBeenCalledWith('w1', 's1', 'g1', 'fire'));
   expect(screen.queryByRole('button', { name: 'Run next segment' })).toBeNull();
 });
+
+it('changes the running order and stretches a match', async () => {
+  vi.spyOn(api, 'getLiveTonight').mockResolvedValue({
+    shows: [{ show_id: 's1', name: 'Fight Night', game_date: '2026-03-02', status: 'live', yours: true }],
+  });
+  vi.spyOn(api, 'getLiveShow').mockResolvedValue({ ...base, can_swap: true });
+  const audible = vi.spyOn(api, 'callAudible').mockResolvedValue({ ...base, can_swap: false, next_called: true });
+  render(<LiveShowPanel worldId="w1" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'LIVE · Fight Night' }));
+  fireEvent.change(await screen.findByLabelText('Cut to a promo:'), { target: { value: 'e' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Hand over the microphone' }));
+  await waitFor(() => expect(audible).toHaveBeenCalledWith('w1', 's1', { kind: 'cut_to_promo', wrestler_id: 'e' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Give them more time' })).toBeNull());
+  expect(screen.queryByRole('button', { name: 'Run the one after next first' })).toBeNull();
+});

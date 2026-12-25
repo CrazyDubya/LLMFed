@@ -465,7 +465,7 @@ def simulate_match_from_db(
                     injury_prone = s.injury_prone
                 from game_service import injuries
                 risk = injury_prone / INJURY_PRONE_DIVISOR * injuries.condition_risk(booked_condition)
-                if random.random() < risk:
+                if random.random() < risk and not doctor_steps_in(match, wrestler):
                     weeks = random.randint(2, 12)
                     # Use the match's actual game date for return date calculation
                     match_date = game_date or getattr(match, "game_date", None)
@@ -486,6 +486,19 @@ def simulate_match_from_db(
     )
 
     return result
+
+
+DOCTOR_CONDITION = 10
+
+
+def doctor_steps_in(match: MatchDB, wrestler: GameWrestlerDB) -> bool:
+    """With the doctor at ringside (a live call), someone about to be injured is only worn down."""
+    saves = getattr(match, "_doctor_saves", None)
+    if saves is None:
+        return False
+    saves.append(wrestler.id)
+    wrestler.condition = max(0, (wrestler.condition or 0) - DOCTOR_CONDITION)
+    return True
 
 
 def _generate_post_match_angle(

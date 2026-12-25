@@ -948,6 +948,9 @@ export interface LiveShow {
   segments: LiveSegment[];
   audibles_left: number;
   next_is_match: boolean;
+  /** The next match already has its audible. */
+  next_called?: boolean;
+  can_swap?: boolean;
   overall_rating: number | null;
   attendance: number | null;
   run_in_fee: number;
@@ -958,7 +961,7 @@ export interface LiveShow {
 }
 
 export interface LiveAudible {
-  kind: 'cut_short' | 'run_in' | 'change_finish';
+  kind: 'cut_short' | 'run_in' | 'change_finish' | 'go_long' | 'send_doctor' | 'swap_next' | 'cut_to_promo';
   wrestler_id?: string;
   for_wrestler_id?: string;
 }

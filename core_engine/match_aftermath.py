@@ -743,7 +743,8 @@ def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
                 WrestlerStatsDB.wrestler_id == victim_id
             ).first()
             injury_risk = BOTCH_BASE_INJURY_RISK + (stats.injury_prone if stats else 30) / BOTCH_INJURY_PRONE_DIVISOR
-            if random.random() < injury_risk:
+            from core_engine.match_db_integration import doctor_steps_in
+            if random.random() < injury_risk and not doctor_steps_in(match, victim):
                 weeks_out = random.randint(*BOTCH_WEEKS_RANGE)
                 from game_service import injuries
                 kind = botch.get("move_type")

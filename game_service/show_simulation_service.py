@@ -572,6 +572,10 @@ def _call_key_matches(db, show, fed, match_segments, world) -> None:
             logger.warning("Commentary failed for match %s: %s", match.id, e)
 
 
+GO_LONG_WORTH = 3.0  # stars; stretching anything less makes it worse
+GO_LONG_CONDITION = 6
+
+
 def _simulate_match_segment(
     db, seg, show, world, match_segments, total_segments,
     match_ratings, show_momentum, me, sl_svc, aftermath, log_event, tournament_booking=None,
@@ -581,7 +585,8 @@ def _simulate_match_segment(
 
     ``audible`` is a live call made before the match (``game_service.live_show_service``):
     ``cut_short`` keeps it brief (rating held between 2.0 and 3.5, and a cold match can't
-    cool the crowd); ``run_in`` has a wrestler interfere for one side.
+    cool the crowd); ``run_in`` has a wrestler interfere for one side; ``go_long`` stretches
+    it, for better or worse; ``send_doctor`` keeps everyone in it from being injured.
     """
     events: List[str] = []
     match = db.query(MatchDB).filter(
@@ -665,6 +670,9 @@ def _simulate_match_segment(
         boosts[audible["for_wrestler_id"]] = boosts.get(audible["for_wrestler_id"], 0) + 25
         match._manager_interference = boosts
 
+    if kind == "send_doctor":
+        match._doctor_saves = []  # the match engine asks the doctor before anyone is hurt
+
     # A wrestler player who called their own match starts with the momentum their calls earned.
     from game_service import play_match_service
     called = play_match_service.boosts(db, match)
@@ -690,6 +698,8 @@ def _simulate_match_segment(
             result.duration_ticks = max(3, round((result.duration_ticks or 10) * 0.6))
             match.match_rating = result.match_rating
             match.duration_minutes = result.duration_ticks
+        if kind == "go_long":
+            _stretch(match, result, competitors)
         seg.is_completed = True
         seg.rating = result.match_rating
         crowd_read = getattr(result, "crowd_read", None)
@@ -711,6 +721,8 @@ def _simulate_match_segment(
             show_momentum = min(80, show_momentum + 5)
         elif result.crowd_heat < 35 and kind != "cut_short":
             show_momentum = max(30, show_momentum - 5)
+        if kind == "go_long":
+            show_momentum = min(85, show_momentum + 3) if result.match_rating >= GO_LONG_WORTH else max(30, show_momentum - 3)
         if kind == "run_in":
             show_momentum = min(85, show_momentum + 4)  # A run-in wakes the crowd
             helper = db.get(GameWrestlerDB, audible["wrestler_id"])
@@ -725,6 +737,13 @@ def _simulate_match_segment(
 
         # Process post-match consequences
         title_change = aftermath.process_match_aftermath(db, match, show.game_date, alignment_turns=alignment_turns)
+
+        for wid in dict.fromkeys(getattr(match, "_doctor_saves", None) or []):
+            hurt = next((w for w in competitors if w.id == wid), None)
+            if hurt is not None:
+                line = f"The doctor stepped in at {show.name} before {hurt.name} was badly hurt"
+                log_event("doctor_stepped_in", line, [hurt.id], importance=4)
+                events.append(line)
 
         # Character reactions — LLM-driven wrestlers react to match results
         if llm_policy.allowed("character_agency"):
@@ -794,6 +813,16 @@ def _simulate_match_segment(
         settle_bout(db, show, tournament_booking, match)
 
     return show_momentum, events, title_change, False
+
+
+def _stretch(match: MatchDB, result, competitors: List[GameWrestlerDB]) -> None:
+    """A match given more time: a good one gets better, a poor one drags, and everyone tires."""
+    better = result.match_rating >= GO_LONG_WORTH
+    result.match_rating = round(min(5.0, max(0.5, result.match_rating + (0.25 if better else -0.25))), 2)
+    result.duration_ticks = round((result.duration_ticks or 10) * 1.4)
+    match.match_rating, match.duration_minutes = result.match_rating, result.duration_ticks
+    for wrestler in competitors:
+        wrestler.condition = max(0, (100 if wrestler.condition is None else wrestler.condition) - GO_LONG_CONDITION)
 
 
 def _settle_pending_promos(
