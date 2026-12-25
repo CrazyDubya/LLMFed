@@ -233,6 +233,7 @@ class WorldTicker:
         self.world.current_game_date = new_date
         self.world.current_tick += 1
         tick = self.world.current_tick
+        llm_policy.new_day(self.db, self.world)
 
         # 1. Process player actions
         self._process_player_actions(earliest_show_date=old_date)

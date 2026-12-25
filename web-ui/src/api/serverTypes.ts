@@ -498,6 +498,8 @@ export interface LLMSettingsUpdate {
   daily_budget_usd?: number | null;
   clear_daily_budget?: boolean;
   overrides?: Record<string, boolean> | null;
+  big_nights?: 'yours' | 'all' | 'none' | null;
+  big_night_share?: number | null;
 }
 
 export interface LeagueClockSettings {

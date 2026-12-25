@@ -8,6 +8,7 @@ promo evaluation, card psychology, viewership, and news generation.
 import threading
 import logging
 import random
+from functools import wraps
 from typing import Callable, List
 
 from sqlalchemy.orm import Session
@@ -191,6 +192,16 @@ def _key(value: str) -> str:
     return ids.stable_key(value)
 
 
+def _on_the_night(run: Callable) -> Callable:
+    """Let a big night spend what the AI budget held back for it."""
+    @wraps(run)
+    def wrapped(db, show, world, *args, **kwargs):
+        with llm_policy.show_time(db, world, show):
+            return run(db, show, world, *args, **kwargs)
+    return wrapped
+
+
+@_on_the_night
 def run_segment(
     db: Session, show: ShowDB, world: WorldDB, segments: List[ShowSegmentDB],
     seg: ShowSegmentDB, state: dict, log_event: Callable,
@@ -269,6 +280,7 @@ def run_segment(
     return events, title_change
 
 
+@_on_the_night
 def finish_show(
     db: Session, show: ShowDB, world: WorldDB, segments: List[ShowSegmentDB], state: dict,
     log_event: Callable, title_changes: List[GameNarrativeLogDB], events: List[str],

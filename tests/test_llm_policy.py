@@ -34,7 +34,7 @@ def world(db):
 
 def test_defaults_are_off_with_one_dollar_budget(world):
     assert llm_policy.get_settings(world) == {
-        "mode": "off", "daily_budget_usd": 1.0, "overrides": {},
+        "mode": "off", "daily_budget_usd": 1.0, "overrides": {}, "big_nights": "yours", "big_night_share": 0.3,
     }
     assert llm_policy.DEFAULT_DAILY_BUDGET_USD == 1.0
 
@@ -48,7 +48,8 @@ def test_normalize_drops_bad_values():
     settings = llm_policy.normalize_settings({
         "mode": "everything", "daily_budget_usd": -3, "overrides": {"promo": 1, "bogus": True},
     })
-    assert settings == {"mode": "off", "daily_budget_usd": 1.0, "overrides": {"promo": True}}
+    assert settings == {"mode": "off", "daily_budget_usd": 1.0, "overrides": {"promo": True},
+                        "big_nights": "yours", "big_night_share": 0.3}
     assert llm_policy.normalize_settings({"daily_budget_usd": "lots"})["daily_budget_usd"] == 1.0
     assert llm_policy.normalize_settings({"daily_budget_usd": "2.5"})["daily_budget_usd"] == 2.5
     assert llm_policy.normalize_settings("junk") == llm_policy.default_settings()
