@@ -647,7 +647,7 @@ def _simulate_match_segment(
     # Pass show momentum to match engine
     match._show_momentum = show_momentum
 
-    from game_service import cinematic_service
+    from game_service import cinematic_service, road_agent_service
     filmed = cinematic_service.plan(match) is not None  # already shot, so nothing called on the night can change it
 
     # Manager interference: a manager at ringside may tip the match early —
@@ -702,6 +702,11 @@ def _simulate_match_segment(
             for line, wid in lines:
                 log_event("called_match", line, [wid], importance=4)
                 events.append(line)
+        if not filmed:
+            result.match_rating, laid_out = road_agent_service.lay_out(db, show, match, result.match_rating)
+            match.match_rating = result.match_rating
+            if laid_out:
+                events.append(laid_out)
         if kind == "cut_short" or (match.stipulation or "") == "Briefcase cash-in":
             result.match_rating = round(min(3.5, max(2.0, result.match_rating)), 2)
             result.duration_ticks = max(3, round((result.duration_ticks or 10) * 0.6))
