@@ -1464,6 +1464,11 @@ export interface TradeTerms {
   cash?: number;
 }
 
+export interface Trip {
+  show_id: string;
+  wrestler_id: string;
+}
+
 export interface TurnPlayer {
   name: string;
   player_type: string;
