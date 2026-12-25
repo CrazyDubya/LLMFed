@@ -197,6 +197,24 @@ class SnapshotDB(Base):
     created_at = Column(DateTime, nullable=False, default=_utc_now, index=True)
 
 
+class ChatChannelDB(Base):
+    """The group chat a world's host connected (game_service.chat_channel_service).
+
+    The address is a password for the channel: checkpoints and exports leave this table out.
+    """
+    __tablename__ = "chat_channels"
+
+    world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), primary_key=True)
+    url = Column(String(300), nullable=False)
+    kinds = Column(JSON, nullable=False, default=list)
+    posted = Column(JSON, nullable=False, default=list)  # ids of news already sent or passed over
+    last_deadline = Column(String(40), nullable=True)
+    failures = Column(Integer, nullable=False, default=0)
+    stopped = Column(Text, nullable=True)  # why it stopped, for the host
+    connected_by = Column(String, nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
+
+
 class PuzzleScoreDB(Base):
     """One go at a day's booking puzzle (game_service.puzzle_service). It belongs to a person, not to a world."""
     __tablename__ = "puzzle_scores"

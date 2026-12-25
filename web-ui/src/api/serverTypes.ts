@@ -282,6 +282,11 @@ export interface ChampionshipResponse {
   prestige_label?: string | null;
 }
 
+export interface Channel {
+  url?: string | null;
+  kinds: string[];
+}
+
 export interface CinematicBooking {
   story: 'score' | 'nightmare' | 'chase' | 'memories' | 'hunt';
   place: 'arena' | 'scrapyard' | 'house' | 'town' | 'harbor';

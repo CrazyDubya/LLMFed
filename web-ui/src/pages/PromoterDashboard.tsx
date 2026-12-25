@@ -84,6 +84,7 @@ const RefereesPanel = lazy(() => import('../components/RefereesPanel'));
 const LockerCulturePanel = lazy(() => import('../components/LockerCulturePanel'));
 const KayfabePanel = lazy(() => import('../components/KayfabePanel'));
 const MentorshipPanel = lazy(() => import('../components/MentorshipPanel'));
+const ChatChannelPanel = lazy(() => import('../components/ChatChannelPanel'));
 const CouplesPanel = lazy(() => import('../components/CouplesPanel'));
 const FestivalPanel = lazy(() => import('../components/FestivalPanel'));
 const WritersRoomPanel = lazy(() => import('../components/WritersRoomPanel'));
@@ -844,6 +845,7 @@ export default function PromoterDashboard() {
               <Boundary name="season"><SeasonPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
               <Boundary name="history"><HistoryPanel worldId={worldId} /></Boundary>
               <Boundary name="multiplayer"><MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={setTurn} /></Boundary>
+              <Boundary name="group chat"><ChatChannelPanel worldId={worldId} /></Boundary>
               <Boundary name="league"><LeaguePanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
               {federationId && <Boundary name="rookie draft"><RookieDraftPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
               {federationId && <Boundary name="sealed bids"><SealedBidsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}

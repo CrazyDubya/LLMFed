@@ -1114,6 +1114,11 @@ export interface LiveAudible {
   for_wrestler_id?: string;
 }
 
+/** Whether this world posts to a group chat. The address itself is never sent back. */
+export interface ChatChannel {
+  host: boolean; connected: boolean; service: string | null; kinds: string[]; stopped: string | null; sent?: boolean;
+}
+
 interface Person { id: string; name: string }
 export interface Couples {
   most: number; free: Person[]; couples: { a: Person; b: Person; since: string; weeks: number; word: string; rival: Person | null }[];
@@ -3832,6 +3837,18 @@ export const api = {
 
   getMotion: (worldId: string, year?: string, signal?: AbortSignal) =>
     request<Motion>(`/worlds/${encodeURIComponent(worldId)}/motion${year ? `?year=${year}` : ''}`, { signal }),
+
+  getChatChannel: (worldId: string, signal?: AbortSignal) =>
+    request<ChatChannel>(`/worlds/${encodeURIComponent(worldId)}/chat-channel`, { signal }),
+
+  connectChatChannel: (worldId: string, url: string | null, kinds: string[]) =>
+    request<ChatChannel>(`/worlds/${encodeURIComponent(worldId)}/chat-channel`, { method: 'PUT', body: JSON.stringify({ url, kinds }) }),
+
+  disconnectChatChannel: (worldId: string) =>
+    request<ChatChannel>(`/worlds/${encodeURIComponent(worldId)}/chat-channel`, { method: 'DELETE' }),
+
+  testChatChannel: (worldId: string) =>
+    request<ChatChannel>(`/worlds/${encodeURIComponent(worldId)}/chat-channel/test`, { method: 'POST' }),
 
   getCouples: (fedId: string, signal?: AbortSignal) =>
     request<Couples>(`/federations/${encodeURIComponent(fedId)}/couples`, { signal }),
