@@ -282,6 +282,8 @@ def _own(state: State, seats: Dict[int, str], user_id: str) -> Optional[Dict[str
     heirs = []
     for h in house.heirs:
         known = {k: h[k] for k in ("name", "born", "relation")} | {"age": state.year - h["born"]}
+        if h["relation"] == "niece or nephew" and h.get("gender") in ("female", "male"):
+            known["relation"] = "niece" if h["gender"] == "female" else "nephew"
         if h.get("events") is not None:
             known["life"] = {k: h.get(k) for k in ("events", "people", "memories", "traits", "close")}
         heirs.append(known)

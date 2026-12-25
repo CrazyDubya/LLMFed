@@ -6,7 +6,7 @@ import EraEstateForm from './EraEstateForm';
 import EraHistory from './EraHistory';
 
 const button = 'rounded border border-gray-700 px-3 py-1 text-xs text-gray-200 hover:border-amber-500 disabled:opacity-40';
-const field = 'rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm text-gray-100';
+const field = 'max-w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm text-gray-100';
 const LENGTHS = [10, 25, 100, 500, 1000, 10_000, 100_000, 1_000_000];
 const n = (value: number) => value.toLocaleString('en-US');
 

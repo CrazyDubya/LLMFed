@@ -5,6 +5,7 @@ import { showYear } from '../utils/years';
 import { optionLine } from './FranchiseRecord';
 
 const button = 'rounded border border-gray-700 px-3 py-1 text-xs text-gray-200 hover:border-amber-500 disabled:opacity-40';
+const chosen = 'rounded border border-amber-500 bg-amber-900 px-3 py-1 text-xs font-semibold text-amber-100';
 const n = (value: number) => value.toLocaleString('en-US');
 const VIEWS = [['now', 'The houses'], ['season', 'Seasons'], ['generation', 'Generations'], ['era', 'Eras'], ['laws', 'Laws and records'], ['legends', 'Legends'],
   ['trouble', 'Trouble']] as const;
@@ -75,6 +76,12 @@ function Page({ page }: { page: EraPage }) {
   );
 }
 
+const EMPTY: Record<string, string> = {
+  trouble: 'Nothing has broken.',
+  generation: 'The last 1,000 seasons are kept year by year, under Seasons. Older ones are kept here, a generation to a page.',
+  era: 'Still in its first era. A new one begins when the houses change the rules.',
+};
+
 function Pages({ worldId, run, kind }: { worldId: string; run: EraRunView; kind: string }) {
   const [pages, setPages] = useState<EraPage[] | null>(null);
   const [before, setBefore] = useState<number | null>(null);
@@ -90,7 +97,7 @@ function Pages({ worldId, run, kind }: { worldId: string; run: EraRunView; kind:
 
   if (error) return <p role="alert" className="text-red-400">{error}</p>;
   if (!pages) return <p className="text-gray-500">Turning the pages…</p>;
-  if (!pages.length) return <p className="text-gray-500">{kind === 'trouble' ? 'Nothing has broken.' : 'Nothing written here yet.'}</p>;
+  if (!pages.length) return <p className="text-gray-500">{EMPTY[kind] ?? 'Nothing written here yet.'}</p>;
   return (
     <>
       <ul className="divide-y divide-gray-800">{pages.map((p, i) => <Page key={`${p.kind}-${p.year}-${i}`} page={p} />)}</ul>
@@ -117,7 +124,7 @@ export default function EraHistory({ worldId, run }: { worldId: string; run: Era
       <h3 id="history-heading" className="font-semibold text-amber-300">Its history</h3>
       <div className="flex flex-wrap gap-2" role="group" aria-label="What to read">
         {VIEWS.map(([key, label]) => (
-          <button key={key} type="button" aria-pressed={view === key} className={`${button} ${view === key ? 'border-amber-500 text-amber-300' : ''}`} onClick={() => setView(key)}>{label}</button>
+          <button key={key} type="button" aria-pressed={view === key} className={view === key ? chosen : button} onClick={() => setView(key)}>{label}</button>
         ))}
       </div>
       {view === 'now' && (
@@ -142,7 +149,7 @@ export default function EraHistory({ worldId, run }: { worldId: string; run: Era
               {run.era.rules.map(r => (
                 <li key={r.key}>
                   <label className="flex items-center gap-2">
-                    <meter className="w-24" min={r.low} max={r.high} value={r.value} aria-label={r.means} /> {r.means}{r.value === r.first ? '' : r.value > r.first ? ', more than at the start' : ', less than at the start'}
+                    <meter className="w-24 shrink-0" min={r.low} max={r.high} value={r.value} aria-label={r.means} /> {r.means}{r.value === r.first ? '' : r.value > r.first ? ', more than at the start' : ', less than at the start'}
                   </label>
                 </li>
               ))}

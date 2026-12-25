@@ -7,7 +7,7 @@ import pytest
 
 from api_gateway.routes import era_routes
 from game_service import bot_seat_service, league_rules, snapshot_service
-from game_service.eras import bridge, engine, runs, work
+from game_service.eras import bridge, engine, runs, season, work
 from game_service.eras.state import from_dict, to_dict
 from game_service.franchise import guidance
 from game_service.world_service import create_world, stage_player
@@ -180,6 +180,21 @@ def test_coming_back_to_a_full_world_that_plays(db):  # noqa: F811
         assert person.star == 99 and before.person(person.id) is not None and person.wins >= before.person(person.id).wins
     longer = _through(db, back, "ann", 40)
     assert longer.began == 2146 and longer.year == 2186
+
+
+def test_a_real_world_does_not_fall_apart_on_the_way_in(db):  # noqa: F811
+    """The game writes one-year deals at a pay no long run could carry. Neither may empty or bankrupt a house on arrival."""
+    world = _world(db)
+    state = bridge.from_world(db, world)
+    came = {h.id for h in state.houses}
+    for h in state.houses:
+        paid = sum(p.pay for p in state.people if p.house == h.id)
+        assert paid <= (h.fans * season.SPEND + h.tv) * bridge.PAY_SHARE + 0.01
+    ends = [p.until - state.year for p in state.people if p.house in came]
+    assert len(set(ends)) > 1
+    kinds = [p["kind"] for p in engine.run(state, 6)]
+    assert "mended" not in kinds
+    assert came <= {h.id for h in state.houses}
 
 
 def test_an_open_belt_goes_where_its_champion_is(db):  # noqa: F811
