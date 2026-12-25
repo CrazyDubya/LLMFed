@@ -55,7 +55,9 @@ def crowded(db: Session, world_id: Optional[str], region: Optional[str], on_date
 
 
 def fill_change(db: Session, show: ShowDB, fed: Optional[GameFederationDB]) -> float:
-    from game_service import crowd_memory_service
+    from game_service import crowd_memory_service, festival_service
+    if festival_service.in_town(db, show):
+        return 0.0  # fans travel in for festival week
     busy = crowded(db, getattr(show, "world_id", None), crowd_memory_service.market_of(show, fed),
                    getattr(show, "game_date", None), getattr(show, "id", None))
     return busy["fill_change"] if busy else 0.0

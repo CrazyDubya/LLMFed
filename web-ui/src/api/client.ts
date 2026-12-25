@@ -1114,6 +1114,14 @@ export interface LiveAudible {
   for_wrestler_id?: string;
 }
 
+export interface Festival {
+  region: string; from: string; to: string; soon: boolean; on: boolean;
+  town: { promotion: string; yours: boolean; booth: boolean; shows: number; fans: number; best: number | null; share: number }[];
+  shows: { id: string; name: string; date: string; there: boolean; can_move: boolean }[];
+  booth: { cost: number; seats: number; taken: boolean; open: boolean };
+  past: { year: string; region: string; show_id: string; show: string; promotion: string; rating: number; crowd: number }[];
+}
+
 interface Writer { id: string; name: string; skill: number; wage: number; taste: string }
 export interface WritersRoom {
   most: number; looking: Writer[]; staff: (Writer & { spirits: string; tired: boolean; resting: boolean; straight: number })[];
@@ -3813,6 +3821,15 @@ export const api = {
 
   getMotion: (worldId: string, year?: string, signal?: AbortSignal) =>
     request<Motion>(`/worlds/${encodeURIComponent(worldId)}/motion${year ? `?year=${year}` : ''}`, { signal }),
+
+  getFestival: (fedId: string, signal?: AbortSignal) =>
+    request<Festival>(`/federations/${encodeURIComponent(fedId)}/festival`, { signal }),
+
+  moveToFestival: (fedId: string, showId: string) =>
+    request<Festival>(`/federations/${encodeURIComponent(fedId)}/festival/shows/${encodeURIComponent(showId)}`, { method: 'POST' }),
+
+  takeBooth: (fedId: string, wrestlerIds: string[]) =>
+    request<Festival>(`/federations/${encodeURIComponent(fedId)}/festival/booth`, { method: 'POST', body: JSON.stringify({ wrestler_ids: wrestlerIds }) }),
 
   getWriters: (fedId: string, signal?: AbortSignal) =>
     request<WritersRoom>(`/federations/${encodeURIComponent(fedId)}/writers`, { signal }),

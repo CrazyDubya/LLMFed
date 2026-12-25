@@ -84,6 +84,7 @@ const RefereesPanel = lazy(() => import('../components/RefereesPanel'));
 const LockerCulturePanel = lazy(() => import('../components/LockerCulturePanel'));
 const KayfabePanel = lazy(() => import('../components/KayfabePanel'));
 const MentorshipPanel = lazy(() => import('../components/MentorshipPanel'));
+const FestivalPanel = lazy(() => import('../components/FestivalPanel'));
 const WritersRoomPanel = lazy(() => import('../components/WritersRoomPanel'));
 const FeudTemplatePanel = lazy(() => import('../components/FeudTemplatePanel'));
 const MerchPanel = lazy(() => import('../components/MerchPanel'));
@@ -546,6 +547,9 @@ export default function PromoterDashboard() {
         {/* ========== SHOWS TAB ========== */}
         {tab === 'shows' && (
           <ShowsList shows={shows} today={worldData?.current_game_date || '2026-01-01'} bookFormId="book-show" />
+        )}
+        {tab === 'shows' && federationId && (
+          <Boundary name="festival week"><FestivalPanel federationId={federationId} dayKey={worldData?.current_game_date} roster={roster} /></Boundary>
         )}
         {worldId && federationId && (
           <Boundary name="the booking form">
