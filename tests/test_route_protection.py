@@ -114,6 +114,11 @@ NOT_FOR_A_PROMOTER: Dict[Tuple[str, str], str] = {
     ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/booker"): "Only the player who is this wrestler; tests/test_booker_talks.py covers it.",
     ("GET", "/game/worlds/{world_id}/career/{wrestler_id}/match"): "Only the player who is this wrestler; tests/test_play_match.py covers it.",
     ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/match"): "Only the player who is this wrestler; tests/test_play_match.py covers it.",
+    ("GET", "/game/worlds/{world_id}/career/{wrestler_id}/team"): "Only the player who is this wrestler; tests/test_player_team.py covers it.",
+    ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/team"): "Only the player who is this wrestler; tests/test_player_team.py covers it.",
+    ("DELETE", "/game/worlds/{world_id}/career/{wrestler_id}/team"): "Only the player who is this wrestler; tests/test_player_team.py covers it.",
+    ("POST", "/game/worlds/{world_id}/career/{wrestler_id}/team/train"): "Only the player who is this wrestler; tests/test_player_team.py covers it.",
+    ("PUT", "/game/worlds/{world_id}/career/{wrestler_id}/team/offers/{team_offer_id}"): "Only the player who is this wrestler; tests/test_player_team.py covers it.",
 }
 
 # Routes that take no world, federation or game entity, so "outsider" means
@@ -393,6 +398,7 @@ def _seed(w: World) -> None:
         db.add(life)
         db.flush()
         ids["event_id"] = life.id
+        ids["team_offer_id"] = "no-such-offer"
         from models.game_models import DreamMatchDB
         dream = DreamMatchDB(world_id=wid, user_id=OWNER, match_type="singles", entrants=[], winner_keys=[], spots=[])
         db.add(dream)

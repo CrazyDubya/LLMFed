@@ -66,13 +66,18 @@ export default function PlayMatchPanel({ worldId, wrestlerId, dayKey }: PlayMatc
           you've both made one, then they play off each other. You can pick ahead.
         </p>
       )}
+      {view.partner && (
+        <p className="text-xs text-amber-300">
+          You and {view.partner} split the calls: whoever didn't make the last one makes the next.
+        </p>
+      )}
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
 
       {beats.length > 0 && (
         <ol className="space-y-1" aria-label="Your calls so far">
           {beats.map(b => (
             <li key={b.beat} className="text-xs text-gray-300">
-              <span className="text-gray-500">{b.title}:</span> {b.label}.{' '}
+              <span className="text-gray-500">{b.title}:</span> {b.by ? `${b.by}: ` : ''}{b.label}.{' '}
               <span className={b.success === false ? 'text-red-400' : b.success ? 'text-green-400' : 'text-gray-400'}>
                 {b.line}
               </span>
@@ -82,7 +87,9 @@ export default function PlayMatchPanel({ worldId, wrestlerId, dayKey }: PlayMatc
         </ol>
       )}
 
-      {view.next ? (
+      {view.next && view.wait_for ? (
+        <p className="text-xs text-gray-300">{view.next.title} is {view.wait_for}'s to call.</p>
+      ) : view.next ? (
         <div className={box}>
           <p className="text-xs text-gray-500">{view.next.title} ({beats.length + 1} of {view.beats_total ?? 5})</p>
           <p className="text-sm text-white">{view.next.text}</p>

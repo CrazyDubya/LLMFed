@@ -1348,6 +1348,14 @@ export interface TapeSize {
   text_bytes?: number;
 }
 
+export interface TeamAnswer {
+  yes: boolean;
+}
+
+export interface TeamAsk {
+  partner_id: string;
+}
+
 export interface TeamName {
   name: string;
 }
