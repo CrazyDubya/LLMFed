@@ -1,6 +1,6 @@
-"""What two promotions agree on for a while: today, a bet between them.
+"""What two promotions agree on for a while: a bet, or a promise not to poach.
 
-A bet runs four weeks. Whoever's shows average the better rating wins, and the
+A **bet** runs four weeks. Whoever's shows average the better rating wins, and the
 loser pays up in something real:
 
 * **a star:** each side puts one wrestler up. The loser lends theirs for four weeks,
@@ -11,6 +11,11 @@ Either way the winner takes some of the loser's momentum. AI promoters answer on
 spot, by who they are and how the last weeks went. A star who can't travel when the
 bet ends (booked, champion, in talks) is waited for, and after two weeks the
 winner gets the best person who can.
+
+A **no-poach pact** runs half a year. Neither side signs the other's people, and
+whoever does pays the price they agreed on the spot. AI promoters keep their word:
+they stop making offers for the other side's roster. Loans, trades and people the
+other side has let go don't count.
 
 Each kind of pact is an entry in ``KINDS``: how to check its terms, how an AI
 promoter answers and what happens when it ends.
@@ -26,7 +31,7 @@ from sqlalchemy.orm import Session
 from game_service import notification_service
 from game_service import promoter_deal_service as deals
 from models.game_models import (
-    GameFederationDB, GameWrestlerDB, PromoterDealDB, PromotionPactDB, ShowDB, WorldDB, WorldNewsDB,
+    ContractDB, GameFederationDB, GameWrestlerDB, PromoterDealDB, PromotionPactDB, ShowDB, TalentOfferDB, WorldDB, WorldNewsDB,
 )
 
 OPEN = ("proposed", "active", "collecting")
@@ -41,6 +46,11 @@ COLLECT_DAYS = 14
 DARK_NOTICE_DAYS = 3
 MOMENTUM = 4
 SORE, PLEASED = -6, 3
+
+
+NO_POACH_DAYS = 182
+MIN_PRICE, MAX_PRICE, SUGGESTED_PRICE = 10_000, 1_000_000, 100_000
+BROKEN_REGARD, KEPT_REGARD = -30, 8
 
 
 class PactError(ValueError):
@@ -205,6 +215,63 @@ def is_dark(db: Session, federation_id: str, day: str) -> bool:
                for (r,) in rows)
 
 
+# -- the no-poach pact ------------------------------------------------------------------
+
+def _peace_terms(db: Session, world: WorldDB, me: GameFederationDB, them: GameFederationDB, asked: Dict[str, Any]) -> dict:
+    price = asked.get("price")
+    price = SUGGESTED_PRICE if price is None else int(price)
+    if not MIN_PRICE <= price <= MAX_PRICE:
+        raise PactError(f"The price for breaking it is ${MIN_PRICE:,} to ${MAX_PRICE:,}.")
+    return {"price": price}
+
+
+def _peace_ai(db: Session, world: WorldDB, pact: PromotionPactDB, me: GameFederationDB, them: GameFederationDB,
+              style: str, regard: int) -> Tuple[bool, str]:
+    if style == "shark":
+        return ((True, "At that price? You couldn't afford to cross me.") if pact.terms["price"] >= SUGGESTED_PRICE
+                else (False, "Make it hurt or don't waste my time."))
+    if style == "upstart":
+        return ((True, "Fine. We'll build our own stars.") if regard >= 25 or (them.prestige or 0) >= (me.prestige or 0)
+                else (False, "Your roster is my shopping list."))
+    if style == "old_school":
+        return (True, "That's how it used to be done. You have my word.") if regard >= -20 else (False, "Your word isn't worth much to me.")
+    return (True, "Deal. Drama belongs in the ring.") if regard >= 0 else (False, "And lose the best stories in the business?")
+
+
+def _peace_done(db: Session, world: WorldDB, pact: PromotionPactDB, today: str, log_event: Callable) -> None:
+    pact.status, pact.outcome = "settled", "Both sides kept their word to the end."
+    one, two = _feds(db, pact)
+    for ai, other in ((one, two), (two, one)):
+        _regard(db, ai, other, KEPT_REGARD)
+
+
+def no_poach(db: Session, world_id: str, federation_id: str) -> Dict[str, PromotionPactDB]:
+    """The promotions this one has agreed not to sign from, with each pact."""
+    rows = db.query(PromotionPactDB).filter(
+        PromotionPactDB.world_id == world_id, PromotionPactDB.kind == "no_poach", PromotionPactDB.status == "active",
+        (PromotionPactDB.proposer_federation_id == federation_id) | (PromotionPactDB.partner_federation_id == federation_id))
+    return {str(p.partner_federation_id if p.proposer_federation_id == federation_id else p.proposer_federation_id): p
+            for p in rows}
+
+
+def signed_from(db: Session, world: WorldDB, buyer: GameFederationDB, seller: GameFederationDB, name: str, today: str,
+                log_event: Callable) -> Optional[float]:
+    """Someone moved from one side to the other. If they'd agreed not to, it costs what they said it would."""
+    pact = no_poach(db, str(world.id), str(buyer.id)).get(str(seller.id))
+    if pact is None:
+        return None
+    price = float(pact.terms["price"])
+    buyer.budget, seller.budget = (buyer.budget or 0) - price, (seller.budget or 0) + price
+    pact.status, pact.result = "broken", {"broken_by": buyer.id, "wrestler": name}
+    pact.outcome = f"{_name(buyer)} signed {name} and paid {_name(seller)} ${price:,.0f} for breaking it."
+    _regard(db, seller, buyer, BROKEN_REGARD, today, f"signed {name} after giving their word")
+    log_event("promotion_pact", pact.outcome, [buyer.id, seller.id], importance=7)
+    notification_service.notify_players(db, str(world.id), "deal", f"{_name(buyer)} broke your pact", pact.outcome,
+                                        federation_ids=[seller.id], link=notification_service.WORLD, key=f"broken:{pact.id}")
+    db.flush()
+    return price
+
+
 # -- every kind ---------------------------------------------------------------------------
 
 class Kind(NamedTuple):
@@ -217,17 +284,26 @@ class Kind(NamedTuple):
 
 KINDS: Dict[str, Kind] = {
     "bet": Kind("a bet", BET_WEEKS * 7, _bet_terms, _bet_ai, _bet_done),
+    "no_poach": Kind("a no-poach pact", NO_POACH_DAYS, _peace_terms, _peace_ai, _peace_done),
 }
+
+
+def _regard(db: Session, ai: GameFederationDB, other: GameFederationDB, change: int, day: Optional[str] = None,
+            grudge: Optional[str] = None) -> None:
+    """An AI promoter's view of a player promotion, up or down. Nothing for anyone else."""
+    from game_service import rival_service
+    if ai.is_npc and not other.is_npc:
+        standing = rival_service._standing(db, str(ai.id), str(other.id))
+        if standing is not None:
+            standing.regard = max(-100, min(100, standing.regard + change))
+            if day and grudge:
+                rival_service._grudge(standing, day, grudge, abs(change))
 
 
 def _tell_ai(db: Session, winner: GameFederationDB, loser: GameFederationDB) -> None:
     """AI promoters remember how it went."""
-    from game_service import rival_service
-    for fed, other, change in ((loser, winner, SORE), (winner, loser, PLEASED)):
-        if fed.is_npc and not other.is_npc:
-            standing = rival_service._standing(db, str(fed.id), str(other.id))
-            if standing is not None:
-                standing.regard = max(-100, min(100, standing.regard + change))
+    _regard(db, loser, winner, SORE)
+    _regard(db, winner, loser, PLEASED)
 
 
 def propose(db: Session, world: WorldDB, me_id: str, partner_id: str, kind: str, asked: Dict[str, Any],
@@ -275,6 +351,15 @@ def _start(db: Session, world: WorldDB, pact: PromotionPactDB, log_event: Callab
         KINDS["bet"].terms(db, world, one, two, {
             "stake": pact.terms["stake"], "mine": (stars.get(str(one.id)) or {}).get("wrestler_id"),
             "theirs": (stars.get(str(two.id)) or {}).get("wrestler_id")})
+    if pact.kind == "no_poach":
+        # AI offers already out for the other roster are taken back.
+        homes = {str(one.id): two, str(two.id): one}
+        for offer in db.query(TalentOfferDB).filter(TalentOfferDB.status == "pending",
+                                                    TalentOfferDB.federation_id.in_(homes)):
+            if homes[str(offer.federation_id)].is_npc is False and db.get(GameFederationDB, offer.federation_id).is_npc \
+                    and db.query(ContractDB.id).filter_by(wrestler_id=offer.wrestler_id, status="active",
+                                                          federation_id=homes[str(offer.federation_id)].id).first():
+                offer.status, offer.outcome = "rejected", "Taken back under a no-poach pact."
     pact.status, pact.starts_on = "active", _after(today, 1)
     pact.ends_on = _after(today, 1 + KINDS[str(pact.kind)].days)
     log_event("promotion_pact", f"{_name(one)} and {_name(two)} have {KINDS[str(pact.kind)].label} until {pact.ends_on}.",
@@ -338,7 +423,7 @@ def serialize(db: Session, world: WorldDB, pact: PromotionPactDB, me_id: str) ->
             "their_star": (stars.get(str(theirs.id)) or {}).get("name"), "respond_by": pact.respond_by,
             "starts_on": pact.starts_on, "ends_on": pact.ends_on, "standing": standing,
             "won": None if not (pact.result or {}).get("winner_id") else pact.result["winner_id"] == me_id,
-            "outcome": pact.outcome}
+            "price": (pact.terms or {}).get("price"), "outcome": pact.outcome}
 
 
 def view(db: Session, world: WorldDB, me_id: str) -> Dict[str, Any]:
@@ -350,6 +435,7 @@ def view(db: Session, world: WorldDB, me_id: str) -> Dict[str, Any]:
     today = str(world.current_game_date)
     others = [*deals.partners(db, str(world.id), me_id), *deals.ai_partners(db, str(world.id))]
     return {"federation_id": me_id, "bet_weeks": BET_WEEKS, "loan_weeks": LOAN_WEEKS,
+            "price": {"min": MIN_PRICE, "max": MAX_PRICE, "suggested": SUGGESTED_PRICE},
             "average": average(db, me_id, _after(today, -28), today),
             "roster": deals.dealable(db, world, me_id),
             "partners": [{"federation_id": f.id, "name": _name(f), "is_ai": bool(f.is_npc),

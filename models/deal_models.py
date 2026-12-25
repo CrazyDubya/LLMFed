@@ -55,16 +55,16 @@ class PromoterDealDB(Base):
 
 
 class PromotionPactDB(Base):
-    """Something two promotions agree on for a while, rather than swap: a bet between them.
+    """Something two promotions agree on for a while, rather than swap: a bet or a no-poach pact.
 
     It starts ``proposed`` and ends ``declined``, ``withdrawn`` or ``expired``, or
-    runs as ``active`` until it is ``settled`` (or ``void``, when it couldn't be).
+    runs as ``active`` until it is ``settled``, ``broken`` or ``void`` (it couldn't be settled).
     """
     __tablename__ = "promotion_pacts"
 
     id = Column(String, primary_key=True, default=_uuid)
     world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
-    kind = Column(String(12), nullable=False)  # bet
+    kind = Column(String(12), nullable=False)  # bet, no_poach
     status = Column(String(12), nullable=False, default="proposed", index=True)
     proposer_federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     partner_federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)

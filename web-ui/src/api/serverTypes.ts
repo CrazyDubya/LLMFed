@@ -821,9 +821,10 @@ export interface PactAnswer {
 }
 
 export interface PactOffer {
-  pact_kind: 'bet';
+  pact_kind: 'bet' | 'no_poach';
   partner_federation_id: string;
   stake?: 'star' | 'dark' | null;
+  price?: number | null;
   mine?: string | null;
   theirs?: string | null;
 }
@@ -1357,6 +1358,7 @@ export interface TalentOfferTarget {
   salary_weekly: number | null;
   can_make_expiring_offer: boolean;
   buyout_fee: number | null;
+  pact_price?: number | null;
 }
 
 export interface TapeSize {

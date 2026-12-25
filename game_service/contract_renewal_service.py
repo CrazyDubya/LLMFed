@@ -28,7 +28,7 @@ from typing import Callable, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import drive_service, notification_service
+from game_service import drive_service, notification_service, pact_service
 from game_service.audit_service import record_change
 from game_service.inter_federation_service import OFFER_EXPIRY_DAYS, advance_game_date
 from game_service.salary_calculator import MAX_BUDGET_FRACTION, MIN_SALARY, calculate_salary
@@ -342,10 +342,12 @@ def _ai_rival_bids(db: Session, world: WorldDB, game_date: str, private_event: C
         ).first():
             continue  # one AI bid per renewal
         salary = _round(max(renewal.ask_salary, renewal.current_salary))
+        promised = pact_service.no_poach(db, world.id, renewal.federation_id)
         bidder = next((fed for fed in db.query(GameFederationDB).filter(
             GameFederationDB.world_id == world.id, GameFederationDB.is_npc, GameFederationDB.is_active,
             GameFederationDB.id != renewal.federation_id,
-        ).order_by(GameFederationDB.prestige.desc(), GameFederationDB.id) if federation_cap(fed) >= salary), None)
+        ).order_by(GameFederationDB.prestige.desc(), GameFederationDB.id)
+            if federation_cap(fed) >= salary and fed.id not in promised), None)
         if bidder is None:
             continue
         db.add(TalentOfferDB(

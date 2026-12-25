@@ -197,6 +197,14 @@ def generate_talent_offers(db: Session, world: WorldDB, events: List[str],
 
         target = random.choice(targets)
 
+        # An AI promoter who gave their word doesn't go after that roster.
+        from game_service import pact_service
+        promised = pact_service.no_poach(db, world.id, fed.id)
+        if promised:
+            home = get_active_contract(db, target.id, world.id)
+            if home is not None and home.federation_id in promised:
+                continue
+
         # Check no existing pending offer
         existing = db.query(TalentOfferDB).filter(
             TalentOfferDB.wrestler_id == target.id,
@@ -268,6 +276,8 @@ def get_talent_market(db: Session, world: WorldDB, federation_id: str) -> Talent
         TalentOfferDB.source_contract_id.is_not(None), GameWrestlerDB.world_id == world.id,
     ).order_by(TalentOfferDB.created_at.desc(), TalentOfferDB.id.desc()).all()
     pending = {offer.wrestler_id for offer, _ in offers if offer.status == "pending"}
+    from game_service import pact_service  # it needs this module's dates
+    promised = pact_service.no_poach(db, world.id, federation_id)
     targets = []
     for contract, wrestler, seller in _market_contracts(db, world, federation_id).order_by(
         GameWrestlerDB.name, GameWrestlerDB.id,
@@ -282,6 +292,7 @@ def get_talent_market(db: Session, world: WorldDB, federation_id: str) -> Talent
                 # Another promoter's payroll is private.
                 salary_weekly=contract.salary_weekly if seller.is_npc else None,
                 can_make_expiring_offer=expiring, buyout_fee=buyout_fee,
+                pact_price=promised[seller.id].terms["price"] if seller.id in promised else None,
             ))
     return TalentMarketResponse(targets=targets, offers=[_offer_response(offer, name) for offer, name in offers])
 
@@ -403,6 +414,8 @@ def process_promoter_offers(
             db, world, offer, wrestler, buyer, events, log_event, game_date,
             end_date=advance_game_date(game_date, offer.contract_length_weeks * 7),
         )
+        from game_service import pact_service
+        pact_service.signed_from(db, world, buyer, seller, wrestler.name, game_date, log_event)
         signed.add(wrestler.id)
         db.query(TalentOfferDB).filter(
             TalentOfferDB.world_id == world.id, TalentOfferDB.wrestler_id == wrestler.id,
