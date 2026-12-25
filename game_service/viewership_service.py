@@ -7,7 +7,9 @@ wrestler popularity, card quality, rivalries, and momentum.
 """
 
 import logging
+import math
 import random
+import zlib
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import List, Tuple
@@ -25,6 +27,7 @@ from models.game_models import (
     ChampionshipDB,
     WrestlerRelationshipDB,
 )
+from models.ids import stable_key
 
 logger = logging.getLogger(__name__)
 
@@ -441,6 +444,19 @@ def ppv_buys_before_noise(db: Session, show: ShowDB, fed: GameFederationDB, card
 # 6. Post-show federation fanbase update
 # ---------------------------------------------------------------------------
 
+def whole_points(delta: float, show: ShowDB) -> int:
+    """Prestige is a whole number, so half a point counts on every other show.
+
+    Rounding used to send a half to the nearest even number, which gave a
+    promotion on 51 the point and one on 50 nothing, every time. Which shows
+    count comes from the show itself, so a replay gives the same answer.
+    """
+    whole = math.floor(delta)
+    if delta == whole:
+        return whole
+    return whole + zlib.crc32(f"{stable_key(show.id)}:{show.game_date}".encode()) % 2
+
+
 def update_federation_fanbase(db: Session, fed: GameFederationDB, show: ShowDB) -> None:
     """Adjust federation prestige based on show performance.
 
@@ -495,7 +511,7 @@ def update_federation_fanbase(db: Session, fed: GameFederationDB, show: ShowDB) 
                 )
 
     if prestige_delta != 0:
-        new_prestige = int(round(max(1, min(100, fed.prestige + prestige_delta))))
+        new_prestige = int(max(1, min(100, fed.prestige + whole_points(prestige_delta, show))))
         if new_prestige != fed.prestige:
             logger.info(
                 "Fed %s prestige: %d -> %d",
