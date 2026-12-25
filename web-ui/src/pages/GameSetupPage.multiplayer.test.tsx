@@ -162,7 +162,8 @@ it('an invite link opens the join page, through sign-in when signed out', async 
 
   expect(await screen.findByRole('form', { name: 'Join Rival Nights' })).toBeDefined();
   expect(window.location.pathname).toBe('/join/ABCD1234');
-  expect(calls.some(c => c.path === '/game/invites/ABCD1234')).toBe(true);
+  // The app may show an invite it already read a moment ago, then ask again.
+  await vi.waitFor(() => expect(calls.some(c => c.path === '/game/invites/ABCD1234')).toBe(true));
 });
 
 it('an invite link for a world you are already in offers to open it', async () => {
