@@ -10,6 +10,7 @@ each line pointing at the screen where the promoter acts on it:
 - promises from backstage talks coming due;
 - promo battles where one of your wrestlers has been called out;
 - Locker Room requests waiting for an answer;
+- decisions your franchise kept for you, and a proposal to skip seasons;
 - the next show, when nothing is booked on it yet;
 - parts of a recent day that failed to run.
 
@@ -128,6 +129,21 @@ def _requests(db: Session, world_id: str, fed_id: str) -> List[Dict[str, Any]]:
                   "lockerroom")]
 
 
+def _franchise_calls(db: Session, fed_id: str) -> List[Dict[str, Any]]:
+    from game_service.franchise import ledger
+    return [_item("franchise", row.headline, "franchise", row.answer_by) for row in ledger.waiting(db, fed_id)]
+
+
+def _skip_proposal(db: Session, world_id: str, player: PlayerDB) -> List[Dict[str, Any]]:
+    from game_service.franchise import skips
+    skip = skips.open_skip(db, world_id)
+    if skip is None or skip.status != "proposed" or player.id in (skip.agreed or {}):
+        return []
+    many = "a season" if skip.seasons == 1 else f"{skip.seasons} seasons"
+    return [_item("skip", f"There's a proposal to skip {many} and come back on {skip.until_date}. Say yes or no.",
+                  "franchise")]
+
+
 def _next_show(db: Session, world_id: str, fed_id: str, today: str) -> List[Dict[str, Any]]:
     show = db.query(ShowDB).filter(
         ShowDB.world_id == world_id, ShowDB.federation_id == fed_id,
@@ -158,7 +174,8 @@ def build(db: Session, world: WorldDB, player: PlayerDB) -> Dict[str, Any]:
     today = world.current_game_date
     dated, undated = [], []
     for item in (
-        _problems(db, world) + _renewals(db, world.id, fed_id) + _deals(db, world.id, fed_id) + _promises(db, world.id, fed_id, today)
+        _problems(db, world) + _skip_proposal(db, world.id, player) + _franchise_calls(db, fed_id)
+        + _renewals(db, world.id, fed_id) + _deals(db, world.id, fed_id) + _promises(db, world.id, fed_id, today)
         + _next_show(db, world.id, fed_id, today) + _incidents(db, world.id, fed_id)
         + _promo_battles(db, world.id, fed_id) + _requests(db, world.id, fed_id)
     ):

@@ -77,8 +77,9 @@ def active_seats(db: Session, world_id: str) -> List[BotSeatDB]:
 
 
 def create_seat(db: Session, world: WorldDB, host_user_id: str, name: str,
-                federation_name: Optional[str] = None) -> tuple[BotSeatDB, str]:
-    """Add a bot seat with its own federation. Returns the seat and its token (shown once)."""
+                federation_name: Optional[str] = None, federation: Optional[GameFederationDB] = None) -> tuple[BotSeatDB, str]:
+    """Add a bot seat with its own federation, a new one unless ``federation`` is given. Returns the seat and its
+    token (shown once)."""
     from game_service.world_service import stage_player
 
     name = (name or "").strip()[:NAME_MAX]
@@ -103,11 +104,16 @@ def create_seat(db: Session, world: WorldDB, host_user_id: str, name: str,
     )
     db.add(user)
     db.flush()
-    player = stage_player(
-        db, user.id, world.id, "promoter",
-        federation_name=(federation_name or f"{name} Wrestling").strip()[:100],
-        federation_description=f"A promotion run by {name}, an AI promoter.",
-    )
+    if federation is not None:
+        federation.is_npc = False
+        player = PlayerDB(user_id=user.id, world_id=world.id, player_type="promoter", federation_id=federation.id)
+        db.add(player)
+    else:
+        player = stage_player(
+            db, user.id, world.id, "promoter",
+            federation_name=(federation_name or f"{name} Wrestling").strip()[:100],
+            federation_description=f"A promotion run by {name}, an AI promoter.",
+        )
     db.flush()
     token = new_token()
     seat = BotSeatDB(
@@ -189,7 +195,9 @@ def _write_patterns(world_id: str, federation_id: str) -> List[tuple[set, re.Pat
     w, f = re.escape(world_id), re.escape(federation_id)
     rules = [
         ({"POST"}, rf"/game/federations/{f}/(scouting-shortlist|shows|talks|vision|vision/regenerate)"),
-        ({"PUT"}, rf"/game/federations/{f}/vision"),
+        ({"PUT"}, rf"/game/federations/{f}/(vision|franchise/guidance|franchise/orders)"),
+        ({"POST"}, rf"/game/federations/{f}/franchise/(orders|decisions/{_ID}/answer)"),
+        ({"DELETE"}, rf"/game/federations/{f}/franchise/orders/{_ID}"),
         ({"DELETE"}, rf"/game/federations/{f}/(scouting-shortlist|show-presets)/{_ID}"),
         ({"POST"}, rf"/game/intents/{_ID}/resolve"),
         ({"POST"}, rf"/game/renewals/{_ID}/(accept|accept-counter|counter|offer|release|walk)"),
@@ -204,6 +212,8 @@ def _write_patterns(world_id: str, federation_id: str) -> List[tuple[set, re.Pat
         ({"POST"}, rf"/game/worlds/{w}/(actions|digest/seen|manager-bonds|managers|promos|stables|storylines"
                    rf"|promo-battles|promo-battles/{_ID}/answer)"),
         ({"POST", "DELETE"}, rf"/game/worlds/{w}/ready"),
+        ({"POST"}, rf"/game/worlds/{w}/skips/{_ID}/(agree|decline)"),
+        ({"PUT"}, rf"/game/worlds/{w}/eras/{_ID}/(estate|heir)"),
         ({"POST"}, rf"/game/worlds/{w}/federations/{f}/(talent-offers|tournaments"
                    rf"|tournaments/{_ID}/bouts/{_ID}/book)"),
         ({"POST"}, rf"/worlds/{w}/federations/{f}/ppv-calendar(/{_ID}/show)?"),

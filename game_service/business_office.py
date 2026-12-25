@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from game_service import content_pack_service, llm_policy
 from models.federation_models import FederationBusinessDB
 from models.game_models import GameFederationDB, ShowDB, WorldDB
+from models.ids import stable_key
 
 FEATURE = "business_exec"
 
@@ -190,7 +191,7 @@ def open_talks(db: Session, world: WorldDB, fed: GameFederationDB) -> Federation
     if closed.get("status") == "walked" and world.current_tick < closed.get("cooldown_until", 0):
         raise ValueError("The networks need a few weeks before they'll talk again.")
     value = market_value(db, fed)
-    dice = _rng(fed.id, world.current_tick, "network")
+    dice = _rng(stable_key(fed.id), world.current_tick, "network")
     prestige = fed.prestige if fed.prestige is not None else 50
     count = 1 + sum(prestige >= bar for bar in SECOND_AND_THIRD_BIDDER)
     bidders = []
@@ -369,7 +370,7 @@ def offer_sponsor(db: Session, world: WorldDB, fed: GameFederationDB) -> Optiona
     choices = [s for s in content_pack_service.sponsors(world, SPONSORS) if s["name"] not in taken and s["name"] not in left_recently]
     if not choices:
         return None
-    pick = _rng(fed.id, world.current_tick, "sponsor").choice(choices)
+    pick = _rng(stable_key(fed.id), world.current_tick, "sponsor").choice(choices)
     offer = {
         "id": f"sp-{world.current_tick}-{len(sponsors)}", "name": pick["name"], "kind": pick["kind"],
         "condition": pick["condition"], "min_rating": pick.get("min_rating"),

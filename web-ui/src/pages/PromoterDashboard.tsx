@@ -35,6 +35,9 @@ import type { Injury, StatRange } from '../api/client';
 const LiveFeed = lazy(() => import('../components/LiveFeed'));
 const SchedulerControls = lazy(() => import('../components/SchedulerControls'));
 const CheckpointsPanel = lazy(() => import('../components/CheckpointsPanel'));
+const SeasonSkipPanel = lazy(() => import('../components/SeasonSkipPanel'));
+const EraPanel = lazy(() => import('../components/EraPanel'));
+const FranchisePanel = lazy(() => import('../components/FranchisePanel'));
 const LLMPanel = lazy(() => import('../components/LLMPanel'));
 const MultiplayerPanel = lazy(() => import('../components/MultiplayerPanel'));
 const LeagueTablePanel = lazy(() => import('../components/LeagueTablePanel'));
@@ -804,6 +807,15 @@ export default function PromoterDashboard() {
         {tab === 'workshop' && federationId && (
           <Boundary name="workshop"><WorkshopPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
         )}
+
+        {tab === 'franchise' && federationId && (
+          <div className="space-y-4">
+            <Boundary name="season skips"><SeasonSkipPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="franchise"><FranchisePanel key={federationId} federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
+          </div>
+        )}
+
+        {tab === 'eras' && <Boundary name="eras"><EraPanel worldId={worldId} /></Boundary>}
 
         {tab === 'business' && federationId && (
           <div className="space-y-4">

@@ -667,6 +667,280 @@ export interface OwnerTarget {
   could_be?: number | null;
 }
 
+export type FranchiseMode = 'cards' | 'away' | 'on';
+
+export interface FranchiseGuidance {
+  priorities: Record<string, number>;
+  boldness: number;
+  limits: { cash_floor: number; payroll_max: number | null; salary_max: number | null; roster_min: number; roster_max: number };
+  protect: string[];
+  build_around: string[];
+  avoid: string[];
+  ask_me: string[];
+  if_no_answer: 'decide' | 'leave';
+  answer_days: number;
+  notes: string;
+}
+
+export interface FranchiseOrder {
+  id: string;
+  move: string;
+  what: string;
+  when_text: string;
+  fallback: 'wait' | 'next_best' | 'skip' | 'ask';
+  repeat: 'never' | 'season';
+  expires_on: string | null;
+  after_order_id: string | null;
+  status: string;
+  tries: number;
+  note: string | null;
+  finished_on: string | null;
+}
+
+export interface FranchiseOption {
+  key: string;
+  label: string;
+  score?: number;
+  for?: string[];
+  against?: string[];
+  blocked?: string;
+}
+
+export interface FranchiseDecision {
+  id: string;
+  game_date: string;
+  kind: string;
+  source: string;
+  status: 'done' | 'waiting' | 'left' | 'failed';
+  headline: string;
+  reason: string | null;
+  weight: number;
+  options: FranchiseOption[];
+  outcome: string | null;
+  answer_by: string | null;
+}
+
+interface FranchisePick { id: string; name: string; popularity: number }
+interface FranchiseKey { key: string; label: string }
+
+export interface FranchiseDesk {
+  federation_id: string;
+  mode: FranchiseMode;
+  guidance: FranchiseGuidance;
+  people: Record<string, string>;
+  kinds: Record<string, string>;
+  factors: string[];
+  plan: { year: number; key: string } | null;
+  today: string;
+  queue: FranchiseOrder[];
+  queue_done: FranchiseOrder[];
+  waiting: FranchiseDecision[];
+  decisions: FranchiseDecision[];
+  moves: { key: string; label: string; needs: string[] }[];
+  whens: { key: string; label: string; needs: string[] }[];
+  choices: {
+    roster: FranchisePick[];
+    free_agents: FranchisePick[];
+    titles: { id: string; name: string }[];
+    tiers: FranchiseKey[];
+    regions: FranchiseKey[];
+    cultures: FranchiseKey[];
+    plans: (FranchiseKey & { blurb: string })[];
+  };
+}
+
+export interface FranchiseOrderInput {
+  move: string;
+  params: Record<string, unknown>;
+  when: Record<string, unknown>;
+  fallback: string;
+  repeat: string;
+  after_order_id?: string;
+}
+
+export interface SeasonChapter {
+  year: number;
+  start: string;
+  end: string;
+  public: {
+    awards: string[];
+    promotions: { federation_id: string; name: string; prestige: number; shows: number; average_rating: number | null }[];
+    champions: { title: string; holder: string | null }[];
+  };
+  yours: {
+    budget: [number, number];
+    prestige: [number, number];
+    plan: string | null;
+    shows: number;
+    average_rating: number | null;
+    best_show: { name: string; date: string; rating: number | null } | null;
+    biggest_feud: string | null;
+    titles: string[];
+    joined: string[];
+    left: string[];
+    decisions: { date: string; headline: string; reason: string | null; outcome: string | null; source: string }[];
+    decisions_made: number;
+  } | null;
+}
+
+export interface SeasonSkip {
+  id: string;
+  status: 'proposed' | 'running' | 'done' | 'stopped' | 'failed' | 'canceled';
+  seasons: number;
+  from_date: string;
+  until_date: string;
+  days_total: number;
+  days_done: number;
+  proposed_by: string;
+  yours: boolean;
+  paused: boolean;
+  you_agreed: boolean;
+  waiting_for: string[];
+  stop_reason: string | null;
+  stop_detail: string | null;
+  chapters: SeasonChapter[];
+}
+
+export interface SeasonSkips {
+  today: string;
+  can_propose: boolean;
+  shared: boolean;
+  max_seasons: number;
+  stops: Record<string, string>;
+  rhythm: { play: number; skip: number; next: string | null } | null;
+  current: SeasonSkip | null;
+  last: SeasonSkip | null;
+}
+
+export interface EraRunBrief {
+  id: string;
+  name: string;
+  status: 'ready' | 'running' | 'stopped' | 'stuck' | 'failed';
+  note: string | null;
+  began: number;
+  year: number;
+  until: number;
+  stop_on: string[];
+  stopping: boolean;
+}
+
+export interface EraLifeEvent { year: number; age: number; what: string }
+
+export interface EraWill {
+  by: string;
+  year: number;
+  heir: string;
+  shares: Record<string, number>;
+  cut: string[];
+  terms: { kind: string; what: string | number | null; say: string }[];
+  words: string;
+  written: string;
+}
+
+export interface EraNoteRead { by: string; to: string; year: number; text: string; treated: string; why: string }
+
+/** Who you are in a world that came out of a long run. */
+export interface EraEstate {
+  generation: number;
+  since: number;
+  life: {
+    name: string;
+    born: number;
+    relation?: string;
+    events?: EraLifeEvent[];
+    memories?: { year: number; about: string; wrong?: string }[];
+    people?: { name: string; is: string; why: string; close: string }[];
+  };
+  note: EraNoteRead | null;
+  terms: { say: string }[];
+  regent: { name: string; until: number } | null;
+}
+
+export interface EraRuns {
+  runs: EraRunBrief[];
+  host: boolean;
+  longest: number;
+  stops: Record<string, string>;
+  from_year: number;
+  came_from: { year: number; era: string; year_offset: number } | null;
+  estate: EraEstate | null;
+  worlds: { id: string; name: string }[];
+}
+
+export interface EraLaw {
+  name: string;
+  year: number;
+  by: string;
+  why: string;
+  share: number;
+  changes: Record<string, number>;
+  kind: string | null;
+  times: number;
+}
+
+export interface EraRunView extends EraRunBrief {
+  houses: {
+    id: number; name: string; short: string; style: string; founded: number; generation: number; owner: string; since: number;
+    prestige: number; fans: number; customs: string[]; event: string | null; fallen: number | null; regent: string | null; hall: number;
+    seat: string | null; mine: boolean; titles: { name: string; holder: string | null; lineage: number }[];
+  }[];
+  mine: {
+    id: number;
+    name: string;
+    cash: number;
+    will: EraWill | null;
+    note: { text: string; to: string; lean: Record<string, number> } | null;
+    read: EraNoteRead | null;
+    terms: { say: string }[];
+    heirs: { name: string; born: number; age: number; relation: string; life?: { events: EraLifeEvent[] } }[];
+    owner: { name: string; age: number; since: number };
+    titles: { id: number; name: string }[];
+    enemies: { id: number; name: string; feeling: number }[];
+  } | null;
+  era: { name: string; began: number; laws: EraLaw[]; rules: { key: string; means: string; value: number; low: number; high: number; first: number }[] };
+  records: Record<string, { value?: number; rating?: number; what: string; who?: string; house?: string; year: number }>;
+  books: { name: string; kind: string; began: number; count: number; last: { year: number; house: string; who: string | null }[] }[];
+  totals: Record<string, number>;
+  legends: { id: number; name: string; year: number; tale: string; true: { house: string; reigns: number; wins: number; debut: number; retired: number } }[];
+  /** What this world needs that its own rules can't give it. Words for a person to read, never code. */
+  wishes: { title: string; why: string; could: string; year: number; first: number; times: number; tried: { year: number; did: string }[]; request: string }[];
+  moments: { id: string; year: number; label: string; now: boolean }[];
+  pages: Record<string, number>;
+}
+
+export interface EraHandover {
+  year: number;
+  house: number;
+  house_name: string;
+  from: string;
+  to: string;
+  why: string;
+  steps: string[];
+  will?: EraWill;
+}
+
+export interface EraPage {
+  kind: string;
+  year: number;
+  to?: number;
+  from?: number;
+  name?: string;
+  next?: string;
+  era?: string;
+  laws?: string[];
+  ended_by?: { act: string; name: string; why: string; by: string; share: number };
+  news?: { text: string; weight: number; year?: number }[];
+  standings?: { id: number; name: string; owner: string; prestige: number; fans: number; rating: number; cash?: number }[];
+  champions?: { title: string; who: string }[];
+  handovers?: EraHandover[];
+  decisions?: { kind: string; pick: string; why: string; year?: number; options: FranchiseOption[] }[];
+  decided?: number;
+  on_top?: string | null;
+  law?: string;
+  why?: string;
+  what?: string;
+}
+
 export interface OwnerTargets {
   federation_id: string;
   has_board: boolean;
@@ -4167,6 +4441,79 @@ export const api = {
   cancelVignettes: (vignetteId: string) =>
     request<VignetteRun>(`/vignettes/${encodeURIComponent(vignetteId)}`, { method: 'DELETE' }),
 
+  getEraRuns: (worldId: string, signal?: AbortSignal) =>
+    request<EraRuns>(`/worlds/${encodeURIComponent(worldId)}/eras`, { signal }),
+
+  createEraRun: (worldId: string, body: { years: number; name?: string; stop_on: string[] }) =>
+    request<EraRunView>(`/worlds/${encodeURIComponent(worldId)}/eras`, { method: 'POST', body: JSON.stringify(body) }),
+
+  getEraRun: (worldId: string, runId: string, signal?: AbortSignal) =>
+    request<EraRunView>(`/worlds/${encodeURIComponent(worldId)}/eras/${encodeURIComponent(runId)}`, { signal }),
+
+  getEraPages: (worldId: string, runId: string, kind: string, before?: number, signal?: AbortSignal) =>
+    request<{ pages: EraPage[]; before: number | null }>(
+      `/worlds/${encodeURIComponent(worldId)}/eras/${encodeURIComponent(runId)}/pages?kind=${kind}&limit=20${before == null ? '' : `&before=${before}`}`,
+      { signal }),
+
+  goEraRun: (worldId: string, runId: string, body: { years?: number; stop_on?: string[] } = {}) =>
+    request<EraRunBrief>(`/worlds/${encodeURIComponent(worldId)}/eras/${encodeURIComponent(runId)}/go`, { method: 'POST', body: JSON.stringify(body) }),
+
+  stopEraRun: (worldId: string, runId: string) =>
+    request<EraRunBrief>(`/worlds/${encodeURIComponent(worldId)}/eras/${encodeURIComponent(runId)}/stop`, { method: 'POST' }),
+
+  removeEraRun: (worldId: string, runId: string) =>
+    request<void>(`/worlds/${encodeURIComponent(worldId)}/eras/${encodeURIComponent(runId)}`, { method: 'DELETE' }),
+
+  saveEraEstate: (worldId: string, runId: string, body: { will: Partial<EraWill> | null; note: { text: string; about: string[] } | null }) =>
+    request<EraRunView>(`/worlds/${encodeURIComponent(worldId)}/eras/${encodeURIComponent(runId)}/estate`, { method: 'PUT', body: JSON.stringify(body) }),
+
+  saveEraHeir: (worldId: string, runId: string, heir: string, sheet: unknown) =>
+    request<EraRunView>(`/worlds/${encodeURIComponent(worldId)}/eras/${encodeURIComponent(runId)}/heir`,
+      { method: 'PUT', body: JSON.stringify({ heir, sheet }) }),
+
+  returnFromEra: (worldId: string, runId: string, momentId: string, name: string) =>
+    request<{ world_id: string; name: string; agents: { name: string; federation: string; token: string }[] }>(
+      `/worlds/${encodeURIComponent(worldId)}/eras/${encodeURIComponent(runId)}/return`,
+      { method: 'POST', body: JSON.stringify({ moment_id: momentId, name }) }),
+
+  getSeasonSkips: (worldId: string, signal?: AbortSignal) =>
+    request<SeasonSkips>(`/worlds/${encodeURIComponent(worldId)}/skips`, { signal }),
+
+  proposeSeasonSkip: (worldId: string, body: { seasons: number; stop_on: string[]; play_between: number }) =>
+    request<SeasonSkips>(`/worlds/${encodeURIComponent(worldId)}/skips`, { method: 'POST', body: JSON.stringify(body) }),
+
+  answerSeasonSkip: (worldId: string, skipId: string, answer: 'agree' | 'decline' | 'resume', stopOn: string[] = []) =>
+    request<SeasonSkips>(`/worlds/${encodeURIComponent(worldId)}/skips/${encodeURIComponent(skipId)}/${answer}`, {
+      method: 'POST', ...(answer === 'agree' ? { body: JSON.stringify({ stop_on: stopOn }) } : {}),
+    }),
+
+  getFranchise: (federationId: string, signal?: AbortSignal) =>
+    request<FranchiseDesk>(`/federations/${encodeURIComponent(federationId)}/franchise`, { signal }),
+
+  setFranchiseGuidance: (federationId: string, change: { mode?: FranchiseMode; guidance?: Record<string, unknown> }) =>
+    request<FranchiseDesk>(`/federations/${encodeURIComponent(federationId)}/franchise/guidance`, {
+      method: 'PUT', body: JSON.stringify(change),
+    }),
+
+  addFranchiseOrder: (federationId: string, order: FranchiseOrderInput) =>
+    request<FranchiseDesk>(`/federations/${encodeURIComponent(federationId)}/franchise/orders`, {
+      method: 'POST', body: JSON.stringify(order),
+    }),
+
+  reorderFranchise: (federationId: string, orderIds: string[]) =>
+    request<FranchiseDesk>(`/federations/${encodeURIComponent(federationId)}/franchise/orders`, {
+      method: 'PUT', body: JSON.stringify({ order_ids: orderIds }),
+    }),
+
+  cancelFranchiseOrder: (federationId: string, orderId: string) =>
+    request<FranchiseDesk>(
+      `/federations/${encodeURIComponent(federationId)}/franchise/orders/${encodeURIComponent(orderId)}`, { method: 'DELETE' }),
+
+  answerFranchise: (federationId: string, decisionId: string, key: string | null) =>
+    request<FranchiseDesk>(
+      `/federations/${encodeURIComponent(federationId)}/franchise/decisions/${encodeURIComponent(decisionId)}/answer`,
+      { method: 'POST', body: JSON.stringify({ key }) }),
+
   getOwnerTargets: (federationId: string, signal?: AbortSignal) =>
     request<OwnerTargets>(`/federations/${encodeURIComponent(federationId)}/owner-targets`, { signal }),
 
@@ -4684,6 +5031,10 @@ export interface AdvanceJob {
   days_done: number;
   until: string | null;
   ppv_name: string | null;
+  /** Set when the days belong to a stretch of skipped seasons. */
+  skip_id?: string | null;
+  /** Why it stopped, for everyone. */
+  note?: string | null;
   start_date: string;
   target_date: string;
   game_date: string;

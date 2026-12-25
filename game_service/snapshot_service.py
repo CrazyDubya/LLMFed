@@ -310,7 +310,9 @@ def _model_classes_by_table() -> Dict[str, Any]:
         # So are the lists of what a person follows (game_service.follow_service, subject_follow_service).
         # A chat channel's address is a password for it (game_service.chat_channel_service).
         # A ghost is what a rewind threw away, so a rewind has to leave it (game_service.ghost_service).
-        if table.name in {"players", "player_actions", "world_snapshots", "world_invites", "world_spectators",
+        # A long run is its own copy of history, played from the world but never part of it (game_service.eras).
+        if table.name in {"era_runs", "era_pages", "era_moments",
+                          "players", "player_actions", "world_snapshots", "world_invites", "world_spectators",
                           "llm_tape", "bot_seats", "notifications", "push_subscriptions", "notification_prefs",
                           "dream_matches", "wrestler_follows", "subject_follows", "ghost_runs", "chat_channels"}:
             continue

@@ -25,10 +25,12 @@ from agent_service.database import get_db_sync
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
 from game_service import advance_jobs
+from game_service.eras import runs as era_runs
 from game_service.intent_service import create_intent
 from models.federation_models import ContractRenewalDB
 from models.core_models import UserDB, WorldSpectatorDB
 from models.db_models import Base
+from models.franchise_models import FranchiseDecisionDB, FranchiseOrderDB, SeasonSkipDB
 from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, PlayerActionDB, PromoterDealDB,
     PromotionPactDB,
@@ -290,7 +292,19 @@ def _seed(w: World) -> None:
         mentorship = MentorshipDB(world_id=wid, federation_id=fid, mentor_id=wrestlers[1],
                                   protege_id=wrestlers[2], started_date=today, is_active=True)
         db.add(mentorship)
+        order = FranchiseOrderDB(world_id=wid, federation_id=fid, position=1, move="open_school",
+                                 due_when={"type": "cash_over", "amount": 9e9}, created_on=today)
+        decision = FranchiseDecisionDB(world_id=wid, federation_id=fid, tick=1, game_date=today, kind="culture",
+                                       status="waiting", headline="How should the locker room be run?")
+        # Already past its season, so agreeing is answered without playing a year.
+        skip = SeasonSkipDB(world_id=wid, proposed_by=player["id"], seasons=1, from_date="2025-01-01",
+                            until_date="2026-01-01", days_total=365)
+        db.add_all([order, decision, skip])
         db.commit()
+        run = era_runs.create(db, db.get(WorldDB, wid), player["user_id"], 1)
+        db.commit()
+        ids["run_id"], ids["moment_id"] = run.id, era_runs.now(db, run).id
+        ids["order_id"], ids["decision_id"], ids["skip_id"] = order.id, decision.id, skip.id
         ids["team_id"] = team.id
         ids["mentorship_id"] = mentorship.id
         ids["intent_id"] = intent.id
@@ -506,6 +520,7 @@ def _sample(schema: Dict[str, Any], comps: Dict[str, Any], ids: Dict[str, Any], 
 
 # Bodies the schema alone can't get right.
 BODY_OVERRIDES: Dict[Tuple[str, str], Any] = {
+    ("POST", "/game/worlds/{world_id}/eras/{run_id}/return"): lambda ids: {"moment_id": ids["moment_id"], "name": "Back"},
     ("POST", "/game/worlds/{world_id}/season/challenges"): lambda ids: {"key": "sellout"},
     ("POST", "/game/worlds/{world_id}/brands"): lambda ids: {"brands": [
         {"name": "Gold", "show_name": "Route Sunday", "show_day": 6},
