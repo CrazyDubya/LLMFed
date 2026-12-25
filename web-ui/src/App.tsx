@@ -24,6 +24,8 @@ const WrestlerPage = lazy(() => import('./pages/WrestlerPage'));
 const MeetingPage = lazy(() => import('./pages/MeetingPage'));
 const RecordsPage = lazy(() => import('./pages/RecordsPage'));
 
+const PuzzlePage = lazy(() => import('./pages/PuzzlePage'));
+
 const queryClient = new QueryClient();
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -94,6 +96,7 @@ function AppRoutes() {
       <Route path="/titles/:championshipId" element={<Screen><TitlePage /></Screen>} />
       <Route path="/feuds/:storylineId" element={<Screen><FeudPage /></Screen>} />
       <Route path="/wrestlers/:wrestlerId" element={<Screen><WrestlerPage /></Screen>} />
+      <Route path="/puzzle" element={<Screen><PuzzlePage /></Screen>} />
       <Route path="/records" element={<Screen><RecordsPage /></Screen>} />
       <Route path="/meeting" element={<Screen><MeetingPage /></Screen>} />
       <Route path="/shows" element={<Screen><ShowsHubPage /></Screen>} />

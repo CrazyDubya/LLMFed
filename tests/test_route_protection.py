@@ -138,11 +138,13 @@ NOT_FOR_A_PROMOTER: Dict[Tuple[str, str], str] = {
 # anyone holding a host's link may see which world it opens (test_world_invites.py).
 # /game/notifications/* is each signed-in person's own alerts inbox, never another
 # world's or person's; tests/test_notifications.py checks one person can't read another's.
+# /game/puzzle is each signed-in person's own daily puzzle; its board lists only people who share a
+# world with them (tests/test_puzzle.py::test_a_streak_and_strangers).
 NOT_WORLD_SCOPED = re.compile(
     r"^(/$|/health|/metrics|/match-profiles|/api/tags|/agents|/engine|/federations|/prompter"
     r"|/scheduler/(start|stop|status|interval)$"
     r"|/game/auth/|/game/analytics/llm-usage$|/game/new-game$|/game/worlds$|/game/watching$|/game/invites/"
-    r"|/game/scenarios$|/game/notifications)"
+    r"|/game/scenarios$|/game/notifications|/game/puzzle$)"
 )
 
 

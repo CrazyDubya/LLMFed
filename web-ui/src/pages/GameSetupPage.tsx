@@ -209,6 +209,7 @@ export default function GameSetupPage() {
         <div className="flex justify-between items-center mb-8">
           <h1 className="text-3xl font-bold text-amber-400">Your Worlds</h1>
           <div className="flex items-center gap-4">
+            <button type="button" onClick={() => navigate('/puzzle')} className="text-sm text-gray-400 hover:text-gray-200">Booking puzzle of the day</button>
             <span className="text-gray-400">{user?.username}</span>
             <button onClick={logout} className="text-sm text-gray-500 hover:text-gray-300">Logout</button>
           </div>
