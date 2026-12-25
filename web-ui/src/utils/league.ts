@@ -24,6 +24,7 @@ export function rulesLines(rules: LeagueRules): string[] {
   const deadline = deadlineWords(rules.deadline);
   lines.push(deadline ? `No trades or loans from ${deadline} to the end of the year.` : 'No trade deadline.');
   if (rules.sealed_bids) lines.push('A star whose deal runs out goes to a sealed-bid night.');
+  if (rules.rookie_draft) lines.push('Rookies are drafted on January 15, worst record first.');
   if (rules.host_veto) lines.push('The host can veto trades and loans between other promoters.');
   return lines;
 }

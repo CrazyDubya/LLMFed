@@ -2743,6 +2743,15 @@ export interface LeagueRules {
   host_veto: boolean;
   /** A star whose deal runs out goes to a sealed-bid night. */
   sealed_bids?: boolean;
+  /** Newcomers are picked in turn each January, worst record first. */
+  rookie_draft?: boolean;
+}
+
+export interface RookieDraft {
+  on: boolean; rounds: number; salary: number; years: number; night: string | null; ranked: boolean; in_it: boolean;
+  class: { id: string; name: string; age: number; gender: string; style: string; low: number; high: number; talks: string }[];
+  order: string[];
+  last: { year: number; picks: { pick: number; federation: string; name: string | null; wrestler_id: string | null }[]; undrafted: string[] } | null;
 }
 
 export interface SealedBids {
@@ -3609,6 +3618,13 @@ export const api = {
 
   revoiceMatch: (showId: string, matchId: string) =>
     request<RevoiceView>(`/shows/${encodeURIComponent(showId)}/revoice/${encodeURIComponent(matchId)}`, { method: 'POST' }),
+
+  getRookieDraft: (federationId: string, signal?: AbortSignal) =>
+    request<RookieDraft>(`/federations/${encodeURIComponent(federationId)}/rookie-draft`, { signal }),
+
+  rankRookies: (federationId: string, wrestlerIds: string[]) =>
+    request<RookieDraft>(`/federations/${encodeURIComponent(federationId)}/rookie-draft`,
+      { method: 'PUT', body: JSON.stringify({ wrestler_ids: wrestlerIds }) }),
 
   getSealedBids: (federationId: string, signal?: AbortSignal) =>
     request<SealedBids>(`/federations/${encodeURIComponent(federationId)}/sealed-bids`, { signal }),

@@ -57,6 +57,7 @@ const LooseEndsPanel = lazy(() => import('../components/LooseEndsPanel'));
 const PersonaPanel = lazy(() => import('../components/PersonaPanel'));
 const PactsPanel = lazy(() => import('../components/PactsPanel'));
 const ShowScoutPanel = lazy(() => import('../components/ShowScoutPanel'));
+const RookieDraftPanel = lazy(() => import('../components/RookieDraftPanel'));
 const SealedBidsPanel = lazy(() => import('../components/SealedBidsPanel'));
 const GhostPanel = lazy(() => import('../components/GhostPanel'));
 const RatingsHistoryPanel = lazy(() => import('../components/RatingsHistoryPanel'));
@@ -819,6 +820,7 @@ export default function PromoterDashboard() {
               <Boundary name="history"><HistoryPanel worldId={worldId} /></Boundary>
               <Boundary name="multiplayer"><MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={setTurn} /></Boundary>
               <Boundary name="league"><LeaguePanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+              {federationId && <Boundary name="rookie draft"><RookieDraftPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
               {federationId && <Boundary name="sealed bids"><SealedBidsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
               <Boundary name="league table"><LeagueTablePanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
               <Boundary name="bot seats"><BotSeatsPanel worldId={worldId} /></Boundary>
