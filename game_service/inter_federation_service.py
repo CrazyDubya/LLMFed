@@ -527,28 +527,50 @@ def process_talent_offers(db: Session, world: WorldDB, events: List[str],
             offer.status = "rejected"
 
 
+QUARTER_MONTHS = (1, 4, 7, 10)
+AI_TV_SHARE = 0.85  # what an AI promotion's network pays of the slot's worth
+
+
+def is_quarter_sunday(game_date: str) -> bool:
+    """The first Sunday of January, April, July and October."""
+    return (get_day_of_week(game_date) == 6 and int(game_date[8:10]) <= 7
+            and int(game_date[5:7]) in QUARTER_MONTHS)
+
+
 def adjust_tv_deals(db: Session, world: WorldDB, events: List[str],
                     log_event: Callable):
-    """Quarterly TV deal adjustments based on performance."""
-    # Only adjust on first Sunday of each quarter-ish (every ~13 weeks)
-    if world.current_tick % 91 != 0:
+    """Each quarter the networks look at every promotion without a signed TV deal.
+
+    An AI promotion with no TV money gets a slot at the going rate. After that a
+    hot promotion's fee goes up and a cold one's comes down. A deal signed in
+    the business office fixes the fee until it runs out.
+    """
+    if not is_quarter_sunday(world.current_game_date):
         return
 
     feds = db.query(GameFederationDB).filter(
         GameFederationDB.world_id == world.id,
         GameFederationDB.is_active,
-    ).all()
+    ).order_by(GameFederationDB.id).all()
 
     from game_service import business_office
     for fed in feds:
         if business_office.has_contract(db, fed.id):
-            continue  # A signed TV deal fixes the fee until it runs out.
-        momentum = fed.momentum or 50
-        if momentum > 70:
-            # Hot fed: TV deal increases
-            increase = fed.tv_deal_value * random.uniform(0.10, 0.20)
-            fed.tv_deal_value += increase
-        elif momentum < 30 and fed.tv_deal_value > 5000:
-            # Cold fed: TV deal shrinks
-            decrease = fed.tv_deal_value * random.uniform(0.05, 0.15)
-            fed.tv_deal_value = max(5000, fed.tv_deal_value - decrease)
+            continue
+        momentum = 50 if fed.momentum is None else fed.momentum
+        old = fed.tv_deal_value or 0.0
+        if not old:
+            if fed.is_npc:
+                fed.tv_deal_value = round(business_office.market_value(db, fed) * AI_TV_SHARE, -2)
+        elif momentum > 70:
+            fed.tv_deal_value = round(old * (1 + random.uniform(0.10, 0.20)), -2)
+        elif momentum < 30 and old > 5000:
+            fed.tv_deal_value = round(max(5000, old * (1 - random.uniform(0.05, 0.15))), -2)
+        new = fed.tv_deal_value or 0.0
+        if new == old:
+            continue
+        name = fed.short_name or fed.name
+        line = (f"{name} lands a weekly TV slot worth ${new:,.0f}" if not old else
+                f"{name}'s TV fee goes {'up' if new > old else 'down'} to ${new:,.0f} a week")
+        log_event("tv_deal", line, [fed.id], importance=5)
+        events.append(line)
