@@ -93,8 +93,8 @@ def revoice(db: Session, world: WorldDB, show: ShowDB, match_id: str) -> Dict:
     for line in data["lines"]:
         line["spot_index"] = (log[line["spot_index"]] or {}).get("index", line["spot_index"])
     data["team"] = old.get("team") or data["team"]
-    if old.get("guest"):
-        data["guest"] = old["guest"]
+    if old.get("guests"):
+        data["guests"] = old["guests"]
     match.commentary = data
     db.flush()
     return view(db, world, show)

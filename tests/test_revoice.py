@@ -40,7 +40,7 @@ def test_the_words_change_and_the_result_does_not(show, fake_llm, monkeypatch):
     turn_on(show, monkeypatch)
     match = show.small.db.get(MatchDB, "m1")
     before = (match.winner_id, match.match_rating, list(match.simulation_log), match.commentary["team"])
-    match.commentary = {**match.commentary, "guest": {"name": "Boss"}}
+    match.commentary = {**match.commentary, "guests": [{"name": "Boss"}]}
     show.small.db.commit()
     page = show.get("/shows/night/revoice")
     assert [m["state"] for m in page["matches"]] == ["ready", "ready", "gone"] and page["ready"] == 2 and page["blocked"] is None
@@ -50,7 +50,7 @@ def test_the_words_change_and_the_result_does_not(show, fake_llm, monkeypatch):
     show.small.db.expire_all()
     match = show.small.db.get(MatchDB, "m1")
     assert match.commentary["source"] == "llm" and match.commentary["lines"][0]["line"].startswith("Lariat from Ana")
-    assert match.commentary["guest"] == {"name": "Boss"}
+    assert match.commentary["guests"] == [{"name": "Boss"}]
     assert (match.winner_id, match.match_rating, match.simulation_log, match.commentary["team"]) == before
     assert "already" in show.post("/shows/night/revoice/m1", status=409)["message"]
     assert "wasn't kept" in show.post("/shows/night/revoice/m3", status=409)["message"]

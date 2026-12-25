@@ -4,6 +4,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
 import { backTarget } from '../utils/backTarget';
 import { api, ApiError, type HouseShowReport, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';
+import GuestBooth from '../components/GuestBooth';
 import RevoicePanel from '../components/RevoicePanel';
 import { Boundary } from '../components/ui';
 import { useWorldSocket } from '../hooks/useWorldSocket';
@@ -498,6 +499,9 @@ export default function ShowViewerPage() {
                                   <span className="font-semibold text-gray-400">Match report:</span> {booth.report}
                                 </p>
                               )}
+                              <Boundary name="guest booth">
+                                <GuestBooth matchId={match.id} guests={replay.commentary?.guests ?? []} canCall={!watchWorldId} />
+                              </Boundary>
                             </div>
                           );
                         })()}

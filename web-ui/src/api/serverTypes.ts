@@ -448,6 +448,15 @@ export interface GigRequest {
   gig: string;
 }
 
+export interface GuestCall {
+  lines: GuestLine[];
+}
+
+export interface GuestLine {
+  spot_index: number;
+  line: string;
+}
+
 export interface HostDecision {
   approve: boolean;
 }
