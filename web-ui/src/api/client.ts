@@ -740,7 +740,12 @@ export interface BusinessOffice {
   } | null;
   tv_talks: {
     status: 'open' | 'walked' | 'signed'; network: string; offer: number; round: number; counters_left: number;
-    exec_line?: string; history: string[]; days_until_new_talks?: number;
+    exec_line?: string; exec_network?: string; history: string[]; days_until_new_talks?: number;
+    /** Everyone who came to the table, best offer first, those who left last. */
+    bidders?: { network: string; offer: number; out: boolean; wants: string; min_rating: number; counters_left: number }[];
+    can_play_off?: boolean;
+    /** How many more times the network in front puts up with being shopped around. */
+    patience?: number;
   } | null;
   market_value: number;
   recent_tv_rating: number | null;
@@ -3650,9 +3655,9 @@ export const api = {
       method: 'PUT', body: JSON.stringify(levers),
     }),
 
-  tvMove: (fedId: string, move: 'open' | 'counter' | 'accept' | 'walk', ask?: number) =>
+  tvMove: (fedId: string, move: 'open' | 'counter' | 'play' | 'accept' | 'walk', ask?: number, network?: string) =>
     request<BusinessOffice>(`/federations/${encodeURIComponent(fedId)}/business/tv`, {
-      method: 'POST', body: JSON.stringify(ask === undefined ? { move } : { move, ask }),
+      method: 'POST', body: JSON.stringify({ move, ...(ask === undefined ? {} : { ask }), ...(network ? { network } : {}) }),
     }),
 
   sponsorMove: (fedId: string, sponsorId: string, action: 'accept' | 'decline' | 'end') =>
