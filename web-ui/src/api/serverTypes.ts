@@ -1371,6 +1371,10 @@ export interface StorylineResponse {
   participants?: (Record<string, unknown>)[];
 }
 
+export interface SupercardRequest {
+  matches: DreamMatchRequest[];
+}
+
 export interface SupershowTerms {
   show_id: string;
   guest_share?: number;
