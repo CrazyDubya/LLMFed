@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import name_pool, repackage_service, rng, world_notes
+from game_service import content_pack_service, name_pool, repackage_service, rng, world_notes
 from models.game_models import ContractDB, GameFederationDB, GameWrestlerDB, PlayerDB, WorldDB
 from models.ids import stable_key
 
@@ -131,7 +131,8 @@ def rename(db: Session, world: WorldDB, fed: GameFederationDB, wrestler: GameWre
         raise ValueError("That's the name they have to give up.")
     if name is None:
         with rng.seeded(rng.world_seed(world), f"name-rights:{stable_key(wrestler.id)}:{world.current_game_date}", world.id):
-            name = name_pool.pick(wrestler.gender or "male", name_pool.taken_in_world(db, world.id))
+            name = name_pool.pick(wrestler.gender or "male", name_pool.taken_in_world(db, world.id),
+                                  own=content_pack_service.names(world))
     repackage_service.become(db, world, wrestler, name, wrestler.alignment or "face", None, repackage_service.NEW_NAME,
                              f"{old} left the name behind with its owner.")
     book.pop(wrestler.id, None)

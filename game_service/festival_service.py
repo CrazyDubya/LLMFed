@@ -101,7 +101,7 @@ def move_here(db: Session, world: WorldDB, show: ShowDB) -> None:
     capacity = show.capacity or 5000
     show.region, show.venue_cost = here["region"], calculate_venue_cost(here["region"], capacity)
     with rng.seeded(rng.world_seed(world), f"festival:venue:{stable_key(show.id)}", world.id):
-        show.venue = pick_venue(here["region"], capacity)
+        show.venue = pick_venue(here["region"], capacity, world)
     db.flush()
 
 

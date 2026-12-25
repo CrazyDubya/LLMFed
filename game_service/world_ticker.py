@@ -586,7 +586,7 @@ class WorldTicker:
             ).order_by(ShowDB.game_date.desc(), ShowDB.id).limit(CAPACITY_SHOWS).all(),
             fed.prestige, random.uniform(-0.1, 0.1),
         )
-        weekly_venue = pick_venue(fed.home_region or "Northeast", weekly_cap)
+        weekly_venue = pick_venue(fed.home_region or "Northeast", weekly_cap, self.world)
         show = show_svc.create_show(
             self.db, self.world.id, fed.id,
             name=show_name,

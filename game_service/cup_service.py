@@ -203,7 +203,7 @@ def _next_night(db: Session, world: WorldDB, today: str) -> Optional[ShowDB]:
     number = len(saved["nights"]) + 1
     show = show_service.create_show(
         db, str(world.id), str(host.id), name=f"The Cup {saved['year']}: Night {number}", show_type="special",
-        venue=pick_venue(host.home_region or "Northeast", CAPACITY), capacity=CAPACITY, game_date=day.isoformat())
+        venue=pick_venue(host.home_region or "Northeast", CAPACITY, world), capacity=CAPACITY, game_date=day.isoformat())
     for row, bout_id in bouts:
         tournaments.book_bout(db, str(world.id), str(host.id), str(row.id), bout_id, str(show.id))
     _save(db, str(world.id), {**saved, "nights": [*saved["nights"], show.id]})

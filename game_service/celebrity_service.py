@@ -34,8 +34,9 @@ import random
 from datetime import date
 from typing import Dict, List, Optional
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
+from game_service import content_pack_service
 from models.game_models import (
     CelebrityAppearanceDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB,
     ShowSegmentDB, WorldDB, WrestlerStatsDB,
@@ -127,13 +128,24 @@ def _wrestling_plan(db: Session, show: ShowDB, partner_id: Optional[str], traine
     return {"partner_id": partner.id, "trainer_id": trainer_id or None, "since": today}
 
 
+def _pool(db: Session, world_id: str) -> Dict[str, Dict]:
+    """Who can be booked in this world: its content pack's celebrities, or the usual ones."""
+    return content_pack_service.celebrities(db.get(WorldDB, world_id), POOL)
+
+
+def _star(row: CelebrityAppearanceDB) -> Dict:
+    """The celebrity on a booking. Empty for one nobody knows any more."""
+    db = object_session(row)
+    return (_pool(db, row.world_id) if db is not None else {}).get(row.celebrity) or POOL.get(row.celebrity, {})
+
+
 def _days(start: str, end: str) -> int:
     return (date.fromisoformat(end) - date.fromisoformat(start)).days
 
 
 def skill(db: Session, row: CelebrityAppearanceDB, on: str) -> int:
     """How ready they are to wrestle on a day, 0 to 100."""
-    plan, star = row.plan or {}, POOL[row.celebrity]
+    plan, star = row.plan or {}, _star(row)
     days = max(0, min(TRAIN_CAP_DAYS, _days(plan.get("since") or on, on)))
     points = SKILL_START[star["athlete"]] + days * SKILL_PER_DAY
     if plan.get("trainer_id"):
@@ -160,7 +172,7 @@ def guest_for_match(db: Session, show: ShowDB, match: MatchDB) -> Optional[Dict]
     alone = [ids[0] for ids in sides.values() if len(ids) == 1]
     if row.plan["partner_id"] not in alone:
         return None
-    star, ready = POOL[row.celebrity], skill(db, row, show.game_date)
+    star, ready = _star(row), skill(db, row, show.game_date)
     bad = _botched(f"wrestles:{show.id}", embarrassment_risk(ready, star["risk"]))
     row.plan = {**row.plan, "match_id": match.id, "skill": ready, "embarrassed": bad}
     return {"name": star["name"], "partner_id": row.plan["partner_id"], "skill": ready, "embarrassed": bad}
@@ -183,14 +195,15 @@ def book(db: Session, show: ShowDB, key: str, role: str, partner_id: Optional[st
          trainer_id: Optional[str] = None) -> CelebrityAppearanceDB:
     if show.is_completed or show.is_canceled:
         raise CelebrityError("That show is over.")
-    if key not in POOL:
+    star = _pool(db, show.world_id).get(key)
+    if star is None:
         raise CelebrityError("That celebrity isn't available.")
     if role not in ROLES:
         raise CelebrityError(f"A celebrity can be: {', '.join(ROLES.values()).lower()}.")
     if _row(db, show.id) is not None:
         raise CelebrityError("This show already has a celebrity booked.")
     plan = _wrestling_plan(db, show, partner_id, trainer_id) if role == "wrestles" else None
-    fee = float(POOL[key]["fee"]) * (WRESTLES_FEE if plan else 1)
+    fee = float(star["fee"]) * (WRESTLES_FEE if plan else 1)
     row = CelebrityAppearanceDB(world_id=show.world_id, federation_id=show.federation_id, show_id=show.id,
                                 celebrity=key, role=role, fee=fee, status="booked", plan=plan)
     db.add(row)
@@ -221,8 +234,8 @@ def apply_to_show(db: Session, show: ShowDB, fed: Optional[GameFederationDB], ti
     row = _row(db, show.id)
     if row is None or row.status != "booked":
         return None
-    star = POOL.get(row.celebrity)
-    if star is None:
+    star = _star(row)
+    if not star:
         return None
     fame = star["fame"]
     plan = row.plan or {}
@@ -280,7 +293,7 @@ def apply_to_show(db: Session, show: ShowDB, fed: Optional[GameFederationDB], ti
 def serialize(row: Optional[CelebrityAppearanceDB]) -> Optional[Dict]:
     if row is None:
         return None
-    star = POOL.get(row.celebrity, {})
+    star = _star(row)
     return {"id": row.id, "show_id": row.show_id, "celebrity": row.celebrity, "name": star.get("name"),
             "known_for": star.get("known_for"), "role": row.role, "role_label": ROLES.get(row.role),
             "fee": row.fee, "status": row.status, "outcome": row.outcome}
@@ -298,12 +311,12 @@ def _training(db: Session, show: ShowDB, row: Optional[CelebrityAppearanceDB]) -
         MatchParticipantDB.wrestler_id == row.plan["partner_id"]).first()
     return {"partner": partner.name if partner is not None else "Unknown", "now": skill(db, row, min(
         world.current_game_date, show.game_date)), "by_show": by_show, "match_booked": match is not None,
-        "risk": embarrassment_risk(by_show, POOL[row.celebrity]["risk"])}
+        "risk": embarrassment_risk(by_show, _star(row)["risk"])}
 
 
 def options(db: Session, show: ShowDB) -> Dict:
     """The pool, what's booked for this show, and whether fans are tired of celebrities."""
-    pool: List[Dict] = [{"key": k, **{f: v for f, v in s.items()}} for k, s in POOL.items()]
+    pool: List[Dict] = [{"key": k, **{f: v for f, v in s.items()}} for k, s in _pool(db, show.world_id).items()]
     pool.sort(key=lambda s: (-s["fame"], s["fee"], s["key"]))
     row = _row(db, show.id)
     booked = serialize(row)
