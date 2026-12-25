@@ -2747,6 +2747,15 @@ export interface LeagueRules {
   rookie_draft?: boolean;
 }
 
+export interface MagazineIssue {
+  month: string; title: string; number: number;
+  cover: { kind: string; headline: string; line: string; stars: number | null; wrestler_id: string | null };
+  top: { rank: number; wrestler_id: string; name: string; federation: string | null; wins: number; losses: number; draws: number; last: number | null }[];
+  interview: { wrestler_id: string; name: string; asked: { q: string; a: string }[] } | null;
+  letters: { from: string; text: string }[];
+  month_in_numbers: { shows: number; title_changes: number; signings: number };
+}
+
 export interface Contest {
   federation_id: string; federation: string; title: string; status: 'on' | 'over'; week: number; closes: string | null;
   started: string; again: string; challenge: { name: string; tests: string } | null; bottom: string[];
@@ -3627,6 +3636,10 @@ export const api = {
 
   revoiceMatch: (showId: string, matchId: string) =>
     request<RevoiceView>(`/shows/${encodeURIComponent(showId)}/revoice/${encodeURIComponent(matchId)}`, { method: 'POST' }),
+
+  getMagazine: (worldId: string, month?: string, signal?: AbortSignal) =>
+    request<{ months: string[]; issue: MagazineIssue | null }>(
+      `/worlds/${encodeURIComponent(worldId)}/magazine${month ? `?month=${encodeURIComponent(month)}` : ''}`, { signal }),
 
   getContests: (worldId: string, signal?: AbortSignal) =>
     request<ContestPage>(`/worlds/${encodeURIComponent(worldId)}/contests`, { signal }),

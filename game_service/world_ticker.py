@@ -1337,6 +1337,15 @@ class WorldTicker:
 
         self._safe_tick("Monthly summary", _tick_summary)
 
+        from game_service import magazine_service
+
+        def _tick_magazine():
+            issue = magazine_service.tick(self.db, self.world, game_date)
+            if issue is not None:
+                self.events.append(f"{issue['title']}, issue {issue['number']}, is out. On the cover: {issue['cover']['headline']}.")
+
+        self._safe_tick("Magazine", _tick_magazine)
+
         if game_date.endswith("-12-31"):
             self._generate_year_end_summary(game_date)
             from game_service import league_season_service

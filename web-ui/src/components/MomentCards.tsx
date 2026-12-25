@@ -19,7 +19,7 @@ function wrap(text: string, width: number): string[] {
   return lines.length > 3 ? [...lines.slice(0, 2), fit(lines.slice(2).join(' '), width)] : lines;
 }
 
-function Card({ moment, show, federation, date }: { moment: ShowMoment; show: string; federation: string | null; date: string }) {
+export function PictureCard({ moment, show, federation, date }: { moment: ShowMoment; show: string; federation: string | null; date: string }) {
   const ref = useRef<SVGSVGElement>(null);
   const [error, setError] = useState('');
   const { width, height } = SIZE;
@@ -34,7 +34,7 @@ function Card({ moment, show, federation, date }: { moment: ShowMoment; show: st
     }
   };
   return (
-    <li className="space-y-1">
+    <div className="space-y-1">
       <svg ref={ref} xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 ${width} ${height}`} role="img"
         aria-label={`${moment.badge}: ${moment.headline}, ${moment.line}`} className="h-auto w-full rounded">
         <rect width={width} height={height} fill={c.cream} />
@@ -62,7 +62,7 @@ function Card({ moment, show, federation, date }: { moment: ShowMoment; show: st
       <button type="button" onClick={() => void save()} aria-label={`Save the ${moment.headline} card`}
         className="text-xs text-amber-400 hover:text-amber-300">Save picture</button>
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
-    </li>
+    </div>
   );
 }
 
@@ -74,7 +74,7 @@ export default function MomentCards({ moments, show, federation, date }: {
     <section aria-labelledby="moment-cards" className="space-y-2">
       <h2 id="moment-cards" className="text-sm font-semibold text-gray-200">Moments from the night</h2>
       <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        {moments.map(m => <Card key={m.key} moment={m} show={show} federation={federation} date={date} />)}
+        {moments.map(m => <li key={m.key}><PictureCard moment={m} show={show} federation={federation} date={date} /></li>)}
       </ul>
     </section>
   );
