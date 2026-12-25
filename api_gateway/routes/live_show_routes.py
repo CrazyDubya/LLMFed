@@ -20,7 +20,7 @@ router = APIRouter(prefix="/game", tags=["game-live-show"])
 
 
 class AudibleRequest(BaseModel):
-    kind: str = Field(pattern=r"^(cut_short|run_in|change_finish)$")
+    kind: str = Field(pattern=r"^(cut_short|run_in|change_finish|go_long|send_doctor|swap_next|cut_to_promo)$")
     wrestler_id: Optional[str] = Field(default=None, max_length=64)
     for_wrestler_id: Optional[str] = Field(default=None, max_length=64)
 
