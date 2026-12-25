@@ -524,6 +524,97 @@ export interface OwnerTarget {
   met: boolean | null;
 }
 
+export type FranchiseMode = 'cards' | 'away' | 'on';
+
+export interface FranchiseGuidance {
+  priorities: Record<string, number>;
+  boldness: number;
+  limits: { cash_floor: number; payroll_max: number | null; salary_max: number | null; roster_min: number; roster_max: number };
+  protect: string[];
+  build_around: string[];
+  avoid: string[];
+  ask_me: string[];
+  if_no_answer: 'decide' | 'leave';
+  answer_days: number;
+  notes: string;
+}
+
+export interface FranchiseOrder {
+  id: string;
+  move: string;
+  what: string;
+  when_text: string;
+  fallback: 'wait' | 'next_best' | 'skip' | 'ask';
+  repeat: 'never' | 'season';
+  expires_on: string | null;
+  after_order_id: string | null;
+  status: string;
+  tries: number;
+  note: string | null;
+  finished_on: string | null;
+}
+
+export interface FranchiseOption {
+  key: string;
+  label: string;
+  score?: number;
+  for?: string[];
+  against?: string[];
+  blocked?: string;
+}
+
+export interface FranchiseDecision {
+  id: string;
+  game_date: string;
+  kind: string;
+  source: string;
+  status: 'done' | 'waiting' | 'left' | 'failed';
+  headline: string;
+  reason: string | null;
+  weight: number;
+  options: FranchiseOption[];
+  outcome: string | null;
+  answer_by: string | null;
+}
+
+interface FranchisePick { id: string; name: string; popularity: number }
+interface FranchiseKey { key: string; label: string }
+
+export interface FranchiseDesk {
+  federation_id: string;
+  mode: FranchiseMode;
+  guidance: FranchiseGuidance;
+  people: Record<string, string>;
+  kinds: Record<string, string>;
+  factors: string[];
+  plan: { year: number; key: string } | null;
+  today: string;
+  queue: FranchiseOrder[];
+  queue_done: FranchiseOrder[];
+  waiting: FranchiseDecision[];
+  decisions: FranchiseDecision[];
+  moves: { key: string; label: string; needs: string[] }[];
+  whens: { key: string; label: string; needs: string[] }[];
+  choices: {
+    roster: FranchisePick[];
+    free_agents: FranchisePick[];
+    titles: { id: string; name: string }[];
+    tiers: FranchiseKey[];
+    regions: FranchiseKey[];
+    cultures: FranchiseKey[];
+    plans: (FranchiseKey & { blurb: string })[];
+  };
+}
+
+export interface FranchiseOrderInput {
+  move: string;
+  params: Record<string, unknown>;
+  when: Record<string, unknown>;
+  fallback: string;
+  repeat: string;
+  after_order_id?: string;
+}
+
 export interface OwnerTargets {
   federation_id: string;
   has_board: boolean;
@@ -3261,6 +3352,33 @@ export const api = {
 
   cancelVignettes: (vignetteId: string) =>
     request<VignetteRun>(`/vignettes/${encodeURIComponent(vignetteId)}`, { method: 'DELETE' }),
+
+  getFranchise: (federationId: string, signal?: AbortSignal) =>
+    request<FranchiseDesk>(`/federations/${encodeURIComponent(federationId)}/franchise`, { signal }),
+
+  setFranchiseGuidance: (federationId: string, change: { mode?: FranchiseMode; guidance?: Record<string, unknown> }) =>
+    request<FranchiseDesk>(`/federations/${encodeURIComponent(federationId)}/franchise/guidance`, {
+      method: 'PUT', body: JSON.stringify(change),
+    }),
+
+  addFranchiseOrder: (federationId: string, order: FranchiseOrderInput) =>
+    request<FranchiseDesk>(`/federations/${encodeURIComponent(federationId)}/franchise/orders`, {
+      method: 'POST', body: JSON.stringify(order),
+    }),
+
+  reorderFranchise: (federationId: string, orderIds: string[]) =>
+    request<FranchiseDesk>(`/federations/${encodeURIComponent(federationId)}/franchise/orders`, {
+      method: 'PUT', body: JSON.stringify({ order_ids: orderIds }),
+    }),
+
+  cancelFranchiseOrder: (federationId: string, orderId: string) =>
+    request<FranchiseDesk>(
+      `/federations/${encodeURIComponent(federationId)}/franchise/orders/${encodeURIComponent(orderId)}`, { method: 'DELETE' }),
+
+  answerFranchise: (federationId: string, decisionId: string, key: string | null) =>
+    request<FranchiseDesk>(
+      `/federations/${encodeURIComponent(federationId)}/franchise/decisions/${encodeURIComponent(decisionId)}/answer`,
+      { method: 'POST', body: JSON.stringify({ key }) }),
 
   getOwnerTargets: (federationId: string, signal?: AbortSignal) =>
     request<OwnerTargets>(`/federations/${encodeURIComponent(federationId)}/owner-targets`, { signal }),

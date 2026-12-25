@@ -40,6 +40,7 @@ import FactionsTab from './promoter-tabs/FactionsTab';
 import RelationshipsTab from './promoter-tabs/RelationshipsTab';
 import NewsTab from './promoter-tabs/NewsTab';
 import BusinessOfficePanel from '../components/BusinessOfficePanel';
+import FranchisePanel from '../components/FranchisePanel';
 import OwnerTargetsPanel from '../components/OwnerTargetsPanel';
 import DebutVignettesPanel from '../components/DebutVignettesPanel';
 import RepackagePanel from '../components/RepackagePanel';
@@ -732,6 +733,10 @@ export default function PromoterDashboard() {
 
         {tab === 'workshop' && federationId && (
           <WorkshopPanel federationId={federationId} dayKey={worldData?.current_game_date} />
+        )}
+
+        {tab === 'franchise' && federationId && (
+          <FranchisePanel key={federationId} federationId={federationId} dayKey={worldData?.current_game_date} />
         )}
 
         {tab === 'business' && federationId && (
