@@ -647,13 +647,16 @@ def _simulate_match_segment(
     # Pass show momentum to match engine
     match._show_momentum = show_momentum
 
+    from game_service import cinematic_service
+    filmed = cinematic_service.plan(match) is not None  # already shot, so nothing called on the night can change it
+
     # Manager interference: a manager at ringside may tip the match early —
     # a successful attempt gives their client a momentum boost, a caught
     # attempt is just narrative color.
     ringside_managers = RingsideManagers(db)
     try:
         interference_boosts = {}
-        for wrestler in competitors:
+        for wrestler in ([] if filmed else competitors):
             wid = wrestler.id
             _, manager = ringside_managers.resolve(wid)
             outcome = attempt_manager_interference(manager)
@@ -664,7 +667,7 @@ def _simulate_match_segment(
         match._manager_interference = interference_boosts
     except Exception as e:
         logger.debug("Manager interference check skipped: %s", e)
-    kind = (audible or {}).get("kind")
+    kind = None if filmed else (audible or {}).get("kind")
     if kind == "run_in":
         boosts = dict(getattr(match, "_manager_interference", {}) or {})
         boosts[audible["for_wrestler_id"]] = boosts.get(audible["for_wrestler_id"], 0) + 25
@@ -675,7 +678,7 @@ def _simulate_match_segment(
 
     # A wrestler player who called their own match starts with the momentum their calls earned.
     from game_service import play_match_service
-    called = play_match_service.boosts(db, match)
+    called = {} if filmed else play_match_service.boosts(db, match)
     if called:
         boosts = dict(getattr(match, "_manager_interference", {}) or {})
         for wid, boost in called.items():
@@ -683,7 +686,7 @@ def _simulate_match_segment(
         match._manager_interference = boosts
 
     from game_service import celebrity_service
-    guest = celebrity_service.guest_for_match(db, show, match)
+    guest = None if filmed else celebrity_service.guest_for_match(db, show, match)
     match._guest = guest
     from game_service import adopted_town_service
     match._adopted_ids = adopted_town_service.ids_at(db, show)

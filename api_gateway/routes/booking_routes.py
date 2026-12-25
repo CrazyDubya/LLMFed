@@ -2,7 +2,7 @@
 
 import logging
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Response, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -19,7 +19,7 @@ from models.game_models import (
 )
 from game_service import guest_call_service, llm_policy, referee_service, revoice_service
 from game_service import brand_service, clash_service, clause_service, commentary_service, promoter_deal_service
-from game_service import feud_story, interference_service, kickoff_service, stakes_service, unification_service
+from game_service import cinematic_service, feud_story, interference_service, kickoff_service, stakes_service, unification_service
 from game_service.world_service import get_venue_markets, lock_world_for_tick, require_federation_owner
 from game_service.show_service import (
     create_show as svc_create_show, book_match as svc_book_match,
@@ -389,6 +389,8 @@ def api_book_match(
             unification_service.attach(db, db.get(MatchDB, seg.match_id), data.unify_championship_id)
         if data.kickoff:
             kickoff_service.mark(db, show, seg)
+        if data.cinematic:
+            cinematic_service.mark(db, show, seg, data.cinematic.story, data.cinematic.place)
         if data.referee_id:
             referee_service.assign(db, db.get(MatchDB, seg.match_id), side or show.federation_id, data.referee_id)
         if joint:
@@ -398,6 +400,19 @@ def api_book_match(
         return ShowSegmentResponse.model_validate(seg)
     except ValueError as e:
         _handle_value_error(e)
+
+
+@router.get("/shows/{show_id}/cinematic")
+def api_cinematic_options(
+    show_id: str,
+    wrestler_ids: str = Query(default="", max_length=400, description="Comma-separated, one side after the other"),
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """The stories and places for a filmed match, and how well each story suits these people."""
+    show = _get_show_or_404(db, show_id)
+    _require_show_owner(db, current_user.user_id, show)
+    return cinematic_service.options(db, show, [w for w in wrestler_ids.split(",") if w][:4])
 
 
 @router.post("/shows/{show_id}/copy-last-card")

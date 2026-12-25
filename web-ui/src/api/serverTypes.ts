@@ -260,6 +260,11 @@ export interface ChampionshipResponse {
   prestige_label?: string | null;
 }
 
+export interface CinematicBooking {
+  story: 'score' | 'nightmare' | 'chase' | 'memories' | 'hunt';
+  place: 'arena' | 'scrapyard' | 'house' | 'town' | 'harbor';
+}
+
 export interface CoachRequest {
   wrestler_id?: string | null;
 }
@@ -741,6 +746,7 @@ export interface MatchBooking {
   interference?: InterferenceBooking | null;
   unify_championship_id?: string | null;
   kickoff?: boolean;
+  cinematic?: CinematicBooking | null;
   referee_id?: string | null;
 }
 

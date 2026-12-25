@@ -2756,6 +2756,13 @@ export interface MagazineIssue {
   month_in_numbers: { shows: number; title_changes: number; signings: number };
 }
 
+/** A filmed match: the stories with how well each suits these people, and the places. */
+export interface CinematicOptions {
+  stories: { id: string; label: string; wants: string; fit: string }[];
+  places: { id: string; label: string; cost: number; suits: string[] }[];
+  shown_lately: number;
+}
+
 export interface Contest {
   federation_id: string; federation: string; title: string; status: 'on' | 'over'; week: number; closes: string | null;
   started: string; again: string; challenge: { name: string; tests: string } | null; bottom: string[];
@@ -3275,9 +3282,13 @@ export const api = {
   removeShowSegment: (showId: string, segmentId: string) =>
     request<void>(`/shows/${showId}/segments/${segmentId}`, { method: 'DELETE' }),
 
+  getCinematicOptions: (showId: string, wrestlerIds: string[], signal?: AbortSignal) =>
+    request<CinematicOptions>(`/shows/${encodeURIComponent(showId)}/cinematic?wrestler_ids=${encodeURIComponent(wrestlerIds.join(','))}`, { signal }),
+
   bookMatch: (showId: string, data: {
     participant_ids: string[]; match_type?: string; stipulation?: string;
     is_title_match?: boolean; championship_id?: string; unify_championship_id?: string; kickoff?: boolean; referee_id?: string;
+    cinematic?: { story: string; place: string };
     planned_winner_id?: string; planned_finish?: string;
     segment_position?: number; slot_id?: string; stakes?: MatchStakes;
     interference?: { helper_id: string; helps_id: string };
