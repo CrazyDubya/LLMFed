@@ -310,6 +310,9 @@ def create_promoter_offer(
     expiring, buyout_fee = _target_terms(contract, world.current_game_date, seller)
     if terms.kind == "expiring" and not expiring:
         raise ValueError("The target contract must expire within the next 14 game days.")
+    from game_service import sealed_bid_service
+    if terms.kind == "expiring" and sealed_bid_service.is_star(world, wrestler):
+        raise ValueError(f"{wrestler.name} is a star. When their deal ends, sealed bids and one night settle it.")
     if terms.kind == "buyout" and not seller.is_npc:
         raise ValueError("You can't buy out another promoter's wrestler. Make an offer when their deal is ending.")
     if terms.kind == "buyout" and buyout_fee is None:

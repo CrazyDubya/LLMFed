@@ -28,7 +28,7 @@ from typing import Callable, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import drive_service, notification_service, pact_service
+from game_service import drive_service, notification_service, pact_service, sealed_bid_service
 from game_service.audit_service import record_change
 from game_service.inter_federation_service import OFFER_EXPIRY_DAYS, advance_game_date
 from game_service.salary_calculator import MAX_BUDGET_FRACTION, MIN_SALARY, calculate_salary
@@ -334,6 +334,8 @@ def _ai_rival_bids(db: Session, world: WorldDB, game_date: str, private_event: C
         wrestler = db.get(GameWrestlerDB, renewal.wrestler_id)
         if wrestler is None or not wrestler.is_npc or (wrestler.popularity or 0) < KEEP_POPULARITY:
             continue
+        if sealed_bid_service.is_star(world, wrestler):
+            continue  # their next deal is settled on a sealed-bid night
         if db.query(TalentOfferDB.id).filter(
             TalentOfferDB.source_contract_id == renewal.contract_id,
             TalentOfferDB.buyout_fee.is_(None),

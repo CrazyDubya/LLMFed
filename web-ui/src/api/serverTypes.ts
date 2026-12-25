@@ -337,6 +337,11 @@ export interface DreamPick {
   wrestler_id: string;
 }
 
+export interface Envelope {
+  salary: number;
+  weeks?: number;
+}
+
 export interface EventContext {
   event_id: string;
   event_type: string;
@@ -594,6 +599,7 @@ export interface LeagueRules {
   roster_max: number;
   deadline?: string | null;
   host_veto: boolean;
+  sealed_bids?: boolean;
 }
 
 export interface LeagueRulesUpdate {
@@ -603,6 +609,7 @@ export interface LeagueRulesUpdate {
   roster_max?: number | null;
   deadline?: string | null;
   host_veto?: boolean | null;
+  sealed_bids?: boolean | null;
 }
 
 export interface LeagueTeam {
