@@ -369,6 +369,11 @@ class MatchSimulator:
                         )
                         self.spots.append(elim_spot)
 
+            if self.tick > target_length * 0.5:
+                run_in = self._attempt_interference(attacker, defender, booked_only=True)
+                if run_in:
+                    self.spots.append(run_in)
+
             # Near-falls add drama
             if self.tick > target_length * 0.5 and random.random() < referees.scaled(MULTI_NEAR_FALL_CHANCE, self._ref["near_fall"]):
                 near_fall = self._near_fall(attacker, defender)
@@ -1068,15 +1073,22 @@ class MatchSimulator:
             description=desc,
         )
 
-    def _attempt_interference(self, attacker: MatchParticipantState,
-                              defender: MatchParticipantState) -> Optional[MatchSpot]:
-        """Check if a manager at ringside interferes."""
+    def _helps(self, mgr: ManagerContext, attacker: MatchParticipantState) -> bool:
+        """A manager works for one client. A booked run-in helps that wrestler's whole side."""
+        if mgr.client_wrestler_id == attacker.wrestler_id:
+            return True
+        side = self._teams.get(attacker.wrestler_id)
+        return mgr.booked and side is not None and side == self._teams.get(mgr.client_wrestler_id)
+
+    def _attempt_interference(self, attacker: MatchParticipantState, defender: MatchParticipantState,
+                              booked_only: bool = False) -> Optional[MatchSpot]:
+        """Check if a manager at ringside interferes, or a booked run-in arrives."""
         if self._interference_happened or not self.managers:
             return None
 
         for mgr in self.managers:
             # Manager only helps their client (the attacker in this context)
-            if mgr.client_wrestler_id != attacker.wrestler_id:
+            if not self._helps(mgr, attacker) or (booked_only and not mgr.booked):
                 continue
 
             # Interference chance based on manager's skill
@@ -1095,7 +1107,8 @@ class MatchSimulator:
             caught = random.random() < referees.scaled(catch, self._ref["catch"])
             if caught:
                 # DQ finish — defender wins by disqualification
-                if match_rules.allows(self.match_type, "disqualification") and random.random() < referees.scaled(INTERFERENCE_DQ_CHANCE, self._ref["dq"]):
+                if self.match_type not in match_rules.EVERY_MAN_FOR_HIMSELF \
+                        and match_rules.allows(self.match_type, "disqualification") and random.random() < referees.scaled(INTERFERENCE_DQ_CHANCE, self._ref["dq"]):
                     self._dq_triggered = True
                     desc = random.choice(INTERFERENCE_CAUGHT).format(
                         mgr=mgr.manager_name, attacker=attacker.name,
