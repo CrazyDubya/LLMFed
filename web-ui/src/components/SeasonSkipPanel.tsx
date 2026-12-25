@@ -8,7 +8,7 @@ interface SeasonSkipPanelProps {
   dayKey?: string | null;
 }
 
-const field = 'rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm text-gray-100';
+const field = 'max-w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm text-gray-100';
 const button = 'rounded border border-gray-700 px-3 py-1 text-xs text-gray-200 hover:border-amber-500 disabled:opacity-40';
 const seasons = (n: number) => (n === 1 ? '1 season' : `${n} seasons`);
 const dollars = (n: number) => `${n < 0 ? '-' : ''}$${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
