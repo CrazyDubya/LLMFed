@@ -52,6 +52,7 @@ const PromotionWarPanel = lazy(() => import('../components/PromotionWarPanel'));
 const RivalsPanel = lazy(() => import('../components/RivalsPanel'));
 const ExportsPanel = lazy(() => import('../components/ExportsPanel'));
 const BakeOffPanel = lazy(() => import('../components/BakeOffPanel'));
+const LooseEndsPanel = lazy(() => import('../components/LooseEndsPanel'));
 const GhostPanel = lazy(() => import('../components/GhostPanel'));
 const RatingsHistoryPanel = lazy(() => import('../components/RatingsHistoryPanel'));
 const FinancialStatementsPanel = lazy(() => import('../components/FinancialStatementsPanel'));
@@ -568,6 +569,7 @@ export default function PromoterDashboard() {
                 className="px-4 py-2 bg-amber-700 hover:bg-amber-600 text-white rounded text-sm"
               >{showStorylineForm ? 'Cancel' : 'Start Storyline'}</button>
             </div>
+            {federationId && <Boundary name="loose ends"><LooseEndsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
             {federationId && <Boundary name="feud template"><FeudTemplatePanel federationId={federationId} roster={roster} onStarted={loadData} /></Boundary>}
             {showStorylineForm && (
               <div className="bg-panel rounded-lg border border-amber-800/50 p-5">

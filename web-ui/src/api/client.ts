@@ -462,6 +462,16 @@ export interface FollowedWrestler {
   last_match: { date: string; show: string; show_id: string; result: 'won' | 'lost' | 'drew'; rating: number | null } | null;
 }
 
+export interface LooseEnd {
+  kind: 'unanswered' | 'feud' | 'promise' | 'briefcase' | 'vacant';
+  text: string;
+  since: string;
+  days: number;
+  booked: string | null;
+  people: { wrestler_id: string; name: string }[];
+}
+export interface LooseEnds { federation_id: string; items: LooseEnd[]; more: number }
+
 export interface BakeOffRow {
   booker: string;
   label: string;
@@ -3415,6 +3425,9 @@ export const api = {
     request<SubjectFollows>(
       `/worlds/${encodeURIComponent(worldId)}/follows/${subject.kind}/${encodeURIComponent(subject.id)}`,
       { method: following ? 'PUT' : 'DELETE' }),
+
+  getLooseEnds: (federationId: string, signal?: AbortSignal) =>
+    request<LooseEnds>(`/federations/${encodeURIComponent(federationId)}/loose-ends`, { signal }),
 
   getBakeOff: (federationId: string, signal?: AbortSignal) =>
     request<BakeOff>(`/federations/${encodeURIComponent(federationId)}/bake-off`, { signal }),
