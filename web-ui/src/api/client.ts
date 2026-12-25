@@ -1773,6 +1773,7 @@ export interface PlayByPlayResponse {
   commentary?: MatchCommentary | null;
   story?: MatchStory | null;
   order?: MatchOrder | null;
+  highlights_kept?: boolean;
 }
 
 export type StorylineStatus = PlanStatus | 'delayed' | 'cancelled';

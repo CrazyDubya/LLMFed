@@ -533,7 +533,8 @@ def api_get_play_by_play(
             logger.warning("Commentary failed for match %s: %s", match.id, e)
             commentary = None
 
-    log = [{**entry, "index": i} for i, entry in enumerate(match.simulation_log or [])]
+    # A match over a year old may keep only its highlights, each with its old place in the log.
+    log = [{**entry, "index": entry.get("index", i)} for i, entry in enumerate(match.simulation_log or [])]
     if highlights_only:
         log = [entry for entry in log if entry.get("highlight_tier", 1) >= 2]
 
@@ -549,4 +550,5 @@ def api_get_play_by_play(
         "commentary": commentary,
         "story": (match.notes or {}).get("story"),
         "order": (match.notes or {}).get("order"),
+        "highlights_kept": bool((match.notes or {}).get("highlights_only")),
     }

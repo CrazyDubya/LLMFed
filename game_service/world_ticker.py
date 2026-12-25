@@ -336,6 +336,11 @@ class WorldTicker:
         self._safe_tick("Highlight package", lambda: self._highlight_tick(new_date))
         self._safe_tick("Follow alerts", lambda: self._follow_tick(new_date))
 
+        # 17d. Old match detail and social posts go, so long-running worlds stay light
+        if get_day_of_week(new_date) == MONDAY:
+            from game_service import archive_service
+            self._safe_tick("Tidying old records", lambda: archive_service.weekly(self.db, self.world, new_date))
+
         # 18. Reset daily LLM budget window and log spend
         self._reset_llm_budget()
 
