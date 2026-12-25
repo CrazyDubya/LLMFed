@@ -125,6 +125,32 @@ def get_day_of_week(date_str: str) -> int:
     return datetime.strptime(date_str, "%Y-%m-%d").weekday()
 
 
+# What a week does to morale. It used to happen every day, which sent anyone on
+# a losing run from content to nothing in two weeks.
+MORALE_LOSING, MORALE_WINNING, MORALE_UNBOOKED, MORALE_UNDERPAID = -5, 3, -3, -2
+MORALE_STREAK = 3
+MORALE_UNBOOKED_DAYS = 14
+MORALE_EVEN = 50        # a quiet week brings an unhappy wrestler back toward here
+MORALE_RECOVERY = 2
+RELEASE_REQUEST_CHANCE = 0.3
+
+
+def weekly_morale_change(morale: int, streak: int, days_unbooked: int, underpaid: bool = False) -> int:
+    """How much one week moves morale. A week with nothing to complain about heals a little."""
+    change = 0
+    if streak <= -MORALE_STREAK:
+        change += MORALE_LOSING
+    if days_unbooked >= MORALE_UNBOOKED_DAYS:
+        change += MORALE_UNBOOKED
+    if underpaid:
+        change += MORALE_UNDERPAID
+    if change == 0 and morale < MORALE_EVEN:
+        change = min(MORALE_RECOVERY, MORALE_EVEN - morale)
+    if streak >= MORALE_STREAK:
+        change += MORALE_WINNING
+    return change
+
+
 class WorldTicker:
     """Advances a game world by one day per tick."""
 
@@ -940,7 +966,9 @@ class WorldTicker:
     # ------------------------------------------------------------------
 
     def _process_morale(self, game_date: str):
-        """Update morale based on streaks, booking frequency, salary."""
+        """Weekly (Mondays): morale moves with streaks, booking and pay."""
+        if get_day_of_week(game_date) != MONDAY:
+            return
         wrestlers = [
             w for w in get_active_wrestlers(self.db, self.world.id)
             if not w.is_injured
@@ -954,32 +982,19 @@ class WorldTicker:
         }
 
         for w in wrestlers:
-            morale_change = 0
-
-            # Losing streak penalty (3+ losses)
-            if (w.win_streak or 0) <= -3:
-                morale_change -= 5
-
-            # Winning streak bonus (3+ wins)
-            if (w.win_streak or 0) >= 3:
-                morale_change += 3
-
-            # Not booked recently
-            if w.last_booked_date:
-                days_since = self._days_between(w.last_booked_date, game_date)
-                if days_since >= 14:
-                    morale_change -= 3  # Feeling buried
-
-            # Salary relative to popularity
             contract = contracts_by_wrestler.get(w.id)
-            if contract and w.popularity > 60 and contract.salary_weekly < 1500:
-                morale_change -= 2  # Underpaid
-
-            if morale_change != 0:
-                w.morale = max(0, min(100, w.morale + morale_change))
+            unbooked = 0
+            if contract and w.last_booked_date:
+                unbooked = self._days_between(w.last_booked_date, game_date)
+            change = weekly_morale_change(
+                w.morale, (w.win_streak or 0) if contract else 0, unbooked,  # a free agent's last run is over
+                underpaid=bool(contract and w.popularity > 60 and contract.salary_weekly < 1500),
+            )
+            if change:
+                w.morale = max(0, min(100, w.morale + change))
 
             # Very low morale: wrestler may request release
-            if w.morale < 20 and w.is_npc and random.random() < 0.05:
+            if w.morale < 20 and w.is_npc and random.random() < RELEASE_REQUEST_CHANCE:
                 self._log_event(
                     "release_request",
                     f"{w.name} has requested their release (morale: {w.morale})",
