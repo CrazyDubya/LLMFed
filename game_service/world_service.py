@@ -127,8 +127,10 @@ def get_venue_markets(fed: GameFederationDB, db: Session | None = None, on_date:
         memories = {region: crowd_memory_service.memory(db, fed, region, on_date) for region in REGIONS}
         from game_service import saturation_service
         busy = {region: saturation_service.crowded(db, fed.world_id, region, on_date) for region in REGIONS}
+        from game_service import adopted_town_service
+        favorites = adopted_town_service.favorites(db, fed.id, fed.world_id)
     else:
-        memories, busy = {}, {}
+        memories, busy, favorites = {}, {}, {}
     return [
         {
             "region": region,
@@ -136,6 +138,7 @@ def get_venue_markets(fed: GameFederationDB, db: Session | None = None, on_date:
             "is_home_region": region == fed.home_region,
             "crowd_memory": memories.get(region),
             "saturation": busy.get(region),
+            "favorites": favorites.get(region, []),
             "tiers": [
                 {
                     "tier": tier, "min_capacity": minimum, "suggested_capacity": capacity,

@@ -614,6 +614,7 @@ class VenueMarketResponse(BaseModel):
     is_home_region: bool
     crowd_memory: Optional[CrowdMemoryResponse] = None
     saturation: Optional[SaturationResponse] = None
+    favorites: list[str] = Field(default_factory=list, description="Your wrestlers this crowd has adopted")
     tiers: list[VenueTierResponse]
 
 

@@ -1221,6 +1221,8 @@ export interface WrestlerPage {
   name: string;
   alignment: string;
   popularity: number;
+  /** A market that took them in, and since when. */
+  adopted_home?: { region: string; since: string } | null;
   hometown: string | null;
   federation: string | null;
   is_injured: boolean;
@@ -2325,6 +2327,8 @@ export interface VenueMarket {
   crowd_memory?: { show: string; rating: number; date: string; days_ago: number; fill_change: number } | null;
   /** Shows in this region in the 30 days before; past the free ones, each thins the crowd. */
   saturation?: { region: string; shows: number; free: number; fill_change: number } | null;
+  /** Your wrestlers this crowd has adopted. */
+  favorites?: string[];
   tiers: {
     tier: string;
     min_capacity: number;
