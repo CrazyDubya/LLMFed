@@ -17,7 +17,7 @@ from game_service import turn_service
 from game_service.eras import bridge, runs, work
 from game_service.snapshot_service import get_world_lock
 from game_service.world_service import get_player_for_user, get_world
-from models.core_models import WorldDB
+from models.core_models import PlayerDB, WorldDB
 from models.era_models import EraMomentDB, EraRunDB
 
 logger = logging.getLogger(__name__)
@@ -162,8 +162,15 @@ def api_runs(world_id: str, current_user: TokenData = Depends(get_current_user),
         "runs": [runs.brief(db, r) for r in rows], "host": turn_service.may_advance(world, current_user.user_id), "longest": runs.LONGEST,
         "stops": work.STOPS, "from_year": bridge.next_season(world),
         "came_from": {k: here.get(k) for k in ("year", "era", "year_offset")} if here else None,
-        "estate": _estate(db, world_id, current_user),
+        "estate": _estate(db, world_id, current_user), "worlds": _made_from(db, world_id, current_user),
     }
+
+
+def _made_from(db: Session, world_id: str, user: TokenData) -> List[Dict[str, str]]:
+    """The full worlds that came out of this one's long runs, where you have a seat. Nothing else tells you where they are."""
+    rows = db.query(WorldDB.id, WorldDB.name, WorldDB.world_config).join(PlayerDB, PlayerDB.world_id == WorldDB.id).filter(
+        PlayerDB.user_id == user.user_id).order_by(WorldDB.created_at.desc()).all()
+    return [{"id": r.id, "name": r.name} for r in rows if ((r.world_config or {}).get(bridge.CONFIG) or {}).get("from") == world_id]
 
 
 def _estate(db: Session, world_id: str, user: TokenData) -> Optional[Dict[str, Any]]:

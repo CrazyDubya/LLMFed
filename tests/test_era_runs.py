@@ -300,6 +300,11 @@ def test_through_the_app(live, monkeypatch):  # noqa: F811
     back = client.post(f"{url}/return", json={"moment_id": moment, "name": "Later"})
     assert back.status_code == 201, back.text
     there = client.get(f"/game/worlds/{back.json()['world_id']}/eras").json()
+    # Everyone with a seat in it can find their way there, not only the host.
+    for name in ("ann", "bob"):
+        who["id"] = name
+        assert client.get(f"/game/worlds/{world.id}/eras").json()["worlds"] == [{"id": back.json()["world_id"], "name": "Later"}]
+    who["id"] = "ann"
     assert there["came_from"]["year"] == 2086 and there["estate"]["generation"] >= 1
     assert client.delete(url).status_code == 204 and client.get(url).status_code == 404
     # The world that came out of it is still whole, even with its beginnings gone.

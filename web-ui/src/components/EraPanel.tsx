@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api, type EraEstate, type EraRunView, type EraRuns } from '../api/client';
+import { useGame } from '../context/GameContext';
 import { getErrorMessage } from '../utils/errors';
 import { showYear } from '../utils/years';
 import EraEstateForm from './EraEstateForm';
@@ -67,6 +69,8 @@ function Length({ value, onChange }: { value: number; onChange: (years: number) 
 
 /** Long runs from this world: tens to a million seasons, lived through by heirs, and a way back in at any kept moment. */
 export default function EraPanel({ worldId }: { worldId: string }) {
+  const { setGame } = useGame();
+  const navigate = useNavigate();
   const [data, setData] = useState<EraRuns | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [run, setRun] = useState<EraRunView | null>(null);
@@ -130,6 +134,11 @@ export default function EraPanel({ worldId }: { worldId: string }) {
     setRun(made);
     setOpen(made.id);
   });
+  const enter = (id: string) => act(async () => {
+    const player = await api.getMyPlayer(id);
+    setGame(id, player, [worldId]);
+    navigate(player.player_type === 'promoter' ? '/promoter' : '/wrestler');
+  });
   const go = (more?: number) => act(async () => {
     await api.goEraRun(worldId, run!.id, { ...(more ? { years: more } : {}), stop_on: stops });
     await read();
@@ -173,6 +182,19 @@ export default function EraPanel({ worldId }: { worldId: string }) {
             </div>
           </details>
         ) : <p className="text-xs text-gray-400">The host starts and stops long runs. You can write your will and read everything here.</p>}
+        {data.worlds.length > 0 && (
+          <div className="border-t border-gray-800 pt-3">
+            <h4 className="text-sm text-gray-100">Worlds that came out of it</h4>
+            <ul className="mt-2 space-y-2">
+              {data.worlds.map(w => (
+                <li key={w.id} className="flex items-center justify-between gap-3 text-sm text-gray-200">
+                  <span className="min-w-0 break-words">{w.name}</span>
+                  <button type="button" className={`${button} shrink-0`} disabled={busy} aria-label={`Open ${w.name}`} onClick={() => enter(w.id)}>Open</button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
 
       {run && (
@@ -216,12 +238,14 @@ export default function EraPanel({ worldId }: { worldId: string }) {
                 <button type="button" className={button} disabled={busy}
                   onClick={() => act(async () => {
                     const id = moment || run.moments.find(m => m.now)!.id;
-                    setBack(await api.returnFromEra(worldId, run.id, id, `${run.name}, ${showYear(run.moments.find(m => m.id === id)!.year)}`.slice(0, 100)));
+                    const made = await api.returnFromEra(worldId, run.id, id, `${run.name}, ${showYear(run.moments.find(m => m.id === id)!.year)}`.slice(0, 100));
+                    setBack(made);
+                    setData({ ...data, worlds: [{ id: made.world_id, name: made.name }, ...data.worlds] });
                   })}>Make that world</button>
               </div>
               {back && (
                 <div role="status" className="space-y-1">
-                  <p>{back.name} is ready. Open it from <a className="text-amber-300 underline" href="/setup">your worlds</a>.</p>
+                  <p>{back.name} is ready, and it's listed above with an Open button.</p>
                   {back.agents.map(a => <p key={a.name} className="text-xs text-gray-300">{a.name} needs this new key for {a.federation}, shown once: <code>{a.token}</code></p>)}
                 </div>
               )}
