@@ -201,7 +201,7 @@ class WorldTicker:
         self._simulate_shows(old_date, new_date)
 
         # 4. Advance storylines
-        self._advance_storylines()
+        self._safe_tick("Storylines", lambda: self._advance_storylines())
 
         # 4b. Belts that sit undefended or vacant lose a little prestige each week
         if get_day_of_week(new_date) == MONDAY:
@@ -210,10 +210,10 @@ class WorldTicker:
                 self.db, self.world.id, new_date))
 
         # 5. Economy tick
-        self._economy_tick()
+        self._safe_tick("Weekly money", lambda: self._economy_tick())
 
         # 6. Random world events
-        self._world_events(new_date)
+        self._safe_tick("Random events", lambda: self._world_events(new_date))
 
         # 7. Contract management. Deals first, so a loaned wrestler is home
         # before their contract is looked at.
@@ -225,7 +225,7 @@ class WorldTicker:
         self._safe_tick("Contract renewals", lambda: contract_renewal_service.process_renewals(
             self.db, self.world, new_date, self._log_event, self._private_event,
         ))
-        self._check_contracts(new_date)
+        self._safe_tick("Contracts", lambda: self._check_contracts(new_date))
         # 7b. Promises made in backstage talks: kept, broken, or void
         self._safe_tick("Backstage promises", lambda: backstage_talk_service.check_promises(
             self.db, self.world.id, new_date, self._private_event,
@@ -236,16 +236,16 @@ class WorldTicker:
         ))
 
         # 8. Wrestler condition recovery
-        self._recover_conditions()
+        self._safe_tick("Recovery", lambda: self._recover_conditions())
 
         # 9. Morale processing
-        self._process_morale(new_date)
+        self._safe_tick("Morale", lambda: self._process_morale(new_date))
 
         # 10. Tag team management (Tuesdays)
-        self._manage_tag_teams(new_date)
+        self._safe_tick("Tag teams", lambda: self._manage_tag_teams(new_date))
 
         # 11. Inter-federation dynamics
-        self._inter_federation_dynamics(new_date)
+        self._safe_tick("Talent market", lambda: self._inter_federation_dynamics(new_date))
 
         # 12. Weekly news generation (Sundays)
         self._generate_weekly_news(new_date)
@@ -258,7 +258,7 @@ class WorldTicker:
         self._safe_tick("Rival promoters", lambda: self._rival_tick(new_date))
 
         # 13. Wrestler lifecycle (Groups 1-6)
-        self._wrestler_lifecycle(new_date)
+        self._safe_tick("Wrestler careers", lambda: self._wrestler_lifecycle(new_date))
 
         # 13b. Character memory: last month on the 1st, last year on Jan 1
         self._safe_tick("Character memory", lambda: self._compact_memories(new_date))
@@ -1155,11 +1155,8 @@ class WorldTicker:
         """Generate weekly dirt sheet news on Sundays."""
         if get_day_of_week(game_date) != SUNDAY:
             return
-        try:
-            news_svc = _get_news_service()
-            news_svc.generate_weekly_dirt_sheet(self.db, self.world.id, game_date)
-        except Exception as e:
-            logger.error("Weekly news generation failed: %s", e, exc_info=True)
+        self._safe_tick("Weekly news", lambda: _get_news_service().generate_weekly_dirt_sheet(
+            self.db, self.world.id, game_date))
 
     # ------------------------------------------------------------------
     # Phase 13: Wrestler lifecycle (Groups 1-6)
@@ -1229,29 +1226,32 @@ class WorldTicker:
 
         # Named before the month's summary goes out, so the summary can mention it.
         from game_service import feud_of_month_service
-        try:
+
+        def _tick_feud():
             feud = feud_of_month_service.tick(self.db, self.world, game_date)
             if feud is not None:
                 self.events.append(f"Feud of the month: {feud['name']}.")
-        except Exception as e:
-            logger.warning("Feud of the month failed for world %s: %s", self.world.id, e)
+
+        self._safe_tick("Feud of the month", _tick_feud)
 
         from game_service import monthly_summary_service
-        try:
+
+        def _tick_summary():
             if monthly_summary_service.tick(self.db, self.world, game_date) is not None:
                 self.events.append("The month in wrestling is out.")
-        except Exception as e:
-            logger.warning("Monthly summary failed for world %s: %s", self.world.id, e)
+
+        self._safe_tick("Monthly summary", _tick_summary)
 
         if game_date.endswith("-12-31"):
             self._generate_year_end_summary(game_date)
             from game_service import league_season_service
-            try:
+
+            def _tick_season():
                 crowned = league_season_service.tick(self.db, self.world, game_date, self._log_event)
                 if crowned:
                     self.events.append(f"LEAGUE CHAMPION: {crowned['name']}")
-            except Exception as e:
-                logger.warning("League season failed for world %s: %s", self.world.id, e)
+
+            self._safe_tick("League season", _tick_season)
 
     def _lifecycle_weekly(self, game_date: str):
         """Thursdays: goals, locker room dynamics, mentors, conditioning."""
@@ -1343,11 +1343,19 @@ class WorldTicker:
     # ------------------------------------------------------------------
 
     def _safe_tick(self, label: str, fn):
-        """Run a tick function safely, logging errors without raising."""
+        """Run a step of the day. If it fails, undo it, tell the players, and carry on."""
+        from game_service import day_health
+
+        shown, told = len(self.events), len(self.feed)
         try:
-            fn()
+            with self.db.begin_nested():
+                fn()
         except Exception as e:
             logger.error("%s failed: %s", label, e, exc_info=True)
+            del self.events[shown:]
+            del self.feed[told:]
+            self.events.append(day_health.line(label))
+            day_health.record(self.db, self.world.id, label, e, self.world.current_game_date)
 
     def _persona_tick(self, game_date: str):
         """Persona duality processing: gimmick evolution, life events, social media."""
@@ -1411,7 +1419,7 @@ class WorldTicker:
         if day_of_week not in (WEDNESDAY, SATURDAY):
             return
 
-        try:
+        def _tick_stables():
             stable_svc = _get_stable_service()
             from models.game_models import StableDB
             stables = self.db.query(StableDB).filter_by(
@@ -1421,8 +1429,8 @@ class WorldTicker:
                 stable_svc.tick_stable_dynamics(self.db, stable, game_date, commit=False)
             if stables:
                 self.events.append(f"Faction dynamics processed for {len(stables)} stable(s)")
-        except Exception as e:
-            logger.error("Stable dynamics tick failed: %s", e, exc_info=True)
+
+        self._safe_tick("Faction dynamics", _tick_stables)
 
     def _manager_tick(self, game_date: str):
         """Track manager effectiveness and bond evolution.
@@ -1433,7 +1441,7 @@ class WorldTicker:
         if get_day_of_week(game_date) != THURSDAY:
             return
 
-        try:
+        def _tick_managers():
             from models.game_models import ManagerClientDB
             bonds = self.db.query(ManagerClientDB).filter_by(
                 world_id=self.world.id, is_active=True
@@ -1448,8 +1456,8 @@ class WorldTicker:
                     bond.heat_bonus = min(20, bond.heat_bonus + 1)
             if bonds:
                 self.events.append(f"Manager bonds updated for {len(bonds)} pairing(s)")
-        except Exception as e:
-            logger.error("Manager tick failed: %s", e, exc_info=True)
+
+        self._safe_tick("Managers", _tick_managers)
 
     # ------------------------------------------------------------------
     # Phase 17: Character agency — LLM-driven wrestler decisions
@@ -1463,7 +1471,7 @@ class WorldTicker:
         and generate in-character content. When the LLM is off for this world,
         template-based fallbacks drive the same mechanical effects.
         """
-        try:
+        def _tick_requests():
             from game_service import career_asks, intent_service
             for ask in career_asks.tick(self.db, self.world, game_date):
                 self._private_event(
@@ -1477,23 +1485,23 @@ class WorldTicker:
                     intent_service.describe(self.db, intent),
                     federation_ids=[intent.federation_id], wrestler_ids=[intent.wrestler_id],
                 )
-        except Exception as e:
-            logger.error("Intent expiry failed: %s", e, exc_info=True)
-        try:
+
+        def _tick_promo_battles():
             from game_service import promo_battle_service
             for battle in promo_battle_service.expire_battles(self.db, self.world):
                 self.events.append(f"[PROMO] {battle.verdict}")
-        except Exception as e:
-            logger.error("Promo battle expiry failed: %s", e, exc_info=True)
-        try:
+
+        def _tick_agency():
             from game_service.character_agent import tick_character_agency
             agent_events = tick_character_agency(
                 self.db, self.world.id, game_date,
             )
             for evt in agent_events:
                 self.events.append(f"[CHARACTER] {evt}")
-        except Exception as e:
-            logger.error("Character agency tick failed: %s", e, exc_info=True)
+
+        self._safe_tick("Locker Room requests", _tick_requests)
+        self._safe_tick("Promo battles", _tick_promo_battles)
+        self._safe_tick("Wrestlers' own moves", _tick_agency)
 
     # ------------------------------------------------------------------
     # LLM budget management

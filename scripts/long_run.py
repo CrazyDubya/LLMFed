@@ -23,11 +23,12 @@ os.environ.pop("LLMFED_USE_LLM", None)
 from sqlalchemy import create_engine, func
 from sqlalchemy.orm import sessionmaker
 
+from game_service import day_health
 from game_service.world_service import create_world
 from game_service.world_ticker import WorldTicker
 from models.db_models import Base
 from models.game_models import (
-    ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB,
+    ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, WorldStateDB,
 )
 
 SAMPLE_DAYS = 28
@@ -40,6 +41,7 @@ LIMITS = {
     "broke_promotions": (0, 0.5),       # share of promotions under $0
     "signed_share": (0.4, 1.0),
     "match_rating_mean": (1.5, 4.5),
+    "failed_steps": (0, 0),             # parts of a day that broke (game_service.day_health)
 }
 
 
@@ -56,6 +58,7 @@ def sample(db, world) -> dict:
         ChampionshipDB.world_id == world.id).scalar() or 0
     matches, rating = db.query(func.count(MatchDB.id), func.avg(MatchDB.match_rating)).filter(
         MatchDB.world_id == world.id, MatchDB.is_completed).one()
+    problems = db.query(WorldStateDB).filter_by(world_id=world.id, key=day_health.STATE_KEY).first()
     pops = [w.popularity or 0 for w in wrestlers] or [0]
     morale = [w.morale or 0 for w in wrestlers] or [0]
     n = max(1, len(wrestlers))
@@ -74,6 +77,7 @@ def sample(db, world) -> dict:
         "title_reigns": reigns,
         "matches": matches,
         "match_rating_mean": round(rating or 0, 2),
+        "failed_steps": len(problems.value) if problems else 0,
     }
 
 

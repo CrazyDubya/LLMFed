@@ -10,7 +10,8 @@ each line pointing at the screen where the promoter acts on it:
 - promises from backstage talks coming due;
 - promo battles where one of your wrestlers has been called out;
 - Locker Room requests waiting for an answer;
-- the next show, when nothing is booked on it yet.
+- the next show, when nothing is booked on it yet;
+- parts of a recent day that failed to run.
 
 Only the promotion's own records go in, so nothing here comes from a rival's
 plans. Items come back soonest first; ones with no date go last.
@@ -139,6 +140,16 @@ def _next_show(db: Session, world_id: str, fed_id: str, today: str) -> List[Dict
     return [_item("next_show", f"{show.name} on {show.game_date} has nothing booked yet.", "shows", show.game_date)]
 
 
+def _problems(db: Session, world: WorldDB) -> List[Dict[str, Any]]:
+    """Parts of a day that failed this week, so a missing scoop or payday isn't a mystery."""
+    from game_service import day_health
+    return [
+        _item("day_problem", f"Part of the day didn't run on {p['date']}: {p['step'].lower()}."
+              + (f" It has failed {p['times']} times this week." if p["times"] > 1 else ""), "dashboard")
+        for p in day_health.recent(db, world)
+    ]
+
+
 def build(db: Session, world: WorldDB, player: PlayerDB) -> Dict[str, Any]:
     """The decisions waiting on this player's promotion, soonest first."""
     fed_id = player.federation_id
@@ -147,7 +158,7 @@ def build(db: Session, world: WorldDB, player: PlayerDB) -> Dict[str, Any]:
     today = world.current_game_date
     dated, undated = [], []
     for item in (
-        _renewals(db, world.id, fed_id) + _deals(db, world.id, fed_id) + _promises(db, world.id, fed_id, today)
+        _problems(db, world) + _renewals(db, world.id, fed_id) + _deals(db, world.id, fed_id) + _promises(db, world.id, fed_id, today)
         + _next_show(db, world.id, fed_id, today) + _incidents(db, world.id, fed_id)
         + _promo_battles(db, world.id, fed_id) + _requests(db, world.id, fed_id)
     ):
