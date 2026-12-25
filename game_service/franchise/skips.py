@@ -235,7 +235,7 @@ def finish(db: Session, skip_id: str, job_status: str, note: Optional[str]) -> N
         _write_chapter(db, world, skip, world.current_game_date)
     skip.status = "done" if left(skip) == 0 else "failed" if job_status == "failed" else "stopped"
     skip.stop_reason = note or {"done": None, "failed": "Something went wrong partway. The days before it were kept.",
-                                "stopped": "Someone stopped it."}[skip.status]
+                                "stopped": "It was stopped by hand."}[skip.status]
     skip.finished_at = datetime.now(timezone.utc)
     for player in catch_up.seats(db, world.id):
         row = guidance_service.row(db, player.federation_id)

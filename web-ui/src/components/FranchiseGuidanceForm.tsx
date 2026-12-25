@@ -21,8 +21,9 @@ const LIMITS: { key: 'cash_floor' | 'payroll_max' | 'salary_max' | 'roster_min' 
   { key: 'salary_max', label: 'Most for one wrestler a week ($)' }, { key: 'roster_min', label: 'Smallest roster' },
   { key: 'roster_max', label: 'Largest roster' },
 ];
-const field = 'rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm text-gray-100';
+const field = 'max-w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm text-gray-100';
 const button = 'rounded border border-gray-700 px-3 py-1 text-xs text-gray-200 hover:border-amber-500 disabled:opacity-40';
+const chosen = 'rounded border border-amber-500 bg-amber-900 px-3 py-1 text-xs font-semibold text-amber-100 disabled:opacity-40';
 
 /** How the franchise should think: when it runs itself, what matters, its limits, its people, and what it asks first. */
 export default function FranchiseGuidanceForm({ desk, busy, act, federationId }: FranchisePartProps) {
@@ -49,7 +50,7 @@ export default function FranchiseGuidanceForm({ desk, busy, act, federationId }:
         <div className="flex flex-wrap gap-2">
           {MODES.map(m => (
             <button key={m.key} type="button" aria-pressed={desk.mode === m.key} disabled={busy}
-              className={`${button} ${desk.mode === m.key ? 'border-amber-500 text-amber-200' : ''}`}
+              className={desk.mode === m.key ? chosen : button}
               onClick={() => act(() => api.setFranchiseGuidance(federationId, { mode: m.key }))}>
               {m.label}
             </button>
@@ -64,14 +65,14 @@ export default function FranchiseGuidanceForm({ desk, busy, act, federationId }:
           {desk.factors.map(f => (
             <label key={f} className="flex items-center gap-3 text-sm text-gray-200">
               <span className="w-28 shrink-0">{FACTORS[f] ?? f}</span>
-              <input type="range" min={0} max={10} step={1} value={draft.priorities[f] ?? 5} className="min-w-0 flex-1"
+              <input type="range" min={0} max={10} step={1} value={draft.priorities[f] ?? 5} className="min-w-0 flex-1 accent-amber-500"
                 onChange={e => change({ priorities: { ...draft.priorities, [f]: Number(e.target.value) } })} />
               <span className="w-5 text-right text-xs text-gray-400">{draft.priorities[f] ?? 5}</span>
             </label>
           ))}
           <label className="flex items-center gap-3 text-sm text-gray-200">
             <span className="w-28 shrink-0">Boldness</span>
-            <input type="range" min={0} max={10} step={1} value={draft.boldness} className="min-w-0 flex-1"
+            <input type="range" min={0} max={10} step={1} value={draft.boldness} className="min-w-0 flex-1 accent-amber-500"
               onChange={e => change({ boldness: Number(e.target.value) })} />
             <span className="w-5 text-right text-xs text-gray-400">{draft.boldness}</span>
           </label>
