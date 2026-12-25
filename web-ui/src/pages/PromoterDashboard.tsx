@@ -55,6 +55,7 @@ const BakeOffPanel = lazy(() => import('../components/BakeOffPanel'));
 const LooseEndsPanel = lazy(() => import('../components/LooseEndsPanel'));
 const PersonaPanel = lazy(() => import('../components/PersonaPanel'));
 const PactsPanel = lazy(() => import('../components/PactsPanel'));
+const ShowScoutPanel = lazy(() => import('../components/ShowScoutPanel'));
 const GhostPanel = lazy(() => import('../components/GhostPanel'));
 const RatingsHistoryPanel = lazy(() => import('../components/RatingsHistoryPanel'));
 const FinancialStatementsPanel = lazy(() => import('../components/FinancialStatementsPanel'));
@@ -819,6 +820,7 @@ export default function PromoterDashboard() {
               <Boundary name="bot seats"><BotSeatsPanel worldId={worldId} /></Boundary>
               {federationId && <Boundary name="your persona"><PersonaPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
               {federationId && <Boundary name="bets"><PactsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
+              {federationId && <Boundary name="show scouts"><ShowScoutPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
               <Boundary name="rivals"><RivalsPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
               <Boundary name="promotion war"><PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
               <Boundary name="live feed"><LiveFeed events={eventLog} connected={wsConnected} /></Boundary>

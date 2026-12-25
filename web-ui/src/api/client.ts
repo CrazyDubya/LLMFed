@@ -2210,6 +2210,17 @@ export interface ManagerOffer {
   manager_id: string; name: string; cut: number; date: string; mic_skill: number; charisma: number; standing: number;
 }
 
+export interface ScoutTrip {
+  status: 'out' | 'back' | 'spotted' | 'nothing'; show_id: string; show: string; date: string; rival: string; who: string;
+  lines?: string[]; names?: { id: string; name: string; why: string }[];
+}
+
+export interface ShowScouts {
+  cost: number; out: ScoutTrip | null; reports: ScoutTrip[];
+  shows: { show_id: string; name: string; promotion: string; date: string }[];
+  people: { wrestler_id: string; name: string; hears: number; spotted: number }[];
+}
+
 export type ManagerMove = { text: string; reason?: string; me: MyManager };
 
 export interface WrestlerGoal {
@@ -3553,6 +3564,13 @@ export const api = {
 
   revoiceMatch: (showId: string, matchId: string) =>
     request<RevoiceView>(`/shows/${encodeURIComponent(showId)}/revoice/${encodeURIComponent(matchId)}`, { method: 'POST' }),
+
+  getShowScouts: (federationId: string, signal?: AbortSignal) =>
+    request<ShowScouts>(`/federations/${encodeURIComponent(federationId)}/show-scouts`, { signal }),
+
+  sendShowScout: (federationId: string, showId: string, wrestlerId: string) =>
+    request<ShowScouts>(`/federations/${encodeURIComponent(federationId)}/show-scouts`,
+      { method: 'POST', body: JSON.stringify({ show_id: showId, wrestler_id: wrestlerId }) }),
 
   getMyManager: (worldId: string, signal?: AbortSignal) =>
     request<MyManager>(`/worlds/${encodeURIComponent(worldId)}/my-manager`, { signal }),
