@@ -356,12 +356,13 @@ def _stage_world(db: Session, name: str, description: str = None,
                  is_multiplayer: bool = False, max_players: int = 1,
                  world_config: dict = None, host_user_id: str = None,
                  premise: str = None, scenario: str = None, history_years: int = 0) -> WorldDB:
-    from game_service import history_service, scenario_service
+    from game_service import history_service, scenario_service, seat_roster_service
 
     config = dict(world_config or {})
     config.pop("blueprint", None)
     config.pop(scenario_service.CONFIG_KEY, None)  # set only by the server
     config.pop(history_service.CONFIG_KEY, None)
+    seat_roster_service.clean(config, is_multiplayer)
     if history_years not in history_service.HISTORY_CHOICES:
         raise ValueError("History runs 0, 10, 20 or 30 years.")
     picked = scenario_service.get(scenario) if scenario else None
@@ -665,8 +666,11 @@ def stage_player(db: Session, user_id: str, world_id: str, player_type: str,
     )
 
     if player_type == "promoter":
+        from game_service import seat_roster_service
+
         fed = _create_player_federation(db, world_id, kwargs)
         player.federation_id = fed.id
+        seat_roster_service.stock(db, world, fed)
     elif player_type == "wrestler":
         wrestler = _create_player_wrestler(db, world, kwargs)
         player.wrestler_id = wrestler.id
