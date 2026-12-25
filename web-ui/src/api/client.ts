@@ -552,6 +552,9 @@ export interface OwnerTarget {
   last_quarter: number | null;
   actual: number | null;
   met: boolean | null;
+  pays: number;
+  harder: boolean;
+  could_be?: number | null;
 }
 
 export interface OwnerTargets {
@@ -565,6 +568,8 @@ export interface OwnerTargets {
     shows: number;
     targets: OwnerTarget[];
     bonus_per_target: number;
+    dropped: string | null;
+    can_argue: boolean;
   } | null;
   history: { quarter: string; verdict: string | null; reward: number | null; met: number; total: number }[];
 }
@@ -3356,6 +3361,10 @@ export const api = {
 
   getOwnerTargets: (federationId: string, signal?: AbortSignal) =>
     request<OwnerTargets>(`/federations/${encodeURIComponent(federationId)}/owner-targets`, { signal }),
+
+  argueOwnerTarget: (federationId: string, harder: OwnerTarget['key'], tradeAway?: OwnerTarget['key']) =>
+    request<OwnerTargets>(`/federations/${encodeURIComponent(federationId)}/owner-targets/argue`,
+      { method: 'POST', body: JSON.stringify({ harder, trade_away: tradeAway }) }),
 
   getShowForecast: (showId: string, signal?: AbortSignal) =>
     request<CardForecast>(`/shows/${encodeURIComponent(showId)}/forecast`, { signal }),
