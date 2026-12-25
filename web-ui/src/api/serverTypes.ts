@@ -90,6 +90,11 @@ export interface AnswersRequest {
   answers?: Record<string, string>;
 }
 
+export interface Argument {
+  harder: 'rating' | 'fill' | 'money';
+  trade_away?: 'rating' | 'fill' | 'money' | null;
+}
+
 export interface AssignRequest {
   brand_id: string;
 }
