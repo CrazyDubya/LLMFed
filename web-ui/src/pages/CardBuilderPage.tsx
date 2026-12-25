@@ -845,6 +845,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             {/* Finish Type */}
             <div>
               <label htmlFor="segment-planned-finish" className="block text-sm text-gray-400 mb-1">Planned Finish</label>
+              {isTitleMatch && ['count_out', 'disqualification'].includes(plannedFinish) && (
+                <p className="mb-1 text-xs text-amber-300">The champion keeps the belt on a count-out or disqualification, even if they lose.</p>
+              )}
               <select id="segment-planned-finish"
                 value={allowedFinishes.includes(plannedFinish) ? plannedFinish : allowedFinishes[0]}
                 onChange={e => setPlannedFinish(e.target.value)}
