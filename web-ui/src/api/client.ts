@@ -1937,6 +1937,7 @@ export interface FederationAudience {
     audience_impact: {
       merch_revenue: number;
       segments: Record<string, { population_delta: number; satisfaction_delta: number }>;
+      noticed?: string[];
     } | null;
   }[];
   next_cursor: string | null;

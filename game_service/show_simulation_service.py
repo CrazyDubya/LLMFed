@@ -409,12 +409,13 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
             from game_service import fan_service
             fan_base = fan_service.fan_base_from_json(fed.fan_base_snapshot)
             avg_quality = sum(match_ratings) / len(match_ratings) if match_ratings else 2.5
+            from game_service import show_reaction_service
+            noticed = show_reaction_service.read(
+                db, show, segments, title_changes=len(title_changes), turns=len(alignment_turns))
             impact = fan_service.process_show_impact(fan_base, {
                 "match_quality": avg_quality,
-                "storyline_quality": 50,
                 "star_power": card_draw,
-                "spectacle": 70 if show.show_type == "ppv" else 40,
-                "surprise": 30,
+                **{k: noticed[k] for k in ("storyline_quality", "spectacle", "surprise")},
             })
             fed.fan_base_snapshot = fan_service.fan_base_to_json(fan_base)
             merch = impact["merch_revenue_this_show"]
@@ -428,6 +429,7 @@ def _finish_show(db, show, world, segments, match_ratings, log_event, title_chan
             show.audience_impact = {
                 "merch_revenue": merch,
                 "merch_paid_to_talent": paid,
+                "noticed": noticed["reasons"],
                 "segments": {
                     name: {
                         "population_delta": change["population_delta"],
