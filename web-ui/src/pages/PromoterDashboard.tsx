@@ -43,6 +43,7 @@ const LeaguePanel = lazy(() => import('../components/LeaguePanel'));
 const BotSeatsPanel = lazy(() => import('../components/BotSeatsPanel'));
 const CampaignPanel = lazy(() => import('../components/CampaignPanel'));
 const ScenarioPanel = lazy(() => import('../components/ScenarioPanel'));
+const FantasyPanel = lazy(() => import('../components/FantasyPanel'));
 const PickemPanel = lazy(() => import('../components/PickemPanel'));
 const LiveShowPanel = lazy(() => import('../components/LiveShowPanel'));
 const SeasonPanel = lazy(() => import('../components/SeasonPanel'));
@@ -831,6 +832,7 @@ export default function PromoterDashboard() {
               <Boundary name="scenario"><ScenarioPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
               <Boundary name="the live show"><LiveShowPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
               <Boundary name="the pick'em"><PickemPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+              <Boundary name="fantasy teams"><FantasyPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
               <Boundary name="season"><SeasonPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
               <Boundary name="history"><HistoryPanel worldId={worldId} /></Boundary>
               <Boundary name="multiplayer"><MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={setTurn} /></Boundary>

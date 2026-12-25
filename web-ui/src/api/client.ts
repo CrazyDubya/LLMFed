@@ -1114,6 +1114,14 @@ export interface LiveAudible {
   for_wrestler_id?: string;
 }
 
+export interface Fantasy {
+  year: string; size: number; cap: number; drafted: boolean; can_pick: boolean; next_swap: string | null;
+  board: { name: string; points: number; you: boolean; pundit: boolean; picks: { id: string; name: string; points: number; left: string | null; price: number }[] }[];
+  champions: { year: string; name: string; points: number }[];
+  choices: { id: string; name: string; price: number; promotion: string; hurt: boolean }[];
+  scoring: { win: number; appearance: number; classic: number; title: number };
+}
+
 interface NamePrice { wrestler_id: string; name: string; price: number }
 export interface NameRights {
   days: number;
@@ -3789,6 +3797,15 @@ export const api = {
 
   getMotion: (worldId: string, year?: string, signal?: AbortSignal) =>
     request<Motion>(`/worlds/${encodeURIComponent(worldId)}/motion${year ? `?year=${year}` : ''}`, { signal }),
+
+  getFantasy: (worldId: string, signal?: AbortSignal) =>
+    request<Fantasy>(`/worlds/${encodeURIComponent(worldId)}/fantasy`, { signal }),
+
+  draftFantasy: (worldId: string, wrestlerIds: string[], name: string) =>
+    request<Fantasy>(`/worlds/${encodeURIComponent(worldId)}/fantasy`, { method: 'PUT', body: JSON.stringify({ wrestler_ids: wrestlerIds, name }) }),
+
+  swapFantasy: (worldId: string, out: string, into: string) =>
+    request<Fantasy>(`/worlds/${encodeURIComponent(worldId)}/fantasy/swap`, { method: 'POST', body: JSON.stringify({ out, into }) }),
 
   getNameRights: (fedId: string, signal?: AbortSignal) =>
     request<NameRights>(`/federations/${encodeURIComponent(fedId)}/name-rights`, { signal }),

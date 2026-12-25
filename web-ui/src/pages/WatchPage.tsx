@@ -5,6 +5,7 @@ import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { Boundary } from '../components/ui';
 import PromotionWarPanel from '../components/PromotionWarPanel';
+import FantasyPanel from '../components/FantasyPanel';
 import PickemPanel from '../components/PickemPanel';
 import LiveShowPanel from '../components/LiveShowPanel';
 import SeasonPanel from '../components/SeasonPanel';
@@ -181,6 +182,7 @@ export default function WatchPage() {
           <div className="space-y-4">
             <Boundary name="the live show"><LiveShowPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
             <Boundary name="the pick'em"><PickemPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
+            <Boundary name="fantasy teams"><FantasyPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
             <Boundary name="season"><SeasonPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
             <Boundary name="contest"><ContestPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
             <Boundary name="year in motion"><YearInMotion worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
