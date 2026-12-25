@@ -19,6 +19,7 @@ from __future__ import annotations
 import random
 from typing import Any, Dict, List, Optional
 
+from game_service.eras import wishes
 from game_service.eras.state import STYLES, Era, State
 from game_service.franchise.deciding import Option
 
@@ -185,6 +186,7 @@ def turning(x: Any, trouble: str) -> Optional[Dict[str, Any]]:
         who.setdefault(picked.key, []).append(h.id)
     won = max(votes, key=lambda k: (votes[k], k))
     s.pressure[trouble] = 55.0 if won == "wait" else 0.0
+    wishes.note(s, trouble, x.year, None if won == "wait" else rows[int(won)])
     if won == "wait":
         x.say(f"{TROUBLES[trouble]} The houses met and did nothing.", 3)
         return None

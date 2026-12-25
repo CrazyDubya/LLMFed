@@ -20,7 +20,7 @@ import random
 from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from game_service import name_pool
-from game_service.eras import laws, legends, lives, season, shocks, succession
+from game_service.eras import laws, legends, lives, season, shocks, succession, wishes
 from game_service.eras.state import (
     CULTURES, STYLES, Era, House, Owner, State, Title, copy_into, default_guidance, from_dict, to_dict,
 )
@@ -337,12 +337,14 @@ def run(state: State, seasons: int, *, detail_from: Optional[int] = None,
             again = from_dict(watch["before"])
             again.banned[watch["law"]["key"]] = watch["year"] + BAN
             again.totals["undone"] = again.totals.get("undone", 0) + 1
+            wishes.undone(again, watch, problem)
             copy_into(state, again)
             yield {"kind": "undo", "year": watch["year"], "law": watch["law"]["name"], "why": problem}
         else:
             state.mended = [m for m in state.mended if m[0] > year - GENERATION] + [[year, problem]]
             if sum(1 for m in state.mended if m[1] == problem) >= GIVE_UP:
                 if state.refounded is not None and year - state.refounded < 4 * GENERATION:
+                    wishes.stuck(state, year, problem)
                     raise Stuck(year, problem, GIVE_UP)
                 state.refounded, state.mended = year, []
                 yield {"kind": "era", "year": year, **laws.refounding(state, year)}

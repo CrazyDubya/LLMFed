@@ -27,6 +27,7 @@ const run = (part: Partial<EraRunView> = {}): EraRunView => ({
   era: { name: 'The Age of Vows', began: 2026, rules: [{ key: 'danger', means: 'how much the ring is allowed to hurt', value: 0.6, low: 0, high: 1, first: 0.35 }],
     laws: [{ name: 'The Clean Mat', year: 2050, by: 'Ann Pro', why: 'Too many careers were ending on stretchers.', share: 0.6, changes: { danger: -0.3 }, kind: null, times: 1 }] },
   records: { match: { rating: 4.9, what: 'Bo beat Cy', house: 'Ann Pro', year: 2040 } }, books: [], totals: {},
+  wishes: [{ title: 'Something nobody has seen', why: 'It keeps coming back.', could: 'New match kinds.', year: 2090, first: 2060, times: 2, tried: [{ year: 2060, did: 'made The Honest Contest' }], request: 'Something nobody has seen\n\nFrom Ours' }],
   legends: [{ id: 3, name: 'Bo', year: 2060, tale: 'They say Bo held every belt there was.', true: { house: 'Ann Pro', reigns: 2, wins: 40, debut: 2030, retired: 2060 } }],
   moments: [{ id: 'm0', year: 2026, label: 'Where it began', now: false }, { id: 'm1', year: 2026, label: 'Now', now: true }], pages: {}, ...part,
 });
@@ -93,6 +94,13 @@ it('reads the history and comes back with new keys for the agents', async () => 
   expect(screen.getByText(/won 2 titles/)).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: 'Laws and records' }));
   expect(screen.getByText(/more than at the start/)).toBeDefined();
+  const write = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: write } });
+  fireEvent.click(screen.getByRole('button', { name: 'Wishes' }));
+  expect(screen.getByText(/asked 2 times/)).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Copy as a request' }));
+  expect(await screen.findByRole('button', { name: 'Copied' })).toBeDefined();
+  expect(write).toHaveBeenCalledWith(expect.stringContaining('From Ours'));
   fireEvent.click(screen.getByRole('button', { name: 'Make that world' }));
   const status = await screen.findByRole('status');
   expect(within(status).getByText(/Robo needs this new key/).textContent).toContain('key-1');

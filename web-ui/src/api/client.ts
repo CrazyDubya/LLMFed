@@ -759,6 +759,8 @@ export interface EraRunView extends EraRunBrief {
   books: { name: string; kind: string; began: number; count: number; last: { year: number; house: string; who: string | null }[] }[];
   totals: Record<string, number>;
   legends: { id: number; name: string; year: number; tale: string; true: { house: string; reigns: number; wins: number; debut: number; retired: number } }[];
+  /** What this world needs that its own rules can't give it. Words for a person to read, never code. */
+  wishes: { title: string; why: string; could: string; year: number; first: number; times: number; tried: { year: number; did: string }[]; request: string }[];
   moments: { id: string; year: number; label: string; now: boolean }[];
   pages: Record<string, number>;
 }

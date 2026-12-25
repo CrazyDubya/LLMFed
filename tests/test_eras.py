@@ -5,7 +5,7 @@ import random
 
 import pytest
 
-from game_service.eras import engine, laws, legends, lives, season, shocks, succession
+from game_service.eras import engine, laws, legends, lives, season, shocks, succession, wishes
 from game_service.eras.state import from_dict, to_dict
 from game_service.franchise.deciding import FACTORS
 
@@ -125,6 +125,7 @@ def test_a_law_that_breaks_the_world_is_undone(monkeypatch):
     assert len(undone) == 1 and undone[0]["why"] == "The rosters emptied."
     assert broken and list(state.banned) == [broken[0]]
     assert state.totals["undone"] == 1
+    assert any(w["title"].startswith("A way for") for w in state.wishes)
     # The seasons since were played again, without it.
     years = [p["year"] for p in _pages(pages, "season")]
     assert years.count(undone[0]["year"]) == 2 and years[-1] == 160
@@ -313,3 +314,24 @@ def test_a_legend_drifts_but_the_truth_is_kept(long_run):
     assert any(row["told"]["reigns"] > row["true"]["reigns"] for row in state.legends)
     assert any(row["told"]["house"] != row["true"]["house"] for row in state.legends)
     assert len({legends.tell(row, state.year) for row in state.legends}) > 3
+
+
+# -- wishes -------------------------------------------------------------------
+
+def test_trouble_that_laws_do_not_cure_becomes_a_wish(long_run):
+    state, _ = long_run
+    assert state.wishes
+    wish = state.wishes[0]
+    assert len(wish["tried"]) == wishes.ENOUGH and wish["title"] in {t for t, _could in wishes.MISSING.values()}
+    text = wishes.request(wish, "Ours")
+    assert wish["title"] in text and "draft for a person to read" in text and "{" not in text
+
+
+def test_the_same_wish_grows_instead_of_repeating():
+    state = engine.new_world(1)
+    for year in range(1, 2 * wishes.ENOUGH + 1):
+        wishes.note(state, "boredom", year, None)
+    assert len(state.wishes) == 1 and state.wishes[0]["times"] == 2 and state.wishes[0]["year"] == 2 * wishes.ENOUGH
+    assert state.tried["boredom"] == []
+    wishes.stuck(state, 99, "The audience was gone.")
+    assert [w["title"] for w in state.wishes][-1] == "This world can't go on"

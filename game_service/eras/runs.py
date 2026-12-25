@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from game_service.eras import bridge, engine, laws, legends, lives, succession, work
+from game_service.eras import bridge, engine, laws, legends, lives, succession, wishes, work
 from game_service.eras.state import State, from_dict, say_year, to_dict
 from models.core_models import PlayerDB, UserDB, WorldDB
 from models.era_models import EraMomentDB, EraPageDB, EraRunDB
@@ -261,7 +261,7 @@ def view(db: Session, run: EraRunDB, user_id: str) -> Dict[str, Any]:
         "era": {"name": era.name, "began": era.began, "laws": [law_view(law) for law in reversed(era.laws)],
                 "rules": [{"key": k, "means": r[3], "value": era.rules[k], "low": r[0], "high": r[1], "first": r[2]} for k, r in laws.RULES.items()]},
         "records": state.records, "books": [{"name": k, **v} for k, v in state.kinds.items()], "totals": state.totals,
-        "banned": len(state.banned),
+        "banned": len(state.banned), "wishes": [w | {"request": wishes.request(w, run.name)} for w in reversed(state.wishes)],
         "legends": [{"id": r["id"], "name": r["name"], "year": r["year"], "tale": legends.tell(r, state.year), "true": r["true"]}
                     for r in sorted(state.legends, key=lambda r: (-r["worth"], r["id"]))[:24]],
         "moments": [{"id": m.id, "year": m.year, "label": m.label, "now": bool(m.is_now)} for m in db.query(
