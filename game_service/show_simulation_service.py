@@ -232,6 +232,8 @@ def run_segment(
             )
             if scratched:
                 state["scratched_match_ids"] = [*scratched_match_ids, seg.id]
+            from game_service import trouble_service
+            trouble_service.settle(db, seg, state, ratings, len(ratings) > len(state["ratings"]))
             state["momentum"] = momentum
             state["ratings"] = ratings
             match = db.get(MatchDB, seg.match_id)

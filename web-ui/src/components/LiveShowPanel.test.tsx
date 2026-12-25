@@ -83,3 +83,26 @@ it('changes the running order and stretches a match', async () => {
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Give them more time' })).toBeNull());
   expect(screen.queryByRole('button', { name: 'Run the one after next first' })).toBeNull();
 });
+
+it('stops for the promoter when something goes wrong', async () => {
+  const trouble = {
+    kind: 'lights' as const, line: 'The lights have gone out.', answer: null, result: null, segment_id: 'g2',
+    options: [{ key: 'wait', label: 'Wait for the power', detail: 'Free, but the crowd goes cold.' }],
+  };
+  vi.spyOn(api, 'getLiveTonight').mockResolvedValue({
+    shows: [{ show_id: 's1', name: 'Fight Night', game_date: '2026-03-02', status: 'live', yours: true }],
+  });
+  vi.spyOn(api, 'getLiveShow').mockResolvedValue({ ...base, trouble });
+  const answer = vi.spyOn(api, 'answerTrouble').mockResolvedValue({
+    ...base, trouble: { ...trouble, answer: 'wait', result: 'Twenty minutes in the dark.' },
+  });
+  render(<LiveShowPanel worldId="w1" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'LIVE · Fight Night' }));
+  const run = await screen.findByRole('button', { name: 'Run next segment' });
+  expect((run as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.queryByText(/Call an audible/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Wait for the power/ }));
+  await waitFor(() => expect(answer).toHaveBeenCalledWith('w1', 's1', 'wait'));
+  expect(await screen.findByText('The lights have gone out. Twenty minutes in the dark.')).toBeTruthy();
+  expect((run as HTMLButtonElement).disabled).toBe(false);
+});
