@@ -568,12 +568,14 @@ export interface OwnerTargets {
   history: { quarter: string; verdict: string | null; reward: number | null; met: number; total: number }[];
 }
 
-export type MatchStakes = 'loser_leaves_town' | 'career' | 'hair';
+export type MatchStakes = 'loser_leaves_town' | 'career' | 'hair' | 'team_split' | 'stable_disbands';
 
 export const STAKES_LABELS: Record<MatchStakes, string> = {
   loser_leaves_town: 'Loser leaves town (out for 30 days, titles vacated)',
   career: 'Career vs career (the loser retires)',
   hair: 'Hair vs hair (the loser is shaved, losing popularity and morale)',
+  team_split: 'Losing team splits (regular teams, a year apart)',
+  stable_disbands: 'Losing stable disbands (a stable on each side)',
 };
 
 export interface ForecastRange {

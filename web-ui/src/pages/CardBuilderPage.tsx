@@ -16,6 +16,7 @@ import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
 import { formatSlot, matchFormatLabel } from '../utils/showSlots';
+import { stakesFor } from '../utils/stakes';
 import { formatSurprise, surpriseLeakNote, type SurpriseDetails } from '../utils/surprise';
 import { Skeleton } from '../components/ui';
 
@@ -208,6 +209,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [runInHelps, setRunInHelps] = useState('');
   // Stakes need a one-on-one match: exactly two wrestlers on opposite sides.
   const stakesAllowed = selectedWrestlers.length === 2 && maxCount === 2 && activeMatchType !== 'tag_team';
+  // Teams and stables can put themselves on the line when the match has two sides.
+  const stakesOpen = stakesFor(activeMatchType, selectedWrestlers.length, stakesAllowed);
+  const chosenStakes = stakes && stakesOpen.includes(stakes) ? stakes : '';
   const [isTitleMatch, setIsTitleMatch] = useState(false);
   const [selectedChampionship, setSelectedChampionship] = useState('');
   const missingChampionship = isTitleMatch && !championships.some(c => c.id === selectedChampionship);
@@ -377,7 +381,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         planned_winner_id: plannedWinner || undefined,
         planned_finish: allowedFinishes.includes(plannedFinish) ? plannedFinish : allowedFinishes[0],
         stipulation: stipulation || undefined,
-        stakes: stakesAllowed && stakes ? stakes : undefined,
+        stakes: chosenStakes || undefined,
         interference: stakesAllowed && runInHelper && selectedWrestlers.includes(runInHelps)
           ? { helper_id: runInHelper, helps_id: runInHelps } : undefined,
         planned_duration_minutes: matchMinutes ?? undefined,
@@ -891,14 +895,14 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             </div>
 
             {/* Stakes */}
-            {stakesAllowed && (
+            {stakesOpen.length > 0 && (
               <div>
                 <label htmlFor="segment-stakes" className="block text-sm text-gray-400 mb-1">Stakes (optional)</label>
-                <select id="segment-stakes" value={stakes}
+                <select id="segment-stakes" value={chosenStakes}
                   onChange={e => setStakes(e.target.value as MatchStakes | '')}
                   className="w-full bg-surface border border-gray-700 rounded p-2 text-white text-sm">
                   <option value="">Nothing on the line</option>
-                  {(Object.keys(STAKES_LABELS) as MatchStakes[]).map(k => (
+                  {stakesOpen.map(k => (
                     <option key={k} value={k}>{STAKES_LABELS[k]}</option>
                   ))}
                 </select>

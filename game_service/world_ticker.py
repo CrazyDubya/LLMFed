@@ -1112,8 +1112,12 @@ class WorldTicker:
             WrestlerRelationshipDB.chemistry_score >= 3.5,
         ).order_by(WrestlerRelationshipDB.chemistry_score.desc()).all()
 
+        from game_service import stakes_service
+        apart = stakes_service.split_until(self.db, self.world.id, game_date)
         for rel in relationships:
             if rel.wrestler1_id in teamed_ids or rel.wrestler2_id in teamed_ids:
+                continue
+            if "|".join(sorted((rel.wrestler1_id, rel.wrestler2_id))) in apart:
                 continue
             if rel.wrestler1_id not in wrestler_ids or rel.wrestler2_id not in wrestler_ids:
                 continue

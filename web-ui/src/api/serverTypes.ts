@@ -672,7 +672,7 @@ export interface MatchBooking {
   planned_duration_minutes?: number;
   segment_position?: number | null;
   slot_id?: string | null;
-  stakes?: 'loser_leaves_town' | 'career' | 'hair' | null;
+  stakes?: 'loser_leaves_town' | 'career' | 'hair' | 'team_split' | 'stable_disbands' | null;
   interference?: InterferenceBooking | null;
   unify_championship_id?: string | null;
   kickoff?: boolean;

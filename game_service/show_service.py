@@ -460,8 +460,9 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
     missing = [wid for wid in wrestler_ids if wid not in wrestlers]
     if missing:
         raise ValueError(f"Wrestlers not found in this world: {', '.join(missing)}")
-    from game_service import brand_service, briefcase_service, divisions, incident_service
+    from game_service import brand_service, briefcase_service, divisions, incident_service, stakes_service
     brand_service.check_booking(db, show, wrestler_ids)
+    stakes_service.check_sides(db, world_id, show.game_date, wrestler_ids, teams)
     incident_service.check_booking(db, show.federation_id, wrestler_ids)
     brand_service.check_title(db, show, championship if championship_id else None)
     briefcase_service.check_booking(db, show, match_type, stipulation, len(wrestler_ids), is_title_match)
