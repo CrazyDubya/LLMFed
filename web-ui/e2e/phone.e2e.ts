@@ -10,7 +10,7 @@ const run = Date.now().toString(36)
 
 /** Nothing on this screen is wider than the phone. Keeps a picture when E2E_SHOTS names a folder. */
 async function fits(page: Page, name: string) {
-  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/${name}.png`, fullPage: true })
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/${name}.jpg`, quality: 50, scale: 'css', fullPage: true })
   const wide = await page.evaluate(() => {
     const edge = document.documentElement.clientWidth + 1
     if (document.documentElement.scrollWidth <= edge) return []
@@ -50,8 +50,7 @@ test('a promoter hands over, skips ahead and plays an era from a phone', async (
   const move = page.getByLabel('Plan a move')
   await move.selectOption({ index: 1 })
   await fits(page, '2-queue')
-  const who = page.getByLabel('Who', { exact: true })
-  if (await who.isVisible()) await who.selectOption({ index: 1 })
+  await page.getByRole('combobox', { name: 'Who', exact: true }).selectOption({ index: 1 })
   await page.getByRole('button', { name: 'Add to the queue' }).click()
   await expect(page.getByRole('list', { name: 'Planned moves' }).getByRole('listitem')).toHaveCount(1)
 
