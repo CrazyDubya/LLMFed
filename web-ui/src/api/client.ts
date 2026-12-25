@@ -1114,6 +1114,12 @@ export interface LiveAudible {
   for_wrestler_id?: string;
 }
 
+export interface Commission {
+  region: string | null; rules: { key: string; text: string; broken: string | null }[];
+  doctor: boolean; doctor_cost: number; wants_doctor: boolean; warned: boolean; strikes: number; strikes_most: number; fine: number;
+  banned_until: string | null; buy_back: { cost: number; from: string } | null;
+}
+
 export interface Festival {
   region: string; from: string; to: string; soon: boolean; on: boolean;
   town: { promotion: string; yours: boolean; booth: boolean; shows: number; fans: number; best: number | null; share: number }[];
@@ -3821,6 +3827,15 @@ export const api = {
 
   getMotion: (worldId: string, year?: string, signal?: AbortSignal) =>
     request<Motion>(`/worlds/${encodeURIComponent(worldId)}/motion${year ? `?year=${year}` : ''}`, { signal }),
+
+  getCommission: (showId: string, signal?: AbortSignal) =>
+    request<Commission>(`/shows/${encodeURIComponent(showId)}/commission`, { signal }),
+
+  setShowDoctor: (showId: string, doctor: boolean) =>
+    request<Commission>(`/shows/${encodeURIComponent(showId)}/commission`, { method: 'PUT', body: JSON.stringify({ doctor }) }),
+
+  buyBackLicence: (showId: string) =>
+    request<Commission>(`/shows/${encodeURIComponent(showId)}/commission/licence`, { method: 'POST' }),
 
   getFestival: (fedId: string, signal?: AbortSignal) =>
     request<Festival>(`/federations/${encodeURIComponent(fedId)}/festival`, { signal }),

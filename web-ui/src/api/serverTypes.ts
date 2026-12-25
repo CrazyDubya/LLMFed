@@ -349,6 +349,10 @@ export interface DigestSection {
   more: number;
 }
 
+export interface Doctor {
+  doctor: boolean;
+}
+
 export interface Draft {
   wrestler_ids: string[];
   name?: string | null;
