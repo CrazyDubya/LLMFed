@@ -4,6 +4,8 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useGame } from '../context/GameContext';
 import { backTarget } from '../utils/backTarget';
 import { api, ApiError, type HouseShowReport, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';
+import RevoicePanel from '../components/RevoicePanel';
+import { Boundary } from '../components/ui';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import ChantMeter from '../components/ChantMeter';
 import PostMatchInterviewPanel from '../components/PostMatchInterviewPanel';
@@ -259,6 +261,10 @@ export default function ShowViewerPage() {
           <div className="text-center text-gray-500 py-12">
             No segments on this show yet.
           </div>
+        )}
+
+        {showId && showData?.is_completed && !watchWorldId && (
+          <Boundary name="re-voice"><RevoicePanel showId={showId} onChanged={() => setPlayByPlay({})} /></Boundary>
         )}
 
         {segments.map((seg, idx) => {
