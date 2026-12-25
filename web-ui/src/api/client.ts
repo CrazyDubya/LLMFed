@@ -772,6 +772,8 @@ export interface ContractRenewal {
   rival_bid?: boolean;
   offer_clauses?: ContractClause[];
   market_value?: { index: number; band: string; parts: { popularity: number; stars: number; age: number; demand: number } } | null;
+  /** What drives them, and how much less they take for each clause, in percent. */
+  drive?: { label: string; reads: string; clauses: Record<ContractClause, number> } | null;
   /** What the wrestler's agent said when they asked for more. Flavour only: it never changes the deal. */
   agent_line?: string | null;
 }

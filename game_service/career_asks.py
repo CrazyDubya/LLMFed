@@ -123,8 +123,9 @@ def _holds_title(db: Session, wrestler_id: str) -> bool:
 def want(db: Session, wrestler: GameWrestlerDB, contract: ContractDB,
          game_date: str) -> Optional[Tuple[str, dict]]:
     """The one thing this wrestler would ask for today, most pressing first, or None."""
-    from game_service import contract_renewal_service, ticker_query_helpers
+    from game_service import contract_renewal_service, drive_service, ticker_query_helpers
 
+    drive = drive_service.of_wrestler(db, wrestler.id)
     condition = wrestler.condition if wrestler.condition is not None else 100
     morale = wrestler.morale if wrestler.morale is not None else 75
     if not wrestler.is_injured and condition < TIRED_CONDITION:
@@ -134,12 +135,12 @@ def want(db: Session, wrestler: GameWrestlerDB, contract: ContractDB,
         return "release_request", {"morale": morale, "days_left": days_left}
     salary = contract.salary_weekly or 0
     market = contract_renewal_service.market_salary(db, wrestler)
-    if salary and salary < market * UNDERPAID_SHARE:
+    if salary and salary < market * (drive.underpaid_share or UNDERPAID_SHARE):
         return "raise_request", {"salary_from": salary, "market": market}
     unused = _days_between(wrestler.last_booked_date, game_date) if wrestler.last_booked_date else None
     if unused is None:
         unused = _days_between(contract.start_date, game_date)
-    if unused is not None and unused >= UNUSED_DAYS and not wrestler.is_injured:
+    if unused is not None and unused >= (drive.unused_days or UNUSED_DAYS) and not wrestler.is_injured:
         return "booking_complaint", {"days_unused": unused}
     gimmick = ticker_query_helpers.get_active_gimmick(db, wrestler.id)
     staleness = (gimmick.staleness or 0) if gimmick else 0
