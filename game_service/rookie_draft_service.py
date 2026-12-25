@@ -77,7 +77,7 @@ def rating(stats: WrestlerStatsDB) -> int:
     return round(sum(getattr(stats, name) or 0 for name in RING) / len(RING))
 
 
-def _newcomer(db: Session, world: WorldDB, year: int, taken: set) -> Dict[str, Any]:
+def newcomer(db: Session, world: WorldDB, year: int, taken: set) -> Dict[str, Any]:
     from game_service import divisions
     from game_service.world_service import _generate_npc_wrestler
 
@@ -109,7 +109,7 @@ def _announce(db: Session, world: WorldDB, state: Dict[str, Any], today: str, lo
     year = int(today[:4])
     with rng.seeded(rng.world_seed(world), f"rookie_class:{year}", world.id):
         taken = name_pool.taken_in_world(db, world.id)
-        rookies = [_newcomer(db, world, year, taken) for _ in range(len(feds) * ROUNDS + SPARE)]
+        rookies = [newcomer(db, world, year, taken) for _ in range(len(feds) * ROUNDS + SPARE)]
     rookies.sort(key=lambda r: (-(r["low"] + r["high"]), r["name"]))
     state.update(year=year, boards={}, **{"class": rookies})
     world_notes.save(db, world.id, KEY, state)

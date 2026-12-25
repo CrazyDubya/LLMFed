@@ -268,6 +268,10 @@ export interface Company {
   wrestler_ids?: string[] | null;
 }
 
+export interface ContestStart {
+  title?: string;
+}
+
 export interface CrowdMemoryResponse {
   show: string;
   rating: number;
@@ -883,6 +887,10 @@ export interface PactOffer {
 export interface PersonaChoice {
   style: 'shark' | 'old_school' | 'showman' | 'upstart';
   name?: string | null;
+}
+
+export interface Pick {
+  wrestler_id: string;
 }
 
 export interface PickRequest {
