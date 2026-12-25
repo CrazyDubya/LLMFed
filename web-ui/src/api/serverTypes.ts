@@ -821,10 +821,12 @@ export interface PactAnswer {
 }
 
 export interface PactOffer {
-  pact_kind: 'bet' | 'no_poach';
+  pact_kind: 'bet' | 'no_poach' | 'dare';
   partner_federation_id: string;
   stake?: 'star' | 'dark' | null;
   price?: number | null;
+  measure?: 'rating' | 'fans' | 'classics' | 'money' | null;
+  goal?: number | null;
   mine?: string | null;
   theirs?: string | null;
 }

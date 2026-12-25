@@ -466,14 +466,16 @@ export interface FollowedWrestler {
 
 export interface PactPerson { wrestler_id: string; name: string; contract_end_date: string | null; max_loan_weeks: number }
 export interface PromotionPact {
-  id: string; kind: 'bet' | 'no_poach'; price: number | null; status: 'proposed' | 'active' | 'collecting' | 'settled' | 'broken' | 'void' | 'declined' | 'withdrawn' | 'expired';
+  id: string; kind: 'bet' | 'no_poach' | 'dare'; price: number | null; target: string | null; measure: string | null;
+  goal: number | null; status: 'proposed' | 'active' | 'collecting' | 'settled' | 'broken' | 'void' | 'declined' | 'withdrawn' | 'expired';
   with: string; yours: boolean; stake: 'star' | 'dark' | null; your_star: string | null; their_star: string | null;
   respond_by: string; starts_on: string | null; ends_on: string | null;
   standing: { you: number | null; them: number | null } | null; won: boolean | null; outcome: string | null;
 }
-export interface PactOffer { pact_kind: 'bet' | 'no_poach'; partner_federation_id: string; price?: number; stake?: 'star' | 'dark'; mine?: string; theirs?: string }
+export interface PactOffer { pact_kind: 'bet' | 'no_poach' | 'dare'; partner_federation_id: string; price?: number; measure?: string; goal?: number; stake?: 'star' | 'dark'; mine?: string; theirs?: string }
 export interface PactsView {
-  federation_id: string; bet_weeks: number; loan_weeks: number; price: { min: number; max: number; suggested: number }; average: number | null; roster: PactPerson[];
+  federation_id: string; bet_weeks: number; loan_weeks: number; price: { min: number; max: number; suggested: number };
+  trophies: number; dares: { key: string; title: string; min: number; max: number; suggested: number }[]; average: number | null; roster: PactPerson[];
   partners: { federation_id: string; name: string; is_ai: boolean; average: number | null; roster: PactPerson[] }[];
   pacts: PromotionPact[];
 }

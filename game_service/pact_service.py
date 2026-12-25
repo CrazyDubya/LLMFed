@@ -1,4 +1,4 @@
-"""What two promotions agree on for a while: a bet, or a promise not to poach.
+"""What two promotions agree on for a while: a bet, a promise not to poach, or a dare.
 
 A **bet** runs four weeks. Whoever's shows average the better rating wins, and the
 loser pays up in something real:
@@ -17,6 +17,10 @@ whoever does pays the price they agreed on the spot. AI promoters keep their wor
 they stop making offers for the other side's roster. Loans, trades and people the
 other side has let go don't count.
 
+A **dare** runs a quarter: both sides chase the same target (``MEASURES``). Hit it and
+it's yours to brag about. If both do, or both miss, whoever got further wins. It costs
+nobody anything but momentum, and the winner's trophy stays on the page.
+
 Each kind of pact is an entry in ``KINDS``: how to check its terms, how an AI
 promoter answers and what happens when it ends.
 """
@@ -31,7 +35,8 @@ from sqlalchemy.orm import Session
 from game_service import notification_service
 from game_service import promoter_deal_service as deals
 from models.game_models import (
-    ContractDB, GameFederationDB, GameWrestlerDB, PromoterDealDB, PromotionPactDB, ShowDB, TalentOfferDB, WorldDB, WorldNewsDB,
+    ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, PromoterDealDB, PromotionPactDB, ShowDB,
+    ShowSegmentDB, TalentOfferDB, WorldDB, WorldNewsDB,
 )
 
 OPEN = ("proposed", "active", "collecting")
@@ -51,6 +56,10 @@ SORE, PLEASED = -6, 3
 NO_POACH_DAYS = 182
 MIN_PRICE, MAX_PRICE, SUGGESTED_PRICE = 10_000, 1_000_000, 100_000
 BROKEN_REGARD, KEPT_REGARD = -30, 8
+
+
+DARE_DAYS = 91
+DARE_MOMENTUM = 3
 
 
 class PactError(ValueError):
@@ -272,6 +281,91 @@ def signed_from(db: Session, world: WorldDB, buyer: GameFederationDB, seller: Ga
     return price
 
 
+# -- the dare -----------------------------------------------------------------------------
+
+class Measure(NamedTuple):
+    title: str      # "average {goal} stars a show"
+    low: float
+    high: float
+    fallback: float
+
+
+MEASURES: Dict[str, Measure] = {
+    "rating": Measure("average {:.2f} stars a show", 1.0, 5.0, 3.5),
+    "fans": Measure("draw {:,.0f} fans", 1_000, 10_000_000, 50_000),
+    "classics": Measure("put on {:,.0f} matches of four stars or better", 1, 200, 5),
+    "money": Measure("grow the budget by ${:,.0f}", 1_000, 100_000_000, 250_000),
+}
+
+
+DARE_WORDS = {"rating": "Average rating of your shows", "fans": "Fans through the door",
+              "classics": "Matches of four stars or better", "money": "How much the budget grows"}
+
+
+def measure(db: Session, fed: GameFederationDB, key: str, start: str, end: str, budget: Optional[float] = None) -> float:
+    """How far a promotion got between two days. ``budget`` is what it started with, for money."""
+    if key == "rating":
+        return average(db, str(fed.id), start, end) or 0.0
+    if key == "money":
+        return round(float(fed.budget or 0) - float(budget if budget is not None else fed.budget or 0))
+    shows = db.query(ShowDB).filter(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(True),
+                                    ShowDB.is_canceled.isnot(True), ShowDB.game_date >= start, ShowDB.game_date <= end)
+    if key == "fans":
+        return sum(s.attendance or 0 for s in shows)
+    return db.query(MatchDB.id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).filter(
+        ShowSegmentDB.show_id.in_([s.id for s in shows]), MatchDB.is_completed.is_(True), MatchDB.match_rating >= 4.0).count()
+
+
+def _dare_terms(db: Session, world: WorldDB, me: GameFederationDB, them: GameFederationDB, asked: Dict[str, Any]) -> dict:
+    key, goal = asked.get("measure"), asked.get("goal")
+    if key not in MEASURES:
+        raise PactError("Pick what the dare is about.")
+    m = MEASURES[key]
+    if goal is None or not m.low <= float(goal) <= m.high:
+        raise PactError(f"Pick a target from {m.low:,.0f} to {m.high:,.0f}.")
+    return {"measure": key, "goal": round(float(goal), 2)}
+
+
+def _dare_ai(db: Session, world: WorldDB, pact: PromotionPactDB, me: GameFederationDB, them: GameFederationDB,
+             style: str, regard: int) -> Tuple[bool, str]:
+    today = str(world.current_game_date)
+    key, goal = pact.terms["measure"], pact.terms["goal"]
+    pace = measure(db, them, key, _after(today, -DARE_DAYS), today) if key != "money" else goal
+    if pace * 2 < goal and style != "upstart":
+        return False, "Nobody hits that. Dare me to do something real."
+    if style == "shark" and key != "money" and pace < measure(db, me, key, _after(today, -DARE_DAYS), today):
+        return False, "I don't race people who are already ahead."
+    if style == "old_school" and regard < -20:
+        return False, "I've nothing to prove to you."
+    return True, {"shark": "You'll regret asking.", "old_school": "Alright, kid. Show me what you've got.",
+                  "showman": "A race! Sell tickets to it.", "upstart": "Double it if you like. We're in."}[style]
+
+
+def _dare_done(db: Session, world: WorldDB, pact: PromotionPactDB, today: str, log_event: Callable) -> None:
+    one, two = _feds(db, pact)
+    key, goal, end = pact.terms["measure"], pact.terms["goal"], _after(str(pact.ends_on), -1)
+    got = {str(f.id): measure(db, f, key, str(pact.starts_on), end, (pact.terms.get("budgets") or {}).get(str(f.id)))
+           for f in (one, two)}
+    pact.status, pact.result = "settled", {"got": got}
+    a, b = got[str(one.id)], got[str(two.id)]
+    if a == b:
+        pact.outcome = "Dead level. Nobody gets to brag."
+        return
+    winner, loser = (one, two) if a > b else (two, one)
+    hit = max(a, b) >= goal
+    pact.result = {**pact.result, "winner_id": winner.id, "loser_id": loser.id, "hit": hit}
+    winner.momentum = min(100, (50 if winner.momentum is None else winner.momentum) + DARE_MOMENTUM)
+    target = MEASURES[key].title.format(goal)
+    pact.outcome = (f"The dare was to {target}. {_name(winner)} did it, and {_name(loser)} "
+                    f"{'did too but not by as much' if min(a, b) >= goal else 'fell short'}." if hit else
+                    f"The dare was to {target}. Both fell short, but {_name(winner)} got closer.")
+    log_event("season_trophy", f"TROPHY: {_name(winner)} won a dare against {_name(loser)}: {target}.",
+              [winner.id, loser.id], importance=6)
+    db.add(WorldNewsDB(world_id=world.id, headline=f"{_name(winner)} wins the dare against {_name(loser)}"[:200],
+                       body=pact.outcome, category="business", game_date=today, is_kayfabe=False, source="The Ledger",
+                       related_entities=[winner.id, loser.id]))
+
+
 # -- every kind ---------------------------------------------------------------------------
 
 class Kind(NamedTuple):
@@ -284,6 +378,7 @@ class Kind(NamedTuple):
 
 KINDS: Dict[str, Kind] = {
     "bet": Kind("a bet", BET_WEEKS * 7, _bet_terms, _bet_ai, _bet_done),
+    "dare": Kind("a dare", DARE_DAYS, _dare_terms, _dare_ai, _dare_done),
     "no_poach": Kind("a no-poach pact", NO_POACH_DAYS, _peace_terms, _peace_ai, _peace_done),
 }
 
@@ -351,6 +446,8 @@ def _start(db: Session, world: WorldDB, pact: PromotionPactDB, log_event: Callab
         KINDS["bet"].terms(db, world, one, two, {
             "stake": pact.terms["stake"], "mine": (stars.get(str(one.id)) or {}).get("wrestler_id"),
             "theirs": (stars.get(str(two.id)) or {}).get("wrestler_id")})
+    if pact.kind == "dare":
+        pact.terms = {**pact.terms, "budgets": {str(f.id): float(f.budget or 0) for f in (one, two)}}
     if pact.kind == "no_poach":
         # AI offers already out for the other roster are taken back.
         homes = {str(one.id): two, str(two.id): one}
@@ -417,13 +514,22 @@ def serialize(db: Session, world: WorldDB, pact: PromotionPactDB, me_id: str) ->
         today = str(world.current_game_date)
         standing = {"you": average(db, me_id, str(pact.starts_on), today),
                     "them": average(db, str(theirs.id), str(pact.starts_on), today)}
-    stars = (pact.terms or {}).get("stars") or {}
+    terms = pact.terms or {}
+    if pact.kind == "dare" and pact.status == "active":
+        mine_so_far, theirs_so_far = (
+            measure(db, f, terms["measure"], str(pact.starts_on), str(world.current_game_date),
+                    (terms.get("budgets") or {}).get(str(f.id))) for f in (mine, theirs))
+        # Another promotion's money is private; everything else on a dare is public.
+        standing = {"you": mine_so_far, "them": None if terms["measure"] == "money" else theirs_so_far}
+    stars = terms.get("stars") or {}
     return {"id": pact.id, "kind": pact.kind, "status": pact.status, "with": _name(theirs), "yours": str(one.id) == me_id,
             "stake": (pact.terms or {}).get("stake"), "your_star": (stars.get(str(mine.id)) or {}).get("name"),
             "their_star": (stars.get(str(theirs.id)) or {}).get("name"), "respond_by": pact.respond_by,
             "starts_on": pact.starts_on, "ends_on": pact.ends_on, "standing": standing,
             "won": None if not (pact.result or {}).get("winner_id") else pact.result["winner_id"] == me_id,
-            "price": (pact.terms or {}).get("price"), "outcome": pact.outcome}
+            "price": terms.get("price"), "measure": terms.get("measure"), "goal": terms.get("goal"),
+            "target": MEASURES[terms["measure"]].title.format(terms["goal"]) if pact.kind == "dare" else None,
+            "outcome": pact.outcome}
 
 
 def view(db: Session, world: WorldDB, me_id: str) -> Dict[str, Any]:
@@ -434,7 +540,18 @@ def view(db: Session, world: WorldDB, me_id: str) -> Dict[str, Any]:
     rows.sort(key=lambda p: p.status not in OPEN)
     today = str(world.current_game_date)
     others = [*deals.partners(db, str(world.id), me_id), *deals.ai_partners(db, str(world.id))]
-    return {"federation_id": me_id, "bet_weeks": BET_WEEKS, "loan_weeks": LOAN_WEEKS,
+    won = db.query(PromotionPactDB.result).filter(
+        PromotionPactDB.kind == "dare", PromotionPactDB.status == "settled",
+        (PromotionPactDB.proposer_federation_id == me_id) | (PromotionPactDB.partner_federation_id == me_id))
+    me = db.get(GameFederationDB, me_id)
+    dares = []
+    for key, m in MEASURES.items():
+        pace = measure(db, me, key, _after(today, -DARE_DAYS), today) if key != "money" else 0.0
+        goal = min(m.high, max(m.low, pace * 1.1)) if pace else m.fallback
+        dares.append({"key": key, "title": DARE_WORDS[key], "min": m.low, "max": m.high,
+                      "suggested": round(goal, 2) if key == "rating" else round(goal)})
+    return {"federation_id": me_id, "trophies": sum(1 for (r,) in won if (r or {}).get("winner_id") == me_id),
+            "dares": dares, "bet_weeks": BET_WEEKS, "loan_weeks": LOAN_WEEKS,
             "price": {"min": MIN_PRICE, "max": MAX_PRICE, "suggested": SUGGESTED_PRICE},
             "average": average(db, me_id, _after(today, -28), today),
             "roster": deals.dealable(db, world, me_id),

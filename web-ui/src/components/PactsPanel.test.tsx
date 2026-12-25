@@ -6,9 +6,10 @@ import PactsPanel from './PactsPanel';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const person = (id: string, weeks = 8) => ({ wrestler_id: id, name: id.toUpperCase(), contract_end_date: null, max_loan_weeks: weeks });
-const view: PactsView = { federation_id: 'f', bet_weeks: 4, loan_weeks: 4, price: { min: 10000, max: 1000000, suggested: 100000 }, average: 3.2, pacts: [], roster: [person('ace'), person('short', 2)],
+const view: PactsView = { federation_id: 'f', bet_weeks: 4, loan_weeks: 4, price: { min: 10000, max: 1000000, suggested: 100000 }, trophies: 0,
+  dares: [{ key: 'rating', title: 'Average rating', min: 1, max: 5, suggested: 3.6 }, { key: 'money', title: 'Budget', min: 1000, max: 9000000, suggested: 250000 }], average: 3.2, pacts: [], roster: [person('ace'), person('short', 2)],
   partners: [{ federation_id: 'nxt', name: 'NXT', is_ai: false, average: null, roster: [person('bo')] }] };
-const pact: PromotionPact = { id: 'p', kind: 'bet', price: null, status: 'active', with: 'NXT', yours: true, stake: 'star', your_star: 'ACE', their_star: 'BO',
+const pact: PromotionPact = { id: 'p', kind: 'bet', price: null, target: null, measure: null, goal: null, status: 'active', with: 'NXT', yours: true, stake: 'star', your_star: 'ACE', their_star: 'BO',
   respond_by: '2026-03-09', starts_on: '2026-03-03', ends_on: '2026-03-31', standing: { you: 3.5, them: null }, won: null, outcome: null };
 
 it('offers a star against a star and shows how the bet stands', async () => {
@@ -50,4 +51,18 @@ it('offers a no-poach pact with a price', async () => {
   fireEvent.click(button);
   expect(await screen.findByText(/no poaching, \$250,000 to break it/)).toBeDefined();
   expect(offer).toHaveBeenCalledWith('f', { pact_kind: 'no_poach', partner_federation_id: 'nxt', price: 250000 });
+});
+
+it('dares someone to a target and keeps their money private', async () => {
+  vi.spyOn(api, 'getPacts').mockResolvedValue({ ...view, trophies: 2 });
+  const offer = vi.spyOn(api, 'offerPact').mockResolvedValue({ ...view, pacts: [{ ...pact, kind: 'dare', measure: 'money', goal: 250000,
+    target: 'grow the budget by $250,000', stake: null, standing: { you: -1200, them: null } }] });
+  render(<PactsPanel federationId="f" />);
+  fireEvent.change(await screen.findByLabelText('What'), { target: { value: 'dare' } });
+  expect(screen.getByText('Dares won: 2')).toBeDefined();
+  fireEvent.change(screen.getByLabelText('With'), { target: { value: 'nxt' } });
+  fireEvent.change(screen.getByLabelText('The target'), { target: { value: 'money' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send the dare' }));
+  expect(await screen.findByText('So far: you -$1,200, them private.')).toBeDefined();
+  expect(offer).toHaveBeenCalledWith('f', { pact_kind: 'dare', partner_federation_id: 'nxt', measure: 'money', goal: 250000 });
 });
