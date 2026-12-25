@@ -4,7 +4,9 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useGame } from '../context/GameContext';
 import { api, type CustomScenario, type ManagerStyle, type Player, type PlayerOptions, type PlayerType } from '../api/client';
+import ContentPackPicker from '../components/ContentPackPicker';
 import InviteJoin from '../components/InviteJoin';
+import type { ContentPack } from '../utils/contentPack';
 import { scenarioProblem } from '../utils/scenarioFile';
 import WorldStartPicker, { type WorldStart } from '../components/WorldStartPicker';
 import { HISTORY_CHOICES } from '../utils/history';
@@ -122,6 +124,7 @@ export default function GameSetupPage() {
   const [alignment, setAlignment] = useState('face');
   const [division, setDivision] = useState<'male' | 'female' | 'non_binary'>('male');
   const [intergender, setIntergender] = useState(false);
+  const [pack, setPack] = useState<ContentPack | null>(null);
   const [shared, setShared] = useState(false);
   const [historyYears, setHistoryYears] = useState(0);
   const [start, setStart] = useState<WorldStart>({ kind: 'classic' });
@@ -189,7 +192,7 @@ export default function GameSetupPage() {
         history_years?: number; world_config?: Record<string, unknown>;
       } =
         shared ? { name: worldName, is_multiplayer: true, max_players: 4 } : { name: worldName };
-      if (intergender) world.world_config = { intergender: true };
+      if (intergender || pack) world.world_config = { ...(intergender && { intergender: true }), ...(pack && { content_pack: pack }) };
       if (start.kind === 'premise' && start.premise.trim()) world.premise = start.premise.trim();
       if (start.kind === 'scenario' && start.scenario) world.scenario = start.scenario;
       if (start.kind === 'custom') world.custom_scenario = start.custom;
@@ -413,6 +416,7 @@ export default function GameSetupPage() {
             </span>
           </label>
           <WorldStartPicker value={start} onChange={setStart} />
+          <div className="mt-4"><ContentPackPicker value={pack} onChange={setPack} /></div>
           <div className="mt-4">
             <label htmlFor="history-years" className="text-sm text-gray-300 block mb-1">Start with a past</label>
             <select

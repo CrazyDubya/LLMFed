@@ -81,7 +81,7 @@ def newcomer(db: Session, world: WorldDB, year: int, taken: set) -> Dict[str, An
     from game_service import divisions
     from game_service.world_service import _generate_npc_wrestler
 
-    w, stats = _generate_npc_wrestler(world.id, year, women_share=divisions.women_share(world), taken=taken)
+    w, stats = _generate_npc_wrestler(world.id, year, women_share=divisions.women_share(world), taken=taken, world=world)
     quality, style = random.randint(*QUALITY), random.choice(sorted(STYLES))
     w.age = random.randint(19, 23)
     w.birth_date = f"{year - w.age}-{random.randint(1, 12):02d}-{random.randint(1, 28):02d}"

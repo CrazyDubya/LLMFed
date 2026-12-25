@@ -15,7 +15,7 @@ from models.game_models import (
     GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
     ContractDB, ChampionshipDB,
 )
-from game_service import divisions, fan_service, name_pool, rng, weights
+from game_service import content_pack_service, divisions, fan_service, name_pool, rng, weights
 from game_service.goal_service import create_wrestler_goals
 
 logger = logging.getLogger(__name__)
@@ -123,6 +123,7 @@ def calculate_venue_cost(region: str, capacity: int) -> float:
 
 def get_venue_markets(fed: GameFederationDB, db: Session | None = None, on_date: str | None = None) -> list[dict]:
     strengths = fed.regional_strength or {}
+    world = db.get(WorldDB, fed.world_id) if db is not None else None
     if db is not None:
         from game_service import crowd_memory_service
         memories = {region: crowd_memory_service.memory(db, fed, region, on_date) for region in REGIONS}
@@ -143,7 +144,7 @@ def get_venue_markets(fed: GameFederationDB, db: Session | None = None, on_date:
             "tiers": [
                 {
                     "tier": tier, "min_capacity": minimum, "suggested_capacity": capacity,
-                    "venue_cost": cost, "venues": VENUES[region][tier],
+                    "venue_cost": cost, "venues": content_pack_service.buildings(world, region, tier, VENUES[region][tier]),
                 }
                 for tier, (minimum, capacity, cost) in VENUE_TIERS.items()
             ],
@@ -152,11 +153,11 @@ def get_venue_markets(fed: GameFederationDB, db: Session | None = None, on_date:
     ]
 
 
-def pick_venue(region: str, capacity: int) -> str:
-    """Pick a named venue appropriate for the capacity and region."""
+def pick_venue(region: str, capacity: int, world: WorldDB | None = None) -> str:
+    """Pick a named venue appropriate for the capacity and region, from the world's content pack if it has one there."""
     region_venues = VENUES.get(region, VENUES["Northeast"])
-    pool = region_venues.get(venue_tier_for_capacity(capacity), region_venues["arena"])
-    return random.choice(pool)
+    tier = venue_tier_for_capacity(capacity)
+    return random.choice(content_pack_service.buildings(world, region, tier, region_venues.get(tier, region_venues["arena"])))
 
 
 def _random_stat(base: int = 50, variance: int = 25) -> int:
@@ -231,11 +232,12 @@ def _pick_archetype(alignment: str, stats_dict: dict) -> str:
 
 def _generate_npc_wrestler(world_id: str, year: int = 2026, plan=None, *,
                            gender: str | None = None, women_share: float = divisions.DEFAULT_WOMEN_SHARE,
-                           taken: set | None = None) -> tuple:
+                           taken: set | None = None, world: WorldDB | None = None) -> tuple:
     """Generate a random NPC wrestler with stats (named and shaped by a blueprint plan if given).
 
     ``gender`` defaults to the plan's, then to a draw where ``women_share`` of
     wrestlers are women; ``taken`` holds the world's names so none repeats.
+    ``world`` brings its content pack's names and towns, if it has one.
     """
     if gender is None:
         plan_gender = getattr(plan, "gender", "") if plan is not None else ""
@@ -250,7 +252,7 @@ def _generate_npc_wrestler(world_id: str, year: int = 2026, plan=None, *,
         if taken is not None:
             taken.add(name)
     else:
-        name = name_pool.pick(gender, taken)
+        name = name_pool.pick(gender, taken, own=content_pack_service.names(world))
     age = random.randint(20, 42)
     exp = max(0, age - 18 - random.randint(0, 5))
 
@@ -304,6 +306,7 @@ def _generate_npc_wrestler(world_id: str, year: int = 2026, plan=None, *,
     wrestler = GameWrestlerDB(
         world_id=world_id,
         name=name,
+        hometown=content_pack_service.hometown(world, name),
         gender=gender,
         is_npc=True,
         gimmick=(plan.gimmick if plan is not None and plan.gimmick else random.choice(GIMMICKS)),
@@ -370,7 +373,7 @@ def _stage_world(db: Session, name: str, description: str = None,
                  custom_scenario: dict = None, chapter=None, start_date: str = None) -> WorldDB:
     from game_service import campaign_service, history_service, scenario_service
 
-    config = dict(world_config or {})
+    config = content_pack_service.adopt(dict(world_config or {}))
     config.pop("blueprint", None)
     config.pop(scenario_service.CONFIG_KEY, None)  # set only by the server
     config.pop(history_service.CONFIG_KEY, None)
@@ -532,7 +535,7 @@ def _populate_world(db: Session, world: WorldDB, blueprint=None) -> None:
     named = {}
     for i in range(num_wrestlers):
         plan = plans[i] if i < len(plans) else None
-        wrestler, stats = _generate_npc_wrestler(world.id, year, plan, women_share=share, taken=taken)
+        wrestler, stats = _generate_npc_wrestler(world.id, year, plan, women_share=share, taken=taken, world=world)
         db.add(wrestler)
         db.flush()
         stats.wrestler_id = wrestler.id

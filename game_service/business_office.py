@@ -29,7 +29,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from game_service import llm_policy
+from game_service import content_pack_service, llm_policy
 from models.federation_models import FederationBusinessDB
 from models.game_models import GameFederationDB, ShowDB, WorldDB
 
@@ -194,7 +194,7 @@ def open_talks(db: Session, world: WorldDB, fed: GameFederationDB) -> Federation
     prestige = fed.prestige if fed.prestige is not None else 50
     count = 1 + sum(prestige >= bar for bar in SECOND_AND_THIRD_BIDDER)
     bidders = []
-    for network in dice.sample(NETWORKS, count):
+    for network in dice.sample(content_pack_service.networks(world, NETWORKS), count):
         worth = value * dice.uniform(0.92, 1.08) if count > 1 else value
         floor, wants = dice.choice(FLOORS) if count > 1 else FLOORS[1]
         bidders.append({
@@ -366,7 +366,7 @@ def offer_sponsor(db: Session, world: WorldDB, fed: GameFederationDB) -> Optiona
         return None
     taken = {s["name"] for s in sponsors if s.get("status") in ("signed", "offered")}
     left_recently = {s["name"] for s in sponsors if s.get("status") == "left"}
-    choices = [s for s in SPONSORS if s["name"] not in taken and s["name"] not in left_recently]
+    choices = [s for s in content_pack_service.sponsors(world, SPONSORS) if s["name"] not in taken and s["name"] not in left_recently]
     if not choices:
         return None
     pick = _rng(fed.id, world.current_tick, "sponsor").choice(choices)
