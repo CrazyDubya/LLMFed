@@ -1550,6 +1550,10 @@ export interface Trip {
   wrestler_id: string;
 }
 
+export interface TroubleRequest {
+  choice: string;
+}
+
 export interface TurnPlayer {
   name: string;
   player_type: string;

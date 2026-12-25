@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type LiveAudible, type LiveReaction, type LiveSegment, type LiveShow, type LiveTonight } from '../api/client';
+import { api, type LiveAudible, type LiveReaction, type LiveSegment, type LiveShow, type LiveTonight, type LiveTrouble } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 
 interface LiveShowPanelProps {
@@ -101,6 +101,24 @@ function AudibleControls({ show, next, busy, onCall }: {
   );
 }
 
+function Trouble({ trouble, yours, busy, onAnswer }: {
+  trouble: LiveTrouble; yours: boolean; busy: boolean; onAnswer: (choice: string) => void;
+}) {
+  if (trouble.answer) return <p className="text-xs text-gray-400">{trouble.line} {trouble.result}</p>;
+  return (
+    <div role="alert" className="space-y-2 rounded border border-red-700 p-2">
+      <p className="text-sm text-red-200">{trouble.line}</p>
+      {!yours && <p className="text-xs text-gray-400">The promoter is deciding what to do.</p>}
+      {yours && trouble.options.map(o => (
+        <button key={o.key} type="button" disabled={busy} onClick={() => onAnswer(o.key)}
+          className="block w-full rounded border border-gray-700 px-2 py-1 text-left text-xs text-gray-200 hover:border-gray-500 disabled:opacity-50">
+          {o.label}<span className="block text-gray-400">{o.detail}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Tonight's show, one segment at a time: run it, call audibles, and react with everyone watching. */
 export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
   const [tonight, setTonight] = useState<LiveTonight[] | null>(null);
@@ -165,6 +183,7 @@ export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
     }
   };
 
+  const needsAnswer = !!show?.trouble && !show.trouble.answer;
   const next = show?.segments.find(s => s.status === 'next') ?? null;
 
   return (
@@ -202,13 +221,18 @@ export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
               </button>
             )}
             {show.you_run_it && show.status === 'live' && (
-              <button type="button" disabled={busy}
+              <button type="button" disabled={busy || needsAnswer}
                 onClick={() => act(() => api.runNextSegment(worldId, show.show_id))}
                 className="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 text-black text-xs font-semibold disabled:opacity-50">
                 {next ? 'Run next segment' : 'Close the show'}
               </button>
             )}
           </div>
+
+          {show.trouble && show.status === 'live' && (
+            <Trouble trouble={show.trouble} yours={show.you_run_it} busy={busy}
+              onAnswer={choice => act(() => api.answerTrouble(worldId, show.show_id, choice))} />
+          )}
 
           <ol className="space-y-2">
             {show.segments.map(seg => (
@@ -243,7 +267,7 @@ export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
             ))}
           </ol>
 
-          {show.you_run_it && show.status === 'live' && next && (
+          {show.you_run_it && show.status === 'live' && next && !needsAnswer && (
             <AudibleControls show={show} next={next} busy={busy}
               onCall={audible => act(() => api.callAudible(worldId, show.show_id, audible))} />
           )}

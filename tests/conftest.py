@@ -58,6 +58,13 @@ def fake_llm(monkeypatch):
     yield llm.provider
 
 
+@pytest.fixture(autouse=True)
+def _nothing_goes_wrong_at_the_building(monkeypatch):
+    """Trouble on a live night (tests/test_trouble.py) would stop other live-night tests at random."""
+    from game_service import trouble_service
+    monkeypatch.setattr(trouble_service, "ODDS", 0.0)
+
+
 @pytest.fixture
 def small():
     """A tiny world to fill by hand: see tests/small_world.py."""

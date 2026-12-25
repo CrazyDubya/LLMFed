@@ -149,6 +149,23 @@ def api_audible(
         db, world, show, data.kind, wrestler_id=data.wrestler_id, for_wrestler_id=data.for_wrestler_id))
 
 
+class TroubleRequest(BaseModel):
+    choice: str = Field(max_length=30)
+
+
+@router.post("/worlds/{world_id}/live/{show_id}/trouble")
+def api_trouble(
+    world_id: str,
+    show_id: str,
+    data: TroubleRequest,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """Something went wrong at the building: the promoter's one choice about it."""
+    world, show = _control(db, current_user, world_id, show_id)
+    return _run(db, world, show, lambda: live.answer_trouble(db, world, show, data.choice))
+
+
 @router.post("/worlds/{world_id}/live/{show_id}/react")
 def api_react(
     world_id: str,

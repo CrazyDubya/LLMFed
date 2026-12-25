@@ -34,7 +34,7 @@ from sqlalchemy.orm import Session
 
 from core_engine import match_rules
 from game_service import show_simulation_service as sim
-from game_service import team_name_service
+from game_service import team_name_service, trouble_service
 from game_service.show_service import lock_open_show
 from models.federation_models import GameFederationDB
 from models.show_models import MatchDB, MatchEventDB, MatchParticipantDB, PromoDB, ShowDB, ShowSegmentDB
@@ -88,6 +88,8 @@ def step(db: Session, world: WorldDB, show: ShowDB, log_event: Callable) -> dict
     state = _state(show)
     if state is None:
         raise LiveShowError("This show isn't live")
+    if trouble_service.waiting(state):
+        raise LiveShowError("Something has gone wrong and needs you first")
     segments = sim.card_segments(db, show)
     seg = sim.next_segment(segments, state)
     events: List[str] = []
@@ -100,11 +102,25 @@ def step(db: Session, world: WorldDB, show: ShowDB, log_event: Callable) -> dict
         state["log"] = list(state.get("log", [])) + events
         if state.pop("refresh_card", False):
             segments = sim.card_segments(db, show)
+        trouble_service.strike(db, world, show, state, segments, _booked(db, segments))
         show.live_state = state
     if seg is None or sim.next_segment(segments, state) is None:
         show.live_state = state
         result = sim.finish_show(db, show, world, segments, state, log_event, [], [])
         events.extend(e for e in result.get("events", []) if e not in events)
+    db.flush()
+    return view(db, show)
+
+
+def answer_trouble(db: Session, world: WorldDB, show: ShowDB, choice: str) -> dict:
+    """The promoter's one choice when something goes wrong at the building (``trouble_service``)."""
+    _require_open(db, show)
+    state = _state(show)
+    if state is None:
+        raise LiveShowError("This show isn't live")
+    trouble_service.answer(db, show, state, choice,
+                           lambda: _change_card(db, world, show, state, "swap_next", None))
+    show.live_state = state
     db.flush()
     return view(db, show)
 
@@ -362,6 +378,7 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
         "crowd": state.get("momentum") if state else None,
         "segments": rows,
         "audibles_left": max(0, MAX_AUDIBLES - len(audibles)) if state else MAX_AUDIBLES,
+        "trouble": trouble_service.public(state),
         "next_called": bool(nxt is not None and nxt.id in audibles),
         "can_swap": len(left) > 2 or (len(left) == 2 and left[1].segment_type != "match"),
         "next_is_match": bool(nxt is not None and nxt.segment_type == "match" and nxt.match_id),

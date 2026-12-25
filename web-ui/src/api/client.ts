@@ -1080,7 +1080,14 @@ export interface LiveSegment {
   highlights?: string[];
 }
 
+/** Something that went wrong between two segments. The show waits for the promoter's answer. */
+export interface LiveTrouble {
+  kind: 'lights' | 'ring' | 'stuck'; line: string; options: { key: string; label: string; detail: string }[];
+  answer: string | null; result: string | null; segment_id: string;
+}
+
 export interface LiveShow {
+  trouble?: LiveTrouble | null;
   show_id: string;
   name: string;
   game_date: string;
@@ -4149,6 +4156,9 @@ export const api = {
 
   runNextSegment: (worldId: string, showId: string) =>
     request<LiveShow>(`/worlds/${encodeURIComponent(worldId)}/live/${encodeURIComponent(showId)}/next`, { method: 'POST' }),
+
+  answerTrouble: (worldId: string, showId: string, choice: string) =>
+    request<LiveShow>(`/worlds/${encodeURIComponent(worldId)}/live/${encodeURIComponent(showId)}/trouble`, { method: 'POST', body: JSON.stringify({ choice }) }),
 
   callAudible: (worldId: string, showId: string, audible: LiveAudible) =>
     request<LiveShow>(`/worlds/${encodeURIComponent(worldId)}/live/${encodeURIComponent(showId)}/audible`,
