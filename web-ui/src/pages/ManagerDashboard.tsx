@@ -9,7 +9,7 @@ import LiveFeed from '../components/LiveFeed';
 import MultiplayerPanel from '../components/MultiplayerPanel';
 import NotificationBell from '../components/NotificationBell';
 import SchedulerControls from '../components/SchedulerControls';
-import { Boundary, Button, ConfirmButton, EmptyState } from '../components/ui';
+import { Boundary, Button, ConfirmButton, EmptyState, PageShell } from '../components/ui';
 import { useGame } from '../context/GameContext';
 import { useWorldSocket, type WorldEvent } from '../hooks/useWorldSocket';
 import { useWrestlerRefresh } from '../hooks/useWrestlerRefresh';
@@ -151,31 +151,36 @@ export default function ManagerDashboard() {
   };
 
   if (!worldId || !seat) {
-    return <div className="p-8 text-center text-gray-400">No active game. <button onClick={() => navigate('/setup')} className="text-amber-400">Start a new game</button></div>;
+    return (
+      <PageShell mainClassName="p-8 text-center text-gray-400">
+        No active game. <button onClick={() => navigate('/setup')} className="text-amber-400">Start a new game</button>
+      </PageShell>
+    );
   }
   const waiting = busy || advancing;
-  return (
-    <div className="min-h-screen bg-surface">
-      <header className="bg-panel border-b border-gray-800 px-4 sm:px-6 py-4">
-        <div className="max-w-7xl mx-auto flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-amber-400">{me?.manager.name ?? 'Your agency'}</h1>
-            <p className="text-sm text-gray-400">Manager Mode | {world?.current_game_date ?? '...'}{me && ` | ${money(me.money)}`}</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {canAdvance && (
-              <>
-                <Button disabled={waiting} onClick={() => void advanceDay(1)}>{advancing ? 'Advancing...' : 'Next Day'}</Button>
-                <Button variant="secondary" disabled={waiting} onClick={() => void advanceDay(7)}>Next Week</Button>
-              </>
-            )}
-            <NotificationBell />
-            <button onClick={() => { clearGame(); navigate('/setup'); }} className="px-2 py-2 text-gray-500 hover:text-gray-300 text-sm">Exit</button>
-          </div>
+  const header = (
+    <header className="bg-panel border-b border-gray-800 px-4 sm:px-6 py-4">
+      <div className="max-w-7xl mx-auto flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-amber-400">{me?.manager.name ?? 'Your agency'}</h1>
+          <p className="text-sm text-gray-400">Manager Mode | {world?.current_game_date ?? '...'}{me && ` | ${money(me.money)}`}</p>
         </div>
-      </header>
+        <div className="flex flex-wrap items-center gap-2">
+          {canAdvance && (
+            <>
+              <Button disabled={waiting} onClick={() => void advanceDay(1)}>{advancing ? 'Advancing...' : 'Next Day'}</Button>
+              <Button variant="secondary" disabled={waiting} onClick={() => void advanceDay(7)}>Next Week</Button>
+            </>
+          )}
+          <NotificationBell />
+          <button onClick={() => { clearGame(); navigate('/setup'); }} className="px-2 py-2 text-gray-500 hover:text-gray-300 text-sm">Exit</button>
+        </div>
+      </div>
+    </header>
+  );
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 grid gap-4 lg:grid-cols-3">
+  return (
+    <PageShell header={header} mainClassName="max-w-7xl mx-auto px-4 sm:px-6 py-6 grid gap-4 lg:grid-cols-3">
         <div className="lg:col-span-2 space-y-4">
           {error && <p role="alert" className="rounded border border-red-800 bg-red-900/30 p-3 text-sm text-red-300">{error}</p>}
           {said && <p role="status" className="rounded border border-gray-800 bg-panel p-3 text-sm text-gray-200">{said}</p>}
@@ -228,7 +233,6 @@ export default function ManagerDashboard() {
           <Boundary name="AI settings"><LLMPanel worldId={worldId} /></Boundary>
           <Button variant="outline" className="w-full" onClick={() => navigate('/shows')}>Shows and results</Button>
         </div>
-      </main>
-    </div>
+    </PageShell>
   );
 }

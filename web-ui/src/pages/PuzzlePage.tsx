@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type Puzzle } from '../api/client';
 import Face from '../components/Face';
+import { PageShell } from '../components/ui';
 import { getErrorMessage } from '../utils/errors';
 
 const button = 'rounded border border-gray-700 px-3 py-1 text-sm text-gray-200 hover:border-gray-500 disabled:opacity-40';
@@ -48,8 +49,7 @@ export default function PuzzlePage() {
   };
 
   return (
-    <main className="min-h-screen bg-surface">
-      <div className="mx-auto max-w-4xl space-y-5 px-4 py-6 text-sm text-gray-300 sm:px-6">
+    <PageShell mainClassName="mx-auto max-w-4xl space-y-5 px-4 py-6 text-sm text-gray-300 sm:px-6">
         <Link to="/setup" className="text-gray-400 hover:text-gray-200">Your worlds</Link>
         <h1 className="text-2xl font-bold text-amber-400">Booking puzzle of the day</h1>
         {error && <p role="alert" className="text-red-400">{error}</p>}
@@ -124,7 +124,6 @@ export default function PuzzlePage() {
             )}
           </>
         )}
-      </div>
-    </main>
+    </PageShell>
   );
 }

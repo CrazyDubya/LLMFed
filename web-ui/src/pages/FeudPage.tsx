@@ -7,6 +7,7 @@ import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 import { useGame } from '../context/GameContext';
 import WrestlerLink from '../components/WrestlerLink';
+import { PageShell } from '../components/ui';
 
 const KIND_LABEL: Record<string, string> = {
   start: 'Start',
@@ -27,17 +28,17 @@ export default function FeudPage() {
     enabled: !!storylineId,
   });
 
-  if (isLoading) return <div className="min-h-screen bg-surface p-6 text-gray-400">Loading the feud…</div>;
+  if (isLoading) return <PageShell mainClassName="p-6 text-gray-400">Loading the feud…</PageShell>;
   if (error || !story) {
     return (
-      <div className="min-h-screen bg-surface p-6">
+      <PageShell mainClassName="p-6">
         <p role="alert" className="text-red-400 text-sm">{error ? getErrorMessage(error) : 'Feud not found.'}</p>
-      </div>
+      </PageShell>
     );
   }
 
   return (
-    <div className="min-h-screen bg-surface">
+    <PageShell>
       <div className="max-w-3xl mx-auto px-4 py-6 sm:px-6 space-y-4">
         <Link to={back.to} className="text-sm text-gray-400 hover:text-gray-200">{back.label}</Link>
         <header>
@@ -90,6 +91,6 @@ export default function FeudPage() {
           </ol>
         )}
       </div>
-    </div>
+    </PageShell>
   );
 }

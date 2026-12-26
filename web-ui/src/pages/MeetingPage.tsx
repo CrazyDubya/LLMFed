@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { api, type AdvanceJob, type Meeting, type TurnStatus } from '../api/client';
 import DraftCardPanel from '../components/DraftCardPanel';
+import { PageShell } from '../components/ui';
 import { useGame } from '../context/GameContext';
 import { getErrorMessage } from '../utils/errors';
 import { TAB_LABELS, tabPath, type TabKey } from './promoterScreens';
@@ -69,8 +70,7 @@ export default function MeetingPage() {
   const last = step >= steps.length;
 
   return (
-    <div className="min-h-screen bg-surface">
-      <main className="mx-auto max-w-3xl space-y-4 px-4 py-6 sm:px-6">
+    <PageShell mainClassName="mx-auto max-w-3xl space-y-4 px-4 py-6 sm:px-6">
         <Link to="/promoter" className="text-sm text-gray-400 hover:text-gray-200">Back to the War Room</Link>
         <header>
           <h1 className="text-2xl font-bold text-amber-400">Monday meeting</h1>
@@ -146,7 +146,6 @@ export default function MeetingPage() {
         {job && !running && job.status !== 'done' && (
           <p role="alert" className="text-sm text-red-400">{job.error ?? `The week stopped after ${job.days_done} days.`}</p>
         )}
-      </main>
-    </div>
+    </PageShell>
   );
 }

@@ -22,6 +22,7 @@ import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
 import { formatSlot } from '../utils/showSlots';
+import { PageShell } from '../components/ui';
 
 interface Segment extends PromoDetails {
   id: string;
@@ -200,15 +201,15 @@ export default function ShowViewerPage() {
 
   if (isPending) {
     return (
-      <div className="min-h-screen bg-surface flex items-center justify-center text-gray-400">
+      <PageShell mainClassName="min-h-screen flex items-center justify-center text-gray-400">
         Loading show...
-      </div>
+      </PageShell>
     );
   }
 
   if (error && (!showData || (error instanceof ApiError && error.status === 404))) {
     return (
-      <div className="min-h-screen bg-surface">
+      <PageShell>
         <div className="max-w-4xl mx-auto px-6 pt-6">
           <p role="alert" className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
             {getErrorMessage(error)}
@@ -217,37 +218,40 @@ export default function ShowViewerPage() {
             {watchBack?.label ?? 'Back to Shows Hub'}
           </Link>
         </div>
-      </div>
+      </PageShell>
     );
   }
 
-  return (
-    <div className="min-h-screen bg-surface">
-      <header className="bg-panel border-b border-gray-800 px-4 py-3 sm:px-6 sm:py-4">
-        <div className="max-w-4xl mx-auto flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-xl font-bold text-amber-400 sm:text-2xl">{showData?.name || 'Show'}</h1>
-            <p className="text-sm text-gray-400">
-              {showData?.game_date} | {showData?.venue} | {showData?.show_type}
-              {showData?.is_completed && (
-                <span className="ml-2 text-amber-300">
-                  Rating: {showData.overall_rating} | Attendance: {showData.attendance?.toLocaleString()}
-                </span>
-              )}
-            </p>
-          </div>
-          <div className="flex shrink-0 flex-col items-end">
-            <Link to={back.to} className="inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
-              {back.label}
-            </Link>
-            {showId && (
-              <Link to={`/show/${showId}/page`} className="text-xs text-amber-400 hover:text-amber-300">
-                Poster and share page
-              </Link>
+  const header = (
+    <header className="bg-panel border-b border-gray-800 px-4 py-3 sm:px-6 sm:py-4">
+      <div className="max-w-4xl mx-auto flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold text-amber-400 sm:text-2xl">{showData?.name || 'Show'}</h1>
+          <p className="text-sm text-gray-400">
+            {showData?.game_date} | {showData?.venue} | {showData?.show_type}
+            {showData?.is_completed && (
+              <span className="ml-2 text-amber-300">
+                Rating: {showData.overall_rating} | Attendance: {showData.attendance?.toLocaleString()}
+              </span>
             )}
-          </div>
+          </p>
         </div>
-      </header>
+        <div className="flex shrink-0 flex-col items-end">
+          <Link to={back.to} className="inline-flex min-h-11 items-center text-sm text-gray-400 hover:text-gray-200">
+            {back.label}
+          </Link>
+          {showId && (
+            <Link to={`/show/${showId}/page`} className="text-xs text-amber-400 hover:text-amber-300">
+              Poster and share page
+            </Link>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+
+  return (
+    <PageShell header={header}>
 
       {error && (
         <div className="max-w-4xl mx-auto px-6 mt-4">
@@ -607,6 +611,6 @@ export default function ShowViewerPage() {
           <PostMatchInterviewPanel showId={showId} />
         )}
       </div>
-    </div>
+    </PageShell>
   );
 }

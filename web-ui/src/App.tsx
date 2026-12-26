@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { GameProvider, useGame } from './context/GameContext';
 import HotSeatGate from './components/HotSeatGate';
-import { Boundary } from './components/ui';
+import { Boundary, PageShell } from './components/ui';
 import LoginPage from './pages/LoginPage';
 
 // Each screen's code is fetched the first time it's opened.
@@ -54,11 +54,15 @@ function GameRoute() {
 function AppRoutes() {
   const { sessionStatus, retrySessionCheck, logout } = useAuth();
   if (sessionStatus === 'checking') {
-    return <div role="status" className="min-h-screen bg-surface flex items-center justify-center text-gray-400">Checking your session…</div>;
+    return (
+      <PageShell mainClassName="min-h-screen flex items-center justify-center text-gray-400">
+        <div role="status">Checking your session…</div>
+      </PageShell>
+    );
   }
   if (sessionStatus === 'unavailable') {
     return (
-      <main className="min-h-screen bg-surface flex items-center justify-center p-4">
+      <PageShell mainClassName="min-h-screen flex items-center justify-center p-4">
         <div className="w-full max-w-md rounded-lg border border-gray-800 bg-panel p-6 text-center">
           <h1 className="text-xl font-semibold text-white">Could not check your session</h1>
           <p role="alert" className="mt-2 text-gray-400">Your sign-in is saved. Try again to continue.</p>
@@ -79,7 +83,7 @@ function AppRoutes() {
             </button>
           </div>
         </div>
-      </main>
+      </PageShell>
     );
   }
 

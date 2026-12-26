@@ -19,7 +19,7 @@ import FollowingPanel from '../components/FollowingPanel';
 import ShowsList from './promoter-tabs/ShowsList';
 import ReignHistory from './promoter-tabs/ReignHistory';
 import AudiencePanel from './promoter-tabs/AudiencePanel';
-import { AlignmentBadge, Boundary, CheckboxList, HeatBar, RoleBadge, Skeleton } from '../components/ui';
+import { AlignmentBadge, Boundary, CheckboxList, HeatBar, PageShell, RoleBadge, Skeleton } from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
 import { TAB_LABELS, tabFromSlug, tabPath, type TabKey } from './promoterScreens';
 import { useLockerRoom } from '../hooks/useLockerRoom';
@@ -207,7 +207,11 @@ export default function PromoterDashboard() {
     return <Boundary name="job market"><BetweenJobs worldId={worldId} onExit={exitGame} /></Boundary>;
   }
   if (!worldId || !federationId) {
-    return <div className="p-8 text-center text-gray-400">No active game. <button onClick={() => navigate('/setup')} className="text-amber-400">Start a new game</button></div>;
+    return (
+      <PageShell mainClassName="p-8 text-center text-gray-400">
+        No active game. <button onClick={() => navigate('/setup')} className="text-amber-400">Start a new game</button>
+      </PageShell>
+    );
   }
 
   const header = (
