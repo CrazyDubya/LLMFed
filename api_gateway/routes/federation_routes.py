@@ -28,6 +28,7 @@ from models.game_models import (
     ShowDB, ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB, GameWrestlerDB,
     ScoutingShortlistEntryDB, WorldDB, WrestlerStatsDB,
 )
+from game_service import weights
 from game_service.fan_service import fan_base_from_json
 from game_service.show_service import booked_segment_counts
 from game_service.inter_federation_service import create_promoter_offer, get_talent_market
@@ -394,7 +395,8 @@ def api_list_championships(
         ChampionshipDB.federation_id == federation_id,
         ChampionshipDB.is_active,
     ).all()
-    return [ChampionshipResponse.model_validate(c) for c in champs]
+    return [ChampionshipResponse.model_validate(c).model_copy(update={"weight_limit": weights.limit_text(c.weight_class)})
+            for c in champs]
 
 
 @router.get("/championships/{championship_id}/history", response_model=List[ChampionshipReignResponse])

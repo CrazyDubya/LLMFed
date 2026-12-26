@@ -52,6 +52,7 @@ logger = logging.getLogger(__name__)
 MAX_SPOTS = 12
 MAX_LINES_PER_SPOT = 2
 MAX_LINE_CHARS = 240
+MIN_REPORT_CHARS, MAX_REPORT_CHARS = 20, 700
 LIVE_STORYLINE_STATUSES = ("brewing", "active", "climax")
 
 # Fictional announcers only: no real broadcaster's name belongs here.
@@ -475,9 +476,20 @@ def _llm_prompt(log, indices: List[int], ctx: _Context, team) -> str:
         lines.append(f"{i}: {desc} [{spot.get('move_type', '')}{', ' + ', '.join(flags) if flags else ''}]")
     lines.append(
         "Write one or two lines per spot, each as 'index | PBP | text' or 'index | COLOR | text', "
-        "then one final line 'RECAP: text' summing up the match in one sentence."
+        "then a line 'RECAP: text' summing up the match in one sentence, and a final line "
+        "'REPORT: text' with a wrestling journalist's two or three sentences on the match."
     )
     return "\n".join(lines)
+
+
+def parse_report(text: str) -> Optional[str]:
+    """The match report from the end of the booth's reply, or None."""
+    for raw in reversed((text or "").splitlines()):
+        head, _, body = raw.strip().partition(":")
+        body = body.strip().strip('"')
+        if head.upper() == "REPORT" and MIN_REPORT_CHARS <= len(body) <= MAX_REPORT_CHARS:
+            return body
+    return None
 
 
 def parse_llm_lines(text: str, indices: List[int], team) -> Tuple[List[Dict[str, Any]], Optional[str]]:
@@ -539,12 +551,13 @@ def build_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
     }
     source = "template"
     recap = _recap(ctx)
+    report: Optional[str] = None
     by_spot = template
 
     if allow_llm and indices and llm_policy.allowed("commentary"):
         reply = llm_client.llm_call(
             SYSTEM_PROMPT, _llm_prompt(log, indices, ctx, team), fallback="",
-            temperature=0.9, max_tokens=900, feature="commentary",
+            temperature=0.9, max_tokens=1000, feature="commentary",
         )
         llm_lines, llm_recap = parse_llm_lines(reply, indices, team)
         if llm_lines:
@@ -557,6 +570,7 @@ def build_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
                     by_spot[i] = template[i]
             if llm_recap:
                 recap = llm_recap
+            report = parse_report(reply)
 
     return {
         "source": source,
@@ -564,6 +578,7 @@ def build_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
         "intro": _intro(ctx, team),
         "lines": [entry for i in indices for entry in by_spot[i]],
         "recap": recap,
+        "report": report,
         "generated_date": show.game_date if show else None,
     }
 

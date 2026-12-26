@@ -1,0 +1,1 @@
+- **Suspended isn't injured:** a wrestler suspended for refusing to lose was stored as hurt, so the roster called it an injury, you could rush them back, and they returned worn down. They now show as suspended, sit out the whole ban and come back rested, the same as a suspension you hand out backstage.

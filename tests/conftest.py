@@ -56,3 +56,43 @@ def fake_llm(monkeypatch):
     if llm_client is not None:
         monkeypatch.setattr(llm_client, "_llm_instance", None)
     yield llm.provider
+
+
+@pytest.fixture(autouse=True)
+def _nothing_goes_wrong_at_the_building(monkeypatch):
+    """Trouble on a live night (tests/test_trouble.py) would stop other live-night tests at random."""
+    from game_service import trouble_service
+    monkeypatch.setattr(trouble_service, "ODDS", 0.0)
+
+
+@pytest.fixture
+def small():
+    """A tiny world to fill by hand: see tests/small_world.py."""
+    from tests.small_world import small_world
+
+    with small_world() as world:
+        yield world
+
+
+@pytest.fixture
+def small_api(small, monkeypatch):
+    """``small`` behind the real routes (see ``tests.small_world.Api``)."""
+    from fastapi.testclient import TestClient
+
+    from agent_service.database import get_db_sync
+    from api_gateway.main import app
+    from api_gateway.security import TokenData, get_current_user
+    from tests.small_world import Api
+
+    token = TokenData(user_id="nobody")
+
+    def database():
+        try:
+            yield small.db
+        finally:
+            small.db.rollback()  # what a request didn't commit is gone, as with its own session
+
+    monkeypatch.setitem(app.dependency_overrides, get_db_sync, database)
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: token)
+    small.db.commit()
+    return Api(small, TestClient(app, base_url="http://localhost"), token)
