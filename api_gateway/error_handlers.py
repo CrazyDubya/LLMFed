@@ -12,77 +12,8 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.exc import SQLAlchemyError, IntegrityError
-from api_gateway.validation import ValidationError
 
 logger = logging.getLogger(__name__)
-
-
-class APIError(Exception):
-    """Base class for API errors."""
-
-    def __init__(
-        self,
-        message: str,
-        status_code: int = status.HTTP_500_INTERNAL_SERVER_ERROR,
-        details: dict = None
-    ):
-        self.message = message
-        self.status_code = status_code
-        self.details = details or {}
-        super().__init__(self.message)
-
-
-class ResourceNotFoundError(APIError):
-    """Raised when a requested resource is not found."""
-
-    def __init__(self, resource_type: str, resource_id: str):
-        super().__init__(
-            message=f"{resource_type} not found",
-            status_code=status.HTTP_404_NOT_FOUND,
-            details={"resource_type": resource_type, "resource_id": resource_id}
-        )
-
-
-class ResourceAlreadyExistsError(APIError):
-    """Raised when trying to create a resource that already exists."""
-
-    def __init__(self, resource_type: str, identifier: str):
-        super().__init__(
-            message=f"{resource_type} already exists",
-            status_code=status.HTTP_409_CONFLICT,
-            details={"resource_type": resource_type, "identifier": identifier}
-        )
-
-
-class UnauthorizedError(APIError):
-    """Raised when authentication fails."""
-
-    def __init__(self, message: str = "Authentication required"):
-        super().__init__(
-            message=message,
-            status_code=status.HTTP_401_UNAUTHORIZED
-        )
-
-
-class ForbiddenError(APIError):
-    """Raised when user doesn't have permission."""
-
-    def __init__(self, message: str = "Permission denied"):
-        super().__init__(
-            message=message,
-            status_code=status.HTTP_403_FORBIDDEN
-        )
-
-
-class ServiceUnavailableError(APIError):
-    """Raised when a required service is unavailable."""
-
-    def __init__(self, service: str, details: str = None):
-        super().__init__(
-            message=f"Service unavailable: {service}",
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            details={"service": service, "details": details}
-        )
 
 
 def create_error_response(
@@ -121,27 +52,9 @@ def create_error_response(
     )
 
 
-async def api_error_handler(request: Request, exc: APIError) -> JSONResponse:
-    """Handler for APIError exceptions."""
-    logger.error(
-        f"API Error: {exc.message}",
-        extra={
-            "status_code": exc.status_code,
-            "details": exc.details,
-            "path": request.url.path
-        }
-    )
-
-    return create_error_response(
-        message=exc.message,
-        status_code=exc.status_code,
-        details=exc.details
-    )
-
-
 async def validation_error_handler(
     request: Request,
-    exc: Union[RequestValidationError, PydanticValidationError, ValidationError]
+    exc: Union[RequestValidationError, PydanticValidationError]
 ) -> JSONResponse:
     """Handler for validation errors."""
     logger.warning(
@@ -162,9 +75,6 @@ async def validation_error_handler(
             ]
         }
         message = "Request validation failed"
-    elif isinstance(exc, ValidationError):
-        details = {"message": str(exc)}
-        message = str(exc)
     else:
         details = {"message": str(exc)}
         message = "Validation error"
@@ -263,9 +173,7 @@ def register_error_handlers(app):
     Args:
         app: FastAPI application instance
     """
-    app.add_exception_handler(APIError, api_error_handler)
     app.add_exception_handler(RequestValidationError, validation_error_handler)
-    app.add_exception_handler(ValidationError, validation_error_handler)
     app.add_exception_handler(SQLAlchemyError, database_error_handler)
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     app.add_exception_handler(Exception, generic_exception_handler)
