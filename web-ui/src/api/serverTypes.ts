@@ -509,17 +509,24 @@ export interface FeudSide {
 
 export interface FeudStoryResponse {
   storyline_id: string;
+  world_id?: string | null;
   name: string;
   status: string;
   heat: number;
   storyline_type: string;
   federation_id?: string | null;
+  description?: string | null;
+  planned_blowoff?: string | null;
+  resolution?: string | null;
   start_date?: string | null;
   end_date?: string | null;
   sides: FeudSide[];
+  participants?: (Record<string, unknown>)[];
   record: Record<string, number>;
   beats: FeudBeat[];
   packages?: FeudPackage[];
+  can_edit?: boolean;
+  plan?: Record<string, unknown> | null;
 }
 
 export interface ForSale {
@@ -1546,6 +1553,12 @@ export interface StartFeud {
 export interface StorylineAdvance {
   status?: string | null;
   heat_boost?: number;
+  name?: string | null;
+  description?: string | null;
+  storyline_type?: string | null;
+  planned_blowoff?: string | null;
+  resolution?: string | null;
+  participants?: (StorylineParticipantUpdate | string)[] | null;
 }
 
 export interface StorylineCreate {
@@ -1554,6 +1567,11 @@ export interface StorylineCreate {
   name?: string | null;
   description?: string | null;
   federation_id?: string | null;
+}
+
+export interface StorylineParticipantUpdate {
+  wrestler_id: string;
+  role?: string | null;
 }
 
 export interface StorylineResponse {
@@ -1567,6 +1585,7 @@ export interface StorylineResponse {
   heat: number;
   start_date: string | null;
   end_date?: string | null;
+  planned_blowoff?: string | null;
   resolution?: string | null;
   blowoff?: Record<string, unknown> | null;
   handshake?: Record<string, unknown> | null;
