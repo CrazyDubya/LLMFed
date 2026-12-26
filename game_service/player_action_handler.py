@@ -184,6 +184,11 @@ class PlayerActionHandler:
                 raise ValueError(f"{label} not found in this world")
             entities[field] = targets
 
+        from game_service import manager_career_service
+        for target in entities.get("manager_id", []) + entities.get("bond_id", []):
+            if manager_career_service.player_of(self.db, getattr(target, "manager_id", target.id)):
+                raise ValueError("Somebody plays that manager; they pick their own clients")
+
         # Calls without a player are also used by trusted in-process services.
         if player is None:
             return
@@ -277,7 +282,10 @@ class PlayerActionHandler:
         federation = self.db.query(GameFederationDB).filter_by(id=federation_id, world_id=self.world.id).first()
         if not federation:
             raise ValueError("Federation not found in this world")
-        from game_service import league_rules
+        from game_service import league_rules, sealed_bid_service
+        night = sealed_bid_service.on_the_block(self.db, self.world.id, wrestler_id)
+        if night:
+            raise ValueError(f"{wrestler.name} goes to a sealed-bid night on {night['night']}. Hand in a bid instead.")
         league_rules.check(self.db, self.world, federation_id, add_wrestlers=1, add_salary=salary)
 
         contract = ContractDB(

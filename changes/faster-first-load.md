@@ -1,0 +1,1 @@
+- **Faster first load:** the web app downloaded every screen and panel before showing the sign-in page. Each screen now loads when you open it, and most dashboard panels load with their tab. What a phone fetches first drops from 231 kB to about 102 kB compressed.

@@ -1,12 +1,12 @@
 """Add single-column indexes on eight foreign key columns across core tables.
 
 Revision ID: f8a1c3e5b7d9
-Revises: e3b8f1a6c2d9
+Revises: c4e8a1d7b530
 """
 from alembic import op
 
 revision = "f8a1c3e5b7d9"
-down_revision = "e3b8f1a6c2d9"
+down_revision = "c4e8a1d7b530"
 branch_labels = None
 depends_on = None
 

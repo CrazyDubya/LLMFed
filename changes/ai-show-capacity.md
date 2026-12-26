@@ -1,0 +1,1 @@
+- **AI shows fit their buildings:** AI promotions booked a random 2,000 to 10,000 seats for every weekly show, whatever their size. They now book for the crowd they've been drawing: smaller after a run of empty seats, one size up after sell-outs, and never bigger than their prestige can carry.
