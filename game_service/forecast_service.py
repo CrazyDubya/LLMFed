@@ -23,9 +23,10 @@ from typing import Any, Dict, List
 
 from sqlalchemy.orm import Session
 
+from core_engine import crowd
 from core_engine.match_db_integration import _build_stat_modifiers
 from core_engine.match_engine import MatchParticipantState, MatchSimulator
-from game_service import business_office, house_shows, rng
+from game_service import business_office, card_balance_service, culture_service, kickoff_service, house_shows, rng, running_order_service
 from game_service import viewership_service as vs
 from game_service.divisions import PRONOUNS
 from game_service.show_simulation_service import _calculate_card_psychology_bonus
@@ -76,6 +77,7 @@ def _states(wrestlers: List[GameWrestlerDB], stats: Dict[str, WrestlerStatsDB],
             finisher_name=w.finisher_name or "Finisher", alignment=w.alignment or "face", team=p.team,
             signature_moves=sigs, charisma_style=personality.get("charisma_style", "humble"),
             pronouns=PRONOUNS.get(w.gender or "male", "he/him"),
+            weight_kg=w.weight_kg or 100, height_cm=w.height_cm or 185,
         ))
     return out
 
@@ -101,7 +103,8 @@ def _match_forecast(db: Session, show: ShowDB, seg: ShowSegmentDB, match: MatchD
         if ids else {}
     base = {"segment_id": seg.id, "match_id": match.id, "position": seg.position, "match_type": match.match_type,
             "is_title_match": bool(match.is_title_match), "wrestlers": [names.get(i, "?") for i in ids],
-            "main_event": main_event}
+            "main_event": main_event, "kickoff": kickoff_service.is_kickoff(match),
+            "decider": len(ids) == 2 and crowd.is_decider(crowd.series_tally(db, match, ids))}
     if len(_states(wrestlers, stats, parts)) < 2:
         return {**base, "rating": None, "reason": "Needs two wrestlers with stats."}
 
@@ -152,12 +155,13 @@ def forecast(db: Session, show: ShowDB) -> Dict[str, Any]:
             continue
         rows.append(_match_forecast(db, show, seg, match, main_event=(i == len(match_segs) - 1)))
 
-    rated = [r["rating"] for r in rows if r.get("rating")]
+    rated = [r["rating"] for r in rows if r.get("rating") and not r.get("kickoff")]
     show_rating = None
     if rated:
         mids = [r["mid"] for r in rated]
         bonus = _calculate_card_psychology_bonus(mids)
-        lift = business_office.production_lift(db, show.federation_id)
+        lift = (business_office.production_lift(db, show.federation_id)
+                + culture_service.show_lift(db, show.federation_id))
 
         def _overall(values: List[float]) -> float:
             return round(min(5.0, max(0.0, sum(values) / len(values) + bonus + lift)), 1)
@@ -180,9 +184,13 @@ def forecast(db: Session, show: ShowDB) -> Dict[str, Any]:
         ppv = None
         if show.show_type == "ppv":
             base = vs.ppv_buys_before_noise(db, show, fed, card_draw)
-            ppv = {"low": max(1000, base - vs.PPV_BUYS_NOISE), "mid": max(1000, base),
-                   "high": max(1000, base + vs.PPV_BUYS_NOISE)}
+            ppv = {k: max(vs.PPV_FEWEST, round(base * (1 + n)))
+                   for k, n in (("low", -vs.PPV_BUYS_NOISE), ("mid", 0.0), ("high", vs.PPV_BUYS_NOISE))}
             money["ppv_buys"] = ppv
+            from game_service import event_prestige_service
+            legacy = event_prestige_service.prestige(db, show)
+            if legacy["editions"]:
+                money["event_prestige"] = legacy
         money["revenue"] = {k: round(money["gate"][k] + (ppv[k] * PPV_PRICE if ppv else 0.0) - cost, 2)
                             for k in ("low", "mid", "high")}
         if show.show_type == "weekly":
@@ -190,6 +198,13 @@ def forecast(db: Session, show: ShowDB) -> Dict[str, Any]:
             money["tv_rating"] = {"low": round(max(0.1, tv - vs.TV_RATING_NOISE), 2),
                                   "mid": round(max(0.1, tv), 2),
                                   "high": round(max(0.1, tv + vs.TV_RATING_NOISE), 2)}
+    running_order = None
+    if not any(s.is_completed for s in segments):
+        kickoff_ids = {r["segment_id"] for r in rows if r.get("kickoff")}
+        running_order = running_order_service.advise(
+            [{"id": s.id, "is_match": s.segment_type == "match" and bool(s.match_id) and s.id not in kickoff_ids}
+             for s in segments], [r for r in rows if not r.get("kickoff")])
     return {"show_id": show.id, "name": show.name, "show_type": show.show_type, "game_date": show.game_date,
             "house_show": house_shows.is_house(show), "matches": rows, "show_rating": show_rating,
-            "money": money, "runs": RUNS, "note": NOTE}
+            "money": money, "runs": RUNS, "note": NOTE, "running_order": running_order,
+            "balance": card_balance_service.check(db, show)}

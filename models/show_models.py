@@ -122,6 +122,7 @@ class MatchDB(Base):
     winner_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
     finish_type = Column(String(30), nullable=True)
     finish_description = Column(Text, nullable=True)
+    referee_id = Column(String, nullable=True, index=False)  # who refereed it (referees.id)
     match_rating = Column(Float, nullable=True)  # 0.0 - 5.0 stars
     crowd_heat = Column(Integer, default=50)  # Final crowd heat level
     duration_minutes = Column(Integer, nullable=True)

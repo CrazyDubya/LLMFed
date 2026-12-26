@@ -1,0 +1,1 @@
+- **Long-run balance test:** `scripts/long_run.py` plays seeded AI worlds for years and charts popularity, morale, money, title reigns and match ratings every four weeks. A nightly workflow runs five years on three seeds and fails when a number ends far outside a healthy range.

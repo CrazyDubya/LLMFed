@@ -3,13 +3,15 @@ Wrestler models: wrestlers, stats, contracts, goals, backstory, gimmick history,
 life events, social media, mentorship, career highlights, and hall of fame.
 """
 
+from zlib import crc32
+
 from sqlalchemy import (
     Column, String, Integer, Float, DateTime, JSON, ForeignKey, Text, Boolean,
     UniqueConstraint, Index,
 )
 from sqlalchemy.orm import relationship
 from models.db_models import Base, utc_now
-from models.ids import new_id
+from models.ids import new_id, stable_key
 
 
 # ---------------------------------------------------------------------------
@@ -103,6 +105,12 @@ class GameWrestlerDB(Base):
                                       foreign_keys="SocialMediaPostDB.wrestler_id",
                                       cascade="all, delete-orphan")
 
+    @property
+    def portrait(self) -> dict:
+        """Who to draw. The seed comes from who they are and not what they're called, so a new ring name keeps the face."""
+        return {"name": self.name, "seed": crc32(stable_key(self.id).encode()), "gender": self.gender, "height_cm": self.height_cm,
+                "weight_kg": self.weight_kg, "alignment": self.alignment, "age": self.age}
+
 
 class WrestlerStatsDB(Base):
     """Detailed wrestler attributes for match simulation."""
@@ -121,6 +129,7 @@ class WrestlerStatsDB(Base):
     toughness = Column(Integer, default=50)
     # Out-of-ring stats
     charisma = Column(Integer, default=50)
+    promo_xp = Column(Integer, default=0, server_default="0", nullable=False)  # Promo craft progress toward the next charisma point
     mic_skill = Column(Integer, default=50)
     psychology = Column(Integer, default=50)  # Ring psychology / storytelling
     selling = Column(Integer, default=50)     # Ability to sell moves
@@ -161,6 +170,8 @@ class ContractDB(Base):
     # Set on the stand-in contract a wrestler works under while on loan. The
     # home contract waits with status "loaned" until the loan ends.
     loan_deal_id = Column(String, nullable=True, index=True)
+    # Clauses (game_service.clause_service): {"creative_control": {}, "no_trade": {}, "title_guarantee": {...}}
+    clauses = Column(JSON(none_as_null=True), nullable=True)
     created_at = Column(DateTime, default=utc_now)
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
@@ -358,6 +369,10 @@ class LifeEventDB(Base):
     was_used_in_storyline = Column(Boolean, default=False)
     is_active = Column(Boolean, default=True)  # Ongoing vs resolved
     resolved_date = Column(String(10), nullable=True)
+    # What their promoter did about it (game_service.life_event_service).
+    response = Column(String(20), nullable=True)
+    responded_on = Column(String(10), nullable=True)
+    outcome = Column(Text, nullable=True)
     created_at = Column(DateTime, default=utc_now)
 
     wrestler = relationship("GameWrestlerDB", back_populates="life_events")

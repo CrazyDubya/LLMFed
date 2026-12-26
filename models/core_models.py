@@ -42,10 +42,11 @@ class PlayerDB(Base):
     id = Column(String, primary_key=True, default=new_id)
     user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
-    player_type = Column(String(20), nullable=False)  # promoter or wrestler
+    player_type = Column(String(20), nullable=False)  # promoter, wrestler or manager
     # If promoter, links to a federation. If wrestler, links to a wrestler character.
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=True)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
+    manager_id = Column(String, ForeignKey("managers.id"), nullable=True)
     is_active = Column(Boolean, default=True)
     # The world tick this player last caught up to (game_service.away_digest_service).
     last_seen_tick = Column(Integer, nullable=True)
@@ -185,3 +186,51 @@ class SnapshotDB(Base):
     data = Column(LargeBinary, nullable=False)
     created_at = Column(DateTime, nullable=False, default=utc_now, index=True)
 
+
+class ChatChannelDB(Base):
+    """The group chat a world's host connected (game_service.chat_channel_service).
+
+    The address is a password for the channel: checkpoints and exports leave this table out.
+    """
+    __tablename__ = "chat_channels"
+
+    world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), primary_key=True)
+    url = Column(String(300), nullable=False)
+    kinds = Column(JSON, nullable=False, default=list)
+    posted = Column(JSON, nullable=False, default=list)  # ids of news already sent or passed over
+    last_deadline = Column(String(40), nullable=True)
+    failures = Column(Integer, nullable=False, default=0)
+    stopped = Column(Text, nullable=True)  # why it stopped, for the host
+    connected_by = Column(String, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+
+class PuzzleScoreDB(Base):
+    """One go at a day's booking puzzle (game_service.puzzle_service). It belongs to a person, not to a world."""
+    __tablename__ = "puzzle_scores"
+    __table_args__ = (UniqueConstraint("user_id", "day", "attempt", name="uq_puzzle_go"),)
+
+    id = Column(String, primary_key=True, default=new_id)
+    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    day = Column(String(10), nullable=False, index=True)
+    attempt = Column(Integer, nullable=False)
+    score = Column(Integer, nullable=False)
+    card = Column(JSON, nullable=False, default=list)  # five pairs of the day's wrestler ids, opener first
+    created_at = Column(DateTime, default=utc_now)
+
+
+class GhostRunDB(Base):
+    """A promotion's weeks that a rewind threw away (game_service.ghost_service).
+
+    Checkpoints don't copy it, and it names its promotion without a foreign key: a rewind
+    removes the promotion's row and puts it back with the same id.
+    """
+    __tablename__ = "ghost_runs"
+
+    id = Column(String, primary_key=True, default=new_id)
+    world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
+    federation_id = Column(String, nullable=False, index=True)
+    started_on = Column(String(10), nullable=False)
+    ended_on = Column(String(10), nullable=False)
+    weeks = Column(JSON, nullable=False, default=list)  # [{week, crowd, rating, money}], oldest first
+    created_at = Column(DateTime, default=utc_now)
