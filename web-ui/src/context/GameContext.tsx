@@ -1,11 +1,11 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
-import type { Player } from '../api/client';
+import type { Player, PlayerType } from '../api/client';
 import { useAuth } from './AuthContext';
 
 interface GameState {
   worldId: string | null;
   playerId: string | null;
-  playerType: 'promoter' | 'wrestler' | null;
+  playerType: PlayerType | null;
   federationId: string | null;
   wrestlerId: string | null;
 }
@@ -45,7 +45,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<GameState>(() => ({
     worldId: localStorage.getItem('worldId'),
     playerId: localStorage.getItem('playerId'),
-    playerType: localStorage.getItem('playerType') as 'promoter' | 'wrestler' | null,
+    playerType: localStorage.getItem('playerType') as PlayerType | null,
     federationId: localStorage.getItem('federationId'),
     wrestlerId: localStorage.getItem('wrestlerId'),
   }));
