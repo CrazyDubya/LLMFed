@@ -65,7 +65,7 @@ def _make_legends(db: Session, world: WorldDB, feds: list[GameFederationDB], sta
     taken = name_pool.taken_in_world(db, world.id)
     share = divisions.women_share(world)
     for _ in range(count):
-        w, stats = _generate_npc_wrestler(world.id, start, women_share=share, taken=taken)
+        w, stats = _generate_npc_wrestler(world.id, start, women_share=share, taken=taken, world=world)
         first = random.randint(start - 8, max(start, today_year - 8))
         length = random.randint(8, 18)
         last = min(today_year - 1, first + length)

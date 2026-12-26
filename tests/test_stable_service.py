@@ -153,8 +153,8 @@ def test_draw_flushes_results_for_conditioning(db, world, federation, wrestlers)
     for participant in participants:
         participant.performance_rating = 3.5
     process_match_aftermath(db, match, game_date)
-    assert match in db.dirty
-    assert load_conditioning_data(db, world_id, game_date)[1] == {}
+    # A draw counts as a match wrestled as soon as its aftermath is done.
+    assert load_conditioning_data(db, world_id, game_date)[1] == {wid: 1 for wid in wrestler_ids}
 
     losers = db.query(MatchParticipantDB).filter(
         MatchParticipantDB.match_id == match.id,

@@ -170,7 +170,7 @@ def _make_prospect(db: Session, world: WorldDB, federation_id: str, region: str,
     year = int((world.current_game_date or "2026-01-01")[:4])
     from game_service import divisions, name_pool
     w, stats = _generate_npc_wrestler(world.id, year, women_share=divisions.women_share(world),
-                                      taken=name_pool.taken_in_world(db, world.id))
+                                      taken=name_pool.taken_in_world(db, world.id), world=world)
     w.age = random.randint(18, 23)
     w.birth_date = f"{year - w.age}-{random.randint(1, 12):02d}-{random.randint(1, 28):02d}"
     w.experience_years = 0

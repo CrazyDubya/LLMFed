@@ -117,16 +117,16 @@ def _create_social_post(
 
     # Determine post type based on kayfabe commitment and the federation's
     # social media policy — a strict_kayfabe fed keeps everyone in character.
-    kayfabe_commit = wrestler.kayfabe_commitment or 50
+    in_character = (wrestler.kayfabe_commitment or 50) * (0.3 if policy == "free" else 0.6)
     roll = random.random() * 100
 
     if policy == "strict_kayfabe":
         post_type = "kayfabe"
-    elif roll < kayfabe_commit * 0.6:
+    elif roll < in_character:
         post_type = "kayfabe"
-    elif roll < kayfabe_commit * 0.6 + 20:
+    elif roll < in_character + 20:
         post_type = "personal"
-    elif roll < kayfabe_commit * 0.6 + 35:
+    elif roll < in_character + 35:
         post_type = "shoot"
     else:
         post_type = "worked_shoot"

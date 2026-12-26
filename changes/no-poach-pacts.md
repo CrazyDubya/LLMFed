@@ -1,0 +1,1 @@
+- **No-poach pacts:** agree with another promotion not to sign each other's people for half a year, with a price you set for breaking it. AI promoters keep their word and stop making offers for your roster. The talent offers page warns you what signing someone would cost.

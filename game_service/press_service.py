@@ -453,12 +453,14 @@ def _heat(db: Session, world_id: str, a: str, b: str, delta: int) -> int:
 
 
 def _apply(db: Session, world: WorldDB, fed: GameFederationDB, q: dict, key: str) -> str:
+    from game_service import promoter_persona_service as personas
     r = db.get(ReporterDB, q["reporter_id"])
     sub = q.get("subject") or {}
+    soft = personas.press_shift(fed, key)  # some answers sit better coming from some promoters
     winner, loser = _wrestler(db, sub.get("winner_id")), _wrestler(db, sub.get("loser_id"))
     if key == "no_comment":
         if r is not None:
-            _attitude(r, fed.id, -3)
+            _attitude(r, fed.id, -3 + soft)
         return f"No comment for {r.name if r else 'the press'}"
     if q["id"] == "main" and winner is not None:
         if key == "put_over":
@@ -483,7 +485,7 @@ def _apply(db: Session, world: WorldDB, fed: GameFederationDB, q: dict, key: str
         if key == "deny":
             scoop.stance = "denied"
             if r is not None:
-                _attitude(r, fed.id, -5)
+                _attitude(r, fed.id, -5 + soft)
             return f"Denied {r.name if r else 'the'} story. It settles in a month"
         scoop.stance = "confirmed"
         if r is not None:
@@ -492,10 +494,11 @@ def _apply(db: Session, world: WorldDB, fed: GameFederationDB, q: dict, key: str
         return f"{r.name if r else 'The writer'} likes you more for it"
     if q["id"] == "heckle":
         if key == "fire_back":
-            fed.momentum = _clamp((fed.momentum or 50) + 2)
+            lift = 2 + personas.press_momentum(fed, key)
+            fed.momentum = _clamp((fed.momentum or 50) + lift)
             if r is not None:
-                _attitude(r, fed.id, -15)
-            return f"Momentum +2, and {r.name if r else 'the writer'} won't forget it"
+                _attitude(r, fed.id, -15 + soft)
+            return f"Momentum +{lift}, and {r.name if r else 'the writer'} won't forget it"
         if r is not None:
             _attitude(r, fed.id, 10)
         return f"{r.name if r else 'The writer'} eases off"
@@ -510,7 +513,9 @@ def _boss(db: Session, fed: GameFederationDB) -> str:
         row = rival_service.promoter(db, fed.id)
         if row is not None:
             return f"{row.name}, the {_fed_label(fed)} boss,"
-    return f"the {_fed_label(fed)} boss"
+    from game_service import promoter_persona_service
+    name = promoter_persona_service.boss_name(fed)
+    return f"{name}, the {_fed_label(fed)} boss," if name else f"the {_fed_label(fed)} boss"
 
 
 def _write_up(db: Session, world: WorldDB, fed: GameFederationDB, conf: PressConferenceDB) -> None:

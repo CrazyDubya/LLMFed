@@ -12,6 +12,10 @@ are left alone.
   aren't stopped.
 - **Trade deadline:** from the deadline (Nov 1 by default) to the end of the
   year, no trades or loans. They open again on Jan 1.
+- **Sealed bids:** a star whose deal runs out can't be signed on the spot. Every
+  promotion hands in one secret bid and one night settles it.
+- **Rookie draft:** each January the promoters pick from a class of newcomers in
+  turn, worst record first.
 - **Host veto:** when the host turns it on, a trade or loan between two other
   promoters waits for the host's word once both have said yes. If the host
   says nothing in three days it goes through. The host's own deals don't wait.
@@ -40,6 +44,8 @@ DEFAULTS: Dict[str, Any] = {
     "roster_max": 20,
     "deadline": "11-01",  # month-day; trades and loans close from here to Dec 31
     "host_veto": False,
+    "sealed_bids": True,  # a star whose deal runs out goes to a sealed-bid night (sealed_bid_service)
+    "rookie_draft": True,  # newcomers are picked in turn each January (rookie_draft_service)
 }
 MAX_CAP = 10_000_000.0
 MAX_ROSTER = 200
@@ -91,7 +97,7 @@ def configure(world: WorldDB, **changes: Any) -> Dict[str, Any]:
     for key, value in changes.items():
         if key not in DEFAULTS:
             raise LeagueRuleError(f"Unknown league rule: {key}.")
-        if key in ("on", "host_veto"):
+        if key in ("on", "host_veto", "sealed_bids", "rookie_draft"):
             out[key] = bool(value)
         elif key == "salary_cap":
             if value is None:
@@ -145,7 +151,7 @@ def _fed_name(db: Session, federation_id: str) -> str:
 def check(db: Session, world: Optional[WorldDB], federation_id: Optional[str], *,
           add_wrestlers: int = 0, add_salary: float = 0.0) -> None:
     """Refuse a move that would break the rules for this promotion. Moves that only help pass."""
-    if not applies(db, world, federation_id):
+    if federation_id is None or not applies(db, world, federation_id):
         return
     r = rules(world)
     count, payroll = standing(db, federation_id)
@@ -198,7 +204,7 @@ def check_deal(db: Session, world: WorldDB, kind: str, proposer_id: str, partner
     changes: Dict[str, List[float]] = {proposer_id: [0, 0.0], partner_id: [0, 0.0]}
     if kind == "loan":
         salary = float(terms.get("salary_weekly") or 0)
-        borrower, lender = terms.get("borrower_federation_id"), terms.get("lender_federation_id")
+        borrower, lender = str(terms.get("borrower_federation_id")), str(terms.get("lender_federation_id"))
         changes[borrower] = [1, salary]
         changes[lender] = [-1, -salary]
     else:

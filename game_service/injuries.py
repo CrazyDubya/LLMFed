@@ -35,6 +35,8 @@ PARTS_BY_MOVE = {
     "technical": ("shoulder", "neck"),
 }
 SEVERITIES = ("minor", "moderate", "severe")
+# (roll below, shortest, longest) in weeks: 65% minor, 25% moderate, 10% severe, about four weeks on average.
+LENGTHS = ((0.65, 1, 3), (0.90, 4, 8), (1.0, 9, 16))
 PLANS = ("rest", "rush", "written_off", "time_off", "suspended", "left_town")
 
 # Being booked worn down: full risk at 70+ condition, double at 30 or under.
@@ -58,6 +60,13 @@ def severity_for(weeks: int) -> str:
     return "severe"
 
 
+def weeks_out(rand: Callable[[], float] = random.random) -> int:
+    """How long a match injury keeps someone out: most are knocks, a few cost a season."""
+    roll, spread = rand(), rand()
+    low, high = next(((low, high) for share, low, high in LENGTHS if roll < share), LENGTHS[-1][1:])
+    return min(high, low + int(spread * (high - low + 1)))
+
+
 def condition_risk(condition: Optional[int]) -> float:
     """How much more likely an injury is for someone booked worn down."""
     c = 100 if condition is None else condition
@@ -66,6 +75,13 @@ def condition_risk(condition: Optional[int]) -> float:
     if c <= WORN_CONDITION:
         return MAX_CONDITION_RISK
     return 1.0 + (MAX_CONDITION_RISK - 1.0) * (SAFE_CONDITION - c) / (SAFE_CONDITION - WORN_CONDITION)
+
+
+def law_risk(world: Optional[WorldDB]) -> float:
+    """How much more or less the ring hurts under this world's own laws (game_service.eras.laws). 1 in an ordinary world."""
+    rules = (((world.world_config or {}).get("eras") or {}).get("rules") or {}) if world is not None else {}
+    danger = rules.get("danger")
+    return 1.0 if not isinstance(danger, (int, float)) else round(0.4 + 1.7 * max(0.0, min(1.0, danger)), 2)
 
 
 def body_part(move_types: Iterable[str] = (), rand: Callable[[], float] = random.random) -> str:

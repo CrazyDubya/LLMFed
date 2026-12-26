@@ -1,0 +1,1 @@
+- **Take the booth.** Open a match's replay, call its big moments in your own words and hear how you did. Other players in the world can read your call.
