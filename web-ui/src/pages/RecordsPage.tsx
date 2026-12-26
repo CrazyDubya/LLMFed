@@ -6,9 +6,11 @@ import WrestlerLink from '../components/WrestlerLink';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 import { useGame } from '../context/GameContext';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 /** The world's record book: longest reigns, best-rated matches, longest win streaks and most wins. */
 export default function RecordsPage() {
+  useDocumentTitle('Record Book');
   const { worldId, playerType } = useGame();
   const back = backTarget(playerType);
   const { data: book, error, isLoading } = useQuery({

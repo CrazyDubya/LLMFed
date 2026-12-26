@@ -8,6 +8,7 @@ import CupPanel from '../components/CupPanel';
 import { useGame } from '../context/GameContext';
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import { getErrorMessage } from '../utils/errors';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 type Scope = { worldId: string; federationId: string };
 const PAGE_SIZE = 20;
@@ -36,6 +37,7 @@ export default function TournamentsPage() {
 }
 
 function TournamentHub({ scope }: { scope: Scope }) {
+  useDocumentTitle('Tournaments');
   const { worldId, federationId } = scope;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -235,6 +237,7 @@ function Bracket({ scope, id }: { scope: Scope; id: string }) {
   const key = detailKey(scope, id);
   const detail = useQuery({ queryKey: key, queryFn: ({ signal }) => api.getTournament(worldId, federationId, id, signal), retry: false });
   const cup = detail.data;
+  useDocumentTitle(cup?.name, 'Tournaments');
   const hasReady = !!cup?.bouts.some(b => b.status === 'ready');
   const shows = useQuery({
     queryKey: ['tournament-shows', worldId, federationId], enabled: hasReady,

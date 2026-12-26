@@ -23,6 +23,7 @@ import { stakesFor } from '../utils/stakes';
 import { formatSurprise, surpriseLeakNote, type SurpriseDetails } from '../utils/surprise';
 import RoadAgentsPanel from '../components/RoadAgentsPanel';
 import { Skeleton } from '../components/ui';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 interface MatchFormatInfo {
   label: string;
@@ -181,6 +182,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const { worldId } = useGame();
 
   const [show, setShow] = useState<CardShow | null>(null);
+  useDocumentTitle('Card Builder', show?.name);
   const [brandName, setBrandName] = useState<string | null>(null);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [joint, setJoint] = useState<JointShowInfo | null>(null);

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type Puzzle } from '../api/client';
 import Face from '../components/Face';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { getErrorMessage } from '../utils/errors';
 
 const button = 'rounded border border-gray-700 px-3 py-1 text-sm text-gray-200 hover:border-gray-500 disabled:opacity-40';
@@ -9,6 +10,7 @@ const SPOTS = ['Opener', 'Second', 'Third', 'Semi-main', 'Main event'];
 
 /** One card a day, the same problem for everyone. */
 export default function PuzzlePage() {
+  useDocumentTitle('Booking Puzzle');
   const [game, setGame] = useState<Puzzle | null>(null);
   const [card, setCard] = useState<string[][]>(SPOTS.map(() => ['', '']));
   const [busy, setBusy] = useState(false);

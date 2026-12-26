@@ -3,6 +3,7 @@ import { Link, Navigate } from 'react-router-dom';
 import { api, type AdvanceJob, type Meeting, type TurnStatus } from '../api/client';
 import DraftCardPanel from '../components/DraftCardPanel';
 import { useGame } from '../context/GameContext';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { getErrorMessage } from '../utils/errors';
 import { TAB_LABELS, tabPath, type TabKey } from './promoterScreens';
 
@@ -18,6 +19,8 @@ export default function MeetingPage() {
   const [job, setJob] = useState<AdvanceJob | null>(null);
   const [error, setError] = useState('');
   const running = job?.status === 'running';
+
+  useDocumentTitle('Monday Meeting', meeting?.federation);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!worldId) return;

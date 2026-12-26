@@ -22,6 +22,7 @@ import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
 import { formatSlot } from '../utils/showSlots';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 interface Segment extends PromoDetails {
   id: string;
@@ -102,6 +103,7 @@ export default function ShowViewerPage() {
     refetchOnReconnect: false,
   });
   const { show: showData, segments = [], house_report: houseReport } = data ?? {};
+  useDocumentTitle(showData?.name, 'Show');
   const matchIds = [...new Set(segments.flatMap(seg => seg.match_id ? [seg.match_id] : []))];
   const matchQueries = useQueries({
     queries: matchIds.map(matchId => ({

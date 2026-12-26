@@ -6,6 +6,7 @@ import { GameProvider, useGame } from './context/GameContext';
 import HotSeatGate from './components/HotSeatGate';
 import { Boundary } from './components/ui';
 import LoginPage from './pages/LoginPage';
+import { useDocumentTitle } from './hooks/useDocumentTitle';
 
 // Each screen's code is fetched the first time it's opened.
 const GameSetupPage = lazy(() => import('./pages/GameSetupPage'));
@@ -51,36 +52,46 @@ function GameRoute() {
   return <Navigate to="/setup" />;
 }
 
+function SessionCheckingView() {
+  useDocumentTitle('Checking session');
+  return <div role="status" className="min-h-screen bg-surface flex items-center justify-center text-gray-400">Checking your session…</div>;
+}
+
+function SessionUnavailableView({ onRetry, onLogout }: { onRetry: () => void; onLogout: () => void }) {
+  useDocumentTitle('Session unavailable');
+  return (
+    <main className="min-h-screen bg-surface flex items-center justify-center p-4">
+      <div className="w-full max-w-md rounded-lg border border-gray-800 bg-panel p-6 text-center">
+        <h1 className="text-xl font-semibold text-white">Could not check your session</h1>
+        <p role="alert" className="mt-2 text-gray-400">Your sign-in is saved. Try again to continue.</p>
+        <div className="mt-5 flex flex-wrap justify-center gap-3">
+          <button
+            type="button"
+            onClick={onRetry}
+            className="rounded bg-amber-600 px-4 py-2 font-semibold text-white hover:bg-amber-500"
+          >
+            Try again
+          </button>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="rounded border border-gray-700 px-4 py-2 font-semibold text-gray-300 hover:bg-gray-800"
+          >
+            Sign out
+          </button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
 function AppRoutes() {
   const { sessionStatus, retrySessionCheck, logout } = useAuth();
   if (sessionStatus === 'checking') {
-    return <div role="status" className="min-h-screen bg-surface flex items-center justify-center text-gray-400">Checking your session…</div>;
+    return <SessionCheckingView />;
   }
   if (sessionStatus === 'unavailable') {
-    return (
-      <main className="min-h-screen bg-surface flex items-center justify-center p-4">
-        <div className="w-full max-w-md rounded-lg border border-gray-800 bg-panel p-6 text-center">
-          <h1 className="text-xl font-semibold text-white">Could not check your session</h1>
-          <p role="alert" className="mt-2 text-gray-400">Your sign-in is saved. Try again to continue.</p>
-          <div className="mt-5 flex flex-wrap justify-center gap-3">
-            <button
-              type="button"
-              onClick={retrySessionCheck}
-              className="rounded bg-amber-600 px-4 py-2 font-semibold text-white hover:bg-amber-500"
-            >
-              Try again
-            </button>
-            <button
-              type="button"
-              onClick={logout}
-              className="rounded border border-gray-700 px-4 py-2 font-semibold text-gray-300 hover:bg-gray-800"
-            >
-              Sign out
-            </button>
-          </div>
-        </div>
-      </main>
-    );
+    return <SessionUnavailableView onRetry={retrySessionCheck} onLogout={logout} />;
   }
 
   return (

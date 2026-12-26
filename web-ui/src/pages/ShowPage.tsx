@@ -10,6 +10,7 @@ import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 import { saveText } from '../utils/download';
 import { useGame } from '../context/GameContext';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 function slug(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'show';
@@ -26,6 +27,7 @@ export default function ShowPage() {
     queryFn: ({ signal }) => api.getShowPage(showId!, signal),
     enabled: !!showId,
   });
+  useDocumentTitle(page?.name, 'Show Poster');
 
   const copyLink = async () => {
     try {

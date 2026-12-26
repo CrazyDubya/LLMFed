@@ -9,6 +9,7 @@ import FollowButton from '../components/FollowButton';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 import { useGame } from '../context/GameContext';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 const STREAK_WORD = { win: 'won', loss: 'lost', draw: 'drew' } as const;
 
@@ -27,6 +28,7 @@ export default function WrestlerPage() {
     queryFn: ({ signal }) => api.getWrestlerPage(wrestlerId!, signal),
     enabled: !!wrestlerId,
   });
+  useDocumentTitle(page?.name, 'Wrestler');
 
   if (isLoading) return <div className="min-h-screen bg-surface p-6 text-gray-400">Loading the wrestler…</div>;
   if (error || !page) {

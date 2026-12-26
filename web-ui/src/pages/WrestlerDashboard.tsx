@@ -31,6 +31,7 @@ import YearInMotion from '../components/YearInMotion';
 import MagazinePanel from '../components/MagazinePanel';
 import { Boundary, Tabs, tabPanelProps } from '../components/ui';
 import NotificationBell from '../components/NotificationBell';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 const goalLabels = new Map([
   ['main_event_ppv', 'Main event a PPV'],
@@ -68,6 +69,8 @@ export default function WrestlerDashboard() {
   const navigate = useNavigate();
 
   const [wrestler, setWrestler] = useState<any>(null);
+  const wrestlerName = wrestler?.name?.trim();
+  useDocumentTitle(wrestlerName || 'Wrestler Dashboard', wrestlerName ? 'Wrestler' : null);
   const [career, setCareer] = useState<any>(null);
   const [careerGoals, setCareerGoals] = useState<CareerGoals | null>(null);
   const latestGoalsRequest = useRef(0);

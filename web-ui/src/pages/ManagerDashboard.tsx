@@ -11,6 +11,7 @@ import NotificationBell from '../components/NotificationBell';
 import SchedulerControls from '../components/SchedulerControls';
 import { Boundary, Button, ConfirmButton, EmptyState } from '../components/ui';
 import { useGame } from '../context/GameContext';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useWorldSocket, type WorldEvent } from '../hooks/useWorldSocket';
 import { useWrestlerRefresh } from '../hooks/useWrestlerRefresh';
 import { getErrorMessage } from '../utils/errors';
@@ -122,6 +123,8 @@ export default function ManagerDashboard() {
   const [said, setSaid] = useState('');
   const [error, setError] = useState('');
   const seat = playerType === 'manager' ? playerId : null;
+  const managerName = me?.manager.name?.trim();
+  useDocumentTitle(managerName || 'Manager Dashboard', managerName ? 'Manager' : null);
 
   const load = useCallback(async (id: string) => {
     const [w, m] = await Promise.all([api.getWorld(id), api.getMyManager(id)]);
