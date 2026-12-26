@@ -22,6 +22,7 @@ import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
 import { formatSlot } from '../utils/showSlots';
+import { StatusBanner } from '../components/ui';
 
 interface Segment extends PromoDetails {
   id: string;
@@ -210,9 +211,9 @@ export default function ShowViewerPage() {
     return (
       <div className="min-h-screen bg-surface">
         <div className="max-w-4xl mx-auto px-6 pt-6">
-          <p role="alert" className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
+          <StatusBanner as="p" tone="error">
             {getErrorMessage(error)}
-          </p>
+          </StatusBanner>
           <Link to={watchBack?.to ?? '/shows'} className="inline-block mt-4 text-sm text-amber-400 hover:text-amber-300">
             {watchBack?.label ?? 'Back to Shows Hub'}
           </Link>
@@ -251,9 +252,9 @@ export default function ShowViewerPage() {
 
       {error && (
         <div className="max-w-4xl mx-auto px-6 mt-4">
-          <div className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
+          <StatusBanner tone="error">
             {getErrorMessage(error)}
-          </div>
+          </StatusBanner>
         </div>
       )}
 

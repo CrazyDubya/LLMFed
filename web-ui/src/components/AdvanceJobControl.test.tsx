@@ -51,3 +51,22 @@ it('says why an advance could not start', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'To next PPV' }));
   expect((await screen.findByRole('alert')).textContent).toBe('You have no PPV coming up.');
 });
+
+it('announces failed background jobs as alert and non-error outcomes as status', () => {
+  vi.spyOn(api, 'getAdvance').mockResolvedValue(null);
+  const { rerender } = render(
+    <AdvanceJobControl
+      worldId="w"
+      events={[{ type: 'advance', job: job({ status: 'failed', error: 'Tick crashed on day 2.' }) }]}
+    />,
+  );
+  expect(screen.getByRole('alert').textContent).toBe('Tick crashed on day 2.');
+
+  rerender(
+    <AdvanceJobControl
+      worldId="w"
+      events={[{ type: 'advance', job: job({ id: 'job-2', status: 'done', days_done: 4 }) }]}
+    />,
+  );
+  expect(screen.getByRole('status').textContent).toBe('Summer Siege is tomorrow. Its card is open to book.');
+});

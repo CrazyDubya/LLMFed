@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type AdvanceJob } from '../api/client';
 import type { WorldEvent } from '../hooks/useWorldSocket';
 import { getErrorMessage } from '../utils/errors';
+import { StatusBanner } from './ui';
 
 interface Props {
   worldId: string;
@@ -93,7 +94,16 @@ export default function AdvanceJobControl({ worldId, events, disabled }: Props) 
       >
         To next PPV
       </button>
-      {note && <span className={`text-xs ${error || job?.status === 'failed' ? 'text-red-400' : 'text-gray-400'}`} role={error ? 'alert' : undefined}>{note}</span>}
+      {note && (
+        <StatusBanner
+          as="span"
+          variant="inline"
+          tone={error || job?.status === 'failed' ? 'error' : 'status'}
+          className="text-xs"
+        >
+          {note}
+        </StatusBanner>
+      )}
     </div>
   );
 }

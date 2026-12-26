@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { AlignmentBadge, Button, Card, CheckboxList, ConfirmButton, EmptyState, Field, HeatBar, RoleBadge, Skeleton, Tabs, tabPanelProps } from '.';
+import { AlignmentBadge, Button, Card, CheckboxList, ConfirmButton, EmptyState, Field, HeatBar, RoleBadge, Skeleton, StatusBanner, Tabs, tabPanelProps } from '.';
 
 afterEach(cleanup);
 
@@ -164,4 +164,35 @@ it('ConfirmButton asks first, focuses Cancel, and goes ahead only on the second 
   fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]);
   expect(onConfirm).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('group', { name: 'Confirm' })).toBeNull();
+});
+
+it('StatusBanner maps error to role=alert and status/info to role=status with aria-atomic', () => {
+  const onDismiss = vi.fn();
+  render(
+    <>
+      <StatusBanner tone="error" onDismiss={onDismiss} className="mt-4">Something failed</StatusBanner>
+      <StatusBanner tone="status" variant="compact">Advance completed</StatusBanner>
+      <StatusBanner tone="info" variant="inline" as="span">Heads up</StatusBanner>
+    </>,
+  );
+
+  const alert = screen.getByRole('alert');
+  expect(alert.getAttribute('aria-atomic')).toBe('true');
+  expect(alert.textContent).toContain('Something failed');
+  expect(alert.className).toContain('bg-red-900/30');
+  expect(alert.className).toContain('mt-4');
+
+  const dismissBtn = screen.getByRole('button', { name: 'Dismiss message' });
+  expect(dismissBtn.getAttribute('type')).toBe('button');
+  fireEvent.click(dismissBtn);
+  expect(onDismiss).toHaveBeenCalledOnce();
+
+  const statuses = screen.getAllByRole('status');
+  expect(statuses).toHaveLength(2);
+  expect(statuses[0].getAttribute('aria-atomic')).toBe('true');
+  expect(statuses[0].textContent).toBe('Advance completed');
+  expect(statuses[0].className).toContain('p-2');
+  expect(statuses[1].tagName).toBe('SPAN');
+  expect(statuses[1].getAttribute('aria-atomic')).toBe('true');
+  expect(statuses[1].textContent).toBe('Heads up');
 });

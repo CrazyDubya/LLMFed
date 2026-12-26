@@ -29,7 +29,7 @@ import HistoryPanel from '../components/HistoryPanel';
 import FantasyPanel from '../components/FantasyPanel';
 import YearInMotion from '../components/YearInMotion';
 import MagazinePanel from '../components/MagazinePanel';
-import { Boundary, Tabs, tabPanelProps } from '../components/ui';
+import { Boundary, StatusBanner, Tabs, tabPanelProps } from '../components/ui';
 import NotificationBell from '../components/NotificationBell';
 
 const goalLabels = new Map([
@@ -221,9 +221,9 @@ export default function WrestlerDashboard() {
 
       {error && (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-4">
-          <div className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
-            {error} <button onClick={() => setError('')} className="ml-2 text-red-300">dismiss</button>
-          </div>
+          <StatusBanner tone="error" onDismiss={() => setError('')}>
+            {error}
+          </StatusBanner>
         </div>
       )}
       <DayActionReceipt receipt={receipt} onDismiss={dismissReceipt} />

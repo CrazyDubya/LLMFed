@@ -397,3 +397,18 @@ it('refreshes deferred socket changes if the advance request fails', async () =>
   expect(screen.getByText('Could not advance')).toBeDefined();
   expectRefreshes(1);
 });
+
+it('exposes the top-level error banner as an alert without moving focus and lets users dismiss it', async () => {
+  const { advance } = await renderRefreshDashboard();
+  const nextWeek = screen.getByRole('button', { name: 'Next Week' });
+  nextWeek.focus();
+  fireEvent.click(nextWeek);
+  await act(async () => advance.resolve(Response.json({ message: 'Could not advance' }, { status: 500 })));
+
+  const alert = screen.getByRole('alert');
+  expect(alert.textContent).toContain('Could not advance');
+  expect(document.activeElement).toBe(nextWeek);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss message' }));
+  expect(screen.queryByRole('alert')).toBeNull();
+});

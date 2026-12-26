@@ -19,7 +19,7 @@ import FollowingPanel from '../components/FollowingPanel';
 import ShowsList from './promoter-tabs/ShowsList';
 import ReignHistory from './promoter-tabs/ReignHistory';
 import AudiencePanel from './promoter-tabs/AudiencePanel';
-import { AlignmentBadge, Boundary, CheckboxList, HeatBar, RoleBadge, Skeleton } from '../components/ui';
+import { AlignmentBadge, Boundary, CheckboxList, HeatBar, RoleBadge, Skeleton, StatusBanner } from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
 import { TAB_LABELS, tabFromSlug, tabPath, type TabKey } from './promoterScreens';
 import { useLockerRoom } from '../hooks/useLockerRoom';
@@ -281,9 +281,9 @@ export default function PromoterDashboard() {
 
       {error && (
         <div className="max-w-7xl mx-auto px-6 mt-4">
-          <div className="bg-red-900/30 border border-red-800 rounded p-3 text-red-400 text-sm">
-            {error} <button onClick={() => setError('')} className="ml-2 text-red-300">dismiss</button>
-          </div>
+          <StatusBanner tone="error" onDismiss={() => setError('')}>
+            {error}
+          </StatusBanner>
         </div>
       )}
       <DayActionReceipt receipt={receipt} onDismiss={dismissReceipt} />

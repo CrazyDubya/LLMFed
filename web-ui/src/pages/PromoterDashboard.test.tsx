@@ -1310,3 +1310,34 @@ it('lets two wrestlers shake hands after their feud ends', async () => {
     .toBe('They shook hands on 2026-01-01. No new feud between them until 2026-03-02.');
   expect(screen.queryByRole('button', { name: 'Shake hands' })).toBeNull();
 });
+
+it('exposes the top-level error banner via role=alert without moving focus and lets users dismiss it', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === '/game/worlds/alert-world/tick?days=1' && options?.method === 'POST') {
+      return Response.json({ message: 'Could not advance world' }, { status: 500 });
+    }
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'alert-user', username: 'promoter' },
+      '/game/federations/alert-fed': { name: 'Summit Wrestling', budget: 50000 },
+      '/game/worlds/alert-world/needs-you': { items: [], more: 0 },
+    };
+    return Response.json(responses[path] ?? (path.endsWith('/audience') ? { current: null, shows: [] } : []));
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'alert-world', federationId: 'alert-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+
+  await screen.findByRole('heading', { name: 'Summit Wrestling' });
+  const nextDay = screen.getByRole('button', { name: 'Next Day' });
+  nextDay.focus();
+  fireEvent.click(nextDay);
+
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('Could not advance world');
+  expect(document.activeElement).toBe(nextDay);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss message' }));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
