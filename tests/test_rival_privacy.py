@@ -15,9 +15,14 @@ from tests.test_route_protection import OWNER, OWNER_ORDER, SPECTATOR_READS, _ca
 
 # Reads that answer any player in the world: the world's own pages, or the caller's own promotion.
 SHARED_PAGES = re.compile(
-    r"/game/worlds/\{world_id\}(/.*)?|/game/snapshots(/tape|/compare)?|/game/wrestlers/\{wrestler_id\}/(follow|page|moves)"
-    r"|/game/matches/\{match_id\}/(booth|my-stars)"  # a match everybody saw, called or rated by the caller
-    r"|/game/federations/\{federation_id\}/(identity|rankings|tag-rankings|referees)")
+    r"/game/worlds/\{world_id\}(/.*)?|/game/snapshots(/tape|/compare)?"
+    r"|/game/analytics/world/\{world_id\}/(head-to-head|leaderboard|match-quality|summary|wrestler/\{wrestler_id\})"
+    r"|/game/championships/\{championship_id\}/history"
+    r"|/game/federations/\{federation_id\}(/(championships|identity|rankings|referees|roster|shows|tag-rankings))?"
+    r"|/game/matches/\{match_id\}(/(booth|my-stars|play-by-play))?"  # a match everybody saw, called or rated by the caller
+    r"|/game/shows/\{show_id\}/card"
+    r"|/game/wrestlers/\{wrestler_id\}(/(follow|manager|moves|page|stable))?"
+    r"|/worlds/\{world_id\}/(ppv-calendar|shows)")
 
 
 @pytest.fixture(scope="module")

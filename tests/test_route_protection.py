@@ -47,53 +47,27 @@ OPEN_ON_PURPOSE: Dict[Tuple[str, str], str] = {}
 # Reads any signed-in player may watch, like a spectator, whatever world they're in.
 # Older tests rely on this (test_world_write_access.py::test_outsider_can_read_world).
 # A world's private reads (federation money and health, AI settings and spend, the
-# scouting shortlist, audience) are for its own players and are not listed here.
+# scouting shortlist, audience) and guarded world reads are not listed here.
 SPECTATOR_READS = {
-    ("GET", "/game/worlds/{world_id}/promotion-war"),
     ("GET", "/game/worlds/{world_id}/monthly-summary"),  # public results, title changes and signings
-    ("GET", "/game/analytics/world/{world_id}/head-to-head"),
-    ("GET", "/game/analytics/world/{world_id}/leaderboard"),
-    ("GET", "/game/analytics/world/{world_id}/match-quality"),
-    ("GET", "/game/analytics/world/{world_id}/summary"),
-    ("GET", "/game/analytics/world/{world_id}/wrestler/{wrestler_id}"),
-    ("GET", "/game/championships/{championship_id}/history"),
     ("GET", "/game/championships/{championship_id}/lineage"),  # history across unifications
     ("GET", "/game/championships/{championship_id}/page"),
-    ("GET", "/game/federations/{federation_id}"),
-    ("GET", "/game/federations/{federation_id}/championships"),
     ("GET", "/game/federations/{federation_id}/championships/retired"),  # retired titles, like title histories
-    ("GET", "/game/federations/{federation_id}/roster"),
     ("GET", "/game/federations/{federation_id}/form"),  # public results beside the roster
-    ("GET", "/game/federations/{federation_id}/shows"),
-    ("GET", "/game/matches/{match_id}"),
-    ("GET", "/game/matches/{match_id}/play-by-play"),
-    ("GET", "/game/shows/{show_id}/card"),
     ("GET", "/game/shows/{show_id}/page"),
     ("GET", "/game/shows/{show_id}/results-sheet"),  # the show page written out as text
     ("GET", "/game/stables/{stable_id}"),
     ("GET", "/game/storylines/{storyline_id}/story"),
-    ("GET", "/game/worlds/{world_id}"),
-    ("GET", "/game/worlds/{world_id}/federations"),
     ("GET", "/game/worlds/{world_id}/federations/{federation_id}/tournaments"),
     ("GET", "/game/worlds/{world_id}/federations/{federation_id}/tournaments/crowns"),
     ("GET", "/game/worlds/{world_id}/federations/{federation_id}/tournaments/{tournament_id}"),
-    ("GET", "/game/worlds/{world_id}/free-agents"),
     ("GET", "/game/worlds/{world_id}/manager-bonds"),
     ("GET", "/game/worlds/{world_id}/managers"),
-    ("GET", "/game/worlds/{world_id}/narrative"),
-    ("GET", "/game/worlds/{world_id}/news"),
-    ("GET", "/game/worlds/{world_id}/social"),
     ("GET", "/game/worlds/{world_id}/stables"),
     ("GET", "/game/worlds/{world_id}/storylines"),
-    ("GET", "/game/worlds/{world_id}/wrestlers"),
-    ("GET", "/game/wrestlers/{wrestler_id}"),
-    ("GET", "/game/wrestlers/{wrestler_id}/manager"),
-    ("GET", "/game/wrestlers/{wrestler_id}/stable"),
-    ("GET", "/worlds/{world_id}/ppv-calendar"),
-    ("GET", "/worlds/{world_id}/shows"),
 }
 
-# Spectator reads that show a federation, with its money left out for outsiders.
+# World reads that show a federation, with its money left out for spectators.
 FEDERATION_MONEY = ("budget", "weekly_revenue", "weekly_expenses", "tv_deal_value")
 SHOWS_FEDERATIONS = {
     ("GET", "/game/federations/{federation_id}"),
@@ -603,9 +577,14 @@ def test_every_open_route_is_still_a_route():
 
 @pytest.mark.parametrize("method,path", sorted(SHOWS_FEDERATIONS), ids=[f"{m} {p}" for m, p in sorted(SHOWS_FEDERATIONS)])
 def test_an_outsider_never_sees_a_federations_money(world, method, path):
-    outsider = _call(world, OUTSIDER, method, path).json()
+    assert _call(world, OUTSIDER, method, path).status_code == 404
+    wid, watcher_id = world.ids["world_id"], world.ids["spectator_user_id"]
+    with world.sessions.begin() as db:
+        if db.query(WorldSpectatorDB).filter_by(world_id=wid, user_id=watcher_id).first() is None:
+            db.add(WorldSpectatorDB(world_id=wid, user_id=watcher_id))
+    watcher = _call(world, watcher_id, method, path).json()
     owner = _call(world, OWNER, method, path).json()
-    for fed in outsider if isinstance(outsider, list) else [outsider]:
+    for fed in watcher if isinstance(watcher, list) else [watcher]:
         assert all(fed[field] is None for field in FEDERATION_MONEY), fed
     for fed in owner if isinstance(owner, list) else [owner]:
         # A federation another player (or a bot seat) runs is a rival's, hidden from the owner too.

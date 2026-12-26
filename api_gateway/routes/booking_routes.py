@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_host_if_shared, require_world_write_access
+from api_gateway.dependencies import require_host_if_shared, require_world_read_access, require_world_write_access
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     ShowBookingRequest, ShowResponse, ShowSegmentResponse, ShowCardResponse,
@@ -259,6 +259,7 @@ def api_get_show_card(
 ):
     """Get the full card for a show."""
     show = _get_show_or_404(db, show_id)
+    require_world_read_access(db, current_user, show.world_id, allow_spectator=True)
 
     segments = get_show_card(db, show_id)
     impact = show.audience_impact or {}
@@ -517,6 +518,7 @@ def api_get_match(
 ):
     """Get match result details. Before the match runs, only its bookers see the planned finish."""
     match = _get_match_or_404(db, match_id)
+    require_world_read_access(db, current_user, match.world_id, allow_spectator=True)
     result = MatchResultResponse.model_validate(match)
     if not match.is_completed:
         show = db.query(ShowDB).join(ShowSegmentDB, ShowSegmentDB.show_id == ShowDB.id).filter(
@@ -545,6 +547,7 @@ def api_get_play_by_play(
     so viewing a match never spends a world's budget).
     """
     match = _get_match_or_404(db, match_id)
+    require_world_read_access(db, current_user, match.world_id, allow_spectator=True)
     if not match.is_completed:
         raise HTTPException(status_code=400, detail="Match not yet completed")
 

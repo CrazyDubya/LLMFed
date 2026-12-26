@@ -8,7 +8,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_write_access
+from api_gateway.dependencies import require_world_read_access, require_world_write_access
 from api_gateway import websocket_hub
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
@@ -126,6 +126,7 @@ def api_get_world(
     db: Session = Depends(get_db_sync),
 ):
     """Get world details."""
+    require_world_read_access(db, current_user, world_id, allow_spectator=True)
     try:
         world = get_world(db, world_id)
         return WorldResponse.model_validate(world)
@@ -525,7 +526,8 @@ def api_promotion_war(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """How the promotions stack up: market share, show ratings and weeks won. Public, like the ratings."""
+    """How the promotions stack up: market share, show ratings and weeks won."""
+    require_world_read_access(db, current_user, world_id, allow_spectator=True)
     try:
         world = get_world(db, world_id)
     except ValueError:
@@ -707,6 +709,7 @@ def api_get_narrative(
     db: Session = Depends(get_db_sync),
 ):
     """Get recent narrative events for a world."""
+    require_world_read_access(db, current_user, world_id, allow_spectator=True)
     query = db.query(GameNarrativeLogDB).filter(
         GameNarrativeLogDB.world_id == world_id,
         GameNarrativeLogDB.importance >= min_importance,
@@ -740,6 +743,7 @@ def api_get_news(
     one wrestler) is left out. ``entity_id`` keeps articles about that
     wrestler, show, federation or match.
     """
+    require_world_read_access(db, current_user, world_id, allow_spectator=True)
     query = db.query(WorldNewsDB).filter(WorldNewsDB.world_id == world_id)
     if category:
         query = query.filter(WorldNewsDB.category == category)

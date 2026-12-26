@@ -42,10 +42,17 @@ def can_read_world(db: Session, user: TokenData, world_id: str | None) -> bool:
     return True
 
 
-def require_world_read_access(db: Session, user: TokenData, world_id: str | None) -> None:
-    """Private reads: a player in the world, or an admin. Anyone else gets 404, as if it weren't there."""
-    if not can_read_world(db, user, world_id):
-        raise HTTPException(status_code=404, detail="World not found")
+def require_world_read_access(
+    db: Session, user: TokenData, world_id: str | None, *, allow_spectator: bool = False,
+) -> None:
+    """World reads: a player in the world, an admin, or (when watchable) an invited spectator. Anyone else gets 404."""
+    if can_read_world(db, user, world_id):
+        return
+    if allow_spectator and world_id is not None:
+        from game_service import invite_service
+        if invite_service.is_watching(db, world_id, user.user_id):
+            return
+    raise HTTPException(status_code=404, detail="World not found")
 
 
 def can_read_federation(db: Session, user: TokenData, world_id: str | None, federation_id: str | None) -> bool:

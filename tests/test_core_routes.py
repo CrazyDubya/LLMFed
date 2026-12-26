@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from agent_service.database import SessionLocal
 from api_gateway.main import app  # noqa: E402
 from api_gateway.security import TokenData, get_current_user
-from models.game_models import GameFederationDB, ShowDB, WorldDB
+from models.game_models import GameFederationDB, PlayerDB, ShowDB, WorldDB
 
 # Table creation for the agent-service tables happens once per session via
 # the autouse fixture in tests/conftest.py (init_db() is async and can't be
@@ -130,6 +130,7 @@ class TestWorldShows:
                 GameFederationDB(id=other_fed, world_id=other_id, name="Other Wrestling"),
             ])
             db.flush()
+            db.add(PlayerDB(user_id=ME["id"], world_id=world_id, player_type="promoter", federation_id=fed_id))
             db.add_all([
                 ShowDB(id=f"{world_id}-{i:03}", world_id=world_id, federation_id=fed_id,
                        name=f"Show {i}", game_date="2026-02-01" if i > 104 else "2026-01-01",

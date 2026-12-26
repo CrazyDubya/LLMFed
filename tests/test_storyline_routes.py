@@ -9,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 from agent_service.database import get_db_sync
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
+from models.core_models import WorldSpectatorDB
 from models.db_models import Base
 from models.game_models import (
     WorldDB, GameWrestlerDB, StorylineDB, StorylineParticipantDB, PlayerDB, GameNarrativeLogDB,
@@ -122,6 +123,7 @@ def test_create_storyline_rejects_wrestler_from_another_world(storyline_api):
     client, sessions, _ = storyline_api
     with sessions.begin() as db:
         db.add(WorldDB(id="other-world", name="Other World"))
+        db.add(WorldSpectatorDB(world_id="other-world", user_id="story-user"))
         db.add(GameWrestlerDB(id="visitor", world_id="other-world", name="The Visitor"))
 
     response = client.post("/game/worlds/story-world/storylines", json={

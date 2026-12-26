@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
+from api_gateway.dependencies import require_world_read_access
 from api_gateway.security import TokenData, get_current_user
 from models.game_models import ContractDB, GameWrestlerDB, PlayerDB, SocialMediaPostDB, WorldDB
 
@@ -51,6 +52,7 @@ def api_social_feed(
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
     """Posts in a world, newest first. Engagement numbers only on the caller's own wrestler's posts."""
+    require_world_read_access(db, current_user, world_id, allow_spectator=True)
     if db.get(WorldDB, world_id) is None:
         raise HTTPException(status_code=404, detail="World not found")
     if post_type and post_type not in POST_TYPES:
