@@ -13,7 +13,9 @@ import CareerSoFar from '../components/CareerSoFar';
 import CareerModePanel from '../components/CareerModePanel';
 import BookerTalkPanel from '../components/BookerTalkPanel';
 import PlayMatchPanel from '../components/PlayMatchPanel';
+import PlayerTeamPanel from '../components/PlayerTeamPanel';
 import FanMailPanel from '../components/FanMailPanel';
+import ManagerOffersPanel from '../components/ManagerOffersPanel';
 import MyRequestsPanel from '../components/MyRequestsPanel';
 import ContractTalksPanel from '../components/ContractTalksPanel';
 import SchedulerControls from '../components/SchedulerControls';
@@ -22,8 +24,12 @@ import LLMPanel from '../components/LLMPanel';
 import MultiplayerPanel from '../components/MultiplayerPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import PromoBattlePanel from '../components/PromoBattlePanel';
+import ContestPanel from '../components/ContestPanel';
 import HistoryPanel from '../components/HistoryPanel';
-import { Tabs, tabPanelProps } from '../components/ui';
+import FantasyPanel from '../components/FantasyPanel';
+import YearInMotion from '../components/YearInMotion';
+import MagazinePanel from '../components/MagazinePanel';
+import { Boundary, Tabs, tabPanelProps } from '../components/ui';
 import NotificationBell from '../components/NotificationBell';
 import DreamMatchDrawer from '../components/DreamMatchDrawer';
 
@@ -243,7 +249,7 @@ export default function WrestlerDashboard() {
         </div>
       )}
       <DayActionReceipt receipt={receipt} onDismiss={dismissReceipt} />
-      {worldId && <AwayDigestPanel worldId={worldId} kind="wrestler" />}
+      {worldId && <Boundary name="away digest"><AwayDigestPanel worldId={worldId} kind="wrestler" /></Boundary>}
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6">
         <Tabs
@@ -418,11 +424,16 @@ export default function WrestlerDashboard() {
                 </ul>
               )}
             </section>
-            <CareerSoFar wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
-            <HistoryPanel worldId={worldId} />
-            <CareerModePanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
-            <PlayMatchPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
-            <BookerTalkPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
+            <Boundary name="career so far"><CareerSoFar wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="contest"><ContestPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+            {worldId && <Boundary name="fantasy teams"><FantasyPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>}
+            <Boundary name="year in motion"><YearInMotion worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="magazine"><MagazinePanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="history"><HistoryPanel worldId={worldId} /></Boundary>
+            <Boundary name="career mode"><CareerModePanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="tag team"><PlayerTeamPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="play match"><PlayMatchPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="booker talk"><BookerTalkPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
           </div>
         )}
 
@@ -465,22 +476,25 @@ export default function WrestlerDashboard() {
         {/* Live Feed & Scheduler Controls */}
         <div className="mt-8 grid grid-cols-1 lg:grid-cols-3 gap-4 pb-8">
           <div className="lg:col-span-2 space-y-4">
-            <ContractTalksPanel wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
-            <MyRequestsPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
-            <FanMailPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
-            <PromoBattlePanel
-              worldId={worldId}
-              speakers={[{ id: wrestlerId, name: wrestler?.name ?? 'You' }]}
-              dayKey={worldData?.current_game_date}
-            />
-            <LiveFeed events={eventLog} connected={wsConnected} />
+            <Boundary name="contract talks"><ContractTalksPanel wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="manager offers"><ManagerOffersPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="my requests"><MyRequestsPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="fan mail"><FanMailPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="promo battle">
+              <PromoBattlePanel
+                worldId={worldId}
+                speakers={[{ id: wrestlerId, name: wrestler?.name ?? 'You' }]}
+                dayKey={worldData?.current_game_date}
+              />
+            </Boundary>
+            <Boundary name="live feed"><LiveFeed events={eventLog} connected={wsConnected} /></Boundary>
           </div>
           <div className="space-y-4">
-            <MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={t => setCanAdvance(!t.shared || t.can_advance)} />
-            {worldData?.is_multiplayer && <PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} />}
-            <SchedulerControls />
-            <CheckpointsPanel worldId={worldId} />
-            <LLMPanel worldId={worldId} />
+            <Boundary name="multiplayer"><MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={t => setCanAdvance(!t.shared || t.can_advance)} /></Boundary>
+            {worldData?.is_multiplayer && <Boundary name="promotion war"><PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>}
+            <Boundary name="scheduler controls"><SchedulerControls /></Boundary>
+            <Boundary name="checkpoints"><CheckpointsPanel worldId={worldId} /></Boundary>
+            <Boundary name="AI settings"><LLMPanel worldId={worldId} /></Boundary>
             <button
               onClick={() => navigate('/shows')}
               className="w-full px-4 py-2.5 bg-panel border border-gray-800 hover:border-amber-800 text-amber-400 rounded-lg text-sm transition"

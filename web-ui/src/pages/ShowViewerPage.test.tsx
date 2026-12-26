@@ -433,7 +433,7 @@ const booth = {
 };
 
 it('shows the booth calling the highlights, with the finish even when it is not a highlight', async () => {
-  renderWithBooth(booth);
+  renderWithBooth({ ...booth, report: 'Two bruisers left nothing in the locker room.' });
   fireEvent.click(await screen.findByRole('button', { name: 'Highlights' }));
 
   expect(await screen.findByText('What a lariat!')).toBeDefined();
@@ -442,6 +442,7 @@ it('shows the booth calling the highlights, with the finish even when it is not 
   expect(screen.getByText('Rolled up for the win.')).toBeDefined();
   expect(screen.getByText('Lucky.')).toBeDefined();
   expect(screen.getByText('A wins by pinfall.')).toBeDefined();
+  expect(screen.getByText('Two bruisers left nothing in the locker room.')).toBeDefined();
   expect(screen.queryByText('Lock-up in the middle.')).toBeNull();
 });
 

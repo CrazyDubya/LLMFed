@@ -1,4 +1,5 @@
 import { Link, useParams, useSearchParams } from 'react-router-dom';
+import FeudPlanList from '../components/FeudPlanList';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { recordLine } from '../utils/feud';
@@ -53,6 +54,13 @@ export default function FeudPage() {
           </p>
           <p className="text-sm text-gray-200 mt-1" data-testid="feud-record">{recordLine(story)}</p>
         </header>
+
+        {story.plan && (
+          <section aria-label="The plan" className="space-y-1">
+            <h2 className="text-sm font-semibold text-gray-300">The plan: {story.plan.label.toLowerCase()}{story.plan.destination ? `, ending at ${story.plan.destination.name}` : ''}</h2>
+            <FeudPlanList plan={story.plan} />
+          </section>
+        )}
 
         {story.packages.length > 0 && (
           <section aria-label="Previously on" className="space-y-2">

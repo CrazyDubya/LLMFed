@@ -1,0 +1,1 @@
+- **League seasons**: in a shared world with two or more player promotions, each year is a season. A league table ranks them on revenue (rank only), show ratings and trophies, and on Dec 31 the leader is crowned league champion with a news item.

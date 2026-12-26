@@ -15,6 +15,11 @@ ends in a debut: popularity rises by an eighth of the anticipation (up to
 12) and morale by 5, and the debut goes in the news. A debut with no
 vignettes aired gets nothing extra. A run can be called off.
 
+Return vignettes run the same way for an injured star who has wrestled for
+the promotion before: they can only start while the wrestler is injured, keep
+airing (and go overdue) until the wrestler is back in a match on the
+promotion's shows, and end in a return with the same pop.
+
 Nothing here draws from ``random``: a seeded world plays the same with or
 without vignettes, apart from the vignettes themselves.
 """
@@ -40,6 +45,7 @@ POP_DIVISOR = 8
 MAX_POP = 12
 DEBUT_MORALE = 5
 RUNNING = "running"
+DEBUT, RETURN = "debut", "return"
 
 
 class VignetteError(ValueError):
@@ -61,19 +67,27 @@ def has_wrestled_for(db: Session, fed_id: str, wrestler_id: str) -> bool:
                 MatchDB.is_completed.is_(True)).first() is not None
 
 
-def start(db: Session, fed: GameFederationDB, wrestler: GameWrestlerDB, weeks: int, today: str) -> DebutVignetteDB:
+def start(db: Session, fed: GameFederationDB, wrestler: GameWrestlerDB, weeks: int, today: str,
+          kind: str = DEBUT) -> DebutVignetteDB:
+    if kind not in (DEBUT, RETURN):
+        raise VignetteError("Vignettes are for a debut or a return.")
     if not MIN_WEEKS <= int(weeks) <= MAX_WEEKS:
         raise VignetteError(f"A run of vignettes is {MIN_WEEKS} to {MAX_WEEKS} weeks.")
     if wrestler.world_id != fed.world_id or not wrestler.is_active or not _on_roster(db, fed.id, wrestler.id):
         raise VignetteError(f"{wrestler.name} isn't on your roster.")
-    if has_wrestled_for(db, fed.id, wrestler.id):
+    wrestled = has_wrestled_for(db, fed.id, wrestler.id)
+    if kind == DEBUT and wrestled:
         raise VignetteError(f"{wrestler.name} has already wrestled on your shows.")
+    if kind == RETURN and not wrestler.is_injured:
+        raise VignetteError(f"Return vignettes are for injured wrestlers, and {wrestler.name} isn't injured.")
+    if kind == RETURN and not wrestled:
+        raise VignetteError(f"{wrestler.name} hasn't wrestled on your shows yet, so use debut vignettes.")
     if db.query(DebutVignetteDB.id).filter_by(federation_id=fed.id, wrestler_id=wrestler.id,
                                                status=RUNNING).first():
         raise VignetteError(f"{wrestler.name}'s vignettes are already running.")
     row = DebutVignetteDB(world_id=fed.world_id, federation_id=fed.id, wrestler_id=wrestler.id,
                           started_on=today, weeks=int(weeks), aired=0, anticipation=0, status=RUNNING,
-                          log=[])
+                          kind=kind, log=[])
     db.add(row)
     db.flush()
     return row
@@ -135,18 +149,21 @@ def _debut(row: DebutVignetteDB, wrestler: GameWrestlerDB, show: ShowDB, log_eve
     wrestler.popularity = min(100, (wrestler.popularity or 50) + pop)
     if pop:
         wrestler.morale = min(100, (wrestler.morale if wrestler.morale is not None else 75) + DEBUT_MORALE)
-    row.status, row.ended_on, row.pop_gain = "debuted", show.game_date, pop
+    returning = row.kind == RETURN
+    row.status, row.ended_on, row.pop_gain = ("returned" if returning else "debuted"), show.game_date, pop
     aired = row.aired or 0
-    line = (f"{wrestler.name} debuted on {show.name} after {aired} vignette{'s' if aired != 1 else ''}"
+    line = (f"{wrestler.name} {'returned' if returning else 'debuted'} on {show.name} after {aired} "
+            f"vignette{'s' if aired != 1 else ''}"
             + (f", and the crowd was ready (+{pop} popularity)." if pop else "."))
     if log_event is not None:
-        log_event("debut", line, [wrestler.id, show.federation_id], 6 if pop >= 6 else 4)
+        log_event("return" if returning else "debut", line, [wrestler.id, show.federation_id], 6 if pop >= 6 else 4)
     return line
 
 
 def serialize(db: Session, row: DebutVignetteDB) -> Dict:
     wrestler = db.get(GameWrestlerDB, row.wrestler_id)
-    return {"id": row.id, "wrestler_id": row.wrestler_id, "wrestler": wrestler.name if wrestler else None,
+    return {"id": row.id, "kind": row.kind or DEBUT, "wrestler_id": row.wrestler_id,
+            "wrestler": wrestler.name if wrestler else None,
             "started_on": row.started_on, "weeks": row.weeks, "aired": row.aired, "anticipation": row.anticipation,
             "status": row.status, "ended_on": row.ended_on, "pop_gain": row.pop_gain,
             "overdue": row.status == RUNNING and (row.aired or 0) >= row.weeks,
@@ -156,14 +173,19 @@ def serialize(db: Session, row: DebutVignetteDB) -> Dict:
 def listing(db: Session, fed: GameFederationDB) -> Dict:
     rows = (db.query(DebutVignetteDB).filter(DebutVignetteDB.federation_id == fed.id)
             .order_by(DebutVignetteDB.started_on.desc(), DebutVignetteDB.id).limit(20).all())
-    eligible = []
+    eligible, returning = [], []
     if fed.is_npc is False:
         running = {r.wrestler_id for r in rows if r.status == RUNNING}
         ids = [c.wrestler_id for c in db.query(ContractDB.wrestler_id).filter(
             ContractDB.federation_id == fed.id, ContractDB.status == "active")]
         for w in (db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(ids), GameWrestlerDB.is_active.isnot(False))
                   .order_by(GameWrestlerDB.name).all() if ids else []):
-            if w.id not in running and not has_wrestled_for(db, fed.id, w.id):
+            if w.id in running:
+                continue
+            wrestled = has_wrestled_for(db, fed.id, w.id)
+            if not wrestled:
                 eligible.append({"wrestler_id": w.id, "name": w.name})
+            elif w.is_injured:
+                returning.append({"wrestler_id": w.id, "name": w.name, "back_on": w.injury_return_date})
     return {"federation_id": fed.id, "runs": [serialize(db, r) for r in rows], "eligible": eligible,
-            "weeks": [MIN_WEEKS, MAX_WEEKS]}
+            "returning": returning, "weeks": [MIN_WEEKS, MAX_WEEKS]}
