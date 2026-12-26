@@ -34,9 +34,10 @@ it('lists every screen under its group in the sidebar on a wide window', () => {
   renderShell('titles');
   const nav = within(screen.getByRole('navigation', { name: 'Promoter screens' }));
   for (const name of ['War Room', 'Roster', 'Free Agents', 'Talent Offers', 'Locker Room', 'Shows', 'Titles',
-    'Tournaments', 'Creative', 'Storylines', 'Factions', 'Relationships', 'News']) {
+    'Tournaments', 'Creative', 'Storylines', 'Factions', 'Relationships', 'News', 'Analytics']) {
     expect(nav.getByRole('link', { name })).toBeTruthy();
   }
+  expect(nav.getByRole('link', { name: 'Analytics' }).getAttribute('href')).toBe('/promoter/analytics');
   expect(nav.getByRole('link', { name: 'Titles' }).getAttribute('aria-current')).toBe('page');
   expect(nav.getByRole('link', { name: 'Tournaments' }).getAttribute('href')).toBe('/tournaments');
   expect(screen.queryByRole('navigation', { name: 'Promoter sections' })).toBeNull();

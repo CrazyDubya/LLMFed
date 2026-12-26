@@ -64,6 +64,41 @@ const cases = [
     request: () => api.stopScheduler(),
     response: { running: false },
   },
+  {
+    path: '/game/analytics/world/world-1/summary',
+    request: () => api.getWorldAnalyticsSummary('world-1'),
+    response: { world_id: 'world-1', tick: 12 },
+  },
+  {
+    path: '/game/analytics/world/world-1/wrestler/w-1?limit=25',
+    request: () => api.getWrestlerPerformance('world-1', 'w-1', 25),
+    response: { wrestler_id: 'w-1', total_matches: 10 },
+  },
+  {
+    path: '/game/analytics/world/world-1/federation/fed-1',
+    request: () => api.getFederationHealth('world-1', 'fed-1'),
+    response: { federation_id: 'fed-1', roster_count: 18 },
+  },
+  {
+    path: '/game/analytics/world/world-1/match-quality?federation_id=fed-1',
+    request: () => api.getMatchQuality('world-1', 'fed-1'),
+    response: { total_matches: 4, distribution: { '4.0': 4 } },
+  },
+  {
+    path: '/game/analytics/world/world-1/match-quality',
+    request: () => api.getMatchQuality('world-1'),
+    response: { total_matches: 10, distribution: { '3.5': 10 } },
+  },
+  {
+    path: '/game/analytics/llm-usage',
+    request: () => api.getServerLLMUsage(),
+    response: { request_count: 5, total_cost_usd: 0.02 },
+  },
+  {
+    path: '/game/analytics/world/world-1/leaderboard?metric=avg_match_rating&limit=25',
+    request: () => api.getAnalyticsLeaderboard('world-1', 'avg_match_rating', 25),
+    response: [{ wrestler_id: 'w-1', name: 'Vance Sterling' }],
+  },
 ];
 
 for (const scenario of cases) {

@@ -1,6 +1,6 @@
 // The promoter's screens, their addresses and how the menu groups them.
 
-export type TabKey = 'warroom' | 'lockerroom' | 'creative' | 'roster' | 'freeagents' | 'talent' | 'shows' | 'titles' | 'storylines' | 'factions' | 'relationships' | 'news' | 'business' | 'assistant' | 'workshop' | 'franchise' | 'eras' | 'world';
+export type TabKey = 'warroom' | 'lockerroom' | 'creative' | 'roster' | 'freeagents' | 'talent' | 'shows' | 'titles' | 'storylines' | 'factions' | 'relationships' | 'news' | 'business' | 'assistant' | 'workshop' | 'franchise' | 'eras' | 'world' | 'analytics';
 
 export const TAB_LABELS: Record<TabKey, string> = {
   warroom: 'War Room',
@@ -21,6 +21,7 @@ export const TAB_LABELS: Record<TabKey, string> = {
   franchise: 'Franchise',
   eras: 'Eras',
   world: 'World',
+  analytics: 'Analytics',
 };
 
 // Each screen has its own address, so Back, refresh and shared links land
@@ -44,6 +45,7 @@ const TAB_SLUGS: Record<TabKey, string> = {
   franchise: 'franchise',
   eras: 'eras',
   world: 'world',
+  analytics: 'analytics',
 };
 
 export function tabPath(tab: TabKey): string {
@@ -75,7 +77,7 @@ export const SCREEN_GROUPS: ScreenGroup[] = [
   { key: 'roster', label: 'Roster', screens: [{ tab: 'roster' }, { tab: 'freeagents' }, { tab: 'talent' }, { tab: 'lockerroom' }, { tab: 'workshop' }] },
   { key: 'shows', label: 'Shows', screens: [{ tab: 'shows' }, { tab: 'titles' }, { href: '/tournaments', label: 'Tournaments' }] },
   { key: 'story', label: 'Story', screens: [{ tab: 'creative' }, { tab: 'assistant' }, { tab: 'storylines' }, { tab: 'factions' }, { tab: 'relationships' }] },
-  { key: 'world', label: 'World', screens: [{ tab: 'world' }, { tab: 'franchise' }, { tab: 'eras' }, { tab: 'business' }, { tab: 'news' }, { href: '/records', label: 'Record book' }] },
+  { key: 'world', label: 'World', screens: [{ tab: 'world' }, { tab: 'franchise' }, { tab: 'eras' }, { tab: 'business' }, { tab: 'news' }, { tab: 'analytics' }, { href: '/records', label: 'Record book' }] },
 ];
 
 export function groupOf(tab: TabKey): ScreenGroup {

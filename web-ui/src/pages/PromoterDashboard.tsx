@@ -113,6 +113,7 @@ const RenewalsPanel = lazy(() => import('../components/RenewalsPanel'));
 const DealsPanel = lazy(() => import('../components/DealsPanel'));
 const LockerRoomTab = lazy(() => import('./promoter-tabs/LockerRoomTab'));
 const CreativeTab = lazy(() => import('./promoter-tabs/CreativeTab'));
+const AnalyticsTab = lazy(() => import('./promoter-tabs/AnalyticsTab'));
 const PromoBattlePanel = lazy(() => import('../components/PromoBattlePanel'));
 const HistoryPanel = lazy(() => import('../components/HistoryPanel'));
 
@@ -852,6 +853,18 @@ export default function PromoterDashboard() {
               busyId={lockerRoom.busyId}
               onResolve={lockerRoom.resolve}
               onRetry={lockerRoom.reload}
+            />
+          </Boundary>
+        )}
+
+        {tab === 'analytics' && (
+          <Boundary name="analytics">
+            <AnalyticsTab
+              worldId={worldId}
+              federationId={federationId}
+              federationName={federation?.name}
+              dayKey={worldData?.current_game_date}
+              roster={roster}
             />
           </Boundary>
         )}
