@@ -522,7 +522,9 @@ def api_get_match(
         show = db.query(ShowDB).join(ShowSegmentDB, ShowSegmentDB.show_id == ShowDB.id).filter(
             ShowSegmentDB.match_id == match.id).first()
         if show is None or not _can_book(db, current_user.user_id, show):
-            result.winner_id = result.finish_type = result.finish_description = None
+            return result.model_copy(
+                update={"winner_id": None, "finish_type": None, "finish_description": None}
+            )
     return result
 
 
