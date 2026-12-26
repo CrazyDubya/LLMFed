@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from agent_service.database import get_db_sync
 from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import TokenData, get_current_user
-from game_service import llm_policy
+from game_service import llm_policy, rival_calls
 from game_service import rival_service as rivals
 from game_service import season_service
 from game_service.snapshot_service import get_world_lock
@@ -31,6 +31,10 @@ class InvasionRequest(BaseModel):
 
 class ResponseRequest(BaseModel):
     response: str = Field(min_length=1, max_length=20)
+
+
+class CallAnswer(BaseModel):
+    answer: str = Field(min_length=1, max_length=12)
 
 
 def _mine(db: Session, user: TokenData, world_id: str) -> Tuple[WorldDB, str]:
@@ -115,6 +119,14 @@ def api_rival_talk(world_id: str, rival_id: str, body: TalkRequest,
         result = rivals.view(db, world, fed)
         db.rollback()
         return result
+
+
+@router.post("/worlds/{world_id}/rivals/calls/{call_id}/answer")
+def api_answer_call(world_id: str, call_id: str, body: CallAnswer, current_user: TokenData = Depends(get_current_user),
+                    db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+    """Pick up a rival's call: a complaint, an offer or a dare."""
+    world, fed = _mine(db, current_user, world_id)
+    return _act(db, world, fed, lambda: rival_calls.answer(db, world, fed, call_id, body.answer))
 
 
 @router.post("/worlds/{world_id}/rivals/invasions")

@@ -4,7 +4,7 @@ The promoter who books a show can take it live on show day (or later, if the
 world hasn't run it yet). Each step runs the next segment on its own seed, so a
 live night with no audibles plays out exactly as the same show run whole
 (``show_simulation_service.simulate_show``). Between segments the promoter can
-call one audible on the next match, at a cost:
+call an audible on the next match, or on what comes next. Three a night, each at a cost:
 
 - ``cut_short``: keep it brief. The rating is held between 2.0 and 3.5 and a
   cold match can't cool the crowd. Free, but the match can't steal the show.
@@ -13,6 +13,12 @@ call one audible on the next match, at a cost:
   the helper's condition; the crowd pops.
 - ``change_finish``: switch the planned winner. The wrestler who was meant to
   win loses morale.
+- ``go_long``: give the match more time. A good one (3 stars or better) gets better
+  and lifts the crowd, a poor one drags. Everyone in it tires.
+- ``send_doctor``: the doctor stays at ringside. Nobody is injured in this match, but
+  if the doctor has to step in, that wrestler ends the night more worn down.
+- ``swap_next``: run the segment after next first. The main event can't be moved.
+- ``cut_to_promo``: someone from the roster talks before the match goes on.
 
 Players and watchers follow the same night and can react to each segment. If
 the day moves on before the promoter finishes, the rest of the show runs as
@@ -28,13 +34,15 @@ from sqlalchemy.orm import Session
 
 from core_engine import match_rules
 from game_service import show_simulation_service as sim
+from game_service import team_name_service, trouble_service
 from game_service.show_service import lock_open_show
 from models.federation_models import GameFederationDB
-from models.show_models import MatchDB, MatchEventDB, MatchParticipantDB, PromoDB, ShowDB
+from models.show_models import MatchDB, MatchEventDB, MatchParticipantDB, PromoDB, ShowDB, ShowSegmentDB
 from models.wrestler_models import ContractDB, GameWrestlerDB
 from models.core_models import WorldDB
 
-AUDIBLES = ("cut_short", "run_in", "change_finish")
+AUDIBLES = ("cut_short", "run_in", "change_finish", "go_long", "send_doctor", "swap_next", "cut_to_promo")
+MATCH_AUDIBLES = ("cut_short", "run_in", "change_finish", "go_long", "send_doctor")
 MAX_AUDIBLES = 3
 RUN_IN_FEE = 1500
 CHANGE_FINISH_MORALE = 8
@@ -81,6 +89,8 @@ def step(db: Session, world: WorldDB, show: ShowDB, log_event: Callable, *,
     state = _state(show)
     if state is None:
         raise LiveShowError("This show isn't live")
+    if trouble_service.waiting(state):
+        raise LiveShowError("Something has gone wrong and needs you first")
     segments = sim.card_segments(db, show)
     seg = sim.next_segment(segments, state)
     events: List[str] = []
@@ -96,6 +106,7 @@ def step(db: Session, world: WorldDB, show: ShowDB, log_event: Callable, *,
         state["log"] = list(state.get("log", [])) + events
         if state.pop("refresh_card", False):
             segments = sim.card_segments(db, show)
+        trouble_service.strike(db, world, show, state, segments, _booked(db, segments))
         show.live_state = state
     if seg is None or sim.next_segment(segments, state) is None:
         show.live_state = state
@@ -104,6 +115,19 @@ def step(db: Session, world: WorldDB, show: ShowDB, log_event: Callable, *,
             release_lock_for_llm=release_lock_for_llm,
         )
         events.extend(e for e in result.get("events", []) if e not in events)
+    db.flush()
+    return view(db, show)
+
+
+def answer_trouble(db: Session, world: WorldDB, show: ShowDB, choice: str) -> dict:
+    """The promoter's one choice when something goes wrong at the building (``trouble_service``)."""
+    _require_open(db, show)
+    state = _state(show)
+    if state is None:
+        raise LiveShowError("This show isn't live")
+    trouble_service.answer(db, show, state, choice,
+                           lambda: _change_card(db, world, show, state, "swap_next", None))
+    show.live_state = state
     db.flush()
     return view(db, show)
 
@@ -133,7 +157,7 @@ def _name(db: Session, wrestler_id: Optional[str]) -> str:
 
 def call_audible(db: Session, world: WorldDB, show: ShowDB, kind: str,
                  wrestler_id: Optional[str] = None, for_wrestler_id: Optional[str] = None) -> dict:
-    """Call an audible on the next match. One per match, three per show."""
+    """Call an audible. One on each match, and three in a show, card changes included."""
     _require_open(db, show)
     state = _state(show)
     if state is None:
@@ -143,6 +167,12 @@ def call_audible(db: Session, world: WorldDB, show: ShowDB, kind: str,
     audibles = dict(state.get("audibles") or {})
     if len(audibles) >= MAX_AUDIBLES:
         raise LiveShowError(f"You've used all {MAX_AUDIBLES} audibles for this show")
+    if kind not in MATCH_AUDIBLES:
+        audibles[f"card:{len(audibles)}"] = _change_card(db, world, show, state, kind, wrestler_id)
+        state["audibles"] = audibles
+        show.live_state = state
+        db.flush()
+        return view(db, show)
     seg, match = _next_match(db, show, state)
     if seg.id in audibles:
         raise LiveShowError("You've already called an audible on this match")
@@ -152,6 +182,10 @@ def call_audible(db: Session, world: WorldDB, show: ShowDB, kind: str,
 
     if kind == "cut_short":
         entry["summary"] = "Kept it short"
+    elif kind == "go_long":
+        entry["summary"] = "Gave them more time"
+    elif kind == "send_doctor":
+        entry["summary"] = "Sent the doctor to ringside"
     elif kind == "change_finish":
         if wrestler_id not in in_match:
             raise LiveShowError("Pick a wrestler in this match to go over")
@@ -192,6 +226,53 @@ def call_audible(db: Session, world: WorldDB, show: ShowDB, kind: str,
     return view(db, show)
 
 
+def _change_card(db: Session, world: WorldDB, show: ShowDB, state: dict, kind: str,
+                 wrestler_id: Optional[str]) -> Dict:
+    """Move what comes next. Returns the audible, kept apart from the matches' own."""
+    segments = sim.card_segments(db, show)
+    left = [s for s in segments if s.id not in set(state.get("done", []))]
+    if not left:
+        raise LiveShowError("Nothing left to run")
+    names = {w.id: w.name for w in _booked(db, segments)}
+    if kind == "swap_next":
+        if len(left) < 2:
+            raise LiveShowError("There's nothing to swap with: only the last segment is left")
+        first, second = left[0], left[1]
+        if second is segments[-1] and second.segment_type == "match":
+            raise LiveShowError("The main event stays where it is. People paid to see it close the show")
+        first.position, second.position = second.position, first.position
+        db.flush()
+        title = _segment_title(db, second, names)
+        return {"kind": kind, "segment_id": second.id, "summary": f"Moved up: {title}"}
+
+    speaker = db.get(GameWrestlerDB, wrestler_id) if wrestler_id else None
+    if speaker is None or speaker.world_id != world.id or not db.query(ContractDB.id).filter(
+            ContractDB.wrestler_id == wrestler_id, ContractDB.federation_id == show.federation_id,
+            ContractDB.status == "active").first():
+        raise LiveShowError("Pick someone from your own roster to talk")
+    if not speaker.is_active:
+        raise LiveShowError(f"{speaker.name} isn't here tonight")
+    from game_service.show_service import book_promo_segment
+    at = left[0].position
+    for seg in db.query(ShowSegmentDB).filter(ShowSegmentDB.show_id == show.id, ShowSegmentDB.position >= at):
+        seg.position += 1
+    db.flush()
+    promo = book_promo_segment(
+        db, show.id, f"{speaker.name} walks out unannounced and takes the microphone.", position=at,
+        wrestler_id=speaker.id, world_id=world.id, game_date=show.game_date)
+    return {"kind": kind, "segment_id": promo.id, "wrestler_id": speaker.id,
+                "summary": f"Cut to {speaker.name} on the microphone"}
+
+
+def _booked(db: Session, segments: List[ShowSegmentDB]) -> List[GameWrestlerDB]:
+    """Everyone wrestling or talking on the card."""
+    matches = [s.match_id for s in segments if s.match_id]
+    promos = [s.promo_id for s in segments if s.promo_id]
+    ids = {wid for (wid,) in db.query(MatchParticipantDB.wrestler_id).filter(MatchParticipantDB.match_id.in_(matches))}
+    ids |= {wid for (wid,) in db.query(PromoDB.wrestler_id).filter(PromoDB.id.in_(promos))}
+    return db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(ids)).all()
+
+
 def react(db: Session, show: ShowDB, user_id: str, segment_id: str, reaction: str) -> dict:
     """React to a segment that has run. One reaction per person per segment; a new one replaces it."""
     state = _state(show)
@@ -220,11 +301,17 @@ def _segment_title(db: Session, seg, names: Dict[str, str]) -> str:
         parts = _competitors(db, seg.match_id)
         match = db.get(MatchDB, seg.match_id)
         sides: Dict = {}
+        side_ids: Dict = {}
         for p in parts:
             key = p.booked_team if match and match_rules.wins_as_side(match.match_type) and p.booked_team is not None \
                 else p.wrestler_id
             sides.setdefault(key, []).append(names.get(p.wrestler_id, "Unknown"))
-        title = " vs ".join(" & ".join(side) for side in sides.values()) or "Match"
+            side_ids.setdefault(key, []).append(p.wrestler_id)
+        labels = []
+        for key, side in sides.items():
+            team = team_name_service.team_for(db, side_ids[key]) if len(side) == 2 else None
+            labels.append(f"{team.name} ({' & '.join(side)})" if team is not None else " & ".join(side))
+        title = " vs ".join(labels) or "Match"
         if match and match.is_title_match:
             title += " (title match)"
         return title
@@ -252,6 +339,8 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
     done = set(state.get("done", []))
     nxt = sim.next_segment(segments, state) if state and not show.is_completed else None
     audibles = state.get("audibles") or {}
+    moved = {a["segment_id"]: a["summary"] for a in audibles.values() if a.get("segment_id")}
+    left = [s for s in segments if s.id not in done]
     pending_promos = state.get("pending_promos", {})
     rows = []
     for seg in segments:
@@ -264,7 +353,7 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
             "status": "done" if ran else ("next" if nxt is not None and seg.id == nxt.id else "waiting"),
             "rating": pending_promos.get(seg.id, seg.rating) if ran else None,
             "crowd": seg.crowd_reaction if ran else None,
-            "audible": (audibles.get(seg.id) or {}).get("summary"),
+            "audible": ". ".join(filter(None, (moved.get(seg.id), (audibles.get(seg.id) or {}).get("summary")))) or None,
             "reactions": (state.get("reactions") or {}).get(seg.id, {}) if ran else {},
             "your_reaction": (state.get("reacted") or {}).get(f"{seg.id}:{viewer_id}") if ran and viewer_id else None,
         }
@@ -296,6 +385,9 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
         "crowd": state.get("momentum") if state else None,
         "segments": rows,
         "audibles_left": max(0, MAX_AUDIBLES - len(audibles)) if state else MAX_AUDIBLES,
+        "trouble": trouble_service.public(state),
+        "next_called": bool(nxt is not None and nxt.id in audibles),
+        "can_swap": len(left) > 2 or (len(left) == 2 and left[1].segment_type != "match"),
         "next_is_match": bool(nxt is not None and nxt.segment_type == "match" and nxt.match_id),
         "overall_rating": show.overall_rating if show.is_completed else None,
         "attendance": show.attendance if show.is_completed else None,

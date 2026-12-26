@@ -363,7 +363,10 @@ def commit_talk(db: Session, fed: GameFederationDB, wrestler: GameWrestlerDB, ap
         voiced_by_ai=voiced_by_ai,
         outcome=plan.outcome,
     )
-    row.morale_change = _set_morale(wrestler, plan.change)
+    from game_service import promoter_persona_service
+    row.morale_change = _set_morale(
+        wrestler, plan.change + promoter_persona_service.talk_shift(fed, wrestler, approach),
+    )
     db.add(row)
     db.flush()
     return row

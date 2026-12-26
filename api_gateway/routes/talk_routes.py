@@ -11,9 +11,12 @@ from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import TokenData, get_current_user
 from game_service import backstage_talk_service as talks
 from game_service import incident_service as incidents
+from game_service import life_event_service as life_events
 from game_service import llm_policy
 from game_service.world_service import get_federation, lock_world_for_tick
-from models.game_models import BackstageIncidentDB, BackstageTalkDB, GameFederationDB, GameWrestlerDB, WorldDB
+from models.game_models import (
+    BackstageIncidentDB, BackstageTalkDB, ContractDB, GameFederationDB, GameWrestlerDB, LifeEventDB, WorldDB,
+)
 
 router = APIRouter(prefix="/game", tags=["game-talks"])
 
@@ -151,3 +154,44 @@ def api_respond_to_incident(
     db.commit()
     db.refresh(row)
     return incidents.serialize(db, row)
+
+
+class LifeEventAnswer(BaseModel):
+    response: Literal["time_off", "help", "money", "privacy"]
+
+
+@router.get("/federations/{federation_id}/life-events")
+def api_life_events(
+    federation_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """What's happening in your wrestlers' own lives, waiting on a word from you. Its promoter only."""
+    federation = _federation(db, current_user, federation_id)
+    return life_events.overview(db, db.get(WorldDB, federation.world_id), federation_id)
+
+
+@router.post("/life-events/{event_id}/respond")
+def api_answer_life_event(
+    event_id: str,
+    data: LifeEventAnswer,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """Offer time off, help, money or privacy."""
+    event = db.get(LifeEventDB, event_id)
+    contract = db.query(ContractDB).filter_by(wrestler_id=event.wrestler_id, status="active").first() if event else None
+    if event is None or contract is None:
+        raise HTTPException(status_code=404, detail="Life event not found")
+    _federation(db, current_user, contract.federation_id)
+    world = lock_world_for_tick(db, event.world_id)
+    if world is None:
+        raise HTTPException(status_code=404, detail="World not found")
+    db.refresh(event)
+    try:
+        life_events.respond(db, event, data.response, world.current_game_date)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    db.commit()
+    return life_events.overview(db, world, contract.federation_id)

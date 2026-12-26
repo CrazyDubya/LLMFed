@@ -74,6 +74,29 @@ class RivalTalkDB(Base):
     created_at = Column(DateTime, default=_utc_now)
 
 
+class RivalCallDB(Base):
+    """A rival promoter ringing a player promotion: a complaint, an offer or a dare (game_service.rival_calls)."""
+    __tablename__ = "rival_calls"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
+    rival_federation_id = Column(String, ForeignKey("game_federations.id", ondelete="CASCADE"), nullable=False)
+    player_federation_id = Column(String, ForeignKey("game_federations.id", ondelete="CASCADE"), nullable=False,
+                                  index=True)
+    game_date = Column(String(10), nullable=False)
+    answer_by = Column(String(10), nullable=False)
+    kind = Column(String(12), nullable=False)  # complaint, offer, dare
+    topic = Column(JSON, nullable=False, default=dict)  # the grudge, the wrestler and fee, or the stake
+    line = Column(Text, nullable=False)
+    status = Column(String(10), nullable=False, default="ringing")  # ringing, running (a dare), answered, missed
+    answer = Column(String(12), nullable=True)
+    answered_on = Column(String(10), nullable=True)
+    outcome = Column(Text, nullable=True)
+    regard_change = Column(Integer, nullable=False, default=0, server_default="0")
+    closed_on = Column(String(10), nullable=True)
+    created_at = Column(DateTime, default=_utc_now)
+
+
 class InvasionDB(Base):
     """Wrestlers from one promotion turning up on another promotion's show."""
     __tablename__ = "invasions"

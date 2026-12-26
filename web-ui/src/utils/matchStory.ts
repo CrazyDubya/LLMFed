@@ -21,6 +21,7 @@ const BEAT_LABEL: Record<string, string> = {
   heat: 'heat',
   hope: 'hope spots',
   comeback: 'a comeback',
+  size: 'the big lift',
 };
 
 export function phaseLabel(phase: string | null | undefined): string | null {

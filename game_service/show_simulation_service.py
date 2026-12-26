@@ -10,6 +10,7 @@ import contextvars
 import threading
 import logging
 import random
+from functools import wraps
 from typing import Callable, Iterator, List
 
 from sqlalchemy.orm import Session
@@ -215,6 +216,16 @@ def _key(value: str) -> str:
     return ids.stable_key(value)
 
 
+def _on_the_night(run: Callable) -> Callable:
+    """Let a big night spend what the AI budget held back for it."""
+    @wraps(run)
+    def wrapped(db, show, world, *args, **kwargs):
+        with llm_policy.show_time(db, world, show):
+            return run(db, show, world, *args, **kwargs)
+    return wrapped
+
+
+@_on_the_night
 def run_segment(
     db: Session, show: ShowDB, world: WorldDB, segments: List[ShowSegmentDB],
     seg: ShowSegmentDB, state: dict, log_event: Callable,
@@ -248,6 +259,8 @@ def run_segment(
             )
             if scratched:
                 state["scratched_match_ids"] = [*scratched_match_ids, seg.id]
+            from game_service import trouble_service
+            trouble_service.settle(db, seg, state, ratings, len(ratings) > len(state["ratings"]))
             state["momentum"] = momentum
             state["ratings"] = ratings
             match = db.get(MatchDB, seg.match_id)
@@ -298,6 +311,7 @@ def run_segment(
     return events, title_change
 
 
+@_on_the_night
 def finish_show(
     db: Session, show: ShowDB, world: WorldDB, segments: List[ShowSegmentDB], state: dict,
     log_event: Callable, title_changes: List[GameNarrativeLogDB], events: List[str],
@@ -368,7 +382,8 @@ def _finish_show(
         show.overall_rating = round(2.5 * prestige_factor, 1)
     # Production values from the business office lift or dent every show a little.
     from game_service import business_office
-    lift = business_office.production_lift(db, show.federation_id)
+    from game_service import culture_service
+    lift = business_office.production_lift(db, show.federation_id) + culture_service.show_lift(db, show.federation_id)
     if lift:
         show.overall_rating = round(min(5.0, max(0.0, show.overall_rating + lift)), 1)
 
@@ -401,6 +416,17 @@ def _finish_show(
             if show.region and not house_shows.is_house(show):
                 grow_show_market(fed, show.region, show.overall_rating, attendance / (show.capacity or 5000))
 
+    # A celebrity guest: mainstream pull, their fee, and any trouble on air.
+    try:
+        from game_service import celebrity_service
+        celebrity = celebrity_service.apply_to_show(db, show, fed, ticket_price)
+        if celebrity is not None:
+            attendance = show.attendance
+            events.append(celebrity["line"])
+            log_event("celebrity", celebrity["line"], [show.federation_id], 6 if celebrity["botched"] else 4)
+    except Exception as e:
+        logger.warning("Celebrity guest failed for show %s: %s", show.id, e)
+
     # Viewers segment by segment, ending on the TV rating.
     try:
         from game_service import quarter_hours
@@ -430,12 +456,13 @@ def _finish_show(
             from game_service import fan_service
             fan_base = fan_service.fan_base_from_json(fed.fan_base_snapshot)
             avg_quality = sum(match_ratings) / len(match_ratings) if match_ratings else 2.5
+            from game_service import show_reaction_service
+            noticed = show_reaction_service.read(
+                db, show, segments, title_changes=len(title_changes), turns=len(alignment_turns))
             impact = fan_service.process_show_impact(fan_base, {
                 "match_quality": avg_quality,
-                "storyline_quality": 50,
                 "star_power": card_draw,
-                "spectacle": 70 if show.show_type == "ppv" else 40,
-                "surprise": 30,
+                **{k: noticed[k] for k in ("storyline_quality", "spectacle", "surprise")},
             })
             fed.fan_base_snapshot = fan_service.fan_base_to_json(fan_base)
             merch = impact["merch_revenue_this_show"]
@@ -449,6 +476,7 @@ def _finish_show(
             show.audience_impact = {
                 "merch_revenue": merch,
                 "merch_paid_to_talent": paid,
+                "noticed": noticed["reasons"],
                 "segments": {
                     name: {
                         "population_delta": change["population_delta"],
@@ -469,6 +497,55 @@ def _finish_show(
                 wrestler = draw_context.wrestlers.get(p.wrestler_id)
                 if wrestler:
                     wrestler.draw_rating = round(new_draw, 1)
+
+    # Debut vignettes: a debut on this card, or one more vignette for the rest.
+    try:
+        from game_service import vignette_service
+        events.extend(vignette_service.on_show(db, show, fed, segments, log_event))
+    except Exception as e:
+        logger.warning("Vignettes failed for show %s: %s", show.id, e)
+
+    # Repackaged wrestlers: a fresh-start pop in their first match since.
+    try:
+        from game_service import repackage_service
+        events.extend(repackage_service.on_show(db, show, fed, segments))
+    except Exception as e:
+        logger.warning("Repackage fresh starts failed for show %s: %s", show.id, e)
+
+    # Record chases: news and an alert when someone on this card closes in on a record.
+    try:
+        from game_service import record_chase_service
+        events.extend(record_chase_service.on_show(db, show, fed, segments))
+    except Exception as e:
+        logger.warning("Record chases failed for show %s: %s", show.id, e)
+
+    # Milestones: a 100th match, a 50th win, five years with the promotion. Each fires once.
+    try:
+        from game_service import milestone_service
+        events.extend(milestone_service.on_show(db, show, fed, segments))
+    except Exception as e:
+        logger.warning("Milestones failed for show %s: %s", show.id, e)
+
+    # A referee's bad call is followed up once: a press item and, one-on-one, a rematch feud.
+    try:
+        from game_service import controversy_service
+        events.extend(controversy_service.on_show(db, show, fed, segments))
+    except Exception as e:
+        logger.warning("Controversy follow-up failed for show %s: %s", show.id, e)
+
+    # A benefit night: the gate goes to somebody who needs it.
+    try:
+        from game_service import benefit_service
+        events.extend(benefit_service.on_show(db, show, fed, log_event))
+    except Exception as e:
+        logger.warning("Benefit failed for show %s: %s", show.id, e)
+
+    # The athletic commission's inspector writes up a player's show.
+    try:
+        from game_service import commission_service
+        events.extend(commission_service.on_show(db, show, fed, log_event))
+    except Exception as e:
+        logger.warning("Commission report failed for show %s: %s", show.id, e)
 
     # Generate news from show results
     try:
@@ -561,6 +638,10 @@ def _call_key_matches(db, show, fed, match_segments, world, *, commit: bool = Fa
             logger.warning("Commentary failed for match %s: %s", match.id, e)
 
 
+GO_LONG_WORTH = 3.0  # stars; stretching anything less makes it worse
+GO_LONG_CONDITION = 6
+
+
 def _simulate_match_segment(
     db, seg, show, world, match_segments, total_segments,
     match_ratings, show_momentum, me, sl_svc, aftermath, log_event, tournament_booking=None,
@@ -570,7 +651,8 @@ def _simulate_match_segment(
 
     ``audible`` is a live call made before the match (``game_service.live_show_service``):
     ``cut_short`` keeps it brief (rating held between 2.0 and 3.5, and a cold match can't
-    cool the crowd); ``run_in`` has a wrestler interfere for one side.
+    cool the crowd); ``run_in`` has a wrestler interfere for one side; ``go_long`` stretches
+    it, for better or worse; ``send_doctor`` keeps everyone in it from being injured.
     """
     events: List[str] = []
     match = db.query(MatchDB).filter(
@@ -631,13 +713,16 @@ def _simulate_match_segment(
     # Pass show momentum to match engine
     match._show_momentum = show_momentum
 
+    from game_service import cinematic_service, road_agent_service
+    filmed = cinematic_service.plan(match) is not None  # already shot, so nothing called on the night can change it
+
     # Manager interference: a manager at ringside may tip the match early —
     # a successful attempt gives their client a momentum boost, a caught
     # attempt is just narrative color.
     ringside_managers = RingsideManagers(db)
     try:
         interference_boosts = {}
-        for wrestler in competitors:
+        for wrestler in ([] if filmed else competitors):
             wid = wrestler.id
             _, manager = ringside_managers.resolve(wid)
             outcome = attempt_manager_interference(manager)
@@ -648,20 +733,30 @@ def _simulate_match_segment(
         match._manager_interference = interference_boosts
     except Exception as e:
         logger.debug("Manager interference check skipped: %s", e)
-    kind = (audible or {}).get("kind")
+    kind = None if filmed else (audible or {}).get("kind")
     if kind == "run_in":
         boosts = dict(getattr(match, "_manager_interference", {}) or {})
         boosts[audible["for_wrestler_id"]] = boosts.get(audible["for_wrestler_id"], 0) + 25
         match._manager_interference = boosts
 
+    if kind == "send_doctor":
+        match._doctor_saves = []  # the match engine asks the doctor before anyone is hurt
+
     # A wrestler player who called their own match starts with the momentum their calls earned.
     from game_service import play_match_service
-    called = play_match_service.boosts(db, match)
+    called = {} if filmed else play_match_service.boosts(db, match)
     if called:
         boosts = dict(getattr(match, "_manager_interference", {}) or {})
         for wid, boost in called.items():
             boosts[wid] = boosts.get(wid, 0) + boost
         match._manager_interference = boosts
+
+    from game_service import celebrity_service
+    guest = None if filmed else celebrity_service.guest_for_match(db, show, match)
+    match._guest = guest
+    from game_service import adopted_town_service, ring_service
+    match._adopted_ids = adopted_town_service.ids_at(db, show)
+    match._ring = ring_service.ring_of(db, show.world_id, show.federation_id)
 
     title_change = None
     try:
@@ -674,11 +769,23 @@ def _simulate_match_segment(
             for line, wid in lines:
                 log_event("called_match", line, [wid], importance=4)
                 events.append(line)
+        if not filmed:
+            result.match_rating, laid_out = road_agent_service.lay_out(db, show, match, result.match_rating)
+            match.match_rating = result.match_rating
+            if laid_out:
+                events.append(laid_out)
         if kind == "cut_short" or (match.stipulation or "") == "Briefcase cash-in":
             result.match_rating = round(min(3.5, max(2.0, result.match_rating)), 2)
             result.duration_ticks = max(3, round((result.duration_ticks or 10) * 0.6))
             match.match_rating = result.match_rating
             match.duration_minutes = result.duration_ticks
+        if guest is not None:
+            result.match_rating, line = celebrity_service.settle_match(db, guest, result.match_rating)
+            match.match_rating = result.match_rating
+            log_event("celebrity_match", line, [guest["partner_id"]], importance=6)
+            events.append(line)
+        if kind == "go_long":
+            _stretch(match, result, competitors)
         seg.is_completed = True
         seg.rating = result.match_rating
         crowd_read = getattr(result, "crowd_read", None)
@@ -690,7 +797,9 @@ def _simulate_match_segment(
             for note in crowd_read.notes:
                 events.append(note)
         seg.actual_duration_minutes = result.duration_ticks
-        match_ratings.append(result.match_rating)
+        # Kickoff matches air free before the paid show and don't count toward its rating.
+        if not (match.notes or {}).get("kickoff"):
+            match_ratings.append(result.match_rating)
 
         # Update show momentum from this match's crowd heat
         # Good matches lift the crowd, bad ones cool them
@@ -698,6 +807,8 @@ def _simulate_match_segment(
             show_momentum = min(80, show_momentum + 5)
         elif result.crowd_heat < 35 and kind != "cut_short":
             show_momentum = max(30, show_momentum - 5)
+        if kind == "go_long":
+            show_momentum = min(85, show_momentum + 3) if result.match_rating >= GO_LONG_WORTH else max(30, show_momentum - 3)
         if kind == "run_in":
             show_momentum = min(85, show_momentum + 4)  # A run-in wakes the crowd
             helper = db.get(GameWrestlerDB, audible["wrestler_id"])
@@ -712,6 +823,13 @@ def _simulate_match_segment(
 
         # Process post-match consequences
         title_change = aftermath.process_match_aftermath(db, match, show.game_date, alignment_turns=alignment_turns)
+
+        for wid in dict.fromkeys(getattr(match, "_doctor_saves", None) or []):
+            hurt = next((w for w in competitors if w.id == wid), None)
+            if hurt is not None:
+                line = f"The doctor stepped in at {show.name} before {hurt.name} was badly hurt"
+                log_event("doctor_stepped_in", line, [hurt.id], importance=4)
+                events.append(line)
 
         # Character reactions — LLM-driven wrestlers react to match results
         if release_lock_for_llm:
@@ -785,6 +903,16 @@ def _simulate_match_segment(
     return show_momentum, events, title_change, False
 
 
+def _stretch(match: MatchDB, result, competitors: List[GameWrestlerDB]) -> None:
+    """A match given more time: a good one gets better, a poor one drags, and everyone tires."""
+    better = result.match_rating >= GO_LONG_WORTH
+    result.match_rating = round(min(5.0, max(0.5, result.match_rating + (0.25 if better else -0.25))), 2)
+    result.duration_ticks = round((result.duration_ticks or 10) * 1.4)
+    match.match_rating, match.duration_minutes = result.match_rating, result.duration_ticks
+    for wrestler in competitors:
+        wrestler.condition = max(0, (100 if wrestler.condition is None else wrestler.condition) - GO_LONG_CONDITION)
+
+
 def _settle_pending_promos(
     db: Session, show: ShowDB, segments: List[ShowSegmentDB], state: dict,
     alignment_turns: list[GameNarrativeLogDB],
@@ -804,6 +932,11 @@ def _complete_promo(
         seg.promo_turn_result = turn.description
     seg.is_completed = True
     seg.rating = rating
+    if seg.promo_id:
+        from game_service import promo_craft_service
+        promo = db.get(PromoDB, seg.promo_id)
+        if promo is not None:
+            promo_craft_service.after_promo(db, promo.wrestler_id, rating)
 
 
 def _simulate_promo_turn(db: Session, seg: ShowSegmentDB, show: ShowDB) -> GameNarrativeLogDB | None:
