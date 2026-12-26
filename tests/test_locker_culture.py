@@ -3,6 +3,7 @@
 import pytest
 
 from game_service import culture_service as culture, incident_service as incidents
+from game_service.ticker_query_helpers import get_federation_roster
 from models.game_models import GameFederationDB, GameWrestlerDB, ShowDB
 from tests.test_incidents import TODAY, _roster, _w
 from tests.test_incidents import db  # noqa: F401  (pytest fixture)
@@ -44,16 +45,23 @@ def _roll_days(db, days, monkeypatch=None):  # noqa: F811
     return hits
 
 
+def _home_roster(db):  # noqa: F811
+    return get_federation_roster(
+        db, "home", active_only=True, exclude_loans=True,
+        npc_only=True, exclude_injured=True, distinct=True, order_by=(GameWrestlerDB.id,),
+    )
+
+
 def test_cutthroat_rooms_have_more_trouble_on_the_same_days(db):  # noqa: F811
     _roster(db, "home", 6, morale=75)
     _w(db).world_config = {"seed": 7}
-    for w in incidents._roster(db, "home"):
+    for w in _home_roster(db):
         w.morale = 75
     db.flush()
     baseline = {}
     for pick in ("strict", "balanced", "cutthroat"):
         culture.set_culture(_fed(db), pick)
-        for w in incidents._roster(db, "home"):
+        for w in _home_roster(db):
             w.morale = 75
         db.flush()
         baseline[pick] = _roll_days(db, 112)
@@ -63,7 +71,7 @@ def test_cutthroat_rooms_have_more_trouble_on_the_same_days(db):  # noqa: F811
 
 def test_weekly_morale_drift_respects_limits(db):  # noqa: F811
     _roster(db, "home", 3, morale=60)
-    rows = incidents._roster(db, "home")
+    rows = _home_roster(db)
     rows[0].morale, rows[1].morale, rows[2].morale = 84, 50, 30
     db.flush()
     culture.set_culture(_fed(db), "family")

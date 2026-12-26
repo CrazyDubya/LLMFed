@@ -24,7 +24,8 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service.away_digest_service import PROMISE_SOON_DAYS, RENEWAL_YOUR_MOVE, _date_plus, _names
+from game_service.away_digest_service import PROMISE_SOON_DAYS, RENEWAL_YOUR_MOVE, _date_plus
+from game_service.ticker_query_helpers import get_wrestler_names
 from models.core_models import PlayerDB, WorldDB
 from models.deal_models import PromoterDealDB
 from models.federation_models import ContractRenewalDB, GameFederationDB
@@ -49,7 +50,7 @@ def _renewals(db: Session, world_id: str, fed_id: str) -> List[Dict[str, Any]]:
         ContractRenewalDB.world_id == world_id, ContractRenewalDB.federation_id == fed_id,
         ContractRenewalDB.status.in_(RENEWAL_YOUR_MOVE),
     ).order_by(ContractRenewalDB.deadline, ContractRenewalDB.id).all()
-    names = _names(db, [r.wrestler_id for r in rows])
+    names = get_wrestler_names(db, [r.wrestler_id for r in rows])
     items = []
     for row in rows:
         who = names.get(row.wrestler_id, "A wrestler")
@@ -63,7 +64,7 @@ def _incidents(db: Session, world_id: str, fed_id: str) -> List[Dict[str, Any]]:
         BackstageIncidentDB.world_id == world_id, BackstageIncidentDB.federation_id == fed_id,
         BackstageIncidentDB.status == "open",
     ).order_by(BackstageIncidentDB.occurred_on, BackstageIncidentDB.id).all()
-    names = _names(db, [r.wrestler_id for r in rows])
+    names = get_wrestler_names(db, [r.wrestler_id for r in rows])
     return [
         _item("incident",
               f"{names.get(r.wrestler_id, 'A wrestler')} was in {INCIDENT_KINDS.get(r.kind, 'an incident')} "
@@ -92,7 +93,7 @@ def _promises(db: Session, world_id: str, fed_id: str, today: str) -> List[Dict[
         BackstageTalkDB.promise_status == "open",
         BackstageTalkDB.promise_deadline <= _date_plus(today, PROMISE_SOON_DAYS),
     ).order_by(BackstageTalkDB.promise_deadline, BackstageTalkDB.id).all()
-    names = _names(db, [r.wrestler_id for r in rows])
+    names = get_wrestler_names(db, [r.wrestler_id for r in rows])
     items = []
     for talk in rows:
         what = "a title shot" if talk.promise_kind == "title_shot" else "a match"
@@ -109,7 +110,7 @@ def _promo_battles(db: Session, world_id: str, fed_id: str) -> List[Dict[str, An
         PromoBattleDB.world_id == world_id, PromoBattleDB.status == "open",
         PromoBattleDB.response_promo_id.is_(None), PromoBattleDB.opponent_wrestler_id.in_(mine),
     ).order_by(PromoBattleDB.expires_tick, PromoBattleDB.id).all()
-    names = _names(db, [r.challenger_wrestler_id for r in rows] + [r.opponent_wrestler_id for r in rows])
+    names = get_wrestler_names(db, [r.challenger_wrestler_id for r in rows] + [r.opponent_wrestler_id for r in rows])
     return [
         _item("promo_battle", f"{names.get(r.challenger_wrestler_id, 'Someone')} called out "
                               f"{names.get(r.opponent_wrestler_id, 'one of your wrestlers')}. "

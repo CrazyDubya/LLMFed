@@ -34,11 +34,11 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from game_service import divisions
+from game_service.ticker_query_helpers import get_match_competitor_wrestlers
 from models.ids import stable_key
 from models.game_models import (
     ChampionshipDB,
     GameFederationDB,
-    GameWrestlerDB,
     MatchDB,
     MatchParticipantDB,
     ShowDB,
@@ -156,15 +156,6 @@ class _Context:
         return others[0] if self.winner_id and others else None
 
 
-def _competitors(db, match: MatchDB) -> List[GameWrestlerDB]:
-    return db.query(GameWrestlerDB).join(
-        MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id,
-    ).filter(
-        MatchParticipantDB.match_id == match.id,
-        MatchParticipantDB.role == "competitor",
-    ).order_by(MatchParticipantDB.id).all()
-
-
 def _shared_storyline(db, match: MatchDB, a: str, b: str) -> Optional[StorylineDB]:
     a_ids = {row[0] for row in db.query(StorylineParticipantDB.storyline_id).filter(
         StorylineParticipantDB.wrestler_id == a)}
@@ -198,7 +189,7 @@ def _last_meeting(db, match: MatchDB, a: str, b: str) -> Optional[MatchDB]:
 
 
 def build_context(db, match: MatchDB, show: Optional[ShowDB] = None) -> _Context:
-    wrestlers = _competitors(db, match)
+    wrestlers = get_match_competitor_wrestlers(db, match.id)
     ctx = _Context(
         names={w.id: w.name for w in wrestlers},
         alignments={w.id: (w.alignment or "face") for w in wrestlers},

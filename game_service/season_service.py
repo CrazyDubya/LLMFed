@@ -21,8 +21,9 @@ from typing import Callable, Dict, List, Optional, Tuple
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from game_service.ticker_query_helpers import get_federation_roster_ids, get_wrestler_names
 from models.game_models import (
-    ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB, GameWrestlerDB,
+    ChampionshipDB, ChampionshipHistoryDB, GameFederationDB, GameWrestlerDB,
     HallOfFameDB, MatchDB, MatchParticipantDB, PlayerDB, PPVEventDB, PromoBattleDB,
     SeasonAwardDB, SeasonAwardVoteDB, SeasonChallengeDB, ShowDB, ShowSegmentDB,
     StorylineDB, StorylineParticipantDB, WorldDB,
@@ -90,13 +91,6 @@ def _noise(world: WorldDB, label: str) -> float:
     base = str(seed) if seed is not None else stable_key(world.id)
     digest = hashlib.sha256(f"{base}:{label}".encode("utf-8")).digest()
     return int.from_bytes(digest[:4], "big") / 0xFFFFFFFF
-
-
-def _names(db: Session, ids) -> Dict[str, str]:
-    ids = {i for i in ids if i}
-    if not ids:
-        return {}
-    return {w.id: w.name for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(ids)).all()}
 
 
 def _fed_names(db: Session, world_id: str) -> Dict[str, str]:
@@ -176,7 +170,7 @@ def _match_candidates(db: Session, world: WorldDB, start: str, end: str) -> List
                 .filter(MatchParticipantDB.match_id == match.id).order_by(MatchParticipantDB.id).all()]
         parts[match.id] = pids
         ids.update(pids)
-    names = _names(db, ids)
+    names = get_wrestler_names(db, ids)
     out = []
     for match, show in rows:
         who = " vs ".join(names.get(p, "Unknown") for p in parts[match.id]) or "A match"
@@ -198,8 +192,8 @@ def _feud_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[
         ended = s.end_date
         if began > end or (ended and ended < start):
             continue
-        names = [n for n in _names(db, [p.wrestler_id for p in db.query(StorylineParticipantDB)
-                                         .filter(StorylineParticipantDB.storyline_id == s.id).all()]).values()]
+        names = [n for n in get_wrestler_names(db, [p.wrestler_id for p in db.query(StorylineParticipantDB)
+                                                    .filter(StorylineParticipantDB.storyline_id == s.id).all()]).values()]
         out.append({
             "id": s.id, "label": s.name,
             "detail": (" vs ".join(sorted(names)[:4]) + ", " if names else "") + f"{s.heat or 0} heat",
@@ -402,11 +396,6 @@ def vote(db: Session, world: WorldDB, user_id: str, award_id: str, nominee_id: s
 # Challenges
 # ---------------------------------------------------------------------------
 
-def _roster(db: Session, federation_id: str) -> List[str]:
-    return [c.wrestler_id for c in db.query(ContractDB).filter(
-        ContractDB.federation_id == federation_id, ContractDB.status == "active").all()]
-
-
 def _shows_since(db: Session, ch: SeasonChallengeDB, upto: str):
     return db.query(ShowDB).filter(
         ShowDB.federation_id == ch.federation_id, ShowDB.is_completed,
@@ -431,7 +420,7 @@ def _progress(db: Session, ch: SeasonChallengeDB, fed: GameFederationDB, today: 
                            ChampionshipHistoryDB.reign_start >= ch.picked_date,
                            ChampionshipHistoryDB.reign_start <= today).count() > 0)
     if key == "promo_wins":
-        roster = _roster(db, ch.federation_id)
+        roster = get_federation_roster_ids(db, ch.federation_id)
         if not roster:
             return 0
         return db.query(PromoBattleDB).filter(
@@ -566,7 +555,7 @@ def _recap(db: Session, world: WorldDB, year: int) -> Dict:
                        ChampionshipHistoryDB.reign_start >= start, ChampionshipHistoryDB.reign_start <= end).count())
     hof = db.query(HallOfFameDB).filter(HallOfFameDB.world_id == world.id,
                                         HallOfFameDB.inducted_date >= start, HallOfFameDB.inducted_date <= end).all()
-    hof_names = _names(db, [h.wrestler_id for h in hof])
+    hof_names = get_wrestler_names(db, [h.wrestler_id for h in hof])
     awards = db.query(SeasonAwardDB).filter_by(world_id=world.id, year=year, status="awarded").all()
     rated = [s.overall_rating for s in shows if s.overall_rating is not None]
     return {
@@ -611,7 +600,7 @@ def view(db: Session, world: WorldDB, user_id: Optional[str], federation_id: Opt
         }
         trophies = [{"year": c.year, "title": CHALLENGES[c.key]["title"], "date": c.completed_date}
                     for c in sorted(mine, key=lambda c: (c.completed_date or "", c.key)) if c.status == "completed"]
-        roster = set(_roster(db, federation_id))
+        roster = set(get_federation_roster_ids(db, federation_id))
         for a in db.query(SeasonAwardDB).filter_by(world_id=world.id, status="awarded").all():
             ours = (a.winner_id == federation_id or a.winner_id in roster
                     or (a.category == "show" and db.query(ShowDB).filter_by(
@@ -622,7 +611,7 @@ def view(db: Session, world: WorldDB, user_id: Optional[str], federation_id: Opt
 
     hof = db.query(HallOfFameDB).filter(HallOfFameDB.world_id == world.id).order_by(
         HallOfFameDB.inducted_date.desc()).all()
-    hof_names = _names(db, [h.wrestler_id for h in hof])
+    hof_names = get_wrestler_names(db, [h.wrestler_id for h in hof])
     years = sorted({a.year for a in db.query(SeasonAwardDB).filter_by(world_id=world.id, status="awarded").all()},
                    reverse=True)
     return {

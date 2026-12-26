@@ -28,9 +28,10 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
 from game_service import league_clock, llm_policy
+from game_service.ticker_query_helpers import get_wrestler_names
 from models.core_models import PlayerDB, WorldDB
 from models.federation_models import ContractRenewalDB, GameFederationDB, TalentOfferDB
-from models.wrestler_models import ContractDB, GameWrestlerDB
+from models.wrestler_models import ContractDB
 from models.intent_models import WrestlerIntentDB
 from models.show_models import GameNarrativeLogDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB
 from models.talk_models import BackstageTalkDB
@@ -71,13 +72,6 @@ def mark_seen_for(db: Session, world_id: str, tick: int, user_id: str) -> None:
         _mark(player, tick)
 
 
-def _names(db: Session, ids) -> Dict[str, str]:
-    ids = {i for i in ids if i}
-    if not ids:
-        return {}
-    return dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(GameWrestlerDB.id.in_(ids)).all())
-
-
 def _money(amount: Optional[float]) -> str:
     return f"${amount:,.0f}" if amount is not None else "an unknown sum"
 
@@ -115,7 +109,7 @@ def _match_lines(db: Session, world_id: str, wrestler_id: str, since: str, until
             if other.role == "competitor" and other.wrestler_id != wrestler_id
             and (participant.team is None or other.team != participant.team)
         ]
-    names = _names(db, [w for ws in opponents.values() for w in ws])
+    names = get_wrestler_names(db, [w for ws in opponents.values() for w in ws])
     lines = []
     for match, show, participant in rows:
         against = " and ".join(names.get(w, "someone") for w in opponents[match.id]) or "the field"
@@ -143,7 +137,7 @@ def _lost_lines(db: Session, world_id: str, federation_id: str, since: str, unti
         TalentOfferDB.offered_date <= until,
         or_(TalentOfferDB.offered_date > since, TalentOfferDB.expires_date <= until),
     ).order_by(TalentOfferDB.offered_date, TalentOfferDB.id).all()
-    names = _names(db, [r.wrestler_id for r in renewals] + [o.wrestler_id for o in offers])
+    names = get_wrestler_names(db, [r.wrestler_id for r in renewals] + [o.wrestler_id for o in offers])
     lines = []
     for row in renewals:
         name = names.get(row.wrestler_id, "A wrestler")
@@ -185,7 +179,7 @@ def _waiting_lines(db: Session, world_id: str, player: PlayerDB, today: str) -> 
             BackstageTalkDB.promise_status == "open",
             BackstageTalkDB.promise_deadline <= _date_plus(today, PROMISE_SOON_DAYS),
         ).order_by(BackstageTalkDB.promise_deadline, BackstageTalkDB.id).all()
-        names = _names(db, [r.wrestler_id for r in renewals] + [p.wrestler_id for p in promises])
+        names = get_wrestler_names(db, [r.wrestler_id for r in renewals] + [p.wrestler_id for p in promises])
         for row in renewals:
             what = "answered your offer" if row.status == "countered" else "is ready to talk about a new deal"
             lines.append(f"{names.get(row.wrestler_id, 'A wrestler')} {what}. Their contract ends on {row.deadline}.")

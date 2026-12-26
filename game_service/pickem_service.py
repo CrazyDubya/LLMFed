@@ -14,6 +14,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from core_engine import match_rules
+from game_service.ticker_query_helpers import get_match_competitors, get_wrestler_names
 from models.core_models import PlayerDB, UserDB
 from models.show_models import MatchDB, MatchParticipantDB, PickemPickDB, ShowDB, ShowSegmentDB
 from models.wrestler_models import GameWrestlerDB
@@ -27,13 +28,6 @@ LEADERBOARD_SIZE = 25
 
 class PickemError(ValueError):
     """A pick that can't be made; the message says why."""
-
-
-def _competitors(db: Session, match_id: str) -> List[MatchParticipantDB]:
-    return db.query(MatchParticipantDB).filter(
-        MatchParticipantDB.match_id == match_id,
-        MatchParticipantDB.role == "competitor",
-    ).order_by(MatchParticipantDB.id).all()
 
 
 def _sides(match: MatchDB, competitors: List[MatchParticipantDB]) -> List[List[MatchParticipantDB]]:
@@ -50,12 +44,6 @@ def _popularity(db: Session, wrestler_ids: List[str]) -> Dict[str, int]:
     rows = db.query(GameWrestlerDB.id, GameWrestlerDB.popularity).filter(
         GameWrestlerDB.id.in_(wrestler_ids)).all()
     return {r.id: (r.popularity or 0) for r in rows}
-
-
-def _names(db: Session, wrestler_ids: List[str]) -> Dict[str, str]:
-    if not wrestler_ids:
-        return {}
-    return dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(GameWrestlerDB.id.in_(wrestler_ids)).all())
 
 
 def _is_underdog(db: Session, sides: List[List[MatchParticipantDB]], wrestler_id: str) -> bool:
@@ -111,7 +99,7 @@ def make_pick(db: Session, world_id: str, user_id: str, show_id: str, match_id: 
         raise PickemError("Match not found on this show")
     if match.is_completed:
         raise PickemError("Picks are closed: this match has already happened")
-    competitors = _competitors(db, match.id)
+    competitors = get_match_competitors(db, match.id)
     if wrestler_id not in {p.wrestler_id for p in competitors}:
         raise PickemError("That wrestler isn't in this match")
     sides = _sides(match, competitors)
@@ -158,7 +146,7 @@ def settle_show(db: Session, show: ShowDB) -> int:
             if show.is_canceled or match is None or not match.is_completed:
                 winners[pick.match_id] = set()
             else:
-                winners[pick.match_id] = {p.wrestler_id for p in _competitors(db, match.id) if p.is_winner}
+                winners[pick.match_id] = {p.wrestler_id for p in get_match_competitors(db, match.id) if p.is_winner}
         won = winners[pick.match_id]
         if not won:
             pick.result, pick.points = "void", 0
@@ -195,8 +183,8 @@ def card(db: Session, world_id: str, show_id: str, user_id: str) -> Dict:
     open_show = _open(show)
     rows = []
     for match in matches:
-        competitors = _competitors(db, match.id)
-        names = _names(db, [p.wrestler_id for p in competitors])
+        competitors = get_match_competitors(db, match.id)
+        names = get_wrestler_names(db, [p.wrestler_id for p in competitors])
         sides = _sides(match, competitors)
         pick = mine.get(match.id)
         # Others' calls stay hidden until you've made yours or picks have closed.

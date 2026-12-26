@@ -14,6 +14,7 @@ from api_gateway.main import app
 from api_gateway.security import create_access_token
 from game_service import llm_policy
 from game_service import rival_service as rivals
+from game_service.ticker_query_helpers import get_federation_roster
 from game_service.world_service import create_world, get_free_agents
 from models.game_models import (
     Base, ContractDB, GameFederationDB, GameWrestlerDB, InvasionDB, PlayerDB, RivalPromoterDB, RivalStandingDB,
@@ -530,7 +531,19 @@ def test_accepted_truce_cancels_both_directions_only_for_that_pair(db):
     theirs.is_completed = mine.is_completed = True
     st = rivals._standing(db, rival.id, fed.id)
     regard, grudges = st.regard, list(st.grudges)
-    before = {w.id: (w.popularity, w.condition) for w in rivals._roster(db, fed.id) + rivals._roster(db, rival.id)}
+    before = {
+        w.id: (w.popularity, w.condition)
+        for w in (
+            get_federation_roster(
+                db, fed.id, active_only=True, exclude_loans=True,
+                order_by=(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id),
+            )
+            + get_federation_roster(
+                db, rival.id, active_only=True, exclude_loans=True,
+                order_by=(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id),
+            )
+        )
+    }
     feed = Feed()
     day = _next(mine.game_date, 2)  # no Monday drift
     rivals.tick(db, world, day, feed)

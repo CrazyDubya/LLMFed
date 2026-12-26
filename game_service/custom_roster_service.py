@@ -25,6 +25,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from game_service import divisions, promo_judge, touring_title_service, weights
+from game_service.ticker_query_helpers import get_federation_roster
 from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, ShowDB,
     ShowSegmentDB, WorldDB, WrestlerStatsDB,
@@ -378,15 +379,11 @@ def retire_title(db: Session, world: WorldDB, fed: GameFederationDB, title: Cham
 
 # -- Export and import -------------------------------------------------------
 
-def _roster(db: Session, world: WorldDB, fed: GameFederationDB) -> List[GameWrestlerDB]:
-    return db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
-        ContractDB.world_id == world.id, ContractDB.federation_id == fed.id, ContractDB.status == "active",
-    ).order_by(GameWrestlerDB.name, GameWrestlerDB.id).all()
-
-
 def export(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
     wrestlers = []
-    for w in _roster(db, world, fed):
+    for w in get_federation_roster(
+        db, fed.id, world_id=world.id, order_by=(GameWrestlerDB.name, GameWrestlerDB.id),
+    ):
         stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=w.id).first()
         wrestlers.append({
             "name": w.name, "gender": divisions.gender_of(w), "alignment": w.alignment,
@@ -476,6 +473,11 @@ def workshop(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, An
     titles = db.query(ChampionshipDB).filter_by(world_id=world.id, federation_id=fed.id, is_active=True) \
         .order_by(ChampionshipDB.prestige.desc(), ChampionshipDB.name).all()
     return {"rules": rules(db, world, fed),
-            "wrestlers": [serialize_wrestler(db, w) for w in _roster(db, world, fed)],
+            "wrestlers": [
+                serialize_wrestler(db, w)
+                for w in get_federation_roster(
+                    db, fed.id, world_id=world.id, order_by=(GameWrestlerDB.name, GameWrestlerDB.id),
+                )
+            ],
             "titles": [serialize_title(db, t) for t in titles]}
 

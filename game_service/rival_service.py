@@ -34,9 +34,10 @@ from sqlalchemy.orm import Session
 
 from game_service import booker_style_service as booker_styles
 from game_service import llm_policy, rng
+from game_service.ticker_query_helpers import get_federation_roster
 from models.core_models import PlayerDB
 from models.game_models import (
-    ContractDB, GameFederationDB, GameWrestlerDB, InvasionDB, RivalPromoterDB, RivalStandingDB, RivalTalkDB,
+    GameFederationDB, GameWrestlerDB, InvasionDB, RivalPromoterDB, RivalStandingDB, RivalTalkDB,
     ShowDB, WorldDB, WorldNewsDB,
 )
 from models.ids import stable_key
@@ -368,13 +369,6 @@ def _or50(value: Optional[int]) -> int:
     return 50 if value is None else value
 
 
-def _roster(db: Session, fed_id: str) -> List[GameWrestlerDB]:
-    return db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
-        ContractDB.federation_id == fed_id, ContractDB.status == "active", GameWrestlerDB.is_active.is_(True),
-        ContractDB.loan_deal_id.is_(None),  # borrowed wrestlers stay out of invasions
-    ).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id).all()
-
-
 def _planned(db: Session, world_id: str) -> List[InvasionDB]:
     return db.query(InvasionDB).filter_by(world_id=world_id, status="planned").order_by(
         InvasionDB.show_date, InvasionDB.id).all()
@@ -404,7 +398,12 @@ def plan_invasion(db: Session, world: WorldDB, player_fed_id: str, show_id: str,
     ids = list(dict.fromkeys(wrestler_ids or []))
     if not 1 <= len(ids) <= MAX_INVADERS:
         raise ValueError(f"Send one to {MAX_INVADERS} wrestlers")
-    mine = {w.id for w in _roster(db, player_fed_id)}
+    mine = {
+        w.id for w in get_federation_roster(
+            db, player_fed_id, active_only=True, exclude_loans=True,
+            order_by=(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id),
+        )
+    }
     if any(w not in mine for w in ids):
         raise ValueError("Send only wrestlers signed to you")
     st = _standing(db, target_id, player_fed_id)
@@ -465,7 +464,10 @@ def _schedule_ai_invasion(db: Session, world: WorldDB, rival: GameFederationDB, 
     taken = {i.show_id for i in planned}
     shows = [s for s in _upcoming_shows(db, player_fed.id, _days_after(day, WARNING_MIN_DAYS),
                                         _days_after(day, WARNING_MAX_DAYS)) if s.id not in taken]
-    invaders = _roster(db, rival.id)[:2]
+    invaders = get_federation_roster(
+        db, rival.id, active_only=True, exclude_loans=True,
+        order_by=(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id),
+    )[:2]
     if not shows or not invaders:
         return None
     show = shows[0]
@@ -500,14 +502,22 @@ def _resolve(db: Session, world: WorldDB, inv: InvasionDB, day: str, private_eve
     invader = db.get(GameFederationDB, inv.invader_federation_id)
     target = db.get(GameFederationDB, inv.target_federation_id)
     show = db.get(ShowDB, inv.show_id)
-    signed = {w.id for w in _roster(db, invader.id)}
+    signed = {
+        w.id for w in get_federation_roster(
+            db, invader.id, active_only=True, exclude_loans=True,
+            order_by=(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id),
+        )
+    }
     team = [db.get(GameWrestlerDB, wid) for wid in inv.wrestler_ids if wid in signed]
     team = [w for w in team if w is not None]
     if not team:
         inv.status = "called_off"
         inv.effects = {"why": "No invaders left on the roster"}
         return f"Invasion of {_label(target)} called off: nobody left to send"
-    defenders = _roster(db, target.id)[:3]
+    defenders = get_federation_roster(
+        db, target.id, active_only=True, exclude_loans=True,
+        order_by=(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id),
+    )[:3]
     player_defends = inv.target_federation_id in _player_feds(db, world.id)
     response = inv.response if player_defends else None
     odds = 0.5 + (_strength(team) - _strength(defenders)) / 100.0
@@ -701,5 +711,11 @@ def view(db: Session, world: WorldDB, player_fed_id: str) -> dict:
         "talks": [_talk_row(t) for t in talks],
         "calls": rival_calls.view(db, player_fed_id),
         "invasions": [_invasion_row(db, i, player_fed_id) for i in invasions],
-        "roster": [{"id": w.id, "name": w.name, "popularity": w.popularity} for w in _roster(db, player_fed_id)],
+        "roster": [
+            {"id": w.id, "name": w.name, "popularity": w.popularity}
+            for w in get_federation_roster(
+                db, player_fed_id, active_only=True, exclude_loans=True,
+                order_by=(GameWrestlerDB.popularity.desc(), GameWrestlerDB.id),
+            )
+        ],
     }

@@ -36,6 +36,7 @@ from core_engine import match_rules
 from game_service import show_simulation_service as sim
 from game_service import team_name_service, trouble_service
 from game_service.show_service import lock_open_show
+from game_service.ticker_query_helpers import get_match_competitors
 from models.federation_models import GameFederationDB
 from models.show_models import MatchDB, MatchEventDB, MatchParticipantDB, PromoDB, ShowDB, ShowSegmentDB
 from models.wrestler_models import ContractDB, GameWrestlerDB
@@ -137,12 +138,6 @@ def _next_match(db: Session, show: ShowDB, state: dict):
     return seg, match
 
 
-def _competitors(db: Session, match_id: str) -> List[MatchParticipantDB]:
-    return db.query(MatchParticipantDB).filter(
-        MatchParticipantDB.match_id == match_id, MatchParticipantDB.role == "competitor",
-    ).order_by(MatchParticipantDB.id).all()
-
-
 def _name(db: Session, wrestler_id: Optional[str]) -> str:
     w = db.get(GameWrestlerDB, wrestler_id) if wrestler_id else None
     return w.name if w else "someone"
@@ -169,7 +164,7 @@ def call_audible(db: Session, world: WorldDB, show: ShowDB, kind: str,
     seg, match = _next_match(db, show, state)
     if seg.id in audibles:
         raise LiveShowError("You've already called an audible on this match")
-    competitors = _competitors(db, match.id)
+    competitors = get_match_competitors(db, match.id)
     in_match = {p.wrestler_id for p in competitors}
     entry: Dict = {"kind": kind}
 
@@ -291,7 +286,7 @@ def react(db: Session, show: ShowDB, user_id: str, segment_id: str, reaction: st
 
 def _segment_title(db: Session, seg, names: Dict[str, str]) -> str:
     if seg.segment_type == "match" and seg.match_id:
-        parts = _competitors(db, seg.match_id)
+        parts = get_match_competitors(db, seg.match_id)
         match = db.get(MatchDB, seg.match_id)
         sides: Dict = {}
         side_ids: Dict = {}
@@ -322,7 +317,7 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
     wrestler_ids = set()
     for seg in segments:
         if seg.match_id:
-            wrestler_ids |= {p.wrestler_id for p in _competitors(db, seg.match_id)}
+            wrestler_ids |= {p.wrestler_id for p in get_match_competitors(db, seg.match_id)}
         if seg.promo_id:
             promo = db.get(PromoDB, seg.promo_id)
             if promo is not None:
@@ -352,7 +347,7 @@ def view(db: Session, show: ShowDB, viewer_id: Optional[str] = None) -> dict:
         }
         if seg.match_id:
             row["entrants"] = [{"wrestler_id": p.wrestler_id, "name": names.get(p.wrestler_id, "Unknown")}
-                               for p in _competitors(db, seg.match_id)]
+                               for p in get_match_competitors(db, seg.match_id)]
         if ran and seg.match_id:
             match = db.get(MatchDB, seg.match_id)
             if match is not None and match.is_completed:
@@ -394,7 +389,7 @@ def bench(db: Session, show: ShowDB) -> List[dict]:
     """Who on the promotion's roster could run in on the next match: fit, active, and not in it."""
     state = show.live_state or {}
     seg = sim.next_segment(sim.card_segments(db, show), state) if state else None
-    busy = {p.wrestler_id for p in _competitors(db, seg.match_id)} if seg is not None and seg.match_id else set()
+    busy = {p.wrestler_id for p in get_match_competitors(db, seg.match_id)} if seg is not None and seg.match_id else set()
     rows = db.query(GameWrestlerDB.id, GameWrestlerDB.name).join(
         ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
     ).filter(

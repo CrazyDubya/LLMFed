@@ -32,6 +32,7 @@ from typing import Any, Optional
 from sqlalchemy.orm import Session
 
 from game_service import rng
+from game_service.ticker_query_helpers import get_match_competitor_wrestlers
 from models.game_models import (
     GameWrestlerDB, MatchDB, MatchParticipantDB, PlayedMatchDB, ShowDB, ShowSegmentDB, WorldDB, WrestlerStatsDB,
 )
@@ -110,13 +111,6 @@ def _stat(db: Session, w: GameWrestlerDB, name: str) -> int:
     return getattr(s, name, 50) or 50
 
 
-def _competitors(db: Session, match: MatchDB) -> list[GameWrestlerDB]:
-    return db.query(GameWrestlerDB).join(
-        MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id,
-    ).filter(MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor").order_by(
-        MatchParticipantDB.id).all()
-
-
 def show_of(db: Session, match: MatchDB) -> Optional[ShowDB]:
     seg = db.query(ShowSegmentDB).filter(ShowSegmentDB.match_id == match.id).first()
     return db.get(ShowDB, seg.show_id) if seg else None
@@ -138,7 +132,10 @@ def opponent(db: Session, match: MatchDB, wrestler_id: str) -> Optional[GameWres
     sides = {p.wrestler_id: p.booked_team for p in db.query(MatchParticipantDB).filter(
         MatchParticipantDB.match_id == match.id, MatchParticipantDB.role == "competitor")}
     mine = sides.get(wrestler_id)
-    others = [w for w in _competitors(db, match) if w.id != wrestler_id and (mine is None or sides[w.id] != mine)]
+    others = [
+        w for w in get_match_competitor_wrestlers(db, match.id)
+        if w.id != wrestler_id and (mine is None or sides[w.id] != mine)
+    ]
     return max(others, key=lambda w: (w.popularity or 0, w.id)) if others else None
 
 
@@ -207,7 +204,7 @@ def view(db: Session, world: WorldDB, wrestler_id: str) -> dict:
     from game_service import shared_call_service
     return {
         "match": {"id": match.id, "show": show.name, "date": show.game_date,
-                  "opponents": [x.name for x in _competitors(db, match) if x.id != wrestler_id],
+                  "opponents": [x.name for x in get_match_competitor_wrestlers(db, match.id) if x.id != wrestler_id],
                   "stipulation": match.stipulation},
         "beats": beats,
         "next": None if nxt is None else {

@@ -31,6 +31,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 from sqlalchemy.orm import Session
 
 from game_service import rng
+from game_service.ticker_query_helpers import get_federation_roster
 from models.game_models import (
     BackstageIncidentDB, ContractDB, GameFederationDB, GameWrestlerDB, PlayerDB, WorldDB,
     WrestlerRelationshipDB,
@@ -109,16 +110,6 @@ def _run_by_a_person(db: Session, world_id: str) -> List[GameFederationDB]:
     ).distinct().order_by(GameFederationDB.id).all()
 
 
-def _roster(db: Session, federation_id: str) -> List[GameWrestlerDB]:
-    """The AI-played wrestlers on the promotion's own roster, fit to be part of something."""
-    return db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
-        ContractDB.federation_id == federation_id, ContractDB.status == "active",
-        ContractDB.loan_deal_id.is_(None),
-        GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_npc.isnot(False),
-        GameWrestlerDB.is_injured.isnot(True),
-    ).distinct().order_by(GameWrestlerDB.id).all()
-
-
 def open_incidents(db: Session, federation_id: str) -> List[BackstageIncidentDB]:
     return db.query(BackstageIncidentDB).filter(
         BackstageIncidentDB.federation_id == federation_id, BackstageIncidentDB.status == "open",
@@ -155,7 +146,10 @@ def _spread(db: Session, incident: BackstageIncidentDB, changes: Tuple[int, int,
         _morale(db.get(GameWrestlerDB, incident.other_id), other)
     if rest:
         involved = {incident.wrestler_id, incident.other_id}
-        for wrestler in _roster(db, incident.federation_id):
+        for wrestler in get_federation_roster(
+            db, incident.federation_id, active_only=True, exclude_loans=True,
+            npc_only=True, exclude_injured=True, distinct=True, order_by=(GameWrestlerDB.id,),
+        ):
             if wrestler.id not in involved:
                 _morale(wrestler, rest)
 
@@ -208,7 +202,12 @@ def roll(db: Session, world: WorldDB, fed: GameFederationDB, game_date: str) -> 
     if len(open_incidents(db, fed.id)) >= MAX_OPEN:
         return None
     with rng.seeded(rng.world_seed(world), f"incident:{stable_key(fed.id)}:{game_date}", world.id):
-        roster = [w for w in _roster(db, fed.id) if w.id not in _involved(db, fed.id)]
+        roster = [
+            w for w in get_federation_roster(
+                db, fed.id, active_only=True, exclude_loans=True,
+                npc_only=True, exclude_injured=True, distinct=True, order_by=(GameWrestlerDB.id,),
+            ) if w.id not in _involved(db, fed.id)
+        ]
         from game_service import culture_service
         chance = daily_chance(roster) * culture_service.incident_multiplier(fed)
         if len(roster) < 2 or random.random() >= chance:

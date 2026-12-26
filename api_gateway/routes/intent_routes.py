@@ -10,6 +10,7 @@ from agent_service.database import get_db_sync
 from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import TokenData, get_current_user
 from game_service import intent_service
+from game_service.ticker_query_helpers import get_wrestler_names
 from game_service.world_service import get_federation
 from models.game_models import GameWrestlerDB, PlayerDB, WorldDB, WrestlerIntentDB
 
@@ -21,15 +22,10 @@ class IntentResolve(BaseModel):
     note: Optional[str] = Field(default=None, max_length=500)
 
 
-def _names(db: Session, intents: List[WrestlerIntentDB]) -> Dict[str, str]:
-    ids = {i.wrestler_id for i in intents} | {i.target_wrestler_id for i in intents if i.target_wrestler_id}
-    if not ids:
-        return {}
-    return dict(db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(GameWrestlerDB.id.in_(ids)).all())
-
-
 def _serialize_all(db: Session, intents: List[WrestlerIntentDB]) -> List[Dict[str, Any]]:
-    names = _names(db, intents)
+    names = get_wrestler_names(
+        db, [wid for i in intents for wid in (i.wrestler_id, i.target_wrestler_id)],
+    )
     return [intent_service.serialize(i, names) for i in intents]
 
 
