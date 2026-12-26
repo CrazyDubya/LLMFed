@@ -84,6 +84,92 @@ it('shows why a draft could not be made and lets you discard one', async () => {
   expect(screen.queryByText('Dash vs Echo')).toBeNull();
 });
 
+it('displays drafted angles, surprises, and 10-wrestler battle royals and submits them unchanged', async () => {
+  const tenWrestlers = Array.from({ length: 10 }, (_, i) => ({ id: `w${i + 1}`, name: `Star ${i + 1}` }));
+  const richDraft: CardDraft = {
+    show_id: 'cj',
+    builds_to: null,
+    left_out: [],
+    segments: [
+      {
+        kind: 'match',
+        reason: 'Crown Jewel battle royal.',
+        participants: tenWrestlers,
+        match_type: 'battle_royal',
+        stipulation: null,
+        is_title_match: false,
+        championship_id: null,
+        championship_name: null,
+        planned_winner_id: 'w1',
+        planned_winner_name: 'Star 1',
+        planned_finish: 'last_person_standing',
+        request_id: null,
+      },
+      {
+        kind: 'angle',
+        reason: 'Feud angle: Blaze vs Cobra.',
+        angle_kind: 'backstage',
+        wrestler_id: 'blaze',
+        wrestler_name: 'Blaze',
+        target_wrestler_id: 'cobra',
+        target_wrestler_name: 'Cobra',
+        surprise: false,
+        surprise_type: null,
+      },
+      {
+        kind: 'angle',
+        reason: 'Secret debut: Nova arrives and targets Ace.',
+        angle_kind: 'attack',
+        wrestler_id: 'nova',
+        wrestler_name: 'Nova',
+        target_wrestler_id: 'ace',
+        target_wrestler_name: 'Ace',
+        surprise: true,
+        surprise_type: 'debut',
+      },
+    ],
+  };
+
+  vi.spyOn(api, 'draftCard').mockResolvedValue(richDraft);
+  const card = { show: { id: 'cj' }, segments: [] };
+  const book = vi.spyOn(api, 'bookCardDraft').mockResolvedValue(card);
+  const onBooked = vi.fn();
+
+  render(<DraftCardPanel showId="cj" onBooked={onBooked} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Draft my card' }));
+
+  expect(await screen.findByText('Backstage: Blaze confronts Cobra')).toBeDefined();
+  expect(screen.getByText('Attack: Nova attacks Ace')).toBeDefined();
+  expect(screen.getByText('Secret debut · Attack')).toBeDefined();
+  expect(screen.getByText(/Star 10/)).toBeDefined();
+
+  // Drop the feud angle and keep the 10-wrestler battle royal and surprise attack.
+  fireEvent.click(screen.getByRole('button', { name: 'Drop Backstage: Blaze confronts Cobra' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Book this card' }));
+
+  await waitFor(() => expect(onBooked).toHaveBeenCalledWith(card));
+  expect(book).toHaveBeenCalledWith('cj', [
+    {
+      kind: 'match',
+      participant_ids: tenWrestlers.map(w => w.id),
+      match_type: 'battle_royal',
+      stipulation: null,
+      is_title_match: false,
+      championship_id: null,
+      planned_winner_id: 'w1',
+      planned_finish: 'last_person_standing',
+      request_id: null,
+    },
+    {
+      kind: 'angle',
+      angle_kind: 'attack',
+      wrestler_id: 'nova',
+      target_wrestler_id: 'ace',
+      surprise: true,
+    },
+  ]);
+});
+
 it('sends the promoter\'s orders and says which couldn\'t be followed', async () => {
   const send = vi.spyOn(api, 'draftCard').mockResolvedValue({
     ...draft, missed_orders: ['You asked for 9 matches; this card has 2.'],

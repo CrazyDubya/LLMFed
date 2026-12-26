@@ -12,8 +12,27 @@ interface DraftCardPanelProps {
   onBooked: (card: any) => void;
 }
 
+const ANGLE_KIND_LABELS: Record<string, string> = {
+  backstage: 'Backstage confrontation',
+  interview: 'Backstage interview',
+  attack: 'Attack',
+};
+
+const SURPRISE_TYPE_LABELS: Record<string, string> = {
+  debut: 'Secret debut',
+  return: 'Secret return',
+  legend: 'Legend, one night only',
+};
+
 function title(segment: CardDraftSegment): string {
   if (segment.kind === 'promo') return `Promo: ${segment.wrestler_name ?? 'A wrestler'}`;
+  if (segment.kind === 'angle') {
+    const lead = segment.wrestler_name ?? 'A wrestler';
+    const target = segment.target_wrestler_name;
+    if (segment.angle_kind === 'attack') return target ? `Attack: ${lead} attacks ${target}` : `Attack: ${lead}`;
+    if (segment.angle_kind === 'backstage') return target ? `Backstage: ${lead} confronts ${target}` : `Backstage: ${lead}`;
+    return target ? `Interview: ${lead} calls out ${target}` : `Interview: ${lead}`;
+  }
   const names = (segment.participants ?? []).map(p => p.name);
   if ((segment.match_type === 'tag_team' || segment.match_type === 'mixed_tag') && names.length === 4) {
     return `${names[0]} & ${names[1]} vs ${names[2]} & ${names[3]}`;
@@ -27,6 +46,15 @@ function title(segment: CardDraftSegment): string {
 
 function details(segment: CardDraftSegment): string {
   if (segment.kind === 'promo') return '';
+  if (segment.kind === 'angle') {
+    const parts: string[] = [];
+    if (segment.surprise) {
+      parts.push(SURPRISE_TYPE_LABELS[segment.surprise_type ?? ''] ?? 'Surprise appearance');
+    }
+    const kindLabel = ANGLE_KIND_LABELS[segment.angle_kind ?? ''];
+    if (kindLabel) parts.push(kindLabel);
+    return parts.join(' · ');
+  }
   const parts = [matchFormatLabel(segment.match_type ?? 'singles')];
   if (segment.championship_name) parts.push(segment.championship_name);
   if (segment.stipulation) parts.push(segment.stipulation);
@@ -36,6 +64,15 @@ function details(segment: CardDraftSegment): string {
 
 function toBooking(segment: CardDraftSegment): CardDraftBooking {
   if (segment.kind === 'promo') return { kind: 'promo', wrestler_id: segment.wrestler_id };
+  if (segment.kind === 'angle') {
+    return {
+      kind: 'angle',
+      angle_kind: segment.angle_kind ?? 'interview',
+      wrestler_id: segment.wrestler_id,
+      target_wrestler_id: segment.target_wrestler_id ?? null,
+      surprise: Boolean(segment.surprise),
+    };
+  }
   return {
     kind: 'match',
     participant_ids: (segment.participants ?? []).map(p => p.id),

@@ -703,6 +703,391 @@ def reorder_card(db: Session, show_id: str, segment_order: list):
         segments_by_id[seg_id].position = i + 1
 
 
+def _revalidate_fulfilled_intents(
+    db: Session, show: ShowDB, segment: ShowSegmentDB,
+    wrestler_ids: list[str], is_title_match: bool, championship_id: str | None,
+) -> None:
+    """Keep fulfilled wrestler request links valid after a match is edited, or reopen them."""
+    from models.game_models import WrestlerIntentDB
+    fulfilled = db.query(WrestlerIntentDB).filter(
+        WrestlerIntentDB.federation_id == show.federation_id,
+        WrestlerIntentDB.status == "fulfilled",
+    ).all()
+    participant_set = set(wrestler_ids)
+    for intent in fulfilled:
+        payload = dict(intent.payload or {})
+        if payload.get("segment_id") != segment.id:
+            continue
+        still_valid = intent.wrestler_id in participant_set
+        if still_valid and intent.target_wrestler_id:
+            still_valid = intent.target_wrestler_id in participant_set
+        if still_valid and intent.intent_type == "title_shot":
+            still_valid = is_title_match and (
+                not intent.championship_id or championship_id == intent.championship_id
+            )
+        if not still_valid:
+            payload.pop("show_id", None)
+            payload.pop("segment_id", None)
+            intent.payload = payload
+            intent.status = "granted"
+
+
+def _update_match_segment(
+    db: Session, show: ShowDB, segment: ShowSegmentDB, updates: dict, fields_set: set[str],
+    *, title_federation_id: str | None = None,
+) -> ShowSegmentDB:
+    match = segment.match
+    if match is None:
+        raise ValueError("Match record not found for segment")
+    current_parts = db.query(MatchParticipantDB).filter(
+        MatchParticipantDB.match_id == match.id,
+    ).order_by(MatchParticipantDB.id).all()
+    new_wrestler_ids = (
+        list(updates["participant_ids"])
+        if "participant_ids" in fields_set and updates.get("participant_ids") is not None
+        else [p.wrestler_id for p in current_parts]
+    )
+    raw_match_type = (
+        updates["match_type"]
+        if "match_type" in fields_set and updates.get("match_type") is not None
+        else match.match_type
+    )
+    new_match_type = _normalize_match_type(raw_match_type)
+    new_stipulation = updates["stipulation"] if "stipulation" in fields_set else match.stipulation
+    if "is_title_match" in fields_set and updates.get("is_title_match") is not None:
+        new_is_title_match = bool(updates["is_title_match"])
+    else:
+        new_is_title_match = bool(match.is_title_match)
+    if "championship_id" in fields_set:
+        new_championship_id = updates["championship_id"]
+        if new_championship_id is None and "is_title_match" not in fields_set:
+            new_is_title_match = False
+    else:
+        new_championship_id = None if not new_is_title_match else match.championship_id
+    if not new_is_title_match:
+        new_championship_id = None
+    new_planned_winner_id = (
+        updates["planned_winner_id"] if "planned_winner_id" in fields_set else match.winner_id
+    )
+    new_planned_finish = (
+        (updates["planned_finish"] or "pinfall")
+        if "planned_finish" in fields_set
+        else (match.finish_type or "pinfall")
+    )
+
+    if new_match_type in STANDARD_PARTICIPANT_COUNTS:
+        count, label, count_word = STANDARD_PARTICIPANT_COUNTS[new_match_type]
+        if len(new_wrestler_ids) != count:
+            raise ValueError(f"{label} matches require exactly {count_word} wrestlers")
+    if new_is_title_match and not new_championship_id:
+        raise ValueError("A championship is required for a title match")
+    championship = None
+    if new_championship_id:
+        championship = db.query(ChampionshipDB).filter(
+            ChampionshipDB.id == new_championship_id,
+            ChampionshipDB.world_id == show.world_id,
+            ChampionshipDB.federation_id == (title_federation_id or segment.booked_by_federation_id or show.federation_id),
+            ChampionshipDB.is_active.is_(True),
+        ).first()
+        if not championship:
+            raise ValueError("Championship must be active and belong to the show's world and federation")
+
+    from core_engine import match_rules
+    if new_match_type == "tag_team" and len(new_wrestler_ids) != 4:
+        raise ValueError("Tag team matches require exactly four wrestlers")
+    match_rules.check_size(new_match_type, len(new_wrestler_ids))
+    if (new_is_title_match or new_championship_id) and new_match_type in match_rules.NO_TITLES:
+        raise ValueError(f"No title can be on the line in {match_rules.RULES[new_match_type]['label']}")
+    teams = match_rules.team_numbers(new_match_type, len(new_wrestler_ids))
+
+    if len(set(new_wrestler_ids)) != len(new_wrestler_ids):
+        raise ValueError("Match participants must be distinct")
+    wrestlers = {
+        w.id: w for w in db.query(GameWrestlerDB).filter(
+            GameWrestlerDB.id.in_(new_wrestler_ids),
+            GameWrestlerDB.world_id == show.world_id,
+        )
+    }
+    missing = [wid for wid in new_wrestler_ids if wid not in wrestlers]
+    if missing:
+        raise ValueError(f"Wrestlers not found in this world: {', '.join(missing)}")
+    from game_service import brand_service, briefcase_service, divisions, incident_service
+    brand_service.check_booking(db, show, new_wrestler_ids)
+    incident_service.check_booking(db, show.federation_id, new_wrestler_ids)
+    brand_service.check_title(db, show, championship)
+    booked = [wrestlers[wid] for wid in new_wrestler_ids]
+    briefcase_service.check_booking(
+        db, show, new_match_type, new_stipulation, booked, new_is_title_match,
+        exclude_match_id=match.id,
+    )
+    if new_match_type == "mixed_tag":
+        divisions.check_mixed_tag(booked)
+    divisions.check_match(
+        booked,
+        new_match_type == "mixed_tag" or divisions.intergender(db.get(WorldDB, show.world_id)),
+        championship,
+    )
+    if any(not wrestler.is_active for wrestler in wrestlers.values()):
+        raise ValueError("Match participants must be active")
+    if new_planned_winner_id and new_planned_winner_id not in wrestlers:
+        raise ValueError("Planned winner must be a match participant")
+
+    if new_planned_winner_id:
+        from game_service.politics_service import apply_politics_to_booking
+        for loser_id in new_wrestler_ids:
+            if loser_id == new_planned_winner_id:
+                continue
+            adjusted = apply_politics_to_booking(db, wrestlers[loser_id], new_planned_finish)
+            if adjusted != new_planned_finish:
+                new_planned_finish = adjusted
+                break
+
+    new_planned_finish = match_rules.finish_for(new_match_type, new_planned_finish)
+
+    match.match_type = new_match_type
+    match.stipulation = new_stipulation
+    match.is_title_match = new_is_title_match
+    match.championship_id = new_championship_id
+    match.winner_id = new_planned_winner_id
+    match.finish_type = new_planned_finish
+
+    for existing_part in current_parts:
+        db.delete(existing_part)
+    db.flush()
+    for i, wid in enumerate(new_wrestler_ids):
+        db.add(MatchParticipantDB(
+            match_id=match.id,
+            wrestler_id=wid,
+            role="competitor",
+            team=teams[i],
+        ))
+    if "planned_duration_minutes" in fields_set and updates.get("planned_duration_minutes") is not None:
+        if updates["planned_duration_minutes"] < 5:
+            raise ValueError("Match duration must be at least 5 minutes")
+        segment.planned_duration_minutes = updates["planned_duration_minutes"]
+
+    _revalidate_fulfilled_intents(db, show, segment, new_wrestler_ids, new_is_title_match, new_championship_id)
+    db.flush()
+    db.expire(match, ["participants"])
+    return segment
+
+
+def _update_promo_segment(
+    db: Session, show: ShowDB, segment: ShowSegmentDB, updates: dict, fields_set: set[str],
+) -> ShowSegmentDB:
+    promo = segment.promo
+    new_wrestler_id = (
+        updates["wrestler_id"] if "wrestler_id" in fields_set else (promo.wrestler_id if promo else None)
+    )
+    new_target_id = (
+        updates["target_wrestler_id"]
+        if "target_wrestler_id" in fields_set
+        else (promo.target_wrestler_id if promo else None)
+    )
+    new_promo_type = (
+        updates["promo_type"]
+        if "promo_type" in fields_set and updates.get("promo_type") is not None
+        else (promo.promo_type if promo else "in_ring")
+    )
+    new_description = (
+        updates["description"] if "description" in fields_set else segment.description
+    )
+    new_turn_wrestler_id = (
+        updates["turn_wrestler_id"] if "turn_wrestler_id" in fields_set else segment.promo_turn_wrestler_id
+    )
+    new_turn_alignment = (
+        updates["turn_alignment"] if "turn_alignment" in fields_set else segment.promo_turn_alignment
+    )
+    if "turn_wrestler_id" in fields_set and updates["turn_wrestler_id"] is None and "turn_alignment" not in fields_set:
+        new_turn_alignment = None
+    if "turn_alignment" in fields_set and updates["turn_alignment"] is None and "turn_wrestler_id" not in fields_set:
+        new_turn_wrestler_id = None
+
+    if new_target_id is not None:
+        if not new_wrestler_id:
+            raise ValueError("A promo target requires a speaker")
+        if new_wrestler_id == new_target_id:
+            raise ValueError("Promo speaker and target must be different wrestlers")
+
+    wrestler_ids = {wid for wid in (new_wrestler_id, new_target_id) if wid is not None}
+    wrestlers = {}
+    if wrestler_ids:
+        wrestlers = {w.id: w for w in db.query(GameWrestlerDB).filter(
+            GameWrestlerDB.world_id == show.world_id,
+            GameWrestlerDB.id.in_(wrestler_ids),
+        )}
+        if len(wrestlers) != len(wrestler_ids):
+            raise ValueError("Wrestler not found in this world")
+        from game_service import brand_service
+        brand_service.check_booking(db, show, wrestler_ids)
+
+    if new_turn_wrestler_id is not None or new_turn_alignment is not None:
+        if not new_turn_wrestler_id or new_turn_alignment is None:
+            raise ValueError("A booked promo turn requires a wrestler and an alignment")
+        if new_turn_alignment not in ("face", "heel"):
+            raise ValueError("Turn alignment must be face or heel")
+        if not new_wrestler_id or new_turn_wrestler_id not in wrestler_ids:
+            raise ValueError("Turn wrestler must be the promo speaker or target")
+        error = promo_turn_eligibility_error(
+            db, show, wrestlers[new_turn_wrestler_id], new_turn_alignment,
+            booked_by_federation_id=segment.booked_by_federation_id,
+        )
+        if error:
+            raise ValueError(error)
+
+    if new_wrestler_id:
+        if promo is None:
+            promo = PromoDB(
+                world_id=show.world_id,
+                wrestler_id=new_wrestler_id,
+                target_wrestler_id=new_target_id,
+                content=new_description or "Promo segment",
+                promo_type=new_promo_type,
+                game_date=show.game_date,
+            )
+            db.add(promo)
+            db.flush()
+            segment.promo_id = promo.id
+        else:
+            promo.wrestler_id = new_wrestler_id
+            promo.target_wrestler_id = new_target_id
+            promo.promo_type = new_promo_type
+            if new_description is not None:
+                promo.content = new_description
+    segment.promo_turn_wrestler_id = new_turn_wrestler_id
+    segment.promo_turn_alignment = new_turn_alignment
+    if new_description is not None:
+        segment.description = new_description
+    if "planned_duration_minutes" in fields_set and updates.get("planned_duration_minutes") is not None:
+        segment.planned_duration_minutes = updates["planned_duration_minutes"]
+    db.flush()
+    return segment
+
+
+def _update_angle_segment(
+    db: Session, show: ShowDB, segment: ShowSegmentDB, updates: dict, fields_set: set[str],
+) -> ShowSegmentDB:
+    from game_service import angle_service, brand_service, surprise_service
+
+    existing_angle = dict(segment.angle or {})
+    existing_kind = existing_angle.get("kind") or angle_service.KIND_FOR_SEGMENT.get(segment.segment_type, "interview")
+    existing_surprise = existing_angle.get("surprise")
+
+    new_kind = (
+        updates["angle_kind"]
+        if "angle_kind" in fields_set and updates.get("angle_kind") is not None
+        else existing_kind
+    )
+    new_wrestler_id = (
+        updates["wrestler_id"] if "wrestler_id" in fields_set else existing_angle.get("wrestler_id")
+    )
+    new_target_id = (
+        updates["target_wrestler_id"] if "target_wrestler_id" in fields_set else existing_angle.get("target_wrestler_id")
+    )
+    new_surprise = (
+        bool(updates["surprise"])
+        if "surprise" in fields_set and updates.get("surprise") is not None
+        else bool(existing_surprise)
+    )
+    new_description = updates["description"] if "description" in fields_set else None
+
+    angle_service.validate(new_kind, new_wrestler_id, new_target_id)
+    ids = {wid for wid in (new_wrestler_id, new_target_id) if wid}
+    wrestlers = {w.id: w for w in db.query(GameWrestlerDB).filter(
+        GameWrestlerDB.world_id == show.world_id,
+        GameWrestlerDB.id.in_(ids),
+    )}
+    if len(wrestlers) != len(ids):
+        raise ValueError("Wrestler not found in this world")
+    brand_service.check_booking(db, show, ids)
+
+    lead = wrestlers[new_wrestler_id]
+    target = wrestlers.get(new_target_id) if new_target_id else None
+    new_angle_payload: dict = {
+        "kind": new_kind,
+        "wrestler_id": new_wrestler_id,
+        "target_wrestler_id": new_target_id,
+    }
+
+    if new_surprise:
+        federation_id = segment.booked_by_federation_id or show.federation_id
+        surprise_kind = surprise_service.kind_for(db, lead, federation_id, show.game_date)
+        if surprise_kind is None:
+            raise ValueError(surprise_service.why_not(db, lead, federation_id, show.game_date))
+        world = db.get(WorldDB, show.world_id)
+        lead_days = surprise_service._days(world.current_game_date, show.game_date) if world else None
+        if lead_days is not None and lead_days > surprise_service.MAX_LEAD_DAYS:
+            raise ValueError(
+                f"Book a surprise at most {surprise_service.MAX_LEAD_DAYS} days ahead; secrets don't keep longer."
+            )
+        if any(
+            s.id != segment.id and (surprise_service.surprise_of(s) or {}).get("wrestler_id") == new_wrestler_id
+            for s in surprise_service.planned(db, show.world_id)
+        ):
+            raise ValueError(f"{lead.name} is already a surprise on another card.")
+
+        if isinstance(existing_surprise, dict) and existing_surprise.get("wrestler_id") == new_wrestler_id:
+            surprise_meta = {
+                **existing_surprise,
+                "type": surprise_kind,
+                "federation_id": federation_id,
+            }
+        else:
+            surprise_meta = {
+                "type": surprise_kind,
+                "wrestler_id": new_wrestler_id,
+                "federation_id": federation_id,
+                "booked_on": world.current_game_date if world else show.game_date,
+                "leaked_by": None,
+                "leaked_on": None,
+                "revealed": False,
+            }
+        new_angle_payload["surprise"] = surprise_meta
+        segment.description = surprise_service.HIDDEN_DESCRIPTION
+    else:
+        segment.description = (new_description or "").strip() or angle_service.describe(new_kind, lead, target)
+
+    segment.segment_type = angle_service.SEGMENT_TYPE[new_kind]
+    segment.angle = new_angle_payload
+    if "planned_duration_minutes" in fields_set and updates.get("planned_duration_minutes") is not None:
+        segment.planned_duration_minutes = updates["planned_duration_minutes"]
+    db.flush()
+    return segment
+
+
+def update_segment(
+    db: Session, show_id: str, segment_id: str, updates: dict, *,
+    fields_set: set[str], title_federation_id: str | None = None,
+) -> ShowSegmentDB | None:
+    """Update an uncompleted match, promo, or angle segment in place, preserving position and ownership."""
+    from game_service import angle_service
+
+    show = _require_editable_card(db, show_id, action="edit")
+    segment = db.query(ShowSegmentDB).filter_by(show_id=show_id, id=segment_id).populate_existing().first()
+    if segment is None:
+        return None
+    if segment.slot is not None:
+        raise ValueError("Fill an empty preset slot instead of editing it")
+    match = segment.match
+    if segment.is_completed or (match is not None and match.is_completed):
+        raise ValueError("Cannot edit a completed segment")
+    if match is not None and show.show_type == "ppv":
+        db.refresh(show, ["live_state"])
+        state = show.live_state or {}
+        if segment.id in state.get("done", ()) and segment.id not in state.get("scratched_match_ids", ()):
+            raise ValueError("Cannot edit a match that has already run")
+
+    if segment.segment_type == "match":
+        return _update_match_segment(
+            db, show, segment, updates, fields_set, title_federation_id=title_federation_id,
+        )
+    if segment.segment_type == "promo":
+        return _update_promo_segment(db, show, segment, updates, fields_set)
+    if segment.segment_type in angle_service.ANGLE_SEGMENT_TYPES:
+        return _update_angle_segment(db, show, segment, updates, fields_set)
+    raise ValueError(f"Segment type '{segment.segment_type}' cannot be edited")
+
+
 def remove_segment(db: Session, show_id: str, segment_id: str) -> bool:
     """Delete a booking and its linked records in the caller's transaction."""
     from game_service.promoter_tournament_service import remove_bout_booking

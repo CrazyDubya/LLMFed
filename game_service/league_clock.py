@@ -192,6 +192,14 @@ def _fill_cards(db: Session, world: WorldDB, federation_id: str, until: str) -> 
 def _bookable(entry: Dict[str, Any]) -> Dict[str, Any]:
     if entry["kind"] == "promo":
         return {"kind": "promo", "wrestler_id": entry["wrestler_id"]}
+    if entry["kind"] == "angle":
+        return {
+            "kind": "angle",
+            "angle_kind": entry.get("angle_kind"),
+            "wrestler_id": entry["wrestler_id"],
+            "target_wrestler_id": entry.get("target_wrestler_id"),
+            "surprise": bool(entry.get("surprise")),
+        }
     return {
         "kind": "match",
         "participant_ids": [p["id"] for p in entry["participants"]],

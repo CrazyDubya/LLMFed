@@ -3756,6 +3756,12 @@ export const api = {
       body: JSON.stringify({ segment_order: segmentOrder }),
     }),
 
+  updateShowSegment: (showId: string, segmentId: string, data: SegmentUpdate) =>
+    request<any>(`/shows/${encodeURIComponent(showId)}/segments/${encodeURIComponent(segmentId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+
   removeShowSegment: (showId: string, segmentId: string) =>
     request<void>(`/shows/${showId}/segments/${segmentId}`, { method: 'DELETE' }),
 
@@ -5026,8 +5032,27 @@ export const api = {
     request<WatchedWorld[]>('/watching', { signal }),
 };
 
+export interface SegmentUpdate {
+  participant_ids?: string[];
+  match_type?: string;
+  stipulation?: string | null;
+  is_title_match?: boolean;
+  championship_id?: string | null;
+  planned_winner_id?: string | null;
+  planned_finish?: string | null;
+  wrestler_id?: string;
+  target_wrestler_id?: string | null;
+  promo_type?: string;
+  turn_wrestler_id?: string | null;
+  turn_alignment?: 'face' | 'heel' | null;
+  angle_kind?: AngleKind;
+  surprise?: boolean;
+  description?: string | null;
+  planned_duration_minutes?: number;
+}
+
 export interface CardDraftSegment {
-  kind: 'match' | 'promo';
+  kind: 'match' | 'promo' | 'angle';
   reason: string;
   participants?: { id: string; name: string }[];
   match_type?: string;
@@ -5041,6 +5066,11 @@ export interface CardDraftSegment {
   request_id?: string | null;
   wrestler_id?: string;
   wrestler_name?: string;
+  angle_kind?: AngleKind | null;
+  target_wrestler_id?: string | null;
+  target_wrestler_name?: string | null;
+  surprise?: boolean;
+  surprise_type?: string | null;
 }
 
 export interface CardDraft {
@@ -5063,7 +5093,7 @@ export interface DraftOrders {
 }
 
 export interface CardDraftBooking {
-  kind: 'match' | 'promo';
+  kind: 'match' | 'promo' | 'angle';
   participant_ids?: string[];
   match_type?: string;
   stipulation?: string | null;
@@ -5073,6 +5103,9 @@ export interface CardDraftBooking {
   planned_finish?: string | null;
   request_id?: string | null;
   wrestler_id?: string;
+  angle_kind?: AngleKind | null;
+  target_wrestler_id?: string | null;
+  surprise?: boolean;
 }
 
 export interface AdvanceJob {

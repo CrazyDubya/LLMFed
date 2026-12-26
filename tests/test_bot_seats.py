@@ -313,6 +313,7 @@ def test_people_are_unaffected(monkeypatch):
     ("POST", "/game/worlds/OTHER/school", False),
     ("POST", "/game/worlds/W/brands", True),
     ("POST", "/game/shows/S/copy-last-card", True),
+    ("PATCH", "/game/shows/S/segments/SEG", True),
     ("PATCH", "/worlds/W/federations/F/ppv-calendar/P", True),
     ("PATCH", "/worlds/W/federations/OTHER/ppv-calendar/P", False),
     ("PUT", "/game/worlds/W/league-clock", False),

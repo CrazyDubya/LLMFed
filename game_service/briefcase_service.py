@@ -116,30 +116,38 @@ def _match_division(db: Session, match_id: str) -> str:
     ).filter(MatchParticipantDB.match_id == match_id, MatchParticipantDB.role == "competitor").all())
 
 
-def _briefcase_match_booked(db: Session, federation_id: str, division: str) -> bool:
-    rows = db.query(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(
+def _briefcase_match_booked(
+    db: Session, federation_id: str, division: str, exclude_match_id: Optional[str] = None,
+) -> bool:
+    query = db.query(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(
         ShowDB, ShowDB.id == ShowSegmentDB.show_id,
     ).filter(
         ShowDB.federation_id == federation_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
         MatchDB.match_type == "ladder", MatchDB.is_completed.is_(False),
-    ).all()
+    )
+    if exclude_match_id is not None:
+        query = query.filter(MatchDB.id != exclude_match_id)
+    rows = query.all()
     return any(is_briefcase_match(m) and _clash(division, _match_division(db, m.id)) for m in rows)
 
 
-def can_contest(db: Session, federation_id: str, today: str, division: str) -> Optional[str]:
+def can_contest(
+    db: Session, federation_id: str, today: str, division: str, exclude_match_id: Optional[str] = None,
+) -> Optional[str]:
     """Why this promotion can't put a division's briefcase on the line now, or None if it can."""
     label = LABELS[division]
     if active(db, federation_id, division) is not None:
         return f"The {label} is already out; it has to be cashed in or run out first"
     if _won_this_year(db, federation_id, today, division):
         return f"The {label} has already been won this year"
-    if _briefcase_match_booked(db, federation_id, division):
+    if _briefcase_match_booked(db, federation_id, division, exclude_match_id=exclude_match_id):
         return f"A match for the {label} is already booked"
     return None
 
 
 def check_booking(db: Session, show: ShowDB, match_type: str, stipulation: Optional[str],
-                  wrestlers: List[GameWrestlerDB], is_title_match: bool) -> None:
+                  wrestlers: List[GameWrestlerDB], is_title_match: bool,
+                  exclude_match_id: Optional[str] = None) -> None:
     """Raise ValueError when a booked match would put a briefcase on the line it can't."""
     text = (stipulation or "").strip().lower()
     if text == CASH_IN_STIPULATION.lower():
@@ -153,8 +161,10 @@ def check_booking(db: Session, show: ShowDB, match_type: str, stipulation: Optio
     if len(wrestlers) < MIN_LADDER_SIZE:
         raise ValueError(f"A briefcase ladder match needs at least {MIN_LADDER_SIZE} wrestlers")
     world = db.get(WorldDB, show.world_id)
-    reason = can_contest(db, show.federation_id, show.game_date or (world.current_game_date if world else ""),
-                         division_for(wrestlers))
+    reason = can_contest(
+        db, show.federation_id, show.game_date or (world.current_game_date if world else ""),
+        division_for(wrestlers), exclude_match_id=exclude_match_id,
+    )
     if reason:
         raise ValueError(reason)
 

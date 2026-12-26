@@ -229,7 +229,7 @@ _OWN_THING_MOVES: tuple = (
     ({"POST"}, rf"deals/{_ID}/(accept|decline|withdraw)"),
     ({"POST"}, rf"shows/{_ID}/(angles|card-draft|card-draft/book|celebrity|copy-last-card|interviews"
                r"|matches|preset|promos)"),
-    ({"PATCH"}, rf"shows/{_ID}/card/order"),
+    ({"PATCH"}, rf"shows/{_ID}/(card/order|segments/{_ID})"),
     ({"DELETE"}, rf"shows/{_ID}/(celebrity|segments/{_ID})"),
     ({"PATCH"}, rf"stables/{_ID}(/members/{_ID}/role)?"),
     ({"POST"}, rf"stables/{_ID}/members"),

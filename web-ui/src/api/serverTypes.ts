@@ -383,7 +383,7 @@ export interface DraftOrders {
 }
 
 export interface DraftSegment {
-  kind: 'match' | 'promo';
+  kind: 'match' | 'promo' | 'angle';
   participant_ids?: string[];
   match_type?: string | null;
   stipulation?: string | null;
@@ -393,6 +393,9 @@ export interface DraftSegment {
   planned_finish?: string | null;
   request_id?: string | null;
   wrestler_id?: string | null;
+  angle_kind?: 'backstage' | 'interview' | 'attack' | null;
+  target_wrestler_id?: string | null;
+  surprise?: boolean;
 }
 
 export interface DreamMatchRequest {
@@ -1313,6 +1316,25 @@ export interface ScoutingShortlistResponse {
   report?: Record<string, unknown> | null;
 }
 
+export interface SegmentUpdateRequest {
+  participant_ids?: string[] | null;
+  match_type?: MatchType | null;
+  stipulation?: string | null;
+  is_title_match?: boolean | null;
+  championship_id?: string | null;
+  planned_winner_id?: string | null;
+  planned_finish?: string | null;
+  wrestler_id?: string | null;
+  target_wrestler_id?: string | null;
+  promo_type?: string | null;
+  turn_wrestler_id?: string | null;
+  turn_alignment?: 'face' | 'heel' | null;
+  angle_kind?: 'backstage' | 'interview' | 'attack' | null;
+  surprise?: boolean | null;
+  description?: string | null;
+  planned_duration_minutes?: number | null;
+}
+
 export interface SelfRole {
   mode?: 'self';
 }
@@ -1403,6 +1425,12 @@ export interface ShowSegmentResponse {
   surprise_type?: string | null;
   surprise_leaked?: boolean | null;
   surprise_pop?: number | null;
+  match_type?: string | null;
+  stipulation?: string | null;
+  is_title_match?: boolean | null;
+  championship_id?: string | null;
+  planned_winner_id?: string | null;
+  planned_finish?: string | null;
 }
 
 export interface SlotFormat {

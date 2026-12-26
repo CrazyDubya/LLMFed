@@ -1670,3 +1670,222 @@ def test_spectator_can_page_booked_cards_without_empty_slots_or_other_worlds(boo
     card = b.client.get(f"/game/shows/{b.show_id}/card", headers=headers)
     assert card.status_code == 200, card.text
     assert card.json()["segments"][0]["segment_type"] == "match"
+
+
+def test_patch_match_segment_updates_in_place_and_preserves_position(booking_client):
+    b = booking_client
+    with b.sessions.begin() as db:
+        belt = ChampionshipDB(
+            world_id=b.world_id, federation_id=b.federation_id, name="World Title",
+            current_holder_id=b.roster_ids[0], is_active=True,
+        )
+        db.add(belt)
+        db.flush()
+        belt_id = belt.id
+
+    base = f"/game/shows/{b.show_id}"
+    p1 = b.client.post(f"{base}/promos", params={"wrestler_id": b.roster_ids[4]})
+    m1 = b.client.post(f"{base}/matches", json={
+        "participant_ids": b.roster_ids[:2], "match_type": "singles", "stipulation": "No DQ",
+    })
+    p2 = b.client.post(f"{base}/promos", params={"wrestler_id": b.roster_ids[3]})
+    assert p1.status_code == m1.status_code == p2.status_code == 201
+    seg_id = m1.json()["id"]
+
+    updated = b.client.patch(f"{base}/segments/{seg_id}", json={
+        "participant_ids": [b.roster_ids[0], b.roster_ids[2]],
+        "match_type": "cage",
+        "stipulation": "Steel Cage",
+        "is_title_match": True,
+        "championship_id": belt_id,
+        "planned_winner_id": b.roster_ids[2],
+        "planned_finish": "submission",
+    })
+    assert updated.status_code == 200, updated.text
+    body = updated.json()
+    assert body["id"] == seg_id
+    assert body["position"] == 2
+    assert [p["wrestler_id"] for p in body["participants"]] == [b.roster_ids[0], b.roster_ids[2]]
+    assert body["match_type"] == "cage"
+    assert body["stipulation"] == "Steel Cage"
+    assert body["is_title_match"] is True
+    assert body["championship_id"] == belt_id
+    assert body["planned_winner_id"] == b.roster_ids[2]
+    assert body["planned_finish"] == "submission"
+
+    card = b.client.get(f"{base}/card").json()["segments"]
+    assert [s["id"] for s in card] == [p1.json()["id"], seg_id, p2.json()["id"]]
+    assert [s["position"] for s in card] == [1, 2, 3]
+
+
+def test_patch_promo_and_angle_segments_in_place_with_surprise_privacy(booking_client):
+    from game_service import surprise_service
+
+    b = booking_client
+    with b.sessions.begin() as db:
+        for wid in b.roster_ids:
+            db.add(ContractDB(
+                world_id=b.world_id, federation_id=b.federation_id, wrestler_id=wid,
+                salary_weekly=1000, start_date="2026-01-01", end_date="2027-01-01",
+            ))
+        w0 = db.get(GameWrestlerDB, b.roster_ids[0])
+        w0.alignment = "face"
+        w0.last_booked_date = None  # eligible for debut surprise
+        viewer = UserDB(username="fan", email="fan@example.test", password_hash="unused", role="viewer")
+        db.add(viewer)
+        db.flush()
+        viewer_headers = {"Authorization": f"Bearer {create_access_token({'sub': viewer.id})}"}
+
+    base = f"/game/shows/{b.show_id}"
+    promo = b.client.post(f"{base}/promos", params={"wrestler_id": b.roster_ids[1]})
+    angle = b.client.post(f"{base}/angles", json={
+        "kind": "backstage", "wrestler_id": b.roster_ids[0], "target_wrestler_id": b.roster_ids[2],
+    })
+    assert promo.status_code == angle.status_code == 201
+
+    patched_promo = b.client.patch(f"{base}/segments/{promo.json()['id']}", json={
+        "wrestler_id": b.roster_ids[0],
+        "target_wrestler_id": b.roster_ids[1],
+        "turn_wrestler_id": b.roster_ids[0],
+        "turn_alignment": "heel",
+    })
+    assert patched_promo.status_code == 200, patched_promo.text
+    assert patched_promo.json()["promo_speaker"]["wrestler_id"] == b.roster_ids[0]
+    assert patched_promo.json()["promo_target"]["wrestler_id"] == b.roster_ids[1]
+    assert patched_promo.json()["promo_turn_alignment"] == "heel"
+
+    patched_angle = b.client.patch(f"{base}/segments/{angle.json()['id']}", json={
+        "angle_kind": "attack",
+        "wrestler_id": b.roster_ids[0],
+        "target_wrestler_id": b.roster_ids[3],
+        "surprise": True,
+    })
+    assert patched_angle.status_code == 200, patched_angle.text
+    assert patched_angle.json()["segment_type"] == "angle"
+    assert patched_angle.json()["angle_kind"] == "attack"
+    assert patched_angle.json()["surprise_type"] == "debut"
+    assert patched_angle.json()["promo_target"]["wrestler_id"] == b.roster_ids[3]
+
+    # Public viewer cannot see the surprise cast on GET /card.
+    public_card = b.client.get(f"{base}/card", headers=viewer_headers)
+    assert public_card.status_code == 200
+    public_angle = next(s for s in public_card.json()["segments"] if s["id"] == angle.json()["id"])
+    assert public_angle["description"] == surprise_service.HIDDEN_DESCRIPTION
+    assert public_angle["promo_speaker"] is None
+    assert public_angle["surprise_type"] is None
+
+
+def test_patch_segment_rejects_completed_or_canceled_show_and_completed_segment(booking_client):
+    b = booking_client
+    base = f"/game/shows/{b.show_id}"
+    m1 = b.client.post(f"{base}/matches", json={"participant_ids": b.roster_ids[:2]})
+    assert m1.status_code == 201
+    seg_id = m1.json()["id"]
+
+    with b.sessions.begin() as db:
+        db.get(ShowSegmentDB, seg_id).is_completed = True
+    res = b.client.patch(f"{base}/segments/{seg_id}", json={"stipulation": "No DQ"})
+    assert res.status_code == 400
+    assert "completed" in res.text.lower()
+
+    with b.sessions.begin() as db:
+        db.get(ShowSegmentDB, seg_id).is_completed = False
+        db.get(ShowDB, b.show_id).is_canceled = True
+    res = b.client.patch(f"{base}/segments/{seg_id}", json={"stipulation": "No DQ"})
+    assert res.status_code == 400
+    assert "canceled" in res.text.lower()
+
+    with b.sessions.begin() as db:
+        show = db.get(ShowDB, b.show_id)
+        show.is_canceled = False
+        show.is_completed = True
+    res = b.client.patch(f"{base}/segments/{seg_id}", json={"stipulation": "No DQ"})
+    assert res.status_code == 400
+    assert "completed" in res.text.lower()
+
+
+def test_patch_segment_enforces_ownership_and_joint_show_half_card(booking_client):
+    from models.game_models import PromoterDealDB
+
+    b = booking_client
+    with b.sessions.begin() as db:
+        guest_fed = GameFederationDB(world_id=b.world_id, name="Guest Fed")
+        guest_user = UserDB(username="guest", email="guest@example.test", password_hash="unused")
+        outsider_user = UserDB(username="other", email="other@example.test", password_hash="unused")
+        db.add_all([guest_fed, guest_user, outsider_user])
+        db.flush()
+        db.add(PlayerDB(user_id=guest_user.id, world_id=b.world_id, player_type="promoter", federation_id=guest_fed.id))
+        db.add(PromoterDealDB(
+            world_id=b.world_id, proposer_federation_id=b.federation_id, partner_federation_id=guest_fed.id,
+            kind="supershow", status="active", show_id=b.show_id,
+            proposed_on="2026-01-04", respond_by="2026-01-11",
+            terms={
+                "host_federation_id": b.federation_id,
+                "guest_federation_id": guest_fed.id,
+                "segments_each": 2,
+                "guest_share": 50,
+            },
+        ))
+        guest_fed_id = guest_fed.id
+        guest_headers = {"Authorization": f"Bearer {create_access_token({'sub': guest_user.id})}"}
+        outsider_headers = {"Authorization": f"Bearer {create_access_token({'sub': outsider_user.id})}"}
+
+    base = f"/game/shows/{b.show_id}"
+    host_seg = b.client.post(f"{base}/matches", json={"participant_ids": b.roster_ids[:2]})
+    guest_seg = b.client.post(f"{base}/matches", json={"participant_ids": b.roster_ids[2:4]}, headers=guest_headers)
+    assert host_seg.status_code == guest_seg.status_code == 201
+
+    # Outsider gets 403
+    assert b.client.patch(f"{base}/segments/{host_seg.json()['id']}", json={"stipulation": "No DQ"},
+                          headers=outsider_headers).status_code == 403
+    # Guest cannot edit host's segment
+    assert b.client.patch(f"{base}/segments/{host_seg.json()['id']}", json={"stipulation": "No DQ"},
+                          headers=guest_headers).status_code == 403
+    # Host cannot edit guest's segment
+    assert b.client.patch(f"{base}/segments/{guest_seg.json()['id']}", json={"stipulation": "No DQ"}).status_code == 403
+
+    # Guest can edit their own segment and booked_by_federation_id is preserved
+    ok = b.client.patch(f"{base}/segments/{guest_seg.json()['id']}", json={"stipulation": "Tables"},
+                        headers=guest_headers)
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["stipulation"] == "Tables"
+    assert ok.json()["booked_by_federation_id"] == guest_fed_id
+
+
+def test_patch_match_revalidates_fulfilled_wrestler_request(booking_client):
+    from game_service import intent_service
+    from models.game_models import WrestlerIntentDB
+
+    b = booking_client
+    base = f"/game/shows/{b.show_id}"
+    m1 = b.client.post(f"{base}/matches", json={"participant_ids": [b.roster_ids[0], b.roster_ids[1]]})
+    assert m1.status_code == 201
+    seg_id = m1.json()["id"]
+
+    with b.sessions.begin() as db:
+        intent = WrestlerIntentDB(
+            id="req-edit", world_id=b.world_id, federation_id=b.federation_id,
+            wrestler_id=b.roster_ids[0], intent_type="match_request",
+            target_wrestler_id=b.roster_ids[1], source="agent",
+            status="granted", created_date="2026-01-03", resolved_date="2026-01-03",
+        )
+        db.add(intent)
+        db.flush()
+        intent_service.mark_fulfilled(db, intent, "2026-01-04", show_id=b.show_id, segment_id=seg_id)
+
+    # Editing stipulation while keeping both wrestlers keeps the intent fulfilled.
+    keep = b.client.patch(f"{base}/segments/{seg_id}", json={"stipulation": "No DQ"})
+    assert keep.status_code == 200
+    with b.sessions() as db:
+        intent = db.get(WrestlerIntentDB, "req-edit")
+        assert intent.status == "fulfilled"
+        assert intent.payload["segment_id"] == seg_id
+
+    # Replacing the requester reopens the intent to granted with no orphaned link.
+    swap = b.client.patch(f"{base}/segments/{seg_id}", json={"participant_ids": [b.roster_ids[2], b.roster_ids[3]]})
+    assert swap.status_code == 200
+    with b.sessions() as db:
+        intent = db.get(WrestlerIntentDB, "req-edit")
+        assert intent.status == "granted"
+        assert "segment_id" not in (intent.payload or {})
+        assert "show_id" not in (intent.payload or {})
