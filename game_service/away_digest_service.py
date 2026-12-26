@@ -152,6 +152,16 @@ def _lost_lines(db: Session, world_id: str, federation_id: str, since: str, unti
     return lines
 
 
+def _done_lines(db: Session, world: WorldDB, federation_id: str, since_tick: int, until_tick: int) -> List[str]:
+    """What was done in the promoter's name: the league clock's basics, and their franchise's own decisions."""
+    from game_service.franchise import ledger
+    decided = ledger.recent(db, federation_id, limit=60, min_weight=2, since_tick=since_tick, until_tick=until_tick)
+    # The biggest first, then in the order they happened.
+    decided = sorted((r for r in decided if r.status == "done"), key=lambda r: (-r.weight, r.tick, r.seq))
+    return league_clock.log_lines(db, world.id, federation_id, since_tick, until_tick) + [
+        f"{r.headline.rstrip('.')} ({r.game_date})." for r in decided]
+
+
 def _waiting_lines(db: Session, world_id: str, player: PlayerDB, today: str) -> List[str]:
     lines = []
     if player.federation_id:
@@ -173,6 +183,9 @@ def _waiting_lines(db: Session, world_id: str, player: PlayerDB, today: str) -> 
         for row in renewals:
             what = "answered your offer" if row.status == "countered" else "is ready to talk about a new deal"
             lines.append(f"{names.get(row.wrestler_id, 'A wrestler')} {what}. Their contract ends on {row.deadline}.")
+        from game_service.franchise import ledger
+        for row in ledger.waiting(db, fed_id):
+            lines.append(f"Your call: {row.headline}" + (f" It settles itself on {row.answer_by}." if row.answer_by else ""))
         if requests:
             lines.append(f"{requests} Locker Room request{'s' if requests != 1 else ''} waiting for your answer.")
         for talk in promises:
@@ -295,7 +308,7 @@ def build(db: Session, world: WorldDB, player: PlayerDB) -> Dict[str, Any]:
         "lost": _capped(lost),
         "waiting": _capped(_waiting_lines(db, world.id, player, today)),
         "rivals": _capped(_rival_lines(db, world.id, _mine(db, world.id, player), since_tick, until_tick)),
-        "done_for_you": _capped(league_clock.log_lines(db, world.id, player.federation_id, since_tick, until_tick)
+        "done_for_you": _capped(_done_lines(db, world, player.federation_id, since_tick, until_tick)
                                 if promoter else []),
     }
     fallback = _template_opener(days, sections, promoter)

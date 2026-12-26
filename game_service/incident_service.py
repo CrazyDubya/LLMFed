@@ -208,7 +208,9 @@ def roll(db: Session, world: WorldDB, fed: GameFederationDB, game_date: str) -> 
                 npc_only=True, exclude_injured=True, distinct=True, order_by=(GameWrestlerDB.id,),
             ) if w.id not in _involved(db, fed.id)
         ]
-        if len(roster) < 2 or random.random() >= daily_chance(roster):
+        from game_service import culture_service
+        chance = daily_chance(roster) * culture_service.incident_multiplier(fed)
+        if len(roster) < 2 or random.random() >= chance:
             return None
         kind = random.choice(KINDS)
         rookies = _rookies(roster)
@@ -368,6 +370,23 @@ def check_booking(db: Session, federation_id: Optional[str], wrestler_ids: Seque
         if row.wrestler_id in booked and row.other_id in booked:
             a, b = db.get(GameWrestlerDB, row.wrestler_id), db.get(GameWrestlerDB, row.other_id)
             raise IncidentError(f"{a.name} refuses to work with {b.name}. Settle it backstage first.")
+
+
+def keep_apart(db: Session, federation_id: Optional[str], wrestlers: List[GameWrestlerDB]) -> List[GameWrestlerDB]:
+    """The wrestlers a drafted card can use: of two who refuse to work together, only the one listed first."""
+    left_off: set = set()
+    rows = db.query(BackstageIncidentDB).filter(
+        BackstageIncidentDB.federation_id == federation_id, BackstageIncidentDB.status == "open",
+        BackstageIncidentDB.kind == "refusal",
+    ).all()
+    if not rows:
+        return wrestlers
+    order = {w.id: i for i, w in enumerate(wrestlers)}
+    for row in rows:
+        pair = [wid for wid in (row.wrestler_id, row.other_id) if wid in order and wid not in left_off]
+        if len(pair) == 2:
+            left_off.add(max(pair, key=order.__getitem__))
+    return [w for w in wrestlers if w.id not in left_off]
 
 
 # -- reading -------------------------------------------------------------------------------

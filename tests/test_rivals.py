@@ -253,7 +253,8 @@ def test_a_sore_rival_announces_an_invasion_and_your_answer_counts(db):
     assert called, "a hostile upstart should invade within forty Mondays"
     inv = db.query(InvasionDB).one()
     assert (inv.invader_federation_id, inv.target_federation_id, inv.reason) == (rival.id, fed.id, "grudge")
-    assert "Friday Fury" in feed.lines[-1][0] and feed.lines[-1][1]["federation_ids"] == [fed.id]
+    warning = next(line for line in feed.lines if "Friday Fury" in line[0])
+    assert warning[1]["federation_ids"] == [fed.id]
     with pytest.raises(ValueError, match="invading promotion"):
         rivals.call_off(db, world, fed.id, inv.id)
     rivals.respond(db, world, fed.id, inv.id, "security")
