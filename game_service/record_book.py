@@ -155,13 +155,16 @@ def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: Optional[str]) -
         "against": [names.get(w, "Unknown") for w in feud_people[s.id] if w != wrestler.id],
     } for s in sorted(feuds, key=lambda s: (s.status in ("resolved", "abandoned"), -(s.heat or 0)))]
 
-    from game_service import intent_service, market_value_service, promo_craft_service
+    from game_service import adopted_town_service, intent_service, market_value_service, promo_craft_service, second_career_service
     fed_id = intent_service.active_federation_id(db, wrestler.world_id, wrestler.id)
     fed = db.get(GameFederationDB, fed_id) if fed_id else None
     total = len(results)
     return {
         "wrestler_id": wrestler.id, "world_id": wrestler.world_id, "name": wrestler.name,
         "alignment": wrestler.alignment, "popularity": wrestler.popularity, "hometown": wrestler.hometown,
+        "adopted_home": adopted_town_service.home_for(db, wrestler),
+        "second_career": second_career_service.of(db, wrestler),
+        "height_cm": wrestler.height_cm, "weight_kg": wrestler.weight_kg, "portrait": wrestler.portrait,
         "federation": fed.name if fed else None, "is_injured": bool(wrestler.is_injured),
         "finisher": move_names.finisher_name(wrestler.finisher_name, wrestler.name, wrestler.finisher_type),
         "signatures": [s[0] for s in (wrestler.signature_moves or []) if isinstance(s, (list, tuple)) and s],

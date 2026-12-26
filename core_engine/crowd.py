@@ -95,22 +95,22 @@ def repeat_count(db: Session, match, wrestler_ids: list[str], game_date: str | N
     """How often this exact singles pairing ran in the last 30 days, before this match."""
     if len(wrestler_ids) != 2 or not game_date:
         return 0
+    from sqlalchemy.orm import aliased
+
     from models.game_models import MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB
     start = (date.fromisoformat(game_date[:10]) - timedelta(days=REPEAT_WINDOW_DAYS)).isoformat()
     a, b = wrestler_ids
-    rows = db.query(MatchDB.id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(
+    one, two, other = (aliased(MatchParticipantDB) for _ in range(3))
+    return db.query(MatchDB.id).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(
         ShowDB, ShowDB.id == ShowSegmentDB.show_id,
+    ).join(one, (one.match_id == MatchDB.id) & (one.wrestler_id == a) & (one.role == "competitor")).join(
+        two, (two.match_id == MatchDB.id) & (two.wrestler_id == b) & (two.role == "competitor"),
     ).filter(
         MatchDB.world_id == match.world_id, MatchDB.id != match.id, MatchDB.is_completed.is_(True),
         ShowDB.game_date >= start, ShowDB.game_date <= game_date,
-    ).all()
-    count = 0
-    for (mid,) in rows:
-        people = {p for (p,) in db.query(MatchParticipantDB.wrestler_id).filter(
-            MatchParticipantDB.match_id == mid, MatchParticipantDB.role == "competitor")}
-        if people == {a, b}:
-            count += 1
-    return count
+        ~db.query(other.id).filter(
+            other.match_id == MatchDB.id, other.role == "competitor", other.wrestler_id.notin_((a, b))).exists(),
+    ).distinct().count()
 
 
 def series_tally(db: Session, match, wrestler_ids: list[str]) -> dict:
@@ -152,13 +152,16 @@ def read(db: Session, match, wrestlers: list, show, *, is_main_event: bool,
     if not wrestlers:
         return out
 
+    adopted = getattr(match, "_adopted_ids", None) or ()  # set by the show from adopted_town_service
     for w in wrestlers:
         pop = w.popularity if w.popularity is not None else 50
-        if is_hometown(w, show):
+        born = is_hometown(w, show)
+        if born or w.id in adopted:
             out.heat_delta += HOMETOWN_HEAT
             out.rating_delta += HOMETOWN_RATING
             out.hometown_ids.append(w.id)
-            out.notes.append(f"The hometown crowd explodes for {w.name}!")
+            out.notes.append(f"The hometown crowd explodes for {w.name}!" if born
+                             else f"They're not from here, but this crowd has adopted {w.name} and lets them know it!")
         elif pop >= STAR_POPULARITY:
             out.heat_delta += STAR_HEAT
             out.notes.append(

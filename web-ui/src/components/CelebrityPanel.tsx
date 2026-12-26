@@ -4,16 +4,19 @@ import { getErrorMessage } from '../utils/errors';
 
 interface CelebrityPanelProps {
   showId: string;
+  roster?: { id: string; name: string }[];
 }
 
 const button = 'px-2 py-1 rounded border border-gray-700 text-xs text-gray-200 hover:border-amber-500 disabled:opacity-40';
 const dollars = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 
 /** Book a celebrity guest for the show: their pull, their fee, and the risk if they get involved. */
-export default function CelebrityPanel({ showId }: CelebrityPanelProps) {
+export default function CelebrityPanel({ showId, roster = [] }: CelebrityPanelProps) {
   const [view, setView] = useState<CelebrityOptions | null>(null);
   const [pick, setPick] = useState('');
   const [role, setRole] = useState('ringside');
+  const [partner, setPartner] = useState('');
+  const [trainer, setTrainer] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -46,6 +49,9 @@ export default function CelebrityPanel({ showId }: CelebrityPanelProps) {
   if (!view) return null;
   const booked = view.booked;
   const chosen = view.pool.find(c => c.key === pick);
+  const wrestles = role === 'wrestles';
+  const tooSoon = wrestles && (view.train_days ?? 0) < (view.min_train_days ?? 14);
+  const training = booked?.training;
   return (
     <section className="mt-3 bg-panel rounded border border-gray-800 p-3 space-y-2" aria-labelledby="celebrity-heading">
       <h3 id="celebrity-heading" className="text-sm font-semibold text-amber-300">Celebrity guest</h3>
@@ -57,6 +63,14 @@ export default function CelebrityPanel({ showId }: CelebrityPanelProps) {
           <button type="button" className={button} disabled={busy} onClick={() => act(() => api.cancelCelebrity(showId))}>
             Call off
           </button>
+          {training && (
+            <p className="w-full text-xs text-gray-400" data-testid="celebrity-training">
+              Training to team with {training.partner}: {training.now}/100 now, {training.by_show}/100 by the show, and a{' '}
+              {Math.round(training.risk * 100)}% chance of an embarrassing night.{' '}
+              {training.match_booked ? 'Their match is on the card.'
+                : `Book ${training.partner} alone in a handicap match on this card, or they'll only wave from ringside.`}
+            </p>
+          )}
         </div>
       ) : (
         <>
@@ -83,11 +97,29 @@ export default function CelebrityPanel({ showId }: CelebrityPanelProps) {
                 {view.roles.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
               </select>
             </label>
-            <button type="button" className={button} disabled={busy || !pick}
-              onClick={() => act(() => api.bookCelebrity(showId, pick, role))}>
-              Book{chosen ? ` for ${dollars(chosen.fee)}` : ''}
+            {wrestles && ([['Teams with', partner, setPartner], ['Trained by', trainer, setTrainer]] as const).map(([label, value, set]) => (
+              <label key={label} className="text-xs text-gray-400">
+                {label}
+                <select className="ml-1 bg-surface border border-gray-700 rounded p-1 text-sm text-white" value={value}
+                  onChange={e => set(e.target.value)}>
+                  <option value="">{label === 'Trained by' ? 'Nobody' : 'Pick a wrestler'}</option>
+                  {roster.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
+                </select>
+              </label>
+            ))}
+            <button type="button" className={button} disabled={busy || !pick || tooSoon || (wrestles && !partner)}
+              onClick={() => act(() => (wrestles
+                ? api.bookCelebrity(showId, pick, role, { partner_id: partner, ...(trainer ? { trainer_id: trainer } : {}) })
+                : api.bookCelebrity(showId, pick, role)))}>
+              Book{chosen ? ` for ${dollars(chosen.fee * (wrestles ? 2 : 1))}` : ''}
             </button>
           </div>
+          {wrestles && (
+            <p className="text-xs text-gray-500">
+              {tooSoon ? `They need ${view.min_train_days} days to train, and this show is ${view.train_days} days away.`
+                : `They train for the ${view.train_days} days until the show. It brings three times the attention for twice the fee, and the less ready they are, the worse it can go.`}
+            </p>
+          )}
         </>
       )}
     </section>

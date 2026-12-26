@@ -15,11 +15,12 @@ from core_engine.match_db_integration import simulate_match_from_db
 from game_service.world_service import create_world
 from models.game_models import (
     Base,
-    GameNarrativeLogDB,
     GameWrestlerDB,
     MatchDB,
     MatchEventDB,
     MatchParticipantDB,
+    StorylineDB,
+    StorylineParticipantDB,
     WrestlerRelationshipDB,
 )
 
@@ -154,20 +155,24 @@ def test_battle_royal_aftermath_batches_queries_and_storyline_heat(db_env):
     assert len(wrestlers) == 8
 
     # Normalize all participants to the same alignment so only the seeded
-    # storyline narrative log adds rivalry heat.
+    # active storyline feud adds rivalry heat.
     for w in wrestlers:
         w.alignment = "face"
 
     linked_w1, linked_w2 = sorted([wrestlers[1].id, wrestlers[4].id])
-    db.add(GameNarrativeLogDB(
+    feud = StorylineDB(
         world_id=world.id,
-        game_date="2026-01-09",
-        tick=0,
-        event_type="storyline_angle",
-        description="Backstage confrontation between rivals",
-        involved_entities=[linked_w1, linked_w2],
-        importance=6,
-    ))
+        name="Battle Royal Grudge",
+        status="active",
+        heat=60,
+    )
+    db.add(feud)
+    db.flush()
+    for wid in (linked_w1, linked_w2):
+        db.add(StorylineParticipantDB(
+            storyline_id=feud.id,
+            wrestler_id=wid,
+        ))
 
     match = MatchDB(
         world_id=world.id,
@@ -204,6 +209,10 @@ def test_battle_royal_aftermath_batches_queries_and_storyline_heat(db_env):
         statements,
         lambda s: s.startswith("SELECT") and "FROM WRESTLER_RELATIONSHIPS" in s,
     )
+    select_storylines = _count_matching(
+        statements,
+        lambda s: s.startswith("SELECT") and "FROM STORYLINES" in s,
+    )
     select_narrative_logs = _count_matching(
         statements,
         lambda s: s.startswith("SELECT") and "FROM GAME_NARRATIVE_LOGS" in s,
@@ -212,7 +221,8 @@ def test_battle_royal_aftermath_batches_queries_and_storyline_heat(db_env):
     assert insert_match_events <= 1
     assert select_wrestler_stats <= 2
     assert select_relationships <= 2
-    assert select_narrative_logs <= 1
+    assert select_storylines <= 1
+    assert select_narrative_logs == 0
 
     # Verify all 28 pairs were recorded and only the linked pair got HEAT_STORYLINE_LINK
     rels = (

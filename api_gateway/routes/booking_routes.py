@@ -1,12 +1,13 @@
 """Booking routes: show creation, card edits, match details and play-by-play."""
 
 import logging
-from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Response
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, Response, Query
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_write_access
+from api_gateway.dependencies import require_host_if_shared, require_world_write_access
 from api_gateway.security import get_current_user, TokenData
 from models.game_schemas import (
     ShowBookingRequest, ShowResponse, ShowSegmentResponse, ShowCardResponse,
@@ -14,10 +15,11 @@ from models.game_schemas import (
     MatchBooking, CardReorderRequest, ShowPresetResponse, JointShowInfo, JointShowSide, VenueMarketResponse,
 )
 from models.game_models import (
-    GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB, WorldDB,
+    GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB, UserDB, WorldDB,
 )
-from game_service import brand_service, clash_service, commentary_service, promoter_deal_service
-from game_service import feud_story, interference_service, stakes_service, unification_service
+from game_service import guest_call_service, llm_policy, referee_service, revoice_service
+from game_service import brand_service, clash_service, clause_service, commentary_service, promoter_deal_service
+from game_service import cinematic_service, feud_story, interference_service, kickoff_service, stakes_service, unification_service
 from game_service.world_service import get_venue_markets, lock_world_for_tick, require_federation_owner
 from game_service.show_service import (
     create_show as svc_create_show, book_match as svc_book_match,
@@ -359,6 +361,8 @@ def api_book_match(
     joint = _make_room(db, show, side)
 
     try:
+        # A wrestler with creative control in their contract won't be booked to lose.
+        clause_service.check_planned_finish(db, data.participant_ids, data.planned_winner_id)
         seg = svc_book_match(
             db, show_id, show.world_id,
             wrestler_ids=data.participant_ids,
@@ -383,6 +387,12 @@ def api_book_match(
                                         data.interference.helper_id, data.interference.helps_id)
         if data.unify_championship_id:
             unification_service.attach(db, db.get(MatchDB, seg.match_id), data.unify_championship_id)
+        if data.kickoff:
+            kickoff_service.mark(db, show, seg)
+        if data.cinematic:
+            cinematic_service.mark(db, show, seg, data.cinematic.story, data.cinematic.place)
+        if data.referee_id:
+            referee_service.assign(db, db.get(MatchDB, seg.match_id), side or show.federation_id, data.referee_id)
         if joint:
             seg.booked_by_federation_id = side
         db.commit()
@@ -390,6 +400,19 @@ def api_book_match(
         return ShowSegmentResponse.model_validate(seg)
     except ValueError as e:
         _handle_value_error(e)
+
+
+@router.get("/shows/{show_id}/cinematic")
+def api_cinematic_options(
+    show_id: str,
+    wrestler_ids: str = Query(default="", max_length=400, description="Comma-separated, one side after the other"),
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+):
+    """The stories and places for a filmed match, and how well each story suits these people."""
+    show = _get_show_or_404(db, show_id)
+    _require_show_owner(db, current_user.user_id, show)
+    return cinematic_service.options(db, show, [w for w in wrestler_ids.split(",") if w][:4])
 
 
 @router.post("/shows/{show_id}/copy-last-card")
@@ -462,6 +485,8 @@ def api_book_angle(
     joint = _make_room(db, show, side)
     try:
         if data.surprise:
+            if data.partners or data.against:
+                raise ValueError("A surprise works with one arrival: book the group without it")
             from game_service import surprise_service
             seg = surprise_service.book(
                 db, show, data.kind, data.wrestler_id, data.target_wrestler_id,
@@ -471,6 +496,7 @@ def api_book_angle(
             seg = svc_book_angle_segment(
                 db, show_id, data.kind, data.wrestler_id, data.target_wrestler_id,
                 description=data.description, booked_by_federation_id=side if joint else None,
+                ends=data.ends, partners=data.partners, against=data.against,
             )
         db.commit()
         db.refresh(seg)
@@ -489,9 +515,15 @@ def api_get_match(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Get match result details."""
+    """Get match result details. Before the match runs, only its bookers see the planned finish."""
     match = _get_match_or_404(db, match_id)
-    return MatchResultResponse.model_validate(match)
+    result = MatchResultResponse.model_validate(match)
+    if not match.is_completed:
+        show = db.query(ShowDB).join(ShowSegmentDB, ShowSegmentDB.show_id == ShowDB.id).filter(
+            ShowSegmentDB.match_id == match.id).first()
+        if show is None or not _can_book(db, current_user.user_id, show):
+            result.winner_id = result.finish_type = result.finish_description = None
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -525,7 +557,8 @@ def api_get_play_by_play(
             logger.warning("Commentary failed for match %s: %s", match.id, e)
             commentary = None
 
-    log = [{**entry, "index": i} for i, entry in enumerate(match.simulation_log or [])]
+    # A match over a year old may keep only its highlights, each with its old place in the log.
+    log = [{**entry, "index": entry.get("index", i)} for i, entry in enumerate(match.simulation_log or [])]
     if highlights_only:
         log = [entry for entry in log if entry.get("highlight_tier", 1) >= 2]
 
@@ -538,7 +571,91 @@ def api_get_play_by_play(
         "crowd_heat": match.crowd_heat,
         "duration_minutes": match.duration_minutes,
         "spots": log,
-        "commentary": commentary,
+        "commentary": guest_call_service.without_accounts(commentary),
         "story": (match.notes or {}).get("story"),
         "order": (match.notes or {}).get("order"),
+        "highlights_kept": bool((match.notes or {}).get("highlights_only")),
     }
+
+
+# ---------------------------------------------------------------------------
+# Take the booth
+# ---------------------------------------------------------------------------
+
+class GuestLine(BaseModel):
+    spot_index: int = Field(ge=0)
+    line: str = Field(max_length=guest_call_service.LINE_CHARS)
+
+
+class GuestCall(BaseModel):
+    lines: List[GuestLine] = Field(max_length=guest_call_service.MOMENTS)
+
+
+@router.get("/matches/{match_id}/booth")
+def api_booth_moments(match_id: str, current_user: TokenData = Depends(get_current_user),
+                      db: Session = Depends(get_db_sync)):
+    """The moments of a match a guest announcer calls."""
+    match = _get_match_or_404(db, match_id)
+    require_world_write_access(db, current_user, match.world_id)
+    try:
+        return {"moments": guest_call_service.moments(db, match)}
+    except guest_call_service.GuestCallError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+
+
+@router.post("/matches/{match_id}/booth")
+def api_take_the_booth(match_id: str, body: GuestCall, current_user: TokenData = Depends(get_current_user),
+                       db: Session = Depends(get_db_sync)):
+    """Call a match yourself and have it scored. Results don't change."""
+    match = _get_match_or_404(db, match_id)
+    require_world_write_access(db, current_user, match.world_id)
+    user = db.get(UserDB, current_user.user_id)
+    try:
+        with llm_policy.world_scope(db, db.get(WorldDB, match.world_id)):
+            result = guest_call_service.call(db, match, current_user.user_id, user.username if user else "Guest",
+                                             {row.spot_index: row.line for row in body.lines})
+    except guest_call_service.GuestCallError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    db.commit()
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Re-voice an old show
+# ---------------------------------------------------------------------------
+
+def _revoice_world(db: Session, user: TokenData, show: ShowDB) -> WorldDB:
+    """Whoever runs the promotion spends the budget; for an AI promotion, the host in a shared world."""
+    fed = db.get(GameFederationDB, show.federation_id)
+    played = fed is not None and fed.is_npc is False
+    require_world_write_access(db, user, show.world_id, show.federation_id if played else None)
+    if not played:
+        require_host_if_shared(db, user, show.world_id, "spend AI budget on another promotion's show")
+    return db.get(WorldDB, show.world_id)
+
+
+@router.get("/shows/{show_id}/revoice")
+def api_revoice_view(show_id: str, current_user: TokenData = Depends(get_current_user),
+                     db: Session = Depends(get_db_sync)):
+    """Which of a past show's matches the AI booth could call properly, and about what it costs."""
+    show = _get_show_or_404(db, show_id)
+    world = _revoice_world(db, current_user, show)
+    with llm_policy.world_scope(db, world):
+        return revoice_service.view(db, world, show)
+
+
+@router.post("/shows/{show_id}/revoice/{match_id}")
+def api_revoice(show_id: str, match_id: str, current_user: TokenData = Depends(get_current_user),
+                db: Session = Depends(get_db_sync)):
+    """Have the AI booth call one match again. Results don't change."""
+    show = _get_show_or_404(db, show_id)
+    world = _revoice_world(db, current_user, show)
+    try:
+        with llm_policy.world_scope(db, world):
+            result = revoice_service.revoice(db, world, show, match_id)
+    except revoice_service.RevoiceError as e:
+        db.commit()  # a call that came back unusable still cost money, and the ledger says so
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    db.commit()
+    return result

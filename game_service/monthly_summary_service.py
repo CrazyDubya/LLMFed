@@ -93,8 +93,10 @@ def summary(db: Session, world: WorldDB, month: str) -> Dict:
         if renewal is None:
             signings.append({"wrestler": wrestler.name, "wrestler_id": wrestler.id,
                              "federation": feds.get(contract.federation_id), "date": contract.start_date})
+    from game_service import feud_of_month_service
     return {"world_id": world.id, "month": month, "shows": len(shows), "top_shows": top_shows,
-            "best_match": best_match, "title_changes": title_changes, "signings": signings}
+            "best_match": best_match, "title_changes": title_changes, "signings": signings,
+            "feud_of_the_month": feud_of_month_service.named(world, month)}
 
 
 def headline(month: str) -> str:
@@ -109,6 +111,9 @@ def text(s: Dict) -> str:
     if s["best_match"]:
         m = s["best_match"]
         parts.append(f"Match of the month: {' vs '.join(m['wrestlers'])} at {m['show']} ({m['rating']:.2f} stars).")
+    if s.get("feud_of_the_month"):
+        f = s["feud_of_the_month"]
+        parts.append(f"Feud of the month: {f['name']} ({' and '.join(f['wrestlers'])}).")
     if s["title_changes"]:
         parts.append("New champions: " + "; ".join(f"{c['new_champion']} ({c['title']})"
                                                    for c in s["title_changes"]) + ".")
