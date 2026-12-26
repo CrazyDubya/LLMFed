@@ -43,7 +43,7 @@ def _seed(db):
 
 def test_booking_rules(db):
     m = _seed(db)
-    for helper, helps, msg in (("a", "b", "in the match"), ("pal", "pal", "help one of the two"),
+    for helper, helps, msg in (("a", "b", "in the match"), ("pal", "pal", "help someone in the match"),
                                ("free", "a", "isn't on your roster"), ("hurt", "a", "is injured")):
         with pytest.raises(isvc.InterferenceError, match=msg):
             isvc.attach(db, m, "f", helper, helps)
@@ -117,4 +117,4 @@ def test_the_booking_route_takes_a_run_in(booking_client):  # noqa: F811
     bad = b.client.post(f"/game/shows/{b.show_id}/matches", json={
         "participant_ids": b.roster_ids[3:5], "match_type": "singles",
         "interference": {"helper_id": b.bench_id, "helps_id": b.wrestler_ids[0]}})
-    assert bad.status_code == 400 and "help one of the two" in bad.json()["message"]
+    assert bad.status_code == 400 and "help someone in the match" in bad.json()["message"]

@@ -1,0 +1,1 @@
+- **Athletic commissions.** Each region has its own rules, such as a doctor at ringside or no hardcore matches. The card builder shows which ones a card breaks. Breaking them is a warning, then fines, then the loss of your licence there.

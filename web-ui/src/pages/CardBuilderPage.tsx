@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import AngleGroup from '../components/AngleGroup';
 import CopyLastCard from '../components/CopyLastCard';
 import FormStrip from '../components/FormStrip';
 import { useFederationForm } from '../hooks/useFederationForm';
@@ -9,13 +10,18 @@ import { api, STAKES_LABELS, type AngleKind, type HypePackage, type JointShowInf
 import { useWorldSocket } from '../hooks/useWorldSocket';
 import ForecastPanel from '../components/ForecastPanel';
 import LengthSweetSpot from '../components/LengthSweetSpot';
+import BenefitPanel from '../components/BenefitPanel';
+import CommissionPanel from '../components/CommissionPanel';
 import CelebrityPanel from '../components/CelebrityPanel';
+import CinematicPicker from '../components/CinematicPicker';
 import DraftCardPanel from '../components/DraftCardPanel';
 import { getErrorMessage } from '../utils/errors';
 import { formatMatchup, type MatchParticipant } from '../utils/matchup';
 import { formatPromo, formatPromoTurn, type PromoDetails } from '../utils/promo';
 import { formatSlot, matchFormatLabel } from '../utils/showSlots';
+import { stakesFor } from '../utils/stakes';
 import { formatSurprise, surpriseLeakNote, type SurpriseDetails } from '../utils/surprise';
+import RoadAgentsPanel from '../components/RoadAgentsPanel';
 import { Skeleton } from '../components/ui';
 
 interface MatchFormatInfo {
@@ -29,6 +35,12 @@ interface MatchFormatInfo {
   /** Takes an even number of wrestlers (two equal teams). */
   even?: boolean;
 }
+
+/** Bigger matches a run-in can be booked in (game_service.interference_service). */
+const RUN_IN_MATCHES = new Set<string>(['tag_team', 'mixed_tag', 'handicap', 'triple_threat', 'fatal_four_way']);
+
+/** Angles that take a group on each side, up to six people (game_service.angle_service). */
+const GROUP_ANGLES = new Set<string>(['backstage', 'interview', 'attack', 'celebration']);
 
 const MATCH_FORMATS: Record<string, MatchFormatInfo> = {
   singles: { label: 'Singles', count: 2 },
@@ -200,10 +212,15 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [unifyWith, setUnifyWith] = useState('');
   const [kickoff, setKickoff] = useState(false);
   const [refereeId, setRefereeId] = useState('');
+  const [film, setFilm] = useState<{ story: string; place: string } | null>(null);
   const [matchMinutes, setMatchMinutes] = useState<number | null>(null);
   const [runInHelps, setRunInHelps] = useState('');
   // Stakes need a one-on-one match: exactly two wrestlers on opposite sides.
   const stakesAllowed = selectedWrestlers.length === 2 && maxCount === 2 && activeMatchType !== 'tag_team';
+  // Teams and stables can put themselves on the line when the match has two sides.
+  const runInAllowed = stakesAllowed || (RUN_IN_MATCHES.has(activeMatchType) && selectedWrestlers.length > 2);
+  const stakesOpen = stakesFor(activeMatchType, selectedWrestlers.length, stakesAllowed);
+  const chosenStakes = stakes && stakesOpen.includes(stakes) ? stakes : '';
   const [isTitleMatch, setIsTitleMatch] = useState(false);
   const [selectedChampionship, setSelectedChampionship] = useState('');
   const missingChampionship = isTitleMatch && !championships.some(c => c.id === selectedChampionship);
@@ -240,10 +257,15 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
   const [promoTarget, setPromoTarget] = useState('');
   const [promoTurn, setPromoTurn] = useState('');
   const [segmentKind, setSegmentKind] = useState<'promo' | AngleKind>('promo');
+  const [surprise, setSurprise] = useState(false);
   const [signingEnds, setSigningEnds] = useState<'clean' | 'brawl'>('clean');
   const isAngle = segmentKind !== 'promo' && !promoSlotId;
-  const needsTarget = isAngle && segmentKind !== 'interview';
-  const [surprise, setSurprise] = useState(false);
+  const needsTarget = isAngle && segmentKind !== 'interview' && segmentKind !== 'celebration';
+  const [group, setGroup] = useState<{ partners: string[]; against: string[] }>({ partners: [], against: [] });
+  const canGroup = isAngle && !surprise && GROUP_ANGLES.has(segmentKind);
+  const cast = { partners: group.partners.filter(id => id !== promoWrestler && id !== promoTarget),
+    against: promoTarget ? group.against.filter(id => id !== promoWrestler && id !== promoTarget) : [] };
+  const castSize = cast.partners.length + cast.against.length + (promoWrestler ? 1 : 0) + (promoTarget ? 1 : 0);
   const { data: legends } = useQuery({
     queryKey: ['surprise-legends', worldId],
     queryFn: ({ signal }) => api.getWorldHistory(worldId!, signal),
@@ -368,8 +390,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         planned_winner_id: plannedWinner || undefined,
         planned_finish: allowedFinishes.includes(plannedFinish) ? plannedFinish : allowedFinishes[0],
         stipulation: stipulation || undefined,
-        stakes: stakesAllowed && stakes ? stakes : undefined,
-        interference: stakesAllowed && runInHelper && selectedWrestlers.includes(runInHelps)
+        stakes: chosenStakes || undefined,
+        interference: runInAllowed && runInHelper && selectedWrestlers.includes(runInHelps)
           ? { helper_id: runInHelper, helps_id: runInHelps } : undefined,
         planned_duration_minutes: matchMinutes ?? undefined,
         is_title_match: isTitleMatch,
@@ -377,6 +399,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
         unify_championship_id: unifyWith && unifyOptions.some(c => c.id === unifyWith) ? unifyWith : undefined,
         kickoff: kickoff && show?.show_type === 'ppv' ? true : undefined,
         referee_id: refereeId && activeReferees.some(r => r.id === refereeId) ? refereeId : undefined,
+        cinematic: film && ['singles', 'tag_team'].includes(activeMatchType) ? film : undefined,
         slot_id: matchSlotId ?? undefined,
       });
       // Reset form and reload
@@ -392,6 +415,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
       setUnifyWith('');
       setKickoff(false);
       setRefereeId('');
+      setFilm(null);
       setMatchSlotId(null);
       await loadData();
     } catch (err) {
@@ -614,6 +638,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 {canDraft && (
                   <DraftCardPanel
                     showId={showId}
+                    roster={roster}
                     onBooked={card => {
                       setShow(card.show);
                       setSegments(card.segments);
@@ -715,7 +740,10 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 setSegments(card.segments);
               } : undefined} />
           )}
-          {canDraft && <CelebrityPanel showId={showId} />}
+          {canDraft && <CelebrityPanel showId={showId} roster={roster} />}
+          {canDraft && <CommissionPanel showId={showId} cardKey={segments.map(seg => seg.id).join('|')} />}
+          {canDraft && <BenefitPanel showId={showId} />}
+          {canDraft && federationId && <RoadAgentsPanel federationId={federationId} showId={showId} cardKey={segments.map(seg => seg.id).join('|')} />}
         </div>
 
         {/* Match Booking Form */}
@@ -845,6 +873,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             {/* Finish Type */}
             <div>
               <label htmlFor="segment-planned-finish" className="block text-sm text-gray-400 mb-1">Planned Finish</label>
+              {isTitleMatch && ['count_out', 'disqualification'].includes(plannedFinish) && (
+                <p className="mb-1 text-xs text-amber-300">The champion keeps the belt on a count-out or disqualification, even if they lose.</p>
+              )}
               <select id="segment-planned-finish"
                 value={allowedFinishes.includes(plannedFinish) ? plannedFinish : allowedFinishes[0]}
                 onChange={e => setPlannedFinish(e.target.value)}
@@ -878,14 +909,14 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             </div>
 
             {/* Stakes */}
-            {stakesAllowed && (
+            {stakesOpen.length > 0 && (
               <div>
                 <label htmlFor="segment-stakes" className="block text-sm text-gray-400 mb-1">Stakes (optional)</label>
-                <select id="segment-stakes" value={stakes}
+                <select id="segment-stakes" value={chosenStakes}
                   onChange={e => setStakes(e.target.value as MatchStakes | '')}
                   className="w-full bg-surface border border-gray-700 rounded p-2 text-white text-sm">
                   <option value="">Nothing on the line</option>
-                  {(Object.keys(STAKES_LABELS) as MatchStakes[]).map(k => (
+                  {stakesOpen.map(k => (
                     <option key={k} value={k}>{STAKES_LABELS[k]}</option>
                   ))}
                 </select>
@@ -893,7 +924,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             )}
 
             {/* Booked interference */}
-            {stakesAllowed && (
+            {runInAllowed && (
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label htmlFor="segment-run-in" className="block text-sm text-gray-400 mb-1">Run-in (optional)</label>
@@ -919,7 +950,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 )}
                 {runInHelper && (
                   <p className="col-span-2 text-xs text-gray-500">
-                    The referee catches a run-in about one time in four, and a catch can disqualify the side it helps.
+                    The referee catches a run-in about one time in four.{' '}
+                    {['triple_threat', 'fatal_four_way'].includes(activeMatchType) ? 'With no sides to disqualify, they are only thrown out.'
+                      : 'A catch can disqualify the side it helps.'}
                   </p>
                 )}
               </div>
@@ -947,7 +980,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                 >
                   <option value="">Select championship</option>
                   {championships.map(c => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
+                    <option key={c.id} value={c.id}>{c.name}{c.weight_limit ? ` (${c.weight_limit})` : ''}</option>
                   ))}
                 </select>
               )}
@@ -961,6 +994,9 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                   className="rounded bg-surface border-gray-700" />
                 Kickoff pre-show (free, before the paid card)
               </label>
+            )}
+            {showId && ['singles', 'tag_team'].includes(activeMatchType) && selectedWrestlers.length === (activeMatchType === 'singles' ? 2 : 4) && (
+              <CinematicPicker showId={showId} wrestlerIds={selectedWrestlers} value={film} onChange={setFilm} />
             )}
             {activeReferees.length > 0 && (
               <label className="flex items-center gap-2 text-sm text-gray-400">
@@ -1029,6 +1065,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       <option value="interview">Backstage interview</option>
                       <option value="backstage">Backstage confrontation</option>
                       <option value="attack">Attack</option>
+                      <option value="celebration">Celebration</option>
                       <option value="betrayal">Betrayal (splits a stable)</option>
                       <option value="signing">Contract signing (books a PPV match)</option>
                     </select>
@@ -1073,7 +1110,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                     </label>
                   )}
                   <div>
-                    <label htmlFor="segment-target" className="text-xs text-gray-400 block mb-1">{segmentKind === 'betrayal' ? 'Stablemate they turn on' : needsTarget ? 'Target' : 'Target (optional)'}</label>
+                    <label htmlFor="segment-target" className="text-xs text-gray-400 block mb-1">{segmentKind === 'betrayal' ? 'Stablemate they turn on' : isAngle && segmentKind === 'celebration' ? 'Who crashes it (optional)' : needsTarget ? 'Target' : 'Target (optional)'}</label>
                     <select id="segment-target"
                       className="w-full p-2 bg-surface border border-gray-700 rounded text-white text-sm"
                       value={promoTarget}
@@ -1085,6 +1122,10 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                       ))}
                     </select>
                   </div>
+                  {canGroup && promoWrestler && (
+                    <AngleGroup roster={roster} lead={promoWrestler} target={promoTarget} value={cast}
+                      full={castSize >= 6} onChange={setGroup} />
+                  )}
                   {!isAngle && <div>
                     <label htmlFor="promo-turn" className="text-xs text-gray-400 block mb-1">Booked promo turn (NPCs only)</label>
                     <select
@@ -1119,6 +1160,8 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                         if (isAngle) {
                           if (segmentKind === 'signing') {
                             await api.bookAngle(showId, 'signing', promoWrestler, promoTarget || undefined, surprise, signingEnds);
+                          } else if (canGroup && cast.partners.length + cast.against.length > 0) {
+                            await api.bookAngle(showId, segmentKind as AngleKind, promoWrestler, promoTarget || undefined, false, undefined, cast);
                           } else {
                             await api.bookAngle(showId, segmentKind as AngleKind, promoWrestler, promoTarget || undefined, surprise);
                           }
@@ -1134,6 +1177,7 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
                         setPromoWrestler('');
                         setPromoTarget('');
                         setPromoTurn('');
+                        setGroup({ partners: [], against: [] });
                         setSurprise(false);
                         setSegmentKind('promo');
                         setPromoMode(false);

@@ -1,6 +1,6 @@
 """Draft my card: propose a whole card for a promoter's show, then book it on their word."""
 
-from typing import List, Literal, Optional
+from typing import List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -11,7 +11,7 @@ from api_gateway.routes.booking_routes import (
     _get_show_or_404, _joint_info, _require_show_owner, _serialize_segments,
 )
 from api_gateway.security import TokenData, get_current_user
-from game_service import card_draft_service, promoter_deal_service
+from game_service import card_draft_service, draft_orders, promoter_deal_service
 from game_service.show_service import get_show_card
 from models.game_schemas import ShowCardResponse, ShowResponse
 
@@ -31,6 +31,16 @@ class DraftSegment(BaseModel):
     wrestler_id: Optional[str] = None
 
 
+class DraftOrders(BaseModel):
+    """What the promoter wants from the draft. Everything is optional."""
+
+    must_use: List[str] = Field(default_factory=list, max_length=12)
+    keep_off: List[str] = Field(default_factory=list, max_length=40)
+    keep_apart: List[Tuple[str, str]] = Field(default_factory=list, max_length=10)
+    winners: List[str] = Field(default_factory=list, max_length=8)
+    matches: Optional[int] = Field(default=None, ge=1, le=draft_orders.MAX_MATCHES)
+
+
 class BookDraftRequest(BaseModel):
     segments: List[DraftSegment] = Field(max_length=card_draft_service.MAX_DRAFT_SEGMENTS)
 
@@ -38,14 +48,16 @@ class BookDraftRequest(BaseModel):
 @router.post("/shows/{show_id}/card-draft")
 def api_draft_card(
     show_id: str,
+    data: Optional[DraftOrders] = None,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Propose a whole card for an empty show. Nothing is booked."""
+    """Propose a whole card for an empty show, following any orders. Nothing is booked."""
     show = _get_show_or_404(db, show_id)
     _require_show_owner(db, current_user.user_id, show)
     try:
-        result = card_draft_service.draft(db, show)
+        orders = draft_orders.Orders(**data.model_dump()) if data else None
+        result = card_draft_service.draft(db, show, orders)
     except card_draft_service.DraftError as e:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(e))

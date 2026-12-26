@@ -1,0 +1,1 @@
+- **Choose your ring.** Wrestle in a small, big or six-sided ring. Each suits some of your roster and gets in the way of others, and the business tab says who.

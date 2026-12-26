@@ -1,0 +1,1 @@
+- **Say your promo out loud.** In a promo battle, press "Say it out loud" and talk. The browser writes it down, and the judge scores your words plus your pace and pauses.
