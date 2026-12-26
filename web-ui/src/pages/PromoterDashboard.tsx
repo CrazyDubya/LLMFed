@@ -813,7 +813,7 @@ export default function PromoterDashboard() {
 
         {tab === 'franchise' && federationId && (
           <div className="space-y-4">
-            <Boundary name="season skips"><SeasonSkipPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="season skips"><SeasonSkipPanel worldId={worldId} dayKey={worldData?.current_game_date} events={eventLog} /></Boundary>
             <Boundary name="franchise"><FranchisePanel key={federationId} federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>
           </div>
         )}

@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
-import { api, type SeasonChapter, type SeasonSkip, type SeasonSkips } from '../api/client';
+import { api, type AdvanceJob, type SeasonChapter, type SeasonSkip, type SeasonSkips } from '../api/client';
+import type { WorldEvent } from '../hooks/useWorldSocket';
 import { getErrorMessage } from '../utils/errors';
 
 interface SeasonSkipPanelProps {
   worldId: string;
   /** Changes when the day moves on, so progress is read again. */
   dayKey?: string | null;
+  /** The world's live feed, newest first. Progress arrives as `advance` messages. */
+  events?: WorldEvent[];
 }
 
 const field = 'max-w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm text-gray-100';
@@ -67,7 +70,7 @@ function Chapter({ chapter }: { chapter: SeasonChapter }) {
 }
 
 /** Skip seasons and come back for a new one, with a chapter on each season that went by. */
-export default function SeasonSkipPanel({ worldId, dayKey }: SeasonSkipPanelProps) {
+export default function SeasonSkipPanel({ worldId, dayKey, events }: SeasonSkipPanelProps) {
   const [data, setData] = useState<SeasonSkips | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -75,13 +78,17 @@ export default function SeasonSkipPanel({ worldId, dayKey }: SeasonSkipPanelProp
   const [play, setPlay] = useState(0);
   const [stops, setStops] = useState<string[]>([]);
 
+  const latestAdvance = events?.find(ev => ev.type === 'advance')?.job as AdvanceJob | undefined;
+  const liveJob = latestAdvance && latestAdvance.world_id === worldId ? latestAdvance : undefined;
+  const liveDoneKey = liveJob && liveJob.status !== 'running' ? `${liveJob.id}:${liveJob.status}` : null;
+
   useEffect(() => {
     const controller = new AbortController();
     api.getSeasonSkips(worldId, controller.signal)
       .then(res => { if (!controller.signal.aborted && res && res.stops) { setData(res); setError(''); } })
       .catch(e => { if (!controller.signal.aborted) setError(getErrorMessage(e)); });
     return () => controller.abort();
-  }, [worldId, dayKey]);
+  }, [worldId, dayKey, liveDoneKey]);
 
   if (!data) return error ? <p role="alert" className="text-sm text-red-400">{error}</p> : null;
 
@@ -102,6 +109,9 @@ export default function SeasonSkipPanel({ worldId, dayKey }: SeasonSkipPanelProp
   const backIn = Number(data.today.slice(0, 4)) + count;
   const now = data.current;
   const last = data.last;
+  const liveProgress = now?.status === 'running' && liveJob && liveJob.skip_id === now.id ? liveJob : undefined;
+  const daysDone = liveProgress ? Math.max(now?.days_done ?? 0, liveProgress.days_done) : now?.days_done ?? 0;
+  const daysTotal = liveProgress?.days_total || now?.days_total || 0;
 
   const stopList = (
     <fieldset className="space-y-1">
@@ -122,9 +132,9 @@ export default function SeasonSkipPanel({ worldId, dayKey }: SeasonSkipPanelProp
       {now?.status === 'running' && (
         <div className="space-y-2 text-sm text-gray-200">
           <p>
-            {now.paused ? 'The skip was interrupted.' : 'The franchises are running themselves.'} Day {now.days_done} of {now.days_total}, back on {now.until_date}.
+            {now.paused ? 'The skip was interrupted.' : 'The franchises are running themselves.'} Day {daysDone} of {daysTotal}, back on {now.until_date}.
           </p>
-          <progress className="h-2 w-full" value={now.days_done} max={now.days_total} aria-label="Skipping ahead" />
+          <progress className="h-2 w-full" value={daysDone} max={daysTotal} aria-label="Skipping ahead" />
           {now.paused
             ? <button type="button" className={button} disabled={busy} onClick={() => answer(now, 'resume')}>Carry on</button>
             : <button type="button" className={button} disabled={busy}

@@ -288,6 +288,7 @@ export interface ChampionshipResponse {
   is_tag_team: boolean;
   division?: string;
   current_holder_id: string | null;
+  holder_name?: string | null;
   defenses: number;
   is_active: boolean;
   prestige_label?: string | null;
