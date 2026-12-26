@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { getErrorMessage } from '../utils/errors';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -20,6 +21,8 @@ export default function LoginPage() {
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [codeRequired, setCodeRequired] = useState(false);
+  const [signupCode, setSignupCode] = useState('');
   const [error, setError] = useState('');
 
   const switchMode = (registerMode: boolean) => {
@@ -27,12 +30,20 @@ export default function LoginPage() {
     setError('');
   };
 
+  useEffect(() => {
+    if (!isRegister) return;
+    const controller = new AbortController();
+    // If this can't be read, the server still says so when a code is missing.
+    api.getSignupRules(controller.signal).then(rules => setCodeRequired(rules.code_required), () => {});
+    return () => controller.abort();
+  }, [isRegister]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     try {
       if (isRegister) {
-        await register(email, username, password);
+        await register(email, username, password, codeRequired ? signupCode : undefined);
       } else {
         await login(username, password);
       }
@@ -106,6 +117,19 @@ export default function LoginPage() {
                 required
               />
             </Field>
+            {isRegister && codeRequired && (
+              <Field label="Sign-up code">
+                <input
+                  type="text"
+                  placeholder="Sign-up code from the host"
+                  autoComplete="off"
+                  value={signupCode}
+                  onChange={e => setSignupCode(e.target.value)}
+                  className={inputClass}
+                  required
+                />
+              </Field>
+            )}
             {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
             <button
               type="submit"

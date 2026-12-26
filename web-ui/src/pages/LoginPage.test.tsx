@@ -1,15 +1,24 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../context/AuthContext';
 import LoginPage from './LoginPage';
 
-afterEach(() => {
-  cleanup();
-  localStorage.clear();
-  vi.unstubAllGlobals();
-});
+const sent: Record<string, unknown>[] = [];
+
+function serveSignup(codeRequired: boolean) {
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === '/game/auth/signup') return Response.json({ code_required: codeRequired });
+    if (url === '/game/auth/register') {
+      sent.push(JSON.parse(String(options?.body)));
+      return Response.json({
+        access_token: 'access', refresh_token: 'refresh', user: { id: 'u1', username: 'stephen' },
+      }, { status: 201 });
+    }
+    throw new Error(`Unexpected call: ${url}`);
+  }));
+}
 
 function renderLogin(initialEntry: string | { pathname: string; state?: unknown } = '/login') {
   return render(
@@ -24,6 +33,25 @@ function renderLogin(initialEntry: string | { pathname: string; state?: unknown 
     </MemoryRouter>,
   );
 }
+
+function openRegister() {
+  renderLogin();
+  fireEvent.click(screen.getByRole('button', { name: 'Register' }));
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'a@example.com' } });
+  fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'stephen' } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'long-enough-1' } });
+}
+
+beforeEach(() => {
+  sent.length = 0;
+  localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  vi.unstubAllGlobals();
+});
 
 describe('LoginPage', () => {
   it('renders visible labels associated with inputs and login autoComplete tokens', () => {
@@ -47,6 +75,7 @@ describe('LoginPage', () => {
   });
 
   it('exposes mode toggle group semantics, type="button", aria-pressed, and register autoComplete tokens', () => {
+    serveSignup(false);
     renderLogin();
 
     const modeGroup = screen.getByRole('group', { name: 'Authentication mode' });
@@ -83,9 +112,10 @@ describe('LoginPage', () => {
   });
 
   it('clears stale error state when switching authentication modes', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () =>
-      Response.json({ message: 'Invalid credentials' }, { status: 401 }),
-    ));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/game/auth/signup') return Response.json({ code_required: false });
+      return Response.json({ message: 'Invalid credentials' }, { status: 401 });
+    }));
 
     renderLogin();
 
@@ -122,9 +152,10 @@ describe('LoginPage', () => {
   });
 
   it('submits registration credentials and navigates to /setup', async () => {
-    const fetchMock = vi.fn(async () =>
-      Response.json({ access_token: 'tok-2', user: { id: 'u-2', username: 'rookie' } }),
-    );
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/game/auth/signup') return Response.json({ code_required: false });
+      return Response.json({ access_token: 'tok-2', user: { id: 'u-2', username: 'rookie' } });
+    });
     vi.stubGlobal('fetch', fetchMock);
 
     renderLogin();
@@ -147,5 +178,31 @@ describe('LoginPage', () => {
         }),
       }),
     );
+  });
+
+  it('asks for the sign-up code when the server needs one, and keeps both tokens', async () => {
+    serveSignup(true);
+    openRegister();
+    const signupCodeInput = await screen.findByLabelText('Sign-up code');
+    expect(signupCodeInput.getAttribute('aria-label')).toBeNull();
+    const signupCodeLabel = screen.getByText('Sign-up code', { selector: 'label' });
+    expect(signupCodeLabel.getAttribute('for')).toBe(signupCodeInput.id);
+
+    fireEvent.change(signupCodeInput, { target: { value: 'ringside' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Account' }));
+    await screen.findByText('Setup Page');
+    expect(sent).toEqual([{ email: 'a@example.com', username: 'stephen', password: 'long-enough-1', signup_code: 'ringside' }]);
+    expect(localStorage.getItem('token')).toBe('access');
+    expect(localStorage.getItem('refreshToken')).toBe('refresh');
+  });
+
+  it('leaves the code out when anyone may register', async () => {
+    serveSignup(false);
+    openRegister();
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/game/auth/signup', expect.anything()));
+    expect(screen.queryByLabelText('Sign-up code')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Create Account' }));
+    await screen.findByText('Setup Page');
+    expect(sent[0]).not.toHaveProperty('signup_code');
   });
 });

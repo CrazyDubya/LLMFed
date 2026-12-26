@@ -123,7 +123,8 @@ CREATIVE_CONTROL_DIVISOR = 200
 # ---------------------------------------------------------------------------
 
 # Mentor qualification
-MENTOR_MIN_PSYCHOLOGY = 50
+MENTOR_MIN_PSYCHOLOGY = 50  # to run the wrestling school
+MENTOR_MIN_SKILL = 60  # in what they teach a rookie one to one
 MENTOR_BONUS_DIVISOR = 200
 
 # Debut readiness
@@ -188,6 +189,8 @@ BODY_MOD_LIGHT = {"power": 0.85, "speed": 1.15, "aerial": 1.10}
 BODY_MOD_NEUTRAL = {"power": 1.0, "speed": 1.0, "aerial": 1.0}
 
 # Stipulation-to-specialist-attribute mapping (shared by bonus calc and growth)
+# Keys are match types, or stipulation text in lower case with underscores and
+# without a trailing "match" (see wrestler_lifecycle_service.specialist_skill).
 STIPULATION_SPECIALIST_MAP = {
     "cage": "cage_specialist",
     "hell_in_a_cell": "cage_specialist",
@@ -199,6 +202,14 @@ STIPULATION_SPECIALIST_MAP = {
     "street_fight": "hardcore_specialist",
     "i_quit": "hardcore_specialist",
     "last_man_standing": "hardcore_specialist",
+    "steel_cage": "cage_specialist",
+    "escape_the_cage": "cage_specialist",
+    "elimination_chamber": "cage_specialist",
+    "war_games": "cage_specialist",
+    "tlc": "ladder_specialist",
+    "no_disqualification": "hardcore_specialist",
+    "hardcore": "hardcore_specialist",
+    "chairs": "hardcore_specialist",
 }
 
 # Stipulation bonus formula

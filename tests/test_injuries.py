@@ -1,5 +1,7 @@
 """Injuries with weight: a body part, a severity, and the promoter's call."""
 
+import random
+
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
@@ -58,6 +60,15 @@ def _match_on(db, wrestler, game_date):
 def test_severity_follows_time_out():
     assert [injuries.severity_for(w) for w in (1, 3, 4, 8, 9, 26)] == [
         "minor", "minor", "moderate", "moderate", "severe", "severe"]
+
+
+def test_most_match_injuries_are_knocks_and_a_few_cost_a_season():
+    dice = random.Random(4)
+    weeks = [injuries.weeks_out(dice.random) for _ in range(4000)]
+    share = {s: sum(injuries.severity_for(w) == s for w in weeks) / len(weeks) for s in injuries.SEVERITIES}
+    assert 0.6 < share["minor"] < 0.7 and 0.2 < share["moderate"] < 0.3 and 0.07 < share["severe"] < 0.13
+    assert (min(weeks), max(weeks)) == (1, 16) and 3.7 < sum(weeks) / len(weeks) < 4.4
+    assert injuries.weeks_out(lambda: 1.0) == 16
 
 
 def test_working_worn_down_raises_the_risk():

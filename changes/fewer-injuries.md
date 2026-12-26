@@ -1,0 +1,1 @@
+- **Fewer, shorter injuries**: a match could put a badly beaten wrestler out about one time in seven, for seven weeks on average, so in a busy world four in ten signed wrestlers were hurt at any time. The odds are now half that, for a dangerous botch too, and most match injuries are knocks of one to three weeks, with a quarter lasting four to eight and one in ten longer.

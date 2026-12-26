@@ -1,0 +1,1 @@
+- **Results in your group chat.** A world's host can connect a Discord or Slack channel, and show results, new champions and league deadlines are posted there. It is off until the host connects one.

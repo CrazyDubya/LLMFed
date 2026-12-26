@@ -1,0 +1,1 @@
+- **Dream supercard.** Put three to eight dream matches on one card, in the order you like, and see every result, the show rating and the crowd it would draw. Nothing in any world changes.
