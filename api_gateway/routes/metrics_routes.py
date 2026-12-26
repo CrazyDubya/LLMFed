@@ -52,15 +52,6 @@ async def get_metrics(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict
     except Exception:
         metrics["websocket"] = {"error": "unavailable"}
 
-    # LLM cache stats (if async wrapper is in use)
-    try:
-        pass
-        # The cache stats are best accessed through AsyncLLM instances,
-        # but we expose a basic cache summary if the singleton exists.
-        metrics["llm_cache_note"] = "Use AsyncLLM.cache_stats() for per-instance cache metrics"
-    except Exception:
-        pass
-
     return metrics
 
 
