@@ -132,6 +132,8 @@ class ScoutingShortlistEntryDB(Base):
     id = Column(String, primary_key=True, default=_uuid)
     federation_id = Column(String, ForeignKey("game_federations.id", ondelete="CASCADE"), nullable=False)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id", ondelete="CASCADE"), nullable=False)
+    # How closely the promotion has scouted them, 0 to 3 (game_service.scouting_service).
+    scout_level = Column(Integer, nullable=False, default=0, server_default="0")
     created_at = Column(DateTime, nullable=False, default=_utc_now)
 
     __table_args__ = (
@@ -378,9 +380,11 @@ class CelebrityAppearanceDB(Base):
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     show_id = Column(String, ForeignKey("shows.id"), nullable=False, index=True)
     celebrity = Column(String(40), nullable=False)  # a key in celebrity_service.POOL
-    role = Column(String(20), nullable=False)  # ringside, involved
+    role = Column(String(20), nullable=False)  # ringside, involved, wrestles
     fee = Column(Float, nullable=False)
     status = Column(String(10), nullable=False, default="booked")  # booked, appeared, canceled
+    # Wrestling: partner_id, trainer_id, since, then match_id, skill and embarrassed once it's happened.
+    plan = Column(JSON(none_as_null=True), nullable=True)
     outcome = Column(JSON(none_as_null=True), nullable=True)
     created_at = Column(DateTime, default=_utc_now)
 

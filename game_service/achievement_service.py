@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from models.game_models import (
     CelebrityAppearanceDB, ChampionshipDB, ChampionshipHistoryDB, ContractDB, DebutVignetteDB, GameFederationDB,
-    GameWrestlerDB, MatchDB, OwnerTargetDB, ShowDB, ShowSegmentDB, StorylineDB,
+    GameWrestlerDB, MatchDB, OwnerTargetDB, ShowDB, WorldDB, ShowSegmentDB, StorylineDB,
 )
 
 Result = Tuple[bool, Optional[str], Optional[Tuple[int, int]]]  # earned, when, (progress, goal)
@@ -168,8 +168,9 @@ CATALOGUE: List[Tuple[str, str, str, Callable]] = [
 
 
 def achievements(db: Session, fed: GameFederationDB, today: Optional[str]) -> Dict:
-    """Every achievement, earned or not, with when and progress. Only player-run promotions have them."""
-    if fed.is_npc is not False:
+    """Every achievement, earned or not, with when and progress. Only player-run promotions have them, and not in a sandbox."""
+    from game_service import sandbox_service
+    if fed.is_npc is not False or sandbox_service.since(db.get(WorldDB, fed.world_id)):
         return {"federation_id": fed.id, "has_achievements": False, "earned": 0, "total": len(CATALOGUE),
                 "achievements": []}
     context = {"db": db, "fed": fed, "shows": _shows(db, fed.id), "today": today or date.today().isoformat()}

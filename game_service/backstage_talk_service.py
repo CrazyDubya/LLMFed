@@ -297,7 +297,8 @@ def talk(db: Session, fed: GameFederationDB, wrestler: GameWrestlerDB, approach:
 
     row.reply, row.voiced_by_ai = _voice(db, wrestler, fed, approach, words, key, meaning, fill)
     row.outcome = outcome
-    row.morale_change = _set_morale(wrestler, change)
+    from game_service import promoter_persona_service
+    row.morale_change = _set_morale(wrestler, change + promoter_persona_service.talk_shift(fed, wrestler, approach))
     db.add(row)
     db.flush()
     return row
