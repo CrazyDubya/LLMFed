@@ -6,6 +6,7 @@ import { getErrorMessage } from '../utils/errors';
 import { parseSeedInput } from '../utils/seed';
 import TimelineCompareDrawer from './TimelineCompareDrawer';
 import DreamMatchDrawer from './DreamMatchDrawer';
+import { cx, inputClass } from './ui';
 
 interface CheckpointsPanelProps {
   worldId: string;
@@ -221,7 +222,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
           onChange={e => setName(e.target.value)}
           aria-describedby="checkpoint-name-help"
           placeholder="e.g. Before SummerSlam"
-          className="w-full bg-surface border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+          className={cx(inputClass, 'text-sm')}
         />
         <p id="checkpoint-name-help" className="text-xs text-gray-500">
           Name a checkpoint (1-100 chars) to reopen later as a what-if branch.
@@ -281,7 +282,7 @@ export default function CheckpointsPanel({ worldId }: CheckpointsPanelProps) {
                 placeholder="Random"
                 aria-invalid={!parsedSeed.valid}
                 aria-describedby={`branch-seed-help-${worldId}`}
-                className="w-full bg-surface border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+                className={cx(inputClass, 'text-sm')}
               />
               <p id={`branch-seed-help-${worldId}`} className="text-xs text-gray-500 mt-1">
                 {parsedSeed.valid

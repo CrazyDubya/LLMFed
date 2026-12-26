@@ -3,6 +3,7 @@ import { api, type BigNights, type LLMMode, type LLMUsageReport } from '../api/c
 import { getErrorMessage } from '../utils/errors';
 import SpendForecastLine from './SpendForecastLine';
 import { LLM_MODES, LLM_MODE_LABELS, formatUsd, llmStatusLine } from '../utils/llm';
+import { cx, inputClass } from './ui';
 
 interface LLMPanelProps {
   worldId: string;
@@ -150,7 +151,7 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
               placeholder="No daily cap"
               aria-invalid={!budgetValid}
               aria-describedby={`llm-budget-help-${worldId}`}
-              className="w-full bg-surface border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+              className={cx(inputClass, 'text-sm')}
             />
             <p id={`llm-budget-help-${worldId}`} className="text-xs text-gray-500 mt-1">
               {budgetValid

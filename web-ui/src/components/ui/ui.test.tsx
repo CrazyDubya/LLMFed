@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { AlignmentBadge, Button, Card, CheckboxList, ConfirmButton, EmptyState, Field, HeatBar, RoleBadge, Skeleton, Tabs, tabPanelProps } from '.';
+import { AlignmentBadge, Button, Card, CheckboxList, ConfirmButton, EmptyState, Field, HeatBar, RoleBadge, Skeleton, Tabs, inputClass, tabPanelProps } from '.';
 
 afterEach(cleanup);
 
@@ -164,4 +164,21 @@ it('ConfirmButton asks first, focuses Cancel, and goes ahead only on the second 
   fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]);
   expect(onConfirm).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('group', { name: 'Confirm' })).toBeNull();
+});
+
+it('inputClass keeps the global focus-visible ring and uses high-contrast focus border', () => {
+  expect(inputClass).not.toContain('outline-none');
+  expect(inputClass).toContain('focus:border-amber-400');
+});
+
+it('tabPanelProps applies focus-visible outline classes and merges optional className', () => {
+  const base = tabPanelProps('stats', 'wrestler');
+  expect(base.className).not.toContain('outline-none');
+  expect(base.className).toContain('focus-visible:outline-2');
+  expect(base.className).toContain('focus-visible:outline-offset-2');
+  expect(base.className).toContain('focus-visible:outline-amber-400');
+
+  const merged = tabPanelProps('stats', 'wrestler', 'space-y-4');
+  expect(merged.className).toContain('focus-visible:outline-amber-400');
+  expect(merged.className).toContain('space-y-4');
 });

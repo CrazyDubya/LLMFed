@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api, type CustomScenario, type ScenarioInfo } from '../api/client';
 import { blankScenario } from '../utils/scenarioFile';
 import ScenarioWriter from './ScenarioWriter';
+import { cx, inputClass } from './ui';
 
 export type WorldStart =
   | { kind: 'classic' }
@@ -74,7 +75,7 @@ export default function WorldStartPicker({ value, onChange }: WorldStartPickerPr
             value={value.premise}
             maxLength={500}
             onChange={e => onChange({ kind: 'premise', premise: e.target.value })}
-            className="w-full p-3 bg-surface border border-gray-700 rounded text-white text-sm focus:border-amber-500 focus:outline-none h-20 resize-none"
+            className={cx(inputClass, 'py-3 text-sm h-20 resize-none')}
             placeholder="e.g. 1987 territory days"
           />
           <div className="flex flex-wrap gap-1.5 mt-1">
