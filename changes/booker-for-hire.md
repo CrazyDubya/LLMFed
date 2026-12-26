@@ -1,0 +1,1 @@
+- **Booker for hire.** Start without a promotion of your own: a small one hires you, its owner judges you each quarter and can sack you, and then you look for the next job. Do well and bigger promotions come to you.

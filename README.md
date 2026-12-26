@@ -101,6 +101,17 @@ For dev/run commands and project layout, see [AGENTS.md](AGENTS.md).
 - (Optional) PostgreSQL for production deployments
 - (Optional) Ollama or OpenAI API access for LLM features
 
+### Run the game
+
+With Docker, one command starts the server, the web app and the database:
+
+```bash
+docker compose up --build
+```
+
+Then open http://localhost:8091. [docs/HOSTING.md](docs/HOSTING.md) covers running it
+without Docker and putting it where other players can reach it.
+
 ### Installation
 
 1. **Clone the repository**
