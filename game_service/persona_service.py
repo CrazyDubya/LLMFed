@@ -692,30 +692,6 @@ def evolve_gimmick(db: Session, wrestler: GameWrestlerDB, game_date: str,
 # Collision detection
 # ---------------------------------------------------------------------------
 
-def detect_collision_events(db: Session, wrestler: GameWrestlerDB,
-                            game_date: str) -> list:
-    """Detect when real life and kayfabe conflict for a wrestler.
-
-    Returns list of collision dicts: {type, description, severity}.
-    """
-    backstory = db.query(WrestlerBackstoryDB).filter(
-        WrestlerBackstoryDB.wrestler_id == wrestler.id,
-    ).first()
-
-    active_events = db.query(LifeEventDB).filter(
-        LifeEventDB.wrestler_id == wrestler.id,
-        LifeEventDB.is_active,
-        LifeEventDB.severity >= 7,
-    ).all()
-
-    def find_wrestler(wrestler_id):
-        return db.query(GameWrestlerDB).filter(GameWrestlerDB.id == wrestler_id).first()
-
-    return _detect_collisions(
-        wrestler, backstory, active_events, _wrestler_relationships(db, wrestler.id), find_wrestler,
-    )
-
-
 def _wrestler_relationships(db: Session, wrestler_id: str):
     return db.query(WrestlerRelationshipDB).filter(
         (WrestlerRelationshipDB.wrestler1_id == wrestler_id) |
@@ -805,32 +781,3 @@ def _detect_collisions(wrestler, backstory, active_events, relationships, find_w
             })
 
     return collisions
-
-
-# ---------------------------------------------------------------------------
-# Migration
-# ---------------------------------------------------------------------------
-
-def migrate_existing_wrestlers(db: Session, world_id: str):
-    """Populate backstory and gimmick for wrestlers that don't have them."""
-    wrestlers = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.world_id == world_id,
-        GameWrestlerDB.is_active,
-    ).all()
-
-    count = 0
-    for wrestler in wrestlers:
-        backstory = db.query(WrestlerBackstoryDB).filter(
-            WrestlerBackstoryDB.wrestler_id == wrestler.id,
-        ).first()
-        if not backstory:
-            generate_backstory(db, wrestler)
-            count += 1
-
-        gimmick = get_active_gimmick(db, wrestler.id)
-        if not gimmick:
-            generate_initial_gimmick(db, wrestler, "migration")
-
-    db.flush()
-    logger.info("Migrated %d wrestlers with persona data in world %s", count, world_id)
-    return count

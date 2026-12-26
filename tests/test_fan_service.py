@@ -16,7 +16,6 @@ from game_service.fan_service import (
     FanBase,
     create_initial_fan_base,
     process_show_impact,
-    predict_attendance,
 )
 from game_service.show_service import book_promo_segment, create_show
 from game_service.show_simulation_service import simulate_show
@@ -304,33 +303,3 @@ class TestProcessShowImpact:
             "surprise": 5,
         })
         assert fb.total_population < initial_pop
-
-
-class TestPredictAttendance:
-    def test_weekly_show(self):
-        fb = create_initial_fan_base("f1")
-        result = predict_attendance(fb, 5000, "weekly", 50)
-        assert 0 < result["predicted_attendance"] <= 5000
-        assert result["venue_capacity"] == 5000
-
-    def test_ppv_higher_than_weekly(self):
-        fb = create_initial_fan_base("f1")
-        weekly = predict_attendance(fb, 10000, "weekly", 50)
-        ppv = predict_attendance(fb, 10000, "ppv", 50)
-        assert ppv["predicted_attendance"] > weekly["predicted_attendance"]
-
-    def test_sellout_detection(self):
-        fb = create_initial_fan_base("f1", "national")
-        for seg in fb.segments.values():
-            seg.satisfaction = 95
-            seg.buzz = 90
-        result = predict_attendance(fb, 100, "ppv", 95)
-        assert result["is_sellout"] is True
-
-    def test_minimum_attendance(self):
-        fb = FanBase(federation_id="f1")
-        fb.segments[FanArchetype.LAPSED] = FanSegment(
-            archetype=FanArchetype.LAPSED, population=10, satisfaction=5
-        )
-        result = predict_attendance(fb, 1000, "weekly", 10)
-        assert result["predicted_attendance"] >= 100  # 10% of capacity min

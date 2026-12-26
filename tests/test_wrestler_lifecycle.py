@@ -669,33 +669,6 @@ class TestDevelopmental:
         m = assign_mentor(db, federation, rookie, bad_mentor, "2026-01-01")
         assert m is None
 
-    def test_debut_readiness_check(self, db, world, federation):
-        from game_service.wrestler_lifecycle_service import check_debut_readiness
-        rookie = _make_wrestler(db, world, name="DevRookie", age=21)
-        db.add(WrestlerPushDB(
-            world_id=world.id, federation_id=federation.id,
-            wrestler_id=rookie.id, push_tier="developmental",
-            weeks_at_tier=10,
-        ))
-        stats = db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == rookie.id
-        ).first()
-        stats.psychology = 40
-        db.flush()
-
-        assert check_debut_readiness(db, rookie) is True
-
-    def test_debut_not_ready_too_soon(self, db, world, federation):
-        from game_service.wrestler_lifecycle_service import check_debut_readiness
-        rookie = _make_wrestler(db, world, name="TooNew", age=19)
-        db.add(WrestlerPushDB(
-            world_id=world.id, federation_id=federation.id,
-            wrestler_id=rookie.id, push_tier="developmental",
-            weeks_at_tier=3,  # Only 3 weeks
-        ))
-        db.flush()
-        assert check_debut_readiness(db, rookie) is False
-
     def test_training_with_mentor_bonus(self, db, world, federation):
         from game_service.wrestler_lifecycle_service import training_with_mentor
         veteran = _make_wrestler(db, world, name="MentorVet", age=38)
@@ -807,23 +780,6 @@ class TestLegacy:
         assert inductee is not None
         assert inductee.id == legend.id
         assert legend.is_hall_of_famer is True
-
-    def test_nostalgia_pop(self, db, world):
-        from game_service.wrestler_lifecycle_service import apply_nostalgia_pop
-        w = _make_wrestler(db, world, popularity=50)
-        w.legacy_score = 60
-
-        bonus = apply_nostalgia_pop(w, "2026-06-15", "2026-01-01")
-        assert bonus > 0
-        assert w.popularity > 50
-
-    def test_no_nostalgia_pop_for_short_absence(self, db, world):
-        from game_service.wrestler_lifecycle_service import apply_nostalgia_pop
-        w = _make_wrestler(db, world, popularity=50)
-        w.legacy_score = 60
-
-        bonus = apply_nostalgia_pop(w, "2026-06-15", "2026-06-01")
-        assert bonus == 0
 
 
 # ===========================================================================
