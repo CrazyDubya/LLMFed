@@ -10,7 +10,7 @@ in the world.
 from __future__ import annotations
 
 import random
-from typing import Iterable, Optional, Set
+from typing import Dict, Iterable, List, Optional, Set
 
 from game_service.divisions import FEMALE, MALE, NON_BINARY
 
@@ -61,24 +61,30 @@ def given_names(gender: str) -> tuple:
     return MALE_NAMES
 
 
-def pick(gender: str = MALE, taken: Optional[Set[str]] = None, rnd: random.Random = None) -> str:
-    """A fresh ring name for a wrestler of ``gender``, not already in ``taken`` (which it updates)."""
+def pick(gender: str = MALE, taken: Optional[Set[str]] = None, rnd: random.Random = None,
+         own: Optional[Dict[str, List[str]]] = None) -> str:
+    """A fresh ring name for a wrestler of ``gender``, not already in ``taken`` (which it updates).
+
+    ``own`` is a content pack's names (game_service.content_pack_service), used where it has any.
+    """
     r = rnd or random
     taken = taken if taken is not None else set()
-    firsts = given_names(gender)
+    own = own or {}
+    firsts = own.get({MALE: "male", FEMALE: "female"}.get(gender, "neutral")) or given_names(gender)
+    surnames = own.get("surnames") or SURNAMES
     for _ in range(40):
-        name = f"{r.choice(firsts)} {r.choice(SURNAMES)}"
+        name = f"{r.choice(firsts)} {r.choice(surnames)}"
         if name not in taken:
             taken.add(name)
             return name
     # A crowded world: add a ring moniker in front until the name is new.
     for _ in range(200):
-        name = f"{r.choice(MONIKERS)} {r.choice(firsts)} {r.choice(SURNAMES)}"
+        name = f"{r.choice(MONIKERS)} {r.choice(firsts)} {r.choice(surnames)}"
         if name not in taken:
             taken.add(name)
             return name
     n = 2
-    base = f"{r.choice(firsts)} {r.choice(SURNAMES)}"
+    base = f"{r.choice(firsts)} {r.choice(surnames)}"
     while f"{base} {n}" in taken:
         n += 1
     taken.add(f"{base} {n}")

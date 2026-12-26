@@ -1,4 +1,4 @@
-"""Deals between player promoters in the same world: loans, trades and joint supershows.
+"""Deals between promotions in the same world: loans, trades and joint supershows.
 
 Terms Stephen set (Dec 11):
 
@@ -8,7 +8,8 @@ Terms Stephen set (Dec 11):
   add cash.
 - A joint supershow: each promoter books half the card of one of the host's
   shows, and the gate splits as agreed (50/50 unless they say otherwise).
-- Both promoters must accept. AI-run promotions stay out for now.
+- Both promoters must accept. An AI promotion answers for itself, in character
+  (``ai_deal_service``); at least one side is always run by a player.
 
 A loan works through a stand-in contract at the borrower, for the same salary,
 that ends when the loan does. The home contract waits as ``loaned`` and comes
@@ -21,11 +22,11 @@ wrestler on pays them.
 
 from __future__ import annotations
 
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set
 
 from sqlalchemy.orm import Session
 
-from game_service import league_rules
+from game_service import clause_service, league_rules
 from game_service.inter_federation_service import advance_game_date
 from models.game_models import (
     ChampionshipDB, ContractDB, ContractRenewalDB, GameFederationDB, GameWrestlerDB, MatchParticipantDB,
@@ -75,6 +76,22 @@ def player_federation(db: Session, world_id: str, federation_id: Optional[str]) 
         PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True),
     ).first()
     return fed if runner else None
+
+
+def deal_federation(db: Session, world_id: str, federation_id: Optional[str]) -> Optional[GameFederationDB]:
+    """The federation, if it can take part in deals: run by a player, or an active AI promotion."""
+    fed = player_federation(db, world_id, federation_id)
+    if fed is None and federation_id:
+        fed = db.query(GameFederationDB).filter_by(
+            id=federation_id, world_id=world_id, is_npc=True, is_active=True).first()
+    return fed
+
+
+def ai_partners(db: Session, world_id: str) -> List[GameFederationDB]:
+    """The AI promotions in the world, by name."""
+    return db.query(GameFederationDB).filter(
+        GameFederationDB.world_id == world_id, GameFederationDB.is_active.is_(True), GameFederationDB.is_npc.is_(True),
+    ).order_by(GameFederationDB.name, GameFederationDB.id).all()
 
 
 def partners(db: Session, world_id: str, federation_id: str) -> List[GameFederationDB]:
@@ -181,6 +198,7 @@ def _blockers(db: Session, world_id: str, wrestler_ids: Sequence[str],
         (_in_open_deals(db, world_id, exclude_deal_id), "is already in a deal"),
         (_in_talks(db, world_id, wrestler_ids), "is in contract talks"),
         (_booked_ahead(db, world_id, wrestler_ids), "is booked on a card that hasn't run yet"),
+        (clause_service.no_trade_ids(db, wrestler_ids), "has a no-trade clause"),
     )
     for wrestler_id in wrestler_ids:
         for blocked, reason in checks:
@@ -212,12 +230,12 @@ def _max_loan_weeks(contract: ContractDB, game_date: str) -> int:
 # -----------------------------------------------------------------
 
 def _require_pair(db: Session, world: WorldDB, proposer_id: str, partner_id: str) -> tuple:
-    proposer = player_federation(db, world.id, proposer_id)
-    if proposer is None:
-        raise ValueError("Only a promotion run by a player can make deals.")
-    partner = player_federation(db, world.id, partner_id)
-    if partner is None or partner.id == proposer.id:
-        raise ValueError("Deals are only with another promotion run by a player in this world.")
+    proposer = deal_federation(db, world.id, proposer_id)
+    partner = deal_federation(db, world.id, partner_id)
+    if partner is None or proposer is None or partner.id == proposer.id:
+        raise ValueError("Deals are only between two active promotions in this world.")
+    if proposer.is_npc and partner.is_npc:
+        raise ValueError("One side of a deal must be a promotion run by a player.")
     return proposer, partner
 
 
@@ -265,7 +283,7 @@ def _new_deal(db: Session, world: WorldDB, kind: str, proposer: GameFederationDB
 
 
 def _loan_terms(db: Session, world: WorldDB, proposer: GameFederationDB, partner: GameFederationDB,
-                wrestler_id: str, weeks: int, fee: float, exclude_deal_id: Optional[str] = None) -> dict:
+                wrestler_id: Any, weeks: Any, fee: Any, exclude_deal_id: Optional[str] = None) -> dict:
     if not isinstance(weeks, int) or isinstance(weeks, bool) or not MIN_LOAN_WEEKS <= weeks <= MAX_LOAN_WEEKS:
         raise ValueError(f"A loan runs {MIN_LOAN_WEEKS} to {MAX_LOAN_WEEKS} weeks.")
     fee = _money_in(fee, "loan fee")
@@ -379,7 +397,7 @@ def _host_show(db: Session, world: WorldDB, host: GameFederationDB, show_id: Opt
 
 
 def _supershow_terms(db: Session, world: WorldDB, proposer: GameFederationDB, partner: GameFederationDB,
-                     show_id: Optional[str], guest_share: int, segments_each: int,
+                     show_id: Optional[str], guest_share: Any, segments_each: Any,
                      exclude_deal_id: Optional[str] = None) -> dict:
     for value, low, high, what in (
         (guest_share, MIN_GUEST_SHARE, MAX_GUEST_SHARE, "guest's share of the gate"),
@@ -705,8 +723,8 @@ def end_loan(db: Session, world: WorldDB, deal: PromoterDealDB, game_date: str, 
 # Views
 # -----------------------------------------------------------------
 
-def _wrestler(names: Dict[str, str], wrestler_id: str, salaries: Optional[dict] = None) -> dict:
-    row = {"wrestler_id": wrestler_id, "name": names.get(wrestler_id, "Unknown")}
+def _wrestler(names: Dict[str, str], wrestler_id: Optional[str], salaries: Optional[dict] = None) -> dict:
+    row: Dict[str, Any] = {"wrestler_id": wrestler_id, "name": names.get(wrestler_id or "", "Unknown")}
     if salaries is not None:
         row["salary_weekly"] = salaries.get(wrestler_id)
     return row
@@ -731,6 +749,8 @@ def serialize(db: Session, deal: PromoterDealDB, viewer_federation_id: str) -> d
         "can_withdraw": deal.status == "proposed" and you_proposed,
         "proposed_on": deal.proposed_on, "respond_by": deal.respond_by, "decided_on": deal.decided_on,
         "starts_on": deal.starts_on, "ends_on": deal.ends_on, "outcome": deal.outcome,
+        "said": terms.get("said") if deal.status == "proposed" else None,
+        "with_ai": any(f.is_npc for f in feds.values()),
     }
     if deal.kind == "supershow":
         mine = viewer_federation_id == terms.get("host_federation_id")
@@ -812,8 +832,9 @@ def overview(db: Session, world: WorldDB, federation_id: str) -> dict:
                    "min_guest_share": MIN_GUEST_SHARE, "max_guest_share": MAX_GUEST_SHARE},
         "roster": dealable(db, world, federation_id),
         "shows": upcoming_shows(db, world, federation_id),
-        "partners": [{"federation_id": fed.id, "name": _fed_name(fed), "roster": dealable(db, world, fed.id)}
-                     for fed in partners(db, world.id, federation_id)],
+        "partners": [{"federation_id": fed.id, "name": _fed_name(fed), "is_ai": bool(fed.is_npc),
+                      "roster": dealable(db, world, fed.id)}
+                     for fed in [*partners(db, world.id, federation_id), *ai_partners(db, world.id)]],
         "deals": [serialize(db, deal, federation_id) for deal in deals],
         "waiting_on_you": sum(1 for d in deals if d.status == "proposed" and d.partner_federation_id == federation_id),
     }

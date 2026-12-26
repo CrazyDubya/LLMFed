@@ -21,6 +21,7 @@ from typing import Dict, Iterable, List, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import divisions
 from game_service.lifecycle_constants import (
     INTENT_DENY_MORALE_BASE,
     INTENT_DENY_MORALE_EGO_DIVISOR,
@@ -205,7 +206,7 @@ def _alert_wrestler(db: Session, intent: WrestlerIntentDB, decision: str) -> Non
 
 def _top_title_for(db: Session, world_id: str, federation_id: str,
                    wrestler: GameWrestlerDB) -> Optional[ChampionshipDB]:
-    from game_service import divisions, tag_team_service
+    from game_service import tag_team_service
     team = tag_team_service.active_team_for(db, world_id, wrestler.id, federation_id)
     partner_id = tag_team_service.partner_of(team, wrestler.id) if team else None
     partner = db.get(GameWrestlerDB, partner_id) if partner_id else None
@@ -223,8 +224,7 @@ def _top_title_for(db: Session, world_id: str, federation_id: str,
                 continue
         if not divisions.fits_title(wrestler, title):
             continue
-        if title.weight_class and wrestler.weight_class and title.weight_class != wrestler.weight_class \
-                and title.weight_class not in ("open", "any"):
+        if not divisions.fits_title(wrestler, title):
             continue
         return title
     return None

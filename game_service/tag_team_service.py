@@ -148,6 +148,7 @@ def list_tag_teams(
     fed: GameFederationDB,
     *,
     include_inactive: bool = False,
+    include_suggestions: bool = False,
 ) -> List[Dict[str, Any]]:
     """List tag teams whose members are on this federation's active roster."""
     roster = _roster_ids(db, world.id, fed.id)
@@ -162,11 +163,26 @@ def list_tag_teams(
         q = q.filter(TagTeamDB.is_active.is_(True))
     teams = q.order_by(TagTeamDB.wins.desc(), TagTeamDB.team_chemistry.desc(), TagTeamDB.name).all()
     wrestler_ids = {wid for t in teams for wid in (t.wrestler1_id, t.wrestler2_id)}
-    names = (
-        {w.id: w.name for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(wrestler_ids)).all()}
+    people = (
+        {w.id: w for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(wrestler_ids)).all()}
         if wrestler_ids else {}
     )
-    return [serialize_tag_team(db, t, names) for t in teams]
+    names = {wid: w.name for wid, w in people.items()}
+    if include_suggestions:
+        from game_service import team_name_service
+    out = []
+    for t in teams:
+        row = serialize_tag_team(db, t, names)
+        if include_suggestions:
+            w1, w2 = people.get(t.wrestler1_id), people.get(t.wrestler2_id)
+            row["team_id"] = t.id
+            row["partners"] = [w1.name if w1 else "", w2.name if w2 else ""]
+            row["suggestions"] = (
+                team_name_service.suggest(db, world.id, w1, w2, except_team_id=t.id)
+                if w1 is not None and w2 is not None else []
+            )
+        out.append(row)
+    return out
 
 
 def create_tag_team(

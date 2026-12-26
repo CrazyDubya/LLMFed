@@ -168,7 +168,8 @@ def test_tag_team_crud_and_award_vacate_api(api):
 
     # List tag teams
     listed = as_user(OWNER).get(f"/game/federations/{fid}/tag-teams").json()
-    assert any(t["id"] == team_id for t in listed)
+    teams_list = listed["teams"] if isinstance(listed, dict) else listed
+    assert any(t["id"] == team_id for t in teams_list)
 
     # Update tag team
     upd = as_user(OWNER).patch(f"/game/federations/{fid}/tag-teams/{team_id}", json={

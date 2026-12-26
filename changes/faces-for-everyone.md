@@ -1,0 +1,1 @@
+- **Faces for everyone.** Every wrestler has a drawn portrait made from their build, age, gear colours and face paint. It shows on rosters, their own page, show cards and posters, and it stays theirs if the ring name changes.

@@ -259,6 +259,11 @@ def create_show(db: Session, world_id: str, federation_id: str,
     current_game_date = world.current_game_date if world else None
     resolved_date = game_date if game_date is not None else (current_game_date or "2026-01-01")
     validate_show_date(resolved_date, current_game_date)
+    from game_service import pact_service
+    if show_type != "ppv" and pact_service.is_dark(db, federation_id, resolved_date):
+        raise ValueError("You lost a bet: no weekly TV that week. A pay-per-view can still run.")
+    from game_service import commission_service
+    commission_service.check_booking(db, federation_id, region, show_type, current_game_date)
     show = ShowDB(
         world_id=world_id,
         federation_id=federation_id,
@@ -308,7 +313,8 @@ def create_ppv_show(db: Session, federation: GameFederationDB, event: PPVEventDB
     from game_service.world_service import pick_venue
 
     capacity = event.capacity or 15000
-    venue = event.venue or pick_venue(federation.home_region or "Northeast", capacity)
+    venue = event.venue or pick_venue(
+        federation.home_region or "Northeast", capacity, db.get(WorldDB, event.world_id))
     return create_show(
         db, event.world_id, federation.id, event.name, "ppv",
         venue=venue, capacity=capacity, game_date=event.scheduled_date, ppv_event=event,
@@ -460,12 +466,13 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
     missing = [wid for wid in wrestler_ids if wid not in wrestlers]
     if missing:
         raise ValueError(f"Wrestlers not found in this world: {', '.join(missing)}")
-    from game_service import brand_service, briefcase_service, divisions, incident_service
+    from game_service import brand_service, briefcase_service, divisions, incident_service, stakes_service
     brand_service.check_booking(db, show, wrestler_ids)
+    stakes_service.check_sides(db, world_id, show.game_date, wrestler_ids, teams)
     incident_service.check_booking(db, show.federation_id, wrestler_ids)
     brand_service.check_title(db, show, championship if championship_id else None)
-    briefcase_service.check_booking(db, show, match_type, stipulation, len(wrestler_ids), is_title_match)
     booked = [wrestlers[wid] for wid in wrestler_ids]
+    briefcase_service.check_booking(db, show, match_type, stipulation, booked, is_title_match)
     if match_type == "mixed_tag":
         # A gimmick match: men and women share the ring even in a world that
         # keeps the divisions apart, as long as each team is a man and a woman.
@@ -558,13 +565,16 @@ def book_promo_segment(db: Session, show_id: str,
 def book_angle_segment(db: Session, show_id: str, kind: str, wrestler_id: str,
                        target_wrestler_id: str | None = None, *, description: str | None = None,
                        position: int | None = None,
-                       booked_by_federation_id: str | None = None) -> ShowSegmentDB:
-    """Book a backstage confrontation, an interview or an attack onto an open card."""
+                       booked_by_federation_id: str | None = None, ends: str | None = None,
+                       partners: list[str] | None = None, against: list[str] | None = None) -> ShowSegmentDB:
+    """Book an angle onto an open card: up to six people where the kind allows a group."""
     from game_service import angle_service, brand_service
     show = _require_editable_card(db, show_id)
     _require_free_segment_position(db, show_id, position)
     angle_service.validate(kind, wrestler_id, target_wrestler_id)
-    ids = {wid for wid in (wrestler_id, target_wrestler_id) if wid}
+    partners, against = list(partners or []), list(against or [])
+    angle_service.check_group(db, kind, wrestler_id, target_wrestler_id, partners, against)
+    ids = {wid for wid in (wrestler_id, target_wrestler_id, *partners, *against) if wid}
     wrestlers = {w.id: w for w in db.query(GameWrestlerDB).filter(
         GameWrestlerDB.world_id == show.world_id, GameWrestlerDB.id.in_(ids),
     )}
@@ -577,7 +587,8 @@ def book_angle_segment(db: Session, show_id: str, kind: str, wrestler_id: str,
         db, show, kind, wrestlers[wrestler_id],
         wrestlers.get(target_wrestler_id) if target_wrestler_id else None,
         position=position, description=description,
-        booked_by_federation_id=booked_by_federation_id,
+        booked_by_federation_id=booked_by_federation_id, ends=ends,
+        partners=[wrestlers[wid] for wid in partners], against=[wrestlers[wid] for wid in against],
     )
 
 
@@ -801,6 +812,18 @@ def _sort_roster_by_style(db: Session, wrestlers: list, booking_style: str) -> l
         return sorted(wrestlers, key=lambda w: w.popularity, reverse=True)
 
 
+def _style_mix(booking_style) -> dict:
+    """The card-mix odds for this booker style (game_service.booker_style_service)."""
+    from game_service import booker_style_service as styles
+    key = styles.style_for(booking_style)
+    if key == styles.SPORTS_ENTERTAINMENT:
+        # Read the module constants at call time so the standard card stays as it was.
+        return {"climax_gimmick_rate": CLIMAX_GIMMICK_RATE, "tag_rate": TAG_TEAM_BOOKING_RATE,
+                "triple_threat_rate": TRIPLE_THREAT_RATE, "stipulation_rate": 0.0,
+                "finish_weights": FINISH_TYPE_WEIGHTS, "midcard_promo": True}
+    return dict(styles.MIX[key])
+
+
 def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     """Auto-generate a match card for an NPC federation show.
 
@@ -824,6 +847,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     # Get booking style from federation personality
     personality = getattr(fed, 'ai_personality', None) or {}
     booking_style = personality.get("booking_style", "default") if isinstance(personality, dict) else "default"
+    style_mix = _style_mix(booking_style)
 
     # Get roster
     contracts = db.query(ContractDB).join(GameWrestlerDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
@@ -849,6 +873,12 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
 
     # Sort by booking style for card placement (best wrestlers in main event)
     wrestlers = _sort_roster_by_style(db, wrestlers, booking_style)
+    if fed.is_npc is False:
+        # Two who refuse to work together stay off the same card until their promoter settles it.
+        from game_service import incident_service
+        wrestlers = incident_service.keep_apart(db, fed.id, wrestlers)
+        if len(wrestlers) < 2:
+            return []
 
     # Championships for potential title matches
     championships = brand_service.titles_for_show(show, db.query(ChampionshipDB).filter(
@@ -869,12 +899,32 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     from game_service import divisions
     mixed = divisions.intergender(db.get(WorldDB, show.world_id))
 
+    # King and Queen of the Ring bouts go on first; the rest of the card is
+    # booked around whoever is in them.
+    crown_segments = []
+    if fed.is_npc:
+        from game_service import crown_service
+        crown_segments = crown_service.book_bouts(db, show)
+    in_bouts = {row[0] for row in db.query(MatchParticipantDB.wrestler_id).filter(
+        MatchParticipantDB.match_id.in_([s.match_id for s in crown_segments]))} if crown_segments else set()
+    if in_bouts:
+        wrestlers = [w for w in wrestlers if w.id not in in_bouts]
+        wrestler_ids = [wid for wid in wrestler_ids if wid not in in_bouts]
+
     # If this is a PPV with planned matches, book those first
     if ppv_event and (ppv_event.planned_main_event or ppv_event.planned_matches):
-        return _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map, booking_style)
+        segments = _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map, booking_style)
+        # The final sits just under the main event.
+        order = [*segments[:-1], *crown_segments, *segments[-1:]]
+        for spot, seg in enumerate(order, 1):
+            seg.position = spot
+        db.flush()
+        segments = order
+        _referees_by_importance(db, show)
+        return segments
 
-    next_position = db.query(ShowSegmentDB).filter(ShowSegmentDB.show_id == show.id).count() + 1
-    segments = []
+    segments = list(crown_segments)
+    next_position = db.query(ShowSegmentDB).filter(ShowSegmentDB.show_id == show.id).count() + 1 - len(segments)
     used = set()
     # Several booking sub-paths below each want a specific card slot (dark
     # match first, tag mid-card, climax storyline as main event, ...), but
@@ -883,7 +933,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
     # let two of them claim the same position. Track an intended priority
     # per segment here instead, and renumber everything in one pass once
     # the whole card is decided (see below, after the regular-match loop).
-    card_priority: dict = {}
+    card_priority: dict = {seg.id: 4_000 for seg in crown_segments}  # high on the card, under the main event
 
     # Storyline-aware booking: feuding wrestlers should face each other
     from models.game_models import StorylineDB, StorylineParticipantDB
@@ -918,7 +968,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                 finish = "pinfall"
                 stipulation = None
                 match_type = "singles"
-                if sl.status == "climax" and random.random() < CLIMAX_GIMMICK_RATE:
+                if sl.status == "climax" and random.random() < style_mix["climax_gimmick_rate"]:
                     gimmick_choice = random.choices(
                         list(GIMMICK_MATCH_CONFIG.keys()),
                         weights=[20, 15, 15, 10, 20, 15, 5], k=1,
@@ -964,7 +1014,6 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
         getattr(s.match, "championship_id", None) for s in segments if getattr(s, "match", None)
     }
     booked_tag = False
-
     # First, try to book an active tag team championship match if one is eligible
     active_tag_champs = [
         c for c in championships
@@ -1040,7 +1089,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
             booked_tag = True
             break
 
-    if not booked_tag and len(tag_teams) >= 2 and random.random() < TAG_TEAM_BOOKING_RATE:
+    if not booked_tag and len(tag_teams) >= 2 and random.random() < style_mix["tag_rate"]:
         t1, t2 = random.sample(tag_teams, 2)
         tag_wrestlers = [t1.wrestler1_id, t1.wrestler2_id, t2.wrestler1_id, t2.wrestler2_id]
         # Ensure no overlap, and that all four may share a match
@@ -1067,6 +1116,18 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
             card_priority[seg.id] = 2  # Midcard
             for wid in tag_wrestlers:
                 used.add(wid)
+            booked_tag = True
+
+    if not booked_tag:
+        # Two players who team up shouldn't wait on a coin toss for a match together.
+        from game_service import player_team_service
+        four = player_team_service.booking_for(db, show, wrestlers, used, mixed)
+        if four:
+            seg = _book_match(db, show, show.world_id, position=next_position + len(segments), wrestler_ids=four,
+                              match_type="tag_team")
+            segments.append(seg)
+            card_priority[seg.id] = 2
+            used.update(four)
             booked_tag = True
 
     # --- Granted wrestler requests (intents) and dark matches ---
@@ -1253,7 +1314,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                     used.add(opp.id)
                 break  # One dark match max
 
-    num_matches = min(len(wrestlers) // 2, len(CARD_POSITIONS))
+    num_matches = min(len(wrestlers) // 2, max(1, len(CARD_POSITIONS) - len(crown_segments)))
     if booked_tag:
         num_matches = max(1, num_matches - 1)  # Already booked one
 
@@ -1283,7 +1344,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
             trio = next(([w1, a, b] for i, a in enumerate(partners) for b in partners[i + 1:]
                          if divisions.can_share_match([w1, a, b], mixed)), None)
         if (not triple_threat_booked and not is_main_event_slot
-                and trio is not None and random.random() < TRIPLE_THREAT_RATE):
+                and trio is not None and random.random() < style_mix["triple_threat_rate"]):
             w1, w2, w3 = trio
             used.add(w1.id)
             used.add(w2.id)
@@ -1341,15 +1402,15 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                 titles_booked.add(candidate.id)
                 break
 
-        # Hardcore booking style adds stipulations and gimmick matches
+        # A chaos booker puts stipulations on the undercard too
         stipulation = None
-        if booking_style == "hardcore" and random.random() < HARDCORE_STIPULATION_RATE:
+        if style_mix["stipulation_rate"] > 0 and random.random() < style_mix["stipulation_rate"]:
             stipulation = random.choice([
                 "No DQ", "Falls Count Anywhere", "Street Fight", "Extreme Rules",
                 "Tables", "Steel Cage", "Ladder",
             ])
 
-        finish = random.choices(FINISH_TYPES, weights=FINISH_TYPE_WEIGHTS, k=1)[0]
+        finish = random.choices(FINISH_TYPES, weights=style_mix["finish_weights"], k=1)[0]
         # Title matches almost always end clean
         if is_title and finish in ("count_out", "disqualification"):
             finish = "pinfall"
@@ -1386,7 +1447,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
 
     # Add a promo segment between matches
     total_segs = len(segments)
-    if total_segs >= 3:
+    if total_segs >= 3 and style_mix["midcard_promo"]:
         promo_pos = total_segs // 2 + 1
         # Make room for the promo rather than colliding with the match
         # already sitting at that position.
@@ -1407,7 +1468,17 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
 
     _npc_angle(db, show, segments, used)
     db.flush()
+    _referees_by_importance(db, show)
     return segments
+
+
+def _referees_by_importance(db: Session, show: ShowDB) -> None:
+    """The AI's best referees work its main event and title matches (game_service.referee_service)."""
+    from game_service import referee_service
+    rows = (db.query(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
+            .filter(ShowSegmentDB.show_id == show.id).order_by(ShowSegmentDB.position).all())
+    if referee_service.assign_by_importance(db, show, rows):
+        db.flush()
 
 
 def _npc_angle(db: Session, show: ShowDB, segments: list, used: set) -> None:
@@ -1435,7 +1506,15 @@ def _npc_angle(db: Session, show: ShowDB, segments: list, used: set) -> None:
         main.position -= 1
         db.flush()
         return
-    angle_service.add_to_card(db, show, kind, a, b, position=position)
+    # A stable doesn't leave its own alone out there.
+    busy = {*used, a.id, b.id}
+    partners = angle_service.company(db, a, busy)
+    against = angle_service.company(db, b, busy | {w.id for w in partners})
+    try:
+        brand_service.check_booking(db, show, {w.id for w in (*partners, *against)})
+    except ValueError:
+        partners = against = []
+    angle_service.add_to_card(db, show, kind, a, b, position=position, partners=partners, against=against)
 
 
 def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map, booking_style):
@@ -1566,6 +1645,7 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
 
     is_crown_jewel = getattr(ppv_event, 'is_crown_jewel', False)
     group = divisions.largest_group(remaining, mixed)
+    ladder = [] if is_crown_jewel else briefcase_service.npc_ladder(db, show, fed, remaining)
     if is_crown_jewel and len(group) >= 6:
         # Crown Jewel battle royal with 6-10 participants
         br_count = min(len(group), 10)
@@ -1586,10 +1666,8 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
         segments.append(seg)
         position += 1
         remaining = [w for w in remaining if w.id not in used]
-    elif len(group) >= briefcase_service.MIN_LADDER_SIZE + 1 and briefcase_service.npc_should_contest(
-            db, show, fed, is_crown_jewel):
+    elif ladder:
         # The year's briefcase ladder match takes the multi-person slot
-        ladder = group[:briefcase_service.NPC_LADDER_SIZE]
         ladder_ids = [w.id for w in ladder]
         used.update(ladder_ids)
         winner = max(ladder, key=lambda w: _calculate_wrestler_score(w, push_map, PUSH_TIERS))

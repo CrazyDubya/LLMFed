@@ -1,13 +1,13 @@
 """Federation tag team CRUD routes."""
 
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_world_read_access, require_world_write_access
+from api_gateway.dependencies import require_federation_read_access, require_world_write_access
 from api_gateway.security import TokenData, get_current_user
 from game_service import tag_team_service
 from models.game_models import GameFederationDB, GameNarrativeLogDB, WorldDB
@@ -34,7 +34,7 @@ def _fed(db: Session, user: TokenData, federation_id: str, *, write: bool) -> tu
     if write:
         require_world_write_access(db, user, fed.world_id, fed.id)
     else:
-        require_world_read_access(db, user, fed.world_id)
+        require_federation_read_access(db, user, fed.world_id, fed.id)
     return db.get(WorldDB, fed.world_id), fed
 
 
@@ -64,10 +64,13 @@ def api_list_tag_teams(
     include_inactive: bool = Query(default=False),
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
-) -> List[Dict[str, Any]]:
-    """List tag teams on a federation's roster."""
+) -> Dict[str, Any]:
+    """List tag teams on a federation's roster, including name suggestions."""
     world, fed = _fed(db, current_user, federation_id, write=False)
-    return tag_team_service.list_tag_teams(db, world, fed, include_inactive=include_inactive)
+    teams = tag_team_service.list_tag_teams(
+        db, world, fed, include_inactive=include_inactive, include_suggestions=True,
+    )
+    return {"federation_id": fed.id, "teams": teams}
 
 
 @router.post("/federations/{federation_id}/tag-teams")

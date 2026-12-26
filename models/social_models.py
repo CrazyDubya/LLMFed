@@ -47,6 +47,11 @@ class ChampionshipDB(Base):
     current_reign_start = Column(String(10), nullable=True)
     defenses = Column(Integer, default=0)
     is_active = Column(Boolean, default=True)
+    # Title unification and splits (game_service.unification_service): no foreign keys, ids only.
+    unified_into_id = Column(String, nullable=True)
+    parent_id = Column(String, nullable=True)
+    # Set while a promoter has retired the title (game_service.title_retirement_service); cleared on revival.
+    retired_on = Column(String(10), nullable=True)
     created_at = Column(DateTime, default=_utc_now)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
 
@@ -94,6 +99,7 @@ class BriefcaseDB(Base):
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     holder_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False)
+    division = Column(String(10), nullable=True)  # men, women or open; none on a case won before divisions had their own
     championship_id = Column(String, ForeignKey("championships.id"), nullable=True)
     won_match_id = Column(String, ForeignKey("matches.id"), nullable=True)
     won_on = Column(String(10), nullable=False)
@@ -300,6 +306,9 @@ class ManagerDB(Base):
     # Popularity & standing
     popularity = Column(Integer, default=30)     # 0-100
     heat = Column(Integer, default=30)           # 0-100, crowd reaction intensity
+
+    # A manager somebody plays: their money, name and clients' cuts (manager_career_service).
+    career = Column(JSON(none_as_null=True), nullable=True)
 
     # Status
     is_active = Column(Boolean, default=True)

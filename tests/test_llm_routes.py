@@ -64,7 +64,8 @@ def test_get_settings_defaults(llm_client):
     response = llm_client.get(URL, headers=llm_client.member)
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["settings"] == {"mode": "off", "daily_budget_usd": 1.0, "overrides": {}}
+    assert body["settings"] == {"mode": "off", "daily_budget_usd": 1.0, "overrides": {},
+                                "big_nights": "yours", "big_night_share": 0.3}
     assert body["modes"] == ["off", "key_moments", "full"]
     assert "promo" in body["key_moment_features"]
     assert body["server_enabled"] is False
@@ -83,6 +84,7 @@ def test_member_can_update_and_partial_updates_keep_fields(llm_client):
     assert response.status_code == 200, response.text
     assert response.json()["settings"] == {
         "mode": "key_moments", "daily_budget_usd": 2.5, "overrides": {"social": True},
+        "big_nights": "yours", "big_night_share": 0.3,
     }
     response = llm_client.put(URL, headers=llm_client.member, json={"mode": "full"})
     assert response.json()["settings"]["daily_budget_usd"] == 2.5
