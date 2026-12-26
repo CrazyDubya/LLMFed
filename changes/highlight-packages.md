@@ -1,0 +1,1 @@
+- **Highlight packages**: every Sunday the week's five best spots (finishers and big moments, botches left out) are posted on the social feed as clips from the wrestlers who hit them. Each featured wrestler gains a popularity point, and their followers get an alert.
