@@ -282,6 +282,7 @@ def test_people_are_unaffected(monkeypatch):
 
 @pytest.mark.parametrize("method,path,ok", [
     ("GET", "/game/bot/me", True),
+    ("GET", "/game/bot/moves", True),
     ("GET", "/game/worlds/W", True),
     ("GET", "/game/worlds/W/free-agents", True),
     ("GET", "/game/worlds/W/wrestlers", True),

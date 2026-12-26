@@ -309,6 +309,7 @@ def _read_patterns(world_id: str, federation_id: Optional[str]) -> List[re.Patte
     w = re.escape(world_id)
     rules = [
         r"/game/bot/me",
+        r"/game/bot/moves",
         rf"/game/worlds/{w}",
         rf"/game/worlds/{w}/(actions|actions/{_ID}|brands|digest|dream-matches|dream-matches/roster"
         rf"|dream-matches/{_ID}|federations|first-month|free-agents|history|league|live|live/{_ID}"
