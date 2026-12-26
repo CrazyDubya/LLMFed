@@ -58,13 +58,14 @@ export const DEAL_KIND_LABELS: Record<PromoterDeal['kind'], string> = {
 };
 
 /**
- * Loans, trades and joint supershows with other human promoters in the world. Shows nothing in a
- * world with no other player promotion. Reloads when `dayKey` changes.
+ * Loans, trades and joint supershows with the other promotions in the world. An AI promotion answers
+ * the moment you send an offer; another player answers when they get to it. Reloads when `dayKey` changes.
  */
 export default function DealsPanel({ federationId, dayKey }: { federationId: string; dayKey?: string | null }) {
   const formId = useId();
   const [data, setData] = useState<FederationDeals | null>(null);
   const [error, setError] = useState('');
+  const [reply, setReply] = useState('');
   const [busy, setBusy] = useState(false);
   const [partnerId, setPartnerId] = useState('');
   const [mode, setMode] = useState<Mode>('lend');
@@ -126,6 +127,7 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
   }
 
   function propose() {
+    setReply('');
     let proposal: DealProposal;
     if (mode === 'supershow') {
       proposal = {
@@ -145,7 +147,13 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
       };
     }
     void run(async () => {
-      await api.proposeDeal(federationId, proposal);
+      const result = await api.proposeDeal(federationId, proposal);
+      const name = partner?.name ?? 'They';
+      setReply(!result.with_ai ? ''
+        : result.status === 'proposed' && !result.you_proposed
+          ? `${name} made you a counter-offer: "${result.said ?? ''}"`
+          : result.outcome ? `${name}: ${result.outcome}` : '');
+      if (result.status === 'declined') return;
       setWrestlerId('');
       setShowId('');
       setGive([]);
@@ -168,14 +176,15 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
         : !!wrestlerId && weeks <= maxWeeks);
 
   return (
-    <section aria-label="Deals with other promoters" className="bg-panel rounded-lg border border-gray-800 p-4 mb-4">
-      <h2 className="font-semibold text-white">Deals with other promoters</h2>
+    <section aria-label="Deals with other promotions" className="bg-panel rounded-lg border border-gray-800 p-4 mb-4">
+      <h2 className="font-semibold text-white">Deals with other promotions</h2>
       <p className="mt-1 text-xs text-gray-500">
         Loan a wrestler for up to {data?.limits.max_loan_weeks ?? 8} weeks, trade wrestlers, or co-promote one of your shows.
-        Nothing happens until the other promoter accepts, and offers lapse after {data?.limits.respond_days ?? 7} days.
-        Champions can&apos;t be dealt.
+        AI promotions answer at once and may bargain. Another player has {data?.limits.respond_days ?? 7} days to
+        answer. Champions can&apos;t be dealt.
       </p>
       {error && <p role="alert" className="mt-3 text-sm text-red-400">{error}</p>}
+      {reply && <p role="status" className="mt-3 text-sm text-amber-200">{reply}</p>}
       {!data && !error && <Skeleton lines={2} className="mt-3" label="Loading deals" />}
 
       {open.length > 0 && (
@@ -192,6 +201,7 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
                       : `Answer by ${deal.respond_by}`}
                 </span>
               </div>
+              {deal.said && <p className="mt-1 italic text-gray-400">&ldquo;{deal.said}&rdquo;</p>}
               <p className="mt-1 text-gray-300">{describeDeal(deal, federationId)}</p>
               {deal.kind === 'supershow' && deal.status === 'active' && deal.supershow && (
                 <Link
@@ -254,7 +264,9 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
               onChange={e => { setPartnerId(e.target.value); setWrestlerId(''); setGet([]); }}
               className="rounded border border-gray-700 bg-black px-2 py-1 text-white"
             >
-              {data.partners.map(p => <option key={p.federation_id} value={p.federation_id}>{p.name}</option>)}
+              {data.partners.map(p => (
+                <option key={p.federation_id} value={p.federation_id}>{p.name}{p.is_ai ? ' (AI)' : ''}</option>
+              ))}
             </select>
             <div role="radiogroup" aria-label="Kind of deal" className="flex gap-3 text-xs text-gray-300">
               {([
@@ -309,7 +321,7 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
               <p className="w-full text-xs text-gray-500">
                 {shows.length === 0
                   ? 'You need an upcoming show at least a day away to host one.'
-                  : 'You host and they book half the card with their own wrestlers. The gate splits after the show runs.'}
+                  : 'You host and they book half the card with their own wrestlers. An AI promotion books its half three days before. The gate splits after the show runs.'}
               </p>
             </div>
           ) : mode !== 'trade' ? (

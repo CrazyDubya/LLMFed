@@ -101,6 +101,11 @@ export default function TalentOffersTab({ market, error, budget, busy, onSubmit,
                       Current salary: {target.salary_weekly == null ? 'private' : `${formatUsdCurrency(target.salary_weekly, TALENT_USD_OPTIONS)}/week`} · Contract ends: {target.contract_end_date ?? 'No fixed date'}
                     </p>
                   )}
+                  {target?.pact_price != null && (
+                    <p className="text-amber-300">
+                      You agreed not to sign {target.federation_name}&apos;s people. Signing them breaks that and costs {formatUsdCurrency(target.pact_price, TALENT_USD_OPTIONS)}.
+                    </p>
+                  )}
                   <p>On acceptance: a 52-week contract paid through regular weekly payroll.</p>
                   {available && kind === 'buyout' && (
                     <p className={affordable ? 'text-gray-300' : 'text-red-300'}>

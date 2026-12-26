@@ -1,0 +1,1 @@
+- **Hot seat.** Two to four players in a shared world can play on one device. Each signs in once, and a cover hides the last player's plans while the device is passed over.

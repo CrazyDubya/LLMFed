@@ -1,0 +1,1 @@
+- **Argue your targets:** early in a quarter you can take a harder version of a board target for double its bonus. Once a quarter you can also trade one target away, and the board makes another one harder in exchange.

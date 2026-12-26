@@ -89,6 +89,13 @@ export default function AudiencePanel({
                       <span className="ml-2 text-xs text-emerald-300">{formatUsdCurrency(impact.merch_revenue)} merch</span>
                     </summary>
                     <div className="border-t border-gray-800 px-3 py-2">
+                      {impact.noticed && (
+                        <p className="mb-2 text-xs text-gray-300">
+                          {impact.noticed.length > 0
+                            ? `The crowd noticed ${impact.noticed.join(', ')}.`
+                            : 'Nothing stood out besides the wrestling. Feuds, surprises and gimmick matches move the crowd.'}
+                        </p>
+                      )}
                       <table className="w-full table-fixed tabular-nums">
                         <thead className="text-xs text-gray-400">
                           <tr>
