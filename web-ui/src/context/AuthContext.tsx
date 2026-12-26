@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
-import { api, ApiError, clearSession, saveSession, SESSION_REFRESHED, type User } from '../api/client';
+import { api, ApiError, clearSession, saveSession, SESSION_EXPIRED, SESSION_REFRESHED, type User } from '../api/client';
 import { endHotSeat } from '../utils/hotSeat';
 
 type Session =
@@ -25,39 +25,61 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return token ? { status: 'checking', token } : { status: 'signedOut', token: null };
   });
 
+  // The API client renews an expired sign-in by itself; the live feed needs the new token too.
+  useEffect(() => {
+    const onRefresh = () => {
+      const token = localStorage.getItem('token');
+      if (token) {
+        setSession(current => (current.status !== 'signedOut' && current.token !== token
+          ? { ...current, token }
+          : current));
+      }
+    };
+    const onExpired = () => {
+      endHotSeat();
+      clearSession();
+      setSession({ status: 'signedOut', token: null });
+    };
+    window.addEventListener(SESSION_REFRESHED, onRefresh);
+    window.addEventListener(SESSION_EXPIRED, onExpired);
+    return () => {
+      window.removeEventListener(SESSION_REFRESHED, onRefresh);
+      window.removeEventListener(SESSION_EXPIRED, onExpired);
+    };
+  }, []);
+
   useEffect(() => {
     if (session.status !== 'checking') return;
-    const { token } = session;
     const controller = new AbortController();
     api.getMe(controller.signal).then(user => {
-      if (!controller.signal.aborted) setSession({ status: 'signedIn', token, user });
+      if (!controller.signal.aborted) {
+        setSession(current => {
+          if (current.status === 'signedOut') return current;
+          const activeToken = localStorage.getItem('token') ?? current.token;
+          return activeToken
+            ? { status: 'signedIn', token: activeToken, user }
+            : { status: 'signedOut', token: null };
+        });
+      }
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
       if (error instanceof ApiError && error.status === 401) {
         clearSession();
         setSession({ status: 'signedOut', token: null });
       } else {
-        setSession({ status: 'unavailable', token });
+        setSession(current => current.status === 'checking'
+          ? { status: 'unavailable', token: current.token }
+          : current);
       }
     });
     return () => controller.abort();
-  }, [session]);
+  }, [session.status]);
 
   const retrySessionCheck = () => {
     setSession(current => current.status === 'unavailable'
       ? { status: 'checking', token: current.token }
       : current);
   };
-
-  // The API client renews an expired sign-in by itself; the live feed needs the new token too.
-  useEffect(() => {
-    const onRefresh = () => {
-      const token = localStorage.getItem('token');
-      if (token) setSession(current => current.status === 'signedIn' ? { ...current, token } : current);
-    };
-    window.addEventListener(SESSION_REFRESHED, onRefresh);
-    return () => window.removeEventListener(SESSION_REFRESHED, onRefresh);
-  }, []);
 
   const signIn = (reply: { access_token: string; refresh_token?: string; user: User }) => {
     saveSession(reply);

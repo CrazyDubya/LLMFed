@@ -3336,21 +3336,35 @@ export class ApiError extends Error {
   }
 }
 
-function getToken(): string | null {
-  return localStorage.getItem('token');
-}
+const AUTH_NO_REFRESH_PATHS = new Set([
+  `${API_BASE}/auth/login`,
+  `${API_BASE}/auth/register`,
+  `${API_BASE}/auth/refresh`,
+]);
 
 /** Fired when a new access token replaces an expired one, so the live feed can reconnect with it. */
 export const SESSION_REFRESHED = 'llmfed:session-refreshed';
 
+/** Fired when a signed-in session cannot be renewed after a 401 and must sign out. */
+export const SESSION_EXPIRED = 'llmfed:session-expired';
+
+function getToken(): string | null {
+  return localStorage.getItem('token');
+}
+
 export function saveSession(session: { access_token: string; refresh_token?: string }): void {
-  localStorage.setItem('token', session.access_token);
-  if (session.refresh_token) localStorage.setItem('refreshToken', session.refresh_token);
+  if (typeof localStorage.setItem === 'function') {
+    localStorage.setItem('token', session.access_token);
+    if (session.refresh_token) localStorage.setItem('refreshToken', session.refresh_token);
+    else if (typeof localStorage.removeItem === 'function') localStorage.removeItem('refreshToken');
+  }
 }
 
 export function clearSession(): void {
-  localStorage.removeItem('token');
-  localStorage.removeItem('refreshToken');
+  if (typeof localStorage.removeItem === 'function') {
+    localStorage.removeItem('token');
+    localStorage.removeItem('refreshToken');
+  }
 }
 
 let refreshing: Promise<boolean> | null = null;
@@ -3366,7 +3380,10 @@ function refreshSession(): Promise<boolean> {
       body: JSON.stringify({ refresh_token: refreshToken }),
     });
     if (!res.ok) {
-      if (res.status === 401) localStorage.removeItem('refreshToken');
+      if (res.status === 401) {
+        clearSession();
+        globalThis.dispatchEvent?.(new Event(SESSION_EXPIRED));
+      }
       return false;
     }
     const renewed = await res.json();
@@ -3391,9 +3408,15 @@ async function signedFetch(path: string, options: RequestInit = {}): Promise<Res
     return fetch(path, { ...options, headers });
   };
   const res = await send();
-  if (res.status !== 401 || !sent || path === `${API_BASE}/auth/login`) return res;
+  if (res.status !== 401 || !sent || AUTH_NO_REFRESH_PATHS.has(path.split('?')[0])) return res;
   // Another call may have renewed the sign-in while this one was on its way.
-  return getToken() !== sent || await refreshSession() ? send() : res;
+  if (getToken() !== sent) return send();
+  if (!localStorage.getItem('refreshToken')) {
+    clearSession();
+    globalThis.dispatchEvent?.(new Event(SESSION_EXPIRED));
+    return res;
+  }
+  return await refreshSession() ? send() : res;
 }
 
 async function requestJson<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -3452,7 +3475,18 @@ export const api = {
       method: 'POST', body: JSON.stringify(data),
     }),
 
+  refreshToken: (refreshToken: string) =>
+    request<{ access_token: string; refresh_token: string; token_type: string }>('/auth/refresh', {
+      method: 'POST', body: JSON.stringify({ refresh_token: refreshToken }),
+    }),
+
   getMe: (signal?: AbortSignal) => request<User>('/auth/me', { signal }),
+
+  generateApiKey: () =>
+    request<{ api_key: string; message: string }>('/auth/api-key', { method: 'POST' }),
+
+  revokeApiKey: () =>
+    request<{ message: string }>('/auth/api-key', { method: 'DELETE' }),
 
   // Worlds
   createNewGame: (data: {
