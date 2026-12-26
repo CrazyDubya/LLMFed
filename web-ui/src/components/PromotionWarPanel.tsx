@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { api, type PromotionWar } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { ColHeader, DataTable, RowHeader, TableBody, TableCell, TableHead } from './ui';
 
 interface PromotionWarPanelProps {
   worldId: string;
@@ -14,6 +15,7 @@ function formatRating(value: number | null | undefined): string {
 
 /** Market share, show ratings and weeks won for every promotion in the world. */
 export default function PromotionWarPanel({ worldId, dayKey }: PromotionWarPanelProps) {
+  const headingId = useId();
   const [war, setWar] = useState<PromotionWar | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,7 +39,7 @@ export default function PromotionWarPanel({ worldId, dayKey }: PromotionWarPanel
   return (
     <div className="bg-inset border border-gray-800 rounded-lg p-4" data-testid="promotion-war-panel">
       <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-semibold text-gray-300">Promotion War</h3>
+        <h3 id={headingId} className="text-sm font-semibold text-gray-300">Promotion War</h3>
         {war?.weeks != null && <span className="text-xs text-gray-500">Last {war.weeks} weeks</span>}
       </div>
 
@@ -46,30 +48,30 @@ export default function PromotionWarPanel({ worldId, dayKey }: PromotionWarPanel
       {war && promotions.length === 0 && <p className="text-xs text-gray-500">No promotions yet.</p>}
 
       {promotions.length > 0 && (
-        <table className="w-full text-xs">
-          <thead>
+        <DataTable aria-labelledby={headingId} className="text-xs">
+          <TableHead>
             <tr className="text-gray-500 text-left">
-              <th className="font-normal pb-1">Promotion</th>
-              <th className="font-normal pb-1 text-right">Share</th>
-              <th className="font-normal pb-1 text-right">Rating</th>
-              <th className="font-normal pb-1 text-right">Weeks won</th>
+              <ColHeader className="font-normal pb-1">Promotion</ColHeader>
+              <ColHeader align="right" className="font-normal pb-1">Share</ColHeader>
+              <ColHeader align="right" className="font-normal pb-1">Rating</ColHeader>
+              <ColHeader align="right" className="font-normal pb-1">Weeks won</ColHeader>
             </tr>
-          </thead>
-          <tbody>
+          </TableHead>
+          <TableBody>
             {promotions.map(p => (
               <tr key={p.federation_id} className={p.is_yours ? 'text-amber-400' : 'text-gray-300'}>
-                <td className="py-0.5 truncate max-w-[9rem]" title={p.name}>
+                <RowHeader className="py-0.5 truncate max-w-[9rem]" title={p.name}>
                   {p.short_name || p.name}
                   {p.is_yours && <span className="text-gray-500"> (you)</span>}
                   {!p.is_yours && p.player_run && <span className="text-gray-500"> (player)</span>}
-                </td>
-                <td className="py-0.5 text-right">{p.market_share.toFixed(1)}%</td>
-                <td className="py-0.5 text-right">{formatRating(p.average_rating)}</td>
-                <td className="py-0.5 text-right">{p.weeks_won}</td>
+                </RowHeader>
+                <TableCell align="right" className="py-0.5">{p.market_share.toFixed(1)}%</TableCell>
+                <TableCell align="right" className="py-0.5">{formatRating(p.average_rating)}</TableCell>
+                <TableCell align="right" className="py-0.5">{p.weeks_won}</TableCell>
               </tr>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </DataTable>
       )}
 
       {headToHead.length > 0 && (

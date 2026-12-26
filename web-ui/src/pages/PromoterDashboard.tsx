@@ -19,7 +19,10 @@ import FollowingPanel from '../components/FollowingPanel';
 import ShowsList from './promoter-tabs/ShowsList';
 import ReignHistory from './promoter-tabs/ReignHistory';
 import AudiencePanel from './promoter-tabs/AudiencePanel';
-import { AlignmentBadge, Boundary, CheckboxList, HeatBar, RoleBadge, Skeleton } from '../components/ui';
+import {
+  AlignmentBadge, Boundary, CheckboxList, ColHeader, DataTable, HeatBar, RoleBadge, RowHeader, Skeleton, TableBody,
+  TableCell, TableHead,
+} from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
 import { TAB_LABELS, tabFromSlug, tabPath, type TabKey } from './promoterScreens';
 import { useLockerRoom } from '../hooks/useLockerRoom';
@@ -347,63 +350,63 @@ export default function PromoterDashboard() {
         {/* ========== ROSTER TAB ========== */}
         {tab === 'roster' && (
           <div role="region" aria-label="Roster" className="bg-panel rounded-lg border border-gray-800 overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-surface">
+            <DataTable aria-label="Roster" className="text-sm">
+              <TableHead className="bg-surface">
                 <tr className="text-gray-400">
-                  <th className="text-left p-3">Name</th>
-                  <th className="text-left p-3">Alignment</th>
-                  <th className="text-left p-3">Faction</th>
-                  <th className="text-left p-3">Manager</th>
-                  <th className="text-center p-3">Popularity</th>
-                  <th className="text-center p-3">Condition</th>
-                  <th className="text-center p-3">Status</th>
+                  <ColHeader className="p-3">Name</ColHeader>
+                  <ColHeader className="p-3">Alignment</ColHeader>
+                  <ColHeader className="p-3">Faction</ColHeader>
+                  <ColHeader className="p-3">Manager</ColHeader>
+                  <ColHeader align="center" className="p-3">Popularity</ColHeader>
+                  <ColHeader align="center" className="p-3">Condition</ColHeader>
+                  <ColHeader align="center" className="p-3">Status</ColHeader>
                 </tr>
-              </thead>
-              <tbody>
+              </TableHead>
+              <TableBody>
                 {roster.map(w => {
                   const faction = stableMemberMap[w.id];
                   const mgr = managerMap[w.id];
                   return (
                     <tr key={w.id} className="border-t border-gray-800 hover:bg-surface/50">
-                      <td className="p-3 text-white">
+                      <RowHeader className="p-3 text-white">
                         <div className="flex items-center gap-2">
                           {w.portrait && <Face who={w.portrait} size={32} />}
                           <div><WrestlerLink id={w.id} name={w.name} /><FormStrip entry={form[w.id]} /></div>
                         </div>
-                      </td>
-                      <td className="p-3"><AlignmentBadge alignment={w.alignment} /></td>
-                      <td className="p-3">
+                      </RowHeader>
+                      <TableCell className="p-3"><AlignmentBadge alignment={w.alignment} /></TableCell>
+                      <TableCell className="p-3">
                         {faction ? (
                           <span className="text-xs text-purple-300">
                             {faction.stableName} <RoleBadge role={faction.role} />
                           </span>
                         ) : <span className="text-xs text-gray-500">--</span>}
-                      </td>
-                      <td className="p-3">
+                      </TableCell>
+                      <TableCell className="p-3">
                         {mgr ? <span className="text-xs text-cyan-300">{mgr}</span> : <span className="text-xs text-gray-500">--</span>}
-                      </td>
-                      <td className="p-3 text-center">
+                      </TableCell>
+                      <TableCell align="center" className="p-3">
                         <div className="w-16 mx-auto bg-gray-800 rounded-full h-2">
                           <div className="bg-amber-500 h-2 rounded-full" style={{ width: `${w.popularity}%` }} />
                         </div>
                         <span className="text-xs text-gray-400">{w.popularity}</span>
-                      </td>
-                      <td className="p-3 text-center">
+                      </TableCell>
+                      <TableCell align="center" className="p-3">
                         <span className={w.condition > 70 ? 'text-green-400' : w.condition > 40 ? 'text-yellow-400' : 'text-red-400'}>
                           {w.condition}%
                         </span>
-                      </td>
-                      <td className="p-3 text-center">
+                      </TableCell>
+                      <TableCell align="center" className="p-3">
                         <InjuryStatus federationId={federationId} wrestler={w} roster={roster} onChanged={loadData} onError={setError} />
-                      </td>
+                      </TableCell>
                     </tr>
                   );
                 })}
                 {roster.length === 0 && (
-                  <tr><td colSpan={7} className="p-8 text-center text-gray-500">No wrestlers on roster. Sign some free agents!</td></tr>
+                  <tr><TableCell colSpan={7} align="center" className="p-8 text-gray-500">No wrestlers on roster. Sign some free agents!</TableCell></tr>
                 )}
-              </tbody>
-            </table>
+              </TableBody>
+            </DataTable>
           </div>
         )}
         {tab === 'roster' && federationId && (
@@ -482,26 +485,26 @@ export default function PromoterDashboard() {
               )}
             </section>
             <div className="bg-panel rounded-lg border border-gray-800 overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-surface">
+              <DataTable aria-label="Free agents" className="text-sm">
+                <TableHead className="bg-surface">
                   <tr className="text-gray-400">
-                    <th className="text-left p-2 sm:p-3">Name</th>
-                    <th className="text-left p-2 sm:p-3">Alignment</th>
-                    <th className="text-center p-2 sm:p-3">Popularity</th>
-                    <th className="hidden text-center p-3 sm:table-cell">Condition</th>
-                    <th className="text-center p-2 sm:p-3">Action</th>
+                    <ColHeader className="p-2 sm:p-3">Name</ColHeader>
+                    <ColHeader className="p-2 sm:p-3">Alignment</ColHeader>
+                    <ColHeader align="center" className="p-2 sm:p-3">Popularity</ColHeader>
+                    <ColHeader align="center" className="hidden p-3 sm:table-cell">Condition</ColHeader>
+                    <ColHeader align="center" className="p-2 sm:p-3">Action</ColHeader>
                   </tr>
-                </thead>
-                <tbody>
+                </TableHead>
+                <TableBody>
                   {freeAgents.map(w => {
                     const starred = starredIds.has(w.id);
                     return (
                       <tr key={w.id} className="border-t border-gray-800 hover:bg-surface/50">
-                        <td className="p-2 text-white sm:p-3"><WrestlerLink id={w.id} name={w.name} /></td>
-                        <td className="p-2 sm:p-3"><AlignmentBadge alignment={w.alignment} /></td>
-                        <td className="p-2 text-center text-gray-300 sm:p-3">{w.popularity}</td>
-                        <td className="hidden p-3 text-center text-gray-300 sm:table-cell">{w.condition}%</td>
-                        <td className="p-2 text-center whitespace-nowrap sm:p-3">
+                        <RowHeader className="p-2 text-white sm:p-3"><WrestlerLink id={w.id} name={w.name} /></RowHeader>
+                        <TableCell className="p-2 sm:p-3"><AlignmentBadge alignment={w.alignment} /></TableCell>
+                        <TableCell align="center" className="p-2 text-gray-300 sm:p-3">{w.popularity}</TableCell>
+                        <TableCell align="center" className="hidden p-3 text-gray-300 sm:table-cell">{w.condition}%</TableCell>
+                        <TableCell align="center" className="p-2 whitespace-nowrap sm:p-3">
                           <button
                             type="button"
                             onClick={() => setProspectStar(w.id, !starred)}
@@ -513,15 +516,15 @@ export default function PromoterDashboard() {
                             {starred ? '★' : '☆'}
                           </button>
                           <button onClick={() => signWrestler(w.id, w.name)} disabled={dayActionPending} className="px-3 py-1 bg-green-700 enabled:hover:bg-green-600 disabled:bg-gray-700 text-white rounded text-xs transition-colors">Sign</button>
-                        </td>
+                        </TableCell>
                       </tr>
                     );
                   })}
                   {freeAgents.length === 0 && (
-                    <tr><td colSpan={5} className="p-8 text-center text-gray-500">No free agents available</td></tr>
+                    <tr><TableCell colSpan={5} align="center" className="p-8 text-gray-500">No free agents available</TableCell></tr>
                   )}
-                </tbody>
-              </table>
+                </TableBody>
+              </DataTable>
             </div>
           </div>
         )}

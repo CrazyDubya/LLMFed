@@ -1,6 +1,9 @@
 import { api } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
-import { AlignmentBadge, CheckboxList, ConfirmButton, HeatBar, RoleBadge } from '../../components/ui';
+import {
+  AlignmentBadge, CheckboxList, ColHeader, ConfirmButton, DataTable, HeatBar, RoleBadge, RowHeader, TableBody,
+  TableCell, TableHead,
+} from '../../components/ui';
 import type { Wrestler } from '../PromoterDashboard';
 
 interface FactionsTabProps {
@@ -166,32 +169,32 @@ export default function FactionsTab({
 
           {expandedStable === s.id && (
             <div className="border-t border-gray-800 p-4">
-              <table className="w-full text-sm">
-                <thead>
+              <DataTable caption={`${s.name} members`} captionHidden className="text-sm">
+                <TableHead>
                   <tr className="text-gray-400 text-xs">
-                    <th className="text-left pb-2">Member</th>
-                    <th className="text-left pb-2">Role</th>
-                    <th className="text-center pb-2">Loyalty</th>
-                    <th className="text-center pb-2">Influence</th>
-                    <th className="text-left pb-2">Joined</th>
+                    <ColHeader className="pb-2">Member</ColHeader>
+                    <ColHeader className="pb-2">Role</ColHeader>
+                    <ColHeader align="center" className="pb-2">Loyalty</ColHeader>
+                    <ColHeader align="center" className="pb-2">Influence</ColHeader>
+                    <ColHeader className="pb-2">Joined</ColHeader>
                   </tr>
-                </thead>
-                <tbody>
+                </TableHead>
+                <TableBody>
                   {(s.members || []).map((m: any) => (
                     <tr key={m.wrestler_id} className="border-t border-gray-800/50">
-                      <td className="py-2 text-white">{m.wrestler_name}</td>
-                      <td className="py-2"><RoleBadge role={m.role} /></td>
-                      <td className="py-2 text-center">
+                      <RowHeader className="py-2 text-white">{m.wrestler_name}</RowHeader>
+                      <TableCell className="py-2"><RoleBadge role={m.role} /></TableCell>
+                      <TableCell align="center" className="py-2">
                         <span className={m.loyalty >= 60 ? 'text-green-400' : m.loyalty >= 30 ? 'text-yellow-400' : 'text-red-400'}>
                           {m.loyalty}
                         </span>
-                      </td>
-                      <td className="py-2 text-center text-gray-300">{m.influence}</td>
-                      <td className="py-2 text-xs text-gray-500">{m.joined_date || '--'}</td>
+                      </TableCell>
+                      <TableCell align="center" className="py-2 text-gray-300">{m.influence}</TableCell>
+                      <TableCell className="py-2 text-xs text-gray-500">{m.joined_date || '--'}</TableCell>
                     </tr>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </DataTable>
               {s.group_finisher_name && (
                 <p className="mt-3 text-xs text-amber-400">Group Finisher: {s.group_finisher_name}</p>
               )}

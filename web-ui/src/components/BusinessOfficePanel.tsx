@@ -3,6 +3,7 @@ import {
   api, type BusinessOffice, type BusinessSponsor, type MedicalLevel, type ProductionLevel, type TicketLevel,
 } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { ColHeader, DataTable, RowHeader, TableBody, TableCell, TableHead } from './ui';
 
 interface BusinessOfficePanelProps {
   federationId: string;
@@ -262,20 +263,32 @@ export default function BusinessOfficePanel({ federationId, dayKey }: BusinessOf
         <h3 id="books-heading" className="text-sm font-semibold text-amber-300">Last week's books</h3>
         {office.last_week ? (
           <>
-            <table className="w-full text-xs text-gray-300">
-              <tbody>
+            <DataTable aria-labelledby="books-heading" className="text-xs text-gray-300">
+              <TableHead className="sr-only">
+                <tr>
+                  <ColHeader>Line item</ColHeader>
+                  <ColHeader align="right">Amount</ColHeader>
+                </tr>
+              </TableHead>
+              <TableBody>
                 {Object.entries(office.last_week.income).map(([k, v]) => (
-                  <tr key={`in-${k}`}><td>{LINE_LABELS[k] ?? k}</td><td className="text-right text-green-400">{signed(v)}</td></tr>
+                  <tr key={`in-${k}`}>
+                    <RowHeader>{LINE_LABELS[k] ?? k}</RowHeader>
+                    <TableCell align="right" className="text-green-400">{signed(v)}</TableCell>
+                  </tr>
                 ))}
                 {Object.entries(office.last_week.costs).filter(([, v]) => v !== 0).map(([k, v]) => (
-                  <tr key={`out-${k}`}><td>{LINE_LABELS[k] ?? k}</td><td className="text-right text-red-400">{signed(-v)}</td></tr>
+                  <tr key={`out-${k}`}>
+                    <RowHeader>{LINE_LABELS[k] ?? k}</RowHeader>
+                    <TableCell align="right" className="text-red-400">{signed(-v)}</TableCell>
+                  </tr>
                 ))}
                 <tr className="border-t border-gray-700 font-semibold">
-                  <td>Net for the week to {office.last_week.date}</td>
-                  <td className={`text-right ${office.last_week.net < 0 ? 'text-red-400' : 'text-green-400'}`}>{signed(office.last_week.net)}</td>
+                  <RowHeader className="font-semibold">Net for the week to {office.last_week.date}</RowHeader>
+                  <TableCell align="right" className={office.last_week.net < 0 ? 'text-red-400' : 'text-green-400'}>{signed(office.last_week.net)}</TableCell>
                 </tr>
-              </tbody>
-            </table>
+              </TableBody>
+            </DataTable>
             {office.last_week.notes.length > 0 && (
               <ul className="text-xs text-gray-400 list-disc pl-4">
                 {office.last_week.notes.map((n, i) => <li key={i}>{n}</li>)}

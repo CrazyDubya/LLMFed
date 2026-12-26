@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
@@ -67,4 +67,44 @@ it('requires the leader and a distinct additional founding member', async () => 
     leader_id: 'blake',
     founding_member_ids: ['blake', 'atlas'],
   }));
+});
+
+it('renders expanded faction members with semantic column and row headers', () => {
+  render(
+    <FactionsTab
+      worldId="world-1"
+      roster={[]}
+      stables={[{
+        id: 's-1',
+        name: 'The Wolfpack',
+        alignment: 'heel',
+        heat: 75,
+        prestige: 60,
+        cohesion: 80,
+        members: [
+          { wrestler_id: 'atlas', wrestler_name: 'Atlas Stone', role: 'leader', loyalty: 85, influence: 90, joined_date: '2026-01-01' },
+          { wrestler_id: 'blake', wrestler_name: 'Blake Mercer', role: 'enforcer', loyalty: 55, influence: 65, joined_date: null },
+        ],
+      }]}
+      stableMemberMap={{}}
+      expandedStable="s-1"
+      setExpandedStable={() => {}}
+      showStableForm={false}
+      setShowStableForm={() => {}}
+      formData={{}}
+      setFormData={() => {}}
+      loadData={async () => {}}
+      dayActionPending={false}
+      dissolveStable={async () => {}}
+      setError={() => {}}
+    />,
+  );
+
+  const table = screen.getByRole('table', { name: 'The Wolfpack members' });
+  const colHeaders = within(table).getAllByRole('columnheader');
+  expect(colHeaders.map(h => h.textContent)).toEqual(['Member', 'Role', 'Loyalty', 'Influence', 'Joined']);
+  expect(colHeaders.every(h => h.getAttribute('scope') === 'col')).toBe(true);
+  const rowHeaders = within(table).getAllByRole('rowheader');
+  expect(rowHeaders.map(h => h.textContent)).toEqual(['Atlas Stone', 'Blake Mercer']);
+  expect(rowHeaders.every(h => h.getAttribute('scope') === 'row')).toBe(true);
 });
