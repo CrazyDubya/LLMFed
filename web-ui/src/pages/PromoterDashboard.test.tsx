@@ -915,7 +915,7 @@ it('signs once and advances one day when Sign is clicked twice while pending', a
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next Day' }).disabled).toBe(true);
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next Week' }).disabled).toBe(true);
   fireEvent.click(screen.getByRole('link', { name: 'Factions (1)' }));
-  fireEvent.click(await screen.findByRole('heading', { name: 'The Wolfpack' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'The Wolfpack' }));
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Dissolve' }).disabled).toBe(true);
   fireEvent.click(screen.getByRole('link', { name: 'Free Agents (1)' }));
 
@@ -996,7 +996,7 @@ it('reports a failed dissolution separately from a successful day advance', asyn
     { id: 'dissolution', status: 'failed', result: { error: 'Internal stable error' } },
   ));
   fireEvent.click(screen.getByRole('link', { name: 'Factions (1)' }));
-  fireEvent.click(screen.getByRole('heading', { name: 'The Wolfpack' }));
+  fireEvent.click(screen.getByRole('button', { name: 'The Wolfpack' }));
   fireEvent.click(screen.getByRole('button', { name: 'Dissolve' }));
   const confirmRow = screen.getByRole('group', { name: 'Confirm' });
   expect(confirmRow.textContent).toContain("Dissolve The Wolfpack? This can't be undone.");
