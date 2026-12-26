@@ -64,6 +64,44 @@ const cases = [
     request: () => api.stopScheduler(),
     response: { running: false },
   },
+  {
+    path: '/game/managers/mgr-1/promo?client_wrestler_id=w-1',
+    method: 'POST',
+    request: () => api.generateManagerPromo('mgr-1', 'w-1'),
+    response: { content: 'My client dominates!', quality_rating: 4.5, heat_generated: 42 },
+  },
+  {
+    path: '/game/managers/mgr-1/promo?client_wrestler_id=w-1&target_wrestler_id=w-2&promo_type=callout',
+    method: 'POST',
+    request: () => api.generateManagerPromo('mgr-1', 'w-1', 'w-2', 'callout'),
+    response: { content: 'Watch your back!', quality_rating: 4.8, heat_generated: 55 },
+  },
+  {
+    path: '/game/stables/stable-1/members/w-2/role',
+    method: 'PATCH',
+    body: { new_role: 'enforcer' },
+    request: () => api.updateStableMemberRole('stable-1', 'w-2', 'enforcer'),
+    response: { wrestler_id: 'w-2', role: 'enforcer' },
+  },
+  {
+    path: '/game/stables/stable-1',
+    method: 'PATCH',
+    body: {
+      name: 'The Wolfpack',
+      short_name: 'WP',
+      alignment: 'face',
+      catchphrase: 'Howl at the moon',
+      group_finisher_name: 'Pack Attack',
+    },
+    request: () => api.updateStable('stable-1', {
+      name: 'The Wolfpack',
+      short_name: 'WP',
+      alignment: 'face',
+      catchphrase: 'Howl at the moon',
+      group_finisher_name: 'Pack Attack',
+    }),
+    response: { id: 'stable-1', name: 'The Wolfpack' },
+  },
 ];
 
 for (const scenario of cases) {
