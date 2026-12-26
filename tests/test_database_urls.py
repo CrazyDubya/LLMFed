@@ -61,3 +61,45 @@ def test_sqlite_urls_keep_expected_drivers(raw_url):
     assert info["sync_url"] == "sqlite:///./example.db"
     assert info["async_driver"] == "aiosqlite"
     assert info["sync_driver"] == "pysqlite"
+
+
+def test_sqlite_engines_enable_wal_and_busy_timeout(tmp_path):
+    db_file = tmp_path / "pragmas.db"
+    code = """
+import asyncio
+import json
+from sqlalchemy import text
+import agent_service.database as db
+
+with db.sync_engine.connect() as conn:
+    sync_info = {
+        "journal_mode": conn.execute(text("PRAGMA journal_mode")).scalar().lower(),
+        "synchronous": conn.execute(text("PRAGMA synchronous")).scalar(),
+        "busy_timeout": conn.execute(text("PRAGMA busy_timeout")).scalar(),
+    }
+
+async def check_async():
+    async with db.engine.connect() as conn:
+        jm = (await conn.execute(text("PRAGMA journal_mode"))).scalar().lower()
+        syn = (await conn.execute(text("PRAGMA synchronous"))).scalar()
+        bt = (await conn.execute(text("PRAGMA busy_timeout"))).scalar()
+    await db.engine.dispose()
+    return {"journal_mode": jm, "synchronous": syn, "busy_timeout": bt}
+
+async_info = asyncio.run(check_async())
+db.sync_engine.dispose()
+print(json.dumps({"sync": sync_info, "async": async_info}))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=ROOT,
+        env={**os.environ, "DATABASE_URL": f"sqlite:///{db_file}"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    info = json.loads(result.stdout)
+    for key in ("sync", "async"):
+        assert info[key]["journal_mode"] == "wal"
+        assert info[key]["synchronous"] == 1  # NORMAL
+        assert info[key]["busy_timeout"] == 30000

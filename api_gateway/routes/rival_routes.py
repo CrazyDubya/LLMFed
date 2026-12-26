@@ -81,7 +81,44 @@ def api_rival_talk(world_id: str, rival_id: str, body: TalkRequest,
                    current_user: TokenData = Depends(get_current_user),
                    db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
     world, fed = _mine(db, current_user, world_id)
-    return _act(db, world, fed, lambda: rivals.talk(db, world, fed, rival_id, body.approach, body.words))
+    with get_world_lock(world.id):
+        try:
+            # Ensure rival promoters exist in a short committed transaction before any LLM call.
+            if rivals.promoter(db, rival_id) is None:
+                db.rollback()
+                locked = lock_world_for_tick(db, world_id)
+                if locked is None:
+                    raise ValueError("World not found")
+                if rivals.ensure_rivals(db, locked):
+                    db.commit()
+                else:
+                    db.rollback()
+                world = db.get(WorldDB, world_id)
+                if world is None:
+                    raise ValueError("World not found")
+            with llm_policy.world_scope(db, world):
+                plan = rivals.prepare_talk(db, world, fed, rival_id, body.approach, body.words)
+                reply, voiced = rivals._voice(
+                    plan.person, plan.fed, plan.player_fed, body.approach, body.words,
+                    plan.outcome, plan.meaning, plan.grudges,
+                )
+                # End the read snapshot before acquiring lock_world_for_tick in SQLite WAL mode.
+                db.rollback()
+                world = lock_world_for_tick(db, world_id)
+                if world is None:
+                    raise ValueError("World not found")
+                rivals.commit_talk(
+                    db, world, fed, rival_id, body.approach, body.words,
+                    reply=reply, voiced=voiced,
+                )
+        except ValueError as e:
+            db.rollback()
+            text = str(e)
+            raise HTTPException(status_code=404 if "not found" in text.lower() else 409, detail=text)
+        db.commit()
+        result = rivals.view(db, world, fed)
+        db.rollback()
+        return result
 
 
 @router.post("/worlds/{world_id}/rivals/calls/{call_id}/answer")

@@ -133,7 +133,10 @@ def api_next_segment(
 ) -> Dict[str, Any]:
     """Run the next segment; after the last one, the show is over."""
     world, show = _control(db, current_user, world_id, show_id)
-    return _run(db, world, show, lambda: live.step(db, world, show, live.narrative_logger(db, world)))
+    return _run(
+        db, world, show,
+        lambda: live.step(db, world, show, live.narrative_logger(db, world), release_lock_for_llm=True),
+    )
 
 
 @router.post("/worlds/{world_id}/live/{show_id}/audible")

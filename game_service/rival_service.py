@@ -26,6 +26,7 @@ make public news when they happen. Everything rolls from the world seed.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import random
 from datetime import date, timedelta
 from typing import Callable, Dict, List, Optional
@@ -325,8 +326,60 @@ def _decide(db: Session, world: WorldDB, person: RivalPromoterDB, st: RivalStand
     return "challenge_refused", REFUSED_REGARD, "You don't take bait."
 
 
-def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approach: str, words: Optional[str],
-         log_event: Optional[Callable] = None) -> RivalTalkDB:
+@dataclass
+class RivalTalkPlan:
+    """Read-only snapshot of a rival talk's deterministic rules before LLM voicing."""
+    fed: GameFederationDB
+    person: RivalPromoterDB
+    player_fed: GameFederationDB
+    outcome: str
+    change: int
+    meaning: str
+    grudges: List[dict]
+
+
+def prepare_talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str,
+                 approach: str, words: Optional[str]) -> RivalTalkPlan:
+    """Validate preconditions and compute deterministic rival talk outcome without writing to DB."""
+    if approach not in APPROACHES:
+        raise ValueError("Pick one of the talk approaches")
+    if words and len(words.split()) > MAX_WORDS:
+        raise ValueError(f"Keep it under {MAX_WORDS} words")
+    day = world.current_game_date
+    fed, person = _rival(db, world, rival_id)
+    player_fed = db.get(GameFederationDB, player_fed_id)
+    ready = next_talk_date(db, rival_id, player_fed_id)
+    if ready and ready > day:
+        raise ValueError(f"{person.name} won't take another call until {ready}")
+    st = db.query(RivalStandingDB).filter_by(
+        rival_federation_id=rival_id, player_federation_id=player_fed_id,
+    ).first()
+    if st is None:
+        st = RivalStandingDB(
+            world_id=world.id, rival_federation_id=rival_id,
+            player_federation_id=player_fed_id, regard=0, grudges=[],
+        )
+    with rng.seeded(rng.world_seed(world), f"rival_talk:{day}:{stable_key(rival_id)}:{stable_key(player_fed_id)}", world.id):
+        outcome, change, meaning = _decide(db, world, person, st, approach, day, player_fed)
+    grudges = list(st.grudges or [])
+    if outcome in ("insulted", "fired_back"):
+        grudges = (grudges + [{"date": day, "reason": "talked trash about us", "weight": abs(change)}])[-MAX_GRUDGES:]
+    elif outcome == "forgave":
+        grudges = grudges[:-1]
+    return RivalTalkPlan(
+        fed=fed,
+        person=person,
+        player_fed=player_fed,
+        outcome=outcome,
+        change=change,
+        meaning=meaning,
+        grudges=grudges,
+    )
+
+
+def commit_talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approach: str,
+                words: Optional[str], *, reply: str, voiced: bool) -> RivalTalkDB:
+    """Re-verify rival cooldown/standing under lock_world_for_tick, apply updates, and persist the talk."""
     if approach not in APPROACHES:
         raise ValueError("Pick one of the talk approaches")
     if words and len(words.split()) > MAX_WORDS:
@@ -339,7 +392,7 @@ def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approac
         raise ValueError(f"{person.name} won't take another call until {ready}")
     st = _standing(db, rival_id, player_fed_id)
     with rng.seeded(rng.world_seed(world), f"rival_talk:{day}:{stable_key(rival_id)}:{stable_key(player_fed_id)}", world.id):
-        outcome, change, meaning = _decide(db, world, person, st, approach, day, player_fed)
+        outcome, change, _meaning = _decide(db, world, person, st, approach, day, player_fed)
         st.regard = _clamp(st.regard + change)
         if outcome in ("insulted", "fired_back"):
             _grudge(st, day, "talked trash about us", abs(change))
@@ -350,15 +403,24 @@ def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approac
             st.grudges = list(st.grudges or [])[:-1]
         elif outcome == "challenge_taken":
             _schedule_ai_invasion(db, world, fed, player_fed, day, "challenge")
-        # Direct service callers must obey the world policy too. Same-world scopes nest safely.
-        with llm_policy.world_scope(db, world):
-            reply, voiced = _voice(person, fed, player_fed, approach, words, outcome, meaning, list(st.grudges or []))
     row = RivalTalkDB(world_id=world.id, rival_federation_id=rival_id, player_federation_id=player_fed_id,
                       game_date=day, approach=approach, words=(words or None), outcome=outcome,
                       regard_change=change, reply=reply, voiced_by_ai=voiced)
     db.add(row)
     db.flush()
     return row
+
+
+def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approach: str, words: Optional[str],
+         log_event: Optional[Callable] = None) -> RivalTalkDB:
+    plan = prepare_talk(db, world, player_fed_id, rival_id, approach, words)
+    # Direct service callers must obey the world policy too. Same-world scopes nest safely.
+    with llm_policy.world_scope(db, world):
+        reply, voiced = _voice(
+            plan.person, plan.fed, plan.player_fed, approach, words,
+            plan.outcome, plan.meaning, plan.grudges,
+        )
+    return commit_talk(db, world, player_fed_id, rival_id, approach, words, reply=reply, voiced=voiced)
 
 
 # --- invasions -----------------------------------------------------------------------------------------------

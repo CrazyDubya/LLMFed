@@ -630,7 +630,9 @@ class TestWorldTicker:
         assert world.current_tick == 7
         assert len(result["day_results"]) == 7
 
-    def test_failed_multi_day_tick_does_not_commit_earlier_days(self, db_session, world_with_player, monkeypatch):
+    def test_failed_multi_day_tick_commits_earlier_days_and_rolls_back_failed_day(
+        self, db_session, world_with_player, monkeypatch
+    ):
         world, _ = world_with_player
         world_id = world.id
         ticker = WorldTicker(db_session, world_id)
@@ -646,8 +648,9 @@ class TestWorldTicker:
             ticker.tick(7)
 
         db_session.rollback()
-        assert db_session.get(WorldDB, world_id).current_game_date == "2026-01-01"
-        assert db_session.get(WorldDB, world_id).current_tick == 0
+        # Each completed day commits separately; only the failing second day rolls back.
+        assert db_session.get(WorldDB, world_id).current_game_date == "2026-01-02"
+        assert db_session.get(WorldDB, world_id).current_tick == 1
 
     def test_tick_processes_player_actions(self, db_session, world_with_player):
         world, player = world_with_player
