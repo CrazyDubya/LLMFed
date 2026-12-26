@@ -317,6 +317,10 @@ def test_people_are_unaffected(monkeypatch):
     ("PATCH", "/worlds/W/federations/OTHER/ppv-calendar/P", False),
     ("PUT", "/game/worlds/W/league-clock", False),
     ("PUT", "/game/worlds/W/bot-settings", False),
+    ("PUT", "/game/federations/F/commentary-team", True),
+    ("PUT", "/game/federations/OTHER/commentary-team", False),
+    ("PUT", "/game/wrestlers/WR/persona", True),
+    ("PATCH", "/game/wrestlers/WR/career/memories/M", True),
 ])
 def test_token_scope(method, path, ok):
     assert bots.allowed(method, path, "W", "F") is ok
