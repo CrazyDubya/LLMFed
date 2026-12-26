@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
-import { api, ApiError, subscribeAuthEvents, type User } from '../api/client';
+import { api, ApiError, clearSession, saveSession, SESSION_EXPIRED, SESSION_REFRESHED, type User } from '../api/client';
+import { endHotSeat } from '../utils/hotSeat';
 
 type Session =
   | { status: 'signedOut'; token: null }
@@ -10,7 +11,7 @@ interface AuthContextType {
   user: User | null;
   token: string | null;
   login: (username: string, password: string) => Promise<void>;
-  register: (email: string, username: string, password: string) => Promise<void>;
+  register: (email: string, username: string, password: string, signupCode?: string) => Promise<void>;
   logout: () => void;
   sessionStatus: Session['status'];
   retrySessionCheck: () => void;
@@ -24,19 +25,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return token ? { status: 'checking', token } : { status: 'signedOut', token: null };
   });
 
-  useEffect(() => subscribeAuthEvents({
-    onTokensRefreshed: ({ access_token }) => {
-      setSession(current => {
-        if (current.status === 'signedOut' || current.token === access_token) return current;
-        return { ...current, token: access_token };
-      });
-    },
-    onAuthFailure: () => {
-      localStorage.removeItem('token');
-      localStorage.removeItem('refresh_token');
+  // The API client renews an expired sign-in by itself; the live feed needs the new token too.
+  useEffect(() => {
+    const onRefresh = () => {
+      const token = localStorage.getItem('token');
+      if (token) {
+        setSession(current => (current.status !== 'signedOut' && current.token !== token
+          ? { ...current, token }
+          : current));
+      }
+    };
+    const onExpired = () => {
+      endHotSeat();
+      clearSession();
       setSession({ status: 'signedOut', token: null });
-    },
-  }), []);
+    };
+    window.addEventListener(SESSION_REFRESHED, onRefresh);
+    window.addEventListener(SESSION_EXPIRED, onExpired);
+    return () => {
+      window.removeEventListener(SESSION_REFRESHED, onRefresh);
+      window.removeEventListener(SESSION_EXPIRED, onExpired);
+    };
+  }, []);
 
   useEffect(() => {
     if (session.status !== 'checking') return;
@@ -54,8 +64,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
       if (error instanceof ApiError && error.status === 401) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('refresh_token');
+        clearSession();
         setSession({ status: 'signedOut', token: null });
       } else {
         setSession(current => current.status === 'checking'
@@ -72,31 +81,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       : current);
   };
 
-  const signIn = ({
-    access_token: token,
-    refresh_token: refreshToken,
-    user,
-  }: { access_token: string; refresh_token?: string; user: User }) => {
-    localStorage.setItem('token', token);
-    if (refreshToken) {
-      localStorage.setItem('refresh_token', refreshToken);
-    } else {
-      localStorage.removeItem('refresh_token');
-    }
-    setSession({ status: 'signedIn', token, user });
+  const signIn = (reply: { access_token: string; refresh_token?: string; user: User }) => {
+    saveSession(reply);
+    setSession({ status: 'signedIn', token: reply.access_token, user: reply.user });
   };
 
   const login = async (username: string, password: string) => {
     signIn(await api.login({ username, password }));
   };
 
-  const register = async (email: string, username: string, password: string) => {
-    signIn(await api.register({ email, username, password }));
+  const register = async (email: string, username: string, password: string, signupCode?: string) => {
+    signIn(await api.register({ email, username, password, ...(signupCode && { signup_code: signupCode }) }));
   };
 
   const logout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('refresh_token');
+    endHotSeat();
+    clearSession();
     setSession({ status: 'signedOut', token: null });
   };
 

@@ -26,7 +26,7 @@ function stubSetupApp(routes: Record<string, Handler> = {}) {
   }));
   vi.stubGlobal('WebSocket', class { close() {} });
   localStorage.setItem('token', 'test-token');
-  localStorage.setItem('refresh_token', 'test-refresh');
+  localStorage.setItem('refreshToken', 'test-refresh');
   window.history.replaceState(null, '', '/setup');
   return calls;
 }
@@ -136,18 +136,18 @@ it('persists refresh_token on login, clears both tokens on logout, and rotates o
 
   // 1. Start with an expired access token + valid refresh token -> stays signed in after rotation.
   localStorage.setItem('token', 'expired-access');
-  localStorage.setItem('refresh_token', 'refresh-0');
+  localStorage.setItem('refreshToken', 'refresh-0');
 
   render(<App />);
   expect(await screen.findByText('promoter_demo')).toBeDefined();
   expect(meCalls).toBe(2);
   expect(localStorage.getItem('token')).toBe('rotated-access');
-  expect(localStorage.getItem('refresh_token')).toBe('rotated-refresh');
+  expect(localStorage.getItem('refreshToken')).toBe('rotated-refresh');
 
   // 2. Logout clears both tokens.
   fireEvent.click(screen.getByRole('button', { name: 'Logout' }));
   expect(localStorage.getItem('token')).toBeNull();
-  expect(localStorage.getItem('refresh_token')).toBeNull();
+  expect(localStorage.getItem('refreshToken')).toBeNull();
 
   // 3. Logging in stores both access and refresh tokens.
   fireEvent.change(await screen.findByPlaceholderText(/username/i), { target: { value: 'promoter_demo' } });
@@ -156,5 +156,5 @@ it('persists refresh_token on login, clears both tokens on logout, and rotates o
 
   expect(await screen.findByText('promoter_demo')).toBeDefined();
   expect(localStorage.getItem('token')).toBe('access-1');
-  expect(localStorage.getItem('refresh_token')).toBe('refresh-1');
+  expect(localStorage.getItem('refreshToken')).toBe('refresh-1');
 });
