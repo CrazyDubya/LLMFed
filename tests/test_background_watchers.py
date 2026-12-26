@@ -5,6 +5,7 @@ import pytest
 
 from game_service import auto_scheduler
 from game_service import background_worker
+from game_service import chat_channel_service
 from game_service import league_clock_watcher as clock
 from game_service import notification_watcher as alerts
 
@@ -104,8 +105,9 @@ def test_alert_step_writes_reminders_then_sends_push(monkeypatch):
     monkeypatch.setattr(notification_service, "deadline_reminders", lambda db: order.append("remind") or 2)
     monkeypatch.setattr(notification_service, "deliver_pending",
                         lambda db: order.append("push") or {"sent": 1, "none": 0, "off": 0, "failed": 0})
-    assert alerts.run_once() == {"reminders": 2, "sent": 1, "none": 0, "off": 0, "failed": 0}
-    assert order == ["remind", "commit", "push", "commit"]
+    monkeypatch.setattr(chat_channel_service, "deliver_pending", lambda db: order.append("chat") or 1)
+    assert alerts.run_once() == {"reminders": 2, "sent": 1, "none": 0, "off": 0, "failed": 0, "chats": 1}
+    assert order == ["remind", "commit", "push", "commit", "chat", "commit"]
 
 
 def test_clock_check_runs_due_worlds_in_its_own_session(monkeypatch):

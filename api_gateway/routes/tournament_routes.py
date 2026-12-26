@@ -10,9 +10,9 @@ from sqlalchemy.orm.exc import StaleDataError
 from agent_service.database import get_db_sync
 from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import TokenData, get_current_user
-from game_service import promoter_tournament_service as tournaments
+from game_service import crown_service, promoter_tournament_service as tournaments
 from game_service.tournament_service import TournamentFormat
-from models.game_models import GameFederationDB
+from models.game_models import GameFederationDB, WorldDB
 
 
 router = APIRouter(prefix="/game/worlds/{world_id}/federations/{federation_id}/tournaments", tags=["game-tournaments"])
@@ -48,6 +48,37 @@ def list_tournaments(
 ) -> list[dict]:
     _require_federation(db, world_id, federation_id)
     return tournaments.list_tournaments(db, world_id, federation_id, limit, offset)
+
+
+class CrownStart(BaseModel):
+    gender: Literal["male", "female"]
+
+
+@router.get("/crowns")
+def crowns(
+    world_id: str, federation_id: str,
+    _user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
+) -> dict:
+    """King and Queen of the Ring for this promotion: whether it's the season, and each bracket."""
+    _require_federation(db, world_id, federation_id)
+    return crown_service.view(db, db.get(WorldDB, world_id), federation_id)
+
+
+@router.post("/crowns", status_code=201)
+def start_crown(
+    world_id: str, federation_id: str, data: CrownStart,
+    user: TokenData = Depends(get_current_user), db: Session = Depends(get_db_sync),
+) -> dict:
+    """Seed this year's bracket for one division from the promotion's biggest names."""
+    _require_federation(db, world_id, federation_id)
+    require_world_write_access(db, user, world_id, federation_id)
+    try:
+        tournament = crown_service.start(db, db.get(WorldDB, world_id), federation_id, data.gender)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    view = tournaments.tournament_view(db, tournament)
+    db.commit()
+    return view
 
 
 @router.get("/{tournament_id}")

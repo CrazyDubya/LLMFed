@@ -29,6 +29,7 @@ MAX_PPV_DAYS = 60
 
 RUNNING, DONE, STOPPED, FAILED = "running", "done", "stopped", "failed"
 UNTIL_NEXT_PPV = "next_ppv"
+UNTIL_SEASON = "season"
 
 
 class AdvanceBusy(Exception):
@@ -51,6 +52,8 @@ class AdvanceJob:
     start_date: str
     until: Optional[str] = None
     ppv_name: Optional[str] = None
+    skip_id: Optional[str] = None  # set when the days belong to a stretch of skipped seasons
+    note: Optional[str] = None  # why it stopped, for everyone in the world
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     days_done: int = 0
     status: str = RUNNING
@@ -75,6 +78,8 @@ class AdvanceJob:
             "days_done": self.days_done,
             "until": self.until,
             "ppv_name": self.ppv_name,
+            "skip_id": self.skip_id,
+            "note": self.note,
             "start_date": self.start_date,
             "target_date": self.target_date,
             "game_date": self.game_date or self.start_date,
@@ -141,12 +146,12 @@ def days_to_next_ppv(db: Session, federation_id: Optional[str], current_date: st
 
 
 def start(world_id: str, user_id: str, days: int, start_date: str,
-          until: Optional[str] = None, ppv_name: Optional[str] = None) -> AdvanceJob:
+          until: Optional[str] = None, ppv_name: Optional[str] = None, skip_id: Optional[str] = None) -> AdvanceJob:
     """Claim the world for a new job. Raises AdvanceBusy if one is running."""
     if until is None and not 1 <= days <= MAX_DAYS:
         raise AdvanceRefused(f"days must be 1-{MAX_DAYS}")
     job = AdvanceJob(world_id=world_id, started_by=user_id, days_total=days,
-                     start_date=start_date, until=until, ppv_name=ppv_name)
+                     start_date=start_date, until=until, ppv_name=ppv_name, skip_id=skip_id)
     with _guard:
         if world_id in _running:
             raise AdvanceBusy("The world is already advancing.")

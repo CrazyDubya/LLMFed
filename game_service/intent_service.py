@@ -21,6 +21,7 @@ from typing import Dict, Iterable, List, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import divisions
 from game_service.lifecycle_constants import (
     INTENT_DENY_MORALE_BASE,
     INTENT_DENY_MORALE_EGO_DIVISOR,
@@ -214,8 +215,7 @@ def _top_title_for(db: Session, world_id: str, federation_id: str,
     for title in titles:
         if title.current_holder_id == wrestler.id:
             continue
-        if title.weight_class and wrestler.weight_class and title.weight_class != wrestler.weight_class \
-                and title.weight_class not in ("open", "any"):
+        if not divisions.fits_title(wrestler, title):
             continue
         return title
     return None
