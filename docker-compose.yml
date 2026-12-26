@@ -1,18 +1,26 @@
-version: "3.9"
-
+# `docker compose up` runs the whole game (server, web app and database) at
+# http://localhost:8091. docs/HOSTING.md covers putting it on the internet.
 services:
   api:
     build: .
     ports:
       - "8091:8091"
+    # Anything else from .env.example, such as an AI provider's key, can go in .env
+    env_file:
+      - path: .env
+        required: false
     environment:
       DATABASE_URL: "postgresql+asyncpg://llmfed:${POSTGRES_PASSWORD:-changeme}@db:5432/llmfed"
       OPENAI_MODEL: "${OPENAI_MODEL:-long-gemma}"
       OPENAI_API_BASE: "${OPENAI_API_BASE:-http://ollama:11434/v1}"
       OPENAI_API_KEY: "${OPENAI_API_KEY:-ollama}"
+      ENV: "${ENV:-development}"
       JWT_SECRET_KEY: "${JWT_SECRET_KEY:-dev-secret-key-change-in-production}"
+      LLMFED_SIGNUP_CODE: "${LLMFED_SIGNUP_CODE:-}"
       LOG_LEVEL: "${LOG_LEVEL:-INFO}"
-      CORS_ORIGINS: "http://localhost:3000,http://localhost:8091"
+      ALLOWED_HOSTS: "${ALLOWED_HOSTS:-localhost,127.0.0.1}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:3000,http://localhost:8091}"
+      FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-127.0.0.1}"
     depends_on:
       db:
         condition: service_healthy
@@ -32,7 +40,9 @@ services:
       timeout: 5s
       retries: 5
 
+  # Only for AI text from a model on this machine: docker compose --profile local-ai up
   ollama:
+    profiles: ["local-ai"]
     image: ollama/ollama:latest
     ports:
       - "11434:11434"

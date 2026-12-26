@@ -182,7 +182,10 @@ def test_the_story_is_saved_with_the_match(db, monkeypatch):
     a, b = db.query(GameWrestlerDB).join(
         ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
     ).filter(
-        GameWrestlerDB.world_id == world.id, ContractDB.federation_id == fed.id, ContractDB.status == "active",
+        GameWrestlerDB.world_id == world.id,
+        GameWrestlerDB.gender == "male",
+        ContractDB.federation_id == fed.id,
+        ContractDB.status == "active",
     ).limit(2).all()
     segment = book_match(db, show.id, world.id, [a.id, b.id], planned_winner_id=a.id)
     db.commit()
@@ -205,7 +208,10 @@ def test_the_play_by_play_carries_the_story(db, monkeypatch):
     a, b = db.query(GameWrestlerDB).join(
         ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
     ).filter(
-        GameWrestlerDB.world_id == world.id, ContractDB.federation_id == fed.id, ContractDB.status == "active",
+        GameWrestlerDB.world_id == world.id,
+        GameWrestlerDB.gender == "male",
+        ContractDB.federation_id == fed.id,
+        ContractDB.status == "active",
     ).limit(2).all()
     segment = book_match(db, show.id, world.id, [a.id, b.id], planned_winner_id=a.id)
     db.commit()

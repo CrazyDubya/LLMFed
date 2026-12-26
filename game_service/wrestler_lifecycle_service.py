@@ -7,6 +7,7 @@ Goals: goal_service.py | Politics: politics_service.py | Data: lifecycle_constan
 
 import logging
 import random
+import re
 from datetime import datetime, timedelta
 from typing import List, Optional, Tuple
 
@@ -19,8 +20,9 @@ from models.game_models import (
     ShowDB, ShowSegmentDB, WrestlerPushDB,
     GameNarrativeLogDB,
     MentorshipDB, CareerHighlightDB, HallOfFameDB,
-    LifeEventDB,
+    LifeEventDB, WorldDB,
 )
+from models.ids import stable_key
 import game_service.lifecycle_constants as LC
 from game_service.ticker_query_helpers import get_active_wrestlers
 
@@ -216,27 +218,17 @@ def update_public_perception(wrestler: GameWrestlerDB) -> str:
 def assign_mentor(db: Session, federation: GameFederationDB,
                   protege: GameWrestlerDB, mentor: GameWrestlerDB,
                   game_date: str) -> Optional[MentorshipDB]:
-    """Assign a veteran mentor to a young wrestler."""
-    mentor_stats = _get_wrestler_stats(db, mentor.id)
-    if not mentor_stats or (mentor_stats.psychology or 0) < LC.MENTOR_MIN_PSYCHOLOGY:
+    """Pair a young wrestler with a veteran who has something to teach them."""
+    from game_service import mentorship_service as mentors
+    stats = _get_wrestler_stats(db, mentor.id)
+    skill = mentors.lesson(stats, _get_wrestler_stats(db, protege.id))
+    if stats is None or skill is None:
         return None
-
-    bonus = ((mentor_stats.psychology or 50) + (mentor_stats.work_ethic or 50)) / LC.MENTOR_BONUS_DIVISOR
-    m = MentorshipDB(
-        world_id=federation.world_id,
-        mentor_id=mentor.id,
-        protege_id=protege.id,
-        federation_id=federation.id,
-        started_date=game_date,
-        skill_focus=mentor.finisher_type or "technical",
-        mentor_bonus=round(bonus, 2),
-    )
-    db.add(m)
-    return m
+    return mentors.make(db, federation, mentor.id, protege.id, game_date, skill, stats)
 
 
 def auto_assign_mentors(db: Session, federation: GameFederationDB, game_date: str):
-    """NPC federation auto-assigns mentors to unmentored rookies."""
+    """NPC federation auto-assigns mentors to unmentored rookies, one mentorship to a rookie."""
     contracts = db.query(ContractDB).filter(
         ContractDB.federation_id == federation.id,
         ContractDB.status == "active",
@@ -254,7 +246,6 @@ def auto_assign_mentors(db: Session, federation: GameFederationDB, game_date: st
     mentored_ids = set(
         m.protege_id for m in db.query(MentorshipDB).filter(
             MentorshipDB.federation_id == federation.id,
-            MentorshipDB.is_active,
         ).all()
     )
     mentoring_ids = set(
@@ -401,8 +392,8 @@ def compute_legacy_score(db: Session, wrestler_id: str) -> int:
     )
 
 
-def hall_of_fame_ceremony(db: Session, world_id: str, game_date: str):
-    """Annual Hall of Fame induction — run on April 1 each game year."""
+def hall_of_fame_eligible(db: Session, world_id: str) -> List[GameWrestlerDB]:
+    """The retired whose careers clear the Hall of Fame's bar and aren't in it yet, biggest legacy first."""
     inducted_ids = set(
         h.wrestler_id for h in db.query(HallOfFameDB).filter(
             HallOfFameDB.world_id == world_id,
@@ -415,20 +406,25 @@ def hall_of_fame_ceremony(db: Session, world_id: str, game_date: str):
         GameWrestlerDB.retirement_date != None,
     ).all()
 
-    best = None
-    best_score = 0
+    out = []
     for w in eligible:
         if w.id in inducted_ids:
             continue
-        score = compute_legacy_score(db, w.id)
-        w.legacy_score = score
-        if score > best_score and score > LC.HOF_MIN_LEGACY:
-            best = w
-            best_score = score
+        w.legacy_score = compute_legacy_score(db, w.id)
+        if w.legacy_score > LC.HOF_MIN_LEGACY:
+            out.append(w)
+    return sorted(out, key=lambda w: (-w.legacy_score, stable_key(w.id)))
 
-    if best:
+
+def hall_of_fame_ceremony(db: Session, world_id: str, game_date: str):
+    """Annual Hall of Fame induction, by ballot, on April 1 each game year."""
+    from game_service import season_service
+    world = db.get(WorldDB, world_id)
+    winner = season_service.decide_ballot(db, world, game_date) if world is not None else None
+    best = db.get(GameWrestlerDB, winner) if winner else None
+    if best and not best.is_hall_of_famer:
+        best_score = best.legacy_score or 0
         best.is_hall_of_famer = True
-        best.legacy_score = best_score
         db.add(HallOfFameDB(
             world_id=world_id,
             wrestler_id=best.id,
@@ -444,6 +440,7 @@ def hall_of_fame_ceremony(db: Session, world_id: str, game_date: str):
             involved_entities=[best.id],
             importance=10,
         ))
+        db.flush()
         return best
     return None
 
@@ -500,11 +497,20 @@ def calculate_body_modifier(attacker_weight: int, defender_weight: int) -> dict:
     return dict(LC.BODY_MOD_NEUTRAL)
 
 
+def specialist_skill(*labels: str | None) -> str | None:
+    """The specialist stat a match works, from its type or its stipulation text."""
+    for label in labels:
+        key = re.sub(r"[^a-z0-9]+", "_", (label or "").lower()).strip("_").removesuffix("_match")
+        if key in LC.STIPULATION_SPECIALIST_MAP:
+            return LC.STIPULATION_SPECIALIST_MAP[key]
+    return None
+
+
 def calculate_stipulation_bonus(stats: WrestlerStatsDB, stipulation: str) -> float:
     """Stipulation specialist bonus multiplier (1.0 - 1.5)."""
     if not stipulation:
         return 1.0
-    attr = LC.STIPULATION_SPECIALIST_MAP.get(stipulation.lower().replace(" ", "_"))
+    attr = specialist_skill(stipulation)
     if not attr:
         return 1.0
     spec = getattr(stats, attr, 0) or 0
@@ -527,8 +533,8 @@ def recover_injury(wrestler: GameWrestlerDB, game_date: str) -> bool:
         from game_service.career_asks import TIME_OFF_RETURN_MORALE
         wrestler.condition = 100
         wrestler.morale = min(100, (wrestler.morale if wrestler.morale is not None else 75) + TIME_OFF_RETURN_MORALE)
-    elif plan == "suspended":
-        # Sat at home: rested, not hurt.
+    elif plan in ("suspended", "left_town"):
+        # Sat at home or worked elsewhere: rested, not hurt.
         wrestler.condition = 100
     else:
         wrestler.condition = 70
@@ -599,11 +605,9 @@ def update_conditioning(db: Session, wrestler: GameWrestlerDB, game_date: str, c
     stats.conditioning_level = cond
 
 
-def grow_specialization(stats: WrestlerStatsDB, stipulation: str):
-    """Increase specialization from working a stipulation match."""
-    if not stipulation:
-        return
-    attr = LC.STIPULATION_SPECIALIST_MAP.get(stipulation.lower().replace(" ", "_"))
+def grow_specialization(stats: WrestlerStatsDB, *labels: str | None):
+    """Increase specialization from working a gimmick match, given its type and stipulation."""
+    attr = specialist_skill(*labels)
     if attr:
         old = getattr(stats, attr, 0) or 0
         setattr(stats, attr, min(LC.MAX_STAT_CAP, old + LC.SPECIALIZATION_GROWTH))
@@ -650,6 +654,10 @@ def tick_persona(db: Session, world_id: str, game_date: str):
                 LifeEventDB.wrestler_id == wrestler.id, LifeEventDB.is_active,
             ).all()
         for event in active_events:
-            persona_service.process_life_event_effects(db, event)
+            persona_service.process_life_event_effects(db, event, game_date)
+        backstory = backstories.get(wrestler.id)
+        if not active_events and backstory is not None and \
+                (backstory.personal_life_stability or 0) < persona_service.SETTLED_STABILITY:
+            backstory.personal_life_stability = (backstory.personal_life_stability or 0) + 1
 
     db.flush()

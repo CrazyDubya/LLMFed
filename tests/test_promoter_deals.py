@@ -91,13 +91,11 @@ def _day(db, date):
 # Who can deal
 # ---------------------------------------------------------------------------
 
-def test_only_player_promotions_can_deal(db):
+def test_who_can_deal(db):
     _wrestler(db, "ace", "home")
-    with pytest.raises(ValueError, match="another promotion run by a player"):
-        deals.propose_loan(db, _w(db), "home", "ai", "ace", 4)
-    with pytest.raises(ValueError, match="run by a player"):
-        deals.propose_loan(db, _w(db), "ai", "home", "ace", 4)
-    with pytest.raises(ValueError, match="another promotion"):
+    with pytest.raises(ValueError, match="two active promotions"):
+        deals.propose_loan(db, _w(db), "home", "nowhere", "ace", 4)
+    with pytest.raises(ValueError, match="two active promotions"):
         deals.propose_loan(db, _w(db), "home", "home", "ace", 4)
     assert [f.id for f in deals.partners(db, "w", "home")] == ["away"]
 
@@ -350,7 +348,7 @@ async def api(tmp_path, monkeypatch):
 def test_both_promoters_must_say_yes(api):
     client, tokens, sessions = api
     overview = client.get("/game/federations/home/deals", headers=tokens["home"]).json()
-    assert [p["federation_id"] for p in overview["partners"]] == ["away"]
+    assert [(p["federation_id"], p["is_ai"]) for p in overview["partners"]] == [("away", False), ("ai", True)]
     assert overview["partners"][0]["roster"][0]["name"] == "Bo"
     assert "salary_weekly" not in overview["partners"][0]["roster"][0]
 
@@ -382,7 +380,7 @@ def test_bad_offers_are_refused(api):
         "kind": "loan", "partner_federation_id": "away", "loan": {"wrestler_id": "ace", "weeks": 9}})
     assert resp.status_code == 422
     resp = client.post("/game/federations/home/deals", headers=tokens["home"], json={
-        "kind": "loan", "partner_federation_id": "ai", "loan": {"wrestler_id": "ace", "weeks": 2}})
+        "kind": "loan", "partner_federation_id": "nowhere", "loan": {"wrestler_id": "ace", "weeks": 2}})
     assert resp.status_code == 409
     resp = client.post("/game/federations/home/deals", headers=tokens["home"], json={
         "kind": "loan", "partner_federation_id": "away"})
@@ -430,8 +428,6 @@ def test_a_supershow_is_on_one_of_the_hosts_upcoming_shows(db):
         deals.propose_supershow(db, _w(db), "home", "away", "big", guest_share=95)
     with pytest.raises(ValueError, match="2 to 6"):
         deals.propose_supershow(db, _w(db), "home", "away", "big", segments_each=1)
-    with pytest.raises(ValueError, match="run by a player"):
-        deals.propose_supershow(db, _w(db), "home", "ai", "big")
     deal = deals.propose_supershow(db, _w(db), "home", "away", "big")
     assert deal.terms["guest_share"] == 50 and deal.terms["segments_each"] == 4
     assert deal.respond_by == "2026-04-08"

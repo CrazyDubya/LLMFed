@@ -38,8 +38,8 @@ def segment_people(db: Session, seg: ShowSegmentDB) -> list[str]:
     if seg.promo_id:
         promo = db.get(PromoDB, seg.promo_id)
         return [w for w in (promo.wrestler_id, promo.target_wrestler_id) if w] if promo else []
-    angle = getattr(seg, "angle", None) or {}
-    return [w for w in (angle.get("wrestler_id"), angle.get("target_wrestler_id")) if w]
+    from game_service.angle_service import cast_ids
+    return cast_ids(getattr(seg, "angle", None))
 
 
 def _label(db: Session, seg: ShowSegmentDB, people: list[str]) -> str:
