@@ -128,7 +128,7 @@ export default function ManagerDashboard() {
     return () => { setWorld(w); setMe(m); };
   }, []);
   const { advancing, advanceDay, onTick, onShowCompleted, onReconnect } = useWrestlerRefresh(worldId, seat, load, setError);
-  const { connected, eventLog } = useWorldSocket(worldId, {
+  const { connected, eventStore } = useWorldSocket(worldId, {
     onTick: (event: WorldEvent) => { if (!event.world_id || event.world_id === worldId) onTick(event); },
     onShowCompleted,
     onReconnect,
@@ -191,7 +191,7 @@ export default function ManagerDashboard() {
               <Prospects worldId={worldId} me={me} busy={waiting} run={run} />
             </>
           )}
-          <Boundary name="live feed"><LiveFeed events={eventLog} connected={connected} /></Boundary>
+          <Boundary name="live feed"><LiveFeed eventStore={eventStore} connected={connected} /></Boundary>
         </div>
 
         <div className="space-y-4">

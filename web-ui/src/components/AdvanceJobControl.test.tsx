@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type AdvanceJob } from '../api/client';
+import { createWorldEventStore } from '../hooks/useWorldSocket';
 import AdvanceJobControl from './AdvanceJobControl';
 
 afterEach(() => {
@@ -50,4 +51,26 @@ it('says why an advance could not start', async () => {
 
   fireEvent.click(screen.getByRole('button', { name: 'To next PPV' }));
   expect((await screen.findByRole('alert')).textContent).toBe('You have no PPV coming up.');
+});
+
+it('subscribes to eventStore, ignores other worlds, and prevents progress regression', async () => {
+  vi.spyOn(api, 'getAdvance').mockResolvedValue(null);
+  const store = createWorldEventStore('w');
+  render(<AdvanceJobControl worldId="w" eventStore={store} />);
+
+  act(() => {
+    store.push('w', { type: 'advance', job: job({ world_id: 'other-world', days_done: 3 }) });
+  });
+  expect(screen.queryByText(/Advancing to Summer Siege/)).toBeNull();
+
+  act(() => {
+    store.push('w', { type: 'advance', job: job({ days_done: 3 }) });
+  });
+  expect(screen.getByText('Advancing to Summer Siege: day 3 of 4')).toBeDefined();
+
+  // Out-of-order older progress must not regress
+  act(() => {
+    store.push('w', { type: 'advance', job: job({ days_done: 1 }) });
+  });
+  expect(screen.getByText('Advancing to Summer Siege: day 3 of 4')).toBeDefined();
 });

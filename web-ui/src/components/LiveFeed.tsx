@@ -5,7 +5,7 @@
  * narrative events, etc.  Sits at the bottom or side of any dashboard.
  */
 
-import { type WorldEvent } from '../hooks/useWorldSocket';
+import { useWorldEventLog, type WorldEvent, type WorldEventStore } from '../hooks/useWorldSocket';
 import { isBookerLine } from '../utils/intents';
 
 /** Booker answers and wrestlers' requests first, everything else in order. */
@@ -14,7 +14,8 @@ function orderSubEvents(events: string[]): string[] {
 }
 
 interface LiveFeedProps {
-  events: WorldEvent[];
+  events?: WorldEvent[];
+  eventStore?: WorldEventStore;
   connected: boolean;
   maxItems?: number;
 }
@@ -54,9 +55,11 @@ function formatEvent(ev: WorldEvent): string {
   return ev.description || ev.type;
 }
 
-export default function LiveFeed({ events, connected, maxItems = 50 }: LiveFeedProps) {
+export default function LiveFeed({ events, eventStore, connected, maxItems = 50 }: LiveFeedProps) {
+  const storeEvents = useWorldEventLog(eventStore);
+  const resolvedEvents = eventStore ? storeEvents : (events ?? []);
   // An advance's progress shows on its own bar, not as feed lines.
-  const visible = events.filter(ev => ev.type !== 'advance').slice(0, maxItems);
+  const visible = resolvedEvents.filter(ev => ev.type !== 'advance').slice(0, maxItems);
 
   return (
     <div className="bg-inset border border-gray-800 rounded-lg overflow-hidden">
@@ -66,7 +69,7 @@ export default function LiveFeed({ events, connected, maxItems = 50 }: LiveFeedP
           <span className="text-sm font-semibold text-gray-300">Live Feed</span>
           <span className={`w-2 h-2 rounded-full ${connected ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`} />
         </div>
-        <span className="text-xs text-gray-500">{events.length} events</span>
+        <span className="text-xs text-gray-500">{resolvedEvents.length} events</span>
       </div>
 
       {/* Events list */}

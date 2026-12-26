@@ -105,7 +105,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
     burst.running = false;
   };
 
-  const { connected, eventLog } = useWorldSocket(worldId, {
+  const { connected, eventStore } = useWorldSocket(worldId, {
     onTick: event => {
       if (event.world_id && event.world_id !== worldId) return;
       void refreshCalendar();
@@ -357,7 +357,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
           {/* Sidebar */}
           <div className="space-y-4">
             <SchedulerControls />
-            <LiveFeed events={eventLog} connected={connected} />
+            <LiveFeed eventStore={eventStore} connected={connected} />
           </div>
         </div>
       </div>

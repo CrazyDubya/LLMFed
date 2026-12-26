@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { api, type AdvanceJob } from '../api/client';
-import type { WorldEvent } from '../hooks/useWorldSocket';
+import { useLatestAdvanceEvent, type WorldEvent, type WorldEventStore } from '../hooks/useWorldSocket';
 import { getErrorMessage } from '../utils/errors';
 
 interface Props {
   worldId: string;
   /** The world's live feed, newest first. Progress arrives as `advance` messages. */
-  events: WorldEvent[];
+  events?: WorldEvent[];
+  /** External WebSocket event store for selective advance-event subscription. */
+  eventStore?: WorldEventStore;
   disabled?: boolean;
 }
 
@@ -25,7 +27,7 @@ function outcome(job: AdvanceJob): string {
 }
 
 /** Advance to the day before the next PPV, in the background, with a progress bar and Stop. */
-export default function AdvanceJobControl({ worldId, events, disabled }: Props) {
+export default function AdvanceJobControl({ worldId, events, eventStore, disabled }: Props) {
   const [job, setJob] = useState<AdvanceJob | null>(null);
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
@@ -39,7 +41,10 @@ export default function AdvanceJobControl({ worldId, events, disabled }: Props) 
     return () => { live = false; };
   }, [worldId]);
 
-  const latest = events.find(ev => ev.type === 'advance')?.job as AdvanceJob | undefined;
+  const latestAdvanceEvent = useLatestAdvanceEvent(eventStore);
+  const latest = (eventStore
+    ? latestAdvanceEvent?.job
+    : events?.find(ev => ev.type === 'advance')?.job) as AdvanceJob | undefined;
   useEffect(() => {
     if (latest && latest.world_id === worldId) setJob(prev => newer(prev, latest));
   }, [latest, worldId]);

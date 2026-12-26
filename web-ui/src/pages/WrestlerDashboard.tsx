@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useMemo, useRef } from 'react';
 import { useGame } from '../context/GameContext';
 import { useNavigate } from 'react-router-dom';
 import { api, type World, type WrestlerGoal } from '../api/client';
@@ -120,7 +120,7 @@ export default function WrestlerDashboard() {
 
   const { advancing, advanceDay, onTick, onShowCompleted, onReconnect } =
     useWrestlerRefresh(worldId, wrestlerId, loadData, setError);
-  const { connected: wsConnected, eventLog } = useWorldSocket(worldId, {
+  const { connected: wsConnected, eventStore } = useWorldSocket(worldId, {
     onTick: (event: WorldEvent) => {
       if (event.world_id && event.world_id !== worldId) return;
       onTick(event);
@@ -129,6 +129,10 @@ export default function WrestlerDashboard() {
     onShowCompleted,
     onReconnect,
   });
+  const promoBattleSpeakers = useMemo(
+    () => (wrestlerId ? [{ id: wrestlerId, name: wrestler?.name ?? 'You' }] : []),
+    [wrestlerId, wrestler?.name],
+  );
   const dayActionPending = advancing || trainingPending;
 
   const advanceManually = async (days: number) => {
@@ -461,11 +465,11 @@ export default function WrestlerDashboard() {
             <Boundary name="promo battle">
               <PromoBattlePanel
                 worldId={worldId}
-                speakers={[{ id: wrestlerId, name: wrestler?.name ?? 'You' }]}
+                speakers={promoBattleSpeakers}
                 dayKey={worldData?.current_game_date}
               />
             </Boundary>
-            <Boundary name="live feed"><LiveFeed events={eventLog} connected={wsConnected} /></Boundary>
+            <Boundary name="live feed"><LiveFeed eventStore={eventStore} connected={wsConnected} /></Boundary>
           </div>
           <div className="space-y-4">
             <Boundary name="multiplayer"><MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={t => setCanAdvance(!t.shared || t.can_advance)} /></Boundary>
