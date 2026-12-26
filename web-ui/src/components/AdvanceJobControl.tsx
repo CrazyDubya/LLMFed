@@ -19,6 +19,7 @@ function newer(prev: AdvanceJob | null, next: AdvanceJob): AdvanceJob {
 
 function outcome(job: AdvanceJob): string {
   if (job.status === 'failed') return job.error || 'The advance stopped early. The days before it were kept.';
+  if (job.status === 'stopped' && job.note) return `Stopped: ${job.note}`;
   if (job.status === 'stopped') return `Stopped after ${job.days_done} day${job.days_done === 1 ? '' : 's'}.`;
   if (job.ppv_name) return `${job.ppv_name} is tomorrow. Its card is open to book.`;
   return '';
@@ -67,7 +68,7 @@ export default function AdvanceJobControl({ worldId, events, disabled }: Props) 
   };
 
   if (job?.status === 'running') {
-    const label = job.ppv_name ? `Advancing to ${job.ppv_name}` : 'Advancing';
+    const label = job.ppv_name ? `Advancing to ${job.ppv_name}` : job.skip_id ? 'Skipping ahead' : 'Advancing';
     return (
       <div className="flex items-center gap-2 text-sm text-gray-300" role="status">
         <span>{label}: day {job.days_done} of {job.days_total}</span>

@@ -1,0 +1,1 @@
+- **Titles stay put on a disqualification or count-out:** a champion beaten that way keeps the belt, the log says so, and a unification match settles nothing. The card builder reminds you when you pick such a finish for a title match. It used to change the title like a pin.

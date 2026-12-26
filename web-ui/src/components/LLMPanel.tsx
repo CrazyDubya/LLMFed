@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type LLMMode, type LLMUsageReport } from '../api/client';
+import { api, type BigNights, type LLMMode, type LLMUsageReport } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import SpendForecastLine from './SpendForecastLine';
 import { LLM_MODES, LLM_MODE_LABELS, formatUsd, llmStatusLine } from '../utils/llm';
@@ -16,6 +16,7 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
   }>({ worldId: null, report: null, error: null });
   const [mode, setMode] = useState<LLMMode>('off');
   const [budget, setBudget] = useState('');
+  const [bigNights, setBigNights] = useState<BigNights>('yours');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState(false);
@@ -32,6 +33,7 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
         if (controller.signal.aborted) return;
         setLoaded({ worldId, report: next, error: null });
         setMode(next.settings.mode);
+        setBigNights(next.settings.big_nights ?? 'yours');
         setBudget(next.settings.daily_budget_usd == null ? '' : String(next.settings.daily_budget_usd));
         setSaveError(null);
       })
@@ -48,6 +50,7 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
   const budgetValid = parsedBudget === null || (Number.isFinite(parsedBudget) && parsedBudget >= 0);
   const dirty = report !== null && (
     mode !== report.settings.mode || parsedBudget !== report.settings.daily_budget_usd
+    || bigNights !== (report.settings.big_nights ?? 'yours')
   );
   const canSave = report !== null && dirty && budgetValid && !saving;
 
@@ -59,11 +62,12 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
     setSaveError(null);
     setSavedNote(false);
     try {
+      const saveFor = bigNights !== (report.settings.big_nights ?? 'yours') ? { big_nights: bigNights } : {};
       await api.updateLLMSettings(
         worldId,
         parsedBudget === null
-          ? { mode, clear_daily_budget: true }
-          : { mode, daily_budget_usd: parsedBudget },
+          ? { mode, clear_daily_budget: true, ...saveFor }
+          : { mode, daily_budget_usd: parsedBudget, ...saveFor },
       );
       const next = await api.getLLMUsage(worldId);
       setLoaded({ worldId, report: next, error: null });
@@ -154,6 +158,29 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
                 : 'Enter an amount of 0 or more, or leave it empty.'}
             </p>
           </div>
+
+          {mode !== 'off' && parsedBudget !== null && (
+            <div>
+              <label htmlFor={`llm-big-nights-${worldId}`} className="block text-xs text-gray-400 mb-1">
+                Save {Math.round((report.settings.big_night_share ?? 0.3) * 100)}% of the budget for
+              </label>
+              <select
+                id={`llm-big-nights-${worldId}`}
+                value={bigNights}
+                onChange={e => { setBigNights(e.target.value as BigNights); setSavedNote(false); }}
+                className="w-full bg-surface border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200"
+              >
+                <option value="yours">Players&apos; pay-per-views</option>
+                <option value="all">Every pay-per-view</option>
+                <option value="none">Nothing, spend it as it comes</option>
+              </select>
+              <p className="text-xs text-gray-500 mt-1">
+                {report.today.big_night && (report.today.held_usd ?? 0) > 0
+                  ? `Holding $${(report.today.held_usd ?? 0).toFixed(2)} for ${report.today.big_night.name} on ${report.today.big_night.date}.`
+                  : 'It is held back once one is a week away in the game.'}
+              </p>
+            </div>
+          )}
 
           <div className="text-xs text-gray-500">
             {report.today.calls} LLM {report.today.calls === 1 ? 'call' : 'calls'} today
