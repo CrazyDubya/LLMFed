@@ -1,8 +1,11 @@
-"""World search: find a wrestler, promotion, title, show, feud or stable by name.
+"""World search: find a wrestler, promotion, title, show, feud or stable by name, or a press story.
 
 Search covers what anyone watching the world could already see: names of
 wrestlers (active and retired), promotions, titles, shows, storylines and
-stables. Real names, contracts and money are not searched. Matching is
+stables, and the press archive (the world's news stories, by headline or
+text; letters to one wrestler are left out, as the news feed leaves them
+out). Real names, contracts and money are not searched. Press stories come
+headline matches first, then newest first. Matching is
 case-insensitive on part of the name; names that start with the words typed
 come first, then shorter names. Each kind returns at most eight results,
 each with where to open it in the app when it has a page.
@@ -16,13 +19,14 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from models.game_models import (
-    ChampionshipDB, GameFederationDB, GameWrestlerDB, ShowDB, StableDB, StorylineDB,
+    ChampionshipDB, GameFederationDB, GameWrestlerDB, ShowDB, StableDB, StorylineDB, WorldNewsDB,
 )
 
 MIN_LENGTH = 2
 MAX_LENGTH = 60
 PER_KIND = 8
-KINDS = ("wrestler", "promotion", "title", "show", "storyline", "stable")
+KINDS = ("wrestler", "promotion", "title", "show", "storyline", "stable", "press")
+PRESS_SCAN = 200  # newest matching stories looked at before ranking
 
 
 class SearchError(ValueError):
@@ -77,4 +81,12 @@ def search(db: Session, world_id: str, query: str) -> Dict:
                                    _like(StableDB.name, q) | _like(StableDB.short_name, q)).all(),
          lambda st: {"kind": "stable", "id": st.id, "label": st.name,
                      "detail": getattr(feds.get(st.federation_id), "name", None), "path": None})
+    stories = (db.query(WorldNewsDB)
+               .filter(WorldNewsDB.world_id == world_id, WorldNewsDB.category != "fan_mail",
+                       _like(WorldNewsDB.headline, q) | _like(WorldNewsDB.body, q))
+               .order_by(WorldNewsDB.game_date.desc(), WorldNewsDB.created_at.desc()).limit(PRESS_SCAN).all())
+    stories.sort(key=lambda n: 0 if ql in (n.headline or "").lower() else 1)  # stable: newest first within
+    out.extend({"kind": "press", "id": n.id, "label": n.headline,
+                "detail": " · ".join(x for x in (n.game_date, n.source) if x) or None, "path": None}
+               for n in stories[:PER_KIND])
     return {"world_id": world_id, "query": q, "results": out, "kinds": list(KINDS), "hint": None}

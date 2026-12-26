@@ -1,0 +1,1 @@
+- **Wishes**: when a world in a long run keeps voting on the same trouble and it keeps coming back, a law breaks it, or nothing will mend it, it writes down what the game is missing. The host can read these in the Eras tab and copy one out as a request. A wish is only words: nothing in a running world can change the program, the server or its budget.

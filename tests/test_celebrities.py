@@ -163,7 +163,7 @@ def test_the_pool_is_sorted_by_fame(db):
     _seed(db)
     pool = cs.options(db, _show(db, "s1"))["pool"]
     assert [p["fame"] for p in pool] == sorted((p["fame"] for p in pool), reverse=True)
-    assert {r["key"] for r in cs.options(db, _show(db, "s2"))["roles"]} == {"ringside", "involved"}
+    assert {r["key"] for r in cs.options(db, _show(db, "s2"))["roles"]} == {"ringside", "involved", "wrestles"}
 
 
 def test_the_show_settles_the_celebrity(db):
