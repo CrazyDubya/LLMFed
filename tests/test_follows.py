@@ -140,7 +140,29 @@ def test_the_list_shows_last_match_and_hides_books_from_outsiders(db):
 
 
 def test_checkpoints_do_not_copy_follows():
-    assert "wrestler_follows" not in snapshot_service._model_classes_by_table()
+    assert not {"wrestler_follows", "subject_follows"} & set(snapshot_service._model_classes_by_table())
+
+
+def test_rewinding_in_place_keeps_follows_on_wrestlers_the_checkpoint_has(db):
+    from sqlalchemy import text
+    db.execute(text("PRAGMA foreign_keys=ON"))
+    _seed(db)
+    fs.follow(db, "u", db.get(GameWrestlerDB, "a"))
+    fs.follow(db, "u", db.get(GameWrestlerDB, "b"))
+    db.commit()
+    snap = snapshot_service.create_snapshot(db, "w")
+    db.add(GameWrestlerDB(id="late", world_id="w", name="Late Arrival"))
+    db.flush()
+    fs.follow(db, "u", db.get(GameWrestlerDB, "late"))
+    db.commit()
+
+    snapshot_service.restore_snapshot(db, snap["data"], target_world_id="w", create_new_world=False)
+    db.commit()
+
+    assert db.execute(text("PRAGMA foreign_key_check")).fetchall() == []
+    kept = db.query(WrestlerFollowDB).filter_by(user_id="u", world_id="w").all()
+    assert sorted(f.wrestler_id for f in kept) == ["a", "b"]
+    assert all(f.last_state is None for f in kept)
 
 
 # -- routes -----------------------------------------------------------------

@@ -1,0 +1,1 @@
+- **Group angles:** put up to six people in one confrontation, interview or attack, with partners on either side, and book celebrations that a rival can crash. Real stables play it better than a pickup group, extra bodies add heat, and AI promotions now send stablemates out together.

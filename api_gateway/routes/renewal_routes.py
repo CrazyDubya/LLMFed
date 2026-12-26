@@ -1,6 +1,7 @@
 """Contract renewals: a promoter's talks with wrestlers whose deals are ending, and a wrestler's own talks."""
 
-from typing import Any, Callable, Dict, Optional
+import functools
+from typing import Any, Callable, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -21,6 +22,8 @@ router = APIRouter(prefix="/game", tags=["game-renewals"])
 class RenewalOffer(BaseModel):
     salary_weekly: float = Field(ge=renewals.MIN_SALARY, le=1_000_000)
     length_weeks: Optional[int] = Field(default=None, ge=renewals.MIN_LENGTH_WEEKS, le=renewals.MAX_LENGTH_WEEKS)
+    # Clauses cost the wrestler money they'd otherwise ask for (game_service.clause_service).
+    clauses: List[Literal["creative_control", "title_guarantee", "no_trade"]] = Field(default_factory=list, max_length=3)
 
 
 class RenewalCounter(BaseModel):
@@ -112,7 +115,8 @@ def api_offer(renewal_id: str, data: RenewalOffer, current_user: TokenData = Dep
     """The promoter offers a weekly salary and a length."""
     renewal = _renewal(db, renewal_id)
     require_world_write_access(db, current_user, renewal.world_id, renewal.federation_id)
-    return _act(db, renewal, renewals.promoter_offer, data.salary_weekly, data.length_weeks)
+    return _act(db, renewal, functools.partial(renewals.promoter_offer, clauses=data.clauses),
+                data.salary_weekly, data.length_weeks)
 
 
 @router.post("/renewals/{renewal_id}/accept-counter")
