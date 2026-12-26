@@ -1,0 +1,1 @@
+- **One AI call per match:** every match used to ask the AI for a written report that was then thrown away without being shown or saved. That call is gone. On title and pay-per-view matches the booth now writes a short match report in the same call as its commentary, and the show page prints it.

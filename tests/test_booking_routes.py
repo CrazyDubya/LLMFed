@@ -228,7 +228,9 @@ def test_only_completed_regular_market_shows_charge_and_grow(booking_client, mon
         assert show.is_canceled is not booked
         assert fed.weekly_revenue == pytest.approx(show.gate_revenue + ppv_revenue - cost)
         assert fed.regional_strength == {"Midwest": 100 if has_market_economics else 99.9, "Northeast": 30}
-        expected_budget = fed.budget + fed.tv_deal_value + fed.weekly_revenue
+        from game_service.world_ticker import STAGING_PRESTIGE, STAGING_SHARE
+        staging = (show.gate_revenue or 0) * (STAGING_SHARE + STAGING_PRESTIGE * (fed.prestige / 100) ** 2)
+        expected_budget = fed.budget + fed.tv_deal_value + fed.weekly_revenue - staging
         ticker = WorldTicker(db, b.world_id)
         ticker.world.current_game_date = "2026-01-18"  # Sunday settlement.
         ticker._economy_tick()
@@ -1689,17 +1691,26 @@ def test_get_match_redacts_planned_outcome_until_completed(booking_client):
     assert booked.status_code == 201, booked.text
     match_id = booked.json()["match_id"]
 
-    for headers in (rival_headers, {}):
-        response = b.client.get(f"/game/matches/{match_id}", headers=headers)
-        assert response.status_code == 200, response.text
-        data = response.json()
-        assert data["is_completed"] is False
-        assert data["winner_id"] is None
-        assert data["finish_type"] is None
-        assert data["finish_description"] is None
-        assert data["match_type"] == "singles"
-        assert data["stipulation"] == "No DQ"
-        assert [p["wrestler_id"] for p in data["participants"]] == [planned_winner_id, opponent_id]
+    rival_response = b.client.get(f"/game/matches/{match_id}", headers=rival_headers)
+    assert rival_response.status_code == 200, rival_response.text
+    rival_data = rival_response.json()
+    assert rival_data["is_completed"] is False
+    assert rival_data["winner_id"] is None
+    assert rival_data["finish_type"] is None
+    assert rival_data["finish_description"] is None
+    assert rival_data["match_type"] == "singles"
+    assert rival_data["stipulation"] == "No DQ"
+    assert [p["wrestler_id"] for p in rival_data["participants"]] == [planned_winner_id, opponent_id]
+
+    booker_response = b.client.get(f"/game/matches/{match_id}")
+    assert booker_response.status_code == 200, booker_response.text
+    booker_data = booker_response.json()
+    assert booker_data["is_completed"] is False
+    assert booker_data["winner_id"] == planned_winner_id
+    assert booker_data["finish_type"] == "submission"
+    assert booker_data["match_type"] == "singles"
+    assert booker_data["stipulation"] == "No DQ"
+    assert [p["wrestler_id"] for p in booker_data["participants"]] == [planned_winner_id, opponent_id]
 
     with b.sessions() as db:
         match = db.get(MatchDB, match_id)
