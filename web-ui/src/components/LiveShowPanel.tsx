@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type LiveAudible, type LiveReaction, type LiveSegment, type LiveShow, type LiveTonight, type LiveTrouble } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { CrowdReactionBadge, MatchStoryNotes, PostShowStorytelling, SegmentChantMeter } from './ShowStorytelling';
 
 interface LiveShowPanelProps {
   worldId: string;
@@ -240,7 +241,12 @@ export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
                 ? 'border-amber-600' : 'border-gray-800'} ${seg.status === 'waiting' ? 'opacity-60' : ''}`}>
                 <div className="flex justify-between gap-2 text-xs">
                   <span className="text-gray-200">{seg.title}</span>
-                  {seg.rating !== null && <span className="text-amber-300">{seg.rating.toFixed(1)}★</span>}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {seg.status === 'done' && (
+                      <CrowdReactionBadge reaction={seg.crowd_reaction ?? seg.crowd} />
+                    )}
+                    {seg.rating !== null && <span className="text-amber-300">{seg.rating.toFixed(1)}★</span>}
+                  </div>
                 </div>
                 {seg.audible && <p className="text-[11px] text-amber-400">{seg.audible}</p>}
                 {seg.status === 'done' && seg.winner && (
@@ -250,6 +256,12 @@ export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
                   <ul className="text-[11px] text-gray-400 list-disc ml-4">
                     {seg.highlights.map((h, i) => <li key={i}>{h}</li>)}
                   </ul>
+                )}
+                {seg.status === 'done' && (
+                  <>
+                    <MatchStoryNotes story={seg.story} order={seg.order} compact />
+                    <SegmentChantMeter chant={seg.chant} />
+                  </>
                 )}
                 {seg.status === 'done' && (
                   <div className="flex flex-wrap gap-1 mt-1" aria-label="Reactions">
@@ -266,6 +278,14 @@ export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
               </li>
             ))}
           </ol>
+
+          {show.status === 'finished' && (
+            <PostShowStorytelling
+              quarterHours={show.quarter_hours}
+              houseReport={show.house_report}
+              compact
+            />
+          )}
 
           {show.you_run_it && show.status === 'live' && next && !needsAnswer && (
             <AudibleControls show={show} next={next} busy={busy}

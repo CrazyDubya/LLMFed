@@ -116,6 +116,89 @@ it('lists a title lineage', async () => {
   expect(screen.getByText(/2027-01-01 to 2027-10-02/)).toBeTruthy();
 });
 
+it('renders full storytelling on a completed show page and hides spoilers on an upcoming PPV while keeping hype', async () => {
+  const fullShow: ShowPageData = {
+    ...played,
+    hype: [
+      { storyline_id: 'feud-1', name: 'Ace vs Bolt', text: 'Previously on the road to Fall Brawl.', source: 'template' },
+    ],
+    quarter_hours: [
+      {
+        segment_id: 'g1', position: 1, segment_type: 'match', minute: 15,
+        label: 'Cole vs Dax', viewers: 1100000, delta: -40000, change: -3.5, mark: 'lost_most',
+      },
+      {
+        segment_id: 'g2', position: 2, segment_type: 'match', minute: 45,
+        label: 'Ace vs Bolt', viewers: 1500000, delta: 400000, change: 36.4, mark: 'gained_most',
+      },
+    ],
+    house_report: {
+      region: 'South',
+      rust_shaken_off: ['Cole'],
+      pairings: [
+        { match_id: 'm1', wrestler_ids: ['a', 'b'], wrestlers: ['Ace', 'Bolt'], rating: 4.4, verdict: 'worth a TV slot' },
+      ],
+    },
+    segments: [
+      {
+        ...played.segments[0],
+        crowd_reaction: 'pop',
+        story: { beats: ['shine', 'hope'], finish_fit: 'clean', rating_change: 0.2 },
+        order: {
+          kind: 'elimination_chamber',
+          entries: [
+            { id: 'c', name: 'Cole', minute: 0 },
+            { id: 'd', name: 'Dax', minute: 4, pod: 1 },
+          ],
+          eliminations: [
+            { id: 'd', name: 'Dax', by_id: 'c', by_name: 'Cole', minute: 11, how: 'pinfall' },
+          ],
+        },
+        chant: {
+          match_id: 'm1', crowd_heat: 84, rating: 3.2, finish_type: 'pinfall',
+          is_title_match: false, stipulation: null, winner_name: 'Cole', fan_mix: { smark: 4000 },
+        },
+      },
+      played.segments[1],
+    ],
+  };
+
+  vi.spyOn(api, 'getShowPage').mockResolvedValueOnce(fullShow);
+  renderAt('/show/s1/page');
+
+  expect(await screen.findByRole('region', { name: 'Previously on' })).toBeTruthy();
+  expect(screen.getByText('Previously on the road to Fall Brawl.')).toBeTruthy();
+  expect(screen.getByText('pop')).toBeTruthy();
+  expect(screen.getByText(/Cole \(started\), Dax \(pod 1, 4 min\)/)).toBeTruthy();
+  expect(screen.getByText(/Dax by Cole \(11 min\)/)).toBeTruthy();
+  expect(screen.getByText(/Hit a shine and hope spots/)).toBeTruthy();
+  expect(screen.getByRole('region', { name: 'Chant meter' })).toBeTruthy();
+  expect(screen.getByRole('region', { name: 'Viewers by segment' })).toBeTruthy();
+  expect(screen.getByRole('region', { name: 'House show report' })).toBeTruthy();
+
+  cleanup();
+
+  // Upcoming PPV keeps hype packages but hides all post-match and post-show storytelling.
+  vi.spyOn(api, 'getShowPage').mockResolvedValueOnce({
+    ...fullShow,
+    status: 'upcoming',
+    overall_rating: null,
+    attendance: null,
+    title_changes: [],
+    star_of_the_night: null,
+    poster: { ...fullShow.poster, result: null },
+  });
+  renderAt('/show/s1/page');
+
+  expect(await screen.findByRole('region', { name: 'Previously on' })).toBeTruthy();
+  expect(screen.queryByText('pop')).toBeNull();
+  expect(screen.queryByText(/Hit a shine/)).toBeNull();
+  expect(screen.queryByText(/Cole \(started\)/)).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Chant meter' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Viewers by segment' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'House show report' })).toBeNull();
+});
+
 it('saves the results as a text file once the show has run', async () => {
   vi.spyOn(api, 'getShowPage').mockResolvedValue(played);
   const sheet = vi.spyOn(api, 'getResultsSheet').mockResolvedValue('Fall Brawl\n');

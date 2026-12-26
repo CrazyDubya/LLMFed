@@ -5,6 +5,13 @@ import { api } from '../api/client';
 import EventPoster from '../components/EventPoster';
 import Face from '../components/Face';
 import MomentCards from '../components/MomentCards';
+import {
+  CrowdReactionBadge,
+  HypePackagesSection,
+  MatchStoryNotes,
+  PostShowStorytelling,
+  SegmentChantMeter,
+} from '../components/ShowStorytelling';
 import { savePicture } from '../utils/poster';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
@@ -120,6 +127,8 @@ export default function ShowPage() {
             </ul>
           )}
 
+          <HypePackagesSection packages={page.hype} />
+
           <ol className="space-y-2">
             {page.segments.map(s => (
               <li key={s.segment_id} className="border border-gray-800 rounded p-2">
@@ -128,7 +137,10 @@ export default function ShowPage() {
                 )}
                 <div className="flex justify-between gap-2 text-sm">
                   <span className="text-gray-200">{s.title}</span>
-                  {played && s.rating != null && <span className="text-amber-300">{s.rating.toFixed(1)}★</span>}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {played && <CrowdReactionBadge reaction={s.crowd_reaction} className="text-xs" />}
+                    {played && s.rating != null && <span className="text-amber-300">{s.rating.toFixed(1)}★</span>}
+                  </div>
                 </div>
                 {s.championship_id && s.championship && (
                   <Link to={`/titles/${s.championship_id}`} className="text-xs text-gray-400 underline hover:text-gray-200">
@@ -143,9 +155,21 @@ export default function ShowPage() {
                 {played && s.controversy && (
                   <p className="text-xs text-amber-300" data-testid="segment-controversy">Controversial: {s.controversy}</p>
                 )}
+                {played && (
+                  <>
+                    <MatchStoryNotes story={s.story} order={s.order} compact />
+                    <SegmentChantMeter chant={s.chant} />
+                  </>
+                )}
               </li>
             ))}
           </ol>
+          {played && (
+            <PostShowStorytelling
+              quarterHours={page.quarter_hours}
+              houseReport={page.house_report}
+            />
+          )}
           {page.moments && page.moments.length > 0 && (
             <MomentCards moments={page.moments} show={page.name} federation={page.federation_short ?? page.federation} date={page.game_date} />
           )}
