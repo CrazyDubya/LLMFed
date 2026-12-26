@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { inviteLink } from '../utils/inviteLink';
 import { api, type InviteRole, type LeagueClock, type TickMode, type TurnStatus, type WorldInvite } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface MultiplayerPanelProps {
   worldId: string;
@@ -47,9 +49,8 @@ const smallButton = 'px-2.5 py-1 text-xs font-semibold rounded transition-colors
 
 /** Who advances the day in a shared world, who is ready, and (for the host) the world's invites. */
 export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: MultiplayerPanelProps) {
-  const [turn, setTurn] = useState<TurnStatus | null>(null);
-  const [invites, setInvites] = useState<WorldInvite[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const [actionError, setActionError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [days, setDays] = useState(1);
@@ -62,39 +63,52 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
     onTurnChangeRef.current = onTurnChange;
   }, [onTurnChange]);
 
+  const turnQueryKey = ['turn-status', worldId, dayKey ?? null] as const;
+  const turnQuery = useQuery({
+    queryKey: turnQueryKey,
+    queryFn: async ({ signal }) => {
+      const next = await api.getTurn(worldId, signal);
+      return next && typeof next.shared === 'boolean' ? next : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
+
+  const turn = turnQuery.data ?? null;
+
+  const invitesQueryKey = ['world-invites', worldId, dayKey ?? null] as const;
+  const invitesQuery = useQuery({
+    queryKey: invitesQueryKey,
+    queryFn: async ({ signal }) => {
+      const list = await api.listInvites(worldId, signal);
+      return Array.isArray(list) ? list : [];
+    },
+    enabled: Boolean(turn?.shared && turn.is_host),
+    ...DAY_QUERY_OPTIONS,
+  });
+
+  const invites = invitesQuery.data ?? [];
+
   useEffect(() => {
     if (turn && typeof turn.shared === 'boolean') onTurnChangeRef.current?.(turn);
   }, [turn]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getTurn(worldId, controller.signal)
-      .then(next => {
-        if (controller.signal.aborted) return;
-        setTurn(next);
-        setError(null);
-        if (next?.shared && next.is_host) {
-          return api.listInvites(worldId, controller.signal).then(list => {
-            if (!controller.signal.aborted) setInvites(Array.isArray(list) ? list : []);
-          });
-        }
-      })
-      .catch(err => {
-        if (!controller.signal.aborted) setError(`Could not load turn status: ${getErrorMessage(err)}`);
-      });
-    return () => controller.abort();
-  }, [worldId, dayKey]);
+  const loadError = turnQuery.isError
+    ? `Could not load turn status: ${getErrorMessage(turnQuery.error)}`
+    : invitesQuery.isError
+      ? `Could not load turn status: ${getErrorMessage(invitesQuery.error)}`
+      : null;
+  const error = actionError ?? loadError;
 
   const run = useCallback(async (key: string, action: () => Promise<void>) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(key);
-    setError(null);
+    setActionError(null);
     setNote(null);
     try {
       await action();
     } catch (err) {
-      setError(getErrorMessage(err));
+      setActionError(getErrorMessage(err));
     } finally {
       inFlight.current = false;
       setBusy(null);
@@ -110,6 +124,10 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
     );
   }
   if (!turn?.shared) return null;
+
+  const setTurn = (next: TurnStatus) => queryClient.setQueryData<TurnStatus | null>(turnQueryKey, next);
+  const setInvites = (updater: (current: WorldInvite[]) => WorldInvite[]) =>
+    queryClient.setQueryData<WorldInvite[]>(invitesQueryKey, prev => updater(prev ?? []));
 
   const others = turn.players.filter(p => !p.is_you);
   const waitingOn = turn.players.filter(p => !p.ready).map(p => (p.is_you ? 'you' : p.name));

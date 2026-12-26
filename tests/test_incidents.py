@@ -83,6 +83,13 @@ def always(monkeypatch):
     monkeypatch.setattr(incidents, "MAX_CHANCE", 1.0)
 
 
+@pytest.fixture
+def never(monkeypatch):
+    """Prevent new incidents from rolling during stale-cleanup tests."""
+    monkeypatch.setattr(incidents, "BASE_CHANCE", 0.0)
+    monkeypatch.setattr(incidents, "MAX_CHANCE", 0.0)
+
+
 def _w(db):
     return db.get(WorldDB, "w")
 
@@ -265,7 +272,7 @@ def test_left_a_week_it_is_ignored_and_the_room_notices(db, monkeypatch):
     assert any("nothing done" in line[0] for line in feed.lines)
 
 
-def test_someone_leaving_drops_it(db):
+def test_someone_leaving_drops_it(db, never):
     _roster(db, "home", 3)
     row = _incident(db)
     db.get(ContractDB, "c-home1").status = "released"

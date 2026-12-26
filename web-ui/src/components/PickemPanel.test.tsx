@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type PickemCard, type PickemHome } from '../api/client';
 import PickemPanel from './PickemPanel';
@@ -34,7 +35,7 @@ const card = (picked: string | null): PickemCard => ({
 
 it('shows the leaderboard and your place', async () => {
   vi.spyOn(api, 'getPickem').mockResolvedValue(home);
-  render(<PickemPanel worldId="w1" />);
+  renderWithQuery(<PickemPanel worldId="w1" />);
   expect(await screen.findByText('You: #2 of 2, 1 pts')).toBeTruthy();
   expect(screen.getByText('1. Rival')).toBeTruthy();
 });
@@ -43,7 +44,7 @@ it('opens a show and makes a pick', async () => {
   vi.spyOn(api, 'getPickem').mockResolvedValue(home);
   vi.spyOn(api, 'getPickemCard').mockResolvedValue(card(null));
   const make = vi.spyOn(api, 'makePick').mockResolvedValue(card('a'));
-  render(<PickemPanel worldId="w1" />);
+  renderWithQuery(<PickemPanel worldId="w1" />);
   fireEvent.click(await screen.findByRole('button', { name: /Weekly TV/ }));
   fireEvent.click(await screen.findByRole('button', { name: 'Ace' }));
   await waitFor(() => expect(make).toHaveBeenCalledWith('w1', 's1', 'm1', 'a'));
@@ -53,7 +54,7 @@ it('opens a show and makes a pick', async () => {
 
 it('stays hidden when pick\'em fails to load', async () => {
   vi.spyOn(api, 'getPickem').mockResolvedValue([] as unknown as PickemHome);
-  const { container } = render(<PickemPanel worldId="w1" />);
+  const { container } = renderWithQuery(<PickemPanel worldId="w1" />);
   await waitFor(() => expect(api.getPickem).toHaveBeenCalled());
   expect(container.innerHTML).toBe('');
 });

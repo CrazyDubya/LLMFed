@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type SchoolProspect, type SchoolView } from '../api/client';
 import SchoolPanel from './SchoolPanel';
@@ -34,7 +35,7 @@ it('offers to open a school when there is none', async () => {
   const open = vi.spyOn(api, 'openSchool').mockResolvedValue({
     ...base, school: { level: 1, label: 'Garage school', slots: 3, weekly: 1500, opened: '2026-01-01', graduates: 0,
       coach: null, next_trip: '2026-01-01' } });
-  render(<SchoolPanel worldId="w" />);
+  renderWithQuery(<SchoolPanel worldId="w" />);
   fireEvent.click(await screen.findByRole('button', { name: /Open a school/ }));
   await waitFor(() => expect(open).toHaveBeenCalledWith('w'));
   expect(await screen.findByText(/Garage school: 0 of 3 places/)).toBeTruthy();
@@ -47,7 +48,7 @@ it('scouts the picked scene, enrolls, and only calls up who is ready', async () 
   const scout = vi.spyOn(api, 'scoutProspects').mockResolvedValue({ ...base, school, scouted: [kid] });
   const enroll = vi.spyOn(api, 'enrollTrainee').mockResolvedValue({
     ...base, school, enrolled: [{ ...kid, status: 'enrolled', expires: null }] });
-  render(<SchoolPanel worldId="w" />);
+  renderWithQuery(<SchoolPanel worldId="w" />);
   fireEvent.change(await screen.findByLabelText('Scout'), { target: { value: 'mexico' } });
   fireEvent.click(screen.getByRole('button', { name: /Full report/ }));
   await waitFor(() => expect(scout).toHaveBeenCalledWith('w', 'mexico', 'full'));

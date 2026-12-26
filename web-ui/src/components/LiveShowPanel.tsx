@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type LiveAudible, type LiveReaction, type LiveSegment, type LiveShow, type LiveTonight, type LiveTrouble } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface LiveShowPanelProps {
   worldId: string;
@@ -121,63 +123,53 @@ function Trouble({ trouble, yours, busy, onAnswer }: {
 
 /** Tonight's show, one segment at a time: run it, call audibles, and react with everyone watching. */
 export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
-  const [tonight, setTonight] = useState<LiveTonight[] | null>(null);
+  const queryClient = useQueryClient();
   const [showId, setShowId] = useState<string | null>(null);
-  const [show, setShow] = useState<LiveShow | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getLiveTonight(worldId, controller.signal)
-      .then(data => {
-        if (!controller.signal.aborted) setTonight(isTonight(data) ? data.shows : null);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setTonight(null);
-      });
-    return () => controller.abort();
-  }, [worldId, dayKey]);
+  const { data: tonight = null } = useQuery({
+    queryKey: ['live-tonight', worldId, dayKey ?? null],
+    queryFn: async ({ signal }) => {
+      const data = await api.getLiveTonight(worldId, signal);
+      return isTonight(data) ? data.shows : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
-  const load = useCallback((signal?: AbortSignal) => {
-    if (!showId) return Promise.resolve();
-    return api.getLiveShow(worldId, showId, signal)
-      .then(data => {
-        if (!signal?.aborted && data && Array.isArray(data.segments)) setShow(data);
-      })
-      .catch(err => {
-        if (!signal?.aborted) setError(getErrorMessage(err));
-      });
-  }, [worldId, showId]);
+  const showQueryKey = ['live-show', worldId, showId, dayKey ?? null] as const;
+  const showQuery = useQuery({
+    queryKey: showQueryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getLiveShow(worldId, showId as string, signal);
+      return data && Array.isArray(data.segments) ? data : null;
+    },
+    enabled: Boolean(showId),
+    ...DAY_QUERY_OPTIONS,
+  });
 
-  useEffect(() => {
-    if (!showId) {
-      setShow(null);
-      return;
-    }
-    const controller = new AbortController();
-    load(controller.signal);
-    return () => controller.abort();
-  }, [showId, load, dayKey]);
+  const show = showId ? (showQuery.data ?? null) : null;
+  const error = actionError || (showQuery.isError ? getErrorMessage(showQuery.error) : '');
 
   // Watchers follow along while the show is live.
   const following = show?.status === 'live' && !show.you_run_it;
+  const { refetch: refetchShow } = showQuery;
   useEffect(() => {
     if (!following) return;
-    const timer = window.setInterval(() => { load(); }, POLL_MS);
+    const timer = window.setInterval(() => { void refetchShow(); }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [following, load]);
+  }, [following, refetchShow]);
 
   if (!tonight || tonight.length === 0) return null;
 
   const act = async (fn: () => Promise<LiveShow>) => {
     if (busy) return;
     setBusy(true);
-    setError('');
+    setActionError('');
     try {
-      setShow(await fn());
+      queryClient.setQueryData<LiveShow | null>(showQueryKey, await fn());
     } catch (err) {
-      setError(getErrorMessage(err));
+      setActionError(getErrorMessage(err));
     } finally {
       setBusy(false);
     }

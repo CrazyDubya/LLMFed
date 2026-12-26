@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type PlayMatchView } from '../api/client';
 import PlayMatchPanel from './PlayMatchPanel';
@@ -25,7 +26,7 @@ it('keeps picks sealed until the other player has made theirs', async () => {
     beats: [{ ...pick, success: true, line: 'It works, and Bolt is reeling.', theirs: 'Sell it', together: 'You set each other up perfectly.' },
       { ...pick, beat: 'heat', title: 'The heat', success: null, sealed: true, line: 'Sealed until Bolt picks theirs.' }],
   });
-  render(<PlayMatchPanel worldId="w" wrestlerId="s" />);
+  renderWithQuery(<PlayMatchPanel worldId="w" wrestlerId="s" />);
   expect(await screen.findByText(/Bolt is a player too, and has picked 1 of 5/)).toBeTruthy();
   expect(screen.getByText('They picked: Sell it. You set each other up perfectly.')).toBeTruthy();
   expect(screen.getByText('Sealed until Bolt picks theirs.')).toBeTruthy();
@@ -34,7 +35,7 @@ it('keeps picks sealed until the other player has made theirs', async () => {
 it('waits for a tag partner whose call is next', async () => {
   vi.spyOn(api, 'getPlayMatch').mockResolvedValue({ ...first, partner: 'Bo', wait_for: 'Bo', beats: [
     { beat: 'opening', title: 'The opening', call: 'brawl', label: 'Brawl', success: true, edge: 1, crowd: 1, line: 'It works.', by: 'Ace' }] });
-  render(<PlayMatchPanel worldId="w" wrestlerId="s" />);
+  renderWithQuery(<PlayMatchPanel worldId="w" wrestlerId="s" />);
   expect(await screen.findByText("The opening is Bo's to call.")).toBeTruthy();
   expect(screen.getByRole('listitem').textContent).toContain('Ace: Brawl.');
   expect(screen.queryByRole('button')).toBeNull();
@@ -42,7 +43,7 @@ it('waits for a tag partner whose call is next', async () => {
 
 it('shows nothing without a booked match', async () => {
   vi.spyOn(api, 'getPlayMatch').mockResolvedValue({ match: null });
-  const { container } = render(<PlayMatchPanel worldId="w" wrestlerId="s" />);
+  const { container } = renderWithQuery(<PlayMatchPanel worldId="w" wrestlerId="s" />);
   await waitFor(() => expect(api.getPlayMatch).toHaveBeenCalled());
   expect(container.textContent).toBe('');
 });
@@ -57,7 +58,7 @@ it('makes a call and shows how it went', async () => {
       { key: 'sell', label: 'Sell it', chance: 55 }] },
   };
   const call = vi.spyOn(api, 'callMatchBeat').mockResolvedValue(after);
-  render(<PlayMatchPanel worldId="w" wrestlerId="s" />);
+  renderWithQuery(<PlayMatchPanel worldId="w" wrestlerId="s" />);
   expect(await screen.findByText(/vs Bolt at Friday Fight/)).toBeTruthy();
   expect(screen.getByRole('button', { name: /Feel them out · safe/ })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /Lock up and out-wrestle them · 62% to work/ }));
@@ -68,6 +69,6 @@ it('makes a call and shows how it went', async () => {
 
 it('sums up a fully called match', async () => {
   vi.spyOn(api, 'getPlayMatch').mockResolvedValue({ ...first, next: null, done: true, momentum: 9, stars: 0.2 });
-  render(<PlayMatchPanel worldId="w" wrestlerId="s" />);
+  renderWithQuery(<PlayMatchPanel worldId="w" wrestlerId="s" />);
   expect(await screen.findByText(/You go in with \+9 momentum/)).toBeTruthy();
 });

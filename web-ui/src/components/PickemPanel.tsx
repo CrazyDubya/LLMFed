@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type PickemCard, type PickemHome, type PickemMatch } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface PickemPanelProps {
   worldId: string;
@@ -23,57 +25,53 @@ function resultLabel(match: PickemMatch): string | null {
 
 /** Call who wins each match on upcoming shows, and see who reads the world best. */
 export default function PickemPanel({ worldId, dayKey }: PickemPanelProps) {
-  const [home, setHome] = useState<PickemHome | null>(null);
+  const queryClient = useQueryClient();
   const [showId, setShowId] = useState<string | null>(null);
-  const [card, setCard] = useState<PickemCard | null>(null);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getPickem(worldId, controller.signal)
-      .then(data => {
-        if (controller.signal.aborted) return;
-        setHome(isHome(data) ? data : null);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setHome(null);
-      });
-    return () => controller.abort();
-  }, [worldId, dayKey]);
+  const { data: home = null } = useQuery({
+    queryKey: ['pickem', worldId, dayKey ?? null],
+    queryFn: async ({ signal }) => {
+      const data = await api.getPickem(worldId, signal);
+      return isHome(data) ? data : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
-  useEffect(() => {
-    if (!showId) {
-      setCard(null);
-      return;
-    }
-    const controller = new AbortController();
-    api.getPickemCard(worldId, showId, controller.signal)
-      .then(data => {
-        if (!controller.signal.aborted) setCard(data && Array.isArray(data.matches) ? data : null);
-      })
-      .catch(err => {
-        if (!controller.signal.aborted) setError(getErrorMessage(err));
-      });
-    return () => controller.abort();
-  }, [worldId, showId, dayKey]);
+  const cardQueryKey = ['pickem-card', worldId, showId, dayKey ?? null] as const;
+  const cardQuery = useQuery({
+    queryKey: cardQueryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getPickemCard(worldId, showId as string, signal);
+      return data && Array.isArray(data.matches) ? data : null;
+    },
+    enabled: Boolean(showId),
+    ...DAY_QUERY_OPTIONS,
+  });
+
+  const card = showId ? (cardQuery.data ?? null) : null;
+  const error = actionError || (cardQuery.isError ? getErrorMessage(cardQuery.error) : '');
 
   if (!home) return null;
 
   const pick = async (match: PickemMatch, wrestlerId: string) => {
     if (!card || busy) return;
     setBusy(match.match_id);
-    setError('');
+    setActionError('');
     try {
       const mine = match.your_pick?.wrestler_id === wrestlerId;
       if (mine) {
         await api.clearPick(worldId, card.show_id, match.match_id);
-        setCard(await api.getPickemCard(worldId, card.show_id));
+        queryClient.setQueryData<PickemCard | null>(cardQueryKey, await api.getPickemCard(worldId, card.show_id));
       } else {
-        setCard(await api.makePick(worldId, card.show_id, match.match_id, wrestlerId));
+        queryClient.setQueryData<PickemCard | null>(
+          cardQueryKey,
+          await api.makePick(worldId, card.show_id, match.match_id, wrestlerId),
+        );
       }
     } catch (err) {
-      setError(getErrorMessage(err));
+      setActionError(getErrorMessage(err));
     } finally {
       setBusy(null);
     }

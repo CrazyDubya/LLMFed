@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ContractClause, type ContractRenewal, type RenewalStatus } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 import { Skeleton } from './ui';
 
 export const RENEWAL_STATUS_LABELS: Record<RenewalStatus, string> = {
@@ -29,35 +31,30 @@ const CLAUSES: [ContractClause, string][] = [
  * ask to stay, and the promoter's offers. Reloads when `dayKey` changes.
  */
 export default function RenewalsPanel({ federationId, dayKey }: { federationId: string; dayKey?: string | null }) {
-  const [rows, setRows] = useState<ContractRenewal[] | null>(null);
-  const [error, setError] = useState('');
+  const queryClient = useQueryClient();
+  const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [offers, setOffers] = useState<Record<string, string>>({});
   const [clauses, setClauses] = useState<Record<string, ContractClause[]>>({});
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getFederationRenewals(federationId, controller.signal)
-      .then(res => {
-        if (!controller.signal.aborted) {
-          setRows(res.renewals);
-          setError('');
-        }
-      })
-      .catch(err => {
-        if (!controller.signal.aborted) setError(getErrorMessage(err));
-      });
-    return () => controller.abort();
-  }, [federationId, dayKey]);
+  const queryKey = ['federation-renewals', federationId, dayKey ?? null] as const;
+  const query = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => (await api.getFederationRenewals(federationId, signal))?.renewals ?? null,
+    ...DAY_QUERY_OPTIONS,
+  });
+
+  const rows = query.data ?? null;
+  const error = actionError || (query.isError ? getErrorMessage(query.error) : '');
 
   async function act(row: ContractRenewal, run: () => Promise<ContractRenewal>) {
     setBusy(row.id);
     try {
       const updated = await run();
-      setRows(prev => (prev ?? []).map(r => (r.id === updated.id ? updated : r)));
-      setError('');
+      queryClient.setQueryData<ContractRenewal[]>(queryKey, prev => (prev ?? []).map(r => (r.id === updated.id ? updated : r)));
+      setActionError('');
     } catch (err) {
-      setError(getErrorMessage(err));
+      setActionError(getErrorMessage(err));
     } finally {
       setBusy(null);
     }

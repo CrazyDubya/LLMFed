@@ -1,6 +1,8 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { api, type BattlePromo, type PromoBattle, type PromoBattleList, type SpokenDelivery } from '../api/client';
+import { useQuery } from '@tanstack/react-query';
+import { api, type BattlePromo, type PromoBattle, type SpokenDelivery } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 import SpeakPromo from './SpeakPromo';
 import { Skeleton } from './ui';
 
@@ -88,32 +90,23 @@ export default function PromoBattlePanel({ worldId, speakers, dayKey }: {
   speakers: Speaker[];
   dayKey?: string | null;
 }) {
-  const [data, setData] = useState<PromoBattleList | null>(null);
   const [rivals, setRivals] = useState<Speaker[]>([]);
   const [error, setError] = useState('');
-  const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [speakerId, setSpeakerId] = useState('');
   const [rivalId, setRivalId] = useState('');
   const [content, setContent] = useState('');
   const [spoken, setSpoken] = useState<{ text: string; how: SpokenDelivery } | null>(null);
-  const [version, setVersion] = useState(0);
   const id = useId();
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.listPromoBattles(worldId, undefined, controller.signal)
-      .then(res => {
-        if (!controller.signal.aborted) {
-          setData(res);
-          setLoadFailed(false);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setLoadFailed(true);
-      });
-    return () => controller.abort();
-  }, [worldId, dayKey, version]);
+  const battlesQuery = useQuery({
+    queryKey: ['promo-battles', worldId, dayKey ?? null],
+    queryFn: ({ signal }) => api.listPromoBattles(worldId, undefined, signal),
+    ...DAY_QUERY_OPTIONS,
+  });
+
+  const data = battlesQuery.data ?? null;
+  const loadFailed = battlesQuery.isError;
 
   useEffect(() => {
     let live = true;
@@ -140,7 +133,8 @@ export default function PromoBattlePanel({ worldId, speakers, dayKey }: {
         spoken: spoken?.text === content.trim() ? spoken.how : undefined,  // edit the words and it counts as written
       });
       setContent('');
-      setVersion(v => v + 1);
+      setError('');
+      await battlesQuery.refetch();
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -152,7 +146,8 @@ export default function PromoBattlePanel({ worldId, speakers, dayKey }: {
     setBusy(true);
     try {
       await api.answerPromoBattle(worldId, battleId, text, how);
-      setVersion(v => v + 1);
+      setError('');
+      await battlesQuery.refetch();
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {

@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type BriefcaseView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
 interface BriefcasePanelProps {
   federationId: string;
@@ -25,30 +27,31 @@ function pastLine(status: string, outcome: string | null): string {
 
 /** The promotion's briefcases, one a division: who holds each, where they could cash in, and the cash-in itself. */
 export default function BriefcasePanel({ federationId, dayKey }: BriefcasePanelProps) {
-  const [view, setView] = useState<BriefcaseView | null>(null);
+  const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
 
-  const load = useCallback((signal?: AbortSignal) => {
-    api.getBriefcase(federationId, signal)
-      .then(data => { if (!signal?.aborted && isView(data)) setView(data); })
-      .catch(e => { if (!signal?.aborted) setError(getErrorMessage(e)); });
-  }, [federationId]);
+  const queryKey = ['briefcase', federationId, dayKey ?? null] as const;
+  const query = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const data = await api.getBriefcase(federationId, signal);
+      return isView(data) ? data : null;
+    },
+    ...DAY_QUERY_OPTIONS,
+  });
 
-  useEffect(() => {
-    const controller = new AbortController();
-    load(controller.signal);
-    return () => controller.abort();
-  }, [load, dayKey]);
+  const view = query.data ?? null;
+  const error = actionError || (query.isError ? getErrorMessage(query.error) : '');
 
   const cashIn = async (showId: string, caseId: string) => {
     setBusy(true);
-    setError('');
+    setActionError('');
     try {
       const data = await api.cashInBriefcase(federationId, showId, caseId);
-      if (isView(data)) setView(data);
+      if (isView(data)) queryClient.setQueryData<BriefcaseView | null>(queryKey, data);
     } catch (e) {
-      setError(getErrorMessage(e));
+      setActionError(getErrorMessage(e));
     } finally {
       setBusy(false);
     }

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, screen } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type MerchReport } from '../api/client';
@@ -22,7 +23,7 @@ const report: MerchReport = {
 
 it('lists the top sellers, their cut and who asks for more', async () => {
   vi.spyOn(api, 'getMerch').mockResolvedValue(report);
-  render(<MemoryRouter><MerchPanel federationId="f1" /></MemoryRouter>);
+  renderWithQuery(<MemoryRouter><MerchPanel federationId="f1" /></MemoryRouter>);
   expect(await screen.findByText('This month: $2,000 sold, $200 paid to talent.')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Star' })).toBeTruthy();
   expect(screen.getByText('asks +10% at renewal')).toBeTruthy();
@@ -32,12 +33,12 @@ it('lists the top sellers, their cut and who asks for more', async () => {
 
 it('says when nothing has sold yet', async () => {
   vi.spyOn(api, 'getMerch').mockResolvedValue({ ...report, top_sellers: [] });
-  render(<MemoryRouter><MerchPanel federationId="f1" /></MemoryRouter>);
+  renderWithQuery(<MemoryRouter><MerchPanel federationId="f1" /></MemoryRouter>);
   expect(await screen.findByText('No merch sold in the last three months yet.')).toBeTruthy();
 });
 
 it('shows a load error', async () => {
   vi.spyOn(api, 'getMerch').mockRejectedValue(new Error('Federation not found'));
-  render(<MemoryRouter><MerchPanel federationId="f1" /></MemoryRouter>);
+  renderWithQuery(<MemoryRouter><MerchPanel federationId="f1" /></MemoryRouter>);
   expect((await screen.findByRole('alert')).textContent).toBe('Federation not found');
 });

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type LiveShow } from '../api/client';
 import LiveShowPanel from './LiveShowPanel';
@@ -30,7 +31,7 @@ const base: LiveShow = {
 
 it('stays hidden with no show tonight', async () => {
   vi.spyOn(api, 'getLiveTonight').mockResolvedValue({ shows: [] });
-  const { container } = render(<LiveShowPanel worldId="w1" />);
+  const { container } = renderWithQuery(<LiveShowPanel worldId="w1" />);
   await waitFor(() => expect(api.getLiveTonight).toHaveBeenCalled());
   expect(container.innerHTML).toBe('');
 });
@@ -45,7 +46,7 @@ it('runs the next segment and calls an audible', async () => {
     segments: [base.segments[0], { ...base.segments[1], audible: 'Changed the finish: Dax goes over' }],
   });
   const next = vi.spyOn(api, 'runNextSegment').mockResolvedValue({ ...base, status: 'finished', overall_rating: 3.2, attendance: 4000 });
-  render(<LiveShowPanel worldId="w1" />);
+  renderWithQuery(<LiveShowPanel worldId="w1" />);
   fireEvent.click(await screen.findByRole('button', { name: 'LIVE · Fight Night' }));
   expect(await screen.findByText('Ace wins.')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Dax goes over' }));
@@ -62,7 +63,7 @@ it('lets a watcher react', async () => {
   });
   vi.spyOn(api, 'getLiveShow').mockResolvedValue({ ...base, you_run_it: false, bench: [] });
   const react = vi.spyOn(api, 'reactToSegment').mockResolvedValue({ ...base, you_run_it: false });
-  render(<LiveShowPanel worldId="w1" />);
+  renderWithQuery(<LiveShowPanel worldId="w1" />);
   fireEvent.click(await screen.findByRole('button', { name: 'LIVE · Fight Night' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Fire 2' }));
   await waitFor(() => expect(react).toHaveBeenCalledWith('w1', 's1', 'g1', 'fire'));
@@ -75,7 +76,7 @@ it('changes the running order and stretches a match', async () => {
   });
   vi.spyOn(api, 'getLiveShow').mockResolvedValue({ ...base, can_swap: true });
   const audible = vi.spyOn(api, 'callAudible').mockResolvedValue({ ...base, can_swap: false, next_called: true });
-  render(<LiveShowPanel worldId="w1" />);
+  renderWithQuery(<LiveShowPanel worldId="w1" />);
   fireEvent.click(await screen.findByRole('button', { name: 'LIVE · Fight Night' }));
   fireEvent.change(await screen.findByLabelText('Cut to a promo:'), { target: { value: 'e' } });
   fireEvent.click(screen.getByRole('button', { name: 'Hand over the microphone' }));
@@ -96,7 +97,7 @@ it('stops for the promoter when something goes wrong', async () => {
   const answer = vi.spyOn(api, 'answerTrouble').mockResolvedValue({
     ...base, trouble: { ...trouble, answer: 'wait', result: 'Twenty minutes in the dark.' },
   });
-  render(<LiveShowPanel worldId="w1" />);
+  renderWithQuery(<LiveShowPanel worldId="w1" />);
   fireEvent.click(await screen.findByRole('button', { name: 'LIVE · Fight Night' }));
   const run = await screen.findByRole('button', { name: 'Run next segment' });
   expect((run as HTMLButtonElement).disabled).toBe(true);

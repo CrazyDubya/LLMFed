@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
-import { api, type MerchReport } from '../api/client';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 import WrestlerLink from './WrestlerLink';
 
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
@@ -8,16 +9,14 @@ const percent = (n: number) => `${Math.round(n * 100)}%`;
 
 /** Who sells the merch, what each one is paid from it, and who'll ask for more at renewal. */
 export default function MerchPanel({ federationId, dayKey }: { federationId: string; dayKey?: string | null }) {
-  const [report, setReport] = useState<MerchReport | null>(null);
-  const [error, setError] = useState('');
+  const query = useQuery({
+    queryKey: ['merch', federationId, dayKey ?? null],
+    queryFn: ({ signal }) => api.getMerch(federationId, signal),
+    ...DAY_QUERY_OPTIONS,
+  });
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getMerch(federationId, controller.signal)
-      .then(data => { if (!controller.signal.aborted) { setReport(data); setError(''); } })
-      .catch(e => { if (!controller.signal.aborted) setError(getErrorMessage(e)); });
-    return () => controller.abort();
-  }, [federationId, dayKey]);
+  const report = query.data ?? null;
+  const error = query.isError ? getErrorMessage(query.error) : '';
 
   if (error) return <p role="alert" className="text-sm text-red-400">{error}</p>;
   if (!report) return <p className="text-sm text-gray-500">Counting the merch…</p>;

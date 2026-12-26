@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type WorkshopView, type WorkshopWrestler } from '../api/client';
 import WorkshopPanel from './WorkshopPanel';
@@ -37,7 +38,7 @@ it('creates a wrestler within the stat budget', async () => {
   vi.spyOn(api, 'getWorkshop').mockResolvedValue(view());
   const made = { ...ada, id: 'w2', name: 'Nova Reign' };
   const create = vi.spyOn(api, 'createWrestler').mockResolvedValue({ ...view({ wrestlers: [ada, made] }), wrestler: made });
-  render(<WorkshopPanel federationId="f" />);
+  renderWithQuery(<WorkshopPanel federationId="f" />);
 
   expect((await screen.findByTestId('budget-left')).textContent).toBe('0 of 600 points left');
   fireEvent.change(screen.getByLabelText('Power stat'), { target: { value: '90' } });
@@ -57,7 +58,7 @@ it('edits a wrestler and asks before retiring a title', async () => {
   vi.spyOn(api, 'getWorkshop').mockResolvedValue(view());
   const edit = vi.spyOn(api, 'editWrestler').mockResolvedValue({ wrestler: { ...ada, name: 'Ada Granite' } });
   const retire = vi.spyOn(api, 'retireTitle').mockResolvedValue(view({ titles: [] }));
-  render(<WorkshopPanel federationId="f" />);
+  renderWithQuery(<WorkshopPanel federationId="f" />);
 
   fireEvent.click(await screen.findByRole('button', { name: 'Edit Ada Stone' }));
   fireEvent.change(screen.getByDisplayValue('Ada Stone'), { target: { value: 'Ada Granite' } });
@@ -74,7 +75,7 @@ it('edits a wrestler and asks before retiring a title', async () => {
 
 it('says imports are off in a shared world', async () => {
   vi.spyOn(api, 'getWorkshop').mockResolvedValue(view({ rules: { ...view().rules, imports_allowed: false } }));
-  render(<WorkshopPanel federationId="f" />);
+  renderWithQuery(<WorkshopPanel federationId="f" />);
   expect(await screen.findByText('Imports are off in this shared world.')).toBeDefined();
   expect(screen.queryByLabelText('Roster file to import')).toBeNull();
 });

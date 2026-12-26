@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQuery } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type ContractRenewal } from '../api/client';
 import ContractTalksPanel from './ContractTalksPanel';
@@ -19,7 +20,7 @@ const talk: ContractRenewal = {
 
 it('lists the deals ending soon with the ask and the offers left', async () => {
   vi.spyOn(api, 'getFederationRenewals').mockResolvedValue({ federation_id: 'f', open_count: 1, renewals: [talk] });
-  render(<RenewalsPanel federationId="f" dayKey="2026-03-06" />);
+  renderWithQuery(<RenewalsPanel federationId="f" dayKey="2026-03-06" />);
   expect(await screen.findByText('Atlas Stone')).toBeDefined();
   expect(screen.getByText(/Asks \$2,400\/week \(now \$2,000\/week\)\. 3 offer\(s\) before they walk\./)).toBeDefined();
   expect(screen.getByText('Deal ends 2026-05-01')).toBeDefined();
@@ -29,7 +30,7 @@ it('warns when another federation has bid for the wrestler', async () => {
   vi.spyOn(api, 'getFederationRenewals').mockResolvedValue({
     federation_id: 'f', open_count: 1, renewals: [{ ...talk, rival_bid: true }],
   });
-  render(<RenewalsPanel federationId="f" dayKey="2026-03-06" />);
+  renderWithQuery(<RenewalsPanel federationId="f" dayKey="2026-03-06" />);
   expect(await screen.findByText(/Another federation has made them an offer/)).toBeDefined();
 });
 
@@ -38,7 +39,7 @@ it('sends an offer at the amount typed and shows the answer', async () => {
   const offer = vi.spyOn(api, 'offerRenewal').mockResolvedValue({
     ...talk, status: 'signed', offer_salary: 2400, closed_date: '2026-03-06', outcome: 'Atlas Stone signed for a year.',
   });
-  render(<RenewalsPanel federationId="f" />);
+  renderWithQuery(<RenewalsPanel federationId="f" />);
   const input = await screen.findByLabelText('Offer per week');
   fireEvent.change(input, { target: { value: '2400' } });
   fireEvent.click(screen.getByRole('button', { name: 'Offer a year' }));
@@ -51,14 +52,14 @@ it('lets the promoter sign at the counter', async () => {
     federation_id: 'f', open_count: 1, renewals: [{ ...talk, status: 'countered', counter_salary: 2600 }],
   });
   const answer = vi.spyOn(api, 'answerRenewal').mockResolvedValue({ ...talk, status: 'signed' });
-  render(<RenewalsPanel federationId="f" />);
+  renderWithQuery(<RenewalsPanel federationId="f" />);
   fireEvent.click(await screen.findByRole('button', { name: 'Sign at $2,600/week' }));
   await waitFor(() => expect(answer).toHaveBeenCalledWith('r1', 'accept-counter'));
 });
 
 it('says so when no deal is up', async () => {
   vi.spyOn(api, 'getFederationRenewals').mockResolvedValue({ federation_id: 'f', open_count: 0, renewals: [] });
-  render(<RenewalsPanel federationId="f" />);
+  renderWithQuery(<RenewalsPanel federationId="f" />);
   expect(await screen.findByText('No deals are up for renewal.')).toBeDefined();
 });
 
@@ -67,7 +68,7 @@ it('shows a wrestler the offer and lets them counter', async () => {
     wrestler_id: 'atlas', renewal: { ...talk, status: 'offered', offer_salary: 2100 },
   });
   const counter = vi.spyOn(api, 'counterRenewal').mockResolvedValue({ ...talk, status: 'countered', counter_salary: 2500 });
-  render(<ContractTalksPanel wrestlerId="atlas" />);
+  renderWithQuery(<ContractTalksPanel wrestlerId="atlas" />);
   expect(await screen.findByText('They offer $2,100/week for 52 weeks.')).toBeDefined();
   fireEvent.change(screen.getByLabelText('Ask for per week'), { target: { value: '2500' } });
   fireEvent.click(screen.getByRole('button', { name: 'Counter' }));
@@ -77,7 +78,7 @@ it('shows a wrestler the offer and lets them counter', async () => {
 
 it('shows nothing to a wrestler with no talks open', async () => {
   const get = vi.spyOn(api, 'getWrestlerRenewal').mockResolvedValue({ wrestler_id: 'atlas', renewal: null });
-  const { container } = render(<ContractTalksPanel wrestlerId="atlas" />);
+  const { container } = renderWithQuery(<ContractTalksPanel wrestlerId="atlas" />);
   await waitFor(() => expect(get).toHaveBeenCalled());
   expect(container.textContent).toBe('');
 });
@@ -87,14 +88,14 @@ it('shows the market value of each wrestler up for renewal', async () => {
     federation_id: 'f', open_count: 1, renewals: [{ ...talk, market_value: {
       index: 63, band: 'Hot property', parts: { popularity: 70, stars: 64, age: 100, demand: 0 } } }],
   });
-  render(<RenewalsPanel federationId="f" dayKey="2026-03-06" />);
+  renderWithQuery(<RenewalsPanel federationId="f" dayKey="2026-03-06" />);
   expect((await screen.findByTestId('renewal-market-value')).textContent).toBe('Market value 63/100 (Hot property)');
 });
 
 it('sends the clauses ticked with the offer', async () => {
   vi.spyOn(api, 'getFederationRenewals').mockResolvedValue({ federation_id: 'f', open_count: 1, renewals: [talk] });
   const offer = vi.spyOn(api, 'offerRenewal').mockResolvedValue({ ...talk, offer_clauses: ['no_trade'] });
-  render(<RenewalsPanel federationId="f" />);
+  renderWithQuery(<RenewalsPanel federationId="f" />);
   fireEvent.click(await screen.findByRole('checkbox', { name: 'No trades' }));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Creative control' }));
   fireEvent.click(screen.getByRole('button', { name: 'Offer a year' }));
@@ -108,7 +109,7 @@ it('says what drives them and what each clause is worth', async () => {
         clauses: { creative_control: 8, title_guarantee: 16, no_trade: 8 } },
     }],
   });
-  render(<RenewalsPanel federationId="f" />);
+  renderWithQuery(<RenewalsPanel federationId="f" />);
   expect((await screen.findByTestId('renewal-drive')).textContent).toMatch(/Driven by: Legacy/);
   expect(screen.getByLabelText('Title match within 90 days (−16%)')).toBeDefined();
 });
