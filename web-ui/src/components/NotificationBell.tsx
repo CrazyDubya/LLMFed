@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, type NotificationInbox, type NotificationPrefs, type PushStatus } from '../api/client';
+import { useDialogFocus } from './ui';
 
 const POLL_MS = 60_000;
 
@@ -31,6 +32,17 @@ export default function NotificationBell() {
   const [browserOn, setBrowserOn] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const bellRef = useRef<HTMLButtonElement>(null);
+
+  const closePopover = useCallback(() => setOpen(false), []);
+  const { dialogRef, dialogProps, suppressNextFocusRestore } = useDialogFocus({
+    open,
+    onClose: closePopover,
+    modal: false,
+    returnFocusRef: bellRef,
+    closeOnOutsideClick: true,
+    outsideClickContainerRef: panelRef,
+  });
 
   const load = useCallback(() => {
     api.getNotifications().then(setInbox).catch(() => undefined);
@@ -41,15 +53,6 @@ export default function NotificationBell() {
     const timer = window.setInterval(load, POLL_MS);
     return () => window.clearInterval(timer);
   }, [load]);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: MouseEvent) => {
-      if (panelRef.current && !panelRef.current.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
-  }, [open]);
 
   const openSettings = async () => {
     setShowSettings((value) => !value);
@@ -106,6 +109,8 @@ export default function NotificationBell() {
   };
 
   const openItem = async (id: string, link: string | null) => {
+    const navigates = Boolean(link && link.startsWith('/'));
+    if (navigates) suppressNextFocusRestore();
     setOpen(false);
     try {
       await api.markNotificationsRead([id]);
@@ -113,7 +118,7 @@ export default function NotificationBell() {
       // The alert still opens.
     }
     load();
-    if (link && link.startsWith('/')) navigate(link);
+    if (navigates && link) navigate(link);
   };
 
   const markAll = async () => {
@@ -126,8 +131,10 @@ export default function NotificationBell() {
   return (
     <div className="relative" ref={panelRef}>
       <button
+        ref={bellRef}
         type="button"
         aria-label={label}
+        aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
         className="relative rounded p-2 text-gray-400 hover:text-gray-200"
@@ -143,7 +150,7 @@ export default function NotificationBell() {
         )}
       </button>
       {open && (
-        <div role="dialog" aria-label="Alerts" className="absolute right-0 z-50 mt-2 w-80 max-w-[90vw] rounded border border-gray-700 bg-panel shadow-lg">
+        <div ref={dialogRef} {...dialogProps} aria-label="Alerts" className="absolute right-0 z-50 mt-2 w-80 max-w-[90vw] rounded border border-gray-700 bg-panel shadow-lg">
           <div className="flex items-center justify-between border-b border-gray-800 px-3 py-2">
             <span className="text-sm font-semibold text-gray-200">Alerts</span>
             <div className="flex gap-3 text-xs">

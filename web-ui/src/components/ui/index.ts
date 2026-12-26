@@ -9,3 +9,10 @@ export { Boundary } from './Boundary';
 export { CheckboxList, type CheckboxOption, type CheckboxListProps } from './CheckboxList';
 export { cx } from './cx';
 export { ConfirmButton, type ConfirmButtonProps } from './ConfirmButton';
+export {
+  Dialog,
+  useDialogFocus,
+  type DialogProps,
+  type UseDialogFocusOptions,
+  type UseDialogFocusResult,
+} from './Dialog';
