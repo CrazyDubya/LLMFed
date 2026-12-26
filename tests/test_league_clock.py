@@ -210,3 +210,24 @@ def test_turning_the_clock_off_stops_it(api):
     assert turn["league_clock"]["on"] is False and turn["league_clock"]["seconds_left"] is None
     with sessions() as db:
         assert league_clock.run_due(db, now=_later(100)) == {}
+
+
+def test_bookable_preserves_drafted_angle_and_surprise_segments():
+    angle = league_clock._bookable({
+        "kind": "angle",
+        "angle_kind": "attack",
+        "wrestler_id": "w1",
+        "wrestler_name": "Alpha",
+        "target_wrestler_id": "w2",
+        "target_wrestler_name": "Beta",
+        "surprise": True,
+        "surprise_type": "debut",
+        "reason": "Surprise debut.",
+    })
+    assert angle == {
+        "kind": "angle",
+        "angle_kind": "attack",
+        "wrestler_id": "w1",
+        "target_wrestler_id": "w2",
+        "surprise": True,
+    }
