@@ -1,0 +1,1 @@
+- **Mentors teach their best skill:** a great flier teaches flying and a great talker teaches talking, not only ring psychology. The panel says what a pairing would work on before you start it, and a rookie who has learned one thing can start on the mentor's next best.

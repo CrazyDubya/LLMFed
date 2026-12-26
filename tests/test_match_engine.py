@@ -800,25 +800,25 @@ class TestUnifiedTickLoop:
             for s in second.spots
         ]
 
-    @pytest.mark.parametrize(("mode", "expect_interference"), [
-        ("singles", True),
-        ("handicap", True),
-        ("multi_person", False),
-        ("tag", False),
-        ("war_games", False),
-        ("elimination_chamber", False),
+    @pytest.mark.parametrize(("mode", "expected_booked_only"), [
+        ("singles", False),
+        ("handicap", False),
+        ("multi_person", True),
+        ("tag", True),
+        ("war_games", None),
+        ("elimination_chamber", None),
     ])
-    def test_interference_policy_matches_mode_contract(self, monkeypatch, mode, expect_interference):
-        """Only singles and handicap check manager interference inside _run_tick_loop."""
+    def test_interference_policy_matches_mode_contract(self, monkeypatch, mode, expected_booked_only):
+        """Each mode uses its exact interference policy inside _run_tick_loop."""
         import random
         from core_engine.match_engine import ManagerContext
 
         called = []
         real_attempt = MatchSimulator._attempt_interference
 
-        def spy_attempt(self, attacker, defender):
-            called.append((attacker.wrestler_id, defender.wrestler_id))
-            return real_attempt(self, attacker, defender)
+        def spy_attempt(self, attacker, defender, booked_only=False):
+            called.append(booked_only)
+            return real_attempt(self, attacker, defender, booked_only=booked_only)
 
         monkeypatch.setattr(MatchSimulator, "_attempt_interference", spy_attempt)
         random.seed(7)
@@ -860,6 +860,11 @@ class TestUnifiedTickLoop:
             mgr = ManagerContext("m1", "Slick", "w0", interference_skill=100, cunning=100)
             sim = MatchSimulator(match_type="elimination_chamber", managers=[mgr])
 
-        sim.simulate(roster)
-        assert bool(called) is expect_interference
+        result = sim.simulate(roster)
+        if expected_booked_only is None:
+            assert not called
+        else:
+            assert called and set(called) == {expected_booked_only}
+            if expected_booked_only:
+                assert not result.interference_occurred
 

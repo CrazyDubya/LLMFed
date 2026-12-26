@@ -79,7 +79,7 @@ def simulate_tag_match(sim, participants: List[MatchParticipantState]) -> MatchR
             attacking_team = 1 - attacking_team
 
     return sim._run_tick_loop(
-        participants, length_offsets=(3, 5), length_floor=0, tick_margin=10, allow_interference=False,
+        participants, length_offsets=(3, 5), length_floor=0, tick_margin=10, interference_mode="booked",
         near_fall_threshold=0.6, near_fall_chance=NEAR_FALL_CHANCE, near_fall_before_finish=False, rng=random,
         on_tick_start=on_tick_start, select_pair=select_pair, pre_spot=pre_spot, on_tick_end=on_tick_end,
         fallback=lambda: sim._build_fallback_result(

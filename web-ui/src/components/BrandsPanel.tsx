@@ -157,6 +157,16 @@ export default function BrandsPanel({ worldId, dayKey }: BrandsPanelProps) {
               move wrestlers or swap two. Everyone else goes back into the pool.
             </p>
           )}
+          {week?.preview && week.preview.length > 0 && (
+            <details className="text-xs text-gray-300" data-testid="draft-preview">
+              <summary className="cursor-pointer text-gray-400">If the draft ran today (each brand picks what it needs most)</summary>
+              <ol className="mt-1 space-y-0.5">
+                {week.preview.slice(0, 12).map(p => (
+                  <li key={`${p.pick}-${p.wrestler}`}>Round {p.round}, pick {p.pick}: {p.brand} takes {p.wrestler}</li>
+                ))}
+              </ol>
+            </details>
+          )}
           <div className="grid gap-3 sm:grid-cols-2">
             {view.brands.map(b => (
               <div key={b.id} className="border border-gray-800 rounded p-2 space-y-1">
