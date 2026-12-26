@@ -1,0 +1,1 @@
+- **Crowdfunded cards.** Promise fans one to three dream matches and a target. Reach it in four weeks and the money is yours, but you owe them the card within eight. Break the promise and it goes back, with some of your good name.

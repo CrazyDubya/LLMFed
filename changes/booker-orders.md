@@ -1,0 +1,1 @@
+- **Give the booker orders:** before Draft my card runs, say who must be on, who has to win, who to keep off, who to keep apart, and how many matches you want. The draft follows them and tells you about any it couldn't.

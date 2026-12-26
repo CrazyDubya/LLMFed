@@ -120,38 +120,103 @@ def _units(db: Session, world_id: str, pool: List[GameWrestlerDB]) -> List[List[
     return units
 
 
-def _snake_draft(db: Session, world: WorldDB, fed: GameFederationDB, label: str, pool: List[GameWrestlerDB],
-                 kept: Dict[str, List[GameWrestlerDB]], how: str, game_date: str) -> List[dict]:
-    """Deal the pool out to the brands. ``kept`` holds who each brand already has."""
+# Picking by need: on its turn a brand takes the best wrestler for what it lacks,
+# not only the most popular one left.
+NEED_PER_GENDER_GAP = 6.0     # per wrestler a brand is short of its fair share of a division
+NEED_GENDER_CAP = 18.0
+NEED_CHAMPION = 12.0          # a brand with no champion yet wants one
+NEED_TAG_TEAM = 10.0          # a brand with no tag team yet wants one
+
+
+def _need_bonus(unit: List[GameWrestlerDB], have: List[List[GameWrestlerDB]], fair: Dict[str, float],
+                champions: Set[str]) -> float:
+    """How much this brand needs this pick, beyond the pick's own value."""
+    from game_service.divisions import gender_of
+    bonus = 0.0
+    held = [w for u in have for w in u]
+    for gender in {gender_of(w) for w in unit}:
+        gap = fair.get(gender, 0.0) - sum(1 for w in held if gender_of(w) == gender)
+        bonus += min(NEED_GENDER_CAP, max(0.0, gap) * NEED_PER_GENDER_GAP)
+    if any(w.id in champions for w in unit) and not any(w.id in champions for w in held):
+        bonus += NEED_CHAMPION
+    if len(unit) == 2 and not any(len(u) == 2 for u in have):
+        bonus += NEED_TAG_TEAM
+    return bonus
+
+
+def plan_draft(db: Session, world: WorldDB, fed: GameFederationDB, label: str, pool: List[GameWrestlerDB],
+               kept: Dict[str, List[GameWrestlerDB]]) -> List[dict]:
+    """The picks a snake draft would make, without writing anything.
+
+    The brand with the weakest kept roster picks first and the order reverses
+    each round. Each brand takes the pick that is best for it: the pick's value
+    (popularity and drawing power, with a little seeded noise) plus how much the
+    brand needs it (its fair share of each division, a champion, a tag team).
+    A tag team still goes as one pick, and every wrestler in the pool is picked
+    exactly once.
+    """
+    from game_service.divisions import gender_of
     order = brands(db, fed.id)
+    champions = _champions(db, fed.id)
     picks: List[dict] = []
     with rng.seeded(rng.world_seed(world), label, world.id):
         units = _units(db, world.id, pool)
         # A little noise so two drafts with the same roster don't land the same way.
-        scored = sorted(units, key=lambda u: (-(sum(_value(w) for w in u) / len(u) + random.uniform(0, 8)), u[0].id))
-        # The brand with the weakest kept roster picks first.
-        order.sort(key=lambda b: (sum(_value(w) for w in kept.get(b.id, [])), b.position))
-        counts = {b.id: len(kept.get(b.id, [])) for b in order}
-        round_no, turn = 1, 0
-        while scored:
-            sequence = order if round_no % 2 == 1 else list(reversed(order))
-            for brand in sequence:
-                if not scored:
-                    break
-                # Keep the brands within one or two wrestlers of each other: a full
-                # brand passes while another trails by two.
-                if counts[brand.id] - min(counts.values()) >= 2 and len(order) > 1:
-                    continue
-                unit = scored.pop(0)
-                turn += 1
-                for w in unit:
-                    db.add(BrandRosterDB(world_id=world.id, federation_id=fed.id, brand_id=brand.id,
-                                         wrestler_id=w.id, how=how, assigned_date=game_date))
-                    picks.append({"round": round_no, "pick": turn, "brand_id": brand.id, "wrestler_id": w.id})
-                counts[brand.id] += len(unit)
-            round_no += 1
+        noise = {u[0].id: random.uniform(0, 8) for u in units}
+    worth = {u[0].id: sum(_value(w) for w in u) / len(u) + noise[u[0].id] for u in units}
+    remaining = sorted(units, key=lambda u: (-worth[u[0].id], u[0].id))
+    everyone = [w for u in units for w in u] + [w for ws in kept.values() for w in ws]
+    fair: Dict[str, float] = {}
+    for w in everyone:
+        fair[gender_of(w)] = fair.get(gender_of(w), 0.0) + 1.0 / max(1, len(order))
+    have: Dict[str, List[List[GameWrestlerDB]]] = {b.id: [[w] for w in kept.get(b.id, [])] for b in order}
+    order.sort(key=lambda b: (sum(_value(w) for w in kept.get(b.id, [])), b.position))
+    counts = {b.id: len(kept.get(b.id, [])) for b in order}
+    round_no, turn = 1, 0
+    while remaining:
+        sequence = order if round_no % 2 == 1 else list(reversed(order))
+        for brand in sequence:
+            if not remaining:
+                break
+            # Keep the brands within one or two wrestlers of each other: a full
+            # brand passes while another trails by two.
+            if counts[brand.id] - min(counts.values()) >= 2 and len(order) > 1:
+                continue
+            best = max(remaining, key=lambda u: (
+                worth[u[0].id] + _need_bonus(u, have[brand.id], fair, champions), -remaining.index(u)))
+            remaining.remove(best)
+            turn += 1
+            have[brand.id].append(best)
+            for w in best:
+                picks.append({"round": round_no, "pick": turn, "brand_id": brand.id, "wrestler_id": w.id})
+            counts[brand.id] += len(best)
+        round_no += 1
+    return picks
+
+
+def _snake_draft(db: Session, world: WorldDB, fed: GameFederationDB, label: str, pool: List[GameWrestlerDB],
+                 kept: Dict[str, List[GameWrestlerDB]], how: str, game_date: str) -> List[dict]:
+    """Deal the pool out to the brands. ``kept`` holds who each brand already has."""
+    picks = plan_draft(db, world, fed, label, pool, kept)
+    for p in picks:
+        db.add(BrandRosterDB(world_id=world.id, federation_id=fed.id, brand_id=p["brand_id"],
+                             wrestler_id=p["wrestler_id"], how=how, assigned_date=game_date))
     db.flush()
     return picks
+
+
+def draft_preview(db: Session, world: WorldDB, fed: GameFederationDB, draft: BrandDraftDB) -> List[dict]:
+    """What the draft would do if it ran today: protected wrestlers stay, everyone else is picked by need."""
+    rows = _assignments(db, fed.id)
+    kept: Dict[str, List[GameWrestlerDB]] = {}
+    pool: List[GameWrestlerDB] = []
+    for w in _signed(db, fed.id):
+        row = rows.get(w.id)
+        if row is not None and row.is_protected:
+            kept.setdefault(row.brand_id, []).append(w)
+        else:
+            pool.append(w)
+    return plan_draft(db, world, fed, f"brand-draft:{stable_key(fed.id)}:{draft.year}", pool, kept)
 
 
 def split(db: Session, world: WorldDB, federation_id: str, plan: List[dict], log_event: Callable) -> List[BrandDB]:
@@ -514,6 +579,8 @@ def set_title_brand(db: Session, world: WorldDB, federation_id: str, championshi
     ).first()
     if title is None:
         raise ValueError("Title not found")
+    from game_service import touring_title_service
+    touring_title_service.check_free(db, title, "give a brand to")
     if brand_id is None:
         title.brand_id = None
         db.flush()
@@ -627,8 +694,12 @@ def view(db: Session, world: WorldDB, federation_id: str) -> dict:
             PPVEventDB.scheduled_date >= world.current_game_date,
         ).order_by(PPVEventDB.scheduled_date, PPVEventDB.id).limit(8)]
     if draft is not None:
+        preview = draft_preview(db, world, fed, draft)
         out["draft_week"] = {"year": draft.year, "opened": draft.opened_date, "draft_day": draft.draft_date,
-                             "trades": len(draft.trades or [])}
+                             "trades": len(draft.trades or []),
+                             "preview": [{"round": p["round"], "pick": p["pick"],
+                                          "brand": brand_names.get(p["brand_id"], "?"),
+                                          "wrestler": names.get(p["wrestler_id"], "?")} for p in preview][:24]}
     if last is not None:
         out["last_draft"] = {
             "year": last.year,

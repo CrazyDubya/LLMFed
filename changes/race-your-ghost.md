@@ -1,0 +1,1 @@
+- **Race your ghost:** after you rewind to a checkpoint or start a branch, the business tab puts your last run beside this one: fans, ratings and money, week by week. It only shows weeks you've reached, so it never gives away what's coming.

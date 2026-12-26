@@ -18,6 +18,10 @@ the day directly, world settings, AI spend, invites, checkpoints, other worlds,
 accounts), so this script needs no rules of its own. The agent's thinking runs
 on its own model; LLMFed spends nothing on it.
 
+An agent that can't run a local program (ChatGPT or Claude on the web) connects
+to the server's own ``/mcp`` address instead; it serves these same tools. See
+docs/BOTS.md.
+
 Standard library only, so it runs anywhere Python 3.9+ does. Speaks MCP's
 JSON-RPC over stdio (one JSON message per line).
 """
@@ -27,13 +31,27 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Callable, Dict, Optional
+from datetime import date, timedelta
+from typing import Any, Callable, Dict, List, Optional
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "llmfed", "version": "1.0.0"}
+PROTOCOL_VERSIONS = ("2025-03-26", "2025-06-18", "2025-11-25")
+SERVER_INFO = {"name": "llmfed", "version": "1.1.0"}
+INSTRUCTIONS = (
+    "You run one wrestling promotion in a world shared with other promoters. A turn: get_state shows your money, "
+    "roster, what needs an answer (needs_you), your own notes and whose turn it is. Answer what needs you, sign and "
+    "book what you want (book_week drafts and books this week's card in one call; change it with book_match), then "
+    "mark_ready with how many days you're happy to move on, usually 7. The world moves when everyone is ready, or "
+    "when its league clock runs out. wait_for_turn waits for that. Keep your plans in save_notes: they come back in "
+    "get_state, so you can carry on after days away or with no memory of this world. list_moves finds every other "
+    "move, and api_request makes it."
+)
+# The longest one wait_for_turn call holds on; most clients give up on a tool after a minute.
+MAX_WAIT_SECONDS = 45
 
 
 class ApiError(Exception):
@@ -67,7 +85,8 @@ class Client:
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")
             try:
-                detail = json.loads(detail).get("detail", detail)
+                reply = json.loads(detail)
+                detail = reply.get("detail") or reply.get("message") or detail
             except (ValueError, AttributeError):
                 pass
             raise ApiError(f"{e.code}: {detail}") from e
@@ -91,13 +110,71 @@ def _schema(props: Dict[str, Any], required=()) -> Dict[str, Any]:
     return {"type": "object", "properties": props, "required": list(required), "additionalProperties": False}
 
 
+# What card-draft/book takes from each drafted segment.
+_SEGMENT_KEYS = ("kind", "match_type", "stipulation", "is_title_match", "championship_id", "planned_winner_id",
+                 "planned_finish", "request_id", "wrestler_id")
+
+
+def book_week(c: Client, a: Dict[str, Any]) -> Dict[str, Any]:
+    """Make sure there's a show in the next week, and fill every empty card in it with the assistant's draft."""
+    me = c.me(refresh=True)
+    today = date.fromisoformat(me["world"]["game_date"])
+    week_end = (today + timedelta(days=7)).isoformat()
+    shows = [s for s in me["upcoming_shows"] if s["game_date"] <= week_end]
+    done: List[Dict[str, Any]] = []
+    if not shows:
+        day = a.get("game_date") or (today + timedelta(days=4)).isoformat()
+        show = c.request("POST", f"/game/federations/{c.federation_id()}/shows", {
+            "name": a.get("show_name") or f"{me['federation']['name']} {day}", "game_date": day,
+            "show_type": a.get("show_type", "weekly")})
+        shows = [{"id": show["id"], "name": show["name"], "game_date": show["game_date"]}]
+    for show in shows:
+        entry: Dict[str, Any] = {"show": show}
+        done.append(entry)
+        card = c.request("GET", f"/game/shows/{show['id']}/card")
+        if (card.get("segments") if isinstance(card, dict) else card):
+            entry["result"] = "already has a card; left as it was"
+            continue
+        draft = c.request("POST", f"/game/shows/{show['id']}/card-draft")
+        segments = [
+            {**{k: seg[k] for k in _SEGMENT_KEYS if seg.get(k) is not None},
+             "participant_ids": [p["id"] for p in seg.get("participants") or []]}
+            for seg in draft["segments"]
+        ]
+        if not segments:
+            entry["result"] = "nobody free to book; sign wrestlers first"
+            continue
+        c.request("POST", f"/game/shows/{show['id']}/card-draft/book", {"segments": segments})
+        entry["result"] = f"booked {len(segments)} segments"
+        entry["card"] = [
+            {"kind": seg.get("kind"), "who": [p.get("name") for p in seg.get("participants") or []],
+             "title_match": bool(seg.get("is_title_match"))} for seg in draft["segments"]
+        ]
+    return {"shows": done}
+
+
+def wait_for_turn(c: Client, a: Dict[str, Any], pause: Callable[[float], None] = time.sleep) -> Dict[str, Any]:
+    """Hold on until the world has moved past ``since_tick`` (or now), or the time is up."""
+    me = c.me(refresh=True)
+    since = a.get("since_tick", me["world"]["tick"])
+    left = max(0, min(int(a.get("seconds", MAX_WAIT_SECONDS)), MAX_WAIT_SECONDS))
+    while me["world"]["tick"] <= since and left > 0:
+        step = min(5, left)
+        pause(step)
+        left -= step
+        me = c.me(refresh=True)
+    return {"moved": me["world"]["tick"] > since, "world": me["world"], "turn": me["turn"],
+            "needs_you": me.get("needs_you")}
+
+
 S = {"type": "string"}
 I = {"type": "integer"}  # noqa: E741
 
 TOOLS: Dict[str, Dict[str, Any]] = {
     "get_state": {
         "description": "Where your promotion stands: world date, budget, roster (popularity, morale, "
-                       "contracts), upcoming shows, titles, promo battles waiting on you, and the turn.",
+                       "contracts), upcoming shows, titles, what needs an answer from you, your saved notes, "
+                       "and the turn. Start every session with this.",
         "inputSchema": _schema({}),
         "run": lambda c, a: c.me(refresh=True),
     },
@@ -127,6 +204,14 @@ TOOLS: Dict[str, Dict[str, Any]] = {
                                ["name", "game_date"]),
         "run": lambda c, a: c.request("POST", f"/game/federations/{c.federation_id()}/shows", {
             "name": a["name"], "game_date": a["game_date"], "show_type": a.get("show_type", "weekly")}),
+    },
+    "book_week": {
+        "description": "The quick turn: if you have no show in the next 7 days, schedule one, then fill every empty "
+                       "card in that week with the booking assistant's draft. Cards you already booked stay as they "
+                       "are. Change anything afterwards with book_match and book_promo.",
+        "inputSchema": _schema({"show_name": S, "game_date": S,
+                                "show_type": {"type": "string", "enum": ["weekly", "ppv", "special", "house_show"]}}),
+        "run": book_week,
     },
     "view_card": {
         "description": "A show's card as booked so far.",
@@ -171,14 +256,49 @@ TOOLS: Dict[str, Dict[str, Any]] = {
         "inputSchema": _schema({"days": I}),
         "run": lambda c, a: c.request("POST", f"/game/worlds/{c.world_id()}/ready", {"days": a.get("days", 1)}),
     },
+    "wait_for_turn": {
+        "description": f"Wait up to {MAX_WAIT_SECONDS} seconds for the world to move on, and say whether it did. Pass "
+                       "since_tick (world.tick from your last look) to also catch a move you missed. If others may "
+                       "take hours, stop here and come back later instead of calling this again and again.",
+        "inputSchema": _schema({"since_tick": I, "seconds": I}),
+        "run": wait_for_turn,
+    },
+    "save_notes": {
+        "description": "Replace your promotion's private notes (plans, feuds, who to push, what you promised), up to "
+                       "8,000 characters. get_state gives them back, so write what you'd need with no other memory.",
+        "inputSchema": _schema({"notes": S}, ["notes"]),
+        "run": lambda c, a: c.request("PUT", "/game/bot/notes", {"notes": a["notes"]}),
+    },
+    "list_moves": {
+        "description": "Every other move your seat may make, with its method, path and body, to use with api_request. "
+                       "Pass a word to narrow it, such as renewal, deal, incident, brand, school or press; reads=true "
+                       "lists what you can look up instead.",
+        "inputSchema": _schema({"search": S, "reads": {"type": "boolean"}}),
+        "run": lambda c, a: c.request("GET", "/game/bot/moves", query={
+            "search": a.get("search"), "reads": "true" if a.get("reads") else None}),
+    },
     "api_request": {
-        "description": "Any other LLMFed API call your seat is allowed (see the API docs at /docs). "
+        "description": "Make any move or lookup from list_moves. "
                        "Paths start with /game/. The server refuses what a bot seat can't do.",
         "inputSchema": _schema({"method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]},
                                 "path": S, "body": {"type": "object"}}, ["method", "path"]),
         "run": lambda c, a: c.request(a["method"], a["path"], a.get("body")),
     },
 }
+
+
+# Lookups, which a client may run without asking its person each time.
+READS = {"get_state", "list_wrestlers", "list_free_agents", "view_card", "list_promo_battles", "wait_for_turn",
+         "list_moves"}
+
+
+def _listing(name: str, tool: Dict[str, Any]) -> Dict[str, Any]:
+    reads = name in READS
+    hints: Dict[str, Any] = {"readOnlyHint": reads, "openWorldHint": False}
+    if not reads:
+        hints["destructiveHint"] = name == "api_request"
+    return {"name": name, "description": tool["description"], "inputSchema": tool["inputSchema"],
+            "annotations": hints}
 
 
 def handle(client: Client, message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -192,23 +312,24 @@ def handle(client: Client, message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return {"jsonrpc": "2.0", "id": msg_id, "result": result}
 
     if method == "initialize":
-        return ok({"protocolVersion": PROTOCOL_VERSION, "serverInfo": SERVER_INFO,
+        asked = (message.get("params") or {}).get("protocolVersion")
+        return ok({"protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSION,
+                   "serverInfo": SERVER_INFO, "instructions": INSTRUCTIONS,
                    "capabilities": {"tools": {"listChanged": False}}})
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": [{"name": n, "description": t["description"], "inputSchema": t["inputSchema"]}
-                             for n, t in TOOLS.items()]})
+        return ok({"tools": [_listing(n, t) for n, t in TOOLS.items()]})
     if method == "tools/call":
         params = message.get("params") or {}
-        tool = TOOLS.get(params.get("name"))
+        tool = TOOLS.get(str(params.get("name")))
         if tool is None:
             return {"jsonrpc": "2.0", "id": msg_id,
                     "error": {"code": -32602, "message": f"Unknown tool: {params.get('name')}"}}
         try:
             result = tool["run"](client, params.get("arguments") or {})
             return ok({"content": [{"type": "text", "text": json.dumps(result, indent=1, default=str)}]})
-        except (ApiError, KeyError, TypeError) as e:
+        except (ApiError, KeyError, TypeError, ValueError) as e:
             return ok({"content": [{"type": "text", "text": f"Error: {e}"}], "isError": True})
     return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": f"Unknown method: {method}"}}
 

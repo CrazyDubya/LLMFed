@@ -134,7 +134,7 @@ class TestWorldTicker:
 
     def test_expiring_contract_does_not_count_as_underpaid(self, db_session):
         db_session.autoflush = False
-        world = WorldDB(name="Expiry Test World", current_game_date="2026-01-05")
+        world = WorldDB(name="Expiry Test World", current_game_date="2026-01-04")
         federation = GameFederationDB(world=world, name="Test Fed", is_npc=False)
         departing = GameWrestlerDB(
             world=world, name="Departing", is_npc=False, popularity=80, morale=75,
@@ -148,7 +148,7 @@ class TestWorldTicker:
         db_session.flush()
         expiring = ContractDB(
             world_id=world.id, wrestler=departing, federation=federation,
-            salary_weekly=1000, start_date="2025-07-06", end_date="2026-01-06",
+            salary_weekly=1000, start_date="2025-07-06", end_date="2026-01-05",
         )
         ongoing = ContractDB(
             world_id=world.id, wrestler=staying, federation=federation,

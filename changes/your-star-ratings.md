@@ -1,0 +1,1 @@
+- **Your own star ratings.** Rate any finished match yourself in half stars. The record book lists your favorites and where you and the game disagree most.

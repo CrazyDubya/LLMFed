@@ -80,12 +80,16 @@ def order_actions(db: Session, world_id: str, actions: Sequence) -> List:
 def rank_offers(db: Session, world_id: str, offers: Sequence) -> List:
     """Talent offers grouped by wrestler, each group best offer first.
 
-    Groups keep the order in which their wrestler first appears.
+    Groups keep the order in which their wrestler first appears. Someone here for fame or a
+    legacy counts a famous promotion as extra pay (``drive_service``).
     """
+    from game_service import drive_service
+    drives = drive_service.of_wrestlers(db, (offer.wrestler_id for offer in offers))
     prestige = _prestige(db, world_id, (offer.federation_id for offer in offers))
     first_seen: Dict[str, int] = {}
     for index, offer in enumerate(offers):
         first_seen.setdefault(offer.wrestler_id, index)
     return sorted(offers, key=lambda o: (first_seen[o.wrestler_id], offer_rank(
-        o.salary_offered, prestige.get(o.federation_id), o.created_at, o.id,
+        drive_service.pay_worth(drives.get(o.wrestler_id, drive_service.NEUTRAL), o.salary_offered,
+                                prestige.get(o.federation_id)), prestige.get(o.federation_id), o.created_at, o.id,
     )))

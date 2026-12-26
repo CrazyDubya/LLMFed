@@ -67,3 +67,52 @@ it('shows the error when the forecast fails', async () => {
 it('writes a single value when the range is flat', () => {
   expect(rangeText({ low: 2, mid: 2, high: 2 }, n => n.toFixed(1))).toBe('2.0');
 });
+
+it('suggests a running order and applies it in one click', async () => {
+  vi.spyOn(api, 'getShowForecast').mockResolvedValue({
+    ...forecast,
+    running_order: { segment_order: ['g2x', 'g1', 'g3', 'g2'], matches: ['Ghost vs Cole', 'Cole vs Dax', 'Ace vs Brute'],
+      flow_bonus_now: 0.3, flow_bonus_after: 0.7, changed: true },
+  });
+  const apply = vi.fn().mockResolvedValue(undefined);
+  render(<ForecastPanel showId="s" cardKey="a" onApplyOrder={apply} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Forecast this card' }));
+  const box = await screen.findByTestId('running-order');
+  expect(box.textContent).toContain('card flow bonus 0.3 to 0.7');
+  expect(box.textContent).toContain('Ace vs Brute');
+  fireEvent.click(screen.getByRole('button', { name: 'Use this order' }));
+  await vi.waitFor(() => expect(apply).toHaveBeenCalledWith(['g2x', 'g1', 'g3', 'g2']));
+});
+
+it('shows no suggestion when the order is already right', async () => {
+  vi.spyOn(api, 'getShowForecast').mockResolvedValue({
+    ...forecast,
+    running_order: { segment_order: ['g1', 'g2', 'g3'], matches: [], flow_bonus_now: 0.7, flow_bonus_after: 0.7, changed: false },
+  });
+  render(<ForecastPanel showId="s" cardKey="a" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Forecast this card' }));
+  await screen.findAllByTestId('forecast-match');
+  expect(screen.queryByTestId('running-order')).toBeNull();
+});
+
+it('lists card balance warnings', async () => {
+  vi.spyOn(api, 'getShowForecast').mockResolvedValue({
+    ...forecast,
+    balance: [{ kind: 'no_title_match', message: 'This pay-per-view has no championship match.' }],
+  });
+  render(<ForecastPanel showId="s" cardKey="a" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Forecast this card' }));
+  expect((await screen.findByTestId('card-balance')).textContent).toContain('no championship match');
+});
+
+it("shows an annual event's prestige from its past editions", async () => {
+  vi.spyOn(api, 'getShowForecast').mockResolvedValue({
+    ...forecast, show_type: 'ppv',
+    money: { ...forecast.money, ppv_buys: { low: 70000, mid: 75000, high: 80000 },
+      event_prestige: { prestige: 74, editions: 3, buys_multiplier: 1.096,
+        past: [{ date: '2025', rating: 4.2 }, { date: '2024', rating: 4.0 }, { date: '2023', rating: 3.8 }] } },
+  });
+  render(<ForecastPanel showId="s" cardKey="a" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Forecast this card' }));
+  expect((await screen.findByTestId('forecast-event-prestige')).textContent).toBe('74 from 3 past editions (+10% buys)');
+});
