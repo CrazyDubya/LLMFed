@@ -1,0 +1,1 @@
+- **A rookie draft for leagues.** Every January a class of newcomers arrives in a shared world. Read the reports, put them in your order, and on January 15 the promoters pick in turn with the worst record first. The host can switch it off.

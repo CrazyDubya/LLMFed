@@ -100,3 +100,30 @@ it('describes a finished invasion from your side', () => {
   };
   expect(invasionLine(done)).toBe("CWI's Rook crashed your Friday Fury: it went your way");
 });
+
+it('says how a rival AI books its cards', async () => {
+  vi.spyOn(api, 'getRivals').mockResolvedValue({
+    ...base,
+    rivals: [{ ...base.rivals[0], booker_style: { key: 'chaos', label: 'Chaos',
+      description: 'Gimmick matches, stipulations and messy finishes all over the card.' } }],
+  });
+  render(<RivalsPanel worldId="w" />);
+  fireEvent.click(await screen.findByRole('button', { name: /Margo Pike/ }));
+  expect(screen.getByTestId('rival-booker-style').textContent)
+    .toBe('Books like: Chaos. Gimmick matches, stipulations and messy finishes all over the card.');
+});
+
+it('answers a rival who rings first', async () => {
+  const call = { id: 'c1', rival_federation_id: 'f2', kind: 'dare' as const, line: 'Scared?', status: 'ringing' as const,
+    game_date: '2026-04-01', answer_by: '2026-04-07', outcome: null, regard_change: 0,
+    choices: [{ key: 'take', label: 'Take the bet ($10,000)' }, { key: 'pass', label: 'Turn it down' }] };
+  vi.spyOn(api, 'getRivals').mockResolvedValue({ ...base, calls: [call] });
+  const answer = vi.spyOn(api, 'answerRivalCall').mockResolvedValue({
+    ...base, calls: [{ ...call, status: 'running', outcome: "It's on.", choices: [] }] });
+  render(<RivalsPanel worldId="w" />);
+  expect((await screen.findByTestId('rival-call')).textContent).toContain('Margo Pike is on the phone: “Scared?”');
+  fireEvent.click(screen.getByRole('button', { name: 'Take the bet ($10,000)' }));
+  await waitFor(() => expect(answer).toHaveBeenCalledWith('w', 'c1', 'take'));
+  expect(await screen.findByText("It's on.")).toBeTruthy();
+  expect(screen.queryByTestId('rival-call')).toBeNull();
+});
