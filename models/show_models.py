@@ -92,8 +92,8 @@ class ShowSegmentDB(Base):
     show_id = Column(String, ForeignKey("shows.id"), nullable=False, index=True)
     position = Column(Integer, nullable=False)  # Order in the show
     segment_type = Column(String(20), nullable=False)  # match, promo, backstage, etc.
-    match_id = Column(String, ForeignKey("matches.id"), nullable=True)
-    promo_id = Column(String, ForeignKey("promos.id"), nullable=True)
+    match_id = Column(String, ForeignKey("matches.id"), nullable=True, index=True)
+    promo_id = Column(String, ForeignKey("promos.id"), nullable=True, index=True)
     promo_turn_wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
     promo_turn_alignment = Column(String(20), nullable=True)
     promo_turn_result = Column(Text, nullable=True)
@@ -128,8 +128,8 @@ class MatchDB(Base):
     match_type = Column(String(30), default="singles")
     stipulation = Column(String(100), nullable=True)  # No DQ, Title Match, etc.
     is_title_match = Column(Boolean, default=False)
-    championship_id = Column(String, ForeignKey("championships.id"), nullable=True)
-    winner_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
+    championship_id = Column(String, ForeignKey("championships.id"), nullable=True, index=True)
+    winner_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True, index=True)
     finish_type = Column(String(30), nullable=True)
     finish_description = Column(Text, nullable=True)
     referee_id = Column(String, nullable=True, index=False)  # who refereed it (referees.id)

@@ -41,7 +41,7 @@ class ChampionshipDB(Base):
     # A brand title belongs to one brand of a split promotion (game_service.brand_service); None is promotion-wide.
     brand_id = Column(String, nullable=True, index=True)
     is_tag_team = Column(Boolean, default=False)
-    current_holder_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True)
+    current_holder_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True, index=True)
     current_reign_start = Column(String(10), nullable=True)
     defenses = Column(Integer, default=0)
     is_active = Column(Boolean, default=True)
@@ -142,7 +142,7 @@ class StorylineDB(Base):
 
     id = Column(String, primary_key=True, default=_uuid)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
-    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=True)
+    federation_id = Column(String, ForeignKey("game_federations.id"), nullable=True, index=True)
     name = Column(String(100), nullable=False)
     storyline_type = Column(String(30), default="feud")
     status = Column(String(20), default="active")
