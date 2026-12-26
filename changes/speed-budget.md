@@ -1,0 +1,1 @@
+- **A speed budget for game days:** a test plays four weeks of a seeded world and fails when a day needs more database work than its budget, so a feature that runs a query per wrestler or per match gets caught before it ships. The first saving under it: checking whether a crowd has seen a pairing before is one query now, not one per match of the last month.

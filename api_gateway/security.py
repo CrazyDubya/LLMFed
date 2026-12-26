@@ -382,11 +382,14 @@ async def _authenticate_bot_token(token: str, request: Request, db: AsyncSession
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                             detail="A bot seat can't do that; it may read its world and run its own promotion")
     identity = TokenData(user_id=user.id, username=user.username, role="player", bot_world_id=seat.world_id)
-    seat.last_used_at = datetime.now(timezone.utc).replace(tzinfo=None)
-    try:
-        await db.commit()
-    except Exception:  # noqa: BLE001 - a missed timestamp must never refuse the request
-        await db.rollback()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    # Once a minute is plenty, and it spares every read from waiting behind a day being played.
+    if seat.last_used_at is None or now - seat.last_used_at >= timedelta(minutes=1):
+        seat.last_used_at = now
+        try:
+            await db.commit()
+        except Exception:  # noqa: BLE001 - a missed timestamp must never refuse the request
+            await db.rollback()
     llm_policy.mark_bot_request()
     return identity
 

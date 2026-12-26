@@ -7,9 +7,9 @@ wrestler relationships/chemistry, history entries, and storyline triggers.
 
 import random
 import logging
-from sqlalchemy import cast, String
 from sqlalchemy.orm import Session
 
+from core_engine import match_rules
 from models.game_models import (
     MatchDB, MatchParticipantDB, GameWrestlerDB, WrestlerStatsDB,
     ChampionshipDB, ChampionshipHistoryDB, WrestlerHistoryDB,
@@ -51,6 +51,9 @@ MOMENTUM_BITTER = -2
 MORALE_THRESHOLD_BITTER = 40
 MOMENTUM_MAX = 100
 
+# A belt can't change hands on these: beat the champion this way and they keep it.
+TITLE_SAFE_FINISHES = ("count_out", "countout", "disqualification", "dq")
+
 # Alignment turn
 FACE_TO_HEEL_THRESHOLD = -60
 HEEL_TO_FACE_THRESHOLD = 60
@@ -65,8 +68,8 @@ TITLE_LOSS_MORALE_PENALTY = 8
 # Botch consequences
 BOTCH_TRUST_DROP_MINOR = 5
 BOTCH_TRUST_DROP_SEVERE = 15
-BOTCH_BASE_INJURY_RISK = 0.25
-BOTCH_INJURY_PRONE_DIVISOR = 200
+BOTCH_BASE_INJURY_RISK = 0.125
+BOTCH_INJURY_PRONE_DIVISOR = 400
 BOTCH_WEEKS_RANGE = (1, 8)
 BOTCH_CONDITION_LOSS_RANGE = (15, 35)
 
@@ -130,7 +133,7 @@ def process_match_aftermath(
     db: Session, match: MatchDB, game_date: str, *, alignment_turns: list[GameNarrativeLogDB] | None = None,
 ) -> GameNarrativeLogDB | None:
     """Process all consequences of a completed match and return its title-change event, if any."""
-    if not match.is_completed or not match.winner_id:
+    if not match.is_completed:
         return
 
     participants = db.query(MatchParticipantDB).filter(
@@ -141,6 +144,10 @@ def process_match_aftermath(
     if len(participants) < 2:
         return
 
+    if not match.winner_id:
+        _process_draw(db, match, participants, game_date)
+        return
+
     winners = [p for p in participants if p.is_winner]
     losers = [p for p in participants if not p.is_winner]
 
@@ -148,7 +155,7 @@ def process_match_aftermath(
     title_change = None
     if match.is_title_match and match.championship_id:
         title_change = _handle_title_result(db, match, winners, losers, game_date)
-        if (match.notes or {}).get("unify_with"):
+        if not belt_is_safe(match) and (match.notes or {}).get("unify_with"):
             from game_service import unification_service
             unification_service.settle(db, match, game_date)
 
@@ -199,6 +206,36 @@ def process_match_aftermath(
     return title_change
 
 
+def _process_draw(db: Session, match: MatchDB, participants: list, game_date: str) -> None:
+    """Nobody won, but they did wrestle: the ring rust, history and chemistry of any other match.
+
+    A draw ends a winning or a losing run, moves nobody's popularity, and
+    leaves a title where it was. Botches and refusals still have consequences.
+    """
+    rating = match.match_rating or 0
+    for p in participants:
+        w = _get_wrestler(db, p.wrestler_id)
+        if not w:
+            continue
+        w.last_booked_date = game_date
+        w.win_streak = 0
+        db.add(WrestlerHistoryDB(
+            wrestler_id=p.wrestler_id, game_date=game_date, event_type="match_draw",
+            description=f"Fought to a draw ({rating:.1f} stars)",
+            details={"match_id": match.id, "rating": match.match_rating, "finish": match.finish_type},
+        ))
+    _update_relationships(db, match, participants, game_date)
+    _post_match_lifecycle(db, match, participants, game_date)
+    _process_botch_consequences(db, match, game_date)
+    _process_shoot_consequences(db, match, game_date)
+    db.flush()
+
+
+def belt_is_safe(match: MatchDB) -> bool:
+    """Whether this finish leaves the title where it is, whoever won."""
+    return (match.finish_type or "") in TITLE_SAFE_FINISHES
+
+
 def _handle_title_result(db: Session, match: MatchDB,
                          winners: list, losers: list, game_date: str) -> GameNarrativeLogDB | None:
     """Handle championship title change or successful defense."""
@@ -247,6 +284,17 @@ def _handle_title_result(db: Session, match: MatchDB,
             description=f"{winner_name} successfully defends the {champ.name} ({champ.defenses} defenses)",
             involved_entities=[winner_id, champ.id],
             importance=7,
+        ))
+    elif belt_is_safe(match):
+        # Beaten, but not for the belt.
+        how = "count-out" if "count" in match.finish_type else "disqualification"
+        old_holder = _get_wrestler(db, old_holder_id) if old_holder_id else None
+        kept = f"{old_holder.name} keeps" if old_holder else "Nobody wins"
+        match.notes = {**(match.notes or {}), "title_kept": how}
+        db.add(GameNarrativeLogDB(
+            world_id=match.world_id, game_date=game_date, tick=0, event_type="title_retained",
+            description=f"{winner_name} wins by {how}, so {kept} the {champ.name}",
+            involved_entities=[i for i in (winner_id, old_holder_id, champ.id) if i], importance=6,
         ))
     else:
         # Title change!
@@ -411,6 +459,10 @@ def _update_relationships(db: Session, match: MatchDB,
     # Pre-fetch wrestler alignment data for rivalry_heat calculations
     wrestlers_by_id = {wid: w for wid in wrestler_ids if (w := _get_wrestler(db, wid))}
 
+    # Feuds running between any two of them right now
+    from game_service.show_reaction_service import feuds_between
+    feuds = feuds_between(db, match.world_id, wrestlers_by_id)
+
     for i in range(len(wrestler_ids)):
         for j in range(i + 1, len(wrestler_ids)):
             w1, w2 = sorted([wrestler_ids[i], wrestler_ids[j]])
@@ -446,15 +498,8 @@ def _update_relationships(db: Session, match: MatchDB,
             if match.is_title_match:
                 heat_increase += HEAT_TITLE_MATCH
 
-            # Active storyline involving both wrestlers
-            if wr1 and wr2:
-                storyline_link = db.query(GameNarrativeLogDB).filter(
-                    GameNarrativeLogDB.world_id == match.world_id,
-                    cast(GameNarrativeLogDB.involved_entities, String).like(f'%"{w1}"%'),
-                    cast(GameNarrativeLogDB.involved_entities, String).like(f'%"{w2}"%'),
-                ).first()
-                if storyline_link:
-                    heat_increase += HEAT_STORYLINE_LINK
+            if frozenset((w1, w2)) in feuds:
+                heat_increase += HEAT_STORYLINE_LINK
 
             current_heat = rel.rivalry_heat or 0
             if heat_increase > 0:
@@ -464,8 +509,8 @@ def _update_relationships(db: Session, match: MatchDB,
 
 
 def _update_tag_team_records(db: Session, match: MatchDB, participants: list):
-    """Update tag team win/loss records if this was a tag match."""
-    if match.match_type != "tag_team":
+    """Update tag team win/loss records after any match fought side against side."""
+    if not (match_rules.wins_as_side(match.match_type) or match.match_type == "handicap"):
         return
 
     winners = {p.wrestler_id for p in participants if p.is_winner}
@@ -585,19 +630,19 @@ def _post_match_lifecycle(db: Session, match: MatchDB,
     """Post-match lifecycle hooks: career highlights and specialization growth."""
     try:
         from game_service.wrestler_lifecycle_service import (
-            check_match_highlights, grow_specialization,
+            check_match_highlights, grow_specialization, specialist_skill,
         )
 
         for p in participants:
             check_match_highlights(db, match, p.wrestler_id, game_date)
 
-            # Grow specialization from stipulation matches
-            if match.stipulation:
+            # Grow specialization from cage, ladder and hardcore matches
+            if specialist_skill(match.match_type, match.stipulation):
                 stats = db.query(WrestlerStatsDB).filter(
                     WrestlerStatsDB.wrestler_id == p.wrestler_id
                 ).first()
                 if stats:
-                    grow_specialization(stats, match.stipulation)
+                    grow_specialization(stats, match.match_type, match.stipulation)
     except Exception as e:
         logger.warning(f"Lifecycle post-match hook failed: {e}")
 
@@ -698,7 +743,8 @@ def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
                 WrestlerStatsDB.wrestler_id == victim_id
             ).first()
             injury_risk = BOTCH_BASE_INJURY_RISK + (stats.injury_prone if stats else 30) / BOTCH_INJURY_PRONE_DIVISOR
-            if random.random() < injury_risk:
+            from core_engine.match_db_integration import doctor_steps_in
+            if random.random() < injury_risk and not doctor_steps_in(match, victim):
                 weeks_out = random.randint(*BOTCH_WEEKS_RANGE)
                 from game_service import injuries
                 kind = botch.get("move_type")
@@ -805,8 +851,17 @@ def _process_shoot_consequences(db: Session, match: MatchDB, game_date: str):
             if (fed.kayfabe_strictness or 50) > KAYFABE_STRICTNESS_THRESHOLD:
                 from game_service.world_ticker import advance_game_date
                 suspension_weeks = random.randint(*SHOOT_SUSPENSION_WEEKS_RANGE)
-                shooter.is_injured = True  # Use injury system for suspension
-                shooter.injury_return_date = advance_game_date(game_date, suspension_weeks * 7)
+                if shooter.is_injured and (shooter.injury_return_date or "") > game_date:
+                    # Hurt in the same match: the suspension runs while they heal.
+                    shooter.injury_return_date = max(
+                        shooter.injury_return_date, advance_game_date(game_date, suspension_weeks * 7))
+                else:
+                    shooter.is_injured = True  # off the roster like the injured, but not hurt
+                    shooter.injury_return_date = advance_game_date(game_date, suspension_weeks * 7)
+                    shooter.injury = {
+                        "plan": "suspended", "weeks": suspension_weeks, "since": game_date, "cause": "suspension",
+                        "body_part": None, "severity": None,
+                    }
                 db.add(GameNarrativeLogDB(
                     world_id=match.world_id,
                     game_date=game_date, tick=0,

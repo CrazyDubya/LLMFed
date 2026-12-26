@@ -8,6 +8,8 @@ persona collision detection, and migration of existing wrestlers.
 import random
 import logging
 from collections import defaultdict
+from datetime import date
+from typing import Optional
 
 from sqlalchemy.orm import Session
 
@@ -266,6 +268,9 @@ NEGATIVE_LIFE_EVENT_TYPES = frozenset(
     et for et, data in LIFE_EVENT_POOL.items() if data["morale"] < 0
 )
 
+LIFE_EVENT_WEEKS = 4       # how long an event weighs on someone
+SETTLED_STABILITY = 70     # with nothing going on, a home life drifts back up to this, a point a week
+
 # Ongoing struggles a negative life event weighs the real person down with.
 # Tracked on WrestlerBackstoryDB.personal_struggles for as long as the
 # originating event stays active.
@@ -479,8 +484,12 @@ def generate_life_event(db: Session, wrestler_id: str, world_id: str,
     return event
 
 
-def process_life_event_effects(db: Session, event: LifeEventDB):
-    """Apply morale/performance deltas from a life event to the wrestler."""
+def _weeks_between(start: str, today: str) -> int:
+    return (date.fromisoformat(today[:10]) - date.fromisoformat(start[:10])).days // 7
+
+
+def process_life_event_effects(db: Session, event: LifeEventDB, game_date: Optional[str] = None):
+    """Apply a week of a life event to the wrestler. It weighs on them for ``LIFE_EVENT_WEEKS``, then it's over."""
     wrestler = db.query(GameWrestlerDB).filter(
         GameWrestlerDB.id == event.wrestler_id,
     ).first()
@@ -490,7 +499,7 @@ def process_life_event_effects(db: Session, event: LifeEventDB):
     # Apply morale impact (diminishing over time — event gets less fresh)
     if event.morale_impact:
         # Apply a fraction of the impact each tick (event is already active)
-        delta = event.morale_impact // 4  # Spread over ~4 ticks
+        delta = event.morale_impact // LIFE_EVENT_WEEKS  # Spread over the weeks it lasts
         wrestler.morale = max(0, min(100, wrestler.morale + delta))
 
     # Update backstory stability
@@ -507,10 +516,11 @@ def process_life_event_effects(db: Session, event: LifeEventDB):
                 100, backstory.personal_life_stability + 2
             )
 
-    # Auto-resolve low-severity events after creation
-    if event.severity <= 3:
+    # A small event is over the week it happens; anything else after LIFE_EVENT_WEEKS.
+    today = game_date or event.game_date
+    if event.severity <= 3 or _weeks_between(event.game_date, today) >= LIFE_EVENT_WEEKS - 1:
         event.is_active = False
-        event.resolved_date = event.game_date
+        event.resolved_date = today
 
     if not event.is_active and backstory:
         label = STRUGGLE_LABELS.get(event.event_type)
