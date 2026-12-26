@@ -285,7 +285,7 @@ def test_upgrade_master_database(tmp_path, revision):
 
 
 LEGACY_V1_TABLES = ("reigns", "titles", "venues", "tier9_immutables", "card_revenue")
-PRE_V1_CLEANUP_REVISION = "f1b3d5a7c9e2"
+PRE_V1_CLEANUP_REVISION = "c4e8a1d7b530"
 
 
 def _create_legacy_v1_tables(db_path: Path) -> None:
