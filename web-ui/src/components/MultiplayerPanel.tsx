@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { inviteLink } from '../utils/inviteLink';
 import { api, type InviteRole, type LeagueClock, type TickMode, type TurnStatus, type WorldInvite } from '../api/client';
+import { useRealtimeOptional } from '../context/RealtimeContext';
 import { getErrorMessage } from '../utils/errors';
 
 interface MultiplayerPanelProps {
@@ -47,7 +48,8 @@ const smallButton = 'px-2.5 py-1 text-xs font-semibold rounded transition-colors
 
 /** Who advances the day in a shared world, who is ready, and (for the host) the world's invites. */
 export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: MultiplayerPanelProps) {
-  const [turn, setTurn] = useState<TurnStatus | null>(null);
+  const realtime = useRealtimeOptional();
+  const [localTurn, setLocalTurn] = useState<TurnStatus | null>(null);
   const [invites, setInvites] = useState<WorldInvite[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -57,6 +59,21 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
   const [copied, setCopied] = useState<string | null>(null);
   const inFlight = useRef(false);
   const onTurnChangeRef = useRef(onTurnChange);
+
+  const syncNonce = realtime?.syncNonceByWorld[worldId] ?? 0;
+  const setTurnForWorld = realtime?.setTurnForWorld;
+  const registerWorldTarget = realtime?.registerWorldTarget;
+  const turn = realtime?.turnByWorld[worldId] ?? localTurn;
+
+  useEffect(() => {
+    if (!registerWorldTarget) return;
+    return registerWorldTarget(worldId);
+  }, [registerWorldTarget, worldId]);
+
+  const applyTurn = useCallback((next: TurnStatus) => {
+    setLocalTurn(next);
+    setTurnForWorld?.(worldId, next);
+  }, [worldId, setTurnForWorld]);
 
   useEffect(() => {
     onTurnChangeRef.current = onTurnChange;
@@ -71,7 +88,7 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
     api.getTurn(worldId, controller.signal)
       .then(next => {
         if (controller.signal.aborted) return;
-        setTurn(next);
+        applyTurn(next);
         setError(null);
         if (next?.shared && next.is_host) {
           return api.listInvites(worldId, controller.signal).then(list => {
@@ -83,7 +100,7 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
         if (!controller.signal.aborted) setError(`Could not load turn status: ${getErrorMessage(err)}`);
       });
     return () => controller.abort();
-  }, [worldId, dayKey]);
+  }, [worldId, dayKey, syncNonce, applyTurn]);
 
   const run = useCallback(async (key: string, action: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -116,20 +133,20 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
 
   const markReady = () => run('ready', async () => {
     const result = await api.markReady(worldId, days);
-    setTurn(result.turn);
+    applyTurn(result.turn);
     setNote(result.advanced ? 'Everyone was ready, so the day moved on.' : 'You are ready.');
   });
   const unmarkReady = () => run('unready', async () => {
-    setTurn(await api.unmarkReady(worldId));
+    applyTurn(await api.unmarkReady(worldId));
   });
   const setMode = (mode: TickMode) => run(`mode-${mode}`, async () => {
-    setTurn(await api.setTickMode(worldId, mode));
+    applyTurn(await api.setTickMode(worldId, mode));
   });
   const clock = turn.league_clock ?? null;
   const paceKey = clock ? `${clock.every_hours}-${clock.days}` : '24-7';
   const setClock = (on: boolean, key: string = paceKey) => run('clock', async () => {
     const pace = CLOCK_PACES.find(p => p.key === key) ?? CLOCK_PACES[0];
-    setTurn(await api.setLeagueClock(worldId, { on, every_hours: pace.every_hours, days: pace.days }));
+    applyTurn(await api.setLeagueClock(worldId, { on, every_hours: pace.every_hours, days: pace.days }));
   });
   const createInvite = () => run('invite', async () => {
     const invite = await api.createInvite(worldId, { role: inviteRole });

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type LiveAudible, type LiveReaction, type LiveSegment, type LiveShow, type LiveTonight, type LiveTrouble } from '../api/client';
+import { useRealtimeOptional } from '../context/RealtimeContext';
+import LiveActivityStrip from './LiveActivityStrip';
 import { getErrorMessage } from '../utils/errors';
 
 interface LiveShowPanelProps {
@@ -9,7 +11,6 @@ interface LiveShowPanelProps {
 }
 
 const REACTION_LABELS: Record<LiveReaction, string> = { cheer: 'Cheer', boo: 'Boo', fire: 'Fire', sleep: 'Snooze' };
-const POLL_MS = 5000;
 
 function isTonight(data: unknown): data is { shows: LiveTonight[] } {
   return !!data && typeof data === 'object' && Array.isArray((data as { shows?: unknown }).shows);
@@ -121,52 +122,69 @@ function Trouble({ trouble, yours, busy, onAnswer }: {
 
 /** Tonight's show, one segment at a time: run it, call audibles, and react with everyone watching. */
 export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
-  const [tonight, setTonight] = useState<LiveTonight[] | null>(null);
+  const realtime = useRealtimeOptional();
+  const [localTonight, setLocalTonight] = useState<LiveTonight[] | null>(null);
   const [showId, setShowId] = useState<string | null>(null);
-  const [show, setShow] = useState<LiveShow | null>(null);
+  const [localShow, setLocalShow] = useState<LiveShow | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  const syncNonce = realtime?.syncNonceByWorld[worldId] ?? 0;
+  const setLiveTonightForWorld = realtime?.setLiveTonightForWorld;
+  const setLiveShowForWorld = realtime?.setLiveShowForWorld;
+  const registerWorldTarget = realtime?.registerWorldTarget;
+
+  useEffect(() => {
+    if (!registerWorldTarget) return;
+    return registerWorldTarget(worldId);
+  }, [registerWorldTarget, worldId]);
+
+  const tonight = realtime && realtime.liveTonightByWorld[worldId] !== undefined
+    ? realtime.liveTonightByWorld[worldId]
+    : localTonight;
+  const show = showId
+    ? (realtime?.liveShowsByWorld[worldId]?.[showId] ?? localShow)
+    : null;
 
   useEffect(() => {
     const controller = new AbortController();
     api.getLiveTonight(worldId, controller.signal)
       .then(data => {
-        if (!controller.signal.aborted) setTonight(isTonight(data) ? data.shows : null);
+        if (controller.signal.aborted) return;
+        const shows = isTonight(data) ? data.shows : null;
+        setLocalTonight(shows);
+        if (shows && setLiveTonightForWorld) setLiveTonightForWorld(worldId, shows);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setTonight(null);
+        if (!controller.signal.aborted) setLocalTonight(null);
       });
     return () => controller.abort();
-  }, [worldId, dayKey]);
+  }, [worldId, dayKey, syncNonce, setLiveTonightForWorld]);
 
   const load = useCallback((signal?: AbortSignal) => {
     if (!showId) return Promise.resolve();
     return api.getLiveShow(worldId, showId, signal)
       .then(data => {
-        if (!signal?.aborted && data && Array.isArray(data.segments)) setShow(data);
+        if (!signal?.aborted && data && Array.isArray(data.segments)) {
+          setLocalShow(data);
+          setLiveShowForWorld?.(worldId, data);
+        }
       })
       .catch(err => {
         if (!signal?.aborted) setError(getErrorMessage(err));
       });
-  }, [worldId, showId]);
+  }, [worldId, showId, setLiveShowForWorld]);
 
+  // Initial load on show selection / day change, and snapshot recovery only on sequence gap or reconnect.
   useEffect(() => {
     if (!showId) {
-      setShow(null);
+      setLocalShow(null);
       return;
     }
     const controller = new AbortController();
     load(controller.signal);
     return () => controller.abort();
-  }, [showId, load, dayKey]);
-
-  // Watchers follow along while the show is live.
-  const following = show?.status === 'live' && !show.you_run_it;
-  useEffect(() => {
-    if (!following) return;
-    const timer = window.setInterval(() => { load(); }, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [following, load]);
+  }, [showId, load, dayKey, syncNonce]);
 
   if (!tonight || tonight.length === 0) return null;
 
@@ -175,7 +193,9 @@ export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
     setBusy(true);
     setError('');
     try {
-      setShow(await fn());
+      const updated = await fn();
+      setLocalShow(updated);
+      setLiveShowForWorld?.(worldId, updated);
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -185,9 +205,13 @@ export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
 
   const needsAnswer = !!show?.trouble && !show.trouble.answer;
   const next = show?.segments.find(s => s.status === 'next') ?? null;
+  const activeShowName = show?.status === 'live'
+    ? show.name
+    : (tonight.find(t => t.status === 'live')?.name ?? null);
 
   return (
     <section className="bg-inset border border-gray-800 rounded-lg p-4 space-y-3" aria-labelledby="live-title">
+      <LiveActivityStrip worldId={worldId} activeShowName={activeShowName} />
       <h3 id="live-title" className="text-sm font-bold text-gray-200">Show night</h3>
       <ul className="flex flex-wrap gap-2" aria-label="Tonight's shows">
         {tonight.map(t => (
@@ -235,36 +259,46 @@ export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
           )}
 
           <ol className="space-y-2">
-            {show.segments.map(seg => (
-              <li key={seg.segment_id} className={`border rounded p-2 ${seg.status === 'next'
-                ? 'border-amber-600' : 'border-gray-800'} ${seg.status === 'waiting' ? 'opacity-60' : ''}`}>
-                <div className="flex justify-between gap-2 text-xs">
-                  <span className="text-gray-200">{seg.title}</span>
-                  {seg.rating !== null && <span className="text-amber-300">{seg.rating.toFixed(1)}★</span>}
-                </div>
-                {seg.audible && <p className="text-[11px] text-amber-400">{seg.audible}</p>}
-                {seg.status === 'done' && seg.winner && (
-                  <p className="text-xs text-gray-300">{seg.winner} wins.{seg.finish ? ` ${seg.finish}` : ''}</p>
-                )}
-                {seg.status === 'done' && seg.highlights && seg.highlights.length > 0 && (
-                  <ul className="text-[11px] text-gray-400 list-disc ml-4">
-                    {seg.highlights.map((h, i) => <li key={i}>{h}</li>)}
-                  </ul>
-                )}
-                {seg.status === 'done' && (
-                  <div className="flex flex-wrap gap-1 mt-1" aria-label="Reactions">
-                    {show.reactions.map(r => (
-                      <button key={r} type="button" disabled={busy} aria-pressed={seg.your_reaction === r}
-                        onClick={() => act(() => api.reactToSegment(worldId, show.show_id, seg.segment_id, r))}
-                        className={`px-1.5 py-0.5 rounded text-[11px] border ${seg.your_reaction === r
-                          ? 'border-amber-500 text-amber-200' : 'border-gray-700 text-gray-400'}`}>
-                        {REACTION_LABELS[r]} {seg.reactions[r] ?? 0}
-                      </button>
-                    ))}
+            {show.segments.map(seg => {
+              const liveDelta = realtime?.liveReactionDeltas[`${show.show_id}:${seg.segment_id}`] ?? 0;
+              return (
+                <li key={seg.segment_id} className={`border rounded p-2 ${seg.status === 'next'
+                  ? 'border-amber-600' : 'border-gray-800'} ${seg.status === 'waiting' ? 'opacity-60' : ''}`}>
+                  <div className="flex justify-between gap-2 text-xs">
+                    <span className="text-gray-200">{seg.title}</span>
+                    {seg.rating !== null && <span className="text-amber-300">{seg.rating.toFixed(1)}★</span>}
                   </div>
-                )}
-              </li>
-            ))}
+                  {seg.audible && <p className="text-[11px] text-amber-400">{seg.audible}</p>}
+                  {seg.status === 'done' && seg.winner && (
+                    <p className="text-xs text-gray-300">{seg.winner} wins.{seg.finish ? ` ${seg.finish}` : ''}</p>
+                  )}
+                  {seg.status === 'done' && seg.highlights && seg.highlights.length > 0 && (
+                    <ul className="text-[11px] text-gray-400 list-disc ml-4">
+                      {seg.highlights.map((h, i) => <li key={i}>{h}</li>)}
+                    </ul>
+                  )}
+                  {seg.status === 'done' && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 mt-1">
+                      <div className="flex flex-wrap gap-1" aria-label="Reactions">
+                        {show.reactions.map(r => (
+                          <button key={r} type="button" disabled={busy} aria-pressed={seg.your_reaction === r}
+                            onClick={() => act(() => api.reactToSegment(worldId, show.show_id, seg.segment_id, r))}
+                            className={`px-1.5 py-0.5 rounded text-[11px] border ${seg.your_reaction === r
+                              ? 'border-amber-500 bg-amber-600/20 text-amber-200' : 'border-gray-700 text-gray-400'}`}>
+                            {REACTION_LABELS[r]} {seg.reactions[r] ?? 0}
+                          </button>
+                        ))}
+                      </div>
+                      {liveDelta > 0 && (
+                        <span className="text-[11px] font-semibold text-green-400 tabular-nums" data-testid={`live-delta-${seg.segment_id}`}>
+                          +{liveDelta} live
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ol>
 
           {show.you_run_it && show.status === 'live' && next && !needsAnswer && (

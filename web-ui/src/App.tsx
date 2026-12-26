@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { GameProvider, useGame } from './context/GameContext';
+import { RealtimeProvider } from './context/RealtimeContext';
 import HotSeatGate from './components/HotSeatGate';
 import { Boundary } from './components/ui';
 import LoginPage from './pages/LoginPage';
@@ -115,7 +116,11 @@ export default function App() {
       <AuthProvider>
         <GameProvider>
           <BrowserRouter>
-            <HotSeatGate><AppRoutes /></HotSeatGate>
+            <HotSeatGate>
+              <RealtimeProvider>
+                <AppRoutes />
+              </RealtimeProvider>
+            </HotSeatGate>
           </BrowserRouter>
         </GameProvider>
       </AuthProvider>

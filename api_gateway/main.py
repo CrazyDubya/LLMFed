@@ -7,7 +7,9 @@ This module wires them together with middleware, error handling, and CORS.
 
 from contextlib import asynccontextmanager
 
-from api_gateway.websocket_hub import websocket_endpoint, start_reaper, stop_reaper, manager
+from api_gateway.websocket_hub import (
+    websocket_endpoint, user_websocket_endpoint, start_reaper, stop_reaper, manager,
+)
 from api_gateway.routes.metrics_routes import router as metrics_router
 from api_gateway.routes.core_routes import router as core_router
 from api_gateway.routes.mcp_routes import router as mcp_router
@@ -101,6 +103,12 @@ async def lifespan(app: FastAPI):
     # Close all active WebSocket connections cleanly
     for world_id in list(manager.active_connections):
         for ws in list(manager.active_connections.get(world_id, [])):
+            try:
+                await ws.close(code=1001, reason="server shutting down")
+            except Exception:
+                pass
+    for user_id in list(manager.user_connections):
+        for ws in list(manager.user_connections.get(user_id, [])):
             try:
                 await ws.close(code=1001, reason="server shutting down")
             except Exception:
@@ -222,6 +230,14 @@ app.include_router(mcp_router)
 # ---------------------------------------------------------------------------
 # WebSocket
 # ---------------------------------------------------------------------------
+@app.websocket("/ws/user")
+async def ws_user_alerts(websocket: WebSocket, user: TokenData = Depends(get_websocket_user)):
+    offered = websocket.scope.get("subprotocols", [])
+    await user_websocket_endpoint(
+        websocket, user.user_id, WS_AUTH_SUBPROTOCOL if WS_AUTH_SUBPROTOCOL in offered else None,
+    )
+
+
 @app.websocket("/ws/{world_id}")
 async def ws_world_feed(websocket: WebSocket, world_id: str, user: TokenData = Depends(get_websocket_user)):
     offered = websocket.scope.get("subprotocols", [])

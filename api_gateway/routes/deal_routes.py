@@ -3,10 +3,12 @@
 from typing import Any, Callable, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
+from api_gateway import websocket_hub
 from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import TokenData, get_current_user
 from game_service import ai_deal_service, promoter_deal_service as deals
@@ -149,10 +151,7 @@ class HostDecision(BaseModel):
     approve: bool
 
 
-@router.post("/deals/{deal_id}/host")
-def api_host_decide(deal_id: str, data: HostDecision, current_user: TokenData = Depends(get_current_user),
-                    db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    """The host lets a trade or loan through, or vetoes it (league rules with the host veto on)."""
+def _host_decide_sync(db: Session, deal_id: str, approve: bool, current_user: TokenData) -> tuple[str, Dict[str, Any]]:
     from game_service import invite_service, league_rules
 
     deal = _deal(db, deal_id)
@@ -160,13 +159,31 @@ def api_host_decide(deal_id: str, data: HostDecision, current_user: TokenData = 
     if current_user.role != "admin" and not invite_service.is_host(world, current_user.user_id):
         raise HTTPException(status_code=404, detail="Deal not found")
     try:
-        deals.host_decide(db, deal, world, data.approve, _logger(db, world))
+        deals.host_decide(db, deal, world, approve, _logger(db, world))
     except ValueError as e:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(e)) from e
     db.commit()
-    return {"id": deal.id, "status": deal.status, "outcome": deal.outcome,
-            "awaiting_host": league_rules.view(db, world, None, True)["awaiting_host"]}
+    payload = {
+        "id": deal.id,
+        "status": deal.status,
+        "outcome": deal.outcome,
+        "awaiting_host": league_rules.view(db, world, None, True)["awaiting_host"],
+    }
+    return deal.world_id, payload
+
+
+@router.post("/deals/{deal_id}/host")
+async def api_host_decide(deal_id: str, data: HostDecision, current_user: TokenData = Depends(get_current_user),
+                          db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+    """The host lets a trade or loan through, or vetoes it (league rules with the host veto on)."""
+    world_id, payload = await run_in_threadpool(_host_decide_sync, db, deal_id, data.approve, current_user)
+    await websocket_hub.publish_league_delta(world_id, "deal_host_decided", {
+        "deal_id": payload["id"],
+        "status": payload["status"],
+        "outcome": payload["outcome"],
+    })
+    return payload
 
 
 @router.post("/deals/{deal_id}/decline")

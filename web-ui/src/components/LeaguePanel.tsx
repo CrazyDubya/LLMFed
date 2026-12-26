@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type LeagueRules, type LeagueView } from '../api/client';
+import { useRealtimeOptional } from '../context/RealtimeContext';
 import { getErrorMessage } from '../utils/errors';
 import { hostDealLine, money, rulesLines } from '../utils/league';
 import { Button } from './ui';
@@ -28,6 +29,8 @@ function draftOf(rules: LeagueRules): Draft {
 
 /** League rules in a shared world: the cap, roster limits, the trade deadline, the host veto and the deals log. */
 export default function LeaguePanel({ worldId, dayKey }: LeaguePanelProps) {
+  const realtime = useRealtimeOptional();
+  const leagueNonce = realtime?.leagueNonceByWorld[worldId] ?? 0;
   const [league, setLeague] = useState<LeagueView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -40,7 +43,7 @@ export default function LeaguePanel({ worldId, dayKey }: LeaguePanelProps) {
       .then(view => { setLeague(view); setError(null); })
       .catch(err => { if (!controller.signal.aborted) setError(getErrorMessage(err)); });
     return () => controller.abort();
-  }, [worldId, dayKey]);
+  }, [worldId, dayKey, leagueNonce]);
 
   const run = useCallback(async (key: string, action: () => Promise<void>) => {
     if (inFlight.current) return;
