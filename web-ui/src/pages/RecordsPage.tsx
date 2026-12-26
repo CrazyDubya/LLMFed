@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
+import MyStarsPanel from '../components/MyStarsPanel';
 import WrestlerLink from '../components/WrestlerLink';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
@@ -35,6 +36,8 @@ export default function RecordsPage() {
         <Link to={back.to} className="text-sm text-gray-400 hover:text-gray-200">{back.label}</Link>
         <h1 className="text-2xl font-bold text-amber-400">Record book</h1>
         {empty && <p className="text-sm text-gray-500">No records yet. Run a few shows.</p>}
+
+        <MyStarsPanel worldId={worldId} />
 
         {book.longest_reigns.length > 0 && (
           <section aria-label="Longest reigns">

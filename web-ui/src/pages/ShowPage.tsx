@@ -3,7 +3,9 @@ import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import EventPoster from '../components/EventPoster';
-import { posterPng } from '../utils/poster';
+import Face from '../components/Face';
+import MomentCards from '../components/MomentCards';
+import { savePicture } from '../utils/poster';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 import { saveText } from '../utils/download';
@@ -39,12 +41,7 @@ export default function ShowPage() {
   const download = async () => {
     if (!posterRef.current || !page) return;
     try {
-      const blob = await posterPng(posterRef.current);
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `${slug(page.name)}-poster.png`;
-      a.click();
-      URL.revokeObjectURL(a.href);
+      await savePicture(posterRef.current, `${slug(page.name)}-poster.png`);
     } catch (err) {
       setNote(getErrorMessage(err));
     }
@@ -128,6 +125,9 @@ export default function ShowPage() {
           <ol className="space-y-2">
             {page.segments.map(s => (
               <li key={s.segment_id} className="border border-gray-800 rounded p-2">
+                {s.faces && s.faces.length > 0 && (
+                  <div className="flex flex-wrap gap-1 mb-1">{s.faces.map(f => <Face key={f.seed} who={f} size={36} />)}</div>
+                )}
                 <div className="flex justify-between gap-2 text-sm">
                   <span className="text-gray-200">{s.title}</span>
                   {played && s.rating != null && <span className="text-amber-300">{s.rating.toFixed(1)}★</span>}
@@ -148,6 +148,9 @@ export default function ShowPage() {
               </li>
             ))}
           </ol>
+          {page.moments && page.moments.length > 0 && (
+            <MomentCards moments={page.moments} show={page.name} federation={page.federation_short ?? page.federation} date={page.game_date} />
+          )}
           <Link to={`/show/${page.show_id}`} className="text-sm text-gray-400 hover:text-gray-200">Full show with replays</Link>
           <Link to={back.to} className="block text-sm text-gray-400 hover:text-gray-200">{back.label}</Link>
         </div>

@@ -39,6 +39,7 @@ from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, InvasionDB, RivalPromoterDB, RivalStandingDB, RivalTalkDB,
     ShowDB, WorldDB, WorldNewsDB,
 )
+from models.ids import stable_key
 
 FEATURE = "rival_promoter"
 STYLES = ("shark", "old_school", "showman", "upstart")
@@ -170,7 +171,7 @@ def ensure_rivals(db: Session, world: WorldDB) -> bool:
     players = _player_feds(db, world.id)
     for fed in _ai_feds(db, world.id):
         if promoter(db, fed.id) is None:
-            with rng.seeded(rng.world_seed(world), "rival_promoter", fed.id):
+            with rng.seeded(rng.world_seed(world), f"rival_promoter:{stable_key(fed.id)}", world.id):
                 style = random.choice(STYLES)
                 name = f"{random.choice(FIRST)} {random.choice(LAST)}"
                 for _ in range(10):
@@ -296,28 +297,30 @@ def _voice(person: RivalPromoterDB, fed: GameFederationDB, player_fed: GameFeder
 def _decide(db: Session, world: WorldDB, person: RivalPromoterDB, st: RivalStandingDB, approach: str,
             day: str, player_fed: GameFederationDB) -> tuple[str, int, str]:
     """(outcome, regard change, what the rival makes of it) from rules only."""
+    from game_service import promoter_persona_service as personas
     style = person.style
+    shift = personas.rival_shift(player_fed, style, approach)
     if approach == "respect":
         if st.regard < -50:
             return "unmoved", UNMOVED_REGARD, "Too sore at them for kind words to matter."
-        return "warmed", REGARD["respect"][style], "You appreciate being shown respect."
+        return "warmed", max(1, REGARD["respect"][style] + shift), "You appreciate being shown respect."
     if approach == "trash_talk":
-        change = REGARD["trash_talk"][style]
+        change = min(-1, REGARD["trash_talk"][style] + shift)
         if style in ("shark", "showman"):
             return "fired_back", change, "You enjoy the back and forth and hit back harder."
         return "insulted", change, "You take it personally and won't forget it."
     if approach == "truce":
         if st.regard >= TRUCE_NEEDS and not _fresh_grudge(st, day):
-            return "truce", REGARD["truce"][style], "A truce suits you for now, but you don't trust them."
+            return "truce", REGARD["truce"][style] + shift, "A truce suits you for now, but you don't trust them."
         return "refused", REFUSED_REGARD, "It's too soon and you are still sore."
     if approach == "apologize":
         if not st.grudges or st.regard < APOLOGY_REFUSED_BELOW:
             return "unmoved", UNMOVED_REGARD, "An apology changes nothing for you."
-        return "forgave", REGARD["apologize"][style], "You accept the apology and let the latest grudge go."
+        return "forgave", REGARD["apologize"][style] + shift, "You accept the apology and let the latest grudge go."
     # challenge
     if _in_truce(st, day):
         return "challenge_refused", 0, "You have a truce and you keep your word."
-    if style in CHALLENGE_TAKERS or st.regard <= INVADE_BELOW:
+    if style in CHALLENGE_TAKERS or st.regard <= INVADE_BELOW or personas.dares_everyone(player_fed):
         return "challenge_taken", -3, "You accept the dare and will send your people to crash their show."
     return "challenge_refused", REFUSED_REGARD, "You don't take bait."
 
@@ -335,7 +338,7 @@ def talk(db: Session, world: WorldDB, player_fed_id: str, rival_id: str, approac
     if ready and ready > day:
         raise ValueError(f"{person.name} won't take another call until {ready}")
     st = _standing(db, rival_id, player_fed_id)
-    with rng.seeded(rng.world_seed(world), f"rival_talk:{day}", f"{rival_id}:{player_fed_id}"):
+    with rng.seeded(rng.world_seed(world), f"rival_talk:{day}:{stable_key(rival_id)}:{stable_key(player_fed_id)}", world.id):
         outcome, change, meaning = _decide(db, world, person, st, approach, day, player_fed)
         st.regard = _clamp(st.regard + change)
         if outcome in ("insulted", "fired_back"):
@@ -579,7 +582,7 @@ def _ai_moves(db: Session, world: WorldDB, day: str, private_event: Callable) ->
                 continue
             if st.last_invasion_date and st.last_invasion_date > _days_after(day, -INVASION_COOLDOWN_DAYS):
                 continue
-            with rng.seeded(rng.world_seed(world), f"rival_move:{day}", f"{fed.id}:{pid}"):
+            with rng.seeded(rng.world_seed(world), f"rival_move:{day}:{stable_key(fed.id)}:{stable_key(pid)}", world.id):
                 go = random.random() < INVASION_ODDS[person.style]
             if not go:
                 continue
@@ -613,6 +616,10 @@ def tick(db: Session, world: WorldDB, game_date: str, private_event: Callable) -
     if date.fromisoformat(game_date).weekday() == MONDAY:
         _drift(db, world, game_date)
         events.extend(_ai_moves(db, world, game_date, private_event))
+    from game_service import rival_calls
+    rival_calls.daily(db, world, game_date, private_event)
+    if date.fromisoformat(game_date).weekday() == MONDAY:
+        rival_calls.monday(db, world, game_date, private_event)
     db.flush()
     return events
 
@@ -656,6 +663,7 @@ def _invasion_row(db: Session, inv: InvasionDB, player_fed_id: str) -> dict:
 
 
 def view(db: Session, world: WorldDB, player_fed_id: str) -> dict:
+    from game_service import rival_calls
     day = world.current_game_date
     rivals = []
     for fed in _ai_feds(db, world.id):
@@ -691,6 +699,7 @@ def view(db: Session, world: WorldDB, player_fed_id: str) -> dict:
         "max_invaders": MAX_INVADERS,
         "rivals": rivals,
         "talks": [_talk_row(t) for t in talks],
+        "calls": rival_calls.view(db, player_fed_id),
         "invasions": [_invasion_row(db, i, player_fed_id) for i in invasions],
         "roster": [{"id": w.id, "name": w.name, "popularity": w.popularity} for w in _roster(db, player_fed_id)],
     }

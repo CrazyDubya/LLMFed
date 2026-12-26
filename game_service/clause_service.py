@@ -1,7 +1,8 @@
 """Contract clauses: what a wrestler can ask for besides money.
 
 A promoter can put clauses in a renewal offer; each one makes the wrestler
-take 8% less money to sign. Once signed they live on the contract:
+take less money to sign: 8% as a rule, more or less depending on what drives
+them (``drive_service``). Once signed they live on the contract:
 
 * ``creative_control``: the wrestler won't be booked to lose. A booking with a
   planned winner other than them is refused. (A result the promoter didn't
@@ -20,6 +21,7 @@ from typing import Callable, Dict, Iterable, List, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import drive_service
 from models.game_models import (
     ContractDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB,
 )
@@ -27,7 +29,6 @@ from models.game_models import (
 CLAUSES = ("creative_control", "title_guarantee", "no_trade")
 LABELS = {"creative_control": "Creative control", "title_guarantee": "Title match within 90 days",
           "no_trade": "No trades or loans"}
-ASK_DISCOUNT = 0.08
 GUARANTEE_DAYS = 90
 BROKEN_MORALE = 10
 
@@ -46,8 +47,9 @@ def clean(clauses: Optional[Iterable[str]]) -> List[str]:
     return out
 
 
-def effective_ask(ask: float, clauses: Optional[Iterable[str]]) -> float:
-    return ask * (1 - ASK_DISCOUNT * len(clean(clauses)))
+def effective_ask(ask: float, clauses: Optional[Iterable[str]], drive: drive_service.Drive = drive_service.NEUTRAL,
+                  ) -> float:
+    return ask * (1 - sum(drive_service.clause_worth(drive, c) for c in clean(clauses)))
 
 
 def build(clauses: Optional[Iterable[str]], game_date: str) -> Optional[Dict]:

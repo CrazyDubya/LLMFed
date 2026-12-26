@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import PromoterDashboard from './PromoterDashboard';
 import WrestlerDashboard from './WrestlerDashboard';
+import ManagerDashboard from './ManagerDashboard';
 import ShowViewerPage from './ShowViewerPage';
 import CardBuilderPage from './CardBuilderPage';
 import ShowPage from './ShowPage';
@@ -16,7 +17,9 @@ import WatchPage from './WatchPage';
 import JoinPage from './JoinPage';
 import FeudPage from './FeudPage';
 import WrestlerPage from './WrestlerPage';
+import MeetingPage from './MeetingPage';
 import RecordsPage from './RecordsPage';
+import PuzzlePage from './PuzzlePage';
 import { TAB_LABELS, tabPath, type TabKey } from './promoterScreens';
 import { api } from '../api/client';
 
@@ -81,7 +84,7 @@ afterEach(() => {
 });
 
 describe('page document titles', () => {
-  it('sets a descriptive title for all 16 promoter screens while loading and after federation loads', async () => {
+  it('sets a descriptive title for all promoter screens while loading and after federation loads', async () => {
     const tabs = Object.keys(TAB_LABELS) as TabKey[];
     const fedDeferred = deferred<Response>();
 
@@ -322,6 +325,12 @@ describe('page document titles', () => {
 
     const wrestlerPageDeferred = deferred<Awaited<ReturnType<typeof api.getWrestlerPage>>>();
     vi.spyOn(api, 'getWrestlerPage').mockImplementation(() => wrestlerPageDeferred.promise);
+    vi.spyOn(api, 'getMoveset').mockResolvedValue({
+      wrestler_id: 'w-1',
+      moves: [],
+      can_change: false,
+      options: [],
+    } as unknown as Awaited<ReturnType<typeof api.getMoveset>>);
     const wrestlerView = renderRoute('/wrestlers/w-1', '/wrestlers/:wrestlerId', <WrestlerPage />);
     expect(document.title).toBe('Wrestler - LLMFed');
     wrestlerPageDeferred.resolve({
@@ -348,5 +357,66 @@ describe('page document titles', () => {
     const recordsView = renderRoute('/records', '/records', <RecordsPage />);
     expect(document.title).toBe('Record Book - LLMFed');
     recordsView.unmount();
+
+    const meetingDeferred = deferred<Awaited<ReturnType<typeof api.getMeeting>>>();
+    vi.spyOn(api, 'getMeeting').mockImplementation(() => meetingDeferred.promise);
+    vi.spyOn(api, 'getTurn').mockResolvedValue({ shared: false, can_advance: true } as unknown as Awaited<ReturnType<typeof api.getTurn>>);
+    const meetingView = renderRoute('/meeting', '/meeting', <MeetingPage />);
+    expect(document.title).toBe('Monday Meeting - LLMFed');
+    meetingDeferred.resolve({
+      federation: 'Apex Pro Wrestling',
+      week_of: '2026-01-05',
+      steps: [],
+    } as unknown as Awaited<ReturnType<typeof api.getMeeting>>);
+    await waitFor(() => {
+      expect(document.title).toBe('Monday Meeting - Apex Pro Wrestling - LLMFed');
+    });
+    meetingView.unmount();
+
+    vi.spyOn(api, 'getPuzzle').mockResolvedValue({
+      day: '2026-01-05',
+      matches: 5,
+      streak: 1,
+      left: 3,
+      rules: [],
+      roster: [],
+      goes: [],
+    } as unknown as Awaited<ReturnType<typeof api.getPuzzle>>);
+    const puzzleView = renderRoute('/puzzle', '/puzzle', <PuzzlePage />);
+    expect(document.title).toBe('Booking Puzzle - LLMFed');
+    puzzleView.unmount();
+
+    const prevPlayerType = gameState.playerType;
+    gameState.playerType = 'manager';
+    try {
+      const managerDeferred = deferred<Awaited<ReturnType<typeof api.getMyManager>>>();
+      vi.spyOn(api, 'getWorld').mockResolvedValue({
+        id: 'world-1',
+        name: 'Main World',
+        current_game_date: '2026-01-02',
+      } as Awaited<ReturnType<typeof api.getWorld>>);
+      vi.spyOn(api, 'getMyManager').mockImplementation(() => managerDeferred.promise);
+      vi.spyOn(api, 'getProspects').mockResolvedValue([]);
+      const managerView = renderRoute('/manager', '/manager', <ManagerDashboard />);
+      expect(document.title).toBe('Manager Dashboard - LLMFed');
+      managerDeferred.resolve({
+        manager: { id: 'mgr-1', name: 'Bobby Heenan', mic_skill: 95, charisma: 90, cunning: 90, interference_skill: 80 },
+        money: 10000,
+        earned: 5000,
+        standing: 80,
+        room: 3,
+        clients: [],
+        waiting: [],
+        cut: { min: 5, max: 30, fair: 15 },
+        lesson: { skills: [], wait: 0, cost: 500 },
+        log: [],
+      } as unknown as Awaited<ReturnType<typeof api.getMyManager>>);
+      await waitFor(() => {
+        expect(document.title).toBe('Bobby Heenan - Manager - LLMFed');
+      });
+      managerView.unmount();
+    } finally {
+      gameState.playerType = prevPlayerType;
+    }
   });
 });
