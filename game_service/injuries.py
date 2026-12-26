@@ -16,12 +16,13 @@ Wrestlers booked at a low condition are more likely to get hurt.
 from __future__ import annotations
 
 import random
-from datetime import date, timedelta
+from datetime import date
 from typing import Callable, Iterable, Optional
 
 from sqlalchemy.orm import Session
 
 from game_service import rng
+from game_service.dates import days_after
 from models.game_models import GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB, WorldDB
 from models.ids import stable_key
 
@@ -96,10 +97,6 @@ def body_part(move_types: Iterable[str] = (), rand: Callable[[], float] = random
     return BODY_PARTS[int(rand() * len(BODY_PARTS)) % len(BODY_PARTS)]
 
 
-def _after(day: str, days: int) -> str:
-    return (date.fromisoformat(day) + timedelta(days=days)).isoformat()
-
-
 def _weeks_between(start: str, end: str) -> int:
     try:
         return max(1, round((date.fromisoformat(end) - date.fromisoformat(start)).days / 7))
@@ -112,7 +109,7 @@ def injure(wrestler: GameWrestlerDB, game_date: Optional[str], weeks: int, *, ca
     """Put a wrestler out with a body part and a severity. Returns the injury."""
     weeks = max(1, int(weeks))
     wrestler.is_injured = True
-    wrestler.injury_return_date = _after(game_date, weeks * 7) if game_date else None
+    wrestler.injury_return_date = days_after(game_date, weeks * 7) if game_date else None
     injury = {
         "body_part": part or body_part(),
         "severity": severity_for(weeks),
@@ -223,11 +220,6 @@ def rest(world: WorldDB, wrestler: GameWrestlerDB, log_event: Callable) -> dict:
 
 # -- each day ---------------------------------------------------------------
 
-def _roll(world: WorldDB, label: str) -> float:
-    with rng.seeded(rng.world_seed(world), label, world.id):
-        return random.random()
-
-
 def _matches_on(db: Session, wrestler_id: str, game_date: str) -> int:
     return (db.query(MatchParticipantDB).join(MatchDB, MatchDB.id == MatchParticipantDB.match_id)
             .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
@@ -254,11 +246,11 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> li
         injury["rushed_matches"] = injury.get("rushed_matches", 0) + matches
         severity = injury.get("severity") or "moderate"
         risk = RUSH_RISK.get(severity, RUSH_RISK["moderate"]) + RUSH_RISK_STEP * (injury["rushed_matches"] - 1)
-        if _roll(world, f"injury-rush:{stable_key(w.id)}:{game_date}") < risk:
+        if rng.roll(world, f"injury-rush:{stable_key(w.id)}:{game_date}") < risk:
             worse = SEVERITIES[min(len(SEVERITIES) - 1, SEVERITIES.index(severity) + 1)] \
                 if severity in SEVERITIES else "severe"
             w.is_injured = True
-            w.injury_return_date = _after(injury["heals_on"], WORSE_WEEKS.get(severity, 6) * 7)
+            w.injury_return_date = days_after(injury["heals_on"], WORSE_WEEKS.get(severity, 6) * 7)
             injury.update(severity=worse, plan="rest", rushed_matches=0)
             injury.pop("heals_on", None)
             log_event("injury", f"{w.name} made their {injury.get('body_part') or 'injury'} worse working hurt. "

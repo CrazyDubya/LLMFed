@@ -25,12 +25,12 @@ same way every replay.
 from __future__ import annotations
 
 import random
-from datetime import date, timedelta
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
 
 from game_service import rng
+from game_service.dates import days_after
 from models.game_models import (
     BackstageIncidentDB, ContractDB, GameFederationDB, GameWrestlerDB, PlayerDB, WorldDB,
     WrestlerRelationshipDB,
@@ -96,10 +96,6 @@ class IncidentError(ValueError):
 
 def enabled(world: Optional[WorldDB]) -> bool:
     return world is not None and (world.world_config or {}).get(SETTING, True) is not False
-
-
-def _after(game_date: str, days: int) -> str:
-    return (date.fromisoformat(game_date) + timedelta(days=days)).isoformat()
 
 
 def _run_by_a_person(db: Session, world_id: str) -> List[GameFederationDB]:
@@ -247,7 +243,7 @@ def roll(db: Session, world: WorldDB, fed: GameFederationDB, game_date: str) -> 
 def _close_stale(db: Session, world: WorldDB, game_date: str) -> List[BackstageIncidentDB]:
     """Void incidents whose people left; mark week-old ones ignored."""
     closed = []
-    cutoff = _after(game_date, -IGNORED_AFTER_DAYS)
+    cutoff = days_after(game_date, -IGNORED_AFTER_DAYS)
     rows = db.query(BackstageIncidentDB).filter(
         BackstageIncidentDB.world_id == world.id, BackstageIncidentDB.status == "open",
     ).order_by(BackstageIncidentDB.id).all()
@@ -338,7 +334,7 @@ def respond(db: Session, incident: BackstageIncidentDB, response: str, game_date
         if a.is_injured:
             raise IncidentError(f"{a.name} is already out.")
         weeks = int(weeks)
-        until = _after(game_date, weeks * 7)
+        until = days_after(game_date, weeks * 7)
         a.is_injured = True
         a.injury_return_date = until
         a.injury = {"plan": "suspended", "weeks": weeks, "since": game_date, "cause": "suspension",
@@ -407,7 +403,7 @@ def serialize(db: Session, row: BackstageIncidentDB, game_date: Optional[str] = 
         out["responses"] = allowed(row)
         out["fine_preview"] = fine_for(db, row)
         if game_date:
-            out["ignored_on"] = _after(row.occurred_on, IGNORED_AFTER_DAYS)
+            out["ignored_on"] = days_after(row.occurred_on, IGNORED_AFTER_DAYS)
     return out
 
 

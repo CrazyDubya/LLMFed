@@ -26,7 +26,6 @@ is their tag partner, the two split the beats between them (see
 
 from __future__ import annotations
 
-import random
 from typing import Any, Optional
 
 from sqlalchemy.orm import Session
@@ -151,14 +150,6 @@ def _label(call: dict, w: GameWrestlerDB) -> str:
     return call["label"].replace("{finisher}", w.finisher_name or "your finisher")
 
 
-def _roll(world: WorldDB, show: ShowDB, w: GameWrestlerDB, beat: str) -> float:
-    """The beat's roll, from the world seed and things a replay keeps the same (not row ids)."""
-    seed = rng.world_seed(world)
-    if seed is None:
-        return random.random()
-    return random.Random(rng.derive(seed, f"play:{show.game_date}:{show.name}:{w.name}:{beat}")).random()
-
-
 def _chance(db: Session, w: GameWrestlerDB, opp: Optional[GameWrestlerDB], call: dict) -> float:
     if call.get("cheat"):
         # The referee misses it more often for a wrestler who knows how to work.
@@ -173,7 +164,10 @@ def roll_call(db: Session, world: WorldDB, show: ShowDB, w: GameWrestlerDB, opp:
     """Whether a call works, and what it's worth as (edge, crowd). A safe call isn't rolled."""
     if chosen.get("mine", 1) is SAFE:
         return None, chosen["win"]
-    success = _roll(world, show, w, beat) < _clamp(_chance(db, w, opp, chosen) + nudge, 0.05, 0.95)
+    success = (
+        rng.isolated_roll(world, f"play:{show.game_date}:{show.name}:{w.name}:{beat}")
+        < _clamp(_chance(db, w, opp, chosen) + nudge, 0.05, 0.95)
+    )
     return success, chosen["win"] if success else chosen["lose"]
 
 

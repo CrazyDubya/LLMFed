@@ -38,6 +38,7 @@ from sqlalchemy.orm import Session
 
 from game_service import contract_renewal_service as renewals
 from game_service import llm_policy
+from game_service.formatting import format_usd
 from game_service.inter_federation_service import advance_game_date
 from models.game_models import (
     BackstageTalkDB, ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB,
@@ -124,10 +125,6 @@ TEMPLATES: Dict[str, List[str]] = {
         "Let's talk. My number is {ask} a week.",
     ],
 }
-
-
-def _money(amount: float) -> str:
-    return f"${amount:,.0f}"
 
 
 def _active_contract(db: Session, federation_id: str, wrestler_id: str) -> Optional[ContractDB]:
@@ -291,7 +288,7 @@ def talk(db: Session, fed: GameFederationDB, wrestler: GameWrestlerDB, approach:
             raise ValueError(f"{wrestler.name}'s deal runs to {contract.end_date}. "
                              f"Talks can start {CONTRACT_TALK_DAYS} days before that.")
         renewal = renewals.open_early(db, contract, wrestler, game_date)
-        fill["ask"] = _money(renewal.ask_salary)
+        fill["ask"] = format_usd(renewal.ask_salary)
         outcome, key, change = "contract_talks", "contract_talks", MORALE["contract_talks"]
         meaning = f"You're glad to talk about a new deal. You want {fill['ask']} a week to stay."
 

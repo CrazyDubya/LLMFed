@@ -22,12 +22,12 @@ from __future__ import annotations
 
 import logging
 import random
-from datetime import date, timedelta
 from typing import List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
 from game_service import rng
+from game_service.dates import days_after, safe_days_between
 from models.ids import stable_key
 from models.game_models import (
     ChampionshipDB,
@@ -93,17 +93,6 @@ COSTS = {
 }
 
 
-def _after(day: str, days: int) -> str:
-    return (date.fromisoformat(day) + timedelta(days=days)).isoformat()
-
-
-def _days_between(start: str, end: str) -> Optional[int]:
-    try:
-        return (date.fromisoformat(end) - date.fromisoformat(start)).days
-    except (TypeError, ValueError):
-        return None
-
-
 def active_contract(db: Session, wrestler_id: str, federation_id: Optional[str] = None) -> Optional[ContractDB]:
     query = db.query(ContractDB).filter(
         ContractDB.wrestler_id == wrestler_id, ContractDB.status == "active",
@@ -130,16 +119,16 @@ def want(db: Session, wrestler: GameWrestlerDB, contract: ContractDB,
     morale = wrestler.morale if wrestler.morale is not None else 75
     if not wrestler.is_injured and condition < TIRED_CONDITION:
         return "time_off", {"condition": condition}
-    days_left = _days_between(game_date, contract.end_date) if contract.end_date else None
+    days_left = safe_days_between(game_date, contract.end_date) if contract.end_date else None
     if morale < UNHAPPY_MORALE and (days_left is None or days_left > RELEASE_MIN_DAYS_LEFT):
         return "release_request", {"morale": morale, "days_left": days_left}
     salary = contract.salary_weekly or 0
     market = contract_renewal_service.market_salary(db, wrestler)
     if salary and salary < market * (drive.underpaid_share or UNDERPAID_SHARE):
         return "raise_request", {"salary_from": salary, "market": market}
-    unused = _days_between(wrestler.last_booked_date, game_date) if wrestler.last_booked_date else None
+    unused = safe_days_between(wrestler.last_booked_date, game_date) if wrestler.last_booked_date else None
     if unused is None:
-        unused = _days_between(contract.start_date, game_date)
+        unused = safe_days_between(contract.start_date, game_date)
     if unused is not None and unused >= (drive.unused_days or UNUSED_DAYS) and not wrestler.is_injured:
         return "booking_complaint", {"days_unused": unused}
     gimmick = ticker_query_helpers.get_active_gimmick(db, wrestler.id)
@@ -153,13 +142,8 @@ def _career_asks_this_week(db: Session, federation_id: str, game_date: str) -> i
     return db.query(WrestlerIntentDB).filter(
         WrestlerIntentDB.federation_id == federation_id,
         WrestlerIntentDB.intent_type.in_(ASK_TYPES),
-        WrestlerIntentDB.created_date > _after(game_date, -7),
+        WrestlerIntentDB.created_date > days_after(game_date, -7),
     ).count()
-
-
-def _roll(world, label: str) -> float:
-    with rng.seeded(rng.world_seed(world), label, world.id):
-        return random.random()
 
 
 def _file(db: Session, world, wrestler: GameWrestlerDB, contract: ContractDB, ask_type: str, details: dict,
@@ -178,7 +162,7 @@ def ask_for_release(db: Session, world, wrestler: GameWrestlerDB, contract: Cont
 
     None when they can't: they already have a request open, or the booker's desk is full this week.
     """
-    days_left = _days_between(game_date, contract.end_date) if contract.end_date else None
+    days_left = safe_days_between(game_date, contract.end_date) if contract.end_date else None
     if contract.loan_deal_id or (days_left is not None and days_left <= RELEASE_MIN_DAYS_LEFT):
         return None
     if _career_asks_this_week(db, contract.federation_id, game_date) >= WEEKLY_CAP:
@@ -204,7 +188,7 @@ def tick(db: Session, world, game_date: str) -> List[WrestlerIntentDB]:
         if wrestler.id in seen:
             continue
         seen.add(wrestler.id)
-        if _roll(world, f"career-ask:{stable_key(wrestler.id)}:{game_date}") >= ASK_CHANCE:
+        if rng.roll(world, f"career-ask:{stable_key(wrestler.id)}:{game_date}") >= ASK_CHANCE:
             continue
         if _career_asks_this_week(db, contract.federation_id, game_date) >= WEEKLY_CAP:
             continue
@@ -267,7 +251,7 @@ def grant(db: Session, intent: WrestlerIntentDB, wrestler: GameWrestlerDB, game_
         with rng.seeded(rng.world_seed(wrestler.world), f"time-off:{stable_key(intent.id)}", wrestler.world_id):
             weeks = random.randint(TIME_OFF_MIN_WEEKS, TIME_OFF_MAX_WEEKS)
         wrestler.is_injured = True
-        wrestler.injury_return_date = _after(game_date, weeks * 7)
+        wrestler.injury_return_date = days_after(game_date, weeks * 7)
         wrestler.injury = {"plan": "time_off", "weeks": weeks, "since": game_date, "cause": "time off",
                            "body_part": None, "severity": None}
         payload.update(weeks=weeks, back_on=wrestler.injury_return_date)
@@ -327,7 +311,7 @@ def grudge(db: Session, wrestler_id: str, federation_id: str, game_date: Optiona
         WrestlerIntentDB.status.in_(("denied", "expired")),
     )
     if game_date:
-        query = query.filter(WrestlerIntentDB.created_date > _after(game_date, -GRUDGE_DAYS))
+        query = query.filter(WrestlerIntentDB.created_date > days_after(game_date, -GRUDGE_DAYS))
     total = 0.0
     for intent in query.all():
         total += RELEASE_GRUDGE if intent.intent_type == "release_request" else RAISE_GRUDGE

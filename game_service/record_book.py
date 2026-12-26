@@ -15,7 +15,8 @@ from typing import Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from core_engine import move_names
-from game_service.show_page_service import _days, _names
+from game_service.dates import safe_days_between
+from game_service.show_page_service import _names
 from models.game_models import (
     ChampionshipDB, ChampionshipHistoryDB, GameFederationDB, GameWrestlerDB, MatchDB,
     MatchParticipantDB, ShowDB, ShowSegmentDB, StorylineDB, StorylineParticipantDB,
@@ -146,7 +147,7 @@ def wrestler_page(db: Session, wrestler: GameWrestlerDB, today: Optional[str]) -
 
     title_rows = [{
         "championship_id": title.id, "title": title.name, "reign_start": reign.reign_start,
-        "reign_end": reign.reign_end, "days": _days(reign.reign_start, reign.reign_end or today),
+        "reign_end": reign.reign_end, "days": safe_days_between(reign.reign_start, reign.reign_end or today),
         "defenses": reign.defenses or 0, "current": reign.reign_end is None,
     } for reign, title in reigns]
 
@@ -194,7 +195,8 @@ def record_book(db: Session, world_id: str, today: Optional[str]) -> Dict:
     reigns = (db.query(ChampionshipHistoryDB, ChampionshipDB)
               .join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id)
               .filter(ChampionshipDB.world_id == world_id).all())
-    reign_rows = [(reign, title, _days(reign.reign_start, reign.reign_end or today)) for reign, title in reigns]
+    reign_rows = [(reign, title, safe_days_between(reign.reign_start, reign.reign_end or today))
+                  for reign, title in reigns]
     reign_rows = sorted((r for r in reign_rows if r[2] is not None), key=lambda r: -r[2])[:RECORDS]
 
     matches = {}

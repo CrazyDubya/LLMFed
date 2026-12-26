@@ -14,12 +14,12 @@ Everything rolls from the world seed, so replays match.
 from __future__ import annotations
 
 import random
-from datetime import date, timedelta
 from typing import Callable, Optional
 
 from sqlalchemy.orm import Session
 
 from game_service import rng
+from game_service.dates import days_after
 from game_service.lifecycle_constants import (
     DEBUT_MIN_AVG_RING, DEBUT_MIN_PSYCHOLOGY, DEBUT_MIN_WEEKS, DEBUT_RING_STATS, MAX_STAT_CAP, MENTOR_MIN_PSYCHOLOGY,
 )
@@ -56,15 +56,6 @@ ROOKIE_SALARY = 500
 ROOKIE_YEARS = 2
 HURT_CHANCE = 0.03
 AI_SCHOOL_BUDGET = 150000
-
-
-def _roll(world: WorldDB, label: str) -> float:
-    with rng.seeded(rng.world_seed(world), label, world.id):
-        return random.random()
-
-
-def _days_after(day: str, n: int) -> str:
-    return (date.fromisoformat(day) + timedelta(days=n)).isoformat()
 
 
 def _school(db: Session, world_id: str, federation_id: str) -> Optional[SchoolDB]:
@@ -212,8 +203,8 @@ def scout(db: Session, world: WorldDB, federation_id: str, region: str, depth: s
     if s is None:
         raise ValueError("Open a school first.")
     today = world.current_game_date
-    if s.last_scouted_date and s.last_scouted_date > _days_after(today, -SCOUT_COOLDOWN_DAYS):
-        raise ValueError(f"Your scout is still on the road. Next trip from {_days_after(s.last_scouted_date, 7)}.")
+    if s.last_scouted_date and s.last_scouted_date > days_after(today, -SCOUT_COOLDOWN_DAYS):
+        raise ValueError(f"Your scout is still on the road. Next trip from {days_after(s.last_scouted_date, 7)}.")
     plan = SCOUTING[depth]
     _spend(fed, plan["cost"], f"A {plan['label'].lower()}")
     s.last_scouted_date = today
@@ -258,7 +249,7 @@ def call_up(db: Session, world: WorldDB, federation_id: str, trainee_id: str, lo
     w.is_active, w.debut_date, w.career_phase = True, today, "rookie"
     w.popularity = max(w.popularity or 0, 10)
     db.add(ContractDB(world_id=world.id, wrestler_id=w.id, federation_id=federation_id, salary_weekly=ROOKIE_SALARY,
-                      start_date=today, end_date=_days_after(today, 365 * ROOKIE_YEARS), is_exclusive=True))
+                      start_date=today, end_date=days_after(today, 365 * ROOKIE_YEARS), is_exclusive=True))
     t.status, t.finished_date = "called_up", today
     s = _school(db, world.id, federation_id)
     if s is not None:
@@ -298,8 +289,8 @@ def _train(db: Session, world: WorldDB, s: SchoolDB, t: TraineeDB, today: str) -
         t.hurt_weeks -= 1
         t.last_report = "Sat out hurt."
         return None
-    if _roll(world, key + ":hurt") < HURT_CHANCE:
-        t.hurt_weeks = 1 + int(_roll(world, key + ":weeks") * 3)
+    if rng.roll(world, key + ":hurt") < HURT_CHANCE:
+        t.hurt_weeks = 1 + int(rng.roll(world, key + ":weeks") * 3)
         t.last_report = f"Hurt in training, out {t.hurt_weeks} weeks."
         return f"{w.name} got hurt in training"
     was_ready = is_ready(t, stats)
@@ -343,7 +334,7 @@ def _ai_school(db: Session, world: WorldDB, fed: GameFederationDB, today: str, l
     free = LEVELS[s.level]["slots"] - len(_enrolled(db, world.id, fed.id))
     if free > 0 and int(today[8:10]) <= 7 and (fed.budget or 0) > 20000:
         regions = sorted(REGIONS)
-        region = regions[int(_roll(world, f"ai-scout:{stable_key(fed.id)}:{today}") * len(regions))]
+        region = regions[int(rng.roll(world, f"ai-scout:{stable_key(fed.id)}:{today}") * len(regions))]
         try:
             prospects = scout(db, world, fed.id, region, "quick")
         except ValueError:
@@ -371,7 +362,7 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> li
             note = _train(db, world, s, t, game_date)
             if note:
                 events.append(note)
-    cutoff = _days_after(game_date, -PROSPECT_SHELF_DAYS)
+    cutoff = days_after(game_date, -PROSPECT_SHELF_DAYS)
     for t in db.query(TraineeDB).filter(TraineeDB.world_id == world.id, TraineeDB.status == "scouted",
                                         TraineeDB.scouted_date < cutoff).all():
         t.status, t.finished_date = "passed", game_date
@@ -393,7 +384,7 @@ def _row(db: Session, t: TraineeDB) -> dict:
         "leans": list(REGIONS[t.region]["leans"]), "weeks": t.weeks, "hurt_weeks": t.hurt_weeks,
         "ready": t.status == "enrolled" and is_ready(t, stats), "last_report": t.last_report,
         "scouted_date": t.scouted_date,
-        "expires": _days_after(t.scouted_date, PROSPECT_SHELF_DAYS) if t.status == "scouted" else None,
+        "expires": days_after(t.scouted_date, PROSPECT_SHELF_DAYS) if t.status == "scouted" else None,
     }
 
 
@@ -414,7 +405,7 @@ def view(db: Session, world: WorldDB, federation_id: str) -> dict:
                                       TraineeDB.status.in_(("scouted", "enrolled", "called_up"))).order_by(
         TraineeDB.scouted_date.desc(), TraineeDB.id).all()
     today = world.current_game_date
-    next_trip = _days_after(s.last_scouted_date, SCOUT_COOLDOWN_DAYS) if s.last_scouted_date else today
+    next_trip = days_after(s.last_scouted_date, SCOUT_COOLDOWN_DAYS) if s.last_scouted_date else today
     return {
         **base,
         "school": {"level": s.level, "label": LEVELS[s.level]["label"], "slots": LEVELS[s.level]["slots"],

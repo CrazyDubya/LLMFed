@@ -23,7 +23,7 @@ from typing import Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from game_service import notification_service, record_book
-from game_service.show_page_service import _days
+from game_service.dates import safe_days_between
 from models.game_models import (
     ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchParticipantDB,
     ShowDB, WorldNewsDB,
@@ -70,7 +70,7 @@ def chases(db: Session, world_id: str, wrestler_ids: List[str], today: Optional[
     reigns = (db.query(ChampionshipHistoryDB, ChampionshipDB)
               .join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id)
               .filter(ChampionshipDB.world_id == world_id).all())
-    measured = [(reign, title, _days(reign.reign_start, reign.reign_end or today)) for reign, title in reigns]
+    measured = [(reign, title, safe_days_between(reign.reign_start, reign.reign_end or today)) for reign, title in reigns]
     measured = [m for m in measured if m[2] is not None]
     if measured:
         top_reign, _title, top_days = max(measured, key=lambda m: (m[2], m[0].id))

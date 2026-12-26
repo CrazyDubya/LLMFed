@@ -12,7 +12,7 @@ from sqlalchemy.orm import sessionmaker
 from agent_service.database import get_db, get_db_sync
 from api_gateway.main import app
 from api_gateway.security import create_access_token
-from game_service import injuries
+from game_service import injuries, rng
 from game_service.wrestler_lifecycle_service import recover_injury
 from models.game_models import (
     Base, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB,
@@ -159,7 +159,7 @@ def test_working_hurt_can_make_it_worse(db, monkeypatch):
     injuries.injure(ace, "2026-03-01", 6, cause="match", part="knee")
     injuries.rush_back(db, world, ace, Log())
     _match_on(db, ace, "2026-03-07")
-    monkeypatch.setattr(injuries, "_roll", lambda world, label: 0.0)
+    monkeypatch.setattr(rng, "roll", lambda world, label: 0.0)
     log = Log()
     events = injuries.tick(db, world, "2026-03-07", log)
     assert events == ["Ace aggravated an injury"]
@@ -173,7 +173,7 @@ def test_working_hurt_and_getting_away_with_it(db, monkeypatch):
     injuries.injure(ace, "2026-03-01", 6, cause="match", part="knee")
     injuries.rush_back(db, world, ace, Log())
     _match_on(db, ace, "2026-03-07")
-    monkeypatch.setattr(injuries, "_roll", lambda world, label: 0.99)
+    monkeypatch.setattr(rng, "roll", lambda world, label: 0.99)
     assert injuries.tick(db, world, "2026-03-07", Log()) == []
     assert not ace.is_injured and ace.injury["rushed_matches"] == 1
 
@@ -182,7 +182,7 @@ def test_a_day_off_risks_nothing_and_a_healed_rush_ends(db, monkeypatch):
     world, ace, _ = _world(db)
     injuries.injure(ace, "2026-03-01", 2, cause="match", part="knee")
     injuries.rush_back(db, world, ace, Log())
-    monkeypatch.setattr(injuries, "_roll", lambda world, label: 0.0)
+    monkeypatch.setattr(rng, "roll", lambda world, label: 0.0)
     assert injuries.tick(db, world, "2026-03-07", Log()) == []
     assert ace.injury["rushed_matches"] == 0
     injuries.tick(db, world, "2026-03-15", Log())
@@ -192,7 +192,7 @@ def test_a_day_off_risks_nothing_and_a_healed_rush_ends(db, monkeypatch):
 def test_the_rush_roll_is_seeded(db):
     world, _, _ = _world(db)
     world.world_config = {"seed": 7}
-    assert injuries._roll(world, "x") == injuries._roll(world, "x")
+    assert rng.roll(world, "x") == rng.roll(world, "x")
 
 
 # -- routes -----------------------------------------------------------------
