@@ -91,11 +91,21 @@ export default function ForecastPanel({ showId, cardKey, onApplyOrder }: Forecas
               <dd>{rangeText(m.attendance, count)} of {count(m.capacity)}</dd></>)}
             {m?.gate && (<><dt className="text-gray-400">Gate</dt><dd>{rangeText(m.gate, money)}</dd></>)}
             {m?.ppv_buys && (<><dt className="text-gray-400">PPV buys</dt><dd>{rangeText(m.ppv_buys, count)}</dd></>)}
+            {m?.event_prestige && (<><dt className="text-gray-400">Event prestige</dt>
+              <dd data-testid="forecast-event-prestige">
+                {m.event_prestige.prestige} from {m.event_prestige.editions} past edition{m.event_prestige.editions === 1 ? '' : 's'}
+                {' '}({m.event_prestige.buys_multiplier >= 1 ? '+' : ''}{Math.round((m.event_prestige.buys_multiplier - 1) * 100)}% buys)
+              </dd></>)}
             {m?.tv_rating && (<><dt className="text-gray-400">TV rating</dt>
               <dd>{rangeText(m.tv_rating, n => n.toFixed(2))}</dd></>)}
             {m?.revenue && (<><dt className="text-gray-400">Takings after venue</dt>
               <dd data-testid="forecast-revenue">{rangeText(m.revenue, money)}</dd></>)}
           </dl>
+          {forecast.balance && forecast.balance.length > 0 && (
+            <ul className="border-t border-gray-800 pt-2 space-y-1 text-sm text-amber-300" data-testid="card-balance">
+              {forecast.balance.map(w => <li key={w.kind}>{w.message}</li>)}
+            </ul>
+          )}
           {forecast.running_order?.changed && !stale && (
             <div className="border-t border-gray-800 pt-2 space-y-1" data-testid="running-order">
               <p className="text-xs text-gray-400">

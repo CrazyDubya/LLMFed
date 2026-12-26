@@ -1,0 +1,1 @@
+- **Weight limits that count:** a lightweight, cruiserweight or middleweight title now refuses anyone over its limit when you book it, and says what they weigh. A super heavyweight title needs 250 lbs. Heavyweight and open titles are for anyone, and everyone's class now follows from what they weigh.

@@ -97,12 +97,6 @@ BOOKER_SYSTEM = (
     "You understand that the best feuds have personal stakes and clear motivations."
 )
 
-MATCH_NARRATOR_SYSTEM = (
-    "You are a veteran wrestling journalist writing match reports. "
-    "Capture the drama and emotion of the match in vivid prose. "
-    "Never use generic phrases. Make each summary feel unique."
-)
-
 # ---------------------------------------------------------------------------
 # Tone and platform lookup maps
 # ---------------------------------------------------------------------------
@@ -401,26 +395,4 @@ def build_booker_finish_prompt(wrestler1_name: str, wrestler2_name: str,
         f"WINNER: <{wrestler1_name} or {wrestler2_name}>\n"
         f"FINISH: <pinfall|submission|dq|countout|ref_stoppage>\n"
         f"REASONING: <1 sentence booking logic>"
-    )
-
-
-def build_match_narrative_prompt(winner_name: str, loser_name: str,
-                                 finish_type: str, finish_description: str,
-                                 rating: float, key_spots: List[str],
-                                 stipulation: str = "",
-                                 is_title_match: bool = False,
-                                 pronoun_note: str = "") -> str:
-    """Build the user prompt for generate_match_narrative()."""
-    stip_note = f" Stipulation: {stipulation}." if stipulation else ""
-    title_note = " This was a championship match." if is_title_match else ""
-    spots_summary = "; ".join(key_spots[-4:]) if key_spots else "a hard-fought contest"
-
-    return (
-        f"Write a dramatic 2-3 sentence wrestling match summary.\n"
-        f"Winner: {winner_name}. Loser: {loser_name}. "
-        f"Finish: {finish_type} ({finish_description}). "
-        f"Rating: {rating:.1f}/5.0 stars.{stip_note}{title_note}\n"
-        f"{pronoun_note}"
-        f"Key moments: {spots_summary}\n\n"
-        f"Write like a wrestling journalist. Vivid, concise, dramatic."
     )

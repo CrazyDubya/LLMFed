@@ -94,3 +94,25 @@ it('shows no suggestion when the order is already right', async () => {
   await screen.findAllByTestId('forecast-match');
   expect(screen.queryByTestId('running-order')).toBeNull();
 });
+
+it('lists card balance warnings', async () => {
+  vi.spyOn(api, 'getShowForecast').mockResolvedValue({
+    ...forecast,
+    balance: [{ kind: 'no_title_match', message: 'This pay-per-view has no championship match.' }],
+  });
+  render(<ForecastPanel showId="s" cardKey="a" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Forecast this card' }));
+  expect((await screen.findByTestId('card-balance')).textContent).toContain('no championship match');
+});
+
+it("shows an annual event's prestige from its past editions", async () => {
+  vi.spyOn(api, 'getShowForecast').mockResolvedValue({
+    ...forecast, show_type: 'ppv',
+    money: { ...forecast.money, ppv_buys: { low: 70000, mid: 75000, high: 80000 },
+      event_prestige: { prestige: 74, editions: 3, buys_multiplier: 1.096,
+        past: [{ date: '2025', rating: 4.2 }, { date: '2024', rating: 4.0 }, { date: '2023', rating: 3.8 }] } },
+  });
+  render(<ForecastPanel showId="s" cardKey="a" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Forecast this card' }));
+  expect((await screen.findByTestId('forecast-event-prestige')).textContent).toBe('74 from 3 past editions (+10% buys)');
+});

@@ -1,0 +1,1 @@
+- **Crowd memory per city**: each market remembers the promotion's last show there; a great night fills the next one more easily and a dud makes it harder, fading to nothing over 90 days.
