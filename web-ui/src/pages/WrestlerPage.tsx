@@ -1,10 +1,13 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { build } from '../utils/build';
 import { api, type WrestlerPageRecord } from '../api/client';
 import CareerSoFar from '../components/CareerSoFar';
 import VoiceBackstoryDrawer from '../components/VoiceBackstoryDrawer';
 import WrestlerLink from '../components/WrestlerLink';
+import Face from '../components/Face';
+import MovesetPanel from '../components/MovesetPanel';
 import FollowButton from '../components/FollowButton';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
@@ -52,30 +55,57 @@ export default function WrestlerPage() {
           <Link to={back.to} className="text-gray-400 hover:text-gray-200">{back.label}</Link>
           <Link to="/records" className="text-gray-400 hover:text-gray-200">Record book</Link>
         </div>
-        <header className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold text-amber-400">{page.name}</h1>
-            <p className="text-sm text-gray-400">
-              {[page.alignment, page.federation ?? 'free agent', page.hometown, `popularity ${page.popularity}`]
-                .filter(Boolean).join(' · ')}
-              {page.is_injured && ' · injured'}
-              {page.is_hall_of_famer && ' · Hall of Fame'}
+        <header>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-3">
+              {page.portrait && <Face who={page.portrait} size={80} />}
+              <h1 className="text-2xl font-bold text-amber-400">{page.name}</h1>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <FollowButton wrestlerId={page.wrestler_id} />
+              {canEditCreative && (
+                <button
+                  type="button"
+                  onClick={() => setVoiceDrawerOpen(true)}
+                  className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wide border border-gray-700 bg-panel text-gray-200 hover:border-amber-500 rounded transition"
+                >
+                  Edit Voice &amp; Backstory
+                </button>
+              )}
+            </div>
+          </div>
+          <p className="text-sm text-gray-400">
+            {[page.alignment, page.federation ?? 'free agent', page.hometown, build(page.height_cm, page.weight_kg), `popularity ${page.popularity}`]
+              .filter(Boolean).join(' · ')}
+            {page.is_injured && ' · injured'}
+            {page.is_hall_of_famer && ' · Hall of Fame'}
+          </p>
+          {page.second_career && (
+            <p className="text-sm text-gray-300">Now {page.second_career.job} at {page.second_career.federation}, since {page.second_career.since}</p>
+          )}
+          {page.adopted_home && (
+            <p className="text-sm text-gray-300">Adopted by the {page.adopted_home.region} crowd since {page.adopted_home.since}</p>
+          )}
+          {page.finisher && <p className="text-sm text-gray-300 mt-1">Finisher: {page.finisher}</p>}
+          {page.signatures && page.signatures.length > 0 && (
+            <p className="text-sm text-gray-400" data-testid="signature-moves">Signature moves: {page.signatures.join(', ')}</p>
+          )}
+          {page.market_value && (
+            <p className="text-sm text-gray-400" data-testid="market-value">
+              Market value {page.market_value.index}/100 ({page.market_value.band})
             </p>
-            {page.finisher && <p className="text-sm text-gray-300 mt-1">Finisher: {page.finisher}</p>}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <FollowButton wrestlerId={page.wrestler_id} />
-            {canEditCreative && (
-              <button
-                type="button"
-                onClick={() => setVoiceDrawerOpen(true)}
-                className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wide border border-gray-700 bg-panel text-gray-200 hover:border-amber-500 rounded transition"
-              >
-                Edit Voice &amp; Backstory
-              </button>
-            )}
-          </div>
+          )}
+          {page.promo_craft && (
+            <p className="text-sm text-gray-400" data-testid="promo-craft">
+              Charisma {page.promo_craft.charisma}
+              {page.promo_craft.needed === null
+                ? ' (as good as talking alone can make it)'
+                : ` · promo craft ${page.promo_craft.points}/${page.promo_craft.needed} to the next point`}
+            </p>
+          )}
         </header>
+
+        <MovesetPanel wrestlerId={page.wrestler_id} />
 
         <section aria-label="Record">
           <h2 className="text-sm font-semibold text-gray-300 mb-1">Record</h2>

@@ -160,3 +160,16 @@ it('persists per-feature override toggles via PUT llm-settings', async () => {
     overrides: { commentary: false, memory: true },
   }]);
 });
+
+it('says what is held for the big night, and saves a change to it', async () => {
+  const { puts } = stubApi([report(
+    { settings: { mode: 'key_moments', daily_budget_usd: 1, overrides: {}, big_nights: 'yours', big_night_share: 0.3 } },
+    { budget_usd: 1, held_usd: 0.3, big_night: { name: 'Clash', date: '2026-03-08' } },
+  )]);
+  render(<LLMPanel worldId="world-1" />);
+  expect(await screen.findByText('Holding $0.30 for Clash on 2026-03-08.')).toBeDefined();
+  fireEvent.change(screen.getByLabelText('Save 30% of the budget for'), { target: { value: 'all' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await screen.findByText(/today of/);
+  expect(puts).toEqual([{ mode: 'key_moments', daily_budget_usd: 1, big_nights: 'all' }]);
+});

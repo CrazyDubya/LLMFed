@@ -131,6 +131,19 @@ def test_a_quarter_with_no_shows_meets_only_what_money_allows(db):
     assert graded.results["targets"]["money"]["met"] is True and graded.reward == 10_000.0
 
 
+def test_money_is_graded_on_the_last_days_balance(db):
+    fed = _seed(db)
+    ots.current(db, fed, "2026-04-01")
+    _events, log = _log()
+    world = db.get(WorldDB, "w")
+    ots.tick(db, world, "2026-06-30", log)  # last day of Q2: the balance is noted
+    fed.budget -= 20_000.0  # the next morning's payroll
+    ots.tick(db, world, "2026-07-01", log)
+    graded = db.query(OwnerTargetDB).filter_by(quarter="2026-Q2").one()
+    assert graded.results["targets"]["money"]["actual"] == 0.0
+    assert graded.results["targets"]["money"]["met"] is True
+
+
 def test_grading_happens_once(db):
     fed = _seed(db)
     ots.current(db, fed, "2026-04-01")

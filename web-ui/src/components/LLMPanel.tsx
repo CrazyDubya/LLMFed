@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type LLMMode, type LLMSettingsUpdate, type LLMUsageReport } from '../api/client';
+import { api, type BigNights, type LLMMode, type LLMSettingsUpdate, type LLMUsageReport } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import SpendForecastLine from './SpendForecastLine';
 import { LLM_FEATURES, LLM_MODES, LLM_MODE_LABELS, formatUsd, llmStatusLine } from '../utils/llm';
 
 interface LLMPanelProps {
@@ -23,6 +24,7 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
   const [mode, setMode] = useState<LLMMode>('off');
   const [budget, setBudget] = useState('');
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+  const [bigNights, setBigNights] = useState<BigNights>('yours');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState(false);
@@ -39,6 +41,7 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
         if (controller.signal.aborted) return;
         setLoaded({ worldId, report: next, error: null });
         setMode(next.settings.mode);
+        setBigNights(next.settings.big_nights ?? 'yours');
         setBudget(next.settings.daily_budget_usd == null ? '' : String(next.settings.daily_budget_usd));
         setOverrides({ ...(next.settings.overrides ?? {}) });
         setSaveError(null);
@@ -58,6 +61,7 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
   const dirty = report !== null && (
     mode !== report.settings.mode
     || parsedBudget !== report.settings.daily_budget_usd
+    || bigNights !== (report.settings.big_nights ?? 'yours')
     || overridesDirty
   );
   const canSave = report !== null && dirty && budgetValid && !saving;
@@ -83,6 +87,9 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
       const payload: LLMSettingsUpdate = parsedBudget === null
         ? { mode, clear_daily_budget: true }
         : { mode, daily_budget_usd: parsedBudget };
+      if (bigNights !== (report.settings.big_nights ?? 'yours')) {
+        payload.big_nights = bigNights;
+      }
       if (overridesDirty) {
         payload.overrides = overrides;
       }
@@ -90,6 +97,7 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
       const next = await api.getLLMUsage(worldId);
       setLoaded({ worldId, report: next, error: null });
       setMode(next.settings.mode);
+      setBigNights(next.settings.big_nights ?? 'yours');
       setBudget(next.settings.daily_budget_usd == null ? '' : String(next.settings.daily_budget_usd));
       setOverrides({ ...(next.settings.overrides ?? {}) });
       setSavedNote(true);
@@ -180,6 +188,29 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
             </p>
           </div>
 
+          {mode !== 'off' && parsedBudget !== null && (
+            <div>
+              <label htmlFor={`llm-big-nights-${worldId}`} className="block text-xs text-gray-400 mb-1">
+                Save {Math.round((report.settings.big_night_share ?? 0.3) * 100)}% of the budget for
+              </label>
+              <select
+                id={`llm-big-nights-${worldId}`}
+                value={bigNights}
+                onChange={e => { setBigNights(e.target.value as BigNights); setSavedNote(false); }}
+                className="w-full bg-surface border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200"
+              >
+                <option value="yours">Players&apos; pay-per-views</option>
+                <option value="all">Every pay-per-view</option>
+                <option value="none">Nothing, spend it as it comes</option>
+              </select>
+              <p className="text-xs text-gray-500 mt-1">
+                {report.today.big_night && (report.today.held_usd ?? 0) > 0
+                  ? `Holding $${(report.today.held_usd ?? 0).toFixed(2)} for ${report.today.big_night.name} on ${report.today.big_night.date}.`
+                  : 'It is held back once one is a week away in the game.'}
+              </p>
+            </div>
+          )}
+
           <details className="border border-gray-800 rounded bg-surface/60 px-2.5 py-2" data-testid="llm-feature-overrides">
             <summary className="cursor-pointer text-xs font-medium text-gray-300 select-none flex items-center justify-between">
               <span>Per-feature overrides ({LLM_FEATURES.length})</span>
@@ -220,6 +251,10 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
           <div className="text-xs text-gray-500">
             {report.today.calls} LLM {report.today.calls === 1 ? 'call' : 'calls'} today
           </div>
+          {report.settings.mode !== 'off' && (
+            <SpendForecastLine worldId={worldId}
+              refreshKey={`${report.settings.mode}:${report.settings.daily_budget_usd}:${report.today.cost_usd}`} />
+          )}
 
           <button
             type="submit"
