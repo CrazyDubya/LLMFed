@@ -59,6 +59,16 @@ def fake_llm(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _reset_rate_limiter():
+    """Clear in-memory rate-limit counters so tests do not leak quota across cases."""
+    from api_gateway.limiter import limiter
+
+    limiter._storage.reset()
+    yield
+    limiter._storage.reset()
+
+
+@pytest.fixture(autouse=True)
 def _nothing_goes_wrong_at_the_building(monkeypatch):
     """Trouble on a live night (tests/test_trouble.py) would stop other live-night tests at random."""
     from game_service import trouble_service

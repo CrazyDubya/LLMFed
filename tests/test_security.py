@@ -194,13 +194,72 @@ def test_cors_headers():
 
 
 def test_rate_limiting_decorator():
-    """Test that rate limiting decorator is applied."""
+    """Test that rate limiting is enforced on unauthenticated auth endpoints."""
     pytest.importorskip("slowapi")
+    from unittest.mock import patch
+    import uuid
+    from api_gateway.limiter import limiter
     from api_gateway.main import app
 
-    # This would require actual rate limit testing
-    # For now, verify the app has the limiter
     assert hasattr(app.state, 'limiter')
+    assert app.state.limiter is limiter
+
+    client = TestClient(app, base_url="http://localhost")
+    fake_hash = lambda p: f"test-hash:{p}"  # noqa: E731
+    fake_verify = lambda p, h: h == fake_hash(p)  # noqa: E731
+
+    with patch("api_gateway.routes.auth_routes.get_password_hash", fake_hash), patch(
+        "api_gateway.routes.auth_routes.verify_password", fake_verify
+    ):
+        # 1. /game/auth/register should return 429 once threshold (5/minute) is exceeded
+        limiter._storage.reset()
+        register_statuses = []
+        tokens = None
+        for i in range(20):
+            suffix = uuid.uuid4().hex[:8]
+            r = client.post("/game/auth/register", json={
+                "email": f"ratelimit-{suffix}-{i}@test.local",
+                "username": f"ratelimit_{suffix}_{i}",
+                "password": "TestPassword123!",
+            })
+            register_statuses.append(r.status_code)
+            if r.status_code == 201 and tokens is None:
+                tokens = r.json()
+        assert register_statuses[:5] == [201] * 5
+        assert 429 in register_statuses
+        assert register_statuses[5] == 429
+        assert tokens is not None
+
+        # 2. /game/auth/login should return 429 once threshold (10/minute) is exceeded
+        limiter._storage.reset()
+        login_statuses = []
+        for i in range(20):
+            r = client.post("/game/auth/login", json={
+                "username": tokens["user"]["username"],
+                "password": f"WrongPassword_{i}!",
+            })
+            login_statuses.append(r.status_code)
+        assert login_statuses[:10] == [401] * 10
+        assert 429 in login_statuses
+        assert login_statuses[10] == 429
+
+        # 3. /game/auth/refresh should return 429 once threshold (15/minute) is exceeded
+        limiter._storage.reset()
+        refresh_statuses = []
+        refresh_token = tokens["refresh_token"]
+        for _ in range(20):
+            r = client.post("/game/auth/refresh", json={"refresh_token": refresh_token})
+            refresh_statuses.append(r.status_code)
+        assert refresh_statuses[:15] == [200] * 15
+        assert 429 in refresh_statuses
+        assert refresh_statuses[15] == 429
+
+        # 4. Authenticated /game/auth/me remains unaffected by auth rate limits
+        me_resp = client.get(
+            "/game/auth/me",
+            headers={"Authorization": f"Bearer {tokens['access_token']}"},
+        )
+        assert me_resp.status_code == 200
 
 
 def test_debug_endpoint_protection():
