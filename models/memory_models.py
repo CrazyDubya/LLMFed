@@ -11,13 +11,11 @@ the raw rows, so a long career fits in a small prompt.
 federation's own year in review.
 """
 
-from datetime import datetime, timezone
-
 from sqlalchemy import (
     Column, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint,
 )
 
-from models.db_models import Base
+from models.db_models import Base, utc_now
 from models.ids import new_id
 
 __all__ = ["WrestlerMemoryDB", "MEMORY_TIER_MONTH", "MEMORY_TIER_YEAR"]
@@ -26,19 +24,11 @@ MEMORY_TIER_MONTH = 1
 MEMORY_TIER_YEAR = 2
 
 
-def _utc_now():
-    return datetime.now(timezone.utc)
-
-
-def _uuid():
-    return new_id()
-
-
 class WrestlerMemoryDB(Base):
     """One compacted memory: a month (tier 1) or a year (tier 2)."""
     __tablename__ = "wrestler_memories"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=True, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=True, index=True)
@@ -50,7 +40,7 @@ class WrestlerMemoryDB(Base):
     salient = Column(JSON, default=dict)
     source = Column(String(10), nullable=False, default="template")  # template or llm
     created_date = Column(String(10), nullable=False)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
     __table_args__ = (
         UniqueConstraint("wrestler_id", "tier", "period_start", name="uq_wrestler_memory_period"),

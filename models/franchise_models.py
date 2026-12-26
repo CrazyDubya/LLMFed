@@ -2,29 +2,19 @@
 A franchise that can run itself: its guidance, its queue of planned moves, and the record of what it decided.
 """
 
-from datetime import datetime, timezone
-
 from sqlalchemy import JSON, Column, DateTime, ForeignKey, Index, Integer, String, Text
 
-from models.db_models import Base
+from models.db_models import Base, utc_now
 from models.ids import new_id
 
 __all__ = ["FranchiseGuidanceDB", "FranchiseOrderDB", "FranchiseDecisionDB", "SeasonSkipDB"]
-
-
-def _utc_now():
-    return datetime.now(timezone.utc)
-
-
-def _uuid():
-    return new_id()
 
 
 class FranchiseGuidanceDB(Base):
     """How one promotion wants to be run when nobody is at the desk (game_service.franchise.guidance)."""
     __tablename__ = "franchise_guidance"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, unique=True)
     # cards: only fill empty cards and answer requests when away. away: run everything while away.
@@ -33,15 +23,15 @@ class FranchiseGuidanceDB(Base):
     guidance = Column(JSON, nullable=False, default=dict)
     # What the autopilot remembers between days: this year's plan, planned title changes, cover dates.
     memory = Column(JSON, nullable=False, default=dict)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
 
 class FranchiseOrderDB(Base):
     """One planned move in a promotion's queue (game_service.franchise.orders)."""
     __tablename__ = "franchise_orders"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     position = Column(Integer, nullable=False, default=0)
@@ -57,7 +47,7 @@ class FranchiseOrderDB(Base):
     last_note = Column(Text, nullable=True)
     created_on = Column(String(10), nullable=False)
     finished_on = Column(String(10), nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
 
 class FranchiseDecisionDB(Base):
@@ -65,7 +55,7 @@ class FranchiseDecisionDB(Base):
     __tablename__ = "franchise_decisions"
     __table_args__ = (Index("ix_franchise_decisions_fed_tick", "federation_id", "tick"),)
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False)
     tick = Column(Integer, nullable=False)
@@ -83,14 +73,14 @@ class FranchiseDecisionDB(Base):
     outcome = Column(Text, nullable=True)
     outcome_on = Column(String(10), nullable=True)
     answer_by = Column(String(10), nullable=True)  # when a waiting decision settles itself
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
 
 class SeasonSkipDB(Base):
     """A stretch of seasons the franchises play by themselves while their owners are away (game_service.franchise.skips)."""
     __tablename__ = "season_skips"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
     proposed_by = Column(String, nullable=False)  # player id
     seasons = Column(Integer, nullable=False)
@@ -108,5 +98,5 @@ class SeasonSkipDB(Base):
     snapshot_id = Column(String, nullable=True)
     days_total = Column(Integer, nullable=False)
     days_done = Column(Integer, nullable=False, default=0)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
     finished_at = Column(DateTime, nullable=True)

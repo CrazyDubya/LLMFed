@@ -10,18 +10,8 @@ from sqlalchemy import (
     UniqueConstraint, Index,
 )
 from sqlalchemy.orm import relationship
-from datetime import datetime, timezone
-
-from models.db_models import Base
+from models.db_models import Base, utc_now
 from models.ids import new_id, stable_key
-
-
-def _utc_now():
-    return datetime.now(timezone.utc)
-
-
-def _uuid():
-    return new_id()
 
 
 # ---------------------------------------------------------------------------
@@ -32,7 +22,7 @@ class GameWrestlerDB(Base):
     """A wrestler character in the game world."""
     __tablename__ = "game_wrestlers"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     name = Column(String(100), nullable=False)
     real_name = Column(String(100), nullable=True)
@@ -82,8 +72,8 @@ class GameWrestlerDB(Base):
     injury = Column(JSON(none_as_null=True), nullable=True)
     debut_date = Column(String(10), nullable=True)
     retirement_date = Column(String(10), nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     # --- Persona & Gimmick ---
     kayfabe_commitment = Column(Integer, default=50)  # 0-100, how seriously they protect kayfabe
@@ -153,7 +143,7 @@ class WrestlerStatsDB(Base):
     ladder_specialist = Column(Integer, default=0)  # 0-100 bonus in ladder matches
     hardcore_specialist = Column(Integer, default=0)  # 0-100 bonus in tables/extreme matches
     conditioning_level = Column(Integer, default=70)  # Current physical conditioning 0-100
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     wrestler = relationship("GameWrestlerDB", back_populates="stats")
 
@@ -166,7 +156,7 @@ class ContractDB(Base):
     """Employment contract between a wrestler and federation."""
     __tablename__ = "contracts"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
@@ -182,8 +172,8 @@ class ContractDB(Base):
     loan_deal_id = Column(String, nullable=True, index=True)
     # Clauses (game_service.clause_service): {"creative_control": {}, "no_trade": {}, "title_guarantee": {...}}
     clauses = Column(JSON(none_as_null=True), nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     wrestler = relationship("GameWrestlerDB", back_populates="contracts")
     federation = relationship("GameFederationDB", back_populates="contracts")
@@ -203,7 +193,7 @@ class WrestlerHistoryDB(Base):
     event_type = Column(String(30), nullable=False)  # debut, title_win, injury, retirement, etc.
     description = Column(Text, nullable=False)
     details = Column(JSON, default=dict)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
     wrestler = relationship("GameWrestlerDB", back_populates="history_entries")
 
@@ -225,7 +215,7 @@ class WrestlerGoalDB(Base):
     frustration = Column(Integer, default=0)  # 0-100, grows when blocked
     set_date = Column(String(10), nullable=True)
     completed_date = Column(String(10), nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
 
 # ---------------------------------------------------------------------------
@@ -236,7 +226,7 @@ class MentorshipDB(Base):
     """A mentor/protege relationship between two wrestlers in a federation."""
     __tablename__ = "mentorships"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     mentor_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
     protege_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
@@ -246,7 +236,7 @@ class MentorshipDB(Base):
     skill_focus = Column(String(30), nullable=True)  # power, technical, aerial, etc.
     mentor_bonus = Column(Float, default=0.5)  # Effectiveness multiplier
     is_active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
 
 # ---------------------------------------------------------------------------
@@ -264,7 +254,7 @@ class CareerHighlightDB(Base):
     game_date = Column(String(10), nullable=False)
     significance = Column(Integer, default=5)  # 1-10
     match_id = Column(String, ForeignKey("matches.id"), nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
 
 class HallOfFameDB(Base):
@@ -276,7 +266,7 @@ class HallOfFameDB(Base):
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
     inducted_date = Column(String(10), nullable=False)
     legacy_score = Column(Integer, default=0)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
     __table_args__ = (
         UniqueConstraint("world_id", "wrestler_id", name="uq_hof_wrestler"),
@@ -291,7 +281,7 @@ class WrestlerBackstoryDB(Base):
     """The real person behind the wrestling character."""
     __tablename__ = "wrestler_backstories"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, unique=True)
     origin_story = Column(Text, nullable=True)  # Narrative of where they came from
     family_situation = Column(String(50), default="single")  # single, married, divorced, kids, estranged
@@ -308,8 +298,8 @@ class WrestlerBackstoryDB(Base):
     # }
     personal_struggles = Column(JSON, default=list)  # ["financial_pressure", "family_estrangement"]
     personal_life_stability = Column(Integer, default=70)  # 0-100 aggregate health of real life
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     wrestler = relationship("GameWrestlerDB", back_populates="backstory")
 
@@ -322,7 +312,7 @@ class GimmickHistoryDB(Base):
     """
     __tablename__ = "gimmick_history"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
     gimmick_name = Column(String(100), nullable=False)  # Ring name / character name
     archetype = Column(String(30), default="anti_hero")
@@ -348,7 +338,7 @@ class GimmickHistoryDB(Base):
     fan_investment = Column(Integer, default=30)  # 0-100, emotional attachment
     is_active = Column(Boolean, default=True)
     reason_for_change = Column(Text, nullable=True)  # Why they changed (for retired gimmicks)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
     wrestler = relationship("GameWrestlerDB", back_populates="gimmick_history")
 
@@ -361,7 +351,7 @@ class LifeEventDB(Base):
     """
     __tablename__ = "life_events"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     game_date = Column(String(10), nullable=False)
@@ -383,7 +373,7 @@ class LifeEventDB(Base):
     response = Column(String(20), nullable=True)
     responded_on = Column(String(10), nullable=True)
     outcome = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
     wrestler = relationship("GameWrestlerDB", back_populates="life_events")
 
@@ -396,7 +386,7 @@ class SocialMediaPostDB(Base):
     """A social media post by a wrestler — in-character, shoot, or ambiguous."""
     __tablename__ = "social_media_posts"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     game_date = Column(String(10), nullable=False)
@@ -411,7 +401,7 @@ class SocialMediaPostDB(Base):
     fan_reaction = Column(String(20), default="positive")  # positive, negative, mixed, confused
     kayfabe_break_level = Column(Integer, default=0)  # 0-100, how much fourth wall is broken
     popularity_impact = Column(Integer, default=0)  # Delta to wrestler popularity
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
     wrestler = relationship("GameWrestlerDB", back_populates="social_media_posts",
                             foreign_keys=[wrestler_id])

@@ -3,20 +3,10 @@ Career mode models: a wrestler player's career profile (agent, working hurt,
 side money, farewell tour) and the log of career moves they make.
 """
 
-from datetime import datetime, timezone
-
 from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
 
-from models.db_models import Base
+from models.db_models import Base, utc_now
 from models.ids import new_id
-
-
-def _utc_now():
-    return datetime.now(timezone.utc)
-
-
-def _uuid():
-    return new_id()
 
 
 class CareerProfileDB(Base):
@@ -24,7 +14,7 @@ class CareerProfileDB(Base):
     working through, money from side gigs, and a farewell tour if one is on."""
     __tablename__ = "career_profiles"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, unique=True)
     agent = Column(String(10), nullable=False, default="none")  # none, steady, shark
@@ -34,7 +24,7 @@ class CareerProfileDB(Base):
     hurt_matches = Column(Integer, nullable=False, default=0)
     farewell_announced_date = Column(String(10), nullable=True)
     farewell_shows_left = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
 
 class CareerMoveDB(Base):
@@ -46,7 +36,7 @@ class CareerMoveDB(Base):
     """
     __tablename__ = "career_moves"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=True, index=True)
@@ -56,7 +46,7 @@ class CareerMoveDB(Base):
     outcome = Column(Text, nullable=True)
     move_date = Column(String(10), nullable=False)
     decided_date = Column(String(10), nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
 
 
 class PlayedMatchDB(Base):
@@ -67,7 +57,7 @@ class PlayedMatchDB(Base):
     __tablename__ = "played_matches"
     __table_args__ = (UniqueConstraint("match_id", "wrestler_id", name="uq_played_match_wrestler"),)
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     match_id = Column(String, ForeignKey("matches.id"), nullable=False, index=True)
     wrestler_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False, index=True)
@@ -76,4 +66,4 @@ class PlayedMatchDB(Base):
     crowd = Column(Integer, nullable=False, default=0)
     used = Column(Boolean, nullable=False, default=False)
     started_date = Column(String(10), nullable=False)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)

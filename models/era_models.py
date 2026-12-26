@@ -2,22 +2,12 @@
 Long runs: hundreds to a million seasons played in broad strokes from where a world stands (game_service.eras).
 """
 
-from datetime import datetime, timezone
-
 from sqlalchemy import JSON, Column, DateTime, ForeignKey, Index, Integer, String
 
-from models.db_models import Base
+from models.db_models import Base, utc_now
 from models.ids import new_id
 
 __all__ = ["EraRunDB", "EraPageDB", "EraMomentDB"]
-
-
-def _utc_now():
-    return datetime.now(timezone.utc)
-
-
-def _uuid():
-    return new_id()
 
 
 class EraRunDB(Base):
@@ -28,7 +18,7 @@ class EraRunDB(Base):
     """
     __tablename__ = "era_runs"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     from_world_id = Column(String, ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False, index=True)
     name = Column(String(100), nullable=False)
     created_by = Column(String, nullable=False)  # a users.id
@@ -40,8 +30,8 @@ class EraRunDB(Base):
     note = Column(String(300), nullable=True)  # why it isn't running, for everyone
     stop_on = Column(JSON, nullable=False, default=list)
     loose = Column(JSON, nullable=False, default=list)  # seasons of a generation not yet bound into a page
-    created_at = Column(DateTime, default=_utc_now)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
 
 class EraPageDB(Base):
@@ -62,10 +52,10 @@ class EraMomentDB(Base):
     """The whole world at one point of a run, to carry on from or come back to."""
     __tablename__ = "era_moments"
 
-    id = Column(String, primary_key=True, default=_uuid)
+    id = Column(String, primary_key=True, default=new_id)
     run_id = Column(String, ForeignKey("era_runs.id", ondelete="CASCADE"), nullable=False, index=True)
     year = Column(Integer, nullable=False)
     label = Column(String(200), nullable=False)
     is_now = Column(Integer, nullable=False, default=0)  # 1 for the one the run carries on from
     state = Column(JSON, nullable=False)
-    created_at = Column(DateTime, default=_utc_now)
+    created_at = Column(DateTime, default=utc_now)
