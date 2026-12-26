@@ -5,7 +5,7 @@ import random
 import pytest
 
 from game_service import angle_service, contract_signing_service as signing
-from models.game_models import MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB
+from models.game_models import ContractDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB
 from tests.test_booking_routes import booking_client  # noqa: F401 — shared fixture
 from tests.test_stable_split import _seed
 from tests.test_stable_split import db  # noqa: F401  (pytest fixture)
@@ -89,6 +89,10 @@ def test_match_that_cannot_be_booked_still_airs(db):  # noqa: F811
 
 def test_route_books_a_signing(booking_client):  # noqa: F811
     b = booking_client
+    with b.sessions.begin() as s:
+        for wid in b.wrestler_ids:
+            s.add(ContractDB(world_id=b.world_id, federation_id=b.federation_id,
+                             wrestler_id=wid, start_date="2026-01-01"))
     r = b.client.post(f"/game/shows/{b.show_id}/angles", json={
         "kind": "signing", "wrestler_id": b.wrestler_ids[0], "target_wrestler_id": b.wrestler_ids[1]})
     assert r.status_code == 400 and "pay-per-view" in r.json()["message"]

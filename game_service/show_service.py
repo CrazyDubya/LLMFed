@@ -565,7 +565,8 @@ def book_promo_segment(db: Session, show_id: str,
 def book_angle_segment(db: Session, show_id: str, kind: str, wrestler_id: str,
                        target_wrestler_id: str | None = None, *, description: str | None = None,
                        position: int | None = None,
-                       booked_by_federation_id: str | None = None, ends: str | None = None,
+                       booked_by_federation_id: str | None = None,
+                       allow_unsigned_lead: bool = False, ends: str | None = None,
                        partners: list[str] | None = None, against: list[str] | None = None) -> ShowSegmentDB:
     """Book an angle onto an open card: up to six people where the kind allows a group."""
     from game_service import angle_service, brand_service
@@ -580,6 +581,19 @@ def book_angle_segment(db: Session, show_id: str, kind: str, wrestler_id: str,
     )}
     if len(wrestlers) != len(ids):
         raise ValueError("Wrestler not found in this world")
+    federation_id = booked_by_federation_id or show.federation_id
+    contract_ids = {wid for wid in ids if not (allow_unsigned_lead and wid == wrestler_id)}
+    if contract_ids:
+        signed_ids = {
+            wid for (wid,) in db.query(ContractDB.wrestler_id).filter(
+                ContractDB.world_id == show.world_id,
+                ContractDB.federation_id == federation_id,
+                ContractDB.wrestler_id.in_(contract_ids),
+                ContractDB.status == "active",
+            ).all()
+        }
+        if signed_ids != contract_ids:
+            raise ValueError("Angle wrestlers must be on this federation's active roster")
     brand_service.check_booking(db, show, ids)
     if position is None:
         position = _get_next_segment_position(db, show.id)

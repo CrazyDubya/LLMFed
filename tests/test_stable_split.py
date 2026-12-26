@@ -10,8 +10,8 @@ from sqlalchemy.orm import sessionmaker
 from game_service import angle_service
 from models.db_models import Base
 from models.game_models import (
-    GameFederationDB, GameWrestlerDB, ShowDB, StableDB, StableMemberDB, StorylineDB, StorylineParticipantDB,
-    WorldDB, WrestlerStatsDB,
+    ContractDB, GameFederationDB, GameWrestlerDB, ShowDB, StableDB, StableMemberDB, StorylineDB,
+    StorylineParticipantDB, WorldDB, WrestlerStatsDB,
 )
 from tests.test_booking_routes import booking_client  # noqa: F401 — shared fixture
 
@@ -96,6 +96,10 @@ def test_if_the_group_already_split_it_plays_as_an_attack(db):
 
 def test_the_route_takes_a_betrayal_and_refuses_non_stablemates(booking_client):  # noqa: F811
     b = booking_client
+    with b.sessions.begin() as s:
+        for wid in b.wrestler_ids:
+            s.add(ContractDB(world_id=b.world_id, federation_id=b.federation_id,
+                             wrestler_id=wid, start_date="2026-01-01"))
     r = b.client.post(f"/game/shows/{b.show_id}/angles", json={
         "kind": "betrayal", "wrestler_id": b.wrestler_ids[0], "target_wrestler_id": b.wrestler_ids[1]})
     assert r.status_code == 400 and "same stable" in r.json()["message"]
