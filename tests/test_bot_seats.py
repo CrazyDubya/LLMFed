@@ -3,6 +3,7 @@
 import contextvars
 import json
 import os
+import re
 import sys
 
 import pytest
@@ -322,6 +323,21 @@ def test_people_are_unaffected(monkeypatch):
     ("POST", "/game/worlds/W/invites", False),
     ("DELETE", "/game/worlds/W", False),
     ("POST", "/game/new-game", False),
+    # The moves added since bot seats arrived: a bot has what a person has.
+    ("POST", "/game/federations/F/deals", True),
+    ("POST", "/game/deals/D/accept", True),
+    ("POST", "/game/deals/D/host", False),
+    ("POST", "/game/incidents/I/respond", True),
+    ("POST", "/game/federations/F/business/tv", True),
+    ("POST", "/game/federations/OTHER/business/tv", False),
+    ("POST", "/game/worlds/W/school", True),
+    ("POST", "/game/worlds/OTHER/school", False),
+    ("POST", "/game/worlds/W/brands", True),
+    ("POST", "/game/shows/S/copy-last-card", True),
+    ("PATCH", "/worlds/W/federations/F/ppv-calendar/P", True),
+    ("PATCH", "/worlds/W/federations/OTHER/ppv-calendar/P", False),
+    ("PUT", "/game/worlds/W/league-clock", False),
+    ("PUT", "/game/worlds/W/bot-settings", False),
 ])
 def test_token_scope(method, path, ok):
     assert bots.allowed(method, path, "W", "F") is ok
@@ -423,6 +439,24 @@ def test_bot_cannot_read_other_worlds_foreign_entities_or_global_llm_usage(env):
     with sessions.begin() as db:
         db.add(UserDB(id="admin", username="admin", email="admin@example.test", password_hash="unused", role="admin"))
     assert call("GET", "/game/analytics/llm-usage", who="admin").status_code == 200
+
+
+def test_every_write_route_is_allowed_or_refused_on_purpose():
+    """A new promoter move that nobody decided about would quietly leave agents behind."""
+    undecided, both = [], []
+    for path, ops in app.openapi()["paths"].items():
+        filled = re.sub(r"\{[^}]+\}", "X", path.replace("{world_id}", "W").replace("{federation_id}", "F"))
+        refused = any(re.fullmatch(pattern, path) for pattern in bots.REFUSED_MOVES.values())
+        for method in ops:
+            if method.upper() == "GET":
+                continue
+            ok = bots.allowed(method, filled, "W", "F")
+            if not ok and not refused:
+                undecided.append(f"{method.upper()} {path}")
+            if ok and refused:
+                both.append(f"{method.upper()} {path}")
+    assert not undecided, f"Allow these for bot seats, or list them in REFUSED_MOVES: {undecided}"
+    assert not both, f"Allowed and listed as refused: {both}"
 
 
 def test_no_federation_means_no_writes():

@@ -1,0 +1,1 @@
+- **Fixed: Create & Edit, the briefcase panel and interviews.** All three asked the server for the wrong address and never loaded.
