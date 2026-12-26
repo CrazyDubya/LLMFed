@@ -1,0 +1,1 @@
+- **Promotion against promotion, with stakes:** bet another promotion that your next four weeks of shows will be better. The loser lends a star for four weeks with no fee, or runs no weekly TV for a week, and the winner takes some of their momentum. AI promoters answer by who they are.

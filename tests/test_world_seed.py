@@ -27,7 +27,7 @@ def test_new_worlds_get_a_seed_and_keep_a_given_one():
         made = create_world(db, "Seedless")
         assert isinstance(made.world_config["seed"], int)
         given = create_world(db, "Seeded", world_config={"seed": "1234", "difficulty": "hard"})
-        assert given.world_config == {"seed": 1234, "difficulty": "hard"}
+        assert given.world_config == {"seed": 1234, "difficulty": "hard", "business_cycle": True}
         assert rng.world_seed(given) == 1234
     finally:
         db.close()

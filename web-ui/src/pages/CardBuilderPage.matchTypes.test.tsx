@@ -94,7 +94,7 @@ it('puts stakes on a one-on-one match and hides them otherwise', async () => {
   fireEvent.click(screen.getByRole('button', { name: /Avery/ }));
   fireEvent.click(screen.getByRole('button', { name: /Blake/ }));
   const stakes = screen.getByLabelText<HTMLSelectElement>('Stakes (optional)');
-  expect(Array.from(stakes.options).map(o => o.value)).toEqual(['', 'loser_leaves_town', 'career', 'hair']);
+  expect(Array.from(stakes.options).map(o => o.value)).toEqual(['', 'loser_leaves_town', 'career', 'hair', 'stable_disbands']);
   fireEvent.change(stakes, { target: { value: 'career' } });
   fireEvent.click(screen.getByRole('button', { name: 'Book Match (2 wrestlers)' }));
   expect(bookMatch).toHaveBeenCalledWith(expect.objectContaining({ stakes: 'career' }));
