@@ -1,0 +1,1 @@
+- **Fantasy teams.** Players and watchers each draft five wrestlers for the year under a popularity cap and score from their real results, against each other and three pundits.

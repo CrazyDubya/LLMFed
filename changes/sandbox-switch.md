@@ -1,0 +1,1 @@
+- **Sandbox switch.** In a solo world you can now change money, prestige, skills, injuries and contract dates by hand. It can't be undone, and a sandbox earns no achievements or season trophies.
