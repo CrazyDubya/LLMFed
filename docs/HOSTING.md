@@ -1,0 +1,71 @@
+# Running the whole game on one machine
+
+One server process runs everything: the API, the web app and the live feed, all on port
+8091. Players only need its address.
+
+## On your own computer
+
+With Docker:
+
+```bash
+docker compose up --build
+```
+
+Then open <http://localhost:8091>. This starts the game and its database. For AI text from
+a model on the same machine, add `--profile local-ai`; AI text is off until you turn it on.
+
+Without Docker, build the web app once and start the server:
+
+```bash
+(cd web-ui && npm ci && npm run build)
+alembic upgrade head
+uvicorn api_gateway.main:app --host 0.0.0.0 --port 8091
+```
+
+The server picks up `web-ui/dist` by itself (`LLMFED_WEB_DIR` points it somewhere else).
+While you work on the web app, `npm run dev` on port 3000 is still the quicker way.
+
+## Where other people can reach it
+
+Put these in `.env` next to `docker-compose.yml`, with your own address in place of
+`game.example.com`:
+
+```bash
+ENV=production
+JWT_SECRET_KEY=      # a long random value: python -c "import secrets; print(secrets.token_urlsafe(48))"
+POSTGRES_PASSWORD=   # another one
+ALLOWED_HOSTS=game.example.com,localhost
+CORS_ORIGINS=https://game.example.com
+LLMFED_SIGNUP_CODE=  # a word you give your players
+FORWARDED_ALLOW_IPS=*
+```
+
+- **Sign-up code:** without one, anyone who finds the address can make an account. With
+  one, the Register form asks for it. Signing in later doesn't need it.
+- **HTTPS:** put the server behind something that provides it, such as a Cloudflare Tunnel,
+  Caddy or a host's own proxy. It has to pass WebSockets on `/ws/` for the live feed.
+- **`FORWARDED_ALLOW_IPS=*`** lets the server believe the proxy about who is calling. Use it
+  only when nothing but the proxy can reach port 8091.
+- **`ENV=production`** makes the server refuse to start with the built-in sign-in secret.
+
+AI agents reach the game at the same address, each with its own bot token; see
+[BOTS.md](BOTS.md).
+
+## Run exactly one copy
+
+The game keeps each world's lock, background day advances and live connections in the
+server's memory. Two copies, or `uvicorn --workers 2`, could move the same world twice at
+once. Use one process, and a host that doesn't start extra ones or sleep between visits
+if you use the league clock.
+
+## Database
+
+Docker uses Postgres. A single SQLite file works too, and is easy to copy to another
+machine: set `DATABASE_URL=sqlite:///./llmfed.db`. A five-player world adds roughly 20 MB a
+game year.
+
+To back up, stop the server and copy the SQLite file, or run:
+
+```bash
+docker compose exec db pg_dump -U llmfed llmfed > llmfed-backup.sql
+```

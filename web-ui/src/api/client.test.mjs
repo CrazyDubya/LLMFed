@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { api } from './client.ts';
 
@@ -79,3 +80,61 @@ for (const scenario of cases) {
     await assert.rejects(scenario.request(), { message });
   });
 }
+
+/** A sign-in kept in memory, and a server whose access token `expired` is no longer good. */
+function expiredSession(t, { refreshWorks = true } = {}) {
+  const store = new Map([['token', 'expired'], ['refreshToken', 'refresh-1']]);
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: key => store.get(key) ?? null,
+      setItem: (key, value) => store.set(key, value),
+      removeItem: key => store.delete(key),
+    },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else delete globalThis.localStorage;
+  });
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push(url);
+    if (url === '/game/auth/refresh') {
+      assert.deepEqual(JSON.parse(options.body), { refresh_token: 'refresh-1' });
+      return refreshWorks
+        ? Response.json({ access_token: 'fresh', refresh_token: 'refresh-2' })
+        : Response.json({ message: 'Token expired' }, { status: 401 });
+    }
+    return new Headers(options.headers).get('Authorization') === 'Bearer fresh'
+      ? Response.json({ id: 'user-1' })
+      : Response.json({ message: 'Token expired' }, { status: 401 });
+  });
+  return { store, calls };
+}
+
+test('an expired sign-in is renewed once and the calls go through', async t => {
+  const { store, calls } = expiredSession(t);
+  assert.deepEqual(await Promise.all([api.getMe(), api.getMe(), api.getMe()]), Array(3).fill({ id: 'user-1' }));
+  assert.equal(calls.filter(url => url === '/game/auth/refresh').length, 1);
+  assert.equal(store.get('token'), 'fresh');
+  assert.equal(store.get('refreshToken'), 'refresh-2');
+});
+
+test('a sign-in that cannot be renewed is reported as signed out', async t => {
+  const { store, calls } = expiredSession(t, { refreshWorks: false });
+  await assert.rejects(api.getMe(), { status: 401 });
+  assert.deepEqual(calls, ['/game/auth/me', '/game/auth/refresh']);
+  assert.equal(store.has('refreshToken'), false);
+});
+
+test('a wrong password does not try to renew the old sign-in', async t => {
+  const { calls } = expiredSession(t);
+  await assert.rejects(api.login({ username: 'a', password: 'b' }), { status: 401 });
+  assert.deepEqual(calls, ['/game/auth/login']);
+});
+
+test('no call repeats the /game prefix that request() already adds', async () => {
+  const source = await readFile(new URL('./client.ts', import.meta.url), 'utf8');
+  assert.deepEqual(source.match(/request(?:Text)?(?:<.*>)?\(\s*[`']\/game\/.*/g) ?? [], []);
+});

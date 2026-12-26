@@ -17,7 +17,7 @@ from models.game_models import (
     GameWrestlerDB, ContractDB, StableDB,
 )
 from game_service.world_service import get_world
-from game_service import stable_service, manager_service
+from game_service import manager_career_service, manager_service, stable_service
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +26,12 @@ router = APIRouter(prefix="/game", tags=["game-stable-manager"])
 
 def _handle_value_error(e: ValueError):
     raise HTTPException(status_code=400, detail=str(e))
+
+
+def _not_played(db: Session, manager_id: Optional[str]) -> None:
+    """A manager somebody plays picks their own clients and says their own words."""
+    if manager_career_service.player_of(db, manager_id):
+        raise HTTPException(status_code=403, detail="Somebody plays that manager; they pick their own clients")
 
 
 def _get_active_stable_or_404(db: Session, stable_id: str) -> StableDB:
@@ -115,6 +121,7 @@ def api_assign_manager(
     if not mgr:
         raise HTTPException(status_code=404, detail="Manager not found in this world")
     require_world_write_access(db, current_user, world_id, mgr.federation_id)
+    _not_played(db, mgr.id)
 
     try:
         bond = manager_service.assign_manager(
@@ -145,6 +152,7 @@ def api_remove_manager_bond(
         raise HTTPException(status_code=404, detail="Bond not found")
     mgr = db.query(ManagerDB).filter_by(id=bond.manager_id).first()
     require_world_write_access(db, current_user, bond.world_id, mgr.federation_id if mgr else None)
+    _not_played(db, bond.manager_id)
 
     if not manager_service.remove_manager(db, bond_id):
         raise HTTPException(status_code=404, detail="Bond not found")
@@ -165,6 +173,7 @@ def api_manager_promo(
     if manager is None:
         raise HTTPException(status_code=404, detail="Manager or client not found")
     require_world_write_access(db, current_user, manager.world_id, manager.federation_id)
+    _not_played(db, manager.id)
     result = manager_service.generate_manager_promo(
         db, manager_id, client_wrestler_id, target_wrestler_id, promo_type
     )
