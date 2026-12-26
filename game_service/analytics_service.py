@@ -34,7 +34,14 @@ def wrestler_performance(
 
     # Recent match history
     participations = (
-        db.query(MatchParticipantDB, MatchDB)
+        db.query(
+            MatchParticipantDB.is_winner,
+            MatchDB.id,
+            MatchDB.match_type,
+            MatchDB.winner_id,
+            MatchDB.match_rating,
+            MatchDB.crowd_heat,
+        )
         .join(MatchDB, MatchParticipantDB.match_id == MatchDB.id)
         .filter(
             MatchParticipantDB.wrestler_id == wrestler_id,
@@ -50,23 +57,23 @@ def wrestler_performance(
     wins = 0
     draws = 0
     ratings = []
-    for part, match in participations:
-        if match.winner_id is None:
+    for is_winner, match_id, match_type, winner_id, match_rating, crowd_heat in participations:
+        if winner_id is None:
             result = "draw"
             draws += 1
-        elif part.is_winner:
+        elif is_winner:
             result = "win"
             wins += 1
         else:
             result = "loss"
-        if match.match_rating:
-            ratings.append(match.match_rating)
+        if match_rating:
+            ratings.append(match_rating)
         matches.append({
-            "match_id": match.id,
-            "match_type": match.match_type,
+            "match_id": match_id,
+            "match_type": match_type,
             "result": result,
-            "rating": match.match_rating,
-            "crowd_heat": match.crowd_heat,
+            "rating": match_rating,
+            "crowd_heat": crowd_heat,
         })
 
     total = len(matches)

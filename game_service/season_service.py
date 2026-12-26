@@ -105,7 +105,8 @@ def _fed_names(db: Session, world_id: str) -> Dict[str, str]:
 
 
 def _match_rows(db: Session, world_id: str, start: str, end: str):
-    return (db.query(MatchDB, ShowDB)
+    return (db.query(MatchDB.id, MatchDB.match_rating,
+                     ShowDB.name, ShowDB.game_date, ShowDB.attendance, ShowDB.capacity)
             .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
             .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
             .filter(MatchDB.world_id == world_id, MatchDB.is_completed, MatchDB.match_rating.isnot(None),
@@ -171,21 +172,21 @@ def _match_candidates(db: Session, world: WorldDB, start: str, end: str) -> List
     rows = _match_rows(db, world.id, start, end)
     ids = set()
     parts: Dict[str, List[str]] = {}
-    for match, _show in rows:
+    for match_id, *_ in rows:
         pids = [p.wrestler_id for p in db.query(MatchParticipantDB)
-                .filter(MatchParticipantDB.match_id == match.id).order_by(MatchParticipantDB.id).all()]
-        parts[match.id] = pids
+                .filter(MatchParticipantDB.match_id == match_id).order_by(MatchParticipantDB.id).all()]
+        parts[match_id] = pids
         ids.update(pids)
     names = _names(db, ids)
     out = []
-    for match, show in rows:
-        who = " vs ".join(names.get(p, "Unknown") for p in parts[match.id]) or "A match"
-        crowd = (show.attendance or 0) / max(1, show.capacity or 1)
+    for match_id, match_rating, show_name, show_date, attendance, capacity in rows:
+        who = " vs ".join(names.get(p, "Unknown") for p in parts[match_id]) or "A match"
+        crowd = (attendance or 0) / max(1, capacity or 1)
         out.append({
-            "id": match.id, "label": who,
-            "detail": f"{match.match_rating:.1f} stars at {show.name} ({show.game_date})",
-            "writers": match.match_rating * 20,
-            "fans": match.match_rating * 10 + crowd * 20,
+            "id": match_id, "label": who,
+            "detail": f"{match_rating:.1f} stars at {show_name} ({show_date})",
+            "writers": match_rating * 20,
+            "fans": match_rating * 10 + crowd * 20,
         })
     return out
 

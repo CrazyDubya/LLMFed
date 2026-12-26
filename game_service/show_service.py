@@ -742,6 +742,8 @@ def get_show_card(db: Session, show_id: str) -> list:
     """Get all segments for a show in order."""
     return db.query(ShowSegmentDB).options(
         selectinload(ShowSegmentDB.match)
+        .defer(MatchDB.simulation_log)
+        .defer(MatchDB.commentary)
         .selectinload(MatchDB.participants)
         .selectinload(MatchParticipantDB.wrestler),
     ).filter(
