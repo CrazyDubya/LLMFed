@@ -45,3 +45,21 @@ it('warns when fans have seen too many celebrities', async () => {
   render(<CelebrityPanel showId="s" />);
   expect(await screen.findByText(/pull half as much/)).toBeDefined();
 });
+
+it('books one to wrestle once a partner is picked, and follows the training', async () => {
+  const roles = [...options.roles, { key: 'wrestles', label: 'Wrestling in a match' }];
+  const get = vi.spyOn(api, 'getCelebrityOptions').mockResolvedValue({ ...options, roles, train_days: 30, min_train_days: 14 });
+  const book = vi.spyOn(api, 'bookCelebrity').mockResolvedValue({} as never);
+  render(<CelebrityPanel showId="s" roster={[{ id: 'ada', name: 'Ada' }]} />);
+  fireEvent.change(await screen.findByLabelText('Who'), { target: { value: 'sunny_park' } });
+  fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'wrestles' } });
+  const button = screen.getByRole('button', { name: 'Book for $12,000' }) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('Teams with'), { target: { value: 'ada' } });
+  get.mockResolvedValue({ ...options, booked: { id: 'x', show_id: 's', celebrity: 'sunny_park', name: 'Sunny Park',
+    known_for: 'video game streamer', role: 'wrestles', role_label: 'Wrestling in a match', fee: 12000, status: 'booked',
+    outcome: null, training: { partner: 'Ada', now: 15, by_show: 45, match_booked: false, risk: 0.43 } } });
+  fireEvent.click(button);
+  await waitFor(() => expect(book).toHaveBeenCalledWith('s', 'sunny_park', 'wrestles', { partner_id: 'ada' }));
+  expect((await screen.findByTestId('celebrity-training')).textContent).toMatch(/45\/100 by the show, and a 43% chance.*Book Ada alone/);
+});

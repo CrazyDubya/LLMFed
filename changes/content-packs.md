@@ -1,0 +1,1 @@
+- **Content packs.** Load a file with your own names, towns, buildings, networks, sponsors and celebrities when you make a world. The setup page can save a small one to start from.

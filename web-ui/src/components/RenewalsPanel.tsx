@@ -17,7 +17,7 @@ export function money(amount: number | null | undefined): string {
   return amount == null ? '' : `$${Math.round(amount).toLocaleString('en-US')}/week`;
 }
 
-// Each clause makes the wrestler take 8% less money to sign (game_service.clause_service).
+// Each clause makes the wrestler take less money to sign: how much depends on what drives them (game_service.drive_service).
 const CLAUSES: [ContractClause, string][] = [
   ['creative_control', 'Creative control'],
   ['title_guarantee', 'Title match within 90 days'],
@@ -95,6 +95,11 @@ export default function RenewalsPanel({ federationId, dayKey }: { federationId: 
                     Market value {row.market_value.index}/100 ({row.market_value.band})
                   </p>
                 )}
+                {row.drive && (
+                  <p className="mt-1 text-xs text-gray-400" data-testid="renewal-drive">
+                    Driven by: <span className="text-gray-200">{row.drive.label}</span>. {row.drive.reads}
+                  </p>
+                )}
                 {row.rival_bid && (
                   <p className="mt-1 text-xs text-red-300">
                     Another federation has made them an offer for when this deal ends. Sign them first to keep them.
@@ -139,7 +144,7 @@ export default function RenewalsPanel({ federationId, dayKey }: { federationId: 
                                 const now = prev[row.id] ?? [];
                                 return { ...prev, [row.id]: e.target.checked ? [...now, key] : now.filter(k => k !== key) };
                               })} />
-                            {label}
+                            {label}{row.drive && ` (−${row.drive.clauses[key]}%)`}
                           </label>
                         ))}
                       </fieldset>
