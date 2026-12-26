@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from game_service import divisions
 
 from models.game_models import (
-    StorylineDB, StorylineParticipantDB, GameWrestlerDB, GameFederationDB,
+    StorylineDB, StorylineParticipantDB, StorylineType, GameWrestlerDB, GameFederationDB,
     ContractDB, MatchDB, MatchParticipantDB, GameNarrativeLogDB,
     LifeEventDB, WrestlerRelationshipDB, WorldDB,
 )
@@ -95,6 +95,22 @@ MANAGER_BETRAYAL_TRIGGERS = [
 # Create storylines
 # ---------------------------------------------------------------------------
 
+LEGACY_STORYLINE_TYPE_ALIASES = {
+    "title_chase": StorylineType.CHAMPIONSHIP_CHASE.value,
+}
+VALID_STORYLINE_TYPES = {st.value for st in StorylineType}
+VALID_STORYLINE_STATUSES = ("brewing", "active", "climax", "resolved")
+
+
+def normalize_storyline_type(storyline_type: str, *, strict: bool = False) -> str:
+    """Normalize legacy storyline type aliases to canonical StorylineType values."""
+    normalized = (storyline_type or "").strip().lower()
+    normalized = LEGACY_STORYLINE_TYPE_ALIASES.get(normalized, normalized)
+    if strict and normalized not in VALID_STORYLINE_TYPES:
+        raise ValueError(f"Invalid storyline type: {storyline_type}")
+    return normalized or StorylineType.FEUD.value
+
+
 def validate_storyline_wrestler_ids(wrestler_ids: list[str]) -> set[str]:
     participant_ids = set(wrestler_ids)
     if len(participant_ids) != len(wrestler_ids):
@@ -111,6 +127,7 @@ def create_storyline(db: Session, world_id: str, federation_id: str,
     world = db.get(WorldDB, world_id)
     if world is None:
         raise ValueError("World not found")
+    storyline_type = normalize_storyline_type(storyline_type, strict=True)
     participant_ids = validate_storyline_wrestler_ids(wrestler_ids)
     wrestlers = db.query(GameWrestlerDB.id, GameWrestlerDB.name).filter(
         GameWrestlerDB.world_id == world_id,
@@ -168,7 +185,9 @@ def create_storyline(db: Session, world_id: str, federation_id: str,
                     if booker_result.get("description"):
                         description = booker_result["description"]
                     if booker_result.get("storyline_type"):
-                        storyline_type = booker_result["storyline_type"]
+                        candidate = normalize_storyline_type(booker_result["storyline_type"])
+                        if candidate in VALID_STORYLINE_TYPES:
+                            storyline_type = candidate
                 except Exception:
                     pass  # Keep template values
 
@@ -238,6 +257,174 @@ def resolve_storyline(db: Session, storyline: StorylineDB, resolution: str = Non
         storyline.end_date = game_date
 
 
+def _normalize_participant_updates(participants: list) -> list[tuple[str, str | None]]:
+    """Normalize participant update entries into (wrestler_id, optional role) pairs."""
+    normalized: list[tuple[str, str | None]] = []
+    for item in participants:
+        if isinstance(item, str):
+            wid, role = item, None
+        elif isinstance(item, dict):
+            wid = item.get("wrestler_id", "")
+            role = item.get("role")
+        else:
+            wid = getattr(item, "wrestler_id", "")
+            role = getattr(item, "role", None)
+        if not wid:
+            raise ValueError("Participant wrestler_id is required")
+        normalized.append((wid, role.strip() if isinstance(role, str) and role.strip() else None))
+    return normalized
+
+
+def update_storyline(
+    db: Session,
+    storyline: StorylineDB,
+    *,
+    status: str | None = None,
+    heat_boost: int = 0,
+    name: str | None = None,
+    description: str | None = None,
+    storyline_type: str | None = None,
+    planned_blowoff: str | None = None,
+    resolution: str | None = None,
+    participants: list | None = None,
+    game_date: str | None = None,
+    tick: int | None = None,
+) -> StorylineDB:
+    """Edit storyline metadata, participants, status, heat, or manually resolve it."""
+    # Validate all inputs before mutating so failures leave DB state untouched.
+    if status is not None:
+        if status not in VALID_STORYLINE_STATUSES:
+            raise ValueError(f"Invalid storyline status: {status}")
+        if storyline.status == "resolved" and status != "resolved":
+            raise ValueError("Resolved storylines cannot be reopened")
+
+    cleaned_name: str | None = None
+    if name is not None:
+        cleaned_name = name.strip()
+        if not cleaned_name:
+            raise ValueError("Storyline name cannot be empty")
+        cleaned_name = cleaned_name[:100]
+
+    normalized_type: str | None = None
+    if storyline_type is not None:
+        normalized_type = normalize_storyline_type(storyline_type, strict=True)
+
+    normalized_participants: list[tuple[str, str | None]] | None = None
+    if participants is not None:
+        normalized_participants = _normalize_participant_updates(participants)
+        wrestler_ids = [wid for wid, _ in normalized_participants]
+        if len(wrestler_ids) < 2:
+            raise ValueError("Storyline requires at least 2 unique wrestlers")
+        participant_ids = validate_storyline_wrestler_ids(wrestler_ids)
+        found = db.query(GameWrestlerDB.id).filter(
+            GameWrestlerDB.world_id == storyline.world_id,
+            GameWrestlerDB.id.in_(participant_ids),
+        ).all()
+        if len(found) != len(participant_ids):
+            raise ValueError("Wrestler not found in this world")
+
+    # Apply metadata updates
+    if cleaned_name is not None:
+        storyline.name = cleaned_name
+    if description is not None:
+        storyline.description = description.strip() or None
+    if normalized_type is not None:
+        storyline.storyline_type = normalized_type
+    if planned_blowoff is not None:
+        storyline.planned_blowoff = planned_blowoff.strip() or None
+
+    # Update participants atomically, preserving existing roles unless changed
+    if normalized_participants is not None:
+        existing_rows = db.query(StorylineParticipantDB).filter(
+            StorylineParticipantDB.storyline_id == storyline.id,
+        ).all()
+        existing_by_wid = {row.wrestler_id: row for row in existing_rows}
+        target_ids = {wid for wid, _ in normalized_participants}
+
+        # Determine roles first so newly added wrestlers fill protagonist/antagonist if vacant
+        assigned_roles: list[tuple[str, str]] = []
+        used_roles: set[str] = set()
+        for wid, explicit_role in normalized_participants:
+            if explicit_role:
+                used_roles.add(explicit_role)
+            elif wid in existing_by_wid and existing_by_wid[wid].role:
+                used_roles.add(existing_by_wid[wid].role)
+
+        for wid, explicit_role in normalized_participants:
+            if explicit_role:
+                role = explicit_role
+            elif wid in existing_by_wid and existing_by_wid[wid].role:
+                role = existing_by_wid[wid].role
+            elif "protagonist" not in used_roles:
+                role = "protagonist"
+                used_roles.add(role)
+            elif "antagonist" not in used_roles:
+                role = "antagonist"
+                used_roles.add(role)
+            else:
+                role = "ally"
+            assigned_roles.append((wid, role))
+
+        for row in existing_rows:
+            if row.wrestler_id not in target_ids:
+                db.delete(row)
+        db.flush()
+
+        for wid, role in assigned_roles:
+            existing = existing_by_wid.get(wid)
+            if existing is not None:
+                existing.role = role
+                existing.left_date = None
+            else:
+                db.add(StorylineParticipantDB(
+                    storyline_id=storyline.id,
+                    wrestler_id=wid,
+                    role=role,
+                    joined_date=game_date,
+                ))
+        db.flush()
+
+    # Apply heat boost
+    if heat_boost:
+        storyline.heat = max(0, min(100, (storyline.heat or 0) + heat_boost))
+
+    # Apply status and resolution
+    was_resolved = storyline.status == "resolved"
+    resolution_text = resolution.strip() if isinstance(resolution, str) else None
+    if resolution_text == "":
+        resolution_text = None
+
+    if status == "resolved":
+        resolve_storyline(
+            db,
+            storyline,
+            resolution=resolution_text,
+            game_date=game_date,
+        )
+        if not was_resolved:
+            current_parts = db.query(StorylineParticipantDB.wrestler_id).filter(
+                StorylineParticipantDB.storyline_id == storyline.id,
+            ).all()
+            involved = [storyline.id] + [wid for (wid,) in current_parts]
+            ending = storyline.planned_blowoff or "The storyline was resolved."
+            db.add(GameNarrativeLogDB(
+                world_id=storyline.world_id,
+                game_date=game_date or storyline.end_date or "",
+                tick=tick or 0,
+                event_type="storyline_resolved",
+                description=f"{storyline.name}: {ending}",
+                involved_entities=involved,
+                importance=7,
+            ))
+    elif status is not None:
+        storyline.status = status
+    elif was_resolved and resolution is not None:
+        storyline.planned_blowoff = resolution_text
+
+    db.flush()
+    return storyline
+
+
 # ---------------------------------------------------------------------------
 # Blowoffs: a feud ends on a match, not only by fading away
 # ---------------------------------------------------------------------------
@@ -245,8 +432,8 @@ def resolve_storyline(db: Session, storyline: StorylineDB, resolution: str = Non
 # Storyline types settled by a match between the two sides. Alliances end
 # some other way (a betrayal storyline usually takes their place).
 BLOWOFF_TYPES = {
-    "feud", "betrayal", "championship_chase", "faction_war",
-    "power_struggle", "manager_betrayal",
+    "feud", "betrayal", "championship_chase", "title_chase",
+    "faction_war", "power_struggle", "manager_betrayal",
 }
 
 # What a blowoff pays. The winner's popularity gain grows with the feud's heat.
@@ -266,7 +453,8 @@ def is_blowoff(storyline: StorylineDB, *, is_ppv: bool, is_main_event: bool,
     A feud at its climax ends on its next big stage: a PPV, a main event or a
     stipulation match. A hot feud that is merely active can still end at a PPV.
     """
-    if storyline.storyline_type not in BLOWOFF_TYPES:
+    stype = normalize_storyline_type(storyline.storyline_type)
+    if stype not in BLOWOFF_TYPES:
         return False
     if storyline.status == "climax":
         return is_ppv or is_main_event or has_stipulation
@@ -300,7 +488,7 @@ def blowoff_storyline(db: Session, storyline: StorylineDB, match: MatchDB,
     if rel is not None and rel.rivalry_heat:
         rel.rivalry_heat = rel.rivalry_heat // 2
 
-    if storyline.storyline_type == "championship_chase" and match.is_title_match:
+    if normalize_storyline_type(storyline.storyline_type) == "championship_chase" and match.is_title_match:
         resolution = (f"{winner.name} won the title from {loser.name}"
                       if _won_title(db, match, winner.id) else
                       f"{winner.name} turned back {loser.name}'s title chase")

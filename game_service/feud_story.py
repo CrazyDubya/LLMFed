@@ -30,7 +30,7 @@ SETTING = "hype_packages"
 LEAD_DAYS = 3  # packages are written this many days before the PPV, or on the day
 MAX_BEATS = 60
 MAX_PACKAGE_WORDS = 120
-LOG_KINDS = ("storyline", "storyline_blowoff", "angle_attack", "angle_backstage", "angle_interview")
+LOG_KINDS = ("storyline", "storyline_blowoff", "storyline_resolved", "angle_attack", "angle_backstage", "angle_interview")
 FEUD_STATUSES = ("brewing", "active", "climax")
 
 
@@ -101,7 +101,9 @@ def beats(db: Session, storyline: StorylineDB) -> List[dict]:
     for row in logs:
         if storyline.id not in (row.involved_entities or []):
             continue
-        kind = {"storyline_blowoff": "end", "storyline": "turn"}.get(row.event_type, "angle")
+        kind = {"storyline_blowoff": "end", "storyline_resolved": "end", "storyline": "turn"}.get(
+            row.event_type, "angle"
+        )
         out.append({"date": row.game_date, "kind": kind, "text": row.description})
 
     if storyline.status == "resolved" and not any(b["kind"] == "end" for b in out):
@@ -131,12 +133,32 @@ def story(db: Session, storyline: StorylineDB) -> dict:
     people = sides(db, storyline)
     beat_list = beats(db, storyline)
     packages = (storyline.ai_notes or {}).get("packages") or {}
+    ordered_parts = sorted(storyline.participants, key=lambda p: (p.role != "protagonist", p.id or 0))
+    wrestler_ids = [p.wrestler_id for p in ordered_parts]
+    wrestler_names = {
+        w.id: w.name
+        for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(set(wrestler_ids))).all()
+    } if wrestler_ids else {}
+    participants = [
+        {
+            "wrestler_id": p.wrestler_id,
+            "wrestler_name": wrestler_names.get(p.wrestler_id, "Unknown"),
+            "role": p.role,
+        }
+        for p in ordered_parts
+    ]
     return {
-        "storyline_id": storyline.id, "name": storyline.name, "status": storyline.status,
+        "storyline_id": storyline.id, "world_id": storyline.world_id,
+        "name": storyline.name, "status": storyline.status,
         "heat": storyline.heat, "storyline_type": storyline.storyline_type,
-        "federation_id": storyline.federation_id, "start_date": storyline.start_date,
+        "federation_id": storyline.federation_id,
+        "description": storyline.description,
+        "planned_blowoff": storyline.planned_blowoff,
+        "resolution": storyline.planned_blowoff if storyline.status == "resolved" else None,
+        "start_date": storyline.start_date,
         "end_date": storyline.end_date,
         "sides": [{"wrestler_id": w.id, "name": w.name} for w in people],
+        "participants": participants,
         "record": record(beat_list, people),
         "beats": [{k: v for k, v in beat.items() if k != "winner_id"} for beat in beat_list],
         "packages": [{"show_id": show_id, **pkg} for show_id, pkg in sorted(

@@ -29,6 +29,9 @@ import NotificationBell from '../components/NotificationBell';
 import Face from '../components/Face';
 import WrestlerLink from '../components/WrestlerLink';
 import InjuryStatus from '../components/InjuryStatus';
+import StorylineEditForm from '../components/StorylineEditForm';
+import StorylineResolveForm from '../components/StorylineResolveForm';
+import { STORYLINE_TYPE_OPTIONS, formatStorylineType } from '../utils/storylines';
 import type { Injury, StatRange } from '../api/client';
 
 // Panels on the other tabs are fetched when their tab is first opened.
@@ -174,6 +177,9 @@ export default function PromoterDashboard() {
   const [showManagerForm, setShowManagerForm] = useState(false);
   const [showAssignForm, setShowAssignForm] = useState(false);
   const [showStorylineForm, setShowStorylineForm] = useState(false);
+  const [editingStorylineId, setEditingStorylineId] = useState<string | null>(null);
+  const [resolvingStorylineId, setResolvingStorylineId] = useState<string | null>(null);
+  const [storylineActionPending, setStorylineActionPending] = useState<string | null>(null);
   const [formData, setFormData] = useState<any>({});
 
   const { connected: wsConnected, eventLog } = useWorldSocket(worldId, {
@@ -641,13 +647,9 @@ export default function PromoterDashboard() {
                       value={formData.sl_type || 'feud'}
                       onChange={e => setFormData({ ...formData, sl_type: e.target.value })}
                     >
-                      <option value="feud">Feud</option>
-                      <option value="betrayal">Betrayal</option>
-                      <option value="alliance">Alliance</option>
-                      <option value="title_chase">Title Chase</option>
-                      <option value="faction_war">Faction War</option>
-                      <option value="power_struggle">Power Struggle</option>
-                      <option value="manager_betrayal">Manager Betrayal</option>
+                      {STORYLINE_TYPE_OPTIONS.map(opt => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
                     </select>
                   </div>
                 </div>
@@ -691,17 +693,26 @@ export default function PromoterDashboard() {
               </div>
             )}
 
-            {storylines.map(sl => (
+            {storylines.map(sl => {
+              const isBusy = storylineActionPending === sl.id;
+              return (
               <div key={sl.id} className="bg-panel rounded-lg border border-gray-800 p-4">
-                <div className="flex items-center justify-between mb-2">
-                  <h3 className="text-white font-medium">{sl.name}</h3>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <div className="flex items-center gap-2">
+                    <Link to={`/feuds/${sl.id}`} className="text-white font-medium hover:text-amber-300 hover:underline">
+                      {sl.name}
+                    </Link>
+                    <Link to={`/feuds/${sl.id}`} className="text-xs text-amber-400 hover:text-amber-300 hover:underline">
+                      Feud Page
+                    </Link>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className={`px-2 py-0.5 rounded text-xs ${
                       sl.storyline_type === 'faction_war' ? 'bg-purple-900/50 text-purple-300' :
                       sl.storyline_type === 'power_struggle' ? 'bg-orange-900/50 text-orange-300' :
                       sl.storyline_type === 'manager_betrayal' ? 'bg-cyan-900/50 text-cyan-300' :
                       'bg-gray-700 text-gray-300'
-                    }`}>{sl.storyline_type.replace(/_/g, ' ')}</span>
+                    }`}>{formatStorylineType(sl.storyline_type)}</span>
                     <span className={`px-2 py-0.5 rounded text-xs ${
                       sl.status === 'climax' ? 'bg-red-900/50 text-red-300' :
                       sl.status === 'active' ? 'bg-green-900/50 text-green-300' :
@@ -712,9 +723,12 @@ export default function PromoterDashboard() {
                   </div>
                 </div>
                 {sl.description && <p className="text-sm text-gray-300 mb-2">{sl.description}</p>}
-                {sl.status === 'resolved' && sl.resolution && (
+                {sl.status !== 'resolved' && sl.planned_blowoff && (
+                  <p className="text-xs text-gray-400 mb-2">Planned blowoff: {sl.planned_blowoff}</p>
+                )}
+                {sl.status === 'resolved' && (sl.resolution || sl.end_date) && (
                   <p className="text-sm text-amber-300 mb-2" data-testid="storyline-resolution">
-                    Ended{sl.end_date ? ` ${sl.end_date}` : ''}: {sl.resolution}
+                    Ended{sl.end_date ? ` ${sl.end_date}` : ''}: {sl.resolution || 'Resolved'}
                     {sl.blowoff?.loser_protected ? ' (the loser kept their standing after a great match)' : ''}
                   </p>
                 )}
@@ -736,15 +750,125 @@ export default function PromoterDashboard() {
                 {sl.participants && sl.participants.length > 0 && (
                   <div className="mt-2 flex gap-2 flex-wrap">
                     {sl.participants.map((p: any, i: number) => (
-                      <span key={i} className="flex items-center gap-1">
+                      <span key={p.wrestler_id || i} className="flex items-center gap-1">
                         <span className="text-xs text-white">{p.wrestler_name || 'Unknown'}</span>
                         <RoleBadge role={p.role} />
                       </span>
                     ))}
                   </div>
                 )}
+                {sl.status !== 'resolved' && (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={async () => {
+                        setStorylineActionPending(sl.id);
+                        try {
+                          await api.advanceStoryline(sl.id, { heat_boost: 10 });
+                          await loadData();
+                        } catch (err) { setError(getErrorMessage(err)); }
+                        finally { setStorylineActionPending(null); }
+                      }}
+                      className="px-2.5 py-1 text-xs bg-amber-800 hover:bg-amber-700 disabled:bg-gray-700 text-amber-100 rounded"
+                      title="Boost heat +10"
+                    >+Heat</button>
+                    {sl.status === 'brewing' && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setStorylineActionPending(sl.id);
+                          try {
+                            await api.advanceStoryline(sl.id, { status: 'active' });
+                            await loadData();
+                          } catch (err) { setError(getErrorMessage(err)); }
+                          finally { setStorylineActionPending(null); }
+                        }}
+                        className="px-2.5 py-1 text-xs bg-green-800 hover:bg-green-700 disabled:bg-gray-700 text-green-100 rounded"
+                      >Activate</button>
+                    )}
+                    {sl.status === 'active' && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setStorylineActionPending(sl.id);
+                          try {
+                            await api.advanceStoryline(sl.id, { status: 'climax' });
+                            await loadData();
+                          } catch (err) { setError(getErrorMessage(err)); }
+                          finally { setStorylineActionPending(null); }
+                        }}
+                        className="px-2.5 py-1 text-xs bg-red-800 hover:bg-red-700 disabled:bg-gray-700 text-red-100 rounded"
+                      >Climax</button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setEditingStorylineId(null);
+                        setResolvingStorylineId(resolvingStorylineId === sl.id ? null : sl.id);
+                      }}
+                      className="px-2.5 py-1 text-xs bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 text-amber-200 rounded"
+                    >Resolve</button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setResolvingStorylineId(null);
+                        setEditingStorylineId(editingStorylineId === sl.id ? null : sl.id);
+                      }}
+                      className="px-2.5 py-1 text-xs bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 text-gray-100 rounded"
+                    >{editingStorylineId === sl.id ? 'Close Edit' : 'Edit'}</button>
+                  </div>
+                )}
+                {resolvingStorylineId === sl.id && sl.status !== 'resolved' && (
+                  <StorylineResolveForm
+                    storylineName={sl.name}
+                    initialNote={sl.planned_blowoff}
+                    saving={isBusy}
+                    onCancel={() => setResolvingStorylineId(null)}
+                    onConfirm={async (resolution) => {
+                      setStorylineActionPending(sl.id);
+                      try {
+                        await api.advanceStoryline(sl.id, {
+                          status: 'resolved',
+                          ...(resolution ? { resolution } : {}),
+                        });
+                        setResolvingStorylineId(null);
+                        await loadData();
+                      } catch (err) { setError(getErrorMessage(err)); }
+                      finally { setStorylineActionPending(null); }
+                    }}
+                  />
+                )}
+                {editingStorylineId === sl.id && sl.status !== 'resolved' && (
+                  <StorylineEditForm
+                    initial={{
+                      name: sl.name,
+                      storyline_type: sl.storyline_type,
+                      description: sl.description,
+                      planned_blowoff: sl.planned_blowoff,
+                      participants: sl.participants || [],
+                    }}
+                    roster={roster}
+                    saving={isBusy}
+                    onCancel={() => setEditingStorylineId(null)}
+                    onSave={async (payload) => {
+                      setStorylineActionPending(sl.id);
+                      try {
+                        await api.advanceStoryline(sl.id, payload);
+                        setEditingStorylineId(null);
+                        await loadData();
+                      } catch (err) { setError(getErrorMessage(err)); }
+                      finally { setStorylineActionPending(null); }
+                    }}
+                  />
+                )}
               </div>
-            ))}
+              );
+            })}
             {storylines.length === 0 && (
               <div className="text-center text-gray-500 py-8">No storylines yet. Advance time for feuds to develop!</div>
             )}

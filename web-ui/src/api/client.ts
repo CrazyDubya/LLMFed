@@ -1656,6 +1656,59 @@ export interface HypePackage {
   source: 'llm' | 'template' | string;
 }
 
+export interface StorylineParticipant {
+  wrestler_id: string;
+  wrestler_name?: string;
+  role: string;
+}
+
+export type StorylineParticipantInput = {
+  wrestler_id: string;
+  role?: string;
+} | string;
+
+export interface StorylineBlowoff {
+  match_id?: string;
+  winner_id?: string;
+  loser_id?: string;
+  rating?: number;
+  heat?: number;
+  date?: string;
+  winner_popularity?: number;
+  loser_popularity?: number;
+  loser_protected?: boolean;
+}
+
+export interface Storyline {
+  id: string;
+  world_id: string;
+  federation_id: string | null;
+  name: string;
+  storyline_type: string;
+  status: string;
+  description: string | null;
+  heat: number;
+  start_date: string | null;
+  end_date: string | null;
+  planned_blowoff?: string | null;
+  resolution?: string | null;
+  blowoff?: StorylineBlowoff | null;
+  handshake?: { date: string; until: string } | null;
+  handshake_until?: string | null;
+  participants: StorylineParticipant[];
+}
+
+export interface StorylineUpdateRequest {
+  status?: string;
+  heat_boost?: number;
+  name?: string;
+  description?: string;
+  storyline_type?: string;
+  planned_blowoff?: string;
+  resolution?: string;
+  participants?: StorylineParticipantInput[];
+}
+
 export type FeudTemplateKind = 'revenge' | 'jealousy' | 'underdog' | 'betrayal';
 
 export interface FeudPlanBeat {
@@ -1681,16 +1734,23 @@ export interface FeudPlan {
 
 export interface FeudStory {
   storyline_id: string;
+  world_id?: string | null;
   name: string;
   status: string;
   heat: number;
   storyline_type: string;
+  federation_id?: string | null;
+  description?: string | null;
+  planned_blowoff?: string | null;
+  resolution?: string | null;
   start_date: string | null;
   end_date: string | null;
   sides: { wrestler_id: string; name: string }[];
+  participants?: StorylineParticipant[];
   record: Record<string, number>;
   beats: FeudBeat[];
   packages: { show_id: string; show_name: string; date: string; text: string; source: string }[];
+  can_edit?: boolean;
   plan?: FeudPlan | null;
 }
 
@@ -3694,7 +3754,7 @@ export const api = {
     if (status) params.set('status', status);
     if (federationId) params.set('federation_id', federationId);
     const query = params.toString();
-    return request<any[]>(`/worlds/${worldId}/storylines${query ? `?${query}` : ''}`);
+    return request<Storyline[]>(`/worlds/${worldId}/storylines${query ? `?${query}` : ''}`);
   },
 
   respectHandshake: (federationId: string, storylineId: string) =>
@@ -3707,12 +3767,12 @@ export const api = {
     wrestler_ids: string[]; storyline_type?: string;
     name?: string; description?: string; federation_id?: string;
   }) =>
-    request<any>(`/worlds/${worldId}/storylines`, {
+    request<Storyline>(`/worlds/${worldId}/storylines`, {
       method: 'POST', body: JSON.stringify(data),
     }),
 
-  advanceStoryline: (storylineId: string, data: { status?: string; heat_boost?: number }) =>
-    request<any>(`/storylines/${storylineId}`, {
+  advanceStoryline: (storylineId: string, data: StorylineUpdateRequest) =>
+    request<Storyline>(`/storylines/${storylineId}`, {
       method: 'PATCH', body: JSON.stringify(data),
     }),
 

@@ -308,3 +308,168 @@ def test_promo_storyline_news_carries_world_date_and_tick(storyline_api):
     with sessions() as db:
         log = db.query(GameNarrativeLogDB).filter_by(event_type="storyline").one()
         assert log.tick == 73
+
+
+def test_create_storyline_normalizes_legacy_title_chase(promoter_storyline_api):
+    from game_service.storyline_service import STORYLINE_NAMES
+    client, sessions = promoter_storyline_api
+    response = client.post("/game/worlds/story-world/storylines", json={
+        "wrestler_ids": ["hero", "villain"],
+        "federation_id": "story-fed",
+        "storyline_type": "title_chase",
+        "description": "Chasing gold.",
+    })
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["storyline_type"] == "championship_chase"
+    assert body["name"] in STORYLINE_NAMES["championship_chase"]
+    with sessions() as db:
+        saved = db.get(StorylineDB, body["id"])
+        assert saved.storyline_type == "championship_chase"
+
+
+def test_patch_storyline_edits_metadata_and_participants_preserving_roles(promoter_storyline_api):
+    client, sessions = promoter_storyline_api
+    with sessions.begin() as db:
+        db.add(GameWrestlerDB(id="challenger", world_id="story-world", name="The Challenger"))
+        db.add(GameNarrativeLogDB(
+            world_id="story-world", game_date="2026-01-02", tick=1,
+            event_type="angle_attack", description="Villain ambushed Hero",
+            involved_entities=["villain", "hero"],
+        ))
+    created = client.post("/game/worlds/story-world/storylines", json={
+        "wrestler_ids": ["hero", "villain"],
+        "federation_id": "story-fed",
+        "storyline_type": "feud",
+        "name": "Initial Feud",
+        "description": "Original story.",
+    })
+    assert created.status_code == 201, created.text
+    storyline_id = created.json()["id"]
+
+    updated = client.patch(f"/game/storylines/{storyline_id}", json={
+        "name": "Pivoted Title Chase",
+        "description": "Challenger stepped in after an injury.",
+        "storyline_type": "title_chase",
+        "planned_blowoff": "Steel Cage at Clash",
+        "status": "active",
+        "heat_boost": 15,
+        "participants": ["hero", "challenger"],
+    })
+    assert updated.status_code == 200, updated.text
+    body = updated.json()
+    assert body["name"] == "Pivoted Title Chase"
+    assert body["description"] == "Challenger stepped in after an injury."
+    assert body["storyline_type"] == "championship_chase"
+    assert body["planned_blowoff"] == "Steel Cage at Clash"
+    assert body["resolution"] is None
+    assert body["status"] == "active"
+    assert {(p["wrestler_id"], p["role"]) for p in body["participants"]} == {
+        ("hero", "protagonist"),
+        ("challenger", "antagonist"),
+    }
+    # Historical narrative logs tied to previous participant remain intact
+    with sessions() as db:
+        assert db.query(GameNarrativeLogDB).filter_by(description="Villain ambushed Hero").count() == 1
+
+
+@pytest.mark.parametrize("bad_participants", [
+    ["hero"],
+    ["hero", "hero"],
+    ["hero", "missing-wrestler"],
+    ["hero", "visitor"],
+])
+def test_patch_storyline_rejects_invalid_participants_atomically(promoter_storyline_api, bad_participants):
+    client, sessions = promoter_storyline_api
+    with sessions.begin() as db:
+        db.add(WorldDB(id="other-world", name="Other World"))
+        db.add(GameWrestlerDB(id="visitor", world_id="other-world", name="The Visitor"))
+    created = client.post("/game/worlds/story-world/storylines", json={
+        "wrestler_ids": ["hero", "villain"],
+        "federation_id": "story-fed",
+        "name": "Stable Feud",
+        "description": "Keep participants intact on failure.",
+    })
+    storyline_id = created.json()["id"]
+
+    response = client.patch(f"/game/storylines/{storyline_id}", json={
+        "name": "Should Not Persist",
+        "participants": bad_participants,
+    })
+    assert response.status_code == 400, response.text
+    with sessions() as db:
+        sl = db.get(StorylineDB, storyline_id)
+        assert sl.name == "Stable Feud"
+        parts = db.query(StorylineParticipantDB).filter_by(storyline_id=storyline_id).all()
+        assert {p.wrestler_id for p in parts} == {"hero", "villain"}
+
+
+def test_patch_storyline_manual_resolution_logs_and_preserves_blowoff(promoter_storyline_api):
+    client, sessions = promoter_storyline_api
+    with sessions.begin() as db:
+        world = db.get(WorldDB, "story-world")
+        world.current_game_date = "2026-04-10"
+        world.current_tick = 42
+    created = client.post("/game/worlds/story-world/storylines", json={
+        "wrestler_ids": ["hero", "villain"],
+        "federation_id": "story-fed",
+        "name": "Gold Rush",
+        "storyline_type": "championship_chase",
+        "description": "Chasing the belt.",
+    })
+    storyline_id = created.json()["id"]
+
+    resolved = client.patch(f"/game/storylines/{storyline_id}", json={
+        "status": "resolved",
+        "resolution": "Shook hands after a brutal war.",
+    })
+    assert resolved.status_code == 200, resolved.text
+    body = resolved.json()
+    assert body["status"] == "resolved"
+    assert body["end_date"] == "2026-04-10"
+    assert body["resolution"] == "Shook hands after a brutal war."
+    assert body["blowoff"] is None
+
+    with sessions() as db:
+        sl = db.get(StorylineDB, storyline_id)
+        assert (sl.ai_notes or {}).get("blowoff") is None
+        log = db.query(GameNarrativeLogDB).filter_by(event_type="storyline_resolved").one()
+        assert log.game_date == "2026-04-10"
+        assert log.tick == 42
+        assert storyline_id in log.involved_entities
+        assert "Shook hands after a brutal war." in log.description
+
+    # Reopening resolved storyline is rejected
+    reopen = client.patch(f"/game/storylines/{storyline_id}", json={"status": "active"})
+    assert reopen.status_code == 400, reopen.text
+
+
+def test_patch_storyline_unauthorized_returns_403_and_story_can_edit_flag(promoter_storyline_api):
+    client, sessions = promoter_storyline_api
+    with sessions.begin() as db:
+        db.add(GameFederationDB(id="rival-fed", world_id="story-world", name="Rival Fed", is_npc=False))
+        db.add(PlayerDB(
+            id="rival-player", user_id="rival-user", world_id="story-world",
+            player_type="promoter", federation_id="rival-fed",
+        ))
+    created = client.post("/game/worlds/story-world/storylines", json={
+        "wrestler_ids": ["hero", "villain"],
+        "federation_id": "story-fed",
+        "name": "Protected Feud",
+        "description": "Only owning promoter can edit.",
+    })
+    storyline_id = created.json()["id"]
+
+    # Owning promoter sees can_edit=True
+    owner_story = client.get(f"/game/storylines/{storyline_id}/story")
+    assert owner_story.status_code == 200, owner_story.text
+    assert owner_story.json()["can_edit"] is True
+
+    # Rival promoter sees can_edit=False and gets 403 on PATCH
+    app.dependency_overrides[get_current_user] = lambda: TokenData(user_id="rival-user")
+    rival_story = client.get(f"/game/storylines/{storyline_id}/story")
+    assert rival_story.status_code == 200, rival_story.text
+    assert rival_story.json()["can_edit"] is False
+
+    forbidden = client.patch(f"/game/storylines/{storyline_id}", json={"name": "Hijacked"})
+    assert forbidden.status_code == 403, forbidden.text
