@@ -175,7 +175,7 @@ def process_match_aftermath(
     _record_history(db, match, winners, losers, game_date)
 
     # 6. Update wrestler relationships / chemistry
-    _update_relationships(db, match, participants, game_date)
+    rels_by_pair = _update_relationships(db, match, participants, game_date)
 
     # 7. Update tag team records
     _update_tag_team_records(db, match, participants)
@@ -189,10 +189,10 @@ def process_match_aftermath(
     _post_match_lifecycle(db, match, participants, game_date)
 
     # 10. Botch consequences — trust degradation, injury, history entries
-    _process_botch_consequences(db, match, game_date)
+    _process_botch_consequences(db, match, game_date, rels_by_pair=rels_by_pair)
 
     # 11. Going-into-business consequences — discipline, locker room heat, trust destruction
-    _process_shoot_consequences(db, match, game_date)
+    _process_shoot_consequences(db, match, game_date, rels_by_pair=rels_by_pair)
 
     # 12. Stakes: loser leaves town, career against career, hair against hair
     from game_service import stakes_service
@@ -224,10 +224,10 @@ def _process_draw(db: Session, match: MatchDB, participants: list, game_date: st
             description=f"Fought to a draw ({rating:.1f} stars)",
             details={"match_id": match.id, "rating": match.match_rating, "finish": match.finish_type},
         ))
-    _update_relationships(db, match, participants, game_date)
+    rels_by_pair = _update_relationships(db, match, participants, game_date)
     _post_match_lifecycle(db, match, participants, game_date)
-    _process_botch_consequences(db, match, game_date)
-    _process_shoot_consequences(db, match, game_date)
+    _process_botch_consequences(db, match, game_date, rels_by_pair=rels_by_pair)
+    _process_shoot_consequences(db, match, game_date, rels_by_pair=rels_by_pair)
     db.flush()
 
 
@@ -451,22 +451,37 @@ def _record_history(db: Session, match: MatchDB, winners: list, losers: list,
 
 
 def _update_relationships(db: Session, match: MatchDB,
-                          participants: list, game_date: str):
+                          participants: list, game_date: str) -> dict:
     """Update or create relationship records between all match participants."""
     wrestler_ids = [p.wrestler_id for p in participants]
+    if len(wrestler_ids) < 2:
+        return {}
     rating = match.match_rating or DEFAULT_MATCH_RATING
 
     # Pre-fetch wrestler alignment data for rivalry_heat calculations
     wrestlers_by_id = {wid: w for wid in wrestler_ids if (w := _get_wrestler(db, wid))}
 
-    # Feuds running between any two of them right now
-    from game_service.show_reaction_service import feuds_between
-    feuds = feuds_between(db, match.world_id, wrestlers_by_id)
+    # Batch-read existing relationships and live feuds without triggering
+    # autoflushes of pending history/wrestler/relationship rows.
+    with db.no_autoflush:
+        existing_rels = db.query(WrestlerRelationshipDB).filter(
+            WrestlerRelationshipDB.world_id == match.world_id,
+            WrestlerRelationshipDB.wrestler1_id.in_(wrestler_ids),
+            WrestlerRelationshipDB.wrestler2_id.in_(wrestler_ids),
+        ).all()
+        rels_by_pair = {
+            (rel.wrestler1_id, rel.wrestler2_id): rel
+            for rel in existing_rels
+        }
+
+        # Feuds running between any two of them right now
+        from game_service.show_reaction_service import feuds_between
+        feuds = feuds_between(db, match.world_id, wrestlers_by_id)
 
     for i in range(len(wrestler_ids)):
         for j in range(i + 1, len(wrestler_ids)):
             w1, w2 = sorted([wrestler_ids[i], wrestler_ids[j]])
-            rel = _get_relationship(db, match.world_id, w1, w2)
+            rel = rels_by_pair.get((w1, w2))
 
             if rel:
                 rel.matches_together += 1
@@ -484,6 +499,7 @@ def _update_relationships(db: Session, match: MatchDB,
                     rivalry_heat=0,
                 )
                 db.add(rel)
+                rels_by_pair[(w1, w2)] = rel
 
             # --- rivalry_heat update ---
             heat_increase = 0
@@ -506,6 +522,8 @@ def _update_relationships(db: Session, match: MatchDB,
                 rel.rivalry_heat = min(HEAT_MAX, current_heat + heat_increase)
             else:
                 rel.rivalry_heat = max(0, current_heat - HEAT_NATURAL_DECAY)
+
+    return rels_by_pair
 
 
 def _update_tag_team_records(db: Session, match: MatchDB, participants: list):
@@ -609,6 +627,14 @@ def _check_alignment_turn(db: Session, wrestler: GameWrestlerDB,
     return None
 
 
+def chemistry_bonus_from_relationship(rel: WrestlerRelationshipDB | None) -> float:
+    """Compute chemistry bonus from an already-fetched relationship row."""
+    if not rel or rel.matches_together < CHEMISTRY_MIN_MATCHES:
+        return 0.0
+
+    return min(CHEMISTRY_MAX, rel.chemistry_score * CHEMISTRY_SCALE)
+
+
 def get_chemistry_bonus(db: Session, world_id: str,
                         wrestler1_id: str, wrestler2_id: str) -> float:
     """Get chemistry bonus for a pair of wrestlers. Returns 0.0-1.0."""
@@ -619,10 +645,7 @@ def get_chemistry_bonus(db: Session, world_id: str,
         WrestlerRelationshipDB.wrestler2_id == w2,
     ).first()
 
-    if not rel or rel.matches_together < CHEMISTRY_MIN_MATCHES:
-        return 0.0
-
-    return min(CHEMISTRY_MAX, rel.chemistry_score * CHEMISTRY_SCALE)
+    return chemistry_bonus_from_relationship(rel)
 
 
 def _post_match_lifecycle(db: Session, match: MatchDB,
@@ -633,14 +656,22 @@ def _post_match_lifecycle(db: Session, match: MatchDB,
             check_match_highlights, grow_specialization, specialist_skill,
         )
 
+        stats_by_id = {}
+        has_specialist_skill = bool(specialist_skill(match.match_type, match.stipulation))
+        if has_specialist_skill and participants:
+            participant_ids = [p.wrestler_id for p in participants]
+            stats_by_id = {
+                s.wrestler_id: s for s in db.query(WrestlerStatsDB).filter(
+                    WrestlerStatsDB.wrestler_id.in_(participant_ids)
+                ).all()
+            }
+
         for p in participants:
             check_match_highlights(db, match, p.wrestler_id, game_date)
 
             # Grow specialization from cage, ladder and hardcore matches
-            if specialist_skill(match.match_type, match.stipulation):
-                stats = db.query(WrestlerStatsDB).filter(
-                    WrestlerStatsDB.wrestler_id == p.wrestler_id
-                ).first()
+            if has_specialist_skill:
+                stats = stats_by_id.get(p.wrestler_id)
                 if stats:
                     grow_specialization(stats, match.match_type, match.stipulation)
     except Exception as e:
@@ -676,7 +707,9 @@ def compute_win_loss(db: Session, wrestler_id: str) -> dict:
 # Botch consequences
 # ---------------------------------------------------------------------------
 
-def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
+def _process_botch_consequences(
+    db: Session, match: MatchDB, game_date: str, *, rels_by_pair: dict | None = None,
+):
     """Handle the aftermath of botched moves.
 
     Dangerous botches (severity 3):
@@ -710,7 +743,10 @@ def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
             continue
 
         # --- Trust degradation between these wrestlers ---
-        rel = _get_relationship(db, match.world_id, attacker_id, victim_id)
+        pair_key = tuple(sorted([attacker_id, victim_id]))
+        rel = rels_by_pair.get(pair_key) if rels_by_pair is not None else None
+        if rel is None:
+            rel = _get_relationship(db, match.world_id, attacker_id, victim_id)
         if rel:
             trust_drop = BOTCH_TRUST_DROP_MINOR if severity == 2 else BOTCH_TRUST_DROP_SEVERE
             rel.trust_level = max(0, (rel.trust_level or 50) - trust_drop)
@@ -787,7 +823,9 @@ def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
 # Going-into-business consequences
 # ---------------------------------------------------------------------------
 
-def _process_shoot_consequences(db: Session, match: MatchDB, game_date: str):
+def _process_shoot_consequences(
+    db: Session, match: MatchDB, game_date: str, *, rels_by_pair: dict | None = None,
+):
     """Handle consequences when a wrestler goes into business for themselves.
 
     This is the nuclear option — a wrestler refused to do the planned job.
@@ -814,7 +852,10 @@ def _process_shoot_consequences(db: Session, match: MatchDB, game_date: str):
         return
 
     # --- Trust DESTROYED between these wrestlers ---
-    rel = _get_relationship(db, match.world_id, shooter_id, victim_id)
+    pair_key = tuple(sorted([shooter_id, victim_id]))
+    rel = rels_by_pair.get(pair_key) if rels_by_pair is not None else None
+    if rel is None:
+        rel = _get_relationship(db, match.world_id, shooter_id, victim_id)
     if rel:
         rel.trust_level = max(0, min(SHOOT_TRUST_MAX_AFTER, (rel.trust_level or 50) - SHOOT_TRUST_DROP))
         rel.rivalry_heat = min(HEAT_MAX, (rel.rivalry_heat or 0) + SHOOT_HEAT_INCREASE)

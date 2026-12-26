@@ -11,6 +11,7 @@ import random
 import logging
 from typing import Optional, Dict, Any
 
+from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
 from models.game_models import (
@@ -93,12 +94,17 @@ def simulate_match_from_db(
 
     from game_service.wrestler_lifecycle_service import calculate_stipulation_bonus
 
-    # Fetch each participant's wrestler row once and reuse it below, rather
-    # than re-querying per wrestler for the body-modifier precompute and
-    # again while building participant states.
+    # Fetch each participant's wrestler and stats rows once and reuse them
+    # below, rather than re-querying per wrestler during setup or injury checks.
+    participant_wrestler_ids = [p.wrestler_id for p in participants_db]
     wrestlers_by_id = {
         w.id: w for w in db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id.in_([p.wrestler_id for p in participants_db]),
+            GameWrestlerDB.id.in_(participant_wrestler_ids),
+        ).all()
+    }
+    stats_by_id = {
+        s.wrestler_id: s for s in db.query(WrestlerStatsDB).filter(
+            WrestlerStatsDB.wrestler_id.in_(participant_wrestler_ids),
         ).all()
     }
 
@@ -123,7 +129,7 @@ def simulate_match_from_db(
     participant_states = []
     for p in participants_db:
         wrestler = wrestlers_by_id.get(p.wrestler_id)
-        stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == p.wrestler_id).first()
+        stats = stats_by_id.get(p.wrestler_id)
 
         if not wrestler or not stats:
             continue
@@ -243,22 +249,23 @@ def simulate_match_from_db(
     # Calculate rivalry heat and trust between participants
     rivalry_heat = 0
     trust_penalty = 0.0
+    first_pair_rel = None
     try:
         from models.game_models import WrestlerRelationshipDB
         if len(participant_states) >= 2 and match.world_id:
-            rel = db.query(WrestlerRelationshipDB).filter(
+            w1, w2 = sorted([
+                participant_states[0].wrestler_id,
+                participant_states[1].wrestler_id,
+            ])
+            first_pair_rel = db.query(WrestlerRelationshipDB).filter(
                 WrestlerRelationshipDB.world_id == match.world_id,
-                WrestlerRelationshipDB.wrestler1_id.in_(
-                    [participant_states[0].wrestler_id, participant_states[1].wrestler_id]
-                ),
-                WrestlerRelationshipDB.wrestler2_id.in_(
-                    [participant_states[0].wrestler_id, participant_states[1].wrestler_id]
-                ),
+                WrestlerRelationshipDB.wrestler1_id == w1,
+                WrestlerRelationshipDB.wrestler2_id == w2,
             ).first()
-            if rel:
-                rivalry_heat = rel.rivalry_heat or 0
+            if first_pair_rel:
+                rivalry_heat = first_pair_rel.rivalry_heat or 0
                 # Low trust = higher botch chance (wrestlers don't protect each other)
-                trust = rel.trust_level if rel.trust_level is not None else 50
+                trust = first_pair_rel.trust_level if first_pair_rel.trust_level is not None else 50
                 if trust < LOW_TRUST_THRESHOLD:
                     trust_penalty = (LOW_TRUST_THRESHOLD - trust) / LOW_TRUST_PENALTY_DIVISOR
     except Exception:
@@ -368,15 +375,11 @@ def simulate_match_from_db(
         result.crowd_read = crowd_read
         crowd_mod.apply_rejection(db, crowd_read)
 
-    # Apply chemistry bonus from wrestler relationships
+    # Apply chemistry bonus from wrestler relationships (reuse pre-fetched pair)
     try:
-        from core_engine.match_aftermath import get_chemistry_bonus
-        if len(participant_states) >= 2 and match.world_id:
-            chem_bonus = get_chemistry_bonus(
-                db, match.world_id,
-                participant_states[0].wrestler_id,
-                participant_states[1].wrestler_id,
-            )
+        from core_engine.match_aftermath import chemistry_bonus_from_relationship
+        if first_pair_rel is not None:
+            chem_bonus = chemistry_bonus_from_relationship(first_pair_rel)
             if chem_bonus > 0:
                 result.match_rating = round(
                     min(5.0, result.match_rating + chem_bonus), 1
@@ -440,19 +443,24 @@ def simulate_match_from_db(
     if result.order:
         match.notes = {**(match.notes or {}), "order": result.order}
 
-    # Persist individual match events
-    for spot in result.spots:
-        db.add(MatchEventDB(
-            match_id=match.id,
-            tick=spot.tick,
-            acting_wrestler_id=spot.attacker_id,
-            target_wrestler_id=spot.defender_id,
-            event_type=spot.move_type,
-            description=spot.description,
-            crowd_reaction=spot.crowd_reaction,
-            heat_change=spot.heat_change,
-            damage=spot.damage,
-        ))
+    # Persist individual match events in a single bulk INSERT
+    if result.spots:
+        event_rows = [
+            {
+                "match_id": match.id,
+                "tick": spot.tick,
+                "acting_wrestler_id": spot.attacker_id,
+                "target_wrestler_id": spot.defender_id,
+                "event_type": spot.move_type,
+                "description": spot.description,
+                "crowd_reaction": spot.crowd_reaction,
+                "heat_change": spot.heat_change,
+                "momentum_change": 0,
+                "damage": spot.damage,
+            }
+            for spot in result.spots
+        ]
+        db.execute(insert(MatchEventDB), event_rows)
 
     # Credit the winner, and in a tag match the winner's partner too
     winner = next((p for p in participants_db if p.wrestler_id == result.winner_id), None)
@@ -473,12 +481,8 @@ def simulate_match_from_db(
 
             # Injury risk check
             if p_state.health < INJURY_HEALTH_THRESHOLD:
-                injury_prone = DEFAULT_INJURY_PRONE
-                s = db.query(WrestlerStatsDB).filter(
-                    WrestlerStatsDB.wrestler_id == wrestler.id
-                ).first()
-                if s:
-                    injury_prone = s.injury_prone
+                s = stats_by_id.get(wrestler.id)
+                injury_prone = s.injury_prone if s else DEFAULT_INJURY_PRONE
                 from game_service import injuries
                 from models.game_models import WorldDB
                 risk = injury_prone / INJURY_PRONE_DIVISOR * injuries.condition_risk(booked_condition) \
