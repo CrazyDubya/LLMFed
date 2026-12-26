@@ -34,7 +34,9 @@ PARTS_BY_MOVE = {
     "technical": ("shoulder", "neck"),
 }
 SEVERITIES = ("minor", "moderate", "severe")
-PLANS = ("rest", "rush", "written_off", "time_off", "suspended")
+# (roll below, shortest, longest) in weeks: 65% minor, 25% moderate, 10% severe, about four weeks on average.
+LENGTHS = ((0.65, 1, 3), (0.90, 4, 8), (1.0, 9, 16))
+PLANS = ("rest", "rush", "written_off", "time_off", "suspended", "left_town")
 
 # Being booked worn down: full risk at 70+ condition, double at 30 or under.
 SAFE_CONDITION = 70
@@ -57,6 +59,13 @@ def severity_for(weeks: int) -> str:
     return "severe"
 
 
+def weeks_out(rand: Callable[[], float] = random.random) -> int:
+    """How long a match injury keeps someone out: most are knocks, a few cost a season."""
+    roll, spread = rand(), rand()
+    low, high = next(((low, high) for share, low, high in LENGTHS if roll < share), LENGTHS[-1][1:])
+    return min(high, low + int(spread * (high - low + 1)))
+
+
 def condition_risk(condition: Optional[int]) -> float:
     """How much more likely an injury is for someone booked worn down."""
     c = 100 if condition is None else condition
@@ -65,6 +74,13 @@ def condition_risk(condition: Optional[int]) -> float:
     if c <= WORN_CONDITION:
         return MAX_CONDITION_RISK
     return 1.0 + (MAX_CONDITION_RISK - 1.0) * (SAFE_CONDITION - c) / (SAFE_CONDITION - WORN_CONDITION)
+
+
+def law_risk(world: Optional[WorldDB]) -> float:
+    """How much more or less the ring hurts under this world's own laws (game_service.eras.laws). 1 in an ordinary world."""
+    rules = (((world.world_config or {}).get("eras") or {}).get("rules") or {}) if world is not None else {}
+    danger = rules.get("danger")
+    return 1.0 if not isinstance(danger, (int, float)) else round(0.4 + 1.7 * max(0.0, min(1.0, danger)), 2)
 
 
 def body_part(move_types: Iterable[str] = (), rand: Callable[[], float] = random.random) -> str:
@@ -116,6 +132,8 @@ def describe(injury: Optional[dict]) -> Optional[str]:
         return "time off"
     if injury.get("plan") == "suspended":
         return "suspension"
+    if injury.get("plan") == "left_town":
+        return "out of town"
     return f"{injury.get('severity', 'an')} {injury.get('body_part', 'injury')} injury".strip()
 
 
@@ -142,6 +160,8 @@ def _check_hurt(wrestler: GameWrestlerDB, today: str) -> dict:
         raise ValueError(f"{wrestler.name} is on time off, not hurt.")
     if injury.get("plan") == "suspended":
         raise ValueError(f"{wrestler.name} is suspended, not hurt.")
+    if injury.get("plan") == "left_town":
+        raise ValueError(f"{wrestler.name} lost a loser leaves town match and is out of town, not hurt.")
     return injury
 
 
@@ -255,4 +275,7 @@ def on_return(wrestler: GameWrestlerDB) -> Optional[str]:
     if injury.get("plan") == "written_off":
         wrestler.popularity = min(100, (wrestler.popularity or 50) + RETURN_POP)
         return f"{wrestler.name} is back, and the crowd is glad to see them."
+    if injury.get("plan") == "left_town":
+        from game_service import stakes_service
+        return stakes_service.on_return(wrestler)
     return None

@@ -86,3 +86,24 @@ it('books War Games only with two even teams', async () => {
     match_type: 'war_games', participant_ids: ['0', '1', '2', '3', '4', '5', '6', '7'],
   }));
 });
+
+it('puts stakes on a one-on-one match and hides them otherwise', async () => {
+  const { bookMatch } = renderCardBuilder();
+  await screen.findByLabelText('Match Type');
+  expect(screen.queryByLabelText('Stakes (optional)')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Avery/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Blake/ }));
+  const stakes = screen.getByLabelText<HTMLSelectElement>('Stakes (optional)');
+  expect(Array.from(stakes.options).map(o => o.value)).toEqual(['', 'loser_leaves_town', 'career', 'hair', 'stable_disbands']);
+  fireEvent.change(stakes, { target: { value: 'career' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Book Match (2 wrestlers)' }));
+  expect(bookMatch).toHaveBeenCalledWith(expect.objectContaining({ stakes: 'career' }));
+});
+
+it('offers no stakes for a triple threat', async () => {
+  renderCardBuilder();
+  fireEvent.change(await screen.findByLabelText('Match Type'), { target: { value: 'triple_threat' } });
+  fireEvent.click(screen.getByRole('button', { name: /Avery/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Blake/ }));
+  expect(screen.queryByLabelText('Stakes (optional)')).toBeNull();
+});

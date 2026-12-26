@@ -1,0 +1,1 @@
+- **Rivals call you first:** a rival promoter may ring on a Monday to complain about something you did, offer to pay for a night with one of your wrestlers, or dare you to beat their next show for $10,000. Answer within the week, or it stops ringing.

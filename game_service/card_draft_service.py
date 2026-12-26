@@ -19,7 +19,7 @@ from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import intent_service, llm_policy
+from game_service import draft_orders, intent_service, llm_policy
 from game_service import show_service
 from game_service.ppv_calendar_service import get_next_ppv
 from models.game_models import (
@@ -34,6 +34,7 @@ from models.game_models import (
     ShowSegmentDB,
     StorylineDB,
     StorylineParticipantDB,
+    WorldDB,
     WrestlerIntentDB,
 )
 
@@ -155,8 +156,28 @@ def _read_segment(db: Session, seg: ShowSegmentDB) -> Optional[dict]:
     return None
 
 
-def draft(db: Session, show: ShowDB) -> dict:
-    """Propose a whole card for ``show`` without booking anything."""
+def available(db: Session, show: ShowDB) -> List[GameWrestlerDB]:
+    """Everyone the booker could put on this show, biggest name first."""
+    from game_service import brand_service
+    allowed = brand_service.show_roster_ids(db, show)
+    rows = db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
+        ContractDB.federation_id == show.federation_id, ContractDB.status == "active",
+        GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_injured.isnot(True),
+    ).order_by(GameWrestlerDB.popularity.desc(), GameWrestlerDB.name, GameWrestlerDB.id).all()
+    return [w for w in rows if allowed is None or w.id in allowed]
+
+
+def _follow_orders(db: Session, show: ShowDB, segments: List[dict], orders: draft_orders.Orders) -> List[str]:
+    from game_service import divisions
+    mixed = divisions.intergender(db.get(WorldDB, show.world_id))
+    holders = {c.id: c.current_holder_id for c in db.query(ChampionshipDB).filter_by(federation_id=show.federation_id)
+               if c.current_holder_id}
+    return draft_orders.apply(segments, orders, available(db, show),
+                              lambda people: divisions.can_share_match(people, mixed), holders)
+
+
+def draft(db: Session, show: ShowDB, orders: Optional[draft_orders.Orders] = None) -> dict:
+    """Propose a whole card for ``show`` without booking anything, following the promoter's ``orders``."""
     _require_draftable(db, show)
     feuds = _feuds(db, show.federation_id)
     next_ppv = None if show.show_type == "ppv" else get_next_ppv(db, show.federation_id, show.game_date)
@@ -228,9 +249,14 @@ def draft(db: Session, show: ShowDB) -> dict:
         else:
             entry.update({"wrestler_id": it["wrestler_id"], "wrestler_name": names.get(it["wrestler_id"], "Unknown")})
         out.append(entry)
+    from game_service import commission_service
+    notes = commission_service.suit(db, show, out)
+    missed = _follow_orders(db, show, out, orders) if orders else []
     return {
         "show_id": show.id,
         "segments": out,
+        "missed_orders": missed,
+        "notes": notes,
         "left_out": _left_out(db, show.federation_id),
         "builds_to": next_ppv.name if next_ppv is not None else None,
     }
@@ -269,6 +295,8 @@ def book(db: Session, show: ShowDB, segments: List[dict]) -> List[ShowSegmentDB]
         raise
     except ValueError as exc:
         raise DraftError(str(exc)) from exc
+    from game_service import commission_service
+    commission_service.hire_if_asked(db, show)
     return booked
 
 

@@ -47,9 +47,11 @@ def _seed_completed_worlds(db):
         {"tick": i, "action": "suplex", "highlight_tier": 2 if i == 0 else 1}
         for i in range(5)
     ]
-    commentary = [
-        {"spot_index": 0, "speaker": "play_by_play", "line": "What a suplex!"},
-    ]
+    commentary = {
+        "lines": [
+            {"spot_index": 0, "speaker": "play_by_play", "line": "What a suplex!"},
+        ],
+    }
 
     worlds = []
     shows = []
