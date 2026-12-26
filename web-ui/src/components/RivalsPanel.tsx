@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type Rival, type RivalsView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { APPROACH_LABELS, RESPONSE_LABELS, invasionLine, isRivalsView } from '../utils/rivals';
+import ProvenanceBadge from './ProvenanceBadge';
 
 interface RivalsPanelProps {
   worldId: string;
@@ -80,9 +81,12 @@ export default function RivalsPanel({ worldId, dayKey }: RivalsPanelProps) {
           </ul>
         )}
         {lastTalk && (
-          <p className="text-xs text-gray-300">
-            <span className="text-gray-500">{lastTalk.outcome_label}: </span>{lastTalk.reply}
-          </p>
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-xs text-gray-300">
+              <span className="text-gray-500">{lastTalk.outcome_label}: </span>{lastTalk.reply}
+            </p>
+            <ProvenanceBadge byAi={lastTalk.voiced_by_ai} />
+          </div>
         )}
 
         {r.next_talk_date ? (

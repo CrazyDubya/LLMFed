@@ -299,6 +299,7 @@ def test_people_are_unaffected(monkeypatch):
     ("DELETE", "/game/worlds/W/ready", True),
     ("POST", "/game/worlds/W/tick", False),
     ("PUT", "/game/worlds/W/llm-settings", False),
+    ("POST", "/game/worlds/W/llm-test", False),
     ("POST", "/game/worlds/W/invites", False),
     ("DELETE", "/game/worlds/W", False),
     ("POST", "/game/new-game", False),

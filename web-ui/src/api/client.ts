@@ -3023,10 +3023,38 @@ export interface LLMSettingsUpdate {
   big_nights?: BigNights;
 }
 
+export interface LLMSettingsResponse {
+  world_id: string;
+  settings: LLMSettings;
+  modes: LLMMode[];
+  features: string[];
+  key_moment_features: string[];
+  server_enabled: boolean;
+}
+
+export interface LLMProviderProbe {
+  provider: string;
+  model: string;
+  configured: boolean;
+  reachable: boolean;
+  latency_ms: number | null;
+  detail: string | null;
+}
+
+export interface LLMTestResult {
+  world_id: string;
+  server_enabled: boolean;
+  configured_provider: string;
+  active_provider: string | null;
+  ok: boolean;
+  providers: LLMProviderProbe[];
+}
+
 export interface LLMUsageDay {
   date: string;
   calls: number;
   cost_usd: number;
+  refused_calls?: number;
   by_feature: Record<string, { calls: number; cost_usd: number }>;
   /** Calls to a model the price table doesn't know, charged at its top rate. */
   unpriced_calls?: number;
@@ -3933,8 +3961,14 @@ export const api = {
     ),
 
   // Per-world LLM settings and spend
-  getLLMUsage: (worldId: string, signal?: AbortSignal) =>
-    request<LLMUsageReport>(`/worlds/${encodeURIComponent(worldId)}/llm-usage`, { signal }),
+  getLLMSettings: (worldId: string, signal?: AbortSignal) =>
+    request<LLMSettingsResponse>(`/worlds/${encodeURIComponent(worldId)}/llm-settings`, { signal }),
+
+  getLLMUsage: (worldId: string, signal?: AbortSignal, days?: number) =>
+    request<LLMUsageReport>(
+      `/worlds/${encodeURIComponent(worldId)}/llm-usage${days ? `?days=${encodeURIComponent(String(days))}` : ''}`,
+      { signal },
+    ),
 
   getSpendForecast: (worldId: string, signal?: AbortSignal) =>
     request<SpendForecast>(`/worlds/${encodeURIComponent(worldId)}/llm-spend-forecast`, { signal }),
@@ -3943,6 +3977,12 @@ export const api = {
     request<{ world_id: string; settings: LLMSettings; server_enabled: boolean }>(
       `/worlds/${encodeURIComponent(worldId)}/llm-settings`,
       { method: 'PUT', body: JSON.stringify(update) },
+    ),
+
+  testLLMConnection: (worldId: string) =>
+    request<LLMTestResult>(
+      `/worlds/${encodeURIComponent(worldId)}/llm-test`,
+      { method: 'POST' },
     ),
 
   // Wrestler requests to the booker (Locker Room)

@@ -276,7 +276,7 @@ REFUSED_MOVES: Dict[str, str] = {
     "accounts, joining and starting worlds": (
         r"/game/auth/.*|/game/(new-game|worlds|players)|/game/notifications/.*|/game/worlds/\{world_id\}/spectators.*"),
     "the host's own controls": (
-        r"/game/worlds/\{world_id\}/(invites.*|bots.*|bot-settings|turn|league|league-clock|llm-settings|tick"
+        r"/game/worlds/\{world_id\}/(invites.*|bots.*|bot-settings|turn|league|league-clock|llm-settings|llm-test|tick"
         r"|advance(/stop)?|chat-channel.*|sandbox.*|skips|skips/\{skip_id\}/resume|eras|eras/\{run_id\}(/(go|stop|return))?)"
         r"|/game/deals/\{deal_id\}/host|/scheduler/.*"),
     "checkpoints and rewinds": r"/game/snapshots.*",

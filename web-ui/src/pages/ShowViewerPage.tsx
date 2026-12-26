@@ -15,6 +15,7 @@ import ChantMeter from '../components/ChantMeter';
 import PostMatchInterviewPanel from '../components/PostMatchInterviewPanel';
 import QuarterHourChart from '../components/QuarterHourChart';
 import HouseShowReportPanel from '../components/HouseShowReportPanel';
+import ProvenanceBadge from '../components/ProvenanceBadge';
 import { linesBySpot } from '../utils/commentary';
 import { eliminationLine, entryLine, type MatchOrder } from '../utils/matchOrder';
 import { phaseLabel, storySummary, type MatchStory } from '../utils/matchStory';
@@ -424,9 +425,12 @@ export default function ShowViewerPage() {
                               <Boundary name="radio"><RadioMode spots={replay.spots} booth={booth} /></Boundary>
                               {booth && (
                                 <section aria-label="Commentary intro" className="mt-2 space-y-1 text-sm">
-                                  <p className="text-xs text-gray-500">
-                                    On the call: {booth.team.pbp.name} and {booth.team.color.name}
-                                  </p>
+                                  <div className="flex items-center justify-between gap-2">
+                                    <p className="text-xs text-gray-500">
+                                      On the call: {booth.team.pbp.name} and {booth.team.color.name}
+                                    </p>
+                                    <ProvenanceBadge source={booth.source} />
+                                  </div>
                                   {booth.intro.map((line, i) => (
                                     <p key={i} className="text-gray-300">
                                       <span className="font-semibold text-sky-300">{line.name}:</span> {line.line}
