@@ -1,0 +1,1 @@
+- **Your own promoter persona:** pick who you are: a shark, old school, a showman or an upstart. It changes how AI promoters take a talk or a deal, how wrestlers take a word backstage, and how reporters take your answers. Each has a cost as well as an edge, and it lasts at least 90 days.
