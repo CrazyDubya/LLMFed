@@ -16,7 +16,7 @@ from game_service import injuries
 from game_service.wrestler_lifecycle_service import recover_injury
 from models.game_models import (
     Base, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB,
-    StorylineDB, UserDB, WorldDB,
+    StorylineDB, StorylineParticipantDB, UserDB, WorldDB,
 )
 
 
@@ -35,7 +35,11 @@ def _world(db):
                            prestige=50, budget=1000, is_active=True)
     ace = GameWrestlerDB(id="ace", world_id="w1", name="Ace", popularity=50, morale=70, condition=90)
     brute = GameWrestlerDB(id="brute", world_id="w1", name="Brute", popularity=50, morale=70, condition=90)
-    db.add_all([world, fed, ace, brute])
+    db.add_all([
+        world, fed, ace, brute,
+        ContractDB(world_id="w1", federation_id="f1", wrestler_id="ace", status="active", start_date="2026-01-01"),
+        ContractDB(world_id="w1", federation_id="f1", wrestler_id="brute", status="active", start_date="2026-01-01"),
+    ])
     db.flush()
     return world, ace, brute
 
@@ -143,6 +147,69 @@ def test_you_cant_blame_the_injured_wrestler_or_handle_the_healthy(db):
     injuries.injure(ace, "2026-03-01", 4, cause="match")
     with pytest.raises(ValueError):
         injuries.write_off(db, world, ace, "f1", ace, Log())
+
+
+def test_write_off_rejects_rival_and_free_agent_and_leaves_rival_storyline_intact(db):
+    world, ace, _ = _world(db)
+    rival_fed = GameFederationDB(id="f2", world_id="w1", name="Rival", short_name="RIV", is_npc=True,
+                                 prestige=50, budget=1000, is_active=True)
+    rival_wrestler = GameWrestlerDB(id="rival-w", world_id="w1", name="Rival W", popularity=50, morale=70, condition=90)
+    free_agent = GameWrestlerDB(id="free-w", world_id="w1", name="Free W", popularity=50, morale=70, condition=90)
+    rival_sl = StorylineDB(id="sl-fed-b", world_id="w1", federation_id="f2", name="Rival Feud",
+                           storyline_type="feud", status="brewing", heat=40)
+    db.add_all([
+        rival_fed, rival_wrestler, free_agent,
+        ContractDB(world_id="w1", federation_id="f2", wrestler_id="rival-w", status="active", start_date="2026-01-01"),
+        rival_sl,
+        StorylineParticipantDB(storyline_id="sl-fed-b", wrestler_id="ace", role="protagonist"),
+        StorylineParticipantDB(storyline_id="sl-fed-b", wrestler_id="rival-w", role="antagonist"),
+    ])
+    db.flush()
+    injuries.injure(ace, "2026-03-01", 4, cause="match", part="ribs")
+
+    with pytest.raises(ValueError, match="not on this roster"):
+        injuries.write_off(db, world, ace, "f1", rival_wrestler, Log())
+    assert ace.injury["plan"] == "rest"
+    assert db.query(StorylineDB).count() == 1
+    assert db.get(StorylineDB, "sl-fed-b").heat == 40
+    assert db.get(StorylineDB, "sl-fed-b").status == "brewing"
+
+    with pytest.raises(ValueError, match="not on this roster"):
+        injuries.write_off(db, world, ace, "f1", free_agent, Log())
+    assert ace.injury["plan"] == "rest"
+    assert db.query(StorylineDB).count() == 1
+
+
+def test_write_off_scopes_storyline_lookup_to_federation(db):
+    world, ace, brute = _world(db)
+    rival_fed = GameFederationDB(id="f2", world_id="w1", name="Rival", short_name="RIV", is_npc=True,
+                                 prestige=50, budget=1000, is_active=True)
+    rival_sl = StorylineDB(id="sl-old-f2", world_id="w1", federation_id="f2", name="Old Rival Feud",
+                           storyline_type="feud", status="brewing", heat=40)
+    db.add_all([
+        rival_fed, rival_sl,
+        StorylineParticipantDB(storyline_id="sl-old-f2", wrestler_id="ace", role="protagonist"),
+        StorylineParticipantDB(storyline_id="sl-old-f2", wrestler_id="brute", role="antagonist"),
+    ])
+    db.flush()
+    injuries.injure(ace, "2026-03-01", 4, cause="match", part="ribs")
+
+    injuries.write_off(db, world, ace, "f1", brute, Log())
+    assert db.get(StorylineDB, "sl-old-f2").heat == 40
+    assert db.get(StorylineDB, "sl-old-f2").status == "brewing"
+    f1_storylines = db.query(StorylineDB).filter_by(federation_id="f1").all()
+    assert len(f1_storylines) == 1
+    assert f1_storylines[0].storyline_type == "feud"
+
+
+def test_write_off_without_blamed_wrestler_succeeds(db):
+    world, ace, _ = _world(db)
+    injuries.injure(ace, "2026-03-01", 4, cause="match", part="ribs")
+    log = Log()
+    injury = injuries.write_off(db, world, ace, "f1", None, log)
+    assert injury["plan"] == "written_off" and injury["blamed_id"] is None
+    assert db.query(StorylineDB).count() == 0
+    assert log[0] == ("injury_written_off", "Ace was written off TV until they heal.")
 
 
 def test_a_plain_recovery_clears_the_injury_without_a_pop(db):
@@ -272,3 +339,79 @@ def test_the_promoter_decides_and_outsiders_cant(api):
     assert roster.status_code == 200, roster.text
     row = next(w for w in roster.json() if w["id"] == hurt_id)
     assert row["injury"]["body_part"] == "knee" and row["injury"]["severity"] == "moderate"
+
+
+def test_write_off_api_rejects_rival_and_free_agent_and_preserves_rival_storyline(api):
+    client, tokens, sessions = api
+    r = client.post("/game/new-game", headers=tokens["host"], json={
+        "world": {"name": "ScopeCheck", "world_config": {"seed": 5}, "history_years": 0},
+        "player": {"player_type": "promoter", "federation_name": "Fed A"}})
+    assert r.status_code == 201, r.text
+    wid = r.json()["world_id"]
+    with sessions() as db:
+        world = db.get(WorldDB, wid)
+        fed_a = db.query(GameFederationDB).filter_by(world_id=wid, is_npc=False).one()
+        fed_b = GameFederationDB(id="fed-b", world_id=wid, name="Fed B", short_name="FDB", is_npc=True,
+                                 prestige=50, budget=1000, is_active=True)
+        w_a1 = GameWrestlerDB(id="w-a1", world_id=wid, name="Wrestler A1", popularity=50, morale=70, condition=90)
+        w_a2 = GameWrestlerDB(id="w-a2", world_id=wid, name="Wrestler A2", popularity=50, morale=70, condition=90)
+        w_a3 = GameWrestlerDB(id="w-a3", world_id=wid, name="Wrestler A3", popularity=50, morale=70, condition=90)
+        w_b = GameWrestlerDB(id="w-b", world_id=wid, name="Wrestler B", popularity=50, morale=70, condition=90)
+        w_free = GameWrestlerDB(id="w-free", world_id=wid, name="Free Agent", popularity=50, morale=70, condition=90)
+        db.add_all([
+            fed_b, w_a1, w_a2, w_a3, w_b, w_free,
+            ContractDB(world_id=wid, federation_id=fed_a.id, wrestler_id="w-a1", status="active",
+                       start_date=world.current_game_date),
+            ContractDB(world_id=wid, federation_id=fed_a.id, wrestler_id="w-a2", status="active",
+                       start_date=world.current_game_date),
+            ContractDB(world_id=wid, federation_id=fed_a.id, wrestler_id="w-a3", status="active",
+                       start_date=world.current_game_date),
+            ContractDB(world_id=wid, federation_id="fed-b", wrestler_id="w-b", status="active",
+                       start_date=world.current_game_date),
+            StorylineDB(id="sl-fed-b", world_id=wid, federation_id="fed-b", name="Fed B Feud",
+                        storyline_type="feud", status="brewing", heat=40),
+            StorylineParticipantDB(storyline_id="sl-fed-b", wrestler_id="w-a1", role="protagonist"),
+            StorylineParticipantDB(storyline_id="sl-fed-b", wrestler_id="w-b", role="antagonist"),
+        ])
+        injuries.injure(w_a1, world.current_game_date, 6, cause="match", part="knee")
+        injuries.injure(w_a3, world.current_game_date, 4, cause="match", part="ribs")
+        db.commit()
+        fed_a_id = fed_a.id
+        baseline_storylines = db.query(StorylineDB).count()
+
+    url = f"/game/federations/{fed_a_id}/injuries/w-a1"
+
+    # Blaming a rival federation's wrestler returns 404 and leaves rival storyline untouched
+    resp_rival = client.post(url, headers=tokens["host"], json={"plan": "write_off", "blamed_id": "w-b"})
+    assert resp_rival.status_code == 404, resp_rival.text
+    with sessions() as db:
+        sl = db.get(StorylineDB, "sl-fed-b")
+        assert sl.heat == 40 and sl.status == "brewing"
+        assert db.query(StorylineDB).count() == baseline_storylines
+        assert db.get(GameWrestlerDB, "w-a1").injury["plan"] == "rest"
+
+    # Blaming a free agent returns 404 and creates no storyline
+    resp_free = client.post(url, headers=tokens["host"], json={"plan": "write_off", "blamed_id": "w-free"})
+    assert resp_free.status_code == 404, resp_free.text
+    with sessions() as db:
+        assert db.query(StorylineDB).count() == baseline_storylines
+
+    # Blaming a same-federation wrestler succeeds and creates a feud in Fed A
+    resp_ok = client.post(url, headers=tokens["host"], json={"plan": "write_off", "blamed_id": "w-a2"})
+    assert resp_ok.status_code == 200, resp_ok.text
+    assert resp_ok.json()["injury"]["plan"] == "written_off"
+    assert resp_ok.json()["injury"]["blamed_id"] == "w-a2"
+    with sessions() as db:
+        sl = db.get(StorylineDB, "sl-fed-b")
+        assert sl.heat == 40 and sl.status == "brewing"
+        assert db.query(StorylineDB).count() == baseline_storylines + 1
+
+    # Write-off without blamed_id still succeeds
+    resp_none = client.post(
+        f"/game/federations/{fed_a_id}/injuries/w-a3",
+        headers=tokens["host"],
+        json={"plan": "write_off"},
+    )
+    assert resp_none.status_code == 200, resp_none.text
+    assert resp_none.json()["injury"]["plan"] == "written_off"
+    assert resp_none.json()["injury"]["blamed_id"] is None

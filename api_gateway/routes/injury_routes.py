@@ -46,8 +46,9 @@ def api_injury_plan(
     blamed = None
     if data.blamed_id:
         blamed = db.get(GameWrestlerDB, data.blamed_id)
-        if blamed is None or blamed.world_id != world.id:
-            raise HTTPException(status_code=404, detail="Wrestler to blame not found")
+        if (blamed is None or blamed.world_id != world.id
+                or intent_service.active_federation_id(db, world.id, blamed.id) != federation_id):
+            raise HTTPException(status_code=404, detail="Wrestler to blame not found on this roster")
     log_event = narrative_logger(db, world)
     try:
         if data.plan == "rush":

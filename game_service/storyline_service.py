@@ -8,6 +8,7 @@ match at a PPV.
 
 import random
 import logging
+from typing import Optional
 from sqlalchemy.orm import Session
 
 from game_service import divisions
@@ -525,7 +526,9 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
                 )
 
 
-def _find_storyline_between(db: Session, w1_id: str, w2_id: str, world_id: str):
+def _find_storyline_between(
+    db: Session, w1_id: str, w2_id: str, world_id: str, federation_id: Optional[str] = None
+):
     """Find an active storyline involving both wrestlers."""
     sl_ids_1 = {sp.storyline_id for sp in db.query(StorylineParticipantDB).filter(
         StorylineParticipantDB.wrestler_id == w1_id
@@ -538,11 +541,14 @@ def _find_storyline_between(db: Session, w1_id: str, w2_id: str, world_id: str):
     if not common:
         return None
 
-    return db.query(StorylineDB).filter(
+    query = db.query(StorylineDB).filter(
         StorylineDB.world_id == world_id,
         StorylineDB.id.in_(common),
         StorylineDB.status.in_(["brewing", "active", "climax"]),
-    ).first()
+    )
+    if federation_id is not None:
+        query = query.filter(StorylineDB.federation_id == federation_id)
+    return query.first()
 
 
 # ---------------------------------------------------------------------------
