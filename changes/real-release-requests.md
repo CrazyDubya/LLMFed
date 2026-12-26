@@ -1,0 +1,1 @@
+- **A release request is a real request:** the news could say a miserable wrestler had asked for their release, but nothing was filed and nothing followed. Now it lands in the Locker Room as a release request you can grant or refuse, with the usual cost, and the headline only runs when it does.

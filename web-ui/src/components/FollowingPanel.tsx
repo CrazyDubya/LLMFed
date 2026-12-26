@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, type Follows } from '../api/client';
+import { api, type Followable, type Follows } from '../api/client';
+import { getErrorMessage } from '../utils/errors';
 
 interface FollowingPanelProps {
   worldId: string;
@@ -8,9 +9,12 @@ interface FollowingPanelProps {
   dayKey?: string | null;
 }
 
-/** The wrestlers you follow in this world: where each one works, what they hold and how they last did. */
+/** Who and what you follow in this world: wrestlers, promotions and titles, and where each one stands. */
 export default function FollowingPanel({ worldId, dayKey }: FollowingPanelProps) {
   const [view, setView] = useState<Follows | null>(null);
+  const [pick, setPick] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -21,6 +25,24 @@ export default function FollowingPanel({ worldId, dayKey }: FollowingPanelProps)
   }, [worldId, dayKey]);
 
   if (!view) return null;
+  const subjects = view.subjects;
+  const key = (s: Followable) => `${s.kind}:${s.id}`;
+  const chosen = subjects?.options.find(o => key(o) === pick);
+
+  const setSubject = async (subject: Followable, following: boolean) => {
+    setBusy(true);
+    setError('');
+    try {
+      const next = await api.setSubjectFollow(worldId, subject, following);
+      setView(v => v && { ...v, subjects: next });
+      setPick('');
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="following-heading">
       <h3 id="following-heading" className="text-sm font-semibold text-amber-300">
@@ -52,6 +74,40 @@ export default function FollowingPanel({ worldId, dayKey }: FollowingPanelProps)
             );
           })}
         </ul>
+      )}
+      {subjects && (
+        <div className="border-t border-gray-800 pt-2 space-y-2">
+          {subjects.following.length > 0 && (
+            <ul className="space-y-1 text-sm" aria-label="Promotions and titles you follow">
+              {subjects.following.map(s => (
+                <li key={key(s)} className="flex items-baseline justify-between gap-2" data-testid="followed-subject">
+                  <span className="text-gray-100">{s.name} <span className="text-xs text-gray-500">{s.about}</span></span>
+                  <button type="button" disabled={busy} aria-label={`Unfollow ${s.name}`}
+                    className="text-xs text-gray-400 underline hover:text-gray-200" onClick={() => void setSubject(s, false)}>
+                    Unfollow
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <label htmlFor="follow-subject" className="text-gray-400">Follow a promotion or a title</label>
+            <select id="follow-subject" value={pick} disabled={busy} onChange={e => setPick(e.target.value)}
+              className="rounded border border-gray-700 bg-gray-900 px-2 py-1 text-gray-100">
+              <option value="">Choose…</option>
+              {(['promotion', 'title'] as const).map(kind => (
+                <optgroup key={kind} label={kind === 'promotion' ? 'Promotions' : 'Titles'}>
+                  {subjects.options.filter(o => o.kind === kind).map(o => <option key={key(o)} value={key(o)}>{o.name}</option>)}
+                </optgroup>
+              ))}
+            </select>
+            <button type="button" disabled={busy || !chosen} onClick={() => chosen && void setSubject(chosen, true)}
+              className="rounded border border-gray-700 px-2 py-1 text-gray-200 hover:border-amber-500 disabled:opacity-40">
+              Follow
+            </button>
+          </div>
+          {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+        </div>
       )}
     </section>
   );

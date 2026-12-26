@@ -147,7 +147,9 @@ def test_show_scores_picks_when_it_runs(db, world):
     winners = {p.wrestler_id for p in match.participants if p.is_winner}
     rival = db.query(PickemPickDB).filter_by(user_id="u-rival").one()
     fan = db.query(PickemPickDB).filter_by(user_id="u-fan").one()
-    if not winners:  # a draw or no contest voids every pick on the match
+    if not winners:
+        # About one match in ten goes to a time limit draw, and nobody's call counts.
+        assert match.finish_type == "time_limit_draw"
         assert (rival.result, rival.points, fan.result, fan.points) == ("void", 0, "void", 0)
     elif a.id in winners:
         assert (rival.result, rival.points, fan.result, fan.points) == ("right", 2, "wrong", 0)

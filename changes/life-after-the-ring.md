@@ -1,0 +1,1 @@
+- **Life after the ring.** A month after retiring, a wrestler may miss it and come back as a commentator, manager, head coach, referee or road agent. If they last worked for you, you pick which.
