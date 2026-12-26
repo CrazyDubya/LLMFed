@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
 from api_gateway.dependencies import require_federation_read_access
-from api_gateway.security import get_current_user, TokenData
+from api_gateway.security import get_current_user, require_role, TokenData
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +83,7 @@ def api_head_to_head(
 
 
 @router.get("/llm-usage")
-def api_llm_usage(current_user: TokenData = Depends(get_current_user)):
+def api_llm_usage(current_user: TokenData = Depends(require_role("admin"))):
     """Get LLM cost/usage summary (API calls, total cost, budget remaining)."""
     from game_service.analytics_service import llm_usage_summary
     return llm_usage_summary()
