@@ -1,4 +1,4 @@
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router';
 import InviteJoin from '../components/InviteJoin';
 
 /** Where an invite link lands: /join/<code>. */

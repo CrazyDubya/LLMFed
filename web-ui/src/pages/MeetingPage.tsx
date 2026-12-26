@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate } from 'react-router';
 import { api, type AdvanceJob, type Meeting, type TurnStatus } from '../api/client';
 import DraftCardPanel from '../components/DraftCardPanel';
 import { useGame } from '../context/GameContext';

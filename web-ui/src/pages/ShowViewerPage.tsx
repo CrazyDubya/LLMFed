@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { useGame } from '../context/GameContext';
 import { backTarget } from '../utils/backTarget';
 import { api, ApiError, type HouseShowReport, type MatchCommentary, type ShowSummary, type SlotFormat } from '../api/client';

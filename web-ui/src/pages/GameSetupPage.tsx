@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { useAuth } from '../context/AuthContext';
 import { useGame } from '../context/GameContext';
 import { api, type CustomScenario, type ManagerStyle, type Player, type PlayerOptions, type PlayerType } from '../api/client';

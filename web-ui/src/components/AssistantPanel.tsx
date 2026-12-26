@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { api, type AssistantEntry, type CardDraftSegment } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import AssistantDraftCard from './AssistantDraftCard';

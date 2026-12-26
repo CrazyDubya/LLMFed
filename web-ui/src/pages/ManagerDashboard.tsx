@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import {
   api, type ManagerClient, type ManagerMove, type ManagerProspect, type ManagerSkill, type MyManager, type World,
 } from '../api/client';

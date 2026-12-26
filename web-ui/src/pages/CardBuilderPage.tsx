@@ -4,7 +4,7 @@ import CopyLastCard from '../components/CopyLastCard';
 import FormStrip from '../components/FormStrip';
 import { useFederationForm } from '../hooks/useFederationForm';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams } from 'react-router';
 import { useGame } from '../context/GameContext';
 import { api, STAKES_LABELS, type AngleKind, type HypePackage, type JointShowInfo, type MatchStakes, type ShowSummary, type SlotFormat } from '../api/client';
 import { useWorldSocket } from '../hooks/useWorldSocket';

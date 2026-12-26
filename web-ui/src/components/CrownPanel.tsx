@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router';
 import { api, type Crown, type Crowns } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 

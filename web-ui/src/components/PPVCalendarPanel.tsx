@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { api, type PPVCalendarEntry } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { api, type DealProposal, type DealStatus, type FederationDeals, type PromoterDeal } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { Skeleton } from './ui';

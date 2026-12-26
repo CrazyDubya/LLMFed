@@ -1,4 +1,4 @@
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router';
 import FeudPlanList from '../components/FeudPlanList';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
