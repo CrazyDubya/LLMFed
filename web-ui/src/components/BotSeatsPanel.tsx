@@ -10,8 +10,10 @@ interface BotSeatsPanelProps {
 const panelClass = 'bg-inset border border-gray-800 rounded-lg p-4';
 const smallButton = 'px-2.5 py-1 text-xs font-semibold rounded transition-colors disabled:opacity-50';
 
+const serverUrl = () => (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8091');
+
 function mcpConfig(token: string): string {
-  const url = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8000';
+  const url = serverUrl();
   return JSON.stringify({
     mcpServers: {
       llmfed: {
@@ -34,7 +36,7 @@ export default function BotSeatsPanel({ worldId }: BotSeatsPanelProps) {
   const [name, setName] = useState('');
   const [fresh, setFresh] = useState<BotSeatToken | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
   const inFlight = useRef(false);
 
   const load = useCallback((signal?: AbortSignal) => {
@@ -88,9 +90,9 @@ export default function BotSeatsPanel({ worldId }: BotSeatsPanelProps) {
   const copy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
+      setCopied(text);
     } catch {
-      setCopied(false);
+      setCopied(null);
     }
   };
 
@@ -113,15 +115,23 @@ export default function BotSeatsPanel({ worldId }: BotSeatsPanelProps) {
             {fresh.bot.name}'s token. Copy it now; it won't be shown again.
           </p>
           <code className="block break-all text-xs text-gray-100 mb-2" data-testid="bot-token">{fresh.token}</code>
-          <p className="text-xs text-gray-400 mb-1">MCP client setup:</p>
+          <p className="text-xs text-gray-400 mb-1">
+            An agent on the web, such as ChatGPT or Claude: add a custom connector with this address. It opens a page
+            that asks for the token.
+          </p>
+          <code className="block break-all text-xs text-gray-100 mb-2" data-testid="bot-web-address">{`${serverUrl()}/mcp`}</code>
+          <p className="text-xs text-gray-400 mb-1">An agent that runs on a computer:</p>
           <pre className="text-[11px] text-gray-300 whitespace-pre-wrap break-all mb-2">{mcpConfig(fresh.token)}</pre>
-          <div className="flex gap-2">
-            <button type="button" className={`${smallButton} bg-amber-700 hover:bg-amber-600 text-white`}
-              onClick={() => copy(mcpConfig(fresh.token))}>
-              {copied ? 'Copied' : 'Copy setup'}
-            </button>
+          <div className="flex flex-wrap gap-2">
+            {([['Copy token', fresh.token], ['Copy address', `${serverUrl()}/mcp`],
+              ['Copy setup', mcpConfig(fresh.token)]] as const).map(([label, text]) => (
+              <button key={label} type="button" className={`${smallButton} bg-amber-700 hover:bg-amber-600 text-white`}
+                onClick={() => copy(text)}>
+                {copied === text ? 'Copied' : label}
+              </button>
+            ))}
             <button type="button" className={`${smallButton} bg-gray-800 hover:bg-gray-700 text-gray-200`}
-              onClick={() => { setFresh(null); setCopied(false); }}>
+              onClick={() => { setFresh(null); setCopied(null); }}>
               Done
             </button>
           </div>
@@ -144,7 +154,7 @@ export default function BotSeatsPanel({ worldId }: BotSeatsPanelProps) {
                   aria-label={`New token for ${bot.name}`}
                   onClick={() => run(`rotate-${bot.id}`, async () => {
                     setFresh(await api.rotateBotToken(worldId, bot.id));
-                    setCopied(false);
+                    setCopied(null);
                   })}>
                   New token
                 </button>
@@ -169,7 +179,7 @@ export default function BotSeatsPanel({ worldId }: BotSeatsPanelProps) {
         if (!trimmed || full) return;
         run('add', async () => {
           setFresh(await api.addBot(worldId, trimmed));
-          setCopied(false);
+          setCopied(null);
           setName('');
         });
       }}>

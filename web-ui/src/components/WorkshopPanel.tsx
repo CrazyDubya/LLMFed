@@ -237,7 +237,9 @@ function TitleRow({ title, view, busy, onSave, onRetire }: {
           <label className="text-xs text-gray-400">Weight class
             <select className={field} value={weight} onChange={e => setWeight(e.target.value)}>
               <option value="">any</option>
-              {view.rules.title_weight_classes.map(w => <option key={w} value={w}>{words(w)}</option>)}
+              {view.rules.title_weight_classes.map(w => (
+                <option key={w} value={w}>{words(w)}{view.rules.title_limits?.[w] ? ` (${view.rules.title_limits[w]})` : ''}</option>
+              ))}
             </select>
           </label>
           <div className="flex gap-2 sm:col-span-3">

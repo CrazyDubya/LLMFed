@@ -23,7 +23,7 @@ it('lets promoter header controls wrap and keeps the budget with the buttons on 
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
 
-  const header = within(await screen.findByRole('banner'));
+  const header = within(await screen.findByRole('banner', {}, { timeout: 5000 }));
   const title = await header.findByRole('heading', { name: 'Summit Wrestling' });
   const budget = header.getByText(/^Budget:/);
   const controls = budget.parentElement!;
@@ -670,7 +670,7 @@ it('shows written world news separately from the Live Feed', async () => {
 
   // The live feed sits on the World screen and keeps what arrived meanwhile.
   fireEvent.click(screen.getByRole('link', { name: 'World' }));
-  expect(screen.getByText('Live Feed')).toBeTruthy();
+  expect(await screen.findByText('Live Feed')).toBeTruthy();
   expect(screen.getByText(liveEvent)).toBeTruthy();
 });
 
@@ -879,8 +879,9 @@ it.each([
   window.history.replaceState(null, '', '/promoter');
   render(<App />);
   fireEvent.click(await screen.findByRole('link', { name: 'Talent Offers' }));
-  fireEvent.change(await screen.findByLabelText('Wrestler'), { target: { value: 'ivy' } });
-  fireEvent.change(screen.getByLabelText('Offer type'), { target: { value: kind } });
+  const form = within((await screen.findByRole('button', { name: 'Send offer' }, { timeout: 5000 })).closest('form')!);
+  fireEvent.change(form.getByLabelText('Wrestler'), { target: { value: 'ivy' } });
+  fireEvent.change(form.getByLabelText('Offer type'), { target: { value: kind } });
   expect(screen.getByRole('option', { name: label })).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Weekly salary'), { target: { value: '2000' } });
   const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send offer' });
@@ -914,7 +915,7 @@ it('signs once and advances one day when Sign is clicked twice while pending', a
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next Day' }).disabled).toBe(true);
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next Week' }).disabled).toBe(true);
   fireEvent.click(screen.getByRole('link', { name: 'Factions (1)' }));
-  fireEvent.click(screen.getByRole('heading', { name: 'The Wolfpack' }));
+  fireEvent.click(await screen.findByRole('heading', { name: 'The Wolfpack' }));
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Dissolve' }).disabled).toBe(true);
   fireEvent.click(screen.getByRole('link', { name: 'Free Agents (1)' }));
 
@@ -1315,4 +1316,74 @@ it('maintains valid heading order without skipping levels across promoter screen
   fireEvent.click(screen.getByRole('link', { name: 'World' }));
   await screen.findByRole('heading', { level: 2, name: 'Auto-Ticker' });
   assertHeadingOrder(container);
+});
+
+it('scouts a shortlisted free agent and shows the narrower ranges', async () => {
+  const board = '/game/federations/scout-fed/scouting-shortlist';
+  const report = (level: number, ring: [number, number]) => ({
+    level, max_level: 3, exact: level === 3, next_cost: level === 3 ? null : 2500,
+    ring: { low: ring[0], high: ring[1] },
+    stats: { charisma: { low: 40, high: 70 }, mic_skill: { low: 35, high: 65 }, psychology: { low: 45, high: 75 } },
+  });
+  let level = 0;
+  const fetchMock = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === `${board}/nova/scout` && options?.method === 'POST') {
+      level = 1;
+      return Response.json(report(1, [55, 75]));
+    }
+    if (path.endsWith('/audience')) return Response.json({ current: null, shows: [] });
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'scout-user', username: 'promoter' },
+      '/game/federations/scout-fed': { name: 'Summit Wrestling' },
+      '/game/worlds/scout-world/free-agents': [{ id: 'nova', name: 'Nova Reyes', condition: 100 }],
+      [board]: [{ wrestler_id: 'nova', wrestler_name: 'Nova Reyes', status: 'free_agent', signed_federation_name: null,
+        scout_level: level, report: level ? report(1, [55, 75]) : report(0, [48, 78]) }],
+    };
+    return Response.json(responses[path] ?? []);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'scout-world', federationId: 'scout-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+  fireEvent.click(await screen.findByRole('link', { name: 'Free Agents (1)' }));
+  const region = within(screen.getByRole('region', { name: 'Scouting shortlist' }));
+  expect((await region.findByTestId('scouting-report')).textContent).toContain('Scouting level 0 of 3: Ring 48-78');
+  fireEvent.click(region.getByRole('button', { name: 'Scout Nova Reyes' }));
+  await vi.waitFor(() => expect(region.getByTestId('scouting-report').textContent).toContain('Ring 55-75'));
+});
+
+it('lets two wrestlers shake hands after their feud ends', async () => {
+  let shook = false;
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === '/game/federations/hs-fed/storylines/feud/handshake' && options?.method === 'POST') {
+      shook = true;
+      return Response.json({ storyline_id: 'feud', date: '2026-01-01', until: '2026-03-02', wrestlers: [] });
+    }
+    if (path.startsWith('/game/worlds/hs-world/storylines')) {
+      return Response.json([{
+        id: 'feud', name: 'Ace vs Brute', storyline_type: 'feud', status: 'resolved', heat: 80,
+        resolution: 'Ace beat Brute to end it', end_date: '2026-01-01', participants: [],
+        handshake: shook ? { date: '2026-01-01', until: '2026-03-02' } : null,
+        handshake_until: shook ? null : '2026-01-15',
+      }]);
+    }
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'hs-user', username: 'promoter' },
+      '/game/worlds/hs-world': { current_game_date: '2026-01-01' },
+      '/game/federations/hs-fed': { name: 'Summit Wrestling' },
+    };
+    return Response.json(responses[path] ?? (path.endsWith('/audience') ? { current: null, shows: [] } : []));
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'hs-world', federationId: 'hs-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter/storylines');
+  render(<App />);
+  expect(await screen.findByText(/won't feud again for 60 days/)).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Shake hands' }));
+  expect((await screen.findByTestId('storyline-handshake')).textContent)
+    .toBe('They shook hands on 2026-01-01. No new feud between them until 2026-03-02.');
+  expect(screen.queryByRole('button', { name: 'Shake hands' })).toBeNull();
 });

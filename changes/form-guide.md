@@ -1,0 +1,1 @@
+- **Form guide**: the roster table and the card builder's wrestler picker show each wrestler's last five results, newest first, as W, L or D, with the average stars of those matches (read out in words to screen readers). It counts played matches on any promotion's shows, as a competitor only. `GET /game/federations/{id}/form`, public like the roster.

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, type DreamFormat, type DreamMatch, type DreamMatchesView, type DreamRoster } from '../api/client';
+import { api, type DreamFormat, type DreamMatch, type DreamMatchesView, type DreamPick, type DreamRoster } from '../api/client';
+import DreamCard from './DreamCard';
 import { matchupLine, sourceOptions, spotLine, stars } from '../utils/dreamMatch';
 import { getErrorMessage } from '../utils/errors';
 import { SectionHeading } from './ui';
@@ -18,6 +19,7 @@ export default function DreamMatchDrawer({ worldId, onClose }: DreamMatchDrawerP
   const [slots, setSlots] = useState<Slot[]>([]);
   const [rosters, setRosters] = useState<Record<string, DreamRoster>>({});
   const [result, setResult] = useState<DreamMatch | null>(null);
+  const [card, setCard] = useState<{ line: string; pick: DreamPick }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -65,6 +67,7 @@ export default function DreamMatchDrawer({ worldId, onClose }: DreamMatchDrawerP
     setResult(null);
   };
 
+  const teamGame = format === 'tag_team';
   const ready = slots.length > 0 && slots.every(s => s.source && s.wrestlerId);
   const run = async () => {
     if (!ready || busy) return;
@@ -82,6 +85,14 @@ export default function DreamMatchDrawer({ worldId, onClose }: DreamMatchDrawerP
     }
   };
 
+  const addToCard = () => {
+    const names = slots.map(s => rosters[s.source]?.wrestlers.find(w => w.id === s.wrestlerId)?.name ?? '?');
+    const line = teamGame ? `${names[0]} & ${names[1]} vs ${names[2]} & ${names[3]}` : names.join(' vs ');
+    setCard(c => [...c, { line, pick: { match_type: format, entrants: slots.map(s => ({ source: s.source, wrestler_id: s.wrestlerId })) } }]);
+    setSlots(slots.map(s => ({ ...s, wrestlerId: '' })));
+    setResult(null);
+  };
+
   const openPast = async (id: string) => {
     setError(null);
     try {
@@ -93,7 +104,6 @@ export default function DreamMatchDrawer({ worldId, onClose }: DreamMatchDrawerP
 
   const options = view ? sourceOptions(view.sources) : [];
   const groups = [...new Set(options.map(o => o.group))];
-  const teamGame = format === 'tag_team';
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end">
@@ -158,6 +168,11 @@ export default function DreamMatchDrawer({ worldId, onClose }: DreamMatchDrawerP
               className="w-full px-3 py-2 rounded bg-amber-700 hover:bg-amber-600 text-sm text-white disabled:opacity-50">
               {busy ? 'Ringing the bell...' : 'Ring the bell'}
             </button>
+            <button type="button" onClick={addToCard} disabled={!ready || busy || card.length >= 8}
+              className="w-full px-3 py-2 rounded border border-gray-700 text-sm text-gray-200 hover:border-gray-500 disabled:opacity-50">
+              Put it on a supercard
+            </button>
+            <DreamCard worldId={worldId} card={card} onChange={setCard} onOpen={id => void openPast(id)} />
           </div>
         )}
 

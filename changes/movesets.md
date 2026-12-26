@@ -1,0 +1,1 @@
+- **Movesets.** Every wrestler has eight moves of their own, worked out from what they're good at, and matches pull from those. Their player, or the promoter they're signed to, can swap moves and name them.

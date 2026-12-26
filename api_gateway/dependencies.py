@@ -1,3 +1,6 @@
+from contextlib import contextmanager
+from typing import Iterator
+
 from fastapi import HTTPException, Request
 from sqlalchemy.orm import Session
 
@@ -101,3 +104,25 @@ def require_host_if_shared(db: Session, user: TokenData, world_id: str, what: st
         return
     if not invite_service.is_host(world, user.user_id):
         raise HTTPException(status_code=403, detail=f"Only the host can {what} in a shared world.")
+
+
+def own_promotion(db: Session, user: TokenData, federation_id: str):
+    """(world, federation) for the promoter who runs it. Nobody else gets past."""
+    from models.game_models import GameFederationDB, WorldDB
+
+    fed = db.get(GameFederationDB, federation_id)
+    if fed is None:
+        raise HTTPException(status_code=404, detail="Federation not found")
+    require_world_write_access(db, user, fed.world_id, fed.id)
+    return db.get(WorldDB, fed.world_id), fed
+
+
+@contextmanager
+def changing(db: Session) -> Iterator[None]:
+    """Commit what the block did. A ValueError undoes it and becomes a 409 with its own words."""
+    try:
+        yield
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    db.commit()

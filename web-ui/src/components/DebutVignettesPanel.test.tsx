@@ -30,10 +30,27 @@ it('shows running vignettes, past debuts, and starts a new run', async () => {
   expect(row.textContent).toContain('2 of 3 aired, anticipation 44');
   expect(row.textContent).toContain('debut now: +5 popularity');
   expect(screen.getByText('Old Face: debuted 2026-05-01 after 3 vignettes (+8 popularity)')).toBeDefined();
-  fireEvent.change(screen.getByLabelText('New face'), { target: { value: 'w2' } });
+  fireEvent.change(screen.getByLabelText('Who'), { target: { value: 'debut:w2' } });
   fireEvent.change(screen.getByLabelText('Weeks'), { target: { value: '4' } });
   fireEvent.click(screen.getByRole('button', { name: 'Start vignettes' }));
-  await waitFor(() => expect(start).toHaveBeenCalledWith('f', 'w2', 4));
+  await waitFor(() => expect(start).toHaveBeenCalledWith('f', 'w2', 4, 'debut'));
+});
+
+it('starts return vignettes for an injured star and labels the run', async () => {
+  vi.spyOn(api, 'getVignettes').mockResolvedValue({
+    ...listing, runs: [run({ kind: 'return', overdue: true, aired: 4 })],
+    returning: [{ wrestler_id: 'w9', name: 'Big Ace', back_on: '2026-07-01' }],
+  });
+  const start = vi.spyOn(api, 'startVignettes').mockResolvedValue(run({ id: 'v3', kind: 'return' }));
+  render(<DebutVignettesPanel federationId="f" />);
+  const row = await screen.findByTestId('vignette-run');
+  expect(row.textContent).toContain('return');
+  expect(row.textContent).toContain('overdue: bring them back soon');
+  expect(row.textContent).toContain('back now: +5 popularity');
+  expect(screen.getByRole('option', { name: 'Big Ace (due back 2026-07-01)' })).toBeDefined();
+  fireEvent.change(screen.getByLabelText('Who'), { target: { value: 'return:w9' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Start vignettes' }));
+  await waitFor(() => expect(start).toHaveBeenCalledWith('f', 'w9', 3, 'return'));
 });
 
 it('calls off a run', async () => {
