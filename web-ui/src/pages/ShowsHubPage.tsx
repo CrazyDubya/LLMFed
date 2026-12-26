@@ -181,7 +181,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
                   }`}
                 >
                   {f.charAt(0).toUpperCase() + f.slice(1)}{' '}
-                  {data && <span className="ml-1.5 text-xs opacity-70">
+                  {data && <span className="ml-1.5 text-xs">
                     {`(${data.counts[f]})`}
                   </span>}
                 </button>
