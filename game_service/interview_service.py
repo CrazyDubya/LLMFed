@@ -88,9 +88,6 @@ def _title_for(db: Session, world: WorldDB, federation_id: str, wrestler: GameWr
             continue
         if not divisions.fits_title(wrestler, title):
             continue
-        if title.weight_class and wrestler.weight_class and title.weight_class != wrestler.weight_class \
-                and title.weight_class not in ("open", "any"):
-            continue
         return title
     return None
 

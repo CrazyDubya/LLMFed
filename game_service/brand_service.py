@@ -579,6 +579,8 @@ def set_title_brand(db: Session, world: WorldDB, federation_id: str, championshi
     ).first()
     if title is None:
         raise ValueError("Title not found")
+    from game_service import touring_title_service
+    touring_title_service.check_free(db, title, "give a brand to")
     if brand_id is None:
         title.brand_id = None
         db.flush()

@@ -1,0 +1,1 @@
+- **Save the AI money for the big night:** when a pay-per-view is a week away in the game, 30% of the day's AI budget is held for it, so the biggest show doesn't run on templates because the week before spent everything. AI Storytelling settings say what is being held, and let you save for every pay-per-view or for none.

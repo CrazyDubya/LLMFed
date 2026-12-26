@@ -2,7 +2,7 @@
 
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -10,7 +10,7 @@ from agent_service.database import get_db_sync
 from api_gateway.security import TokenData, get_current_user
 from game_service import bot_seat_service as bots
 from game_service import invite_service
-from models.game_models import BotSeatDB, WorldDB
+from models.game_models import BotSeatDB, PlayerDB, WorldDB
 
 router = APIRouter(prefix="/game", tags=["game-bots"])
 
@@ -18,6 +18,10 @@ router = APIRouter(prefix="/game", tags=["game-bots"])
 class BotCreate(BaseModel):
     name: str = Field(min_length=1, max_length=bots.NAME_MAX)
     federation_name: Optional[str] = Field(default=None, max_length=100)
+
+
+class BotNotes(BaseModel):
+    notes: str = Field(max_length=bots.NOTES_MAX)
 
 
 class BotSettings(BaseModel):
@@ -37,6 +41,7 @@ def _connect(world_id: str) -> Dict[str, Any]:
     return {
         "header": "X-Bot-Token",
         "state_path": "/game/bot/me",
+        "mcp_path": "/mcp",
         "mcp_command": "python scripts/llmfed_mcp.py",
         "mcp_env": {"LLMFED_URL": "<this server's address>", "LLMFED_BOT_TOKEN": "<the token>"},
         "world_id": world_id,
@@ -127,16 +132,47 @@ def api_bot_settings(
     return {"uses_world_ai": bots.uses_world_ai(world)}
 
 
+def _own_seat(db: Session, user: TokenData) -> BotSeatDB:
+    if user.bot_world_id is None:
+        raise HTTPException(status_code=403, detail="Only a bot seat has this view")
+    seat = db.query(BotSeatDB).filter(BotSeatDB.user_id == user.user_id, BotSeatDB.revoked_at.is_(None)).first()
+    if seat is None:
+        raise HTTPException(status_code=401, detail="Invalid bot token")
+    return seat
+
+
 @router.get("/bot/me")
 def api_bot_me(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ) -> Dict[str, Any]:
-    """A bot seat's own view: its world, promotion, roster, shows, titles and what waits on it."""
-    if current_user.bot_world_id is None:
-        raise HTTPException(status_code=403, detail="Only a bot seat has this view")
-    seat = db.query(BotSeatDB).filter(BotSeatDB.user_id == current_user.user_id,
-                                      BotSeatDB.revoked_at.is_(None)).first()
-    if seat is None:
-        raise HTTPException(status_code=401, detail="Invalid bot token")
-    return bots.state(db, seat)
+    """A bot seat's own view: its world, promotion, roster, shows, titles, notes and what waits on it."""
+    return bots.state(db, _own_seat(db, current_user))
+
+
+@router.put("/bot/notes")
+def api_bot_notes(
+    data: BotNotes,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """Replace a bot seat's private notes, which come back in its own view."""
+    saved = bots.save_notes(db, _own_seat(db, current_user), data.notes)
+    db.commit()
+    return {"saved": True, "characters": len(saved), "limit": bots.NOTES_MAX}
+
+
+@router.get("/bot/moves")
+def api_bot_moves(
+    request: Request,
+    search: str = Query("", max_length=60),
+    reads: bool = False,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """The moves (or, with reads, the lookups) a bot seat's token may make, with its own ids filled in."""
+    seat = _own_seat(db, current_user)
+    player = db.get(PlayerDB, seat.player_id)
+    found = bots.moves(request.app.openapi(), seat.world_id, player.federation_id if player else None,
+                       reads=reads, search=search)
+    return {"moves": found}

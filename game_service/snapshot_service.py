@@ -324,10 +324,14 @@ def _model_classes_by_table() -> Dict[str, Any]:
         # Bot seats are seats, like players: the live world's, not a checkpoint's.
         # Alerts are a person's inbox, not world state: a rewind or a branch doesn't copy them.
         # Dream matches are the same: a person's exhibitions, never canon (game_service.dream_match_service).
-        # So is the list of wrestlers a person follows (game_service.follow_service).
-        if table.name in {"players", "player_actions", "world_snapshots", "world_invites", "world_spectators",
+        # So are the lists of what a person follows (game_service.follow_service, subject_follow_service).
+        # A chat channel's address is a password for it (game_service.chat_channel_service).
+        # A ghost is what a rewind threw away, so a rewind has to leave it (game_service.ghost_service).
+        # A long run is its own copy of history, played from the world but never part of it (game_service.eras).
+        if table.name in {"era_runs", "era_pages", "era_moments",
+                          "players", "player_actions", "world_snapshots", "world_invites", "world_spectators",
                           "llm_tape", "bot_seats", "notifications", "push_subscriptions", "notification_prefs",
-                          "dream_matches", "wrestler_follows"}:
+                          "dream_matches", "wrestler_follows", "subject_follows", "ghost_runs", "chat_channels"}:
             continue
         if (table.name in owned or "world_id" in table.c
                 or any(fk.column.table.name in owned for fk in table.foreign_keys)):
@@ -445,8 +449,10 @@ def restore_snapshot(
         # Rewinding a world in place keeps its current host.
         world_data.pop("host_user_id", None)
     player_links: List[tuple] = []
+    follows: List[Dict[str, Any]] = []
     if not create_new_world:
         player_links = _detach_player_links(db, new_world_id)
+        follows = _detach_follows(db, new_world_id)
         _delete_existing_world_data(db, new_world_id, model_by_table)
         if preserve_ids:
             _expunge_deleted_rows(db, model_by_table, set(id_map.values()))
@@ -534,6 +540,8 @@ def restore_snapshot(
 
     if player_links:
         _reattach_player_links(db, player_links, tables, id_map)
+    if follows:
+        _reattach_follows(db, follows, new_world_id, tables, id_map)
 
     if create_new_world:
         lineage = _branch_lineage(state["world"], tables, id_map, snapshot_id)
@@ -557,6 +565,7 @@ def restore_snapshot(
                 "player_type": created_player.player_type,
                 "federation_id": created_player.federation_id,
                 "wrestler_id": created_player.wrestler_id,
+                "manager_id": created_player.manager_id,
             }
 
     db.commit()
@@ -697,13 +706,61 @@ def _detach_player_links(db: Session, world_id: str) -> List[tuple]:
     from models.core_models import PlayerDB
 
     players = db.query(PlayerDB).filter(PlayerDB.world_id == world_id).all()
-    links = [(player, player.federation_id, player.wrestler_id) for player in players]
+    links = [(player, player.federation_id, player.wrestler_id, player.manager_id) for player in players]
     for player in players:
         player.federation_id = None
         player.wrestler_id = None
+        player.manager_id = None
     if players:
         db.flush()
     return links
+
+
+def _detach_follows(db: Session, world_id: str) -> List[Dict[str, Any]]:
+    """Record and remove the world's wrestler follows before overwrite.
+
+    Follows belong to people, not to checkpoints, but each one points at a
+    wrestler row that the overwrite deletes and writes again. They are taken
+    off first so the delete isn't blocked, then put back on the restored rows.
+    """
+    from models.notification_models import WrestlerFollowDB
+
+    rows = db.query(WrestlerFollowDB).filter(WrestlerFollowDB.world_id == world_id).all()
+    saved = [{"id": f.id, "user_id": f.user_id, "wrestler_id": f.wrestler_id, "created_at": f.created_at}
+             for f in rows]
+    if rows:
+        db.query(WrestlerFollowDB).filter(WrestlerFollowDB.world_id == world_id).delete(synchronize_session=False)
+        db.flush()
+    return saved
+
+
+def _reattach_follows(
+    db: Session,
+    follows: List[Dict[str, Any]],
+    world_id: str,
+    tables: Dict[str, List[Dict[str, Any]]],
+    id_map: Dict[str, str],
+) -> None:
+    """Put follows back on the restored wrestlers.
+
+    A wrestler the checkpoint doesn't have loses its follows. The last seen
+    state is cleared, so the next daily check takes a fresh look instead of
+    alerting on everything the rewind undid.
+    """
+    from models.notification_models import WrestlerFollowDB
+
+    wrestler_ids = {
+        row["id"]: id_map[row["id"]]
+        for row in tables.get("game_wrestlers", [])
+        if row.get("id") in id_map
+    }
+    for f in follows:
+        new_id = wrestler_ids.get(f["wrestler_id"])
+        if new_id is None:
+            continue
+        db.add(WrestlerFollowDB(id=f["id"], user_id=f["user_id"], world_id=world_id, wrestler_id=new_id,
+                                last_state=None, created_at=f["created_at"]))
+    db.flush()
 
 
 def _reattach_player_links(
@@ -723,9 +780,11 @@ def _reattach_player_links(
         for row in tables.get("game_wrestlers", [])
         if row.get("id") in id_map
     }
-    for player, old_fed_id, old_wrestler_id in player_links:
+    manager_ids = {row["id"]: id_map[row["id"]] for row in tables.get("managers", []) if row.get("id") in id_map}
+    for player, old_fed_id, old_wrestler_id, old_manager_id in player_links:
         player.federation_id = fed_ids.get(old_fed_id) if old_fed_id else None
         player.wrestler_id = wrestler_ids.get(old_wrestler_id) if old_wrestler_id else None
+        player.manager_id = manager_ids.get(old_manager_id) if old_manager_id else None
     db.flush()
 
 
@@ -762,7 +821,7 @@ def _setup_branch_player_and_npcs(
         except ValueError as e:
             raise BranchRoleError("Cannot create a player in this branch") from e
     elif branch_player is not None:
-        claimed_fed_id = claimed_wrestler_id = None
+        claimed_fed_id = claimed_wrestler_id = claimed_manager_id = None
         player_type = branch_player.player_type
         if isinstance(branch_role, ExistingBranchRole):
             player_type = branch_role.player_type
@@ -794,12 +853,21 @@ def _setup_branch_player_and_npcs(
                     "did not exist when this checkpoint was saved."
                 )
 
+        elif player_type == "manager" and branch_player.manager_id:
+            claimed_manager_id = id_map.get(branch_player.manager_id)
+            if claimed_manager_id is None:
+                raise BranchPlayerMissingError(
+                    "Cannot open this checkpoint as a branch: your manager "
+                    "did not exist when this checkpoint was saved."
+                )
+
         created_player = PlayerDB(
             user_id=branch_player.user_id,
             world_id=branch_world_id,
             player_type=player_type,
             federation_id=claimed_fed_id,
             wrestler_id=claimed_wrestler_id,
+            manager_id=claimed_manager_id,
         )
         db.add(created_player)
 
