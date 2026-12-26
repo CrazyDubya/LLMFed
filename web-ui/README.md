@@ -37,6 +37,6 @@ bun run build
 
 ## Release status
 
-`web-ui/` is the supported frontend candidate. `frontend/` is retained as a legacy static UI and should not receive new product work. The release deployment still needs verification: build this directory with `bun run build`, serve the generated `dist/` assets, and configure the backend API origin/proxy for the target environment. Track remaining release work in [docs/STATUS.md](../docs/STATUS.md).
+`web-ui/` is the repository frontend. The release deployment still needs verification: build this directory with `bun run build`, serve the generated `dist/` assets, and configure the backend API origin/proxy for the target environment. Track remaining release work in [docs/STATUS.md](../docs/STATUS.md).
 
 Before changing API calls, verify the current backend contract in the generated FastAPI OpenAPI document rather than relying on legacy examples under `docs/`.

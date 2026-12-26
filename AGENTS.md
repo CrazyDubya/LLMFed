@@ -7,8 +7,7 @@
 - `agent_service/` – CRUD for agents and federations, database session management.
 - `llm_abstraction/` – Multi-provider LLM interface (OpenAI, Ollama, custom).
 - `models/` – Pydantic entities and SQLAlchemy DB models.
-- `frontend/` – Legacy static single-page UI (`index.html`); serve with any static file server.
-- `web-ui/` – supported React/Vite frontend candidate; production hosting still requires verification.
+- `web-ui/` – React/Vite frontend; production hosting still requires verification.
 - `docs/` – Current status plus long-form documentation (usage, architecture, historical audits, and proposals). Use `docs/STATUS.md` for active limitations and priorities.
 - `scripts/` – Demo and helper scripts (e.g. `demo.py`, `demo_multi.py`).
 - `tests/` – Pytest suite (validation, security, engine, CRUD, LLM, heat, etc.).
@@ -47,15 +46,25 @@ docker compose up --build
 python -c "import asyncio; from agent_service.database import init_db; asyncio.run(init_db())"
 ```
 
-**Legacy frontend**
+**Web UI (React/Vite)**
 
-Static only. From `frontend/`:
+From `web-ui/`:
 
 ```bash
-python -m http.server 8080
+npm ci
+npm run dev
 ```
 
-Then open http://localhost:8080 (or use any static server).
+The Vite dev server runs on http://localhost:3000 and proxies `/game`, `/scheduler`, `/worlds`, and `/ws` to `http://localhost:8091`.
+
+Web UI checks (from `web-ui/`):
+
+```bash
+npm test
+npm run lint
+npm run build
+npm run test:e2e
+```
 
 **Demo** (from repo root)
 
@@ -76,8 +85,8 @@ python -m pytest tests/ -v
 
 ## Testing Guidelines
 
-- Backend: hit critical endpoints (e.g. `/health`, `/game/auth/register`, `/game/worlds`, and `/engine/advance`) via curl or the frontend. Run strategy/engine logic via API or scripts before merge.
-- Frontend: manual verification (create agents, advance engine, check narrative). No automated frontend test suite yet; document manual checks in PRs.
+- Backend: hit critical endpoints (e.g. `/health`, `/game/auth/register`, `/game/worlds`, and `/engine/advance`) via curl or the web UI. Run strategy/engine logic via API or scripts before merge.
+- Frontend (`web-ui/`): run `npm test`, `npm run lint`, `npm run build`, and `npm run test:e2e` (Playwright browser tests against the backend) from `web-ui/`. Include screenshots and manual verification notes for UI changes in PRs.
 
 ## Commit & Pull Request Guidelines
 
