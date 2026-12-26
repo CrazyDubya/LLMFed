@@ -22,7 +22,7 @@ router = APIRouter(prefix="/game", tags=["game-live-show"])
 
 
 class AudibleRequest(BaseModel):
-    kind: str = Field(pattern=r"^(cut_short|run_in|change_finish)$")
+    kind: str = Field(pattern=r"^(cut_short|run_in|change_finish|go_long|send_doctor|swap_next|cut_to_promo)$")
     wrestler_id: Optional[str] = Field(default=None, max_length=64)
     for_wrestler_id: Optional[str] = Field(default=None, max_length=64)
 
@@ -213,6 +213,35 @@ def _react_sync(
     )
     result["you_run_it"] = _promoter_federation(db, user, world_id) == show.federation_id
     return result, counts, reacted_map, seg_title, show.name
+
+
+class TroubleRequest(BaseModel):
+    choice: str = Field(max_length=30)
+
+
+@router.post("/worlds/{world_id}/live/{show_id}/trouble")
+async def api_trouble(
+    world_id: str,
+    show_id: str,
+    data: TroubleRequest,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """Something went wrong at the building: the promoter's one choice about it."""
+    result, public_view, owners, reacted_map, _ = await run_in_threadpool(
+        _run_action, db, current_user, world_id, show_id,
+        lambda world, show: live.answer_trouble(db, world, show, data.choice),
+    )
+    trouble = public_view.get("trouble") or {}
+    await websocket_hub.publish_live_audible_called(
+        world_id,
+        public_view,
+        None,
+        trouble.get("result") or trouble.get("line"),
+        owners,
+        reacted_map,
+    )
+    return result
 
 
 @router.post("/worlds/{world_id}/live/{show_id}/react")

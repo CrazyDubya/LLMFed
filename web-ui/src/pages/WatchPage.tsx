@@ -4,13 +4,18 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useRealtimeOptional } from '../context/RealtimeContext';
+import { Boundary } from '../components/ui';
 import PromotionWarPanel from '../components/PromotionWarPanel';
+import FantasyPanel from '../components/FantasyPanel';
 import PickemPanel from '../components/PickemPanel';
 import LiveShowPanel from '../components/LiveShowPanel';
 import LiveActivityStrip from '../components/LiveActivityStrip';
 import NotificationBell from '../components/NotificationBell';
 import SeasonPanel from '../components/SeasonPanel';
+import ContestPanel from '../components/ContestPanel';
 import HistoryPanel from '../components/HistoryPanel';
+import YearInMotion from '../components/YearInMotion';
+import MagazinePanel from '../components/MagazinePanel';
 import { getErrorMessage } from '../utils/errors';
 
 const archivePageSize = 10;
@@ -188,11 +193,15 @@ export default function WatchPage() {
             </ul>
           </section>
           <div className="space-y-4">
-            <LiveShowPanel worldId={worldId} dayKey={world.data?.current_game_date} />
-            <PickemPanel worldId={worldId} dayKey={world.data?.current_game_date} />
-            <SeasonPanel worldId={worldId} dayKey={world.data?.current_game_date} />
-            <HistoryPanel worldId={worldId} />
-            <PromotionWarPanel worldId={worldId} dayKey={world.data?.current_game_date} />
+            <Boundary name="the live show"><LiveShowPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
+            <Boundary name="the pick'em"><PickemPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
+            <Boundary name="fantasy teams"><FantasyPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
+            <Boundary name="season"><SeasonPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
+            <Boundary name="contest"><ContestPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
+            <Boundary name="year in motion"><YearInMotion worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
+            <Boundary name="magazine"><MagazinePanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
+            <Boundary name="history"><HistoryPanel worldId={worldId} /></Boundary>
+            <Boundary name="promotion war"><PromotionWarPanel worldId={worldId} dayKey={world.data?.current_game_date} /></Boundary>
           </div>
         </div>
       </div>

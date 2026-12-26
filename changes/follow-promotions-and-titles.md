@@ -1,0 +1,1 @@
+- **Follow promotions and titles:** follow a whole promotion or one belt, not only wrestlers. Each gives you at most one alert a day: the shows a promotion ran, who it signed and lost, and every time the title is won, defended, vacated or retired.

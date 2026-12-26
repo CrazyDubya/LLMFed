@@ -12,7 +12,9 @@ from api_gateway.websocket_hub import (
 )
 from api_gateway.routes.metrics_routes import router as metrics_router
 from api_gateway.routes.core_routes import router as core_router
+from api_gateway.routes.mcp_routes import router as mcp_router
 from api_gateway.game_routes import router as game_router
+from api_gateway.web_app import serve_web_app, wants_page, web_page
 from api_gateway.logging_config import setup_logging, logging_middleware
 from api_gateway.error_handlers import register_error_handlers
 from slowapi.errors import RateLimitExceeded
@@ -207,7 +209,7 @@ async def add_security_headers(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-    response.headers["Content-Security-Policy"] = "default-src 'self'"
+    response.headers.setdefault("Content-Security-Policy", "default-src 'self'")
     return response
 
 
@@ -222,6 +224,7 @@ register_error_handlers(app)
 app.include_router(game_router)
 app.include_router(core_router)
 app.include_router(metrics_router)
+app.include_router(mcp_router)
 
 
 # ---------------------------------------------------------------------------
@@ -250,7 +253,12 @@ async def ws_world_feed(websocket: WebSocket, world_id: str, user: TokenData = D
 @app.get("/", summary="Root endpoint", tags=["health"])
 @limiter.limit("100/minute")
 def read_root(request: Request):
-    return {"message": "Welcome to the LLMFed API"}
+    page = web_page(request) if wants_page(request) else None
+    return page or {"message": "Welcome to the LLMFed API"}
+
+
+# Anything no route above answers: the built web app, when there is one
+serve_web_app(app)
 
 
 # ---------------------------------------------------------------------------

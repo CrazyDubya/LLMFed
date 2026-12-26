@@ -1,4 +1,4 @@
-"""Deals between player promoters: loans, trades and joint supershows, each needing both promoters' yes."""
+"""Deals between promotions: loans, trades and joint supershows, each needing both sides' yes."""
 
 from typing import Any, Callable, Dict, List, Literal, Optional
 
@@ -11,9 +11,9 @@ from agent_service.database import get_db_sync
 from api_gateway import websocket_hub
 from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import TokenData, get_current_user
-from game_service import promoter_deal_service as deals
+from game_service import ai_deal_service, promoter_deal_service as deals
 from game_service.world_service import get_federation
-from models.game_models import GameNarrativeLogDB, PlayerDB, PromoterDealDB, WorldDB
+from models.game_models import GameFederationDB, GameNarrativeLogDB, PlayerDB, PromoterDealDB, WorldDB
 
 router = APIRouter(prefix="/game", tags=["game-deals"])
 
@@ -118,7 +118,11 @@ def api_propose(federation_id: str, data: DealProposal, current_user: TokenData 
                 raise HTTPException(status_code=400, detail="A trade needs wrestlers.")
             deal = deals.propose_trade(db, world, federation_id, data.partner_federation_id,
                                        data.trade.give_wrestler_ids, data.trade.get_wrestler_ids, data.trade.cash)
+        # An AI promotion answers on the spot. What comes back is what now stands:
+        # the deal done, turned down, or their counter-offer waiting on the player.
+        deal = ai_deal_service.answer(db, world, deal, _logger(db, world))
     except ValueError as e:
+        db.rollback()
         raise HTTPException(status_code=409, detail=str(e)) from e
     return _done(db, deal, federation_id)
 
@@ -134,6 +138,9 @@ def api_accept(deal_id: str, current_user: TokenData = Depends(get_current_user)
     world = db.get(WorldDB, deal.world_id)
     try:
         deals.accept(db, deal, world, _logger(db, world))
+        proposer = db.get(GameFederationDB, deal.proposer_federation_id)
+        if ai_deal_service.is_ai(proposer):
+            ai_deal_service.warm(db, world, proposer, db.get(GameFederationDB, side))
     except ValueError as e:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(e)) from e

@@ -1,0 +1,1 @@
+- **More audibles on show night:** give a match more time (a good one gets better, a poor one drags, and everyone tires), send the doctor to ringside so nobody gets injured, run the segment after next first, or cut to anyone on your roster with a microphone. You still get three calls a night, and the main event stays last.
