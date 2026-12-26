@@ -21,12 +21,6 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import Depends, FastAPI, Request, WebSocket
-from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry import trace
-from redis import asyncio as aioredis
-from fastapi_cache.backends.redis import RedisBackend
-from fastapi_cache import FastAPICache
 import os
 import sys
 import logging
@@ -37,14 +31,6 @@ if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 from api_gateway.security import TokenData, WS_AUTH_SUBPROTOCOL, get_websocket_user, validate_production_config
-
-# Setup OpenTelemetry. Spans are printed to the console only when
-# LLMFED_TRACE_CONSOLE is on, so tests and normal runs stay quiet.
-provider = TracerProvider()
-if os.getenv("LLMFED_TRACE_CONSOLE", "").lower() in ("1", "true", "yes"):
-    provider.add_span_processor(BatchSpanProcessor(ConsoleSpanExporter()))
-trace.set_tracer_provider(provider)
-tracer = trace.get_tracer(__name__)
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -81,14 +67,6 @@ async def lifespan(app: FastAPI):
     from game_service import league_clock_watcher, notification_watcher
     league_clock_watcher.start()
     notification_watcher.start()
-
-    # Setup Redis Cache
-    redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
-    try:
-        redis = aioredis.from_url(redis_url, encoding="utf8", decode_responses=True)
-        FastAPICache.init(RedisBackend(redis), prefix="fastapi-cache")
-    except Exception as e:
-        logger.warning(f"Failed to connect to redis, caching disabled: {e}")
 
     logger.info("LLMFed API started")
     yield
