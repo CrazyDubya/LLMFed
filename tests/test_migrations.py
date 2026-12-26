@@ -282,3 +282,163 @@ def test_upgrade_master_database(tmp_path, revision):
             assert db.execute("SELECT id, win_streak FROM game_wrestlers ORDER BY id").fetchall() == [
                 ("active", 3), ("legacy", 0)
             ]
+
+
+LEGACY_V1_TABLES = ("reigns", "titles", "venues", "tier9_immutables", "card_revenue")
+PRE_V1_CLEANUP_REVISION = "c4e8a1d7b530"
+
+
+def _create_legacy_v1_tables(db_path: Path) -> None:
+    with sqlite3.connect(db_path) as db:
+        db.executescript(
+            """
+            CREATE TABLE titles (
+                title_id VARCHAR NOT NULL PRIMARY KEY,
+                federation_id VARCHAR NOT NULL REFERENCES federations(federation_id),
+                name VARCHAR NOT NULL,
+                tier VARCHAR NOT NULL,
+                prestige INTEGER,
+                created_at DATETIME,
+                updated_at DATETIME
+            );
+            CREATE TABLE reigns (
+                reign_id VARCHAR NOT NULL PRIMARY KEY,
+                title_id VARCHAR NOT NULL REFERENCES titles(title_id),
+                champion_id VARCHAR NOT NULL REFERENCES agents(agent_id),
+                start_date DATETIME NOT NULL,
+                end_date DATETIME,
+                end_reason VARCHAR,
+                created_at DATETIME
+            );
+            CREATE TABLE venues (
+                venue_id VARCHAR NOT NULL PRIMARY KEY,
+                federation_id VARCHAR NOT NULL REFERENCES federations(federation_id),
+                name VARCHAR NOT NULL,
+                location VARCHAR,
+                capacity INTEGER,
+                venue_type VARCHAR,
+                concessions_available BOOLEAN,
+                ppv_capable BOOLEAN,
+                created_at DATETIME,
+                updated_at DATETIME
+            );
+            CREATE TABLE tier9_immutables (
+                id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                federation_id VARCHAR NOT NULL REFERENCES federations(federation_id),
+                card_id VARCHAR NOT NULL,
+                card_date DATETIME NOT NULL,
+                card_name VARCHAR,
+                attendance INTEGER,
+                match_records_json JSON NOT NULL,
+                title_changes_json JSON NOT NULL,
+                recorded_at DATETIME
+            );
+            CREATE TABLE card_revenue (
+                id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                card_id VARCHAR NOT NULL,
+                federation_id VARCHAR NOT NULL REFERENCES federations(federation_id),
+                gate_revenue INTEGER,
+                ppv_revenue INTEGER,
+                concession_revenue INTEGER,
+                attendance INTEGER,
+                total_revenue INTEGER,
+                metadata_json JSON,
+                created_at DATETIME
+            );
+            """
+        )
+
+
+def test_drop_legacy_v1_tables_drops_empty_tables_and_is_idempotent(tmp_path):
+    db_path = tmp_path / "legacy_empty.db"
+    db_url = f"sqlite:///{db_path}"
+    alembic(db_url, "upgrade", PRE_V1_CLEANUP_REVISION)
+    _create_legacy_v1_tables(db_path)
+
+    alembic(db_url, "upgrade", "head")
+    assert_at_single_head(db_url, db_path)
+
+    with sqlite3.connect(db_path) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    for table_name in LEGACY_V1_TABLES:
+        assert table_name not in tables
+
+    # Downgrade is an explicit no-op and does not recreate retired v1 tables.
+    alembic(db_url, "downgrade", PRE_V1_CLEANUP_REVISION)
+    with sqlite3.connect(db_path) as db:
+        tables_after_downgrade = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    for table_name in LEGACY_V1_TABLES:
+        assert table_name not in tables_after_downgrade
+
+    # Re-upgrading when tables are absent is a safe no-op.
+    alembic(db_url, "upgrade", "head")
+    assert_at_single_head(db_url, db_path)
+
+
+def test_drop_legacy_v1_tables_preserves_non_empty_tables(tmp_path):
+    db_path = tmp_path / "legacy_populated.db"
+    db_url = f"sqlite:///{db_path}"
+    alembic(db_url, "upgrade", PRE_V1_CLEANUP_REVISION)
+    _create_legacy_v1_tables(db_path)
+
+    with sqlite3.connect(db_path) as db:
+        db.execute(
+            "INSERT INTO federations (federation_id, name, description, tier, owner_user_id) "
+            "VALUES ('f1', 'Fed One', 'Desc', 'indie', 'u1')"
+        )
+        db.execute(
+            "INSERT INTO agents (agent_id, user_id, name, role, gimmick_description, llm_config) "
+            "VALUES ('a1', 'u1', 'Champ', 'participant', 'Gimmick', '{}')"
+        )
+        db.execute(
+            "INSERT INTO venues (venue_id, federation_id, name) VALUES ('v1', 'f1', 'Garden')"
+        )
+        db.execute(
+            "INSERT INTO titles (title_id, federation_id, name, tier) VALUES ('t1', 'f1', 'World', 'main')"
+        )
+        db.execute(
+            "INSERT INTO reigns (reign_id, title_id, champion_id, start_date) "
+            "VALUES ('r1', 't1', 'a1', '2026-01-01 00:00:00')"
+        )
+
+    alembic(db_url, "upgrade", "head")
+    assert_at_single_head(db_url, db_path)
+
+    with sqlite3.connect(db_path) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert "venues" in tables
+        assert "titles" in tables
+        assert "reigns" in tables
+        assert "tier9_immutables" not in tables
+        assert "card_revenue" not in tables
+        assert db.execute("SELECT venue_id FROM venues").fetchall() == [("v1",)]
+        assert db.execute("SELECT title_id FROM titles").fetchall() == [("t1",)]
+        assert db.execute("SELECT reign_id FROM reigns").fetchall() == [("r1",)]
+
+
+def test_v1_tables_removed_from_metadata_with_zero_drift(tmp_path):
+    from alembic.autogenerate import compare_metadata
+    import models  # noqa: F401
+    from models.db_models import Base
+
+    for table_name in LEGACY_V1_TABLES:
+        assert table_name not in Base.metadata.tables
+
+    db_path = tmp_path / "drift_check.db"
+    db_url = f"sqlite:///{db_path}"
+    alembic(db_url, "upgrade", "head")
+
+    engine = create_engine(db_url)
+    try:
+        with engine.connect() as conn:
+            mc = MigrationContext.configure(conn)
+            diffs = compare_metadata(mc, Base.metadata)
+    finally:
+        engine.dispose()
+
+    v1_diffs = [
+        d for d in diffs
+        if any(table_name in str(d) for table_name in LEGACY_V1_TABLES)
+    ]
+    assert v1_diffs == []
+
