@@ -27,6 +27,10 @@ class DreamMatchRequest(BaseModel):
     entrants: List[DreamPick] = Field(default_factory=list, max_length=4)
 
 
+class SupercardRequest(BaseModel):
+    matches: List[DreamMatchRequest] = Field(max_length=dreams.CARD_MAX, description="Opener first, main event last")
+
+
 def _require_player(db: Session, user_id: str, world_id: str) -> None:
     try:
         get_player_for_user(db, user_id, world_id)
@@ -87,6 +91,27 @@ def api_run_dream_match(
     db.commit()
     db.refresh(row)
     return dreams.serialize(row)
+
+
+@router.post("/{world_id}/dream-supercards")
+def api_run_supercard(
+    world_id: str,
+    data: SupercardRequest,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """Run a whole card of dream matches: every result, the show rating and the crowd. Nothing in any world changes."""
+    _require_player(db, current_user.user_id, world_id)
+    try:
+        result = dreams.run_card(db, current_user.user_id, world_id, [m.model_dump() for m in data.matches])
+    except LookupError as e:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+    db.commit()
+    return result
 
 
 @router.get("/{world_id}/dream-matches/{dream_id}")

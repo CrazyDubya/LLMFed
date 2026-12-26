@@ -1,0 +1,1 @@
+- **Name rights.** A name a promotion gave or bought belongs to it. When that wrestler works somewhere else, the new promotion has two weeks to buy the name, or they start again under a new one and lose part of their following.

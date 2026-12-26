@@ -6,7 +6,8 @@ Four things live here, all on one ``FederationBusinessDB`` row per promotion:
   building, dearer seats bring more per head.
 * Production (lean, standard, lavish): a weekly cost against a small lift or
   dip in how every show is rated.
-* TV talks with an invented network: it makes an offer from the promotion's
+* TV talks with invented networks (two or three at once for a well-known promotion,
+  who can be played off against each other): each makes an offer from the promotion's
   prestige, momentum and recent ratings, the promoter accepts, counters (twice
   at most) or walks. A signed deal pays every Sunday for a year and has a
   ratings clause: three weekly shows under the floor and the network cuts
@@ -28,9 +29,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from game_service import llm_policy
+from game_service import content_pack_service, llm_policy
 from models.federation_models import FederationBusinessDB
 from models.game_models import GameFederationDB, ShowDB, WorldDB
+from models.ids import stable_key
 
 FEATURE = "business_exec"
 
@@ -56,6 +58,15 @@ MAX_COUNTERS = 2
 STRIKES_TO_CUT = 3
 CUT_SHARE = 0.2
 TALKS_COOLDOWN_DAYS = 28
+# Well-known promotions get more than one network at the table.
+SECOND_AND_THIRD_BIDDER = (30, 60)
+# The rating a network insists on, as a share of what the promotion draws lately.
+FLOORS = (
+    (0.70, "Patient about ratings"), (0.80, "Wants steady ratings"), (0.90, "Wants the ratings you have now to hold"),
+)
+MIN_RAISE = 1.03
+PATIENCE = 2
+FED_UP_CHANCE = 0.35
 
 MAX_SPONSORS = 2
 SPONSORS: Tuple[Dict[str, Any], ...] = (
@@ -107,16 +118,21 @@ def production_lift(db: Session, federation_id: Optional[str]) -> float:
 
 
 def set_levers(db: Session, fed: GameFederationDB, ticket_level: Optional[str],
-               production_level: Optional[str]) -> FederationBusinessDB:
+               production_level: Optional[str], medical_level: Optional[str] = None) -> FederationBusinessDB:
+    from game_service import medical_service
     if ticket_level is not None and ticket_level not in TICKET_LEVELS:
         raise ValueError(f"Ticket prices are {', '.join(TICKET_LEVELS)}.")
     if production_level is not None and production_level not in PRODUCTION_LEVELS:
         raise ValueError(f"Production is {', '.join(PRODUCTION_LEVELS)}.")
+    if medical_level is not None and medical_level not in medical_service.LEVELS:
+        raise ValueError(f"Medical staff is {', '.join(medical_service.LEVELS)}.")
     office = get_or_create(db, fed)
     if ticket_level is not None:
         office.ticket_level = ticket_level
     if production_level is not None:
         office.production_level = production_level
+    if medical_level is not None:
+        office.medical_level = medical_level
     return office
 
 
@@ -175,78 +191,154 @@ def open_talks(db: Session, world: WorldDB, fed: GameFederationDB) -> Federation
     if closed.get("status") == "walked" and world.current_tick < closed.get("cooldown_until", 0):
         raise ValueError("The networks need a few weeks before they'll talk again.")
     value = market_value(db, fed)
-    dice = _rng(fed.id, world.current_tick, "network")
-    network = dice.choice(NETWORKS)
-    offer = round(value * dice.uniform(0.8, 0.9), -2)
-    ceiling = round(value * dice.uniform(1.1, 1.2), -2)
-    line, from_ai = _exec_line(fed, network, offer)
-    office.tv_talks = {
-        "status": "open", "network": network, "offer": offer, "ceiling": ceiling, "value": value,
-        "round": 0, "exec_line": line, "exec_line_ai": from_ai, "opened_tick": world.current_tick,
-        "history": [f"{network} offered ${offer:,.0f} a week."],
-    }
+    dice = _rng(stable_key(fed.id), world.current_tick, "network")
+    prestige = fed.prestige if fed.prestige is not None else 50
+    count = 1 + sum(prestige >= bar for bar in SECOND_AND_THIRD_BIDDER)
+    bidders = []
+    for network in dice.sample(content_pack_service.networks(world, NETWORKS), count):
+        worth = value * dice.uniform(0.92, 1.08) if count > 1 else value
+        floor, wants = dice.choice(FLOORS) if count > 1 else FLOORS[1]
+        bidders.append({
+            "network": network, "offer": round(worth * dice.uniform(0.8, 0.9), -2),
+            "ceiling": round(worth * dice.uniform(1.1, 1.2), -2), "value": worth, "floor": floor, "wants": wants,
+            "round": 0, "out": False,
+        })
+    talks = {"status": "open", "bidders": bidders, "plays": 0, "opened_tick": world.current_tick,
+             "history": [f"{b['network']} offered ${b['offer']:,.0f} a week." for b in bidders]}
+    lead = _lead(talks)
+    line, from_ai = _exec_line(fed, lead["network"], lead["offer"])
+    talks.update(exec_line=line, exec_line_ai=from_ai, exec_network=lead["network"])
+    _save_talks(office, talks)
     return office
+
+
+def _bidders(talks: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Everyone at the table. Talks opened before networks bid against each other hold one."""
+    if talks.get("bidders"):
+        return [dict(b) for b in talks["bidders"]]
+    keys = ("network", "offer", "ceiling", "value", "round")
+    return [{**{k: talks[k] for k in keys if k in talks}, "floor": FLOORS[1][0], "wants": FLOORS[1][1], "out": False}]
+
+
+def _lead(talks: Dict[str, Any]) -> Dict[str, Any]:
+    """The best offer still on the table (or the best there was, once they've all gone)."""
+    bidders = _bidders(talks)
+    return max([b for b in bidders if not b["out"]] or bidders, key=lambda b: b["offer"])
+
+
+def _save_talks(office: FederationBusinessDB, talks: Dict[str, Any]) -> None:
+    lead = _lead(talks)
+    office.tv_talks = {**talks, "network": lead["network"], "offer": lead["offer"], "round": lead["round"]}
 
 
 def _talks(office: FederationBusinessDB) -> Dict[str, Any]:
     talks = office.tv_talks
     if not talks or talks.get("status") != "open":
         raise ValueError("No TV talks are open. Open talks with a network first.")
-    return dict(talks)
+    return {**talks, "bidders": _bidders(talks), "history": list(talks.get("history", []))}
 
 
-def counter(db: Session, world: WorldDB, fed: GameFederationDB, ask: float) -> FederationBusinessDB:
+def _pick(talks: Dict[str, Any], network: Optional[str]) -> Dict[str, Any]:
+    """The named network's seat at the table, or the best offer's."""
+    name = network or _lead(talks)["network"]
+    for bidder in talks["bidders"]:
+        if bidder["network"] == name and not bidder["out"]:
+            return bidder
+    raise ValueError(f"{name} isn't at the table any more.")
+
+
+def _close_if_empty(talks: Dict[str, Any], world: WorldDB) -> None:
+    if all(b["out"] for b in talks["bidders"]):
+        talks.update(status="walked", cooldown_until=world.current_tick + TALKS_COOLDOWN_DAYS)
+
+
+def counter(db: Session, world: WorldDB, fed: GameFederationDB, ask: float,
+            network: Optional[str] = None) -> FederationBusinessDB:
     office = get_or_create(db, fed)
     talks = _talks(office)
-    if ask <= talks["offer"]:
+    bidder = _pick(talks, network)
+    name = bidder["network"]
+    if ask <= bidder["offer"]:
         raise ValueError("Ask for more than the offer on the table, or accept it.")
-    history = list(talks["history"]) + [f"You asked for ${ask:,.0f}."]
-    if ask <= talks["value"]:
-        talks.update(offer=round(ask, -2), history=history + [f"{talks['network']} agreed to ${ask:,.0f}."])
-        office.tv_talks = talks
-        return _sign(db, office, world, fed)
-    if talks["round"] >= MAX_COUNTERS or ask > talks["ceiling"] * 1.25:
-        history.append(f"{talks['network']} walked away from the table.")
-        talks.update(status="walked", history=history, cooldown_until=world.current_tick + TALKS_COOLDOWN_DAYS)
-        office.tv_talks = talks
-        return office
-    meet = round(min(talks["ceiling"], (talks["offer"] + ask) / 2), -2)
-    talks.update(offer=max(meet, talks["offer"]), round=talks["round"] + 1,
-                 history=history + [f"{talks['network']} came back with ${max(meet, talks['offer']):,.0f}."])
-    office.tv_talks = talks
+    history = talks["history"]
+    history.append(f"You asked {name} for ${ask:,.0f}." if len(talks["bidders"]) > 1 else f"You asked for ${ask:,.0f}.")
+    if ask <= bidder["value"]:
+        bidder["offer"] = round(ask, -2)
+        history.append(f"{name} agreed to ${ask:,.0f}.")
+        return _sign(db, office, world, fed, talks, bidder)
+    if bidder["round"] >= MAX_COUNTERS or ask > bidder["ceiling"] * 1.25:
+        bidder["out"] = True
+        history.append(f"{name} walked away from the table.")
+        _close_if_empty(talks, world)
+    else:
+        bidder["offer"] = max(round(min(bidder["ceiling"], (bidder["offer"] + ask) / 2), -2), bidder["offer"])
+        bidder["round"] += 1
+        history.append(f"{name} came back with ${bidder['offer']:,.0f}.")
+    _save_talks(office, talks)
     return office
 
 
-def accept(db: Session, world: WorldDB, fed: GameFederationDB) -> FederationBusinessDB:
+def play_off(db: Session, world: WorldDB, fed: GameFederationDB) -> FederationBusinessDB:
+    """Tell the other networks what the best offer is. Each tops it or leaves.
+
+    The network in front puts up with it ``PATIENCE`` times. After that it may leave too.
+    """
     office = get_or_create(db, fed)
     talks = _talks(office)
-    talks["history"] = list(talks["history"]) + ["You accepted."]
-    office.tv_talks = talks
-    return _sign(db, office, world, fed)
+    at_table = [b for b in talks["bidders"] if not b["out"]]
+    if len(at_table) < 2:
+        raise ValueError("You need two networks at the table to play them off.")
+    talks["plays"] = plays = talks.get("plays", 0) + 1
+    dice = _rng(fed.id, talks.get("opened_tick"), "play", plays)
+    front = max(at_table, key=lambda b: b["offer"])
+    best, history = front["offer"], talks["history"]
+    history.append(f"You told the others about {front['network']}'s ${best:,.0f}.")
+    for bidder in at_table:
+        if bidder is front:
+            continue
+        if best * MIN_RAISE <= bidder["ceiling"]:
+            bidder["offer"] = best = round(min(bidder["ceiling"], best * dice.uniform(MIN_RAISE, 1.09)), -2)
+            history.append(f"{bidder['network']} went to ${best:,.0f}.")
+        else:
+            bidder["out"] = True
+            history.append(f"{bidder['network']} can't match that and is out.")
+    if plays > PATIENCE and dice.random() < FED_UP_CHANCE and any(not b["out"] for b in at_table if b is not front):
+        front["out"] = True
+        history.append(f"{front['network']} is tired of being shopped around and left.")
+    _save_talks(office, talks)
+    return office
+
+
+def accept(db: Session, world: WorldDB, fed: GameFederationDB, network: Optional[str] = None) -> FederationBusinessDB:
+    office = get_or_create(db, fed)
+    talks = _talks(office)
+    bidder = _pick(talks, network)
+    talks["history"].append(f"You accepted {bidder['network']}'s offer." if len(talks["bidders"]) > 1 else "You accepted.")
+    return _sign(db, office, world, fed, talks, bidder)
 
 
 def walk(db: Session, world: WorldDB, fed: GameFederationDB) -> FederationBusinessDB:
     office = get_or_create(db, fed)
     talks = _talks(office)
-    talks.update(status="walked", cooldown_until=world.current_tick + TALKS_COOLDOWN_DAYS,
-                 history=list(talks["history"]) + ["You walked away."])
-    office.tv_talks = talks
+    talks["history"].append("You walked away.")
+    talks.update(status="walked", cooldown_until=world.current_tick + TALKS_COOLDOWN_DAYS)
+    _save_talks(office, talks)
     return office
 
 
-def _sign(db: Session, office: FederationBusinessDB, world: WorldDB, fed: GameFederationDB) -> FederationBusinessDB:
-    talks = dict(office.tv_talks)
-    # The floor sits a fifth under the ratings the promotion has been drawing lately.
+def _sign(db: Session, office: FederationBusinessDB, world: WorldDB, fed: GameFederationDB,
+          talks: Dict[str, Any], bidder: Dict[str, Any]) -> FederationBusinessDB:
+    # The floor sits under the ratings the promotion has been drawing lately: how far is the network's call.
     recent = _avg([s.tv_rating for s in _recent_weekly_shows(db, fed.id)])
     expected = recent if recent is not None else (fed.prestige or 50) / 35.0
     office.tv_contract = {
-        "network": talks["network"], "weekly_fee": talks["offer"], "signed_tick": world.current_tick,
-        "until_tick": world.current_tick + CONTRACT_DAYS, "min_rating": round(max(0.5, expected * 0.8), 1),
+        "network": bidder["network"], "weekly_fee": bidder["offer"], "signed_tick": world.current_tick,
+        "until_tick": world.current_tick + CONTRACT_DAYS, "min_rating": round(max(0.5, expected * bidder["floor"]), 1),
         "strikes": 0, "checked_show_ids": [s.id for s in _recent_weekly_shows(db, fed.id, limit=7)],
     }
     talks["status"] = "signed"
-    office.tv_talks = talks
-    fed.tv_deal_value = talks["offer"]
+    office.tv_talks = {**talks, "network": bidder["network"], "offer": bidder["offer"], "round": bidder["round"]}
+    fed.tv_deal_value = bidder["offer"]
     return office
 
 
@@ -275,10 +367,10 @@ def offer_sponsor(db: Session, world: WorldDB, fed: GameFederationDB) -> Optiona
         return None
     taken = {s["name"] for s in sponsors if s.get("status") in ("signed", "offered")}
     left_recently = {s["name"] for s in sponsors if s.get("status") == "left"}
-    choices = [s for s in SPONSORS if s["name"] not in taken and s["name"] not in left_recently]
+    choices = [s for s in content_pack_service.sponsors(world, SPONSORS) if s["name"] not in taken and s["name"] not in left_recently]
     if not choices:
         return None
-    pick = _rng(fed.id, world.current_tick, "sponsor").choice(choices)
+    pick = _rng(stable_key(fed.id), world.current_tick, "sponsor").choice(choices)
     offer = {
         "id": f"sp-{world.current_tick}-{len(sponsors)}", "name": pick["name"], "kind": pick["kind"],
         "condition": pick["condition"], "min_rating": pick.get("min_rating"),
@@ -418,9 +510,17 @@ def settle_week(db: Session, world: WorldDB, fed: GameFederationDB, *, salaries:
     office.sponsors = sponsors
     sponsor_money = sum(s["weekly"] for s in _signed(office))
     production = PRODUCTION_LEVELS[office.production_level]["weekly"]
-    tv = float(fed.tv_deal_value or 0)
+    from game_service import medical_service
+    medical = medical_service.weekly_cost(office)
+    healed = medical_service.treat(db, fed, office, world.current_game_date)
+    if healed:
+        lines.append(f"Medical staff brought {len(healed)} injured wrestler(s) back sooner.")
+    from game_service import business_cycle_service
+    tv = round(float(fed.tv_deal_value or 0) * business_cycle_service.multiplier(world, world.current_game_date), 2)
     income = {"tv": tv, "shows": round(shows_net, 2), "sponsors": sponsor_money}
     costs = {"salaries": round(salaries, 2), "operations": round(operations, 2), "production": production}
+    if medical:
+        costs["medical"] = medical
     office.last_week = {
         "date": world.current_game_date, "income": income, "costs": costs,
         "net": round(sum(income.values()) - sum(costs.values()), 2), "notes": lines,
@@ -432,7 +532,10 @@ def settle_week(db: Session, world: WorldDB, fed: GameFederationDB, *, salaries:
     if notify:
         for line in lines:
             notify(line)
-    return {"income": sponsor_money, "expense": production}
+    out = {"income": sponsor_money, "expense": production + medical}
+    if medical:
+        out["medical"] = medical
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -440,12 +543,23 @@ def settle_week(db: Session, world: WorldDB, fed: GameFederationDB, *, salaries:
 # ---------------------------------------------------------------------------
 
 def serialize(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
+    from game_service import business_cycle_service, medical_service
     office = get_or_create(db, fed)
+    shows = _recent_weekly_shows(db, fed.id)
     talks = office.tv_talks
     talks_view = None
     if talks:
-        talks_view = {k: talks[k] for k in ("status", "network", "offer", "round", "exec_line", "history")
+        talks_view = {k: talks[k] for k in ("status", "network", "offer", "round", "exec_line", "exec_network", "history")
                       if k in talks}
+        at_table = [b for b in _bidders(talks) if not b["out"]]
+        recent = _avg([s.tv_rating for s in shows])
+        expected = recent if recent is not None else (fed.prestige or 50) / 35.0
+        talks_view["bidders"] = [
+            {"network": b["network"], "offer": b["offer"], "out": b["out"], "wants": b["wants"],
+             "min_rating": round(max(0.5, expected * b["floor"]), 1), "counters_left": max(0, MAX_COUNTERS - b["round"])}
+            for b in sorted(_bidders(talks), key=lambda b: (b["out"], -b["offer"]))]
+        talks_view["can_play_off"] = talks.get("status") == "open" and len(at_table) > 1
+        talks_view["patience"] = max(0, PATIENCE - talks.get("plays", 0))
         talks_view["counters_left"] = max(0, MAX_COUNTERS - talks.get("round", 0))
         if talks.get("status") == "walked":
             talks_view["days_until_new_talks"] = max(0, talks.get("cooldown_until", 0) - world.current_tick)
@@ -455,12 +569,14 @@ def serialize(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, A
         contract_view = {k: contract[k] for k in ("network", "weekly_fee", "min_rating", "strikes")}
         contract_view["days_left"] = max(0, contract["until_tick"] - world.current_tick)
         contract_view["strikes_to_cut"] = STRIKES_TO_CUT
-    shows = _recent_weekly_shows(db, fed.id)
     return {
         "federation_id": fed.id,
         "budget": round(fed.budget or 0, 2),
         "ticket_level": office.ticket_level,
         "production_level": office.production_level,
+        "medical_level": medical_service.level_of(office),
+        "business_cycle": business_cycle_service.describe(world, world.current_game_date),
+        "medical_levels": medical_service.LEVELS,
         "ticket_levels": TICKET_LEVELS,
         "production_levels": PRODUCTION_LEVELS,
         "tv_contract": contract_view,

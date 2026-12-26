@@ -13,7 +13,7 @@ Two switches decide whether an LLM call happens:
       }
 
   ``key_moments`` covers the few calls that matter most per show (promos,
-  storyline booking, match finishes, narratives, commentary, fan reviews);
+  storyline booking, match finishes, commentary, fan reviews);
   ``full`` adds the high-volume ones (daily character agency, social posts,
   memory). ``overrides`` force a single feature on or off.
 
@@ -52,7 +52,6 @@ KEY_MOMENT_FEATURES = frozenset({
     "world_builder",
     "storyline_booker",
     "match_finish",
-    "match_narrative",
     "commentary",
     "fan_review",
     "backstage_talk",
@@ -85,8 +84,18 @@ def env_enabled() -> bool:
 DEFAULT_DAILY_BUDGET_USD = 1.0
 
 
+# Saving some of the day's budget for the shows that matter most. With one of
+# them in the next BIG_NIGHT_DAYS game days, everything else stops short of the
+# held share; the big night itself may spend it.
+BIG_NIGHTS = ("yours", "all", "none")  # pay-per-views of promotions people run, every pay-per-view, or no saving
+DEFAULT_BIG_NIGHT_SHARE = 0.3
+MAX_BIG_NIGHT_SHARE = 0.8
+BIG_NIGHT_DAYS = 7
+
+
 def default_settings() -> Dict[str, Any]:
-    return {"mode": "off", "daily_budget_usd": DEFAULT_DAILY_BUDGET_USD, "overrides": {}}
+    return {"mode": "off", "daily_budget_usd": DEFAULT_DAILY_BUDGET_USD, "overrides": {},
+            "big_nights": "yours", "big_night_share": DEFAULT_BIG_NIGHT_SHARE}
 
 
 def normalize_settings(raw: Any) -> Dict[str, Any]:
@@ -115,6 +124,13 @@ def normalize_settings(raw: Any) -> Dict[str, Any]:
         settings["overrides"] = {
             k: bool(v) for k, v in overrides.items() if k in FEATURES
         }
+    if raw.get("big_nights") in BIG_NIGHTS:
+        settings["big_nights"] = raw["big_nights"]
+    try:
+        share = float(raw.get("big_night_share", DEFAULT_BIG_NIGHT_SHARE))
+        settings["big_night_share"] = round(max(0.0, min(MAX_BIG_NIGHT_SHARE, share)), 2)
+    except (TypeError, ValueError):
+        pass
     return settings
 
 
@@ -170,6 +186,15 @@ class _Scope:
     budget_hit: bool = False
     # Whether moves an outside AI promoter (a bot seat) makes may use this world's AI.
     bots_allowed: bool = False
+    # Dollars of today's budget kept for a big night, and whether that night is on now.
+    held: float = 0.0
+    big_night: bool = False
+
+    @property
+    def budget(self) -> Optional[float]:
+        """What may be spent right now: the daily budget, less what's held for a big night."""
+        cap = self.settings.get("daily_budget_usd")
+        return cap if cap is None or self.big_night else max(0.0, cap - self.held)
 
     @property
     def spent_today(self) -> float:
@@ -257,7 +282,7 @@ def within_budget() -> bool:
     scope = _current.get()
     if scope is None:
         return True
-    budget = scope.settings.get("daily_budget_usd")
+    budget = scope.budget
     if budget is not None and scope.spent_today >= budget:
         if not scope.budget_hit:
             scope.budget_hit = True
@@ -302,7 +327,7 @@ def _guard_spend(worst_case_usd: float) -> None:
     scope = _current.get()
     if scope is None:
         return
-    budget = scope.settings.get("daily_budget_usd")
+    budget = scope.budget
     if budget is None:
         return
     if scope.spent_today + max(0.0, float(worst_case_usd or 0.0)) > budget:
@@ -315,8 +340,8 @@ def _guard_spend(worst_case_usd: float) -> None:
                 "the next call could cost up to $%.4f); using templates",
                 scope.world_id, scope.spent_today, budget, worst_case_usd,
             )
-        pending = scope.pending
-        pending["refused_calls"] = pending.get("refused_calls", 0) + 1
+        if scope.big_night or not scope.held:  # held money isn't gone, so the day isn't over
+            scope.pending["refused_calls"] = scope.pending.get("refused_calls", 0) + 1
         raise BudgetExceededError(
             f"World {scope.world_id}: a call costing up to ${worst_case_usd:.4f} "
             f"would pass the daily budget (${scope.spent_today:.4f} of ${budget:.4f} spent)"
@@ -392,6 +417,59 @@ def _flush(db, scope: _Scope) -> None:
     scope.pending = _empty_day()
 
 
+def next_big_night(db, world, settings: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, str]]:
+    """The next show worth saving for, if one is close: its name and date."""
+    from datetime import date, timedelta
+
+    from models.game_models import GameFederationDB, PPVEventDB, ShowDB
+    settings = settings or get_settings(world)
+    today = getattr(world, "current_game_date", None)
+    if settings["big_nights"] == "none" or not today:
+        return None
+    until = (date.fromisoformat(today[:10]) + timedelta(days=BIG_NIGHT_DAYS)).isoformat()
+    query = db.query(PPVEventDB.name, PPVEventDB.scheduled_date).join(
+        GameFederationDB, GameFederationDB.id == PPVEventDB.federation_id,
+    ).outerjoin(ShowDB, ShowDB.id == PPVEventDB.show_id).filter(
+        PPVEventDB.world_id == world.id, PPVEventDB.scheduled_date >= today, PPVEventDB.scheduled_date <= until,
+        (ShowDB.id.is_(None)) | (ShowDB.is_completed.isnot(True) & ShowDB.is_canceled.isnot(True)),
+    )
+    if settings["big_nights"] == "yours":
+        query = query.filter(GameFederationDB.is_npc.is_(False))
+    row = query.order_by(PPVEventDB.scheduled_date, PPVEventDB.name).first()
+    return {"name": row[0], "date": row[1]} if row else None
+
+
+def _held(db, world, settings: Dict[str, Any]) -> float:
+    budget, share = settings.get("daily_budget_usd"), settings["big_night_share"]
+    if not budget or not share or settings["mode"] == "off" or next_big_night(db, world, settings) is None:
+        return 0.0
+    return budget * share
+
+
+def new_day(db, world) -> None:
+    """A game day begins inside the current scope: look again at what to save for."""
+    scope = _current.get()
+    if scope is not None and scope.world_id == world.id:
+        scope.held = _held(db, world, scope.settings)
+
+
+@contextmanager
+def show_time(db, world, show) -> Iterator[None]:
+    """Run a show. On a big night the held share of the budget may be spent."""
+    scope = _current.get()
+    if scope is None or not scope.held or show.show_type != "ppv":
+        yield
+        return
+    from models.game_models import GameFederationDB
+    fed = db.get(GameFederationDB, show.federation_id)
+    before = scope.big_night
+    scope.big_night = before or scope.settings["big_nights"] == "all" or (fed is not None and not fed.is_npc)
+    try:
+        yield
+    finally:
+        scope.big_night = before
+
+
 @contextmanager
 def world_scope(db, world) -> Iterator[None]:
     """Apply ``world``'s LLM settings to everything run inside the block.
@@ -409,6 +487,7 @@ def world_scope(db, world) -> Iterator[None]:
     spent = float((usage.get(date) or {}).get("cost_usd", 0.0))
     scope = _Scope(world_id=world.id, settings=get_settings(world), date=date, spent_before=spent,
                    bots_allowed=bool((getattr(world, "world_config", None) or {}).get("bots_use_world_ai")))
+    scope.held = _held(db, world, scope.settings)
     token = _current.set(scope)
     try:
         yield
@@ -514,6 +593,7 @@ def usage_report(db, world, days: int = 7) -> Dict[str, Any]:
     # little for another call, so the day is on templates.
     stopped_short = int(today_entry.get("refused_calls", 0)) > 0
     reached = budget is not None and (spent >= budget or stopped_short)
+    held = _held(db, world, settings)
     status = provider_status()
     active = settings["mode"] != "off" and status["available"]
     return {
@@ -530,6 +610,9 @@ def usage_report(db, world, days: int = 7) -> Dict[str, Any]:
             "budget_usd": budget,
             "remaining_usd": None if budget is None else round(max(0.0, budget - spent), 6),
             "budget_reached": reached,
+            # Kept back for the next big show, and which show that is.
+            "held_usd": round(held, 6),
+            "big_night": next_big_night(db, world, settings) if held else None,
             "refused_calls": int(today_entry.get("refused_calls", 0)),
             "by_feature": today_entry.get("by_feature", {}),
             # Calls to a model the price table doesn't know, charged at the
