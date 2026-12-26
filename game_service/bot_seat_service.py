@@ -211,7 +211,7 @@ _FEDERATION_MOVES: tuple = (
     ({"POST"}, rf"franchise/(orders|decisions/{_ID}/answer)"),
     ({"DELETE"}, rf"franchise/orders/{_ID}"),
     ({"POST"}, r"owner-targets/argue|show-scouts|contest(/save)?|crowdfund(/quote)?|festival/booth"),
-    ({"PUT"}, r"kayfabe|persona|cup|ring|rookie-draft"),
+    ({"PUT"}, r"kayfabe|persona|cup|ring|rookie-draft|commentary-team"),
     ({"POST"}, r"pacts"),
     ({"PUT", "DELETE"}, rf"pacts/{_ID}|sealed-bids/{_ID}"),
     ({"POST"}, rf"road-agents|second-careers/{_ID}|festival/shows/{_ID}"),
@@ -239,7 +239,8 @@ _OWN_THING_MOVES: tuple = (
     ({"POST"}, rf"managers/{_ID}/promo"),
     ({"PUT", "DELETE"}, rf"wrestlers/{_ID}/follow"),
     ({"POST"}, rf"life-events/{_ID}/respond|matches/{_ID}/booth|shows/{_ID}/commission/licence"),
-    ({"PUT"}, rf"wrestlers/{_ID}/moves|matches/{_ID}/my-stars|shows/{_ID}/(benefit|commission|matches/{_ID}/road-agent)"),
+    ({"PUT"}, rf"wrestlers/{_ID}/(moves|persona)|matches/{_ID}/my-stars|shows/{_ID}/(benefit|commission|matches/{_ID}/road-agent)"),
+    ({"PATCH"}, rf"wrestlers/{_ID}/career/memories/{_ID}"),
     ({"DELETE"}, rf"shows/{_ID}/benefit"),
 )
 

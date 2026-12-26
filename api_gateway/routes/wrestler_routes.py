@@ -1,9 +1,9 @@
 """Wrestler routes: wrestler details, wrestler stats, wrestler stable/manager info."""
 
 import logging
-from typing import List
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
@@ -13,17 +13,43 @@ from models.game_schemas import (
 )
 from models.game_models import (
     ContractDB, ChampionshipDB, StorylineDB, StorylineParticipantDB, LIVE_STORYLINE_STATUSES,
-    GameWrestlerDB, PlayerDB, WrestlerGoalDB,
+    GameWrestlerDB, GimmickHistoryDB, PlayerDB, WrestlerBackstoryDB, WrestlerGoalDB,
 )
 from game_service.world_service import (
     get_world_wrestlers, get_wrestler_with_stats,
 )
 from game_service import intent_service, manager_service, memory_prompt, memory_service, stable_service
+from game_service.ticker_query_helpers import get_active_gimmick
 from models.memory_models import MEMORY_TIER_MONTH, MEMORY_TIER_YEAR
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/game", tags=["game-wrestler"])
+
+ALLOWED_VOCABULARIES = ("simple", "elaborate", "street", "academic", "minimal")
+ALLOWED_CADENCES = (
+    "rapid_fire", "slow_burn", "staccato", "conversational",
+    "emotional", "precise", "hypnotic", "measured", "rallying",
+)
+ALLOWED_PROMO_TEMPOS = (
+    "aggressive", "methodical", "erratic", "cool",
+    "menacing", "building", "controlled", "sparse", "dignified",
+)
+ALLOWED_SPEECH_PATTERNS = (
+    "third_person", "yelling", "whispering", "monotone",
+    "growling", "short_sentences", "passionate", "rising_intensity",
+    "condescending", "technical_references", "whisper", "one_liners",
+    "preaching", "self_deprecating", "pop_culture", "profane",
+    "honest", "respectful", "tradition_invoking", "inclusive",
+    "motivational", "excited", "cavalier",
+)
+MAX_CATCHPHRASES = 5
+MAX_CATCHPHRASE_CHARS = 80
+MAX_SPEECH_PATTERNS = 5
+MAX_MOTIVATION_CHARS = 50
+MAX_PRE_CAREER_CHARS = 100
+MAX_ORIGIN_STORY_CHARS = 500
+MAX_FAMILY_SITUATION_CHARS = 50
 
 
 class WrestlerGoalResponse(BaseModel):
@@ -32,6 +58,161 @@ class WrestlerGoalResponse(BaseModel):
     progress: int
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class VoiceStyleUpdate(BaseModel):
+    vocabulary: Optional[str] = None
+    cadence: Optional[str] = None
+    promo_tempo: Optional[str] = None
+    speech_patterns: Optional[List[str]] = None
+    catchphrases: Optional[List[str]] = None
+
+    @field_validator("vocabulary")
+    @classmethod
+    def _validate_vocabulary(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v == "":
+            return None
+        if v not in ALLOWED_VOCABULARIES:
+            raise ValueError(f"vocabulary must be one of {', '.join(ALLOWED_VOCABULARIES)}")
+        return v
+
+    @field_validator("cadence")
+    @classmethod
+    def _validate_cadence(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v == "":
+            return None
+        if v not in ALLOWED_CADENCES:
+            raise ValueError(f"cadence must be one of {', '.join(ALLOWED_CADENCES)}")
+        return v
+
+    @field_validator("promo_tempo")
+    @classmethod
+    def _validate_promo_tempo(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v == "":
+            return None
+        if v not in ALLOWED_PROMO_TEMPOS:
+            raise ValueError(f"promo_tempo must be one of {', '.join(ALLOWED_PROMO_TEMPOS)}")
+        return v
+
+    @field_validator("speech_patterns")
+    @classmethod
+    def _validate_speech_patterns(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+        if v is None:
+            return None
+        if len(v) > MAX_SPEECH_PATTERNS:
+            raise ValueError(f"At most {MAX_SPEECH_PATTERNS} speech patterns are allowed")
+        deduped: List[str] = []
+        for item in v:
+            if item not in ALLOWED_SPEECH_PATTERNS:
+                raise ValueError(f"Invalid speech pattern: {item}")
+            if item not in deduped:
+                deduped.append(item)
+        return deduped
+
+    @field_validator("catchphrases")
+    @classmethod
+    def _validate_catchphrases(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+        if v is None:
+            return None
+        cleaned: List[str] = []
+        for raw in v:
+            text = " ".join((raw or "").split())
+            if not text:
+                continue
+            if len(text) > MAX_CATCHPHRASE_CHARS:
+                raise ValueError(f"Each catchphrase must be at most {MAX_CATCHPHRASE_CHARS} characters")
+            if text not in cleaned:
+                cleaned.append(text)
+        if len(cleaned) > MAX_CATCHPHRASES:
+            raise ValueError(f"At most {MAX_CATCHPHRASES} catchphrases are allowed")
+        return cleaned
+
+
+class BackstoryUpdate(BaseModel):
+    wrestling_motivation: Optional[str] = Field(default=None, max_length=MAX_MOTIVATION_CHARS)
+    pre_wrestling_career: Optional[str] = Field(default=None, max_length=MAX_PRE_CAREER_CHARS)
+    origin_story: Optional[str] = Field(default=None, max_length=MAX_ORIGIN_STORY_CHARS)
+    family_situation: Optional[str] = Field(default=None, max_length=MAX_FAMILY_SITUATION_CHARS)
+
+    @field_validator("wrestling_motivation", "pre_wrestling_career", "origin_story", "family_situation")
+    @classmethod
+    def _clean_text(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = " ".join(v.split())
+        return cleaned or None
+
+
+class WrestlerPersonaUpdate(BaseModel):
+    voice_style: Optional[VoiceStyleUpdate] = None
+    backstory: Optional[BackstoryUpdate] = None
+
+
+class MemorySummaryUpdate(BaseModel):
+    summary: str = Field(..., min_length=1, max_length=memory_service.MAX_SUMMARY_CHARS)
+
+    @field_validator("summary")
+    @classmethod
+    def _clean_summary(cls, v: str) -> str:
+        cleaned = " ".join((v or "").split())
+        if not cleaned:
+            raise ValueError("Memory summary cannot be empty")
+        return cleaned
+
+
+def _require_wrestler_creative_access(
+    db: Session,
+    current_user: TokenData,
+    wrestler_id: str,
+    forbidden_detail: str = "You can only edit your own wrestler or wrestlers in your federation",
+) -> GameWrestlerDB:
+    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    if wrestler is None:
+        raise HTTPException(status_code=404, detail="Wrestler not found")
+    if current_user.role == "admin":
+        return wrestler
+    player = db.query(PlayerDB).filter(
+        PlayerDB.user_id == current_user.user_id,
+        PlayerDB.world_id == wrestler.world_id,
+        PlayerDB.is_active.is_(True),
+    ).first()
+    allowed = player is not None and player.wrestler_id == wrestler_id
+    if not allowed and player is not None and player.federation_id:
+        allowed = intent_service.active_federation_id(db, wrestler.world_id, wrestler_id) == player.federation_id
+    if not allowed:
+        raise HTTPException(status_code=403, detail=forbidden_detail)
+    return wrestler
+
+
+def _serialize_persona(
+    wrestler: GameWrestlerDB,
+    gimmick: Optional[GimmickHistoryDB],
+    backstory: Optional[WrestlerBackstoryDB],
+) -> Dict[str, Any]:
+    vs = dict(gimmick.voice_style or {}) if gimmick else {}
+    return {
+        "wrestler_id": wrestler.id,
+        "name": wrestler.name,
+        "voice_style": {
+            "vocabulary": vs.get("vocabulary") or "",
+            "cadence": vs.get("cadence") or "",
+            "promo_tempo": vs.get("promo_tempo") or "",
+            "speech_patterns": list(vs.get("speech_patterns") or []),
+            "catchphrases": list(vs.get("catchphrases") or []),
+        },
+        "backstory": {
+            "wrestling_motivation": (backstory.wrestling_motivation or "") if backstory else "",
+            "pre_wrestling_career": (backstory.pre_wrestling_career or "") if backstory else "",
+            "origin_story": (backstory.origin_story or "") if backstory else "",
+            "family_situation": (backstory.family_situation or "") if backstory else "",
+        },
+        "options": {
+            "vocabularies": list(ALLOWED_VOCABULARIES),
+            "cadences": list(ALLOWED_CADENCES),
+            "promo_tempos": list(ALLOWED_PROMO_TEMPOS),
+            "speech_patterns": list(ALLOWED_SPEECH_PATTERNS),
+        },
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -127,17 +308,10 @@ def api_get_wrestler_career(
     For that wrestler's player, their promoter, or an admin: these are the
     wrestler's own memories.
     """
-    wrestler = db.get(GameWrestlerDB, wrestler_id)
-    if wrestler is None:
-        raise HTTPException(status_code=404, detail="Wrestler not found")
-    player = db.query(PlayerDB).filter(
-        PlayerDB.user_id == current_user.user_id, PlayerDB.world_id == wrestler.world_id,
-    ).first()
-    allowed = current_user.role == "admin" or (player is not None and player.wrestler_id == wrestler_id)
-    if not allowed and player is not None and player.federation_id:
-        allowed = intent_service.active_federation_id(db, wrestler.world_id, wrestler_id) == player.federation_id
-    if not allowed:
-        raise HTTPException(status_code=403, detail="You can only see your own wrestler's career")
+    wrestler = _require_wrestler_creative_access(
+        db, current_user, wrestler_id,
+        forbidden_detail="You can only see your own wrestler's career",
+    )
 
     years = memory_service.memories_for(db, wrestler_id, tier=MEMORY_TIER_YEAR)
     months = memory_service.memories_for(db, wrestler_id, tier=MEMORY_TIER_MONTH, limit=12)
@@ -148,6 +322,106 @@ def api_get_wrestler_career(
         "years": [memory_service.serialize(m) for m in years],
         "months": [memory_service.serialize(m) for m in months],
     }
+
+
+@router.patch("/wrestlers/{wrestler_id}/career/memories/{memory_id}")
+def api_update_wrestler_memory(
+    wrestler_id: str,
+    memory_id: str,
+    data: MemorySummaryUpdate,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """Edit one of a wrestler's monthly or yearly career memories and mark it player-edited."""
+    _require_wrestler_creative_access(db, current_user, wrestler_id)
+    try:
+        row = memory_service.update_memory_summary(db, wrestler_id, memory_id, data.summary)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    db.commit()
+    return memory_service.serialize(row)
+
+
+@router.get("/wrestlers/{wrestler_id}/persona")
+def api_get_wrestler_persona(
+    wrestler_id: str,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """Get a wrestler's editable voice style and backstory fields."""
+    wrestler = _require_wrestler_creative_access(db, current_user, wrestler_id)
+    gimmick = get_active_gimmick(db, wrestler_id)
+    backstory = db.query(WrestlerBackstoryDB).filter(
+        WrestlerBackstoryDB.wrestler_id == wrestler_id,
+    ).first()
+    return _serialize_persona(wrestler, gimmick, backstory)
+
+
+@router.put("/wrestlers/{wrestler_id}/persona")
+def api_update_wrestler_persona(
+    wrestler_id: str,
+    data: WrestlerPersonaUpdate,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db_sync),
+) -> Dict[str, Any]:
+    """Update a wrestler's active gimmick voice style and/or backstory fields."""
+    wrestler = _require_wrestler_creative_access(db, current_user, wrestler_id)
+    gimmick = get_active_gimmick(db, wrestler_id)
+    backstory = db.query(WrestlerBackstoryDB).filter(
+        WrestlerBackstoryDB.wrestler_id == wrestler_id,
+    ).first()
+
+    if data.voice_style is not None:
+        if gimmick is None:
+            gimmick = GimmickHistoryDB(
+                wrestler_id=wrestler.id,
+                gimmick_name=wrestler.name,
+                alignment=wrestler.alignment or "face",
+                voice_style={},
+                is_active=True,
+            )
+            db.add(gimmick)
+        updated_vs = dict(gimmick.voice_style or {})
+        vs_fields = data.voice_style.model_fields_set
+        if "vocabulary" in vs_fields:
+            if data.voice_style.vocabulary is None:
+                updated_vs.pop("vocabulary", None)
+            else:
+                updated_vs["vocabulary"] = data.voice_style.vocabulary
+        if "cadence" in vs_fields:
+            if data.voice_style.cadence is None:
+                updated_vs.pop("cadence", None)
+            else:
+                updated_vs["cadence"] = data.voice_style.cadence
+        if "promo_tempo" in vs_fields:
+            if data.voice_style.promo_tempo is None:
+                updated_vs.pop("promo_tempo", None)
+            else:
+                updated_vs["promo_tempo"] = data.voice_style.promo_tempo
+        if "speech_patterns" in vs_fields:
+            updated_vs["speech_patterns"] = list(data.voice_style.speech_patterns or [])
+        if "catchphrases" in vs_fields:
+            updated_vs["catchphrases"] = list(data.voice_style.catchphrases or [])
+        gimmick.voice_style = updated_vs
+
+    if data.backstory is not None:
+        if backstory is None:
+            backstory = WrestlerBackstoryDB(wrestler_id=wrestler.id)
+            db.add(backstory)
+        bs_fields = data.backstory.model_fields_set
+        if "wrestling_motivation" in bs_fields:
+            backstory.wrestling_motivation = data.backstory.wrestling_motivation
+        if "pre_wrestling_career" in bs_fields:
+            backstory.pre_wrestling_career = data.backstory.pre_wrestling_career
+        if "origin_story" in bs_fields:
+            backstory.origin_story = data.backstory.origin_story
+        if "family_situation" in bs_fields:
+            backstory.family_situation = data.backstory.family_situation
+
+    db.commit()
+    return _serialize_persona(wrestler, gimmick, backstory)
 
 
 @router.get("/wrestlers/{wrestler_id}/manager")

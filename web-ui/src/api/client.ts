@@ -1615,6 +1615,7 @@ export interface WrestlerPage {
   second_career?: { job: string; federation: string; since: string } | null;
   hometown: string | null;
   federation: string | null;
+  federation_id?: string | null;
   is_injured: boolean;
   finisher: string | null;
   signatures?: string[];
@@ -2338,7 +2339,53 @@ export interface CareerMemory {
   period_end: string;
   summary: string;
   salient: Record<string, unknown>;
-  source: 'template' | 'llm';
+  source: 'template' | 'llm' | 'player';
+}
+
+export interface WrestlerVoiceStyle {
+  vocabulary: string;
+  cadence: string;
+  promo_tempo: string;
+  speech_patterns: string[];
+  catchphrases: string[];
+}
+
+export interface WrestlerBackstory {
+  wrestling_motivation: string;
+  pre_wrestling_career: string;
+  origin_story: string;
+  family_situation: string;
+}
+
+export interface WrestlerPersona {
+  wrestler_id: string;
+  name: string;
+  voice_style: WrestlerVoiceStyle;
+  backstory: WrestlerBackstory;
+  options: {
+    vocabularies: string[];
+    cadences: string[];
+    promo_tempos: string[];
+    speech_patterns: string[];
+  };
+}
+
+export interface WrestlerPersonaUpdate {
+  voice_style?: Partial<WrestlerVoiceStyle>;
+  backstory?: Partial<WrestlerBackstory>;
+}
+
+export interface CommentaryTeam {
+  pbp: { name: string; style: 'measured' | 'excitable' | 'old-school' };
+  color: { name: string; style: 'analytical' | 'bombastic' | 'dry'; lean: 'heel' | 'face' };
+}
+
+export interface CommentaryTeamResponse {
+  federation_id: string;
+  team: CommentaryTeam;
+  pbp_styles: string[];
+  color_styles: string[];
+  leans: string[];
 }
 
 export interface CareerSoFar {
@@ -3959,6 +4006,33 @@ export const api = {
 
   getWrestlerCareer: (wrestlerId: string, signal?: AbortSignal) =>
     request<CareerSoFar>(`/wrestlers/${encodeURIComponent(wrestlerId)}/career`, { signal }),
+
+  updateWrestlerMemory: (wrestlerId: string, memoryId: string, summary: string) =>
+    request<CareerMemory>(
+      `/wrestlers/${encodeURIComponent(wrestlerId)}/career/memories/${encodeURIComponent(memoryId)}`,
+      { method: 'PATCH', body: JSON.stringify({ summary }) },
+    ),
+
+  getWrestlerPersona: (wrestlerId: string, signal?: AbortSignal) =>
+    request<WrestlerPersona>(`/wrestlers/${encodeURIComponent(wrestlerId)}/persona`, { signal }),
+
+  updateWrestlerPersona: (wrestlerId: string, update: WrestlerPersonaUpdate) =>
+    request<WrestlerPersona>(`/wrestlers/${encodeURIComponent(wrestlerId)}/persona`, {
+      method: 'PUT',
+      body: JSON.stringify(update),
+    }),
+
+  getCommentaryTeam: (federationId: string, signal?: AbortSignal) =>
+    request<CommentaryTeamResponse>(
+      `/federations/${encodeURIComponent(federationId)}/commentary-team`,
+      { signal },
+    ),
+
+  updateCommentaryTeam: (federationId: string, team: CommentaryTeam) =>
+    request<CommentaryTeamResponse>(
+      `/federations/${encodeURIComponent(federationId)}/commentary-team`,
+      { method: 'PUT', body: JSON.stringify(team) },
+    ),
 
   resolveIntent: (intentId: string, decision: IntentDecision, note?: string) =>
     request<WrestlerIntent>(`/intents/${encodeURIComponent(intentId)}/resolve`, {

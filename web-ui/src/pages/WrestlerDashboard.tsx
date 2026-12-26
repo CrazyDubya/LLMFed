@@ -31,6 +31,7 @@ import YearInMotion from '../components/YearInMotion';
 import MagazinePanel from '../components/MagazinePanel';
 import { Boundary, Tabs, tabPanelProps } from '../components/ui';
 import NotificationBell from '../components/NotificationBell';
+import VoiceBackstoryDrawer from '../components/VoiceBackstoryDrawer';
 
 const goalLabels = new Map([
   ['main_event_ppv', 'Main event a PPV'],
@@ -80,6 +81,7 @@ export default function WrestlerDashboard() {
   const [tab, setTab] = useState<WrestlerTab>('stats');
   const [trainingStat, setTrainingStat] = useState('stamina');
   const [trainingPending, setTrainingPending] = useState(false);
+  const [voiceDrawerOpen, setVoiceDrawerOpen] = useState(false);
   // In a shared world only the host (or a ready check) moves the day on.
   const [canAdvance, setCanAdvance] = useState(true);
   const trainingInFlight = useRef(false);
@@ -214,6 +216,13 @@ export default function WrestlerDashboard() {
               </>
             )}
             <NotificationBell />
+            <button
+              type="button"
+              onClick={() => setVoiceDrawerOpen(true)}
+              className="px-3 py-1.5 bg-surface border border-gray-700 hover:border-amber-500 text-gray-200 rounded text-xs font-semibold uppercase tracking-wide transition-colors"
+            >
+              Edit Voice &amp; Backstory
+            </button>
             <button onClick={exitGame} className="px-2 py-2 text-gray-500 hover:text-gray-300 text-sm sm:px-0 sm:py-0">Exit</button>
           </div>
         </div>
@@ -482,6 +491,12 @@ export default function WrestlerDashboard() {
           </div>
         </div>
       </div>
+      <VoiceBackstoryDrawer
+        wrestlerId={wrestlerId}
+        wrestlerName={wrestler?.name}
+        open={voiceDrawerOpen}
+        onClose={() => setVoiceDrawerOpen(false)}
+      />
     </div>
   );
 }

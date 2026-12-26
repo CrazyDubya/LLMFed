@@ -17,7 +17,7 @@ from tests.test_route_protection import OWNER, OWNER_ORDER, SPECTATOR_READS, _ca
 SHARED_PAGES = re.compile(
     r"/game/worlds/\{world_id\}(/.*)?|/game/snapshots(/tape|/compare)?|/game/wrestlers/\{wrestler_id\}/(follow|page|moves)"
     r"|/game/matches/\{match_id\}/(booth|my-stars)"  # a match everybody saw, called or rated by the caller
-    r"|/game/federations/\{federation_id\}/(identity|rankings|tag-rankings|referees)")
+    r"|/game/federations/\{federation_id\}/(commentary-team|identity|rankings|tag-rankings|referees)")
 
 
 @pytest.fixture(scope="module")

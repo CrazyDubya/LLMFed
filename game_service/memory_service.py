@@ -644,3 +644,32 @@ def serialize(memory: WrestlerMemoryDB) -> Dict[str, Any]:
         "source": memory.source,
     }
 
+
+def update_memory_summary(
+    db: Session,
+    wrestler_id: str,
+    memory_id: str,
+    summary: str,
+) -> WrestlerMemoryDB:
+    """Update a wrestler's memory summary and mark it as player-edited."""
+    cleaned = " ".join((summary or "").split())
+    if not cleaned:
+        raise ValueError("Memory summary cannot be empty")
+    if len(cleaned) > MAX_SUMMARY_CHARS:
+        raise ValueError(f"Memory summary must be at most {MAX_SUMMARY_CHARS} characters")
+    row = (
+        db.query(WrestlerMemoryDB)
+        .filter(
+            WrestlerMemoryDB.id == memory_id,
+            WrestlerMemoryDB.wrestler_id == wrestler_id,
+        )
+        .first()
+    )
+    if row is None:
+        raise LookupError("Memory not found")
+    row.summary = cleaned
+    row.source = "player"
+    db.flush()
+    return row
+
+

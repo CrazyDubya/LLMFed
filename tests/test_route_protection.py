@@ -437,6 +437,17 @@ def _seed(w: World) -> None:
         db.add(dream)
         db.flush()
         ids["dream_id"] = dream.id
+        from models.memory_models import MEMORY_TIER_MONTH, WrestlerMemoryDB
+        memory = db.query(WrestlerMemoryDB).filter_by(wrestler_id=ids["wrestlers"][0]).first()
+        if memory is None:
+            memory = WrestlerMemoryDB(
+                world_id=wid, wrestler_id=ids["wrestlers"][0], tier=MEMORY_TIER_MONTH,
+                period_start=today[:7] + "-01", period_end=today, summary="Route test memory.",
+                source="template", created_date=today,
+            )
+            db.add(memory)
+            db.flush()
+        ids["memory_id"] = memory.id
         from models.game_models import DebutVignetteDB
         vignette = DebutVignetteDB(world_id=wid, federation_id=fid, wrestler_id=ids["wrestlers"][2],
                                    started_on=today, weeks=2)
