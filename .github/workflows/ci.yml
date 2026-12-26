@@ -174,3 +174,12 @@ jobs:
             [ -f "$f" ] && { echo "::group::$f"; cat "$f"; echo "::endgroup::"; }
           done
           true
+
+      - name: Upload Playwright failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-diagnostics
+          path: web-ui/test-results
+          if-no-files-found: ignore
+          retention-days: 7
