@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type AssistantEntry, type CardDraftSegment } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 import AssistantDraftCard from './AssistantDraftCard';
 
 interface AssistantPanelProps {
@@ -78,7 +79,7 @@ export default function AssistantPanel({ federationId }: AssistantPanelProps) {
     <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-3" aria-labelledby="assistant-heading">
       <div className="flex items-baseline justify-between gap-2">
         <div>
-          <h3 id="assistant-heading" className="text-sm font-semibold text-amber-300">Booker's assistant</h3>
+          <SectionHeading as="h2" variant="panel" id="assistant-heading" className="text-sm font-semibold text-amber-300">Booker's assistant</SectionHeading>
           <p className="text-xs text-gray-500">Ask about your promotion, a wrestler, a title, your rivals or the fans. Answers come from the world's records. It can set up an offer, a talk or a feud, and nothing happens until you confirm it.</p>
         </div>
         {entries.length > 0 && <button type="button" className={button} onClick={clear} disabled={busy}>Clear</button>}

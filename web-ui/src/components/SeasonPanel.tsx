@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type SeasonAward, type SeasonView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 interface SeasonPanelProps {
   worldId: string;
@@ -85,7 +86,7 @@ export default function SeasonPanel({ worldId, dayKey }: SeasonPanelProps) {
 
   return (
     <section className="bg-inset border border-gray-800 rounded-lg p-4 space-y-3" aria-labelledby="season-title">
-      <h3 id="season-title" className="text-sm font-bold text-gray-200">The {season.year} season</h3>
+      <SectionHeading as="h2" variant="panel" id="season-title" className="text-sm font-bold text-gray-200">The {season.year} season</SectionHeading>
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
 
       {upcoming.length > 0 && (

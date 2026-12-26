@@ -8,6 +8,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { api, type SchedulerStatus } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 const actionErrors = {
   refresh: 'Could not load auto-ticker status',
@@ -57,7 +58,7 @@ export default function SchedulerControls() {
   return (
     <div className="bg-inset border border-gray-800 rounded-lg p-4">
       <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-semibold text-gray-300">Auto-Ticker</h3>
+        <SectionHeading as="h2" variant="panel" className="text-sm font-semibold text-gray-300">Auto-Ticker</SectionHeading>
         <span className={`flex items-center gap-1.5 text-xs ${
           status?.running ? 'text-green-400' : 'text-gray-500'
         }`}>

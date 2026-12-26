@@ -39,7 +39,7 @@ export default function RecordsPage() {
 
         {book.longest_reigns.length > 0 && (
           <section aria-label="Longest reigns">
-            <h2 className="text-sm font-semibold text-gray-300 mb-1">Longest reigns</h2>
+            <h2 className="heading-display text-sm font-semibold text-gray-300 mb-1">Longest reigns</h2>
             <ol className="space-y-1 text-sm">
               {book.longest_reigns.map((r, i) => (
                 <li key={`${r.championship_id}-${r.wrestler_id}-${i}`} className="flex justify-between gap-2">
@@ -57,7 +57,7 @@ export default function RecordsPage() {
 
         {book.best_matches.length > 0 && (
           <section aria-label="Best-rated matches">
-            <h2 className="text-sm font-semibold text-gray-300 mb-1">Best-rated matches</h2>
+            <h2 className="heading-display text-sm font-semibold text-gray-300 mb-1">Best-rated matches</h2>
             <ol className="space-y-1 text-sm">
               {book.best_matches.map(m => (
                 <li key={m.match_id} className="flex justify-between gap-2">
@@ -80,7 +80,7 @@ export default function RecordsPage() {
 
         {book.win_streaks.length > 0 && (
           <section aria-label="Longest win streaks">
-            <h2 className="text-sm font-semibold text-gray-300 mb-1">Longest win streaks</h2>
+            <h2 className="heading-display text-sm font-semibold text-gray-300 mb-1">Longest win streaks</h2>
             <ol className="space-y-1 text-sm">
               {book.win_streaks.map(s => (
                 <li key={s.wrestler_id} className="flex justify-between gap-2">
@@ -94,7 +94,7 @@ export default function RecordsPage() {
 
         {book.most_wins.length > 0 && (
           <section aria-label="Most wins">
-            <h2 className="text-sm font-semibold text-gray-300 mb-1">Most wins</h2>
+            <h2 className="heading-display text-sm font-semibold text-gray-300 mb-1">Most wins</h2>
             <ol className="space-y-1 text-sm">
               {book.most_wins.map(w => (
                 <li key={w.wrestler_id} className="flex justify-between gap-2">

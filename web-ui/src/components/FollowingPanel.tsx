@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type Followable, type Follows } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 interface FollowingPanelProps {
   worldId: string;
@@ -45,9 +46,9 @@ export default function FollowingPanel({ worldId, dayKey }: FollowingPanelProps)
 
   return (
     <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="following-heading">
-      <h3 id="following-heading" className="text-sm font-semibold text-amber-300">
+      <SectionHeading id="following-heading" className="text-sm font-semibold text-amber-300">
         Following <span className="text-gray-400 font-normal">({view.following.length} of {view.limit})</span>
-      </h3>
+      </SectionHeading>
       {view.following.length === 0 ? (
         <p className="text-xs text-gray-500">Follow anyone from their wrestler page to hear when they move, win or lose a title, get hurt or retire.</p>
       ) : (

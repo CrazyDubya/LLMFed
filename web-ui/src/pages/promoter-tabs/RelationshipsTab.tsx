@@ -1,6 +1,6 @@
 import { api } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
-import { AlignmentBadge, RoleBadge } from '../../components/ui';
+import { AlignmentBadge, RoleBadge, SectionHeading } from '../../components/ui';
 import type { Wrestler } from '../PromoterDashboard';
 
 interface RelationshipsTabProps {
@@ -45,7 +45,7 @@ export default function RelationshipsTab({
       {/* Create Manager Form */}
       {showManagerForm && (
         <div className="bg-panel rounded-lg border border-cyan-800/50 p-5">
-          <h3 className="text-cyan-300 font-semibold mb-4">Create New Manager</h3>
+          <SectionHeading as="h2" variant="panel" className="text-cyan-300 font-semibold mb-4">Create New Manager</SectionHeading>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
             <div>
               <label htmlFor="rel-name" className="text-xs text-gray-400 block mb-1">Name</label>
@@ -115,7 +115,7 @@ export default function RelationshipsTab({
       {/* Assign Manager Form */}
       {showAssignForm && (
         <div className="bg-panel rounded-lg border border-green-800/50 p-5">
-          <h3 className="text-green-300 font-semibold mb-4">Assign Manager to Client</h3>
+          <SectionHeading as="h2" variant="panel" className="text-green-300 font-semibold mb-4">Assign Manager to Client</SectionHeading>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
             <div>
               <label htmlFor="rel-manager" className="text-xs text-gray-400 block mb-1">Manager</label>
@@ -180,7 +180,7 @@ export default function RelationshipsTab({
 
       {/* Manager/Valet Bonds */}
       <div>
-        <h3 className="text-lg font-semibold text-amber-400 mb-3">Manager &amp; Valet Bonds</h3>
+        <SectionHeading as="h2" variant="panel" className="text-lg font-semibold text-amber-400 mb-3">Manager &amp; Valet Bonds</SectionHeading>
         {managerBonds.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {managerBonds.map((b: any) => (
@@ -221,7 +221,7 @@ export default function RelationshipsTab({
       {/* Managers roster */}
       {managers.length > 0 && (
         <div>
-          <h3 className="text-lg font-semibold text-amber-400 mb-3">Available Managers</h3>
+          <SectionHeading as="h2" variant="panel" className="text-lg font-semibold text-amber-400 mb-3">Available Managers</SectionHeading>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {managers.map((m: any) => (
               <div key={m.id} className="bg-panel rounded-lg border border-gray-800 p-3">

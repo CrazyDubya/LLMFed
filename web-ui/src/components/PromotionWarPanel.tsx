@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type PromotionWar } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 interface PromotionWarPanelProps {
   worldId: string;
@@ -37,7 +38,7 @@ export default function PromotionWarPanel({ worldId, dayKey }: PromotionWarPanel
   return (
     <div className="bg-inset border border-gray-800 rounded-lg p-4" data-testid="promotion-war-panel">
       <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-semibold text-gray-300">Promotion War</h3>
+        <SectionHeading as="h2" variant="panel" className="text-sm font-semibold text-gray-300">Promotion War</SectionHeading>
         {war?.weeks != null && <span className="text-xs text-gray-500">Last {war.weeks} weeks</span>}
       </div>
 

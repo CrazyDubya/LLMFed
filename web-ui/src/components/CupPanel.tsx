@@ -39,7 +39,7 @@ export default function CupPanel({ federationId }: { federationId: string }) {
   return (
     <section aria-labelledby="cup-heading" className="rounded-xl border border-amber-800 bg-panel p-5 space-y-4">
       <div>
-        <h2 id="cup-heading" className="text-xl font-semibold">The Cup{cup.year ? ` ${cup.year}` : ''}</h2>
+        <h2 id="cup-heading" className="heading-display text-xl font-semibold">The Cup{cup.year ? ` ${cup.year}` : ''}</h2>
         <p className="mt-1 text-sm text-gray-400">
           Once a year every promotion sends two men and two women. {cup.host && cup.stage !== 'over' && `${cup.host} hosts this one.`}
         </p>

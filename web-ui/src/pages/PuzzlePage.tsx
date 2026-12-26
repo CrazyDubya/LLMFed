@@ -98,7 +98,7 @@ export default function PuzzlePage() {
 
             {game.goes.length > 0 && (
               <section aria-label="Your goes" className="space-y-2">
-                <h2 className="font-semibold text-white">Your goes</h2>
+                <h2 className="heading-display font-semibold text-white">Your goes</h2>
                 {game.goes.map((g, i) => (
                   <div key={i} className="rounded border border-gray-800 p-2">
                     <p><strong className="text-amber-300">{g.score}</strong>: matches {g.parts.matches}, crowd {g.parts.crowd}, story {g.parts.story}</p>
@@ -114,7 +114,7 @@ export default function PuzzlePage() {
             )}
             {game.board.length > 0 && (
               <section aria-label="Today's scores">
-                <h2 className="font-semibold text-white">Today, among people in your worlds</h2>
+                <h2 className="heading-display font-semibold text-white">Today, among people in your worlds</h2>
                 <ol className="space-y-1">
                   {game.board.map((b, i) => (
                     <li key={i} className={`flex justify-between ${b.you ? 'text-amber-300' : ''}`}><span>{i + 1}. {b.name}</span><span>{b.score}</span></li>

@@ -80,7 +80,7 @@ function Prospects({ worldId, me, busy, run }: { worldId: string; me: MyManager;
   const full = me.clients.length >= me.room;
   return (
     <section aria-labelledby="prospects" className={box}>
-      <h2 id="prospects" className="text-white font-medium">Who needs a manager</h2>
+      <h2 id="prospects" className="heading-display text-white font-medium">Who needs a manager</h2>
       <div className="flex flex-wrap items-center gap-3 text-xs text-gray-400">
         <input type="search" aria-label="Search wrestlers" placeholder="Search" value={search}
           onChange={e => setSearch(e.target.value)} className={input} />
@@ -182,7 +182,7 @@ export default function ManagerDashboard() {
           {me && (
             <>
               <section aria-labelledby="clients" className={box}>
-                <h2 id="clients" className="text-white font-medium">Your clients ({me.clients.length} of {me.room})</h2>
+                <h2 id="clients" className="heading-display text-white font-medium">Your clients ({me.clients.length} of {me.room})</h2>
                 {me.clients.length === 0 && me.waiting.length === 0
                   ? <EmptyState title="Nobody yet">Make an offer below. Smaller names say yes sooner, and a client who wins a title makes your name.</EmptyState>
                   : <ul className="space-y-2">{me.clients.map(c => <Client key={c.id} client={c} worldId={worldId} busy={waiting} run={run} />)}</ul>}
@@ -197,7 +197,7 @@ export default function ManagerDashboard() {
         <div className="space-y-4">
           {me && (
             <section aria-labelledby="you" className={box}>
-              <h2 id="you" className="text-white font-medium">You</h2>
+              <h2 id="you" className="heading-display text-white font-medium">You</h2>
               <p className="text-sm text-gray-300">Name in the business: {me.standing} of 100. Earned so far: {money(me.earned)}.</p>
               <ul className="space-y-2">
                 {me.lesson.skills.map(skill => (
@@ -216,7 +216,7 @@ export default function ManagerDashboard() {
           )}
           {me && me.log.length > 0 && (
             <section aria-labelledby="lately" className={box}>
-              <h2 id="lately" className="text-white font-medium">Lately</h2>
+              <h2 id="lately" className="heading-display text-white font-medium">Lately</h2>
               <ul className="space-y-1 text-sm text-gray-300">
                 {me.log.slice(0, 10).map((l, i) => <li key={i}><span className="text-xs text-gray-500">{l.date}</span> {l.text}</li>)}
               </ul>

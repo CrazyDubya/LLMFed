@@ -3,6 +3,7 @@ import { api, type FirstMonthView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { isFirstMonthView, screenTab } from '../utils/firstMonth';
 import { TAB_LABELS, type TabKey } from '../pages/promoterScreens';
+import { SectionHeading } from './ui';
 
 interface FirstMonthPanelProps {
   worldId: string;
@@ -52,7 +53,7 @@ export default function FirstMonthPanel({ worldId, dayKey, onOpen }: FirstMonthP
     <section className="bg-panel rounded-lg p-4 border border-amber-700/50 space-y-3" aria-labelledby="first-month-heading">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h3 id="first-month-heading" className="text-sm font-semibold text-amber-300">Your first month</h3>
+          <SectionHeading as="h2" variant="panel" id="first-month-heading" className="text-sm font-semibold text-amber-300">Your first month</SectionHeading>
           <p className="text-xs text-gray-500">Day {view.day} of {view.days} · {done} of {goals.length} goals done</p>
         </div>
         <button type="button" className={button} disabled={busy} onClick={dismiss}>Hide this</button>

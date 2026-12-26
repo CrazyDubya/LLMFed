@@ -24,7 +24,7 @@ export default function FanMailPanel({ worldId, wrestlerId, dayKey }: {
 
   return (
     <section aria-labelledby="fan-mail-heading" className="rounded-lg border border-gray-800 bg-panel p-4">
-      <h2 id="fan-mail-heading" className="mb-3 text-lg font-semibold text-white">Fan mail</h2>
+      <h2 id="fan-mail-heading" className="heading-display mb-3 text-lg font-semibold text-white">Fan mail</h2>
       {mail === null && <p role="status" className="text-sm text-gray-400">Checking the mailbag…</p>}
       {mail === 'error' && <p role="status" className="text-sm text-gray-400">Fan mail is unavailable right now.</p>}
       {Array.isArray(mail) && mail.length === 0 && (

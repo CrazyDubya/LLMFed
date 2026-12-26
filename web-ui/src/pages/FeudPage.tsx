@@ -56,7 +56,7 @@ export default function FeudPage() {
 
         {story.plan && (
           <section aria-label="The plan" className="space-y-1">
-            <h2 className="text-sm font-semibold text-gray-300">The plan: {story.plan.label.toLowerCase()}{story.plan.destination ? `, ending at ${story.plan.destination.name}` : ''}</h2>
+            <h2 className="heading-display text-sm font-semibold text-gray-300">The plan: {story.plan.label.toLowerCase()}{story.plan.destination ? `, ending at ${story.plan.destination.name}` : ''}</h2>
             <FeudPlanList plan={story.plan} />
           </section>
         )}

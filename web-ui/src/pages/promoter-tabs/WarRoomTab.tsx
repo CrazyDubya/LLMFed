@@ -1,6 +1,6 @@
 import { api } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
-import { AlignmentBadge, HeatBar } from '../../components/ui';
+import { AlignmentBadge, HeatBar, SectionHeading } from '../../components/ui';
 import type { Wrestler, TabKey } from '../PromoterDashboard';
 
 interface WarRoomTabProps {
@@ -56,7 +56,7 @@ export default function WarRoomTab({
       {/* Faction Health Monitor */}
       {stables.length > 0 && (
         <div className="bg-panel rounded-lg border border-gray-800 p-5">
-          <h3 className="text-white font-semibold mb-4">Faction Health Monitor</h3>
+          <SectionHeading as="h2" variant="panel" className="text-white font-semibold mb-4">Faction Health Monitor</SectionHeading>
           <div className="space-y-3">
             {stables.map((s: any) => {
               const isFragile = s.cohesion < 40;
@@ -102,7 +102,7 @@ export default function WarRoomTab({
       {/* Storyline Heat Tracker */}
       {storylines.filter(s => s.status !== 'resolved').length > 0 && (
         <div className="bg-panel rounded-lg border border-gray-800 p-5">
-          <h3 className="text-white font-semibold mb-4">Storyline Heat Tracker</h3>
+          <SectionHeading as="h2" variant="panel" className="text-white font-semibold mb-4">Storyline Heat Tracker</SectionHeading>
           <div className="space-y-2">
             {storylines.filter(s => s.status !== 'resolved').sort((a: any, b: any) => b.heat - a.heat).map((sl: any) => (
               <div key={sl.id} className="flex items-center gap-3 p-2 rounded hover:bg-surface/50">
@@ -169,7 +169,7 @@ export default function WarRoomTab({
       {/* Unaffiliated Talent + Quick Actions */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="bg-panel rounded-lg border border-gray-800 p-5">
-          <h3 className="text-white font-semibold mb-3">Unaffiliated Talent</h3>
+          <SectionHeading as="h2" variant="panel" className="text-white font-semibold mb-3">Unaffiliated Talent</SectionHeading>
           <p className="text-xs text-gray-500 mb-3">Wrestlers not in a faction or without a manager — potential recruits or storyline targets.</p>
           <div className="space-y-1 max-h-48 overflow-y-auto">
             {roster.filter(w => !stableMemberMap[w.id] && !managerMap[w.id]).map(w => (
@@ -188,7 +188,7 @@ export default function WarRoomTab({
         </div>
 
         <div className="bg-panel rounded-lg border border-gray-800 p-5">
-          <h3 className="text-white font-semibold mb-3">Quick Actions</h3>
+          <SectionHeading as="h2" variant="panel" className="text-white font-semibold mb-3">Quick Actions</SectionHeading>
           <div className="space-y-2">
             <button
               onClick={() => { setShowStableForm(true); setFormData({}); setTab('factions'); }}

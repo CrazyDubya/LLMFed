@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type LiveAudible, type LiveReaction, type LiveSegment, type LiveShow, type LiveTonight, type LiveTrouble } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 interface LiveShowPanelProps {
   worldId: string;
@@ -188,7 +189,7 @@ export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
 
   return (
     <section className="bg-inset border border-gray-800 rounded-lg p-4 space-y-3" aria-labelledby="live-title">
-      <h3 id="live-title" className="text-sm font-bold text-gray-200">Show night</h3>
+      <SectionHeading as="h2" variant="panel" id="live-title" className="text-sm font-bold text-gray-200">Show night</SectionHeading>
       <ul className="flex flex-wrap gap-2" aria-label="Tonight's shows">
         {tonight.map(t => (
           <li key={t.show_id}>

@@ -180,7 +180,7 @@ export default function DealsPanel({ federationId, dayKey }: { federationId: str
 
   return (
     <section aria-label="Deals with other promotions" className="bg-panel rounded-lg border border-gray-800 p-4 mb-4">
-      <h2 className="font-semibold text-white">Deals with other promotions</h2>
+      <h2 className="heading-display font-semibold text-white">Deals with other promotions</h2>
       <p className="mt-1 text-xs text-gray-500">
         Loan a wrestler for up to {data?.limits.max_loan_weeks ?? 8} weeks, trade wrestlers, or co-promote one of your shows.
         AI promotions answer at once and may bargain. Another player has {data?.limits.respond_days ?? 7} days to

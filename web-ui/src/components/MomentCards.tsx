@@ -72,7 +72,7 @@ export default function MomentCards({ moments, show, federation, date }: {
 }) {
   return (
     <section aria-labelledby="moment-cards" className="space-y-2">
-      <h2 id="moment-cards" className="text-sm font-semibold text-gray-200">Moments from the night</h2>
+      <h2 id="moment-cards" className="heading-display text-sm font-semibold text-gray-200">Moments from the night</h2>
       <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {moments.map(m => <li key={m.key}><PictureCard moment={m} show={show} federation={federation} date={date} /></li>)}
       </ul>

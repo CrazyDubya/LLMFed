@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type Achievements } from '../api/client';
+import { SectionHeading } from './ui';
 
 interface AchievementsPanelProps {
   federationId: string;
@@ -26,9 +27,9 @@ export default function AchievementsPanel({ federationId, dayKey }: Achievements
   return (
     <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="achievements-heading">
       <div className="flex items-center justify-between gap-2">
-        <h3 id="achievements-heading" className="text-sm font-semibold text-amber-300">
+        <SectionHeading id="achievements-heading" className="text-sm font-semibold text-amber-300">
           Achievements <span className="text-gray-400 font-normal">({view.earned} of {view.total})</span>
-        </h3>
+        </SectionHeading>
         <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
           className="text-xs text-gray-400 hover:text-gray-200 underline">
           {open ? 'Hide the rest' : 'Show what is left'}

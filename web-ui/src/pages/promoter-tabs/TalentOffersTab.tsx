@@ -56,7 +56,7 @@ export default function TalentOffersTab({ market, error, budget, busy, onSubmit,
       {market && (
         <>
           <section className="rounded-lg border border-gray-800 bg-panel p-4">
-            <h2 className="font-semibold text-white">Make a talent offer</h2>
+            <h2 className="heading-display font-semibold text-white">Make a talent offer</h2>
             <p className="mt-1 text-sm text-gray-400">
               Recruit from rival NPC federations. Contracts ending in the next 14 days can be signed on their
               end date, or you can pay the rival federation a buyout to sign sooner.
@@ -121,7 +121,7 @@ export default function TalentOffersTab({ market, error, budget, busy, onSubmit,
             )}
           </section>
           <section className="overflow-x-auto rounded-lg border border-gray-800 bg-panel">
-            <h2 className="p-4 font-semibold text-white">Your offers</h2>
+            <h2 className="heading-display p-4 font-semibold text-white">Your offers</h2>
             {offers.length === 0 ? (
               <p className="px-4 pb-4 text-sm text-gray-400">No offers sent yet. Use the form above to make one.</p>
             ) : (

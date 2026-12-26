@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type WorldHistory } from '../api/client';
 import { isWorldHistory } from '../utils/history';
+import { SectionHeading } from './ui';
 
 interface HistoryPanelProps {
   worldId: string;
@@ -29,7 +30,7 @@ export default function HistoryPanel({ worldId }: HistoryPanelProps) {
   return (
     <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-3" aria-labelledby="history-heading">
       <div>
-        <h3 id="history-heading" className="text-sm font-semibold text-amber-300">History since {summary.from}</h3>
+        <SectionHeading as="h2" variant="panel" id="history-heading" className="text-sm font-semibold text-amber-300">History since {summary.from}</SectionHeading>
         <p className="text-xs text-gray-500">
           {summary.years} years, {summary.reigns} title reigns, {summary.legends} retired legends.
         </p>
@@ -59,7 +60,7 @@ export default function HistoryPanel({ worldId }: HistoryPanelProps) {
 
       {history.hall_of_fame.length > 0 && (
         <div>
-          <h4 className="text-xs text-gray-400 font-semibold">Hall of Fame</h4>
+          <SectionHeading as="h3" variant="panel" className="text-xs text-gray-400 font-semibold">Hall of Fame</SectionHeading>
           <p className="text-[11px] text-gray-300">
             {history.hall_of_fame.slice(0, 8).map(h => `${h.name} (${h.date.slice(0, 4)})`).join(', ')}
           </p>
@@ -68,7 +69,7 @@ export default function HistoryPanel({ worldId }: HistoryPanelProps) {
 
       {history.veterans.length > 0 && (
         <div>
-          <h4 className="text-xs text-gray-400 font-semibold">Most decorated on today's rosters</h4>
+          <SectionHeading as="h3" variant="panel" className="text-xs text-gray-400 font-semibold">Most decorated on today's rosters</SectionHeading>
           <p className="text-[11px] text-gray-300">
             {history.veterans.slice(0, 5).map(v => `${v.name} (${v.reigns} reigns)`).join(', ')}
           </p>
@@ -77,7 +78,7 @@ export default function HistoryPanel({ worldId }: HistoryPanelProps) {
 
       {history.feuds.length > 0 && (
         <div>
-          <h4 className="text-xs text-gray-400 font-semibold">Great feuds</h4>
+          <SectionHeading as="h3" variant="panel" className="text-xs text-gray-400 font-semibold">Great feuds</SectionHeading>
           <ul className="space-y-0.5">
             {history.feuds.slice(0, 5).map(f => (
               <li key={`${f.date}-${f.text}`} className="text-[11px] text-gray-400">{f.text}</li>

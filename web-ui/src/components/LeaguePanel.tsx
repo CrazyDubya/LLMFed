@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type LeagueRules, type LeagueView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { hostDealLine, money, rulesLines } from '../utils/league';
-import { Button } from './ui';
+import { Button, SectionHeading } from './ui';
 
 const panelClass = 'bg-inset border border-gray-800 rounded-lg p-4';
 
@@ -84,7 +84,7 @@ export default function LeaguePanel({ worldId, dayKey }: LeaguePanelProps) {
   return (
     <section aria-label="League rules" className={panelClass} data-testid="league-panel">
       <div className="flex items-center justify-between mb-2">
-        <h3 className="text-sm font-semibold text-gray-300">League rules</h3>
+        <SectionHeading as="h2" variant="panel" className="text-sm font-semibold text-gray-300">League rules</SectionHeading>
         {league.is_host && !editing && (
           <Button size="sm" variant="secondary" onClick={() => setEditing(draftOf(league.rules))}>Change</Button>
         )}
@@ -156,7 +156,7 @@ export default function LeaguePanel({ worldId, dayKey }: LeaguePanelProps) {
 
       {league.awaiting_host.length > 0 && (
         <div className="mt-3">
-          <h4 className="text-xs font-semibold text-gray-300">Waiting on you</h4>
+          <SectionHeading as="h3" variant="panel" className="text-xs font-semibold text-gray-300">Waiting on you</SectionHeading>
           <p className="text-xs text-gray-500">Both promoters said yes. If you say nothing for three days, it goes through.</p>
           <ul className="mt-1 space-y-2">
             {league.awaiting_host.map(deal => (

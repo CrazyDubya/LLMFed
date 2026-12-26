@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type BriefcaseView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 interface BriefcasePanelProps {
   federationId: string;
@@ -58,7 +59,7 @@ export default function BriefcasePanel({ federationId, dayKey }: BriefcasePanelP
   const free = view.divisions.filter(d => d.can_contest).map(d => LABELS[d.division]);
   return (
     <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="briefcase-heading">
-      <h3 id="briefcase-heading" className="text-sm font-semibold text-amber-300">Briefcases</h3>
+      <SectionHeading as="h2" variant="panel" id="briefcase-heading" className="text-sm font-semibold text-amber-300">Briefcases</SectionHeading>
       {view.briefcases.map(c => (
         <div key={c.id} className="space-y-1">
           <p className="text-sm text-gray-200" data-testid="briefcase-holder">

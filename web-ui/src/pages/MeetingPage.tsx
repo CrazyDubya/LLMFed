@@ -94,7 +94,7 @@ export default function MeetingPage() {
 
         {current && (
           <section aria-labelledby="step-heading" className="space-y-3 rounded-lg border border-gray-800 bg-panel p-4">
-            <h2 id="step-heading" className="text-lg text-white">{current.title}</h2>
+            <h2 id="step-heading" className="heading-display text-lg text-white">{current.title}</h2>
             <p className="text-xs text-gray-400">{current.about}</p>
             {current.items.length === 0 ? <p className="text-sm text-gray-400">Nothing here this week.</p> : (
               <ul className="divide-y divide-gray-800">
@@ -124,7 +124,7 @@ export default function MeetingPage() {
 
         {meeting && last && (
           <section aria-labelledby="play-heading" className="space-y-3 rounded-lg border border-gray-800 bg-panel p-4">
-            <h2 id="play-heading" className="text-lg text-white">Play the week</h2>
+            <h2 id="play-heading" className="heading-display text-lg text-white">Play the week</h2>
             {running && job ? (
               <p role="status" className="text-sm text-gray-300">
                 <progress className="mr-2 h-2 w-32" value={job.days_done} max={job.days_total} aria-label="The week" />

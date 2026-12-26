@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type ScenarioProgress } from '../api/client';
+import { SectionHeading } from './ui';
 
 interface ScenarioPanelProps {
   worldId: string;
@@ -40,7 +41,7 @@ export default function ScenarioPanel({ worldId, dayKey }: ScenarioPanelProps) {
   return (
     <section className="bg-inset border border-gray-800 rounded-lg p-4" aria-labelledby="scenario-title">
       <div className="flex items-center justify-between mb-1">
-        <h3 id="scenario-title" className="text-sm font-bold text-gray-200">{progress.title}</h3>
+        <SectionHeading as="h2" variant="panel" id="scenario-title" className="text-sm font-bold text-gray-200">{progress.title}</SectionHeading>
         <span className={`text-xs font-semibold ${tone}`}>
           {progress.status === 'active' ? `${progress.days_left} days left` : progress.status === 'won' ? 'Won' : 'Lost'}
         </span>

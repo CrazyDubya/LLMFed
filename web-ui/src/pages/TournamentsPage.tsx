@@ -99,7 +99,7 @@ function TournamentHub({ scope }: { scope: Scope }) {
       <CupPanel federationId={federationId} />
       <div className="grid gap-6 lg:grid-cols-2">
         <section className={panel} aria-label="Your tournaments">
-          <h2 className="mb-4 text-xl font-semibold">Your tournaments</h2>
+          <h2 className="heading-display mb-4 text-xl font-semibold">Your tournaments</h2>
           {tournaments.isPending && <p role="status">Loading tournaments…</p>}
           {tournaments.isError && <p role="alert">Could not load tournaments. <button className={link} onClick={() => tournaments.refetch()}>Retry</button></p>}
           {tournaments.data?.length === 0 && <p className="text-gray-400">No tournaments on this page.</p>}
@@ -117,7 +117,7 @@ function TournamentHub({ scope }: { scope: Scope }) {
           </div>
         </section>
         <form className={`${panel} space-y-4`} onSubmit={create}>
-          <h2 className="text-xl font-semibold">Seed a tournament</h2>
+          <h2 className="heading-display text-xl font-semibold">Seed a tournament</h2>
           <label className="grid gap-1">Tournament name
             <input className={input} required maxLength={100} value={name} disabled={pending} onChange={e => setName(e.target.value)} />
           </label>
@@ -201,7 +201,7 @@ function groupBouts(bouts: TournamentBout[]) {
 function LeagueStandings({ rows }: { rows: NonNullable<Tournament['standings']> }) {
   return (
     <section className={panel}>
-      <h2 id="league-standings" className="mb-2 text-lg font-semibold text-white">League standings</h2>
+      <h2 id="league-standings" className="heading-display mb-2 text-lg font-semibold text-white">League standings</h2>
       <p className="mb-3 text-sm text-gray-400">Win 3 · Draw 1 · Loss 0. Head-to-head breaks two-way ties; unresolved first place goes to a decider.</p>
       <table aria-labelledby="league-standings" className="w-full text-sm">
         <thead className="text-gray-400">
@@ -298,7 +298,7 @@ function Bracket({ scope, id }: { scope: Scope; id: string }) {
       <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
         {groupBouts(cup.bouts).map(([label, bouts]) => (
           <section className={panel} key={label} aria-label={label}>
-            <h2 className="mb-3 text-lg font-semibold text-white">{label}</h2>
+            <h2 className="heading-display mb-3 text-lg font-semibold text-white">{label}</h2>
             <ul className="space-y-3">
               {bouts.map(bout => {
                 const upcoming = shows.data?.filter(show => !bout.show_date || show.game_date > bout.show_date);

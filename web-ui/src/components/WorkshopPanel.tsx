@@ -4,6 +4,7 @@ import {
   type WorkshopWrestler,
 } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { SectionHeading } from './ui';
 
 interface WorkshopPanelProps {
   federationId: string;
@@ -60,7 +61,7 @@ function CreateForm({ view, onCreate, busy }: {
   const full = rules.creates_left <= 0;
   return (
     <form onSubmit={submit} className="space-y-3" aria-labelledby="create-heading">
-      <h3 id="create-heading" className="text-sm font-semibold text-amber-300">Create a wrestler</h3>
+      <SectionHeading as="h2" variant="panel" id="create-heading" className="text-sm font-semibold text-amber-300">Create a wrestler</SectionHeading>
       <p className="text-xs text-gray-400">
         They join your roster on a one-year starter deal. You can create {rules.creates_left} more this week.
       </p>
@@ -365,14 +366,14 @@ export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelPro
       </section>
 
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="edit-heading">
-        <h3 id="edit-heading" className="text-sm font-semibold text-amber-300">Your roster</h3>
+        <SectionHeading as="h2" variant="panel" id="edit-heading" className="text-sm font-semibold text-amber-300">Your roster</SectionHeading>
         <ul className="space-y-2">
           {view.wrestlers.map(w => <WrestlerRow key={w.id} wrestler={w} view={view} busy={busy} onSave={saveWrestler} />)}
         </ul>
       </section>
 
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="titles-heading">
-        <h3 id="titles-heading" className="text-sm font-semibold text-amber-300">Titles ({rules.titles} of {rules.max_titles})</h3>
+        <SectionHeading as="h2" variant="panel" id="titles-heading" className="text-sm font-semibold text-amber-300">Titles ({rules.titles} of {rules.max_titles})</SectionHeading>
         <ul className="space-y-2">
           {view.titles.map(t => <TitleRow key={t.id} title={t} view={view} busy={busy} onSave={saveTitle} onRetire={retire} />)}
         </ul>
@@ -392,7 +393,7 @@ export default function WorkshopPanel({ federationId, dayKey }: WorkshopPanelPro
       </section>
 
       <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-2" aria-labelledby="file-heading">
-        <h3 id="file-heading" className="text-sm font-semibold text-amber-300">Roster file</h3>
+        <SectionHeading as="h2" variant="panel" id="file-heading" className="text-sm font-semibold text-amber-300">Roster file</SectionHeading>
         <p className="text-xs text-gray-400">
           Save your roster and titles as a file, or add one from another world. Imported wrestlers start fresh, and stats over the budget are scaled down.
         </p>

@@ -40,7 +40,7 @@ export default function MovesetPanel({ wrestlerId }: { wrestlerId: string }) {
   return (
     <section aria-label="Moves">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-gray-300">Moves</h2>
+        <h2 className="heading-display text-sm font-semibold text-gray-300">Moves</h2>
         {set.can_change && !draft && (
           <button type="button" className={button} onClick={() => setDraft(set.moves.map(({ move, name }) => ({ move, name })))}>Change moves</button>
         )}

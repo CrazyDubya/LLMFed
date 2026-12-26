@@ -142,7 +142,7 @@ export default function PPVCalendarPanel({ worldId, federationId, gameDate, even
     <section aria-labelledby="ppv-calendar-title" className="mb-6 rounded-lg border border-gray-800 bg-panel p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 id="ppv-calendar-title" className="text-xl font-bold text-amber-400">PPV Calendar</h2>
+          <h2 id="ppv-calendar-title" className="heading-display text-xl font-bold text-amber-400">PPV Calendar</h2>
           <p className="mt-1 text-sm text-gray-400">Upcoming pay-per-views across the universe</p>
         </div>
         {federationId && gameDate && (

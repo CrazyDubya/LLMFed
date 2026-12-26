@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type SchoolProspect, type SchoolView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { isSchoolView, money } from '../utils/school';
+import { SectionHeading } from './ui';
 
 interface SchoolPanelProps {
   worldId: string;
@@ -67,7 +68,7 @@ export default function SchoolPanel({ worldId, dayKey }: SchoolPanelProps) {
   return (
     <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-3" aria-labelledby="school-heading">
       <div>
-        <h3 id="school-heading" className="text-sm font-semibold text-amber-300">Wrestling school</h3>
+        <SectionHeading as="h2" variant="panel" id="school-heading" className="text-sm font-semibold text-amber-300">Wrestling school</SectionHeading>
         <p className="text-xs text-gray-500">Budget {money(view.budget)}</p>
       </div>
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
@@ -127,7 +128,7 @@ export default function SchoolPanel({ worldId, dayKey }: SchoolPanelProps) {
 
           {view.enrolled.length > 0 && (
             <div>
-              <h4 className="text-xs text-gray-400 font-semibold mb-1">In training</h4>
+              <SectionHeading as="h3" variant="panel" className="text-xs text-gray-400 font-semibold mb-1">In training</SectionHeading>
               <ul className="space-y-1">
                 {view.enrolled.map(p => (
                   <Prospect key={p.id} p={p}>
@@ -144,7 +145,7 @@ export default function SchoolPanel({ worldId, dayKey }: SchoolPanelProps) {
 
           {view.scouted.length > 0 && (
             <div>
-              <h4 className="text-xs text-gray-400 font-semibold mb-1">Scouting reports</h4>
+              <SectionHeading as="h3" variant="panel" className="text-xs text-gray-400 font-semibold mb-1">Scouting reports</SectionHeading>
               <ul className="space-y-1">
                 {view.scouted.map(p => (
                   <Prospect key={p.id} p={p}>

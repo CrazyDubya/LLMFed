@@ -1241,6 +1241,83 @@ it('keeps the shared-world panels on the World screen instead of under every scr
   expect(screen.getByRole('button', { name: 'Next Day' })).toBeTruthy();
 });
 
+it('maintains valid heading order without skipping levels across promoter screens', async () => {
+  const assertHeadingOrder = (container: HTMLElement) => {
+    const levels = Array.from(container.querySelectorAll('h1, h2, h3, h4, h5, h6'))
+      .map(el => Number(el.tagName[1]));
+    expect(levels.length).toBeGreaterThan(1);
+    expect(levels[0]).toBe(1);
+    for (let i = 1; i < levels.length; i++) {
+      expect(levels[i], `heading skipped from h${levels[i - 1]} to h${levels[i]}`).toBeLessThanOrEqual(levels[i - 1] + 1);
+    }
+  };
+
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/game/auth/me') return Response.json({ id: 'u1', username: 'promoter' });
+    if (path === '/game/federations/fed-h') return Response.json({ name: 'Summit Wrestling', budget: 50000 });
+    if (path.endsWith('/audience')) return Response.json({ current: null, shows: [] });
+    if (path.endsWith('/vision')) {
+      return Response.json({
+        federation_id: 'fed-h',
+        identity: 'Hard-hitting indie',
+        long_term_goal: 'Sell out the arena',
+        roster_size: 4,
+        min_roster: 4,
+        tiers: [],
+        unplaced: [],
+        drift_warnings: [],
+        trajectories: [],
+        planned_storylines: [],
+        title_pipelines: [],
+        upcoming_ppvs: [],
+        adaptation_log: [],
+      });
+    }
+    if (path.endsWith('/first-month')) {
+      return Response.json({
+        status: 'active',
+        day: 1,
+        days: 30,
+        goals: [{ key: 'book', label: 'Book a show', done: false }],
+        coach: { text: 'Start by booking a show.', screen: 'shows' },
+        nudges: [],
+      });
+    }
+    if (path.endsWith('/press')) {
+      return Response.json({
+        reporters: [],
+        conferences: [],
+        leak: { available: false, next_date: null },
+        scoops: [{ id: 'sc1', claim: 'Big debut coming', outlet: 'Ring Sheet', status: 'live', stance: 'neutral' }],
+      });
+    }
+    return Response.json([]);
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'world-h', federationId: 'fed-h', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+
+  window.history.replaceState(null, '', '/promoter');
+  const { container } = render(<App />);
+  await screen.findByRole('heading', { level: 1, name: 'Summit Wrestling' });
+  await screen.findByRole('heading', { level: 2, name: 'Your first month' });
+  expect(screen.getByRole('heading', { level: 2, name: 'Unaffiliated Talent' })).toBeTruthy();
+  assertHeadingOrder(container);
+
+  fireEvent.click(screen.getByRole('link', { name: 'Creative' }));
+  await screen.findByRole('heading', { level: 2, name: 'Identity' });
+  assertHeadingOrder(container);
+
+  fireEvent.click(screen.getByRole('link', { name: 'News' }));
+  await screen.findByRole('heading', { level: 2, name: 'The press' });
+  expect(screen.getByRole('heading', { level: 3, name: "What they're saying about you" })).toBeTruthy();
+  assertHeadingOrder(container);
+
+  fireEvent.click(screen.getByRole('link', { name: 'World' }));
+  await screen.findByRole('heading', { level: 2, name: 'Auto-Ticker' });
+  assertHeadingOrder(container);
+});
+
 it('scouts a shortlisted free agent and shows the narrower ranges', async () => {
   const board = '/game/federations/scout-fed/scouting-shortlist';
   const report = (level: number, ring: [number, number]) => ({

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type Rival, type RivalsView } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { APPROACH_LABELS, RESPONSE_LABELS, invasionLine, isRivalsView } from '../utils/rivals';
+import { SectionHeading } from './ui';
 
 interface RivalsPanelProps {
   worldId: string;
@@ -139,7 +140,7 @@ export default function RivalsPanel({ worldId, dayKey }: RivalsPanelProps) {
   return (
     <section className="bg-panel rounded-lg p-4 border border-gray-800 space-y-3" aria-labelledby="rivals-heading">
       <div>
-        <h3 id="rivals-heading" className="text-sm font-semibold text-amber-300">Rival promoters</h3>
+        <SectionHeading as="h2" variant="panel" id="rivals-heading" className="text-sm font-semibold text-amber-300">Rival promoters</SectionHeading>
         <p className="text-xs text-gray-500">
           The people who run the other promotions. They remember what you say and do.
         </p>
@@ -206,7 +207,7 @@ export default function RivalsPanel({ worldId, dayKey }: RivalsPanelProps) {
 
       {view.invasions.some(i => i.status !== 'planned') && (
         <div className="space-y-1">
-          <h4 className="text-xs font-semibold text-gray-300">Past invasions</h4>
+          <SectionHeading as="h3" variant="panel" className="text-xs font-semibold text-gray-300">Past invasions</SectionHeading>
           <ul className="text-xs text-gray-400 space-y-1">
             {view.invasions.filter(i => i.status !== 'planned').map(i => <li key={i.id}>{invasionLine(i)}</li>)}
           </ul>

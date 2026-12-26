@@ -31,7 +31,7 @@ export default function CrownPanel({ worldId, federationId }: { worldId: string;
 
   return (
     <section aria-label="King and Queen of the Ring" className="rounded-xl border border-amber-800 bg-panel p-5">
-      <h2 className="text-xl font-semibold">King and Queen of the Ring</h2>
+      <h2 className="heading-display text-xl font-semibold">King and Queen of the Ring</h2>
       <p className="mt-1 text-sm text-gray-400">
         Seeded from your biggest names. You book each bout on your own shows, and the winner gains popularity.
       </p>

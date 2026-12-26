@@ -147,7 +147,7 @@ export default function BookShowForm({
           await refreshShows();
         });
       }}>
-      <h2 className="text-lg font-semibold text-white">Book a new show</h2>
+      <h2 className="heading-display text-lg font-semibold text-white">Book a new show</h2>
       <fieldset disabled={pending !== null} className="space-y-3">
         <label className="block space-y-1 text-sm text-gray-300">
           <span>Show preset</span>
