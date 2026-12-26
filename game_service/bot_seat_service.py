@@ -6,8 +6,9 @@ The agent acts through the normal API with an ``X-Bot-Token`` header. The
 token works only for that seat:
 
 * reads (``GET``) of the game, which the usual world checks keep to its world;
-* a promoter's moves for its own federation: booking shows and matches,
-  signing talent, renewals, talks, storylines, promo battles, and the ready
+* a promoter's moves for its own federation, the same ones a person has:
+  booking, signing, renewals, talks, incidents, deals with other promoters,
+  the business office, the school, brands, the press, rivals, and the ready
   check in a shared world.
 
 It can never advance the day directly, change the world's settings or AI
@@ -30,7 +31,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from models.game_models import (
-    BotSeatDB, ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, PlayerDB, ShowDB, UserDB, WorldDB,
+    BotSeatDB, ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, PlayerDB, ShowDB, UserDB, WorldDB, WorldStateDB,
 )
 
 TOKEN_PREFIX = "lfb_"
@@ -77,8 +78,9 @@ def active_seats(db: Session, world_id: str) -> List[BotSeatDB]:
 
 
 def create_seat(db: Session, world: WorldDB, host_user_id: str, name: str,
-                federation_name: Optional[str] = None) -> tuple[BotSeatDB, str]:
-    """Add a bot seat with its own federation. Returns the seat and its token (shown once)."""
+                federation_name: Optional[str] = None, federation: Optional[GameFederationDB] = None) -> tuple[BotSeatDB, str]:
+    """Add a bot seat with its own federation, a new one unless ``federation`` is given. Returns the seat and its
+    token (shown once)."""
     from game_service.world_service import stage_player
 
     name = (name or "").strip()[:NAME_MAX]
@@ -103,11 +105,16 @@ def create_seat(db: Session, world: WorldDB, host_user_id: str, name: str,
     )
     db.add(user)
     db.flush()
-    player = stage_player(
-        db, user.id, world.id, "promoter",
-        federation_name=(federation_name or f"{name} Wrestling").strip()[:100],
-        federation_description=f"A promotion run by {name}, an AI promoter.",
-    )
+    if federation is not None:
+        federation.is_npc = False
+        player = PlayerDB(user_id=user.id, world_id=world.id, player_type="promoter", federation_id=federation.id)
+        db.add(player)
+    else:
+        player = stage_player(
+            db, user.id, world.id, "promoter",
+            federation_name=(federation_name or f"{name} Wrestling").strip()[:100],
+            federation_description=f"A promotion run by {name}, an AI promoter.",
+        )
     db.flush()
     token = new_token()
     seat = BotSeatDB(
@@ -185,28 +192,115 @@ def seat_for_token(db: Session, token: str) -> Optional[BotSeatDB]:
 _ID = r"[^/]+"
 
 
+# A promoter's moves on their own promotion, under /game/federations/{their federation}/.
+_FEDERATION_MOVES: tuple = (
+    ({"POST"}, rf"scouting-shortlist(/{_ID}/scout)?"),
+    ({"DELETE"}, rf"(scouting-shortlist|show-presets)/{_ID}"),
+    ({"POST"}, r"shows|talks|deals|vignettes|feud-templates|briefcase/cash-in"),
+    ({"PUT"}, r"vision|locker-culture"),
+    ({"POST"}, r"vision/regenerate"),
+    ({"POST"}, rf"championships(/{_ID}/(split|revive|retire))?"),
+    ({"PATCH"}, rf"championships/{_ID}"),
+    ({"POST"}, rf"wrestlers(/{_ID}/repackage)?"),
+    ({"PATCH"}, rf"wrestlers/{_ID}"),
+    ({"POST"}, rf"injuries/{_ID}|storylines/{_ID}/handshake|tag-teams/{_ID}/name"),
+    ({"POST"}, rf"mentorships(/{_ID}/end)?"),
+    ({"PUT"}, r"business/levers"),
+    ({"POST"}, r"business/(tv|sponsors)"),
+    ({"PUT"}, r"franchise/(guidance|orders)"),
+    ({"POST"}, rf"franchise/(orders|decisions/{_ID}/answer)"),
+    ({"DELETE"}, rf"franchise/orders/{_ID}"),
+    ({"POST"}, r"owner-targets/argue|show-scouts|contest(/save)?|crowdfund(/quote)?|festival/booth"),
+    ({"PUT"}, r"kayfabe|persona|cup|ring|rookie-draft"),
+    ({"POST"}, r"pacts"),
+    ({"PUT", "DELETE"}, rf"pacts/{_ID}|sealed-bids/{_ID}"),
+    ({"POST"}, rf"road-agents|second-careers/{_ID}|festival/shows/{_ID}"),
+    ({"DELETE"}, rf"road-agents/{_ID}|writers/{_ID}"),
+    ({"POST"}, rf"writers/{_ID}|writers/pitches/{_ID}|couples(/{_ID}/(rival|split))?"),
+    ({"PUT"}, rf"writers/{_ID}/rest|name-rights/{_ID}|touring-title/challenger"),
+    ({"POST"}, rf"name-rights/{_ID}/(buy|new-name)|touring-title(/(join|leave))?"),
+)
+
+# Moves on one show, wrestler, deal and so on. Each route checks the thing is the caller's own.
+_OWN_THING_MOVES: tuple = (
+    ({"POST"}, rf"intents/{_ID}/resolve"),
+    ({"POST"}, rf"incidents/{_ID}/respond"),
+    ({"POST"}, rf"renewals/{_ID}/(accept|accept-counter|counter|offer|release|walk)"),
+    ({"POST"}, rf"deals/{_ID}/(accept|decline|withdraw)"),
+    ({"POST"}, rf"shows/{_ID}/(angles|card-draft|card-draft/book|celebrity|copy-last-card|interviews"
+               r"|matches|preset|promos)"),
+    ({"PATCH"}, rf"shows/{_ID}/card/order"),
+    ({"DELETE"}, rf"shows/{_ID}/(celebrity|segments/{_ID})"),
+    ({"PATCH"}, rf"stables/{_ID}(/members/{_ID}/role)?"),
+    ({"POST"}, rf"stables/{_ID}/members"),
+    ({"DELETE"}, rf"stables/{_ID}/members/{_ID}"),
+    ({"PATCH"}, rf"storylines/{_ID}"),
+    ({"DELETE"}, rf"(manager-bonds|vignettes)/{_ID}"),
+    ({"POST"}, rf"managers/{_ID}/promo"),
+    ({"PUT", "DELETE"}, rf"wrestlers/{_ID}/follow"),
+    ({"POST"}, rf"life-events/{_ID}/respond|matches/{_ID}/booth|shows/{_ID}/commission/licence"),
+    ({"PUT"}, rf"wrestlers/{_ID}/moves|matches/{_ID}/my-stars|shows/{_ID}/(benefit|commission|matches/{_ID}/road-agent)"),
+    ({"DELETE"}, rf"shows/{_ID}/benefit"),
+)
+
+# Moves in the seat's own world, under /game/worlds/{world}/. They act for the caller's promotion.
+_WORLD_MOVES: tuple = (
+    ({"POST"}, r"actions|digest/seen|first-month/dismiss|manager-bonds|managers|promos|stables|storylines"),
+    ({"POST"}, rf"promo-battles(/{_ID}/answer)?"),
+    ({"POST", "DELETE"}, r"ready"),
+    ({"PUT", "DELETE"}, rf"pickem/shows/{_ID}/matches/{_ID}"),
+    ({"POST"}, rf"live/{_ID}/(start|next|audible|react|trouble)"),
+    ({"PUT"}, rf"season/awards/{_ID}/vote"),
+    ({"POST"}, r"season/challenges"),
+    ({"DELETE"}, rf"season/challenges/{_ID}"),
+    ({"PUT"}, rf"career/pitches/{_ID}"),
+    ({"POST"}, r"school|school/scouting"),
+    ({"PUT"}, r"school/(level|coach)"),
+    ({"POST"}, rf"school/trainees/{_ID}/(enroll|call-up)"),
+    ({"DELETE"}, rf"school/trainees/{_ID}"),
+    ({"POST", "DELETE"}, r"brands"),
+    ({"PUT"}, rf"brands/{_ID}|brand-roster/{_ID}(/protect)?|brand-titles/{_ID}|brand-ppvs/{_ID}"),
+    ({"POST"}, r"brand-trades"),
+    ({"POST"}, rf"press/(leaks|conferences/{_ID}/answers)"),
+    ({"POST"}, rf"rivals/{_ID}/talks|rivals/invasions(/{_ID}/(call-off|response))?"),
+    ({"POST"}, rf"skips/{_ID}/(agree|decline)"),
+    ({"PUT"}, rf"eras/{_ID}/(estate|heir)"),
+    ({"POST"}, rf"rivals/calls/{_ID}/answer|contests/{_ID}/vote|fantasy/swap"),
+    ({"PUT"}, r"fantasy"),
+    ({"PUT", "DELETE"}, rf"follows/{_ID}/{_ID}"),
+)
+
+# Every write route a bot seat is refused on purpose, by the route's own path. A new write route has
+# to be allowed above or listed here: tests/test_bot_seats.py fails until someone decides.
+REFUSED_MOVES: Dict[str, str] = {
+    "accounts, joining and starting worlds": (
+        r"/game/auth/.*|/game/(new-game|worlds|players)|/game/notifications/.*|/game/worlds/\{world_id\}/spectators.*"),
+    "the host's own controls": (
+        r"/game/worlds/\{world_id\}/(invites.*|bots.*|bot-settings|turn|league|league-clock|llm-settings|tick"
+        r"|advance(/stop)?|chat-channel.*|sandbox.*|skips|skips/\{skip_id\}/resume|eras|eras/\{run_id\}(/(go|stop|return))?)"
+        r"|/game/deals/\{deal_id\}/host|/scheduler/.*"),
+    "checkpoints and rewinds": r"/game/snapshots.*",
+    "seats that aren't a promotion's owner": (
+        r"/game/worlds/\{world_id\}/(career/\{wrestler_id\}/.*|my-manager/.*|booker/.*|campaign/next)"),
+    "extras that spend the world's AI or stand outside the league": (
+        r"/game/federations/\{federation_id\}/(assistant|roster/import|bake-off(/stop)?)"
+        r"|/game/shows/\{show_id\}/(interviews/draft|revoice/\{match_id\})"
+        r"|/game/worlds/\{world_id\}/dream-(matches|supercards)|/game/puzzle"),
+    "the old agent simulator": r"/agents.*|/federations.*|/engine/.*|/prompter/.*|/metrics/.*",
+}
+
+
 def _write_patterns(world_id: str, federation_id: str) -> List[tuple[set, re.Pattern]]:
     w, f = re.escape(world_id), re.escape(federation_id)
-    rules = [
-        ({"POST"}, rf"/game/federations/{f}/(scouting-shortlist|shows|talks|vision|vision/regenerate)"),
-        ({"PUT"}, rf"/game/federations/{f}/vision"),
-        ({"DELETE"}, rf"/game/federations/{f}/(scouting-shortlist|show-presets)/{_ID}"),
-        ({"POST"}, rf"/game/intents/{_ID}/resolve"),
-        ({"POST"}, rf"/game/renewals/{_ID}/(accept|accept-counter|counter|offer|release|walk)"),
-        ({"POST"}, rf"/game/shows/{_ID}/(card-draft|card-draft/book|matches|preset|promos)"),
-        ({"PATCH"}, rf"/game/shows/{_ID}/card/order"),
-        ({"DELETE"}, rf"/game/shows/{_ID}/segments/{_ID}"),
-        ({"PATCH"}, rf"/game/stables/{_ID}(/members/{_ID}/role)?"),
-        ({"POST"}, rf"/game/stables/{_ID}/members"),
-        ({"DELETE"}, rf"/game/stables/{_ID}/members/{_ID}"),
-        ({"PATCH"}, rf"/game/storylines/{_ID}"),
-        ({"DELETE"}, rf"/game/manager-bonds/{_ID}"),
-        ({"POST"}, rf"/game/worlds/{w}/(actions|digest/seen|manager-bonds|managers|promos|stables|storylines"
-                   rf"|promo-battles|promo-battles/{_ID}/answer)"),
-        ({"POST", "DELETE"}, rf"/game/worlds/{w}/ready"),
+    rules = [(methods, rf"/game/federations/{f}/({tail})") for methods, tail in _FEDERATION_MOVES]
+    rules += [(methods, rf"/game/({tail})") for methods, tail in _OWN_THING_MOVES]
+    rules += [(methods, rf"/game/worlds/{w}/({tail})") for methods, tail in _WORLD_MOVES]
+    rules += [
+        ({"PUT"}, r"/game/bot/notes"),
         ({"POST"}, rf"/game/worlds/{w}/federations/{f}/(talent-offers|tournaments"
-                   rf"|tournaments/{_ID}/bouts/{_ID}/book)"),
+                   rf"|tournaments/crowns|tournaments/{_ID}/bouts/{_ID}/book)"),
         ({"POST"}, rf"/worlds/{w}/federations/{f}/ppv-calendar(/{_ID}/show)?"),
+        ({"PATCH", "DELETE"}, rf"/worlds/{w}/federations/{f}/ppv-calendar/{_ID}"),
     ]
     return [(methods, re.compile(pattern + r"/?")) for methods, pattern in rules]
 
@@ -232,11 +326,72 @@ def touch(db: Session, seat: BotSeatDB) -> None:
 
 
 # ---------------------------------------------------------------------------
+# The bot's private notes: kept here so an agent that loses its own memory can carry on
+# ---------------------------------------------------------------------------
+
+NOTES_MAX = 8000
+
+
+def _notes_key(seat: BotSeatDB) -> str:
+    return f"bot_notes:{seat.id}"
+
+
+def notes(db: Session, seat: BotSeatDB) -> str:
+    row = db.query(WorldStateDB).filter_by(world_id=seat.world_id, key=_notes_key(seat)).first()
+    return row.value if row is not None and isinstance(row.value, str) else ""
+
+
+def save_notes(db: Session, seat: BotSeatDB, text: str) -> str:
+    row = db.query(WorldStateDB).filter_by(world_id=seat.world_id, key=_notes_key(seat)).first()
+    if row is None:
+        db.add(WorldStateDB(world_id=seat.world_id, key=_notes_key(seat), value=text))
+    else:
+        row.value = text
+    db.flush()
+    return text
+
+
+# ---------------------------------------------------------------------------
+# What a seat may do, listed for the agent
+# ---------------------------------------------------------------------------
+
+def moves(openapi: Dict[str, Any], world_id: str, federation_id: Optional[str], *,
+          reads: bool = False, search: str = "") -> List[Dict[str, Any]]:
+    """The routes this seat's token may call, with its own ids filled in, from the API's own description."""
+    schemas = (openapi.get("components") or {}).get("schemas") or {}
+    needle = search.strip().lower().rstrip("s")
+    out = []
+    for path, operations in (openapi.get("paths") or {}).items():
+        mine = path.replace("{world_id}", world_id).replace("{federation_id}", federation_id or "{federation_id}")
+        for method, operation in operations.items():
+            if (method.upper() == "GET") != reads or method.upper() not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
+                continue
+            if not allowed(method, mine, world_id, federation_id):
+                continue
+            about = (operation.get("description") or operation.get("summary") or "").strip().split("\n")[0]
+            entry: Dict[str, Any] = {"method": method.upper(), "path": mine, "about": about}
+            query = [p["name"] for p in operation.get("parameters") or [] if p.get("in") == "query"]
+            if query:
+                entry["query"] = query
+            content = ((operation.get("requestBody") or {}).get("content") or {}).get("application/json") or {}
+            ref = (content.get("schema") or {}).get("$ref")
+            if ref:
+                schema = schemas.get(ref.rsplit("/", 1)[-1]) or {}
+                required = set(schema.get("required") or [])
+                entry["body"] = {name: ("required" if name in required else "optional")
+                                 for name in schema.get("properties") or {}}
+            if needle and needle not in f"{mine} {about}".lower():
+                continue
+            out.append(entry)
+    return out
+
+
+# ---------------------------------------------------------------------------
 # The bot's own view: one compact read of where its promotion stands
 # ---------------------------------------------------------------------------
 
 def state(db: Session, seat: BotSeatDB) -> Dict[str, Any]:
-    from game_service import promo_battle_service, turn_service
+    from game_service import needs_you_service, promo_battle_service, turn_service
 
     world = db.get(WorldDB, seat.world_id)
     player = db.get(PlayerDB, seat.player_id)
@@ -257,8 +412,10 @@ def state(db: Session, seat: BotSeatDB) -> Dict[str, Any]:
                 "contract_ends": c.end_date,
             })
         roster.sort(key=lambda r: -(r["popularity"] or 0))
-        for s in db.query(ShowDB).filter(ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(False)) \
-                .order_by(ShowDB.game_date).limit(5):
+        # A show whose day went by with nothing on it is never marked completed; it isn't upcoming either.
+        for s in db.query(ShowDB).filter(
+                ShowDB.federation_id == fed.id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.isnot(True),
+                ShowDB.game_date >= world.current_game_date).order_by(ShowDB.game_date).limit(5):
             shows.append({"id": s.id, "name": s.name, "game_date": s.game_date})
         for t in db.query(ChampionshipDB).filter(ChampionshipDB.federation_id == fed.id).all():
             holder = db.get(GameWrestlerDB, t.current_holder_id) if t.current_holder_id else None
@@ -279,7 +436,9 @@ def state(db: Session, seat: BotSeatDB) -> Dict[str, Any]:
         "roster": roster,
         "upcoming_shows": shows,
         "titles": titles,
+        "needs_you": needs_you_service.build(db, world, player) if world is not None and player is not None else None,
         "promo_battles_waiting": waiting,
+        "your_notes": notes(db, seat),
         "turn": turn,
         "uses_world_ai": uses_world_ai(world),
         "you_cannot": [

@@ -9,7 +9,8 @@ championship a division (``men``, ``women`` or ``open``). A world's
 * intergender on: anyone may face anyone.
 
 A title only goes to someone its division fits: ``open`` titles to anyone,
-``men`` titles to men, ``women`` titles to women. Worlds made before divisions
+``men`` titles to men, ``women`` titles to women. A title can also have a weight
+limit (``weights``). Worlds made before divisions
 existed keep every title ``open`` and every wrestler ``male``, so nothing
 changes for them.
 """
@@ -17,6 +18,8 @@ changes for them.
 from __future__ import annotations
 
 from typing import Iterable, List, Optional, Sequence
+
+from game_service import weights
 
 MALE, FEMALE, NON_BINARY = "male", "female", "non_binary"
 GENDERS = (MALE, FEMALE, NON_BINARY)
@@ -81,6 +84,11 @@ def can_share_match(wrestlers: Sequence, mixed: bool) -> bool:
 
 
 def fits_title(wrestler, championship) -> bool:
+    """The right division and inside the title's weight limit."""
+    return _in_division(wrestler, championship) and weights.fits(wrestler, championship)
+
+
+def _in_division(wrestler, championship) -> bool:
     division = division_of(championship)
     if division == OPEN:
         return True
@@ -99,11 +107,17 @@ def check_match(wrestlers: Sequence, mixed: bool, championship=None) -> None:
             "This world keeps men's and women's matches separate; turn on intergender matches to mix them"
         )
     if championship is not None:
-        bad = [w for w in wrestlers if not fits_title(w, championship)]
+        bad = [w for w in wrestlers if not _in_division(w, championship)]
         if bad:
             label = {MEN: "men's", WOMEN: "women's"}.get(division_of(championship), "")
             names = ", ".join(getattr(w, "name", "?") for w in bad)
             raise DivisionError(f"The {championship.name} is a {label} title, so {names} cannot compete for it")
+        out = [w for w in wrestlers if not weights.fits(w, championship)]
+        if out:
+            names = ", ".join(f"{getattr(w, 'name', '?')} ({round((weights.weight_of(w) or 0) * weights.LB)} lbs)"
+                              for w in out)
+            raise DivisionError(f"The {championship.name} is for wrestlers {weights.limit_text(championship.weight_class)}, "
+                                f"so {names} cannot compete for it")
 
 
 def check_mixed_tag(wrestlers: Sequence) -> None:
