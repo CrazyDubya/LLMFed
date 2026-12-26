@@ -74,3 +74,38 @@ it('catches you up season by season, and says why it stopped', async () => {
     expect(box.textContent).toContain(words);
   }
 });
+
+it('updates skip progress from live advance events without re-fetching, then refreshes on completion', async () => {
+  const getSkips = vi.spyOn(api, 'getSeasonSkips')
+    .mockResolvedValueOnce(view({
+      can_propose: false,
+      current: skip({ id: 'skip-1', status: 'running', days_done: 0, days_total: 365, until_date: '2027-01-01', waiting_for: [] }),
+    }))
+    .mockResolvedValueOnce(view({
+      can_propose: true,
+      current: null,
+      last: skip({ id: 'skip-1', status: 'stopped', days_done: 42, days_total: 365, until_date: '2027-01-01', chapters: [] }),
+    }));
+
+  const makeJob = (status: 'running' | 'stopped', days_done: number) => ({
+    type: 'advance',
+    job: {
+      id: 'job-1', world_id: 'w', started_by: 'u', status, days_total: 365, days_done,
+      until: null, ppv_name: null, skip_id: 'skip-1', note: null,
+      start_date: '2026-01-01', target_date: '2027-01-01', game_date: '2026-02-12',
+      stop_requested: false, error: null, started_at: '2026-01-01T00:00:00Z', finished_at: null,
+    },
+  });
+
+  const { rerender } = render(<SeasonSkipPanel worldId="w" dayKey="2026-01-01" events={[]} />);
+  expect(await screen.findByText(/Day 0 of 365, back on 2027-01-01/)).toBeDefined();
+  expect(getSkips).toHaveBeenCalledTimes(1);
+
+  rerender(<SeasonSkipPanel worldId="w" dayKey="2026-01-01" events={[makeJob('running', 42)]} />);
+  expect(screen.getByText(/Day 42 of 365, back on 2027-01-01/)).toBeDefined();
+  expect(getSkips).toHaveBeenCalledTimes(1);
+
+  rerender(<SeasonSkipPanel worldId="w" dayKey="2026-01-01" events={[makeJob('stopped', 42)]} />);
+  expect(await screen.findByTestId('catch-up')).toBeDefined();
+  expect(getSkips).toHaveBeenCalledTimes(2);
+});

@@ -67,8 +67,9 @@ test('a promoter books and runs a show, then a rival joins from an invite', asyn
   await page.getByLabel('Show name').fill(showName)
   await page.locator('#show-date').fill(showDate)
   await page.getByRole('button', { name: 'Book New Show' }).click()
-  await expect(page.getByRole('status').filter({ hasText: `Booked ${showName}.` })).toBeVisible()
-  await page.getByRole('link', { name: 'Build Card' }).click()
+  const booked = page.getByRole('status').filter({ hasText: `Booked ${showName}.` })
+  await expect(booked).toBeVisible()
+  await booked.getByRole('link', { name: 'Build Card' }).click()
   await expect(page).toHaveURL(/\/show\/[^/]+\/book$/)
   const showId = /\/show\/([^/]+)\/book$/.exec(page.url())![1]
 

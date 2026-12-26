@@ -767,6 +767,7 @@ class ChampionshipResponse(BaseModel):
     is_tag_team: bool
     division: str = "open"
     current_holder_id: Optional[str]
+    holder_name: Optional[str] = None
     defenses: int
     is_active: bool
     prestige_label: Optional[str] = None

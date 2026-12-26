@@ -7,6 +7,8 @@ interface MultiplayerPanelProps {
   worldId: string;
   /** Changes when the day moves on, so the ready marks are read again. */
   dayKey?: string | null;
+  /** Shared turn status from the parent page; skips duplicate GET /turn when provided. */
+  turn?: TurnStatus | null;
   /** Told each time the turn status is read, so the page can hide controls the player can't use. */
   onTurnChange?: (turn: TurnStatus) => void;
 }
@@ -46,8 +48,9 @@ const panelClass = 'bg-inset border border-gray-800 rounded-lg p-4';
 const smallButton = 'px-2.5 py-1 text-xs font-semibold rounded transition-colors disabled:opacity-50';
 
 /** Who advances the day in a shared world, who is ready, and (for the host) the world's invites. */
-export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: MultiplayerPanelProps) {
-  const [turn, setTurn] = useState<TurnStatus | null>(null);
+export default function MultiplayerPanel({ worldId, dayKey, turn: turnProp, onTurnChange }: MultiplayerPanelProps) {
+  const hasTurnProp = turnProp !== undefined;
+  const [turn, setTurn] = useState<TurnStatus | null>(turnProp ?? null);
   const [invites, setInvites] = useState<WorldInvite[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -63,15 +66,37 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
   }, [onTurnChange]);
 
   useEffect(() => {
-    if (turn && typeof turn.shared === 'boolean') onTurnChangeRef.current?.(turn);
-  }, [turn]);
+    if (hasTurnProp) {
+      setTurn(turnProp ?? null);
+      setError(null);
+    }
+  }, [hasTurnProp, turnProp]);
+
+  const updateTurn = useCallback((next: TurnStatus) => {
+    setTurn(next);
+    if (next && typeof next.shared === 'boolean') onTurnChangeRef.current?.(next);
+  }, []);
+
+  const sharedHost = Boolean(turnProp?.shared && turnProp.is_host);
 
   useEffect(() => {
     const controller = new AbortController();
+    if (hasTurnProp) {
+      if (sharedHost) {
+        api.listInvites(worldId, controller.signal)
+          .then(list => {
+            if (!controller.signal.aborted) setInvites(Array.isArray(list) ? list : []);
+          })
+          .catch(err => {
+            if (!controller.signal.aborted) setError(`Could not load turn status: ${getErrorMessage(err)}`);
+          });
+      }
+      return () => controller.abort();
+    }
     api.getTurn(worldId, controller.signal)
       .then(next => {
         if (controller.signal.aborted) return;
-        setTurn(next);
+        updateTurn(next);
         setError(null);
         if (next?.shared && next.is_host) {
           return api.listInvites(worldId, controller.signal).then(list => {
@@ -83,7 +108,7 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
         if (!controller.signal.aborted) setError(`Could not load turn status: ${getErrorMessage(err)}`);
       });
     return () => controller.abort();
-  }, [worldId, dayKey]);
+  }, [worldId, dayKey, hasTurnProp, sharedHost, updateTurn]);
 
   const run = useCallback(async (key: string, action: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -116,20 +141,20 @@ export default function MultiplayerPanel({ worldId, dayKey, onTurnChange }: Mult
 
   const markReady = () => run('ready', async () => {
     const result = await api.markReady(worldId, days);
-    setTurn(result.turn);
+    updateTurn(result.turn);
     setNote(result.advanced ? 'Everyone was ready, so the day moved on.' : 'You are ready.');
   });
   const unmarkReady = () => run('unready', async () => {
-    setTurn(await api.unmarkReady(worldId));
+    updateTurn(await api.unmarkReady(worldId));
   });
   const setMode = (mode: TickMode) => run(`mode-${mode}`, async () => {
-    setTurn(await api.setTickMode(worldId, mode));
+    updateTurn(await api.setTickMode(worldId, mode));
   });
   const clock = turn.league_clock ?? null;
   const paceKey = clock ? `${clock.every_hours}-${clock.days}` : '24-7';
   const setClock = (on: boolean, key: string = paceKey) => run('clock', async () => {
     const pace = CLOCK_PACES.find(p => p.key === key) ?? CLOCK_PACES[0];
-    setTurn(await api.setLeagueClock(worldId, { on, every_hours: pace.every_hours, days: pace.days }));
+    updateTurn(await api.setLeagueClock(worldId, { on, every_hours: pace.every_hours, days: pace.days }));
   });
   const createInvite = () => run('invite', async () => {
     const invite = await api.createInvite(worldId, { role: inviteRole });

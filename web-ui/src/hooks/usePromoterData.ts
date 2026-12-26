@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { api, type Championship, type FederationAudience, type PlayerAction, type Portrait, type ScoutingProspect, type TalentMarket, type TalentOfferTerms, type World, type WorldNewsArticle } from '../api/client';
+import type { TabKey } from '../pages/promoterScreens';
 import { getErrorMessage } from '../utils/errors';
 import { useDayActionReceipt } from './useDayActionReceipt';
 import type { WorldEvent } from './useWorldSocket';
@@ -10,6 +11,29 @@ interface Wrestler {
 }
 
 type PromoterChampionship = Championship & { holderName: string | null };
+
+type DataSlice =
+  | 'storylines'
+  | 'managerBonds'
+  | 'managers'
+  | 'audience'
+  | 'scoutingBoard'
+  | 'talentMarket'
+  | 'shows'
+  | 'championships'
+  | 'news';
+
+const TAB_SLICES: Partial<Record<TabKey, readonly DataSlice[]>> = {
+  warroom: ['storylines', 'managerBonds', 'audience'],
+  roster: ['managerBonds'],
+  freeagents: ['scoutingBoard'],
+  talent: ['talentMarket'],
+  shows: ['shows'],
+  titles: ['championships'],
+  storylines: ['storylines'],
+  relationships: ['managerBonds', 'managers'],
+  news: ['news'],
+};
 
 const unknownTick = -Infinity;
 
@@ -44,7 +68,7 @@ type ScoutingBoard = {
   loadError: boolean;
 };
 
-function createRefreshState(scope: Scope) {
+function createRefreshState(scope: Scope, initialTab: TabKey) {
   return {
     scope,
     active: true,
@@ -55,12 +79,17 @@ function createRefreshState(scope: Scope) {
     lastSocketTick: unknownTick,
     timeline: 0,
     advancing: 0,
+    backgroundAdvancing: false,
     dayActionPending: false,
     scoutingPending: false,
     scoutingRequest: 0,
     deferredTick: null as number | null,
     audienceRequest: 0,
     audiencePending: false,
+    lastTab: initialTab,
+    sliceCoveredTick: {} as Partial<Record<DataSlice, number>>,
+    sliceTimeline: {} as Partial<Record<DataSlice, number>>,
+    sliceInFlight: {} as Partial<Record<DataSlice, number>>,
   };
 }
 
@@ -70,14 +99,14 @@ function needsRefresh(refresh: RefreshState, tick: number) {
   return tick === unknownTick || tick > Math.max(refresh.coveredTick, refresh.inFlightTick);
 }
 
-export function usePromoterData(worldId: string | null, federationId: string | null) {
+export function usePromoterData(worldId: string | null, federationId: string | null, tab: TabKey = 'warroom') {
   const [federation, setFederation] = useState<any>(null);
   const [roster, setRoster] = useState<Wrestler[]>([]);
   const [freeAgents, setFreeAgents] = useState<Wrestler[]>([]);
   const [scoutingBoard, setScoutingBoard] = useState<ScoutingBoard | null>(null);
   const [scoutingPendingScope, setScoutingPendingScope] = useState<Scope | null>(null);
   const [shows, setShows] = useState<Awaited<ReturnType<typeof api.getShows>>>([]);
-  const [championships, setChampionships] = useState<PromoterChampionship[]>([]);
+  const [championships, setChampionships] = useState<Championship[]>([]);
   const [news, setNews] = useState<WorldNewsArticle[] | 'error' | null>(null);
   const [worldData, setWorldData] = useState<World | null>(null);
   const [storylines, setStorylines] = useState<any[]>([]);
@@ -92,11 +121,25 @@ export function usePromoterData(worldId: string | null, federationId: string | n
   const { receipt, dismissReceipt, trackAction, refreshReceipt } = useDayActionReceipt(worldId, federationId);
 
   const scope = useMemo(() => ({ worldId, federationId }), [worldId, federationId]);
+  const tabRef = useRef<TabKey>(tab);
+  tabRef.current = tab;
   const refreshRef = useRef<RefreshState | null>(null);
   const getRefresh = useCallback(() => {
     const refresh = refreshRef.current;
     return refresh?.scope === scope ? refresh : null;
   }, [scope]);
+
+  const enrichedChampionships = useMemo<PromoterChampionship[]>(() => {
+    const wrestlerNames = new Map<string, string>(
+      [...freeAgents, ...roster].map(w => [w.id, w.name]),
+    );
+    return championships.map(champ => ({
+      ...champ,
+      holderName: champ.current_holder_id
+        ? (champ.holder_name ?? wrestlerNames.get(champ.current_holder_id) ?? null)
+        : null,
+    }));
+  }, [championships, roster, freeAgents]);
 
   const fetchAudience = useCallback(async (refresh: RefreshState, timeline: number, cursor?: string) => {
     const { worldId, federationId } = refresh.scope;
@@ -156,67 +199,146 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     if (refresh) return fetchScoutingBoard(refresh);
   }, [getRefresh, fetchScoutingBoard]);
 
-  const fetchData = useCallback(async (refresh: RefreshState, timeline: number) => {
+  const loadSlice = useCallback(async (
+    refresh: RefreshState,
+    timeline: number,
+    slice: DataSlice,
+  ): Promise<() => void> => {
+    const { worldId, federationId } = refresh.scope;
+    if (!worldId || !federationId) return () => {};
+    switch (slice) {
+      case 'storylines': {
+        const sls = await api.listStorylines(worldId, undefined, federationId);
+        return () => setStorylines(sls);
+      }
+      case 'managerBonds': {
+        const bonds = await api.listManagerBonds(worldId, federationId).catch(() => []);
+        return () => setManagerBonds(bonds);
+      }
+      case 'managers': {
+        const mgrs = await api.listManagers(worldId, federationId).catch(() => []);
+        return () => setManagers(mgrs);
+      }
+      case 'audience':
+        await fetchAudience(refresh, timeline);
+        return () => {};
+      case 'scoutingBoard':
+        await fetchScoutingBoard(refresh);
+        return () => {};
+      case 'talentMarket': {
+        const market = await api.getTalentMarket(worldId, federationId)
+          .then(data => ({ data }), err => ({ error: getErrorMessage(err) }));
+        return () => setTalentMarket(previous => ({
+          ...(previous?.scope === refresh.scope ? previous : { scope: refresh.scope }),
+          error: undefined,
+          ...market,
+        }));
+      }
+      case 'shows': {
+        const sh = await api.getShows(federationId, 20, 'booking');
+        return () => setShows(sh);
+      }
+      case 'championships': {
+        const champs = await api.getChampionships(federationId);
+        return () => setChampionships(champs);
+      }
+      case 'news': {
+        const articles = await api.getNews(worldId).catch(() => 'error' as const);
+        return () => setNews(articles);
+      }
+    }
+  }, [fetchAudience, fetchScoutingBoard]);
+
+  const fetchSlices = useCallback(async (
+    refresh: RefreshState,
+    timeline: number,
+    slices: readonly DataSlice[],
+    targetTick: number,
+  ) => {
+    if (!slices.length || !refresh.active || !refresh.scope.worldId || !refresh.scope.federationId) return;
+    for (const slice of slices) {
+      refresh.sliceInFlight[slice] = targetTick;
+    }
+    try {
+      const requests = slices.map(slice => loadSlice(refresh, timeline, slice));
+      const commits = await Promise.all(requests).catch(async err => {
+        await Promise.allSettled(requests);
+        throw err;
+      });
+      if (!refresh.active || refresh.timeline !== timeline) return;
+      for (const commit of commits) commit();
+      for (const slice of slices) {
+        refresh.sliceTimeline[slice] = timeline;
+        refresh.sliceCoveredTick[slice] = Math.max(refresh.sliceCoveredTick[slice] ?? unknownTick, targetTick);
+      }
+    } catch (err) {
+      if (refresh.active && refresh.timeline === timeline) setError(getErrorMessage(err));
+    } finally {
+      for (const slice of slices) {
+        if (refresh.sliceInFlight[slice] === targetTick) {
+          delete refresh.sliceInFlight[slice];
+        }
+      }
+    }
+  }, [loadSlice]);
+
+  const fetchData = useCallback(async (refresh: RefreshState, timeline: number, tick: number) => {
     const { worldId, federationId } = refresh.scope;
     if (!worldId || !federationId) return false;
+    const slices = TAB_SLICES[tabRef.current] ?? [];
+    for (const slice of slices) {
+      refresh.sliceInFlight[slice] = tick;
+    }
     try {
-      const requests = [
+      const coreRequests = [
         api.getFederation(federationId),
+        api.getWorld(worldId),
         api.getRoster(federationId),
         api.listFreeAgents(worldId),
-        api.getShows(federationId, 20, 'booking'),
-        api.getChampionships(federationId),
-        api.getNews(worldId).catch(() => 'error' as const),
-        api.getWorld(worldId),
-        api.listStorylines(worldId, undefined, federationId),
         api.listStables(worldId, federationId).catch(() => []),
-        api.listManagerBonds(worldId, federationId).catch(() => []),
-        api.listManagers(worldId, federationId).catch(() => []),
-        api.getTalentMarket(worldId, federationId).then(data => ({ data }), err => ({ error: getErrorMessage(err) })),
-        fetchAudience(refresh, timeline),
-        fetchScoutingBoard(refresh),
       ] as const;
-      const [fed, rost, agents, sh, champs, articles, world, sls, stbs, bonds, mgrs, market] =
-        await Promise.all(requests).catch(async err => {
-          await Promise.allSettled(requests);
-          throw err;
-        });
-      const wrestlerNames = new Map<string, string>(
-        [...agents, ...rost].map((w: Wrestler) => [w.id, w.name]),
-      );
-      const missingHolderIds = new Set(champs.flatMap(({ current_holder_id }) =>
-        current_holder_id && !wrestlerNames.has(current_holder_id) ? [current_holder_id] : [],
-      ));
-      await Promise.all([...missingHolderIds].map(async id => {
-        const detail = await api.getWrestler(id).catch(() => null);
-        if (detail?.wrestler?.name) wrestlerNames.set(id, detail.wrestler.name);
-      }));
+      const sliceRequests = slices.map(slice => loadSlice(refresh, timeline, slice));
+      const allRequests = [...coreRequests, ...sliceRequests] as const;
+      const results = await Promise.all(allRequests).catch(async err => {
+        await Promise.allSettled(allRequests);
+        throw err;
+      });
+      const [fed, world, rost, agents, stbs] = results.slice(0, 5) as [
+        Awaited<typeof coreRequests[0]>,
+        Awaited<typeof coreRequests[1]>,
+        Awaited<typeof coreRequests[2]>,
+        Awaited<typeof coreRequests[3]>,
+        Awaited<typeof coreRequests[4]>,
+      ];
+      const sliceCommits = results.slice(5) as (() => void)[];
       if (!refresh.active || refresh.timeline !== timeline) return false;
       setFederation(fed);
+      setWorldData(world);
       setRoster(rost);
       setFreeAgents(agents);
-      setShows(sh);
-      setChampionships(champs.map(champ => ({
-        ...champ,
-        holderName: champ.current_holder_id ? wrestlerNames.get(champ.current_holder_id) ?? null : null,
-      })));
-      setNews(articles);
-      setWorldData(world);
-      setStorylines(sls);
       setStables(stbs);
-      setManagerBonds(bonds);
-      setManagers(mgrs);
-      setTalentMarket(previous => ({
-        ...(previous?.scope === refresh.scope ? previous : { scope: refresh.scope }),
-        error: undefined,
-        ...market,
-      }));
+      for (const commit of sliceCommits) commit();
+      if (tick === unknownTick) {
+        refresh.sliceTimeline = {};
+        refresh.sliceCoveredTick = {};
+      }
+      const coveredTick = Math.max(refresh.coveredTick, tick);
+      for (const slice of slices) {
+        refresh.sliceTimeline[slice] = timeline;
+        refresh.sliceCoveredTick[slice] = Math.max(refresh.sliceCoveredTick[slice] ?? unknownTick, coveredTick);
+      }
       return true;
     } catch (err) {
       if (refresh.active && refresh.timeline === timeline) setError(getErrorMessage(err));
       return false;
+    } finally {
+      for (const slice of slices) {
+        if (refresh.sliceInFlight[slice] === tick) {
+          delete refresh.sliceInFlight[slice];
+        }
+      }
     }
-  }, [fetchAudience, fetchScoutingBoard]);
+  }, [loadSlice]);
 
   const requestRefresh = useCallback(async (refresh: RefreshState | null, tick: number) => {
     if (!refresh?.active || !refresh.scope.worldId || !refresh.scope.federationId) return;
@@ -227,7 +349,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
           const { timeline } = refresh;
           const tick = refresh.inFlightTick = refresh.queuedTick;
           refresh.queuedTick = null;
-          if (await fetchData(refresh, timeline) && refresh.timeline === timeline) {
+          if (await fetchData(refresh, timeline, tick) && refresh.timeline === timeline) {
             refresh.coveredTick = Math.max(refresh.coveredTick, tick);
           }
           refresh.inFlightTick = unknownTick;
@@ -239,6 +361,31 @@ export function usePromoterData(worldId: string | null, federationId: string | n
   }, [fetchData]);
 
   const loadData = useCallback(() => requestRefresh(getRefresh(), unknownTick), [getRefresh, requestRefresh]);
+
+  const refreshSliceGroup = useCallback(async (slices: readonly DataSlice[]) => {
+    const refresh = getRefresh();
+    if (!refresh?.active) return;
+    const targetTick = Math.max(refresh.coveredTick, refresh.lastSocketTick);
+    await fetchSlices(refresh, refresh.timeline, slices, targetTick);
+  }, [getRefresh, fetchSlices]);
+
+  const refreshStorylines = useCallback(() => refreshSliceGroup(['storylines']), [refreshSliceGroup]);
+  const refreshRelationships = useCallback(() => refreshSliceGroup(['managers', 'managerBonds']), [refreshSliceGroup]);
+  const refreshShows = useCallback(() => refreshSliceGroup(['shows']), [refreshSliceGroup]);
+  const refreshTalentMarket = useCallback(() => refreshSliceGroup(['talentMarket']), [refreshSliceGroup]);
+
+  const refreshStables = useCallback(async () => {
+    const refresh = getRefresh();
+    if (!refresh?.active || !refresh.scope.worldId || !refresh.scope.federationId) return;
+    const { timeline } = refresh;
+    try {
+      const stbs = await api.listStables(refresh.scope.worldId, refresh.scope.federationId);
+      if (refresh.active && refresh.timeline === timeline) setStables(stbs);
+    } catch (err) {
+      if (refresh.active && refresh.timeline === timeline) setError(getErrorMessage(err));
+    }
+  }, [getRefresh]);
+
   const retryAudience = useCallback(() => {
     const refresh = getRefresh();
     if (refresh?.active) void fetchAudience(refresh, refresh.timeline);
@@ -253,7 +400,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
   }, [audience, scope, getRefresh, fetchAudience]);
 
   useEffect(() => {
-    const refresh = createRefreshState(scope);
+    const refresh = createRefreshState(scope, tabRef.current);
     refreshRef.current = refresh;
     requestRefresh(refresh, unknownTick);
     return () => {
@@ -262,13 +409,57 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     };
   }, [requestRefresh, scope]);
 
+  useEffect(() => {
+    const refresh = getRefresh();
+    if (!refresh?.active || !refresh.scope.worldId || !refresh.scope.federationId) return;
+    if (refresh.lastTab === tab) return;
+    refresh.lastTab = tab;
+    const slices = TAB_SLICES[tab];
+    if (!slices?.length) return;
+    const targetTick = Math.max(refresh.coveredTick, refresh.lastSocketTick);
+    const stale = slices.filter(slice => {
+      const inFlight = refresh.sliceInFlight[slice];
+      if (inFlight !== undefined && (targetTick === unknownTick || inFlight >= targetTick)) {
+        return false;
+      }
+      return (
+        refresh.sliceTimeline[slice] !== refresh.timeline
+        || (refresh.sliceCoveredTick[slice] ?? unknownTick) < targetTick
+      );
+    });
+    if (stale.length > 0) {
+      void fetchSlices(refresh, refresh.timeline, stale, targetTick);
+    }
+  }, [tab, scope, getRefresh, fetchSlices]);
+
   const refreshFromSocket = useCallback((refresh: RefreshState, tick: number) => {
-    if (refresh.advancing > 0) {
+    if (refresh.advancing > 0 || refresh.backgroundAdvancing) {
       refresh.deferredTick = Math.max(refresh.deferredTick ?? unknownTick, tick);
     } else {
       requestRefresh(refresh, tick);
     }
   }, [requestRefresh]);
+
+  const setBackgroundAdvancing = useCallback((running: boolean) => {
+    const refresh = getRefresh();
+    if (!refresh?.active || refresh.backgroundAdvancing === running) return;
+    refresh.backgroundAdvancing = running;
+    if (!running && refresh.advancing === 0 && refresh.deferredTick !== null) {
+      const tick = refresh.deferredTick;
+      refresh.deferredTick = null;
+      void requestRefresh(refresh, tick);
+    }
+  }, [getRefresh, requestRefresh]);
+
+  const onAdvance = useCallback((event: WorldEvent) => {
+    if (event.type !== 'advance') return;
+    const job = event.job as { world_id?: string; status?: string } | undefined;
+    if (!job || (job.world_id && job.world_id !== worldId)) return;
+    if (job.status === 'running') setBackgroundAdvancing(true);
+    else if (job.status === 'done' || job.status === 'stopped' || job.status === 'failed') {
+      setBackgroundAdvancing(false);
+    }
+  }, [worldId, setBackgroundAdvancing]);
 
   const onTick = useCallback((event: WorldEvent) => {
     const refresh = getRefresh();
@@ -278,6 +469,9 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     if (tick !== unknownTick && tick <= refresh.lastSocketTick) {
       refresh.timeline++;
       refresh.coveredTick = refresh.inFlightTick = unknownTick;
+      refresh.sliceCoveredTick = {};
+      refresh.sliceTimeline = {};
+      refresh.sliceInFlight = {};
       if (refresh.queuedTick !== null) refresh.queuedTick = unknownTick;
       if (refresh.deferredTick !== null) refresh.deferredTick = unknownTick;
     }
@@ -330,13 +524,17 @@ export function usePromoterData(worldId: string | null, federationId: string | n
       } finally {
         refresh.advancing--;
       }
-      const deferredTick = refresh.deferredTick;
-      refresh.deferredTick = null;
-      await requestRefresh(refresh, Math.max(tick, deferredTick ?? unknownTick));
+      if (!refresh.backgroundAdvancing) {
+        const deferredTick = refresh.deferredTick;
+        refresh.deferredTick = null;
+        await requestRefresh(refresh, Math.max(tick, deferredTick ?? unknownTick));
+      } else {
+        refresh.deferredTick = Math.max(refresh.deferredTick ?? unknownTick, tick);
+      }
     } catch (err) {
       if (!refresh.active) return;
       setError(getErrorMessage(err));
-      if (!refresh.advancing && refresh.deferredTick !== null) {
+      if (!refresh.advancing && !refresh.backgroundAdvancing && refresh.deferredTick !== null) {
         const tick = refresh.deferredTick;
         refresh.deferredTick = null;
         await requestRefresh(refresh, tick);
@@ -418,7 +616,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     freeAgents,
     scoutingBoard: scoutingBoard?.scope === scope ? scoutingBoard : null,
     shows,
-    championships,
+    championships: enrichedChampionships,
     news,
     worldData,
     storylines,
@@ -438,8 +636,15 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     onTick,
     onShowCompleted,
     onReconnect,
+    onAdvance,
+    setBackgroundAdvancing,
     // Actions
     loadData,
+    refreshStorylines,
+    refreshStables,
+    refreshRelationships,
+    refreshShows,
+    refreshTalentMarket,
     retryAudience,
     loadOlderAudience,
     advanceDay,

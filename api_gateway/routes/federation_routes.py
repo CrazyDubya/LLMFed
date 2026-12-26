@@ -391,12 +391,24 @@ def api_list_championships(
     db: Session = Depends(get_db_sync),
 ):
     """List championships for a federation."""
-    champs = db.query(ChampionshipDB).filter(
-        ChampionshipDB.federation_id == federation_id,
-        ChampionshipDB.is_active,
-    ).all()
-    return [ChampionshipResponse.model_validate(c).model_copy(update={"weight_limit": weights.limit_text(c.weight_class)})
-            for c in champs]
+    rows = (
+        db.query(ChampionshipDB, GameWrestlerDB.name)
+        .outerjoin(GameWrestlerDB, GameWrestlerDB.id == ChampionshipDB.current_holder_id)
+        .filter(
+            ChampionshipDB.federation_id == federation_id,
+            ChampionshipDB.is_active,
+        )
+        .all()
+    )
+    return [
+        ChampionshipResponse.model_validate(c).model_copy(
+            update={
+                "holder_name": holder_name,
+                "weight_limit": weights.limit_text(c.weight_class),
+            }
+        )
+        for c, holder_name in rows
+    ]
 
 
 @router.get("/championships/{championship_id}/history", response_model=List[ChampionshipReignResponse])
