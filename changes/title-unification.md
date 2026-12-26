@@ -1,0 +1,1 @@
+- **Title unification**: two champions can meet with both titles on the line; the winner keeps one title, the other retires into it with its history kept in a shared lineage, and any title can be split into a new vacant title that notes its parent.

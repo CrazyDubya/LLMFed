@@ -27,7 +27,7 @@ from core_engine.match_constants import (
     HIGHLIGHT_DAMAGE_THRESHOLD,
 )
 from game_service.manager_service import RingsideManagers
-from core_engine import match_rules
+from core_engine import match_rules, move_names
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +115,10 @@ def simulate_match_from_db(
 
     interference_map = getattr(match, "_manager_interference", {})
 
+    from game_service import moveset_service, ring_service
+    changed_moves = moveset_service.chosen(db, match.world_id)
+    ring_mods = ring_service.multipliers(getattr(match, "_ring", None))  # the ring the show put up
+
     # Build participant states with morale modifier
     participant_states = []
     for p in participants_db:
@@ -169,13 +173,19 @@ def simulate_match_from_db(
                 "psychology": int(stats.psychology * stat_modifier),
                 "selling": int(stats.selling * stat_modifier),
             },
-            finisher_name=wrestler.finisher_name or "Finisher",
+            finisher_name=move_names.finisher_name(wrestler.finisher_name, wrestler.name,
+                                                   getattr(wrestler, "finisher_type", None)),
             alignment=wrestler.alignment or "face",
             team=p.team,
             signature_moves=sig_moves,
             charisma_style=charisma_style,
             pronouns=PRONOUNS.get(getattr(wrestler, "gender", None) or "male", "he/him"),
+            weight_kg=wrestler.weight_kg or 100,
+            height_cm=wrestler.height_cm or 185,
+            moves=moveset_service.of(wrestler.id, stats, changed_moves),
         )
+        for name, times in ring_mods.items():
+            state.stats[name] = int(state.stats[name] * times)
         participant_states.append(state)
 
     if len(participant_states) < 2:
@@ -189,6 +199,14 @@ def simulate_match_from_db(
         if holder_id is not None and all(p.wrestler_id != holder_id for p in participant_states):
             match.is_title_match = False
             match.championship_id = None
+
+    # Filmed off site: settled on its story, with no ring, crowd or referee (game_service.cinematic_service).
+    if (match.notes or {}).get("cinematic"):
+        from game_service import cinematic_service
+        from models.show_models import ShowDB as _FilmShow, ShowSegmentDB as _FilmSegment
+        film_show = db.query(_FilmShow).join(_FilmSegment, _FilmSegment.show_id == _FilmShow.id).filter(
+            _FilmSegment.match_id == match.id).first()
+        return cinematic_service.film(db, match, participants_db, film_show)
 
     # Determine card position (may be set by world ticker, fallback to heuristic)
     card_position = getattr(match, "card_position", None) or "midcard"
@@ -213,6 +231,14 @@ def simulate_match_from_db(
                 ))
     except Exception:
         pass  # Manager integration is optional
+    # A run-in the promoter booked goes first (game_service.interference_service).
+    try:
+        from game_service import interference_service
+        booked = interference_service.context(db, match)
+        if booked is not None:
+            managers.insert(0, booked)
+    except Exception as e:
+        logger.warning("Booked interference failed for match %s: %s", match.id, e)
 
     # Calculate rivalry heat and trust between participants
     rivalry_heat = 0
@@ -289,6 +315,20 @@ def simulate_match_from_db(
     except Exception:
         pass  # Venue lookup is optional — falls back to the momentum approximation
 
+    # The referee working the match (game_service.referee_service): their habits change the odds.
+    referee_trait = referee_name = None
+    try:
+        from game_service import referee_service
+        from models.show_models import ShowDB as _Show, ShowSegmentDB as _Segment
+        segment_for_ref = db.query(_Segment).filter(_Segment.match_id == match.id).first()
+        show_for_ref = db.get(_Show, segment_for_ref.show_id) if segment_for_ref else None
+        ref = referee_service.for_match(db, match, show_for_ref,
+                                        segment_for_ref.position if segment_for_ref else None)
+        referee_trait = ref.trait if ref else None
+        referee_name = ref.name if ref else None
+    except Exception as e:  # a referee is never worth losing the match over
+        logger.warning("Referee lookup failed for match %s: %s", match.id, e)
+
     # Simulate
     simulator = MatchSimulator(
         planned_winner_id=match.winner_id,  # Pre-planned winner from booker
@@ -303,6 +343,8 @@ def simulate_match_from_db(
         match_type=match.match_type,
         title_prestige=_title_prestige(db, match),
         story_stakes=_story_stakes(db, match, participant_states),
+        referee_trait=referee_trait,
+        guest=getattr(match, "_guest", None),
     )
     simulator._trust_penalty = trust_penalty
 
@@ -343,6 +385,15 @@ def simulate_match_from_db(
         pass  # Chemistry bonus is optional enhancement
 
     # Persist results back to DB
+    # Now and then the referee gets a pinfall wrong (game_service.officiating_service).
+    if len(participants_db) == 2:
+        try:
+            from game_service import officiating_service
+            officiating_service.apply(
+                match, result, {p.wrestler_id: getattr(wrestlers_by_id.get(p.wrestler_id), "name", "")
+                                for p in participants_db}, referee_name, referee_trait)
+        except Exception as e:
+            logger.warning("Officiating check failed for match %s: %s", match.id, e)
     match.winner_id = result.winner_id
     match.finish_type = result.finish_type
     match.finish_description = result.finish_description
@@ -350,15 +401,22 @@ def simulate_match_from_db(
     match.crowd_heat = result.crowd_heat
     match.duration_minutes = result.duration_ticks  # 1 tick ≈ 1 minute
     match.is_completed = True
+    try:
+        from game_service import interference_service
+        interference_service.record(match, result.spots)
+    except Exception as e:
+        logger.warning("Recording booked interference failed for match %s: %s", match.id, e)
     match.simulation_log = [
         {
             "tick": s.tick, "attacker": s.attacker_id, "defender": s.defender_id,
             "move": s.move_name, "move_type": s.move_type, "damage": s.damage,
             "reversed": s.was_reversed, "is_near_fall": s.is_near_fall,
             "is_finisher": s.is_finisher, "is_finish": s.is_finish,
+            **({"is_signature": True} if s.is_signature else {}),
             "crowd_reaction": s.crowd_reaction,
             "highlight_tier": (3 if s.is_finisher or s.is_finish else
-                               2 if s.is_near_fall or s.was_reversed or s.damage >= HIGHLIGHT_DAMAGE_THRESHOLD else 1),
+                               2 if (s.is_near_fall or s.was_reversed or s.is_signature
+                                     or s.damage >= HIGHLIGHT_DAMAGE_THRESHOLD) else 1),
             "description": s.description,
             "is_botch": s.is_botch,
             "botch_severity": s.botch_severity,
@@ -422,9 +480,11 @@ def simulate_match_from_db(
                 if s:
                     injury_prone = s.injury_prone
                 from game_service import injuries
-                risk = injury_prone / INJURY_PRONE_DIVISOR * injuries.condition_risk(booked_condition)
-                if random.random() < risk:
-                    weeks = random.randint(2, 12)
+                from models.game_models import WorldDB
+                risk = injury_prone / INJURY_PRONE_DIVISOR * injuries.condition_risk(booked_condition) \
+                    * injuries.law_risk(db.get(WorldDB, match.world_id) if match.world_id else None)
+                if random.random() < risk and not doctor_steps_in(match, wrestler):
+                    weeks = injuries.weeks_out()
                     # Use the match's actual game date for return date calculation
                     match_date = game_date or getattr(match, "game_date", None)
                     if not match_date and match.world_id:
@@ -444,6 +504,19 @@ def simulate_match_from_db(
     )
 
     return result
+
+
+DOCTOR_CONDITION = 10
+
+
+def doctor_steps_in(match: MatchDB, wrestler: GameWrestlerDB) -> bool:
+    """With the doctor at ringside (a live call), someone about to be injured is only worn down."""
+    saves = getattr(match, "_doctor_saves", None)
+    if saves is None:
+        return False
+    saves.append(wrestler.id)
+    wrestler.condition = max(0, (wrestler.condition or 0) - DOCTOR_CONDITION)
+    return True
 
 
 def _generate_post_match_angle(
