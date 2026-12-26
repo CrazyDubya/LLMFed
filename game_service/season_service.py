@@ -124,6 +124,33 @@ def _wins(db: Session, world_id: str, start: str, end: str) -> Dict[str, int]:
     return {wid: n for wid, n in rows}
 
 
+def _match_participants(db: Session, world_id: str, start: str, end: str) -> Dict[str, List[str]]:
+    rows = (db.query(MatchParticipantDB.id, MatchParticipantDB.match_id, MatchParticipantDB.wrestler_id)
+            .join(MatchDB, MatchDB.id == MatchParticipantDB.match_id)
+            .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
+            .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
+            .filter(MatchDB.world_id == world_id, MatchDB.is_completed, MatchDB.match_rating.isnot(None),
+                    ShowDB.game_date >= start, ShowDB.game_date <= end)
+            .order_by(MatchParticipantDB.id)
+            .all())
+    parts: Dict[str, List[str]] = {}
+    seen = set()
+    for pid, match_id, wrestler_id in rows:
+        if pid in seen:
+            continue
+        seen.add(pid)
+        parts.setdefault(match_id, []).append(wrestler_id)
+    return parts
+
+
+def _wrestler_ratings(match_rows, participants: Dict[str, List[str]]) -> Dict[str, List[float]]:
+    ratings: Dict[str, List[float]] = {}
+    for match, _show in match_rows:
+        for wid in participants.get(match.id, ()):
+            ratings.setdefault(wid, []).append(match.match_rating)
+    return ratings
+
+
 # ---------------------------------------------------------------------------
 # Nominees: each comes with a writers' score and a fans' score
 # ---------------------------------------------------------------------------
@@ -131,21 +158,25 @@ def _wins(db: Session, world_id: str, start: str, end: str) -> Dict[str, int]:
 Candidate = Dict  # {"id", "label", "detail", "writers", "fans"}
 
 
-def _wrestler_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[Candidate]:
+def _wrestler_candidates(
+    db: Session, world: WorldDB, start: str, end: str,
+    *, wins: Optional[Dict[str, int]] = None,
+    ratings: Optional[Dict[str, List[float]]] = None,
+    wrestlers: Optional[List[GameWrestlerDB]] = None,
+) -> List[Candidate]:
     """Everyone who worked a rated match this year, with the gender and age the lists are split by."""
-    wins = _wins(db, world.id, start, end)
-    ratings: Dict[str, List[float]] = {}
-    for wrestler_id, rating in (
-            db.query(MatchParticipantDB.wrestler_id, MatchDB.match_rating)
-            .join(MatchDB, MatchDB.id == MatchParticipantDB.match_id)
-            .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
-            .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
-            .filter(MatchDB.world_id == world.id, MatchDB.is_completed, MatchDB.match_rating.isnot(None),
-                    ShowDB.game_date >= start, ShowDB.game_date <= end)
-            .order_by(MatchParticipantDB.id)):
-        ratings.setdefault(wrestler_id, []).append(rating)
+    if wins is None:
+        wins = _wins(db, world.id, start, end)
+    if ratings is None:
+        match_rows = _match_rows(db, world.id, start, end)
+        participants = _match_participants(db, world.id, start, end)
+        ratings = _wrestler_ratings(match_rows, participants)
+    if wrestlers is None:
+        wrestlers = db.query(GameWrestlerDB).filter(
+            GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active
+        ).all()
     out = []
-    for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active).all():
+    for w in wrestlers:
         rs = ratings.get(w.id, [])
         if not rs:
             continue  # didn't work a rated match this year
@@ -167,19 +198,21 @@ def _on_list(category: str, c: Candidate) -> bool:
     return category.startswith("wrestler") or (c["age"] is not None and c["age"] <= RISING_STAR_MAX_AGE)
 
 
-def _match_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[Candidate]:
-    rows = _match_rows(db, world.id, start, end)
-    ids = set()
-    parts: Dict[str, List[str]] = {}
-    for match, _show in rows:
-        pids = [p.wrestler_id for p in db.query(MatchParticipantDB)
-                .filter(MatchParticipantDB.match_id == match.id).order_by(MatchParticipantDB.id).all()]
-        parts[match.id] = pids
-        ids.update(pids)
-    names = _names(db, ids)
+def _match_candidates(
+    db: Session, world: WorldDB, start: str, end: str,
+    *, match_rows=None, participants: Optional[Dict[str, List[str]]] = None,
+    known_names: Optional[Dict[str, str]] = None,
+) -> List[Candidate]:
+    rows = _match_rows(db, world.id, start, end) if match_rows is None else match_rows
+    parts = _match_participants(db, world.id, start, end) if participants is None else participants
+    ids = {wid for match, _show in rows for wid in parts.get(match.id, ())}
+    names = dict(known_names) if known_names else {}
+    missing_ids = ids - names.keys()
+    if missing_ids:
+        names.update(_names(db, missing_ids))
     out = []
     for match, show in rows:
-        who = " vs ".join(names.get(p, "Unknown") for p in parts[match.id]) or "A match"
+        who = " vs ".join(names.get(p, "Unknown") for p in parts.get(match.id, ())) or "A match"
         crowd = (show.attendance or 0) / max(1, show.capacity or 1)
         out.append({
             "id": match.id, "label": who,
@@ -190,16 +223,36 @@ def _match_candidates(db: Session, world: WorldDB, start: str, end: str) -> List
     return out
 
 
-def _feud_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[Candidate]:
+def _feud_candidates(
+    db: Session, world: WorldDB, start: str, end: str,
+    *, known_names: Optional[Dict[str, str]] = None,
+) -> List[Candidate]:
     stories = db.query(StorylineDB).filter(StorylineDB.world_id == world.id).all()
+    active_stories = [
+        s for s in stories
+        if (s.start_date or start) <= end and not (s.end_date and s.end_date < start)
+    ]
+    if not active_stories:
+        return []
+    story_ids = [s.id for s in active_stories]
+    story_wrestlers: Dict[str, set] = {}
+    all_wids = set()
+    for sid, wid in (
+        db.query(StorylineParticipantDB.storyline_id, StorylineParticipantDB.wrestler_id)
+        .filter(StorylineParticipantDB.storyline_id.in_(story_ids))
+        .all()
+    ):
+        if wid:
+            story_wrestlers.setdefault(sid, set()).add(wid)
+            all_wids.add(wid)
+    names_map = dict(known_names) if known_names else {}
+    missing_ids = all_wids - names_map.keys()
+    if missing_ids:
+        names_map.update(_names(db, missing_ids))
     out = []
-    for s in stories:
-        began = s.start_date or start
+    for s in active_stories:
         ended = s.end_date
-        if began > end or (ended and ended < start):
-            continue
-        names = [n for n in _names(db, [p.wrestler_id for p in db.query(StorylineParticipantDB)
-                                         .filter(StorylineParticipantDB.storyline_id == s.id).all()]).values()]
+        names = [names_map[wid] for wid in story_wrestlers.get(s.id, ()) if wid in names_map]
         out.append({
             "id": s.id, "label": s.name,
             "detail": (" vs ".join(sorted(names)[:4]) + ", " if names else "") + f"{s.heat or 0} heat",
@@ -209,12 +262,16 @@ def _feud_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[
     return out
 
 
-def _show_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[Candidate]:
-    shows = db.query(ShowDB).filter(
-        ShowDB.world_id == world.id, ShowDB.is_completed, ShowDB.overall_rating.isnot(None),
-        ShowDB.game_date >= start, ShowDB.game_date <= end,
-    ).all()
-    feds = _fed_names(db, world.id)
+def _show_candidates(
+    db: Session, world: WorldDB, start: str, end: str,
+    *, shows: Optional[List[ShowDB]] = None, fed_names: Optional[Dict[str, str]] = None,
+) -> List[Candidate]:
+    if shows is None:
+        shows = db.query(ShowDB).filter(
+            ShowDB.world_id == world.id, ShowDB.is_completed, ShowDB.overall_rating.isnot(None),
+            ShowDB.game_date >= start, ShowDB.game_date <= end,
+        ).all()
+    feds = _fed_names(db, world.id) if fed_names is None else fed_names
     return [{
         "id": s.id, "label": f"{s.name} ({feds.get(s.federation_id, 'Unknown')})",
         "detail": f"{s.overall_rating:.1f} stars, {s.attendance or 0:,} fans on {s.game_date}",
@@ -223,13 +280,26 @@ def _show_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[
     } for s in shows]
 
 
-def _promotion_candidates(db: Session, world: WorldDB, start: str, end: str) -> List[Candidate]:
+def _promotion_candidates(
+    db: Session, world: WorldDB, start: str, end: str,
+    *, feds: Optional[List[GameFederationDB]] = None,
+    shows_by_fed: Optional[Dict[str, List[ShowDB]]] = None,
+) -> List[Candidate]:
+    if feds is None:
+        feds = db.query(GameFederationDB).filter(
+            GameFederationDB.world_id == world.id, GameFederationDB.is_active
+        ).all()
+    if shows_by_fed is None:
+        all_shows = db.query(ShowDB).filter(
+            ShowDB.world_id == world.id, ShowDB.is_completed, ShowDB.overall_rating.isnot(None),
+            ShowDB.game_date >= start, ShowDB.game_date <= end,
+        ).all()
+        shows_by_fed = {}
+        for s in all_shows:
+            shows_by_fed.setdefault(s.federation_id, []).append(s)
     out = []
-    for f in db.query(GameFederationDB).filter(GameFederationDB.world_id == world.id,
-                                               GameFederationDB.is_active).all():
-        shows = db.query(ShowDB).filter(ShowDB.federation_id == f.id, ShowDB.is_completed,
-                                        ShowDB.overall_rating.isnot(None),
-                                        ShowDB.game_date >= start, ShowDB.game_date <= end).all()
+    for f in feds:
+        shows = shows_by_fed.get(f.id, [])
         avg = sum(s.overall_rating for s in shows) / len(shows) if shows else 0
         out.append({
             "id": f.id, "label": f.name,
@@ -259,21 +329,65 @@ def nominate(db: Session, world: WorldDB, game_date: str) -> List[SeasonAwardDB]
     """
     year = year_of(game_date)
     start, end = _bounds(year, game_date)
-    made: List[SeasonAwardDB] = []
-    have = {c for (c,) in db.query(SeasonAwardDB.category).filter_by(world_id=world.id, year=year)}
+    have = {c for (c,) in db.query(SeasonAwardDB.category).filter_by(world_id=world.id, year=year).all()}
+    missing = [cat for cat, _name in CATEGORIES if cat not in have and SPLIT_FROM.get(cat) not in have]
+    if not missing:
+        return []
+
+    need = set(missing)
+    need_wrestlers = bool(need & set(SPLIT_FROM))
+    match_rows = None
+    participants = None
     people: Optional[List[Candidate]] = None
+    known_names: Dict[str, str] = {}
+    if need_wrestlers or "match" in need:
+        match_rows = _match_rows(db, world.id, start, end)
+        participants = _match_participants(db, world.id, start, end)
+    if need_wrestlers:
+        wins = _wins(db, world.id, start, end)
+        ratings = _wrestler_ratings(match_rows, participants)
+        active_wrestlers = db.query(GameWrestlerDB).filter(
+            GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active
+        ).all()
+        known_names = {w.id: w.name for w in active_wrestlers}
+        people = _wrestler_candidates(db, world, start, end, wins=wins, ratings=ratings,
+                                      wrestlers=active_wrestlers)
+
+    rated_shows = None
+    fed_names = None
+    active_feds = None
+    shows_by_fed = None
+    if need & {"show", "promotion"}:
+        all_feds = db.query(GameFederationDB).filter(GameFederationDB.world_id == world.id).all()
+        fed_names = {f.id: (f.short_name or f.name) for f in all_feds}
+        active_feds = [f for f in all_feds if f.is_active]
+        rated_shows = db.query(ShowDB).filter(
+            ShowDB.world_id == world.id, ShowDB.is_completed, ShowDB.overall_rating.isnot(None),
+            ShowDB.game_date >= start, ShowDB.game_date <= end,
+        ).all()
+        shows_by_fed = {}
+        for s in rated_shows:
+            shows_by_fed.setdefault(s.federation_id, []).append(s)
+
+    made: List[SeasonAwardDB] = []
     named: Dict[str, set] = {}
-    for category, _name in CATEGORIES:
+    for category in missing:
         shared = SPLIT_FROM.get(category)
-        if category in have or shared in have:
-            continue
         if shared:
-            if people is None:
-                people = _wrestler_candidates(db, world, start, end)
             taken = named.setdefault(shared, set())
             cands = [c for c in people if c["id"] not in taken and _on_list(category, c)]
+        elif category == "match":
+            cands = _match_candidates(db, world, start, end, match_rows=match_rows,
+                                      participants=participants, known_names=known_names)
+        elif category == "feud":
+            cands = _feud_candidates(db, world, start, end, known_names=known_names)
+        elif category == "show":
+            cands = _show_candidates(db, world, start, end, shows=rated_shows, fed_names=fed_names)
+        elif category == "promotion":
+            cands = _promotion_candidates(db, world, start, end, feds=active_feds,
+                                          shows_by_fed=shows_by_fed)
         else:
-            cands = _candidates(db, world, category, start, end)
+            cands = []
         cands.sort(key=lambda c: (-c["writers"], stable_key(c["id"])))
         top = cands[:NOMINEES]
         if not top:
@@ -540,11 +654,17 @@ def _calendar(db: Session, world: WorldDB, year: int, federation_id: Optional[st
     return out
 
 
-def _award_view(db: Session, world: WorldDB, award: SeasonAwardDB, user_id: Optional[str]) -> Dict:
+def _award_view(
+    db: Session, world: WorldDB, award: SeasonAwardDB, user_id: Optional[str],
+    votes_by_award: Optional[Dict[str, str]] = None,
+) -> Dict:
     mine = None
     if user_id:
-        v = db.query(SeasonAwardVoteDB).filter_by(award_id=award.id, user_id=user_id).first()
-        mine = v.nominee_id if v else None
+        if votes_by_award is not None:
+            mine = votes_by_award.get(award.id)
+        else:
+            v = db.query(SeasonAwardVoteDB).filter_by(award_id=award.id, user_id=user_id).first()
+            mine = v.nominee_id if v else None
     shown_tally = award.tally if award.status == "awarded" else None
     return {
         "award_id": award.id, "category": award.category,
@@ -556,25 +676,43 @@ def _award_view(db: Session, world: WorldDB, award: SeasonAwardDB, user_id: Opti
     }
 
 
-def _recap(db: Session, world: WorldDB, year: int) -> Dict:
+def _recap(
+    db: Session, world: WorldDB, year: int,
+    *, shows_summary: Optional[Tuple[int, List[float], int]] = None,
+    title_changes: Optional[int] = None,
+    hof: Optional[List[HallOfFameDB]] = None,
+    hof_names: Optional[Dict[str, str]] = None,
+    awards: Optional[List[SeasonAwardDB]] = None,
+) -> Dict:
     start, end = _bounds(year)
-    shows = db.query(ShowDB).filter(ShowDB.world_id == world.id, ShowDB.is_completed,
-                                    ShowDB.game_date >= start, ShowDB.game_date <= end).all()
-    changes = (db.query(ChampionshipHistoryDB)
-               .join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id)
-               .filter(ChampionshipDB.world_id == world.id,
-                       ChampionshipHistoryDB.reign_start >= start, ChampionshipHistoryDB.reign_start <= end).count())
-    hof = db.query(HallOfFameDB).filter(HallOfFameDB.world_id == world.id,
-                                        HallOfFameDB.inducted_date >= start, HallOfFameDB.inducted_date <= end).all()
-    hof_names = _names(db, [h.wrestler_id for h in hof])
-    awards = db.query(SeasonAwardDB).filter_by(world_id=world.id, year=year, status="awarded").all()
-    rated = [s.overall_rating for s in shows if s.overall_rating is not None]
+    if shows_summary is None:
+        shows = db.query(ShowDB).filter(ShowDB.world_id == world.id, ShowDB.is_completed,
+                                        ShowDB.game_date >= start, ShowDB.game_date <= end).all()
+        show_count = len(shows)
+        rated = [s.overall_rating for s in shows if s.overall_rating is not None]
+        fans = sum(s.attendance or 0 for s in shows)
+    else:
+        show_count, rated, fans = shows_summary
+    if title_changes is None:
+        title_changes = (db.query(ChampionshipHistoryDB)
+                         .join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id)
+                         .filter(ChampionshipDB.world_id == world.id,
+                                 ChampionshipHistoryDB.reign_start >= start,
+                                 ChampionshipHistoryDB.reign_start <= end).count())
+    if hof is None:
+        hof = db.query(HallOfFameDB).filter(HallOfFameDB.world_id == world.id,
+                                            HallOfFameDB.inducted_date >= start,
+                                            HallOfFameDB.inducted_date <= end).all()
+    if hof_names is None:
+        hof_names = _names(db, [h.wrestler_id for h in hof])
+    if awards is None:
+        awards = db.query(SeasonAwardDB).filter_by(world_id=world.id, year=year, status="awarded").all()
     return {
         "year": year,
-        "shows": len(shows),
+        "shows": show_count,
         "average_rating": round(sum(rated) / len(rated), 2) if rated else None,
-        "fans": sum(s.attendance or 0 for s in shows),
-        "title_changes": changes,
+        "fans": fans,
+        "title_changes": title_changes,
         "hall_of_fame": [hof_names.get(h.wrestler_id, "Unknown") for h in hof],
         "winners": award_lines([a for a in awards if a.category != HALL_OF_FAME]),
     }
@@ -587,6 +725,11 @@ def view(db: Session, world: WorldDB, user_id: Optional[str], federation_id: Opt
     year = year or current
     awards = db.query(SeasonAwardDB).filter_by(world_id=world.id, year=year).all()
     awards.sort(key=lambda a: ORDER.get(a.category, 99))
+
+    awarded = db.query(SeasonAwardDB).filter_by(world_id=world.id, status="awarded").all()
+    awarded_by_year: Dict[int, List[SeasonAwardDB]] = {}
+    for a in awarded:
+        awarded_by_year.setdefault(a.year, []).append(a)
 
     challenges = None
     trophies: List[Dict] = []
@@ -612,10 +755,16 @@ def view(db: Session, world: WorldDB, user_id: Optional[str], federation_id: Opt
         trophies = [{"year": c.year, "title": CHALLENGES[c.key]["title"], "date": c.completed_date}
                     for c in sorted(mine, key=lambda c: (c.completed_date or "", c.key)) if c.status == "completed"]
         roster = set(_roster(db, federation_id))
-        for a in db.query(SeasonAwardDB).filter_by(world_id=world.id, status="awarded").all():
+        show_winner_ids = {a.winner_id for a in awarded if a.category == "show" and a.winner_id}
+        our_show_ids = (
+            {row[0] for row in db.query(ShowDB.id).filter(
+                ShowDB.id.in_(show_winner_ids), ShowDB.federation_id == federation_id,
+            ).all()}
+            if show_winner_ids else set()
+        )
+        for a in awarded:
             ours = (a.winner_id == federation_id or a.winner_id in roster
-                    or (a.category == "show" and db.query(ShowDB).filter_by(
-                        id=a.winner_id, federation_id=federation_id).first() is not None))
+                    or (a.category == "show" and a.winner_id in our_show_ids))
             if ours:
                 trophies.append({"year": a.year, "title": f"{CATEGORY_NAMES.get(a.category)}: {a.winner_label}",
                                  "date": a.awarded_date})
@@ -623,17 +772,72 @@ def view(db: Session, world: WorldDB, user_id: Optional[str], federation_id: Opt
     hof = db.query(HallOfFameDB).filter(HallOfFameDB.world_id == world.id).order_by(
         HallOfFameDB.inducted_date.desc()).all()
     hof_names = _names(db, [h.wrestler_id for h in hof])
-    years = sorted({a.year for a in db.query(SeasonAwardDB).filter_by(world_id=world.id, status="awarded").all()},
-                   reverse=True)
+    years = sorted(awarded_by_year.keys(), reverse=True)
+
+    votes_by_award: Dict[str, str] = {}
+    if user_id and awards:
+        award_ids = [a.id for a in awards]
+        votes_by_award = {
+            aid: nid for aid, nid in db.query(
+                SeasonAwardVoteDB.award_id, SeasonAwardVoteDB.nominee_id
+            ).filter(
+                SeasonAwardVoteDB.user_id == user_id,
+                SeasonAwardVoteDB.award_id.in_(award_ids),
+            ).all()
+        }
+
+    past_years: List[Dict] = []
+    if years:
+        min_start, _ = _bounds(min(years))
+        _, max_end = _bounds(max(years))
+        shows_by_year: Dict[int, List[Tuple[Optional[float], int]]] = {}
+        for game_date, rating, attendance in (
+            db.query(ShowDB.game_date, ShowDB.overall_rating, ShowDB.attendance)
+            .filter(ShowDB.world_id == world.id, ShowDB.is_completed,
+                    ShowDB.game_date >= min_start, ShowDB.game_date <= max_end)
+            .all()
+        ):
+            shows_by_year.setdefault(year_of(game_date), []).append((rating, attendance or 0))
+
+        changes_by_year: Dict[int, int] = {}
+        for (reign_start,) in (
+            db.query(ChampionshipHistoryDB.reign_start)
+            .join(ChampionshipDB, ChampionshipDB.id == ChampionshipHistoryDB.championship_id)
+            .filter(ChampionshipDB.world_id == world.id,
+                    ChampionshipHistoryDB.reign_start >= min_start,
+                    ChampionshipHistoryDB.reign_start <= max_end)
+            .all()
+        ):
+            y = year_of(reign_start)
+            changes_by_year[y] = changes_by_year.get(y, 0) + 1
+
+        hof_by_year: Dict[int, List[HallOfFameDB]] = {}
+        for h in hof:
+            if h.inducted_date:
+                hof_by_year.setdefault(year_of(h.inducted_date), []).append(h)
+
+        for y in years:
+            y_shows = shows_by_year.get(y, [])
+            rated = [r for r, _att in y_shows if r is not None]
+            fans = sum(att for _r, att in y_shows)
+            past_years.append(_recap(
+                db, world, y,
+                shows_summary=(len(y_shows), rated, fans),
+                title_changes=changes_by_year.get(y, 0),
+                hof=hof_by_year.get(y, []),
+                hof_names=hof_names,
+                awards=awarded_by_year.get(y, []),
+            ))
+
     return {
         "year": year, "current_year": current, "today": today,
         "calendar": _calendar(db, world, year, federation_id),
-        "awards": [_award_view(db, world, a, user_id) for a in awards],
+        "awards": [_award_view(db, world, a, user_id, votes_by_award=votes_by_award) for a in awards],
         "challenges": challenges,
         "trophies": trophies,
         "hall_of_fame": [{"name": hof_names.get(h.wrestler_id, "Unknown"), "date": h.inducted_date,
                           "legacy_score": h.legacy_score} for h in hof],
-        "past_years": [_recap(db, world, y) for y in years],
+        "past_years": past_years,
     }
 
 
