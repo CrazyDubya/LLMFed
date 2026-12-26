@@ -8,7 +8,7 @@ the lookup helpers here to check whether a wrestler has an active tag partner.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional, overload
 
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
@@ -26,6 +26,14 @@ from models.game_models import (
 NAME_MAX = 100
 FINISHER_MAX = 100
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+@overload
+def _clean_text(field: str, value: Any, *, required: Literal[True], limit: int = NAME_MAX) -> str: ...
+
+
+@overload
+def _clean_text(field: str, value: Any, *, required: Literal[False] = ..., limit: int = NAME_MAX) -> Optional[str]: ...
 
 
 def _clean_text(field: str, value: Any, *, required: bool = False, limit: int = NAME_MAX) -> Optional[str]:
