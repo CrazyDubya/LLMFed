@@ -13,11 +13,13 @@ from sqlalchemy.orm import Session
 
 from game_service.live_show_service import _competitors, _segment_title
 from models.game_models import (
-    ChampionshipDB, ChampionshipHistoryDB, GameFederationDB, GameWrestlerDB, MatchDB, ShowDB,
+    ChampionshipDB, ChampionshipHistoryDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB,
     ShowSegmentDB,
 )
 
 UNDERCARD_ON_POSTER = 5
+CLASSIC = 4.75       # stars that earn a match its own card
+DEBUTS = 3           # at most this many debut cards a night
 
 
 def _names(db: Session, ids) -> Dict[str, str]:
@@ -42,6 +44,30 @@ def _status(show: ShowDB) -> str:
     return "upcoming"
 
 
+def _moments(db: Session, show: ShowDB, rows: List[Dict], title_changes: List[Dict], people: Dict[str, str]) -> List[Dict]:
+    """What a finished show leaves worth keeping: new champions, classics and first nights."""
+    out = [{"key": f"title-{t['championship_id']}", "kind": "title", "badge": "New champion",
+            "headline": t["new_champion"], "line": t["championship"], "stars": None} for t in title_changes]
+    for r in sorted((r for r in rows if r["type"] == "match" and (r.get("rating") or 0) >= CLASSIC),
+                    key=lambda r: (-r["rating"], r["position"])):
+        out.append({"key": f"classic-{r['segment_id']}", "kind": "classic",
+                    "badge": "Five-star match" if r["rating"] >= 5 else "Match of the night",
+                    "headline": " vs ".join(r["names"][:2]) if len(r["names"]) <= 2 else r["title"],
+                    "line": f"{' & '.join(r['winners'])} won" if r.get("winners") else "Nobody blinked",
+                    "stars": r["rating"]})
+    before = {w for (w,) in db.query(MatchParticipantDB.wrestler_id).distinct()
+              .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchParticipantDB.match_id)
+              .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
+              .filter(ShowDB.federation_id == show.federation_id, ShowDB.is_completed.is_(True),
+                      ShowDB.game_date < show.game_date)}
+    if before:  # on a promotion's first night everybody is new
+        new = db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(set(people) - before)).order_by(
+            GameWrestlerDB.popularity.desc(), GameWrestlerDB.id).limit(DEBUTS)
+        out += [{"key": f"debut-{w.id}", "kind": "debut", "badge": "Debut", "headline": w.name,
+                 "line": f"From {w.hometown}" if w.hometown else "First night in the building", "stars": None} for w in new]
+    return out
+
+
 def show_page(db: Session, show: ShowDB) -> Dict:
     fed = db.get(GameFederationDB, show.federation_id)
     status = _status(show)
@@ -51,7 +77,9 @@ def show_page(db: Session, show: ShowDB) -> Dict:
     matches = {m.id: m for m in db.query(MatchDB).filter(
         MatchDB.id.in_([s.match_id for s in segments if s.match_id])).all()} if segments else {}
     parts = {mid: _competitors(db, mid) for mid in matches}
-    names = _names(db, [p.wrestler_id for ps in parts.values() for p in ps])
+    people = {w.id: w for w in db.query(GameWrestlerDB).filter(
+        GameWrestlerDB.id.in_({p.wrestler_id for ps in parts.values() for p in ps}))} if parts else {}
+    names = {wid: w.name for wid, w in people.items()}
     titles = {c.id: c.name for c in db.query(ChampionshipDB).filter(
         ChampionshipDB.id.in_([m.championship_id for m in matches.values() if m.championship_id])).all()} \
         if matches else {}
@@ -65,6 +93,7 @@ def show_page(db: Session, show: ShowDB) -> Dict:
             "championship_id": m.championship_id if m and m.is_title_match else None,
             "championship": titles.get(m.championship_id) if m and m.is_title_match else None,
             "names": [names.get(p.wrestler_id, "Unknown") for p in parts.get(m.id, [])] if m else [],
+            "faces": [people[p.wrestler_id].portrait for p in parts.get(m.id, []) if p.wrestler_id in people] if m else [],
         }
         stakes = (m.notes or {}).get("stakes") if m is not None and isinstance(m.notes, dict) else None
         if isinstance(stakes, dict):
@@ -77,6 +106,9 @@ def show_page(db: Session, show: ShowDB) -> Dict:
                 row["finish"] = m.finish_description
                 if isinstance(stakes, dict) and stakes.get("result"):
                     row["stakes_result"] = stakes["result"]
+                controversy = (m.notes or {}).get("controversy") if isinstance(m.notes, dict) else None
+                if isinstance(controversy, dict) and controversy.get("text"):
+                    row["controversy"] = controversy["text"]
         rows.append(row)
 
     match_rows = [r for r in rows if r["type"] == "match"]
@@ -105,11 +137,13 @@ def show_page(db: Session, show: ShowDB) -> Dict:
         "overall_rating": show.overall_rating if played else None,
         "attendance": show.attendance if played else None,
         "segments": rows, "title_changes": title_changes, "star_of_the_night": star,
+        "moments": _moments(db, show, rows, title_changes, names) if played else [],
         "poster": {
             "headline": show.name,
             "federation": (fed.short_name or fed.name) if fed else None,
             "date": show.game_date, "venue": show.venue,
             "main_event": main["names"] if main else [],
+            "main_event_faces": main["faces"] if main else [],
             "main_event_title": main["championship"] if main else None,
             "undercard": [r["title"] for r in match_rows[:-1]][:UNDERCARD_ON_POSTER],
             "result": (" & ".join(main["winners"]) + " won") if played and main and main.get("winners") else None,

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api, type AssistantEntry, type CardDraftSegment } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import AssistantDraftCard from './AssistantDraftCard';
 
 interface AssistantPanelProps {
   federationId: string;
@@ -17,6 +18,8 @@ const STARTERS = [
   'How is the money looking?',
   'How are we doing against the rivals?',
   'What do the fans think?',
+  'Set up a feud',
+  'Whose contract should I renew?',
 ];
 
 function segmentLine(s: CardDraftSegment): string {
@@ -25,7 +28,7 @@ function segmentLine(s: CardDraftSegment): string {
   return s.championship_name ? `${names} for the ${s.championship_name}` : names;
 }
 
-/** Ask about your promotion; answers come from the world's own records. The assistant books nothing. */
+/** Ask about your promotion; answers come from the world's own records. The assistant sets things up; the promoter confirms. */
 export default function AssistantPanel({ federationId }: AssistantPanelProps) {
   const [entries, setEntries] = useState<AssistantEntry[]>([]);
   const [question, setQuestion] = useState('');
@@ -76,7 +79,7 @@ export default function AssistantPanel({ federationId }: AssistantPanelProps) {
       <div className="flex items-baseline justify-between gap-2">
         <div>
           <h3 id="assistant-heading" className="text-sm font-semibold text-amber-300">Booker's assistant</h3>
-          <p className="text-xs text-gray-500">Ask about your promotion, a wrestler, a title, your rivals or the fans. Answers come from the world's records; nothing gets booked for you.</p>
+          <p className="text-xs text-gray-500">Ask about your promotion, a wrestler, a title, your rivals or the fans. Answers come from the world's records. It can set up an offer, a talk or a feud, and nothing happens until you confirm it.</p>
         </div>
         {entries.length > 0 && <button type="button" className={button} onClick={clear} disabled={busy}>Clear</button>}
       </div>
@@ -100,6 +103,7 @@ export default function AssistantPanel({ federationId }: AssistantPanelProps) {
                 </Link>
               </div>
             )}
+            {(e.drafts ?? []).map((d, j) => <AssistantDraftCard key={j} federationId={federationId} draft={d} />)}
             {e.lookups && e.lookups.length > 0 && (
               <details className="text-[10px] text-gray-400" data-testid="assistant-lookups">
                 <summary>Looked up: {e.lookups.map(l => l.label).join(', ')}</summary>

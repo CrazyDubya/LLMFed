@@ -1,0 +1,1 @@
+- **Scout a rival's show.** Send one of your own people to sit in a rival's crowd. They come back with who looks worn out, who is unhappy and whose deal is running down, unless somebody recognises them first.

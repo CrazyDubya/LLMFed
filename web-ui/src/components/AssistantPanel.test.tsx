@@ -74,3 +74,28 @@ it('shows no sources line for an answer without lookups', async () => {
   await screen.findByText('You: Plan my next show');
   expect(screen.queryByTestId('assistant-lookups')).toBeNull();
 });
+
+it('confirms what the assistant set up through the usual call', async () => {
+  vi.spyOn(api, 'getAssistant').mockResolvedValue({
+    federation_id: 'f', entries: [entry({
+      proposal: null,
+      drafts: [
+        { kind: 'talk', label: 'Hear Cal out', why: 'Their morale is 20.', confirm: 'Have the talk',
+          body: { wrestler_id: 'cal', approach: 'listen' } },
+        { kind: 'feud', label: 'Start a revenge feud', why: 'Close in standing.', confirm: 'Start the feud',
+          steps: ['Bea jumps Ada'], body: { kind: 'revenge', protagonist_id: 'ada', antagonist_id: 'bea' } },
+      ],
+    })],
+  });
+  const talk = vi.spyOn(api, 'holdTalk').mockResolvedValue({ reply: 'Thanks for asking.' } as Awaited<ReturnType<typeof api.holdTalk>>);
+  const feud = vi.spyOn(api, 'startFeudTemplate').mockRejectedValue(new Error('They shook hands.'));
+  render(<MemoryRouter><AssistantPanel federationId="f" /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Have the talk' }));
+  expect(await screen.findByText('Thanks for asking.')).toBeDefined();
+  expect(talk).toHaveBeenCalledWith('f', { wrestler_id: 'cal', approach: 'listen' });
+  expect(screen.queryByRole('button', { name: 'Have the talk' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Start the feud' }));
+  expect(await screen.findByText('They shook hands.')).toBeDefined();
+  expect(feud).toHaveBeenCalledWith('f', 'revenge', 'ada', 'bea');
+  expect(screen.getByRole('button', { name: 'Start the feud' })).toBeDefined();
+});

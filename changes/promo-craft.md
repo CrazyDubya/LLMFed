@@ -1,0 +1,1 @@
+- **Promo craft**: show promos and promo battles bank craft points that slowly raise charisma; each point costs more above 50 and talking alone stops at 90.

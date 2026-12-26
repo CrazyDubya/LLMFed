@@ -1,22 +1,31 @@
+import { lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { GameProvider, useGame } from './context/GameContext';
+import HotSeatGate from './components/HotSeatGate';
+import { Boundary } from './components/ui';
 import LoginPage from './pages/LoginPage';
-import GameSetupPage from './pages/GameSetupPage';
-import PromoterDashboard from './pages/PromoterDashboard';
-import WrestlerDashboard from './pages/WrestlerDashboard';
-import ShowViewerPage from './pages/ShowViewerPage';
-import CardBuilderPage from './pages/CardBuilderPage';
-import ShowsHubPage from './pages/ShowsHubPage';
-import TournamentsPage from './pages/TournamentsPage';
-import WatchPage from './pages/WatchPage';
-import JoinPage from './pages/JoinPage';
-import ShowPage from './pages/ShowPage';
-import TitlePage from './pages/TitlePage';
-import FeudPage from './pages/FeudPage';
-import WrestlerPage from './pages/WrestlerPage';
-import RecordsPage from './pages/RecordsPage';
+
+// Each screen's code is fetched the first time it's opened.
+const GameSetupPage = lazy(() => import('./pages/GameSetupPage'));
+const PromoterDashboard = lazy(() => import('./pages/PromoterDashboard'));
+const WrestlerDashboard = lazy(() => import('./pages/WrestlerDashboard'));
+const ManagerDashboard = lazy(() => import('./pages/ManagerDashboard'));
+const ShowViewerPage = lazy(() => import('./pages/ShowViewerPage'));
+const CardBuilderPage = lazy(() => import('./pages/CardBuilderPage'));
+const ShowsHubPage = lazy(() => import('./pages/ShowsHubPage'));
+const TournamentsPage = lazy(() => import('./pages/TournamentsPage'));
+const WatchPage = lazy(() => import('./pages/WatchPage'));
+const JoinPage = lazy(() => import('./pages/JoinPage'));
+const ShowPage = lazy(() => import('./pages/ShowPage'));
+const TitlePage = lazy(() => import('./pages/TitlePage'));
+const FeudPage = lazy(() => import('./pages/FeudPage'));
+const WrestlerPage = lazy(() => import('./pages/WrestlerPage'));
+const MeetingPage = lazy(() => import('./pages/MeetingPage'));
+const RecordsPage = lazy(() => import('./pages/RecordsPage'));
+
+const PuzzlePage = lazy(() => import('./pages/PuzzlePage'));
 
 const queryClient = new QueryClient();
 
@@ -28,10 +37,17 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+/** A signed-in screen. If it breaks, say so instead of leaving a blank page. */
+function Screen({ children }: { children: React.ReactNode }) {
+  const { pathname } = useLocation();
+  return <Boundary key={pathname.split('/')[1]} name="this screen" screen><ProtectedRoute>{children}</ProtectedRoute></Boundary>;
+}
+
 function GameRoute() {
   const { playerType } = useGame();
   if (playerType === 'promoter') return <PromoterDashboard />;
   if (playerType === 'wrestler') return <WrestlerDashboard />;
+  if (playerType === 'manager') return <ManagerDashboard />;
   return <Navigate to="/setup" />;
 }
 
@@ -69,22 +85,25 @@ function AppRoutes() {
 
   return (
     <Routes>
-      <Route path="/login" element={<LoginPage />} />
-      <Route path="/setup" element={<ProtectedRoute><GameSetupPage /></ProtectedRoute>} />
-      <Route path="/promoter/:screen?" element={<ProtectedRoute><PromoterDashboard /></ProtectedRoute>} />
-      <Route path="/wrestler" element={<ProtectedRoute><WrestlerDashboard /></ProtectedRoute>} />
-      <Route path="/play" element={<ProtectedRoute><GameRoute /></ProtectedRoute>} />
-      <Route path="/show/:showId" element={<ProtectedRoute><ShowViewerPage /></ProtectedRoute>} />
-      <Route path="/show/:showId/book" element={<ProtectedRoute><CardBuilderPage /></ProtectedRoute>} />
-      <Route path="/show/:showId/page" element={<ProtectedRoute><ShowPage /></ProtectedRoute>} />
-      <Route path="/titles/:championshipId" element={<ProtectedRoute><TitlePage /></ProtectedRoute>} />
-      <Route path="/feuds/:storylineId" element={<ProtectedRoute><FeudPage /></ProtectedRoute>} />
-      <Route path="/wrestlers/:wrestlerId" element={<ProtectedRoute><WrestlerPage /></ProtectedRoute>} />
-      <Route path="/records" element={<ProtectedRoute><RecordsPage /></ProtectedRoute>} />
-      <Route path="/shows" element={<ProtectedRoute><ShowsHubPage /></ProtectedRoute>} />
-      <Route path="/tournaments/:tournamentId?" element={<ProtectedRoute><TournamentsPage /></ProtectedRoute>} />
-      <Route path="/watch/:worldId" element={<ProtectedRoute><WatchPage /></ProtectedRoute>} />
-      <Route path="/join/:code" element={<ProtectedRoute><JoinPage /></ProtectedRoute>} />
+      <Route path="/login" element={<Boundary name="this screen" screen><LoginPage /></Boundary>} />
+      <Route path="/setup" element={<Screen><GameSetupPage /></Screen>} />
+      <Route path="/promoter/:screen?" element={<Screen><PromoterDashboard /></Screen>} />
+      <Route path="/wrestler" element={<Screen><WrestlerDashboard /></Screen>} />
+      <Route path="/manager" element={<Screen><ManagerDashboard /></Screen>} />
+      <Route path="/play" element={<Screen><GameRoute /></Screen>} />
+      <Route path="/show/:showId" element={<Screen><ShowViewerPage /></Screen>} />
+      <Route path="/show/:showId/book" element={<Screen><CardBuilderPage /></Screen>} />
+      <Route path="/show/:showId/page" element={<Screen><ShowPage /></Screen>} />
+      <Route path="/titles/:championshipId" element={<Screen><TitlePage /></Screen>} />
+      <Route path="/feuds/:storylineId" element={<Screen><FeudPage /></Screen>} />
+      <Route path="/wrestlers/:wrestlerId" element={<Screen><WrestlerPage /></Screen>} />
+      <Route path="/puzzle" element={<Screen><PuzzlePage /></Screen>} />
+      <Route path="/records" element={<Screen><RecordsPage /></Screen>} />
+      <Route path="/meeting" element={<Screen><MeetingPage /></Screen>} />
+      <Route path="/shows" element={<Screen><ShowsHubPage /></Screen>} />
+      <Route path="/tournaments/:tournamentId?" element={<Screen><TournamentsPage /></Screen>} />
+      <Route path="/watch/:worldId" element={<Screen><WatchPage /></Screen>} />
+      <Route path="/join/:code" element={<Screen><JoinPage /></Screen>} />
       <Route path="*" element={<Navigate to="/setup" />} />
     </Routes>
   );
@@ -96,7 +115,7 @@ export default function App() {
       <AuthProvider>
         <GameProvider>
           <BrowserRouter>
-            <AppRoutes />
+            <HotSeatGate><AppRoutes /></HotSeatGate>
           </BrowserRouter>
         </GameProvider>
       </AuthProvider>
