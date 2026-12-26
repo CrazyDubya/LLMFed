@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type ScenarioProgress } from '../api/client';
+import { formatDollars } from '../utils/currency';
 
 interface ScenarioPanelProps {
   worldId: string;
@@ -9,7 +10,7 @@ interface ScenarioPanelProps {
 
 function shown(p: ScenarioProgress): string {
   if (p.current === null) return '';
-  if (p.kind === 'budget') return `$${Math.round(p.current).toLocaleString()} of $${Math.round(p.target).toLocaleString()}`;
+  if (p.kind === 'budget') return `${formatDollars(p.current)} of ${formatDollars(p.target)}`;
   if (p.kind === 'prestige_rank') return `Ranked #${p.current}`;
   if (p.kind === 'fans_multiple') return `${Math.round(p.current).toLocaleString()} fans`;
   return `${Math.round(p.current)} of ${Math.round(p.target)}`;

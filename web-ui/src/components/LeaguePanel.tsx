@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type LeagueRules, type LeagueView } from '../api/client';
+import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
-import { hostDealLine, money, rulesLines } from '../utils/league';
+import { hostDealLine, rulesLines } from '../utils/league';
 import { Button } from './ui';
 
 const panelClass = 'bg-inset border border-gray-800 rounded-lg p-4';
@@ -144,10 +145,10 @@ export default function LeaguePanel({ worldId, dayKey }: LeaguePanelProps) {
               <span className={team.yours ? 'text-white' : 'text-gray-400'}>{team.name}{team.yours ? ' (you)' : ''}</span>
               <span className="text-gray-400">
                 {team.roster} wrestlers
-                {team.payroll != null && `, ${money(team.payroll)} a week`}
+                {team.payroll != null && `, ${formatDollars(team.payroll)} a week`}
                 {team.cap_room != null && (team.cap_room >= 0
-                  ? `, ${money(team.cap_room)} under the cap`
-                  : `, ${money(-team.cap_room)} over the cap`)}
+                  ? `, ${formatDollars(team.cap_room)} under the cap`
+                  : `, ${formatDollars(-team.cap_room)} over the cap`)}
               </span>
             </li>
           ))}

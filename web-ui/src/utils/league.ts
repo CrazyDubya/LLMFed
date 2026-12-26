@@ -1,10 +1,7 @@
 import type { LeagueHostDeal, LeagueRules } from '../api/client';
+import { formatDollars } from './currency';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-export function money(amount: number | null | undefined): string {
-  return `$${Math.round(amount ?? 0).toLocaleString('en-US')}`;
-}
 
 /** "11-01" -> "Nov 1". */
 export function deadlineWords(deadline: string | null | undefined): string | null {
@@ -18,7 +15,7 @@ export function deadlineWords(deadline: string | null | undefined): string | nul
 export function rulesLines(rules: LeagueRules): string[] {
   if (!rules.on) return ['No league rules: promotions sign and deal as they like.'];
   const lines = [
-    rules.salary_cap != null ? `Salary cap ${money(rules.salary_cap)} a week.` : 'No salary cap.',
+    rules.salary_cap != null ? `Salary cap ${formatDollars(rules.salary_cap)} a week.` : 'No salary cap.',
     `Rosters ${rules.roster_min} to ${rules.roster_max} wrestlers.`,
   ];
   const deadline = deadlineWords(rules.deadline);
@@ -32,7 +29,7 @@ export function rulesLines(rules: LeagueRules): string[] {
 /** What a deal waiting on the host does, in one line. */
 export function hostDealLine(deal: LeagueHostDeal): string {
   if (deal.kind === 'loan' && deal.loan) {
-    const fee = deal.loan.fee ? ` for a ${money(deal.loan.fee)} fee` : '';
+    const fee = deal.loan.fee ? ` for a ${formatDollars(deal.loan.fee)} fee` : '';
     return `${deal.loan.wrestler} goes to ${deal.loan.to ?? 'the other promotion'} on loan for ${deal.loan.weeks} `
       + `week${deal.loan.weeks === 1 ? '' : 's'}${fee}.`;
   }
@@ -40,8 +37,8 @@ export function hostDealLine(deal: LeagueHostDeal): string {
     const sides: string[] = [];
     if (deal.trade.give.length) sides.push(`${deal.trade.give.join(' and ')} to ${deal.partner}`);
     if (deal.trade.get.length) sides.push(`${deal.trade.get.join(' and ')} to ${deal.proposer}`);
-    const cash = deal.trade.cash > 0 ? `, plus ${money(deal.trade.cash)} from ${deal.proposer}`
-      : deal.trade.cash < 0 ? `, plus ${money(-deal.trade.cash)} from ${deal.partner}` : '';
+    const cash = deal.trade.cash > 0 ? `, plus ${formatDollars(deal.trade.cash)} from ${deal.proposer}`
+      : deal.trade.cash < 0 ? `, plus ${formatDollars(-deal.trade.cash)} from ${deal.partner}` : '';
     return `${sides.join('; ')}${cash}.`;
   }
   return 'A deal between two promoters.';

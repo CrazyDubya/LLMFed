@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type SealedBids } from '../api/client';
+import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
-import { money } from '../utils/league';
 
 type Lot = SealedBids['open'][number];
 const input = 'w-24 rounded border border-gray-700 bg-surface px-2 py-1 text-xs text-gray-200';
@@ -16,8 +16,8 @@ function LotRow({ lot, weeks, busy, onBid, onBack }: {
     <li className="rounded bg-surface p-3 space-y-2">
       <p className="text-gray-200">{lot.name}{lot.popularity != null && `, popularity ${lot.popularity}`}</p>
       <p className="text-xs text-gray-400">
-        Worth about {money(lot.worth)} a week. The envelopes open on {lot.night}.
-        {lot.yours && <span className="text-amber-300"> Your bid is in: {money(lot.yours.salary)} for {lot.yours.weeks} weeks.</span>}
+        Worth about {formatDollars(lot.worth)} a week. The envelopes open on {lot.night}.
+        {lot.yours && <span className="text-amber-300"> Your bid is in: {formatDollars(lot.yours.salary)} for {lot.yours.weeks} weeks.</span>}
       </p>
       <form className="flex flex-wrap items-center gap-2 text-xs text-gray-400"
         onSubmit={e => { e.preventDefault(); onBid(Number(salary), Number(length)); }}>

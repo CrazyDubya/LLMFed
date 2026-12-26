@@ -15,6 +15,7 @@ import { useWorldSocket } from '../hooks/useWorldSocket';
 import LiveFeed from '../components/LiveFeed';
 import SchedulerControls from '../components/SchedulerControls';
 import PPVCalendarPanel from '../components/PPVCalendarPanel';
+import { formatDollars } from '../utils/currency';
 import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 
@@ -317,7 +318,7 @@ function ShowsHub({ worldId }: { worldId: string }) {
                                 </div>
                                 <div className="text-xs text-gray-500">gate</div>
                                 {show.venue_cost != null && (
-                                  <div className="text-xs text-gray-400">Room: ${show.venue_cost.toLocaleString()}</div>
+                                  <div className="text-xs text-gray-400">Room: {formatDollars(show.venue_cost)}</div>
                                 )}
                               </div>
                             )}

@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { ShowSummary } from '../../api/client';
 import { Badge, EmptyState } from '../../components/ui';
+import { formatDollars } from '../../utils/currency';
 import { whenLabel } from '../../utils/showDates';
 
 type ListedShow = Pick<ShowSummary, 'id' | 'name' | 'game_date' | 'venue' | 'show_type' | 'is_completed'
@@ -112,9 +113,9 @@ function PastShow({ show }: { show: ListedShow }) {
             <div className="text-amber-400">Rating: {show.overall_rating}</div>
             <div className="text-gray-400">Attendance: {show.attendance?.toLocaleString()}</div>
             {show.gate_revenue != null && (
-              <div className="text-green-400">${show.gate_revenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}</div>
+              <div className="text-green-400">{formatDollars(show.gate_revenue)}</div>
             )}
-            {show.venue_cost != null && <div className="text-gray-400">Room cost: ${show.venue_cost.toLocaleString()}</div>}
+            {show.venue_cost != null && <div className="text-gray-400">Room cost: {formatDollars(show.venue_cost)}</div>}
           </div>
         ) : (
           <span className="text-sm text-gray-400">Waiting to run</span>
