@@ -5,6 +5,7 @@ Serializes a complete world state (all related tables) to a compressed JSON
 blob, stores it as a SnapshotDB row, and can restore from it.
 """
 
+import functools
 import gzip
 import json
 import logging
@@ -13,9 +14,9 @@ import uuid
 import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Dict, Any, Iterable, List, Literal, Optional
+from typing import Dict, Any, Iterable, List, Literal, Optional, Tuple
 
-from sqlalchemy import inspect, select
+from sqlalchemy import DateTime, String, insert, inspect, select
 from sqlalchemy.orm import Session, defer
 
 from game_service import rng
@@ -31,6 +32,11 @@ SEED_MODES = (SEED_REPLAY, SEED_ALTERNATE)
 LINEAGE_KEY = "lineage"
 # The rows a timeline comparison lines up across branches.
 LINEAGE_TABLES = ("game_wrestlers", "game_federations", "championships")
+
+# JSON columns that never store entity IDs and can skip recursive remapping.
+_REMAP_SKIP_COLUMNS = frozenset({
+    ("matches", "commentary"),
+})
 
 _world_locks_guard = threading.Lock()
 _world_locks: Dict[str, threading.RLock] = {}
@@ -72,15 +78,26 @@ def _utc_now():
     return datetime.now(timezone.utc)
 
 
+@functools.lru_cache(maxsize=None)
+def _model_column_metadata(model_cls) -> Tuple[Tuple[str, ...], frozenset]:
+    """Return cached (column_keys, datetime_column_keys) for an ORM model."""
+    mapper = inspect(model_cls)
+    column_keys = tuple(col.key for col in mapper.columns)
+    datetime_keys = frozenset(
+        col.key for col in mapper.columns if isinstance(col.type, DateTime)
+    )
+    return column_keys, datetime_keys
+
+
 def _serialize_row(row) -> Dict[str, Any]:
     """Convert a SQLAlchemy ORM row to a plain dict (columns only)."""
-    mapper = inspect(type(row))
+    column_keys, _ = _model_column_metadata(type(row))
     data = {}
-    for col in mapper.columns:
-        val = getattr(row, col.key, None)
+    for key in column_keys:
+        val = getattr(row, key, None)
         if isinstance(val, datetime):
             val = val.isoformat()
-        data[col.key] = val
+        data[key] = val
     return data
 
 
@@ -357,7 +374,6 @@ def restore_snapshot(
         raise ValueError(f"seed_mode must be one of {', '.join(SEED_MODES)}")
     if seed is not None and seed_mode != SEED_ALTERNATE:
         raise ValueError("A seed can only be given for an alternate branch")
-    from sqlalchemy import String as StringType, DateTime as DateTimeType
 
     raw = gzip.decompress(snapshot_data)
     state = json.loads(raw)
@@ -395,7 +411,7 @@ def restore_snapshot(
         model_cls = model_by_table.get(table_name)
         if model_cls is None:
             continue
-        pk_is_string = isinstance(model_cls.id.type, StringType)
+        pk_is_string = isinstance(model_cls.id.type, String)
         for row in rows:
             if pk_is_string and "id" in row and row["id"]:
                 if preserve_ids:
@@ -414,19 +430,13 @@ def restore_snapshot(
                 id_map[row["id"]] = minted_id
                 used_ids.add(minted_id)
 
-    def _remap(value):
-        if isinstance(value, dict):
-            return {_remap(key): _remap(item) for key, item in value.items()}
-        if isinstance(value, list):
-            return [_remap(item) for item in value]
-        if isinstance(value, str) and value in id_map:
-            return id_map[value]
-        return value
-
     # Insert the (possibly-branched) world row first, then every table row,
     # rewriting ids/foreign keys and reviving ISO datetime strings back into
     # real datetime objects for DateTime-typed columns.
-    world_data = {k: _remap(v) for k, v in world_data.items() if k != "id"}
+    if preserve_ids:
+        world_data = {k: v for k, v in world_data.items() if k != "id"}
+    else:
+        world_data = {k: _remap_value(v, id_map) for k, v in world_data.items() if k != "id"}
     world_data["id"] = new_world_id
     config = dict(world_data.get("world_config") or {})
     if seed_mode == SEED_ALTERNATE:
@@ -446,21 +456,35 @@ def restore_snapshot(
         _delete_existing_world_data(db, new_world_id, model_by_table)
         if preserve_ids:
             _expunge_deleted_rows(db, model_by_table, set(id_map.values()))
-    _upsert_world_row(db, model_by_table["worlds"], world_data, DateTimeType)
+    _upsert_world_row(db, model_by_table["worlds"], world_data)
     db.flush()
 
     world_scoped_tables = set(model_by_table.keys())
 
     for table_name, model_cls in model_by_table.items():
         rows = tables.get(table_name, [])
-        pk_is_string = isinstance(model_cls.id.type, StringType)
-        world_fk_cols = [
-            col
-            for col in model_cls.__table__.columns
-            if any(fk.column.table.name in world_scoped_tables for fk in col.foreign_keys)
-        ]
+        if not rows:
+            continue
+        pk_is_string = isinstance(model_cls.id.type, String)
+        world_fk_cols = (
+            [
+                col
+                for col in model_cls.__table__.columns
+                if any(fk.column.table.name in world_scoped_tables for fk in col.foreign_keys)
+            ]
+            if create_new_world
+            else []
+        )
+        skip_remap_cols = (
+            frozenset(col for tbl, col in _REMAP_SKIP_COLUMNS if tbl == table_name)
+            if not preserve_ids
+            else frozenset()
+        )
+        prepared_rows: List[Dict[str, Any]] = []
         for orig_row in rows:
-            if create_new_world and world_fk_cols:
+            if preserve_ids:
+                row = dict(orig_row)
+            elif create_new_world and world_fk_cols:
                 skip_row = False
                 cleared_cols = set()
                 for col in world_fk_cols:
@@ -483,20 +507,36 @@ def restore_snapshot(
                 if skip_row:
                     id_map.pop(orig_row.get("id"), None)
                     continue
-                row = {
-                    k: (None if k in cleared_cols else _remap(v))
-                    for k, v in orig_row.items()
-                }
+                if skip_remap_cols:
+                    row = {
+                        k: (
+                            None
+                            if k in cleared_cols
+                            else (v if k in skip_remap_cols else _remap_value(v, id_map))
+                        )
+                        for k, v in orig_row.items()
+                    }
+                else:
+                    row = {
+                        k: (None if k in cleared_cols else _remap_value(v, id_map))
+                        for k, v in orig_row.items()
+                    }
             else:
-                row = {k: _remap(v) for k, v in orig_row.items()}
+                if skip_remap_cols:
+                    row = {
+                        k: (v if k in skip_remap_cols else _remap_value(v, id_map))
+                        for k, v in orig_row.items()
+                    }
+                else:
+                    row = {k: _remap_value(v, id_map) for k, v in orig_row.items()}
             if table_name == "wrestler_relationships":
                 w1, w2 = row.get("wrestler1_id"), row.get("wrestler2_id")
                 if w1 and w2 and w1 > w2:
                     row["wrestler1_id"], row["wrestler2_id"] = w2, w1
             if not pk_is_string:
                 row.pop("id", None)  # let autoincrement assign
-            _insert_row(db, model_cls, row, DateTimeType)
-        db.flush()
+            prepared_rows.append(_row_to_kwargs(model_cls, row))
+        _bulk_insert_rows(db, model_cls, prepared_rows)
 
     if player_links:
         _reattach_player_links(db, player_links, tables, id_map)
@@ -591,28 +631,63 @@ def _branch_lineage(source_world: dict, tables: dict, id_map: Dict[str, str],
     }
 
 
-def _row_to_kwargs(model_cls, row: dict, datetime_type) -> dict:
-    """Convert a plain (already-remapped) dict into ORM constructor kwargs,
+def _remap_value(value: Any, id_map: Dict[str, str]) -> Any:
+    """Recursively rewrite string entity IDs found in id_map."""
+    if isinstance(value, str):
+        return id_map.get(value, value)
+    if isinstance(value, dict):
+        return {
+            _remap_value(key, id_map): _remap_value(item, id_map)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_remap_value(item, id_map) for item in value]
+    return value
+
+
+def _row_to_kwargs(model_cls, row: dict, datetime_type=None) -> dict:
+    """Convert a plain (already-remapped) dict into column kwargs,
     reviving ISO datetime strings back into real datetime objects for
     DateTime-typed columns."""
-    mapper = inspect(model_cls)
+    column_keys, datetime_keys = _model_column_metadata(model_cls)
     kwargs = {}
-    for col in mapper.columns:
-        if col.key not in row:
+    for key in column_keys:
+        if key not in row:
             continue
-        val = row[col.key]
-        if val is not None and isinstance(col.type, datetime_type) and isinstance(val, str):
+        val = row[key]
+        if val is not None and key in datetime_keys and isinstance(val, str):
             val = datetime.fromisoformat(val)
-        kwargs[col.key] = val
+        kwargs[key] = val
     return kwargs
 
 
-def _insert_row(db: Session, model_cls, row: dict, datetime_type) -> None:
-    """Construct and stage a fresh ORM row from a plain (already-remapped) dict."""
-    db.add(model_cls(**_row_to_kwargs(model_cls, row, datetime_type)))
+def _bulk_insert_rows(db: Session, model_cls, rows: List[Dict[str, Any]]) -> None:
+    """Bulk-insert prepared row dicts into model_cls.__table__ via executemany.
+
+    Consecutive rows with identical key sets are grouped together so legacy
+    snapshots that omit newly added columns still receive SQLAlchemy column
+    defaults while preserving row order.
+    """
+    if not rows:
+        return
+    table = model_cls.__table__
+    start = 0
+    total = len(rows)
+    while start < total:
+        key_set = tuple(rows[start].keys())
+        end = start + 1
+        while end < total and tuple(rows[end].keys()) == key_set:
+            end += 1
+        group = rows[start:end]
+        if not key_set:
+            for _ in group:
+                db.execute(insert(table))
+        else:
+            db.execute(insert(table), group)
+        start = end
 
 
-def _upsert_world_row(db: Session, model_cls, row: dict, datetime_type) -> None:
+def _upsert_world_row(db: Session, model_cls, row: dict, datetime_type=None) -> None:
     """Insert the restored world row, or update it in place if its id
     already exists (the overwrite path keeps the original world id, so a
     delete+insert here would collide with any already-loaded ORM object
