@@ -10,8 +10,8 @@ from sqlalchemy.orm import sessionmaker
 from game_service import angle_service
 from models.db_models import Base
 from models.game_models import (
-    GameFederationDB, GameWrestlerDB, ShowDB, StableDB, StableMemberDB, StorylineDB, StorylineParticipantDB,
-    WorldDB, WrestlerStatsDB,
+    ContractDB, GameFederationDB, GameWrestlerDB, ShowDB, StableDB, StableMemberDB, StorylineDB,
+    StorylineParticipantDB, WorldDB, WrestlerStatsDB,
 )
 from tests.test_booking_routes import booking_client  # noqa: F401 — shared fixture
 
@@ -36,6 +36,8 @@ def _seed(db, members=("Ace", "Brute", "Cole", "Dax")):
         db.add(w)
         db.flush()
         db.add(WrestlerStatsDB(wrestler_id=w.id))
+        db.add(ContractDB(world_id="w1", federation_id="f1", wrestler_id=w.id, status="active",
+                          start_date="2026-01-01", end_date="2027-01-01"))
         people[name] = w
     stable = StableDB(id="st", world_id="w1", federation_id="f1", name="The Pack", is_active=True)
     db.add(stable)

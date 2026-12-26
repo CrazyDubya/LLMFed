@@ -97,6 +97,11 @@ class TestWorldTicker:
         wrestlers = [GameWrestlerDB(world=world, name=f"Wrestler {i}") for i in range(4)]
         db_session.add_all([world, fed, *wrestlers])
         db_session.flush()
+        db_session.add_all(
+            ContractDB(world_id=world.id, federation_id=fed.id, wrestler_id=w.id, start_date="2026-01-01")
+            for w in wrestlers
+        )
+        db_session.flush()
         show = create_show(db_session, world.id, fed.id, "Scratch Test PPV",
                            game_date="2026-01-02", show_type="ppv")
         promo = None
@@ -425,6 +430,11 @@ class TestWorldTicker:
         db_session.add_all(wrestlers)
         db_session.flush()
         db_session.add_all(WrestlerStatsDB(wrestler_id=w.id) for w in wrestlers)
+        db_session.add_all(
+            ContractDB(world_id=world.id, federation_id=player.federation_id, wrestler_id=w.id, start_date="2026-01-01")
+            for w in wrestlers
+        )
+        db_session.flush()
         segment = book_match(
             db_session, show.id, world.id, [injured.id, opponent.id], planned_winner_id=opponent.id,
         )
@@ -475,6 +485,11 @@ class TestWorldTicker:
         db_session.add_all(
             WrestlerStatsDB(wrestler_id=w.id, injury_prone=0) for w in (returning, opponent)
         )
+        db_session.add_all(
+            ContractDB(world_id=world.id, federation_id=player.federation_id, wrestler_id=w.id, start_date="2026-01-01")
+            for w in (returning, opponent)
+        )
+        db_session.flush()
         segment = book_match(db_session, show.id, world.id, [returning.id, opponent.id])
         db_session.commit()
         returning.is_injured = True
@@ -508,6 +523,11 @@ class TestWorldTicker:
         db_session.add_all(wrestlers)
         db_session.flush()
         db_session.add_all(WrestlerStatsDB(wrestler_id=w.id) for w in wrestlers)
+        db_session.add_all(
+            ContractDB(world_id=world.id, federation_id=federation.id, wrestler_id=w.id, start_date="2026-01-01")
+            for w in wrestlers
+        )
+        db_session.flush()
         segment = book_match(db_session, show.id, world.id, [w.id for w in wrestlers])
         manager = ManagerDB(
             id="shared", world_id=world.id, name="Shared Manager",

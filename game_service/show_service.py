@@ -11,6 +11,7 @@ A promoter can:
 
 import random
 import logging
+from collections.abc import Iterable
 from datetime import date
 
 from sqlalchemy import and_, func, update
@@ -388,6 +389,30 @@ def _normalize_match_type(match_type: str | MatchType) -> str:
     return value
 
 
+def _require_federation_roster(
+    db: Session,
+    show: ShowDB,
+    wrestler_ids: Iterable[str],
+    *,
+    booked_by_federation_id: str | None = None,
+) -> None:
+    requested = {wid for wid in wrestler_ids if wid}
+    if not requested:
+        return
+    federation_id = booked_by_federation_id or show.federation_id
+    signed = {
+        row[0]
+        for row in db.query(ContractDB.wrestler_id).filter(
+            ContractDB.world_id == show.world_id,
+            ContractDB.federation_id == federation_id,
+            ContractDB.wrestler_id.in_(requested),
+            ContractDB.status == "active",
+        ).all()
+    }
+    if len(signed) != len(requested):
+        raise ValueError("All booked wrestlers must have an active contract with this federation")
+
+
 def book_match(db: Session, show_id: str, world_id: str,
                wrestler_ids: list, match_type: str = "singles",
                stipulation: str = None, is_title_match: bool = False,
@@ -397,7 +422,8 @@ def book_match(db: Session, show_id: str, world_id: str,
                position: int = None,
                planned_duration_minutes: int | None = None,
                *, slot_id: str | None = None,
-               title_federation_id: str | None = None) -> ShowSegmentDB:
+               title_federation_id: str | None = None,
+               booked_by_federation_id: str | None = None) -> ShowSegmentDB:
     """Book a match segment on a show.
 
     title_federation_id lets the guest on a joint supershow defend its own titles.
@@ -419,6 +445,7 @@ def book_match(db: Session, show_id: str, world_id: str,
         is_title_match, championship_id, planned_winner_id, planned_finish,
         position, planned_duration_minutes, segment=segment,
         title_federation_id=title_federation_id,
+        booked_by_federation_id=booked_by_federation_id,
     )
 
 
@@ -432,7 +459,9 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
                 planned_duration_minutes: int | None = None,
                 *, segment: ShowSegmentDB | None = None,
                 allow_inactive: bool = False,
-                title_federation_id: str | None = None) -> ShowSegmentDB:
+                title_federation_id: str | None = None,
+                booked_by_federation_id: str | None = None,
+                check_roster: bool = True) -> ShowSegmentDB:
     match_type = _normalize_match_type(match_type)
     show_id = show.id
     if is_title_match and not championship_id:
@@ -466,6 +495,10 @@ def _book_match(db: Session, show: ShowDB, world_id: str,
     missing = [wid for wid in wrestler_ids if wid not in wrestlers]
     if missing:
         raise ValueError(f"Wrestlers not found in this world: {', '.join(missing)}")
+    if check_roster and not allow_inactive:
+        _require_federation_roster(
+            db, show, wrestler_ids, booked_by_federation_id=booked_by_federation_id,
+        )
     from game_service import brand_service, briefcase_service, divisions, incident_service, stakes_service
     brand_service.check_booking(db, show, wrestler_ids)
     stakes_service.check_sides(db, world_id, show.game_date, wrestler_ids, teams)
@@ -618,7 +651,8 @@ def _book_promo_segment(db: Session, show: ShowDB,
                         promo_type: str = "in_ring",
                         *, slot_id: str | None = None, turn_wrestler_id: str | None = None,
                         turn_alignment: str | None = None,
-                        booked_by_federation_id: str | None = None) -> ShowSegmentDB:
+                        booked_by_federation_id: str | None = None,
+                        check_roster: bool = True) -> ShowSegmentDB:
     if target_wrestler_id is not None:
         if not wrestler_id:
             raise ValueError("A promo target requires a speaker")
@@ -648,6 +682,11 @@ def _book_promo_segment(db: Session, show: ShowDB,
         )
         if error:
             raise ValueError(error)
+
+    if check_roster and wrestler_ids:
+        _require_federation_roster(
+            db, show, wrestler_ids, booked_by_federation_id=booked_by_federation_id,
+        )
 
     segment = None
     if slot_id is not None:
@@ -990,6 +1029,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                     stipulation=stipulation,
                     planned_winner_id=planned_winner.id,
                     planned_finish=finish,
+                    check_roster=False,
                 )
                 _note_booker_reasoning(seg, reasoning)
                 segments.append(seg)
@@ -1032,6 +1072,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                 match_type="tag_team",
                 planned_winner_id=planned_winner,
                 planned_finish="pinfall",
+                check_roster=False,
             )
             segments.append(seg)
             card_priority[seg.id] = 2  # Midcard
@@ -1131,6 +1172,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
             championship_id=championship.id if championship else None,
             planned_winner_id=planned_winner.id,
             planned_finish=planned_finish,
+            check_roster=False,
         )
         _note_booker_reasoning(seg, reasoning)
         segments.append(seg)
@@ -1162,6 +1204,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                         match_type="singles",
                         planned_winner_id=w.id if random.random() < DARK_MATCH_WIN_RATE else opp.id,
                         planned_finish="pinfall",
+                        check_roster=False,
                     )
                     segments.append(seg)
                     card_priority[seg.id] = 0  # Dark match — before the card
@@ -1217,6 +1260,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                 match_type=match_type,
                 planned_winner_id=planned_winner.id,
                 planned_finish="pinfall",
+                check_roster=False,
             )
             segments.append(seg)
             card_priority[seg.id] = 100 + position
@@ -1287,6 +1331,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
             championship_id=champ_id,
             planned_winner_id=planned_winner.id,
             planned_finish=finish,
+            check_roster=False,
         )
         _note_booker_reasoning(seg, reasoning)
         segments.append(seg)
@@ -1319,6 +1364,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                 wrestler_id=promo_wrestler.id,
                 world_id=show.world_id,
                 game_date=show.game_date,
+                check_roster=False,
             )
 
     _npc_angle(db, show, segments, used)
@@ -1440,6 +1486,7 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
             planned_winner_id=winner.id,
             planned_finish=finish,
             position=position,
+            check_roster=False,
         )
         _note_booker_reasoning(seg, reasoning)
         segments.append(seg)
@@ -1490,6 +1537,7 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
             planned_winner_id=planned_winner.id,
             planned_finish=finish,
             position=position,
+            check_roster=False,
         )
         _note_booker_reasoning(seg, reasoning)
         segments.append(seg)
@@ -1517,6 +1565,7 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
             planned_winner_id=winner.id,
             planned_finish="last_person_standing",
             position=position,
+            check_roster=False,
         )
         segments.append(seg)
         position += 1
@@ -1535,6 +1584,7 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
             planned_finish="stipulation",
             position=position,
             planned_duration_minutes=20,
+            check_roster=False,
         )
         segments.append(seg)
         position += 1
@@ -1554,6 +1604,7 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
                 planned_winner_id=winner.id,
                 planned_finish="pinfall",
                 position=position,
+                check_roster=False,
             )
             segments.append(seg)
             position += 1
@@ -1582,6 +1633,7 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
             planned_winner_id=planned_winner.id,
             planned_finish="pinfall",
             position=position,
+            check_roster=False,
         )
         segments.append(seg)
         position += 1
@@ -1596,6 +1648,7 @@ def _book_ppv_card(db, show, fed, ppv_event, wrestlers, championships, push_map,
             wrestler_id=top.id,
             world_id=show.world_id,
             game_date=show.game_date,
+            check_roster=False,
         )
 
     db.flush()

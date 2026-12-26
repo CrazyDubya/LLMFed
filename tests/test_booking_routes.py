@@ -40,12 +40,17 @@ async def booking_client(tmp_path, monkeypatch):
         user = UserDB(username="promoter", email="promoter@example.test", password_hash="unused")
         db.add_all([world, other_world, user])
         db.flush()
-        federation = GameFederationDB(world_id=world.id, name="Booking Federation")
+        federation = GameFederationDB(world_id=world.id, name="Booking Federation", is_npc=False)
         wrestlers = [GameWrestlerDB(world_id=world.id, name=f"Wrestler {i}", condition=70) for i in range(5)]
         outsider = GameWrestlerDB(world_id=other_world.id, name="Outsider")
         db.add_all([federation, *wrestlers, outsider])
         db.flush()
         db.add_all(WrestlerStatsDB(wrestler_id=wrestler.id) for wrestler in wrestlers)
+        db.add_all(
+            ContractDB(world_id=world.id, federation_id=federation.id, wrestler_id=wrestler.id,
+                       salary_weekly=0.0, start_date="2026-01-01")
+            for wrestler in wrestlers
+        )
         show = ShowDB(world_id=world.id, federation_id=federation.id, name="Booking Show", game_date="2026-01-05")
         db.add_all([show, PlayerDB(user_id=user.id, world_id=world.id, player_type="promoter",
                                    federation_id=federation.id)])
@@ -1132,9 +1137,8 @@ def test_booked_promo_turn_rejects_invalid_booking(booking_client, case, message
         wrestler = db.get(GameWrestlerDB, b.wrestler_ids[0])
         wrestler.alignment = "face"
         wrestler.is_npc = case != "player"
-        if case != "uncontracted":
-            db.add(ContractDB(world_id=b.world_id, federation_id=b.federation_id, wrestler_id=wrestler.id,
-                              start_date="2026-01-01"))
+        if case == "uncontracted":
+            db.query(ContractDB).filter_by(wrestler_id=wrestler.id).delete()
     params = {
         "wrestler_id": speaker,
         "turn_wrestler_id": b.bench_id if case == "outside-promo" else speaker,

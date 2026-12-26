@@ -6,7 +6,7 @@ from sqlalchemy.orm import sessionmaker
 
 from models.db_models import Base
 from models.game_models import (
-    GameWrestlerDB, MatchDB, MatchParticipantDB, MatchEventDB, GameFederationDB,
+    ContractDB, GameWrestlerDB, MatchDB, MatchParticipantDB, MatchEventDB, GameFederationDB,
     WrestlerGoalDB, WrestlerBackstoryDB,
 )
 from core_engine.match_engine import (
@@ -224,7 +224,13 @@ class TestSimulateMatchFromDB:
         world = create_world(db_session, "Booked finish", world_config={"intergender": True})
         fed = db_session.query(GameFederationDB).filter_by(world_id=world.id).first()
         show = create_show(db_session, world.id, fed.id, "Booked finish")
-        wrestlers = db_session.query(GameWrestlerDB).filter_by(world_id=world.id).limit(2).all()
+        wrestlers = db_session.query(GameWrestlerDB).join(
+            ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
+        ).filter(
+            GameWrestlerDB.world_id == world.id,
+            ContractDB.federation_id == fed.id,
+            ContractDB.status == "active",
+        ).limit(2).all()
         winner_id, loser_id = [wrestler.id for wrestler in wrestlers]
         segment = book_match(
             db_session, show.id, world.id, [winner_id, loser_id],

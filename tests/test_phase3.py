@@ -11,7 +11,7 @@ from sqlalchemy.orm import sessionmaker
 
 from models.db_models import Base
 from models.game_models import (
-    WorldDB, GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
+    WorldDB, GameFederationDB, GameWrestlerDB, WrestlerStatsDB, ContractDB,
     MatchDB, MatchParticipantDB, ChampionshipDB, ChampionshipHistoryDB,
     WrestlerHistoryDB, WrestlerRelationshipDB, TagTeamDB,
     TalentOfferDB, ShowDB, ShowSegmentDB, GameNarrativeLogDB,
@@ -556,6 +556,10 @@ class TestNewsGeneration:
         fed = _create_fed(db_session)
         old_champ = _create_wrestler(db_session, name="Old Champ")
         new_champ = _create_wrestler(db_session, name="New Champ")
+        db_session.add_all(
+            ContractDB(world_id=world.id, federation_id=fed.id, wrestler_id=w.id, start_date="2026-01-01")
+            for w in (old_champ, new_champ)
+        )
         belt = ChampionshipDB(
             world_id=world.id, federation_id=fed.id,
             name="World Title", current_holder_id=old_champ.id,
@@ -606,6 +610,10 @@ class TestNewsGeneration:
         fed = _create_fed(db_session)
         winner, opponent, champion = (
             _create_wrestler(db_session, name=name) for name in ("Winner", "Opponent", "Champion")
+        )
+        db_session.add_all(
+            ContractDB(world_id=world.id, federation_id=fed.id, wrestler_id=w.id, start_date="2026-01-01")
+            for w in (winner, opponent, champion)
         )
         belt = ChampionshipDB(world_id=world.id, federation_id=fed.id, name="World Title")
         db_session.add(belt)

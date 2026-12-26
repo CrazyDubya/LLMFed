@@ -380,7 +380,8 @@ def book_guest_halves(db: Session, world: WorldDB, game_date: str) -> int:
             try:
                 with db.begin_nested():
                     segment = show_service.book_match(db, show.id, world.id, [star.id, foe.id],
-                                                      planned_winner_id=star.id)
+                                                      planned_winner_id=star.id,
+                                                      booked_by_federation_id=guest.id)
                     segment.booked_by_federation_id = guest.id
             except ValueError:
                 continue
