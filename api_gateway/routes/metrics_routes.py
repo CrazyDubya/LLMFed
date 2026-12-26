@@ -13,6 +13,7 @@ from typing import Any, Dict
 
 from fastapi import APIRouter, Depends
 from api_gateway.dependencies import get_llm_dependency
+from api_gateway.security import TokenData, require_role
 from llm_abstraction.provider import LLMAbstraction
 
 logger = logging.getLogger(__name__)
@@ -24,8 +25,11 @@ router = APIRouter(tags=["monitoring"])
 # -------------------------------------------------------------------------
 
 @router.get("/metrics", summary="System metrics snapshot")
-async def get_metrics(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[str, Any]:
-    """Return a snapshot of runtime metrics for monitoring/alerting."""
+async def get_metrics(
+    current_user: TokenData = Depends(require_role("admin")),
+    llm: LLMAbstraction = Depends(get_llm_dependency),
+) -> Dict[str, Any]:
+    """Return a snapshot of runtime metrics for monitoring/alerting. Admin only."""
     metrics: Dict[str, Any] = {"timestamp": time.time()}
 
     # LLM budget
@@ -42,14 +46,16 @@ async def get_metrics(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict
             "failures": cb._failures,
             "threshold": cb.threshold,
         }
-    except Exception as e:
-        metrics["llm_budget"] = {"error": str(e)}
+    except Exception:
+        logger.exception("Failed to collect LLM metrics")
+        metrics["llm_budget"] = {"error": "unavailable"}
 
     # WebSocket connections
     try:
         from api_gateway.websocket_hub import manager
         metrics["websocket"] = manager.stats()
     except Exception:
+        logger.exception("Failed to collect WebSocket metrics")
         metrics["websocket"] = {"error": "unavailable"}
 
     # LLM cache stats (if async wrapper is in use)
@@ -69,10 +75,13 @@ async def get_metrics(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict
 # -------------------------------------------------------------------------
 
 @router.get("/health/llm", summary="LLM provider health probe")
-async def llm_health(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[str, Any]:
-    """Probe the active LLM provider and return status + latency.
+async def llm_health(
+    current_user: TokenData = Depends(require_role("admin")),
+    llm: LLMAbstraction = Depends(get_llm_dependency),
+) -> Dict[str, Any]:
+    """Probe the active LLM provider and return status + latency. Admin only.
 
-    Useful for load-balancer health checks and operator dashboards.
+    Useful for operator dashboards and authenticated health checks.
     """
     result: Dict[str, Any] = {"status": "unknown", "provider": None}
     try:
@@ -94,9 +103,10 @@ async def llm_health(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[
         else:
             result["status"] = "misconfigured"
             result["detail"] = "Provider config validation failed"
-    except Exception as e:
+    except Exception:
+        logger.exception("LLM provider health probe failed")
         result["status"] = "unavailable"
-        result["detail"] = str(e)
+        result["detail"] = "LLM provider unavailable"
 
     return result
 

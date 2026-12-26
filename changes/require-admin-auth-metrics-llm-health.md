@@ -1,0 +1,1 @@
+- **Admin auth on `/metrics` and `/health/llm`**: `GET /metrics` and `GET /health/llm` now require an authenticated `admin` user (`401` unauthenticated, `403` non-admin) and return generic error labels instead of raw exception strings while logging full tracebacks server-side.
