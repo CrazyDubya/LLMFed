@@ -166,6 +166,13 @@ export interface AwayDigestResponse {
   sections: Record<string, DigestSection>;
 }
 
+export interface BackstoryUpdate {
+  wrestling_motivation?: string | null;
+  pre_wrestling_career?: string | null;
+  origin_story?: string | null;
+  family_situation?: string | null;
+}
+
 export interface BakeOffStart {
   bookers?: ('workrate' | 'entertainment' | 'storyline' | 'hardcore')[] | null;
 }
@@ -305,6 +312,17 @@ export interface CinematicBooking {
 
 export interface CoachRequest {
   wrestler_id?: string | null;
+}
+
+export interface ColorAnnouncerUpdate {
+  name: string;
+  style: 'analytical' | 'bombastic' | 'dry';
+  lean: 'heel' | 'face';
+}
+
+export interface CommentaryTeamUpdate {
+  pbp: PlayByPlayAnnouncerUpdate;
+  color: ColorAnnouncerUpdate;
 }
 
 export interface Company {
@@ -858,6 +876,10 @@ export interface MatchResultResponse {
 
 export type MatchType = 'singles' | 'tag_team' | 'triple_threat' | 'fatal_four_way' | 'battle_royal' | 'ladder' | 'cage' | 'hell_in_a_cell' | 'royal_rumble' | 'tables' | 'iron_man' | 'handicap' | 'i_quit' | 'last_man_standing' | 'six_way' | 'eight_way' | 'mixed_tag' | 'war_games' | 'elimination_chamber' | 'gauntlet';
 
+export interface MemorySummaryUpdate {
+  summary: string;
+}
+
 export interface MentorshipRequest {
   mentor_id: string;
   protege_id: string;
@@ -1041,6 +1063,11 @@ export interface PitchRequest {
   archetype: string;
   alignment: string;
   pitch: string;
+}
+
+export interface PlayByPlayAnnouncerUpdate {
+  name: string;
+  style: 'measured' | 'excitable' | 'old-school';
 }
 
 export interface PlayerActionResponse {
@@ -1773,6 +1800,14 @@ export interface VisionUpdate {
   planned_storylines?: (Record<string, unknown>)[] | null;
 }
 
+export interface VoiceStyleUpdate {
+  vocabulary?: string | null;
+  cadence?: string | null;
+  promo_tempo?: string | null;
+  speech_patterns?: string[] | null;
+  catchphrases?: string[] | null;
+}
+
 export interface VoteRequest {
   nominee_id: string;
 }
@@ -1929,6 +1964,11 @@ export interface WrestlerGoalResponse {
   id: number;
   goal_type: string;
   progress: number;
+}
+
+export interface WrestlerPersonaUpdate {
+  voice_style?: VoiceStyleUpdate | null;
+  backstory?: BackstoryUpdate | null;
 }
 
 export interface WrestlerResponse {
