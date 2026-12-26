@@ -1,0 +1,1 @@
+- **Respect handshake**: within two weeks of a feud's blowoff, the promoter can have the two shake hands. Both gain popularity and morale, their rivalry is put to rest, and no new feud between them starts for 60 days.

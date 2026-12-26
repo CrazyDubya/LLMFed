@@ -1,6 +1,6 @@
 """Briefcases: who holds one, where they could cash in, and the cash-in itself. The promoter's own screen."""
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -18,6 +18,8 @@ router = APIRouter(prefix="/game", tags=["game-briefcase"])
 
 class CashIn(BaseModel):
     show_id: str = Field(min_length=1, max_length=64)
+    # Which briefcase, when the promotion has more than one out
+    briefcase_id: Optional[str] = Field(default=None, max_length=64)
 
 
 def _fed(db: Session, user: TokenData, federation_id: str) -> tuple[WorldDB, GameFederationDB]:
@@ -31,15 +33,15 @@ def _fed(db: Session, user: TokenData, federation_id: str) -> tuple[WorldDB, Gam
 
 def _view(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:
     view = briefcase_service.for_federation(db, fed.id, world.current_game_date)
-    case = briefcase_service.active(db, fed.id)
-    view["cash_in_shows"] = briefcase_service.cash_in_shows(db, case, world) if case else []
+    for case, row in zip(briefcase_service.all_active(db, fed.id), view["briefcases"]):
+        row["cash_in_shows"] = briefcase_service.cash_in_shows(db, case, world)
     return view
 
 
 @router.get("/federations/{federation_id}/briefcase")
 def api_briefcase(federation_id: str, current_user: TokenData = Depends(get_current_user),
                   db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    """The promotion's briefcase, the shows where it could be cashed in, and past briefcases."""
+    """Each division's briefcase, the shows where it could be cashed in, and past briefcases."""
     world, fed = _fed(db, current_user, federation_id)
     return _view(db, world, fed)
 
@@ -49,14 +51,17 @@ def api_cash_in(federation_id: str, data: CashIn, current_user: TokenData = Depe
                 db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
     """Cash in on a show: a title match right after the champion's match (next, on a live night)."""
     world, fed = _fed(db, current_user, federation_id)
-    case = briefcase_service.active(db, fed.id)
+    cases = [c for c in briefcase_service.all_active(db, fed.id) if data.briefcase_id in (None, c.id)]
     show = db.get(ShowDB, data.show_id)
     try:
-        if case is None:
-            raise ValueError("Your promotion doesn't hold a briefcase")
+        if not cases:
+            raise ValueError("Your promotion doesn't hold that briefcase" if data.briefcase_id
+                             else "Your promotion doesn't hold a briefcase")
+        if len(cases) > 1:
+            raise ValueError("Two briefcases are out; say which one to cash in")
         if show is None or show.world_id != world.id:
             raise ValueError("That show isn't in this world")
-        briefcase_service.cash_in(db, world, show, case)
+        briefcase_service.cash_in(db, world, show, cases[0])
     except ValueError as e:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(e)) from e
