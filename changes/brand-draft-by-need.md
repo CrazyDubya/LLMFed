@@ -1,0 +1,1 @@
+- **Brand draft by need**: each brand now picks what it lacks (its share of each division, a champion, a tag team) instead of only the most popular wrestler left, and draft week shows what the draft would do if it ran today.

@@ -163,14 +163,20 @@ async def shared_promo_env(tmp_path, monkeypatch):
 
 
 def test_authorized_speakers_can_submit_promos(shared_promo_env):
-    _, post_promo, _ = shared_promo_env
+    _, post_promo, sessions = shared_promo_env
     payload = {"wrestler_id": "hero", "promo_type": "in_ring", "player_content": "This ring is mine."}
 
     # Wrestler's own player can post
     resp = post_promo("shared-world", payload, user_id="wrestler-owner")
     assert resp.status_code == 201, resp.text
 
-    # Wrestler's contracted promoter can post
+    # Second direct promo for the same wrestler on the same game day in a shared world is rejected (409)
+    resp = post_promo("shared-world", payload, user_id="contracted-promoter")
+    assert resp.status_code == 409, resp.text
+
+    # On the next game day, the wrestler's contracted promoter can post
+    with sessions.begin() as db:
+        db.get(WorldDB, "shared-world").current_game_date = "2026-01-11"
     resp = post_promo("shared-world", payload, user_id="contracted-promoter")
     assert resp.status_code == 201, resp.text
 

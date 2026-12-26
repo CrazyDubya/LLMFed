@@ -4,6 +4,7 @@ import logging
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
@@ -21,9 +22,10 @@ from models.game_schemas import (
     LeagueRulesUpdate, LeagueView,
     WatchRequest, SpectatorResponse, WatchedWorld, InvitePreview,
 )
-from models.core_models import UserDB, WorldDB, WorldSpectatorDB
+from models.core_models import PlayerDB, UserDB, WorldDB, WorldSpectatorDB
 from models.game_models import (
-    GameWrestlerDB, PlayerActionDB, GameNarrativeLogDB, WorldNewsDB,
+    GameFederationDB, GameNarrativeLogDB, GameWrestlerDB, PlayerActionDB, PromoDB, ShowSegmentDB,
+    WorldNewsDB,
 )
 from game_service import (
     advance_jobs, away_digest_service, invite_service, llm_policy, promotion_war_service, tick_feed, turn_service,
@@ -40,6 +42,9 @@ from game_service.promo_service import PromoWrestlerNotFoundError, generate_prom
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/game", tags=["game-world"])
+
+# Lines of the world's log about one promotion's own business, shown only to whoever runs it.
+PRIVATE_LOG_TYPES = ("owner_targets",)
 
 # How many recent articles an entity filter looks through.
 NEWS_ENTITY_SCAN = 500
@@ -81,6 +86,7 @@ def api_create_world(
             db, data.name, data.description, data.is_multiplayer,
             data.max_players, data.world_config, host_user_id=current_user.user_id,
             premise=data.premise, scenario=data.scenario, history_years=data.history_years,
+            custom_scenario=data.custom_scenario.model_dump() if data.custom_scenario else None,
         )
     except ValueError as e:
         db.rollback()
@@ -164,6 +170,9 @@ def api_create_player(
             wrestler_alignment=data.wrestler_alignment,
             wrestler_style=data.wrestler_style,
             wrestler_gender=data.wrestler_gender,
+            manager_name=data.manager_name, manager_gender=data.manager_gender,
+            manager_alignment=data.manager_alignment, manager_archetype=data.manager_archetype,
+            manager_catchphrase=data.manager_catchphrase,
         )
         return PlayerResponse.model_validate(player)
     except invite_service.InviteError as e:
@@ -699,10 +708,21 @@ def api_get_narrative(
     db: Session = Depends(get_db_sync),
 ):
     """Get recent narrative events for a world."""
-    logs = db.query(GameNarrativeLogDB).filter(
+    query = db.query(GameNarrativeLogDB).filter(
         GameNarrativeLogDB.world_id == world_id,
         GameNarrativeLogDB.importance >= min_importance,
-    ).order_by(GameNarrativeLogDB.created_at.desc()).limit(limit).all()
+    )
+    if current_user.role != "admin":
+        # An owner's verdict on a promotion is between that owner and whoever runs it.
+        mine = select(PlayerDB.federation_id).where(
+            PlayerDB.world_id == world_id, PlayerDB.user_id == current_user.user_id,
+            PlayerDB.federation_id.isnot(None))
+        names = [name for (name,) in db.query(GameFederationDB.name).filter(GameFederationDB.id.in_(mine))]
+        query = query.filter(or_(
+            GameNarrativeLogDB.event_type.notin_(PRIVATE_LOG_TYPES),
+            *[GameNarrativeLogDB.description.startswith(f"{name}: ", autoescape=True) for name in names],
+        ))
+    logs = query.order_by(GameNarrativeLogDB.created_at.desc()).limit(limit).all()
     return [NarrativeLogResponse.model_validate(log) for log in logs]
 
 
@@ -739,6 +759,27 @@ def api_get_news(
 # Promo endpoints
 # ---------------------------------------------------------------------------
 
+def _check_promo_access(db: Session, world: WorldDB, user: TokenData, wrestler_id: str) -> None:
+    """Only an admin or an authorized speaker may cut a promo (and once a game day in shared worlds)."""
+    wrestler = db.query(GameWrestlerDB).filter(
+        GameWrestlerDB.id == wrestler_id,
+        GameWrestlerDB.world_id == world.id,
+    ).first()
+    if not wrestler:
+        raise HTTPException(status_code=404, detail="Wrestler not found")
+    if user.role == "admin":
+        return
+    if not can_speak_for(db, user.user_id, wrestler):
+        raise HTTPException(status_code=403, detail="You are not authorized to speak for this wrestler")
+    if turn_service.is_shared(world):
+        on_a_card = select(ShowSegmentDB.promo_id).where(ShowSegmentDB.promo_id.isnot(None))
+        if db.query(PromoDB.id).filter(
+            PromoDB.world_id == world.id, PromoDB.wrestler_id == wrestler_id,
+            PromoDB.game_date == world.current_game_date, PromoDB.id.notin_(on_a_card),
+        ).first() is not None:
+            raise HTTPException(status_code=409, detail="They've already cut a promo today. Try again tomorrow.")
+
+
 @router.post("/worlds/{world_id}/promos", response_model=PromoResponse, status_code=201)
 def api_generate_promo(
     world_id: str,
@@ -746,21 +787,16 @@ def api_generate_promo(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """Generate or submit a promo for a wrestler."""
+    """Generate or submit a promo for a wrestler.
+
+    In a shared world you speak only for your own wrestlers, once a game day each.
+    """
     try:
         world = get_world(db, world_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     require_world_write_access(db, current_user, world_id)
-
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == data.wrestler_id,
-        GameWrestlerDB.world_id == world_id,
-    ).first()
-    if not wrestler:
-        raise HTTPException(status_code=404, detail="Wrestler not found")
-    if current_user.role != "admin" and not can_speak_for(db, current_user.user_id, wrestler):
-        raise HTTPException(status_code=403, detail="You are not authorized to speak for this wrestler")
+    _check_promo_access(db, world, current_user, data.wrestler_id)
 
     try:
         with llm_policy.world_scope(db, world):

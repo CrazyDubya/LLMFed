@@ -1,0 +1,1 @@
+- **A monthly magazine.** Between the Ropes comes out on the first of every month with a cover you can save, a top ten across every promotion, an interview and letters from readers. Older issues stay on the shelf for two years.
