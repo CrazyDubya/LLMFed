@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
-import { api, ApiError, type User } from '../api/client';
+import { api, ApiError, clearSession, saveSession, SESSION_REFRESHED, type User } from '../api/client';
+import { endHotSeat } from '../utils/hotSeat';
 
 type Session =
   | { status: 'signedOut'; token: null }
@@ -10,7 +11,7 @@ interface AuthContextType {
   user: User | null;
   token: string | null;
   login: (username: string, password: string) => Promise<void>;
-  register: (email: string, username: string, password: string) => Promise<void>;
+  register: (email: string, username: string, password: string, signupCode?: string) => Promise<void>;
   logout: () => void;
   sessionStatus: Session['status'];
   retrySessionCheck: () => void;
@@ -33,7 +34,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
       if (error instanceof ApiError && error.status === 401) {
-        localStorage.removeItem('token');
+        clearSession();
         setSession({ status: 'signedOut', token: null });
       } else {
         setSession({ status: 'unavailable', token });
@@ -48,21 +49,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       : current);
   };
 
-  const signIn = ({ access_token: token, user }: { access_token: string; user: User }) => {
-    localStorage.setItem('token', token);
-    setSession({ status: 'signedIn', token, user });
+  // The API client renews an expired sign-in by itself; the live feed needs the new token too.
+  useEffect(() => {
+    const onRefresh = () => {
+      const token = localStorage.getItem('token');
+      if (token) setSession(current => current.status === 'signedIn' ? { ...current, token } : current);
+    };
+    window.addEventListener(SESSION_REFRESHED, onRefresh);
+    return () => window.removeEventListener(SESSION_REFRESHED, onRefresh);
+  }, []);
+
+  const signIn = (reply: { access_token: string; refresh_token?: string; user: User }) => {
+    saveSession(reply);
+    setSession({ status: 'signedIn', token: reply.access_token, user: reply.user });
   };
 
   const login = async (username: string, password: string) => {
     signIn(await api.login({ username, password }));
   };
 
-  const register = async (email: string, username: string, password: string) => {
-    signIn(await api.register({ email, username, password }));
+  const register = async (email: string, username: string, password: string, signupCode?: string) => {
+    signIn(await api.register({ email, username, password, ...(signupCode && { signup_code: signupCode }) }));
   };
 
   const logout = () => {
-    localStorage.removeItem('token');
+    endHotSeat();
+    clearSession();
     setSession({ status: 'signedOut', token: null });
   };
 

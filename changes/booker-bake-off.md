@@ -1,0 +1,1 @@
+- **Booker bake-off:** hand your promotion to two or more AI bookers for the next 13 weeks, each in a private copy of your world with the same luck. A scoreboard compares ratings, fans, money, prestige and roster popularity. Nothing in your world changes and it uses no AI budget.

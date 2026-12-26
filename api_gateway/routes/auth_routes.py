@@ -2,6 +2,7 @@
 
 import logging
 import os
+import secrets
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,10 +40,25 @@ def _handle_value_error(e: ValueError):
 # Auth endpoints
 # ---------------------------------------------------------------------------
 
+def _signup_code() -> str:
+    """The code a new account needs on this server, or "" when anyone may register."""
+    return os.getenv("LLMFED_SIGNUP_CODE", "").strip()
+
+
+@router.get("/auth/signup")
+async def api_signup_rules():
+    """What a new account needs, so the sign-up form can ask for it."""
+    return {"code_required": bool(_signup_code())}
+
+
 @router.post("/auth/register", response_model=TokenResponse, status_code=201)
 @limiter.limit(AUTH_REGISTER_RATE_LIMIT)
 async def api_register(request: Request, data: UserRegister, db: AsyncSession = Depends(get_db)):
-    """Register a new user account."""
+    """Register a new user account. A server can ask for a sign-up code (LLMFED_SIGNUP_CODE)."""
+    code = _signup_code()
+    given = (data.signup_code or "").strip()
+    if code and not secrets.compare_digest(given.encode(), code.encode()):
+        raise HTTPException(status_code=403, detail="This server needs a sign-up code. Ask its host for it.")
     try:
         user = UserDB(
             email=data.email,
