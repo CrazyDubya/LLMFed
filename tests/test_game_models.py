@@ -2,7 +2,7 @@
 
 import pytest
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from models.db_models import Base
 from models.game_models import (
@@ -236,3 +236,40 @@ class TestPlayerActionModel:
 
         assert action.status == "pending"
         assert action.action_data["name"] == "Big Event"
+
+
+class TestDeclarativeBaseMetadata:
+    def test_base_is_sqlalchemy2_declarative_base(self):
+        import agent_service.database as db_module
+        import models  # noqa: F401
+
+        assert issubclass(Base, DeclarativeBase)
+        assert not hasattr(db_module, "Base")
+
+        registered_tables = set(Base.metadata.tables.keys())
+        expected_core_and_game_tables = {
+            "agents",
+            "federations",
+            "agent_action_log",
+            "engine_requests",
+            "narrative_logs",
+            "users",
+            "players",
+            "worlds",
+            "world_state",
+            "game_federations",
+            "game_wrestlers",
+            "wrestler_stats",
+            "contracts",
+            "shows",
+            "show_segments",
+            "matches",
+            "match_participants",
+            "storylines",
+            "storyline_participants",
+            "player_actions",
+            "promoter_tournaments",
+            "tournament_bout_bookings",
+        }
+        assert expected_core_and_game_tables.issubset(registered_tables)
+

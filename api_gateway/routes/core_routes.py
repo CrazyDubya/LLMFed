@@ -12,10 +12,9 @@ from typing import List, Literal
 from dataclasses import asdict
 from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from pydantic import BaseModel
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
-from sqlalchemy.future import select
 
 from models.entities import (
     Agent, AgentCreateData, AgentUpdateData,
