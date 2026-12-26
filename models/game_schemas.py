@@ -512,6 +512,71 @@ class WrestlerDetailResponse(BaseModel):
     win_loss: Dict[str, int] = Field(default_factory=lambda: {"wins": 0, "losses": 0, "draws": 0})
 
 
+class CareerHubFederation(BaseModel):
+    id: str
+    name: str
+    short_name: Optional[str] = None
+    prestige: int = 50
+
+
+class CareerHubContract(BaseModel):
+    id: str
+    status: str
+    salary_weekly: float
+    start_date: str
+    end_date: Optional[str] = None
+    is_exclusive: bool = True
+
+
+class CareerHubChampionship(BaseModel):
+    id: str
+    name: str
+    prestige: int = 50
+    defenses: int = 0
+
+
+class CareerHubRival(BaseModel):
+    id: str
+    name: str
+
+
+class CareerHubStoryline(BaseModel):
+    id: str
+    name: str
+    storyline_type: str = "feud"
+    status: str = "active"
+    heat: int = 50
+    rivals: List[CareerHubRival] = Field(default_factory=list)
+
+
+class CareerHubShow(BaseModel):
+    id: str
+    name: str
+    show_type: str = "weekly"
+    game_date: str
+    venue: Optional[str] = None
+    is_booked: bool = False
+    match_id: Optional[str] = None
+    opponents: List[str] = Field(default_factory=list)
+
+
+class CareerHubPromoEvent(BaseModel):
+    id: int
+    game_date: str
+    description: str
+
+
+class CareerHubResponse(BaseModel):
+    wrestler_id: str
+    federation: Optional[CareerHubFederation] = None
+    contract: Optional[CareerHubContract] = None
+    championships: List[CareerHubChampionship] = Field(default_factory=list)
+    win_loss: Dict[str, int] = Field(default_factory=lambda: {"wins": 0, "losses": 0, "draws": 0})
+    active_storylines: List[CareerHubStoryline] = Field(default_factory=list)
+    upcoming_shows: List[CareerHubShow] = Field(default_factory=list)
+    recent_promos: List[CareerHubPromoEvent] = Field(default_factory=list)
+
+
 # ---------------------------------------------------------------------------
 # Shows
 # ---------------------------------------------------------------------------

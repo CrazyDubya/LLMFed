@@ -2627,6 +2627,71 @@ export interface WrestlerGoal {
   progress: number;
 }
 
+export interface CareerHubFederation {
+  id: string;
+  name: string;
+  short_name?: string | null;
+  prestige: number;
+}
+
+export interface CareerHubContract {
+  id: string;
+  status: string;
+  salary_weekly: number;
+  start_date: string;
+  end_date?: string | null;
+  is_exclusive: boolean;
+}
+
+export interface CareerHubChampionship {
+  id: string;
+  name: string;
+  prestige: number;
+  defenses: number;
+}
+
+export interface CareerHubRival {
+  id: string;
+  name: string;
+}
+
+export interface CareerHubStoryline {
+  id: string;
+  name: string;
+  storyline_type: string;
+  status: string;
+  heat: number;
+  rivals: CareerHubRival[];
+}
+
+export interface CareerHubShow {
+  id: string;
+  name: string;
+  show_type: string;
+  game_date: string;
+  venue?: string | null;
+  is_booked: boolean;
+  match_id?: string | null;
+  opponents: string[];
+}
+
+export interface CareerHubPromoEvent {
+  id: number;
+  game_date: string;
+  description: string;
+}
+
+export interface CareerHubResponse {
+  wrestler_id: string;
+  federation: CareerHubFederation | null;
+  contract: CareerHubContract | null;
+  championships: CareerHubChampionship[];
+  win_loss: { wins: number; losses: number; draws: number };
+  active_storylines: CareerHubStoryline[];
+  upcoming_shows: CareerHubShow[];
+  recent_promos: CareerHubPromoEvent[];
+}
+
 export interface PlayerOptions {
   player_type: PlayerType;
   /** A promoter who works for somebody else's promotion. */
@@ -3628,6 +3693,9 @@ export const api = {
 
   getWrestlerGoals: (wrestlerId: string) =>
     request<WrestlerGoal[]>(`/wrestlers/${wrestlerId}/goals`),
+
+  getWrestlerHub: (worldId: string, wrestlerId: string, signal?: AbortSignal) =>
+    request<CareerHubResponse>(`/worlds/${worldId}/wrestlers/${wrestlerId}/hub`, { signal }),
 
   // Actions
   submitAction: (worldId: string, actionType: string, actionData: Record<string, unknown>) =>
