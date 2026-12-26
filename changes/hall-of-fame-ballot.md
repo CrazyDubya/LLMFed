@@ -1,0 +1,1 @@
+- **Hall of Fame by ballot:** on March 1 the five biggest finished careers go on a shortlist. Writers, fans and everyone in the world vote, and the winner goes in on April 1. The others are eligible again next year.

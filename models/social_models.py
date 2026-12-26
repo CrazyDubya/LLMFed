@@ -88,6 +88,7 @@ class BriefcaseDB(Base):
     world_id = Column(String, ForeignKey("worlds.id"), nullable=False, index=True)
     federation_id = Column(String, ForeignKey("game_federations.id"), nullable=False, index=True)
     holder_id = Column(String, ForeignKey("game_wrestlers.id"), nullable=False)
+    division = Column(String(10), nullable=True)  # men, women or open; none on a case won before divisions had their own
     championship_id = Column(String, ForeignKey("championships.id"), nullable=True)
     won_match_id = Column(String, ForeignKey("matches.id"), nullable=True)
     won_on = Column(String(10), nullable=False)
@@ -294,6 +295,9 @@ class ManagerDB(Base):
     # Popularity & standing
     popularity = Column(Integer, default=30)     # 0-100
     heat = Column(Integer, default=30)           # 0-100, crowd reaction intensity
+
+    # A manager somebody plays: their money, name and clients' cuts (manager_career_service).
+    career = Column(JSON(none_as_null=True), nullable=True)
 
     # Status
     is_active = Column(Boolean, default=True)

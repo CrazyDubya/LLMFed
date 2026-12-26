@@ -126,9 +126,24 @@ def handicap_teams(count: int) -> list:
     """Team numbers for a handicap booking: the first wrestler alone, the rest together."""
     return [0] + [1] * (count - 1)
 
+# No disqualifications with more than two sides: who would win?
+EVERY_MAN_FOR_HIMSELF = ("triple_threat", "fatal_four_way", "six_way", "eight_way")
+
 # Handicap matches: the bigger side keeps control more often, sneaks in
 # double-teams behind the referee's back, and tags out a worn partner.
 HANDICAP_HOLD_BONUS = 0.35
 HANDICAP_DOUBLE_TEAM_CHANCE = 0.12
 HANDICAP_DOUBLE_TEAM_DAMAGE = 6
 HANDICAP_TAG_CHANCE = 0.3
+# A celebrity teaming with the wrestler who'd otherwise be alone (game_service.celebrity_service).
+GUEST_SPOT_CHANCE = 0.18
+GUEST_GOOD = (
+    "{p} tags in {g}, who cracks {o} with a right hand! The place goes wild!",
+    "{g} comes off the ropes and takes {o} down! They've been training for this!",
+    "{g} and {p} hit {o} from both sides! That's teamwork!",
+)
+GUEST_BAD = (
+    "{p} tags in {g}, who trips over the bottom rope. {o} can't believe it.",
+    "{g} swings at {o}, misses badly, and {p} has to come and get them.",
+    "{o} chases {g} right back to the apron, and {p} pays for it.",
+)

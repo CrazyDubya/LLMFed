@@ -75,7 +75,7 @@ def test_nominees_come_from_the_years_work_and_naming_is_idempotent(db, world):
     _run_show(db, w, fed, roster)
     made = season.nominate(db, w, w.current_game_date)
     cats = {a.category for a in made}
-    assert {"wrestler", "match", "show", "promotion"} <= cats
+    assert {"match", "show", "promotion"} <= cats and cats & {"wrestler_men", "wrestler_women"}
     match_award = next(a for a in made if a.category == "match")
     assert 1 <= len(match_award.nominees) <= season.NOMINEES
     assert all(" vs " in n["label"] for n in match_award.nominees)
@@ -91,7 +91,7 @@ def test_writers_and_fans_decide_when_nobody_votes(db, world):
     for a in done:
         assert all(row["people"] == 0 for row in a.tally.values())
     lines = season.award_lines(done)
-    assert lines[0].startswith("Wrestler of the Year: ")
+    assert lines[0].split(": ")[0] in ("Men's Wrestler of the Year", "Women's Wrestler of the Year")
 
 
 def test_the_people_can_swing_an_award(db, world):
@@ -197,7 +197,7 @@ def test_ticker_names_nominees_on_dec_1_and_announces_on_dec_31(db, world):
     db.commit()
     result = WorldTicker(db, w.id).tick(1)
     events = [e for day in result["day_results"] for e in day["events"]]
-    assert any(e.startswith("AWARD: Wrestler of the Year: ") for e in events)
+    assert any(e.startswith("AWARD: ") and "s Wrestler of the Year: " in e for e in events)
     assert any(e.startswith("AWARD: Match of the Year: ") for e in events)
     assert db.query(SeasonAwardDB).filter_by(world_id=w.id, year=year, status="nominated").count() == 0
 
@@ -363,13 +363,26 @@ def test_nominate_query_count_scales_o1_with_matches():
             # Verify nominees match standalone candidate builders
             year = season.year_of(game_date)
             start, end = season._bounds(year, game_date)
+            people = season._wrestler_candidates(session, w, start, end)
+            named = {}
             for award in made:
-                expected = season._candidates(session, w, award.category, start, end)
+                shared = season.SPLIT_FROM.get(award.category)
+                if shared:
+                    taken = named.setdefault(shared, set())
+                    expected = [
+                        c for c in people
+                        if c["id"] not in taken and season._on_list(award.category, c)
+                    ]
+                else:
+                    expected = season._candidates(session, w, award.category, start, end)
                 expected.sort(key=lambda c: (-c["writers"], season.stable_key(c["id"])))
+                top = expected[:season.NOMINEES]
+                if shared:
+                    named[shared].update(c["id"] for c in top)
                 expected_noms = [
                     {"id": c["id"], "label": c["label"], "detail": c["detail"],
                      "writers": round(c["writers"], 3), "fans": round(c["fans"], 3)}
-                    for c in expected[:season.NOMINEES]
+                    for c in top
                 ]
                 assert award.nominees == expected_noms
         finally:
@@ -460,6 +473,6 @@ def test_nominate_idempotent_rerun_uses_at_most_two_queries(db, world):
     done = season.announce(db, w, f"{season.year_of(game_date)}-12-31")
     lines = season.award_lines(done)
     assert len(lines) == len(season.CATEGORIES)
-    assert lines[0].startswith("Wrestler of the Year: ")
+    assert lines[0].split(": ")[0] in ("Men's Wrestler of the Year", "Women's Wrestler of the Year")
     for a in done:
         assert a.tally == tallies_before[a.category]
