@@ -34,6 +34,12 @@ Or with `uv`:
 uv run uvicorn api_gateway.main:app --host 0.0.0.0 --port 8091 --reload
 ```
 
+**The whole game** (server, web app and database) at http://localhost:8091; see `docs/HOSTING.md`:
+
+```bash
+docker compose up --build
+```
+
 **Database init**
 
 ```bash

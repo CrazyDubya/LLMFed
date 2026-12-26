@@ -1,12 +1,12 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { api, type Championship, type FederationAudience, type PlayerAction, type ScoutingProspect, type TalentMarket, type TalentOfferTerms, type World, type WorldNewsArticle } from '../api/client';
+import { api, type Championship, type FederationAudience, type PlayerAction, type Portrait, type ScoutingProspect, type TalentMarket, type TalentOfferTerms, type World, type WorldNewsArticle } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { useDayActionReceipt } from './useDayActionReceipt';
 import type { WorldEvent } from './useWorldSocket';
 
 interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
-  condition: number; is_injured: boolean; is_npc: boolean;
+  condition: number; is_injured: boolean; is_npc: boolean; portrait?: Portrait;
 }
 
 type PromoterChampionship = Championship & { holderName: string | null };
@@ -382,6 +382,22 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     }
   }, [federationId, getRefresh, scope, fetchScoutingBoard]);
 
+  const scoutProspect = useCallback(async (wrestlerId: string) => {
+    const refresh = getRefresh();
+    if (!federationId || !refresh?.active || refresh.scoutingPending) return;
+    refresh.scoutingPending = true;
+    setScoutingPendingScope(scope);
+    try {
+      await api.scoutProspect(federationId, wrestlerId);
+      await fetchScoutingBoard(refresh);
+    } catch (err) {
+      if (refresh.active) setError(getErrorMessage(err));
+    } finally {
+      refresh.scoutingPending = false;
+      if (refresh.active) setScoutingPendingScope(null);
+    }
+  }, [federationId, getRefresh, scope, fetchScoutingBoard]);
+
   const dissolveStable = useCallback(async (stableId: string, name: string) => {
     if (!worldId) return;
     await runDayAction(1, {
@@ -429,6 +445,7 @@ export function usePromoterData(worldId: string | null, federationId: string | n
     advanceDay,
     signWrestler,
     setProspectStar,
+    scoutProspect,
     retryScoutingBoard,
     dissolveStable,
     makeTalentOffer,

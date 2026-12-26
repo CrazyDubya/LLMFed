@@ -1,6 +1,6 @@
 """Celebrity guests on a show: the pool, a booking, and calling it off."""
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -19,6 +19,8 @@ router = APIRouter(prefix="/game", tags=["game-celebrities"])
 class CelebrityBooking(BaseModel):
     celebrity: str
     role: str = "ringside"
+    partner_id: Optional[str] = None  # wrestling: who they team with, and who gets them ready
+    trainer_id: Optional[str] = None
 
 
 def _show(db: Session, show_id: str) -> ShowDB:
@@ -52,7 +54,7 @@ def api_book_celebrity(
     require_world_write_access(db, current_user, show.world_id, show.federation_id)
     lock_world_for_tick(db, show.world_id)
     try:
-        row = celebrity_service.book(db, show, data.celebrity, data.role)
+        row = celebrity_service.book(db, show, data.celebrity, data.role, data.partner_id, data.trainer_id)
     except celebrity_service.CelebrityError as e:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(e)) from e

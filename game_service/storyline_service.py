@@ -514,7 +514,9 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
             if segment and segment.show:
                 fed_id = segment.show.federation_id
 
-            if fed_id:
+            # Two who shook hands after their last feud don't start another yet (respect_service).
+            from game_service import respect_service
+            if fed_id and not respect_service.at_peace(db, winner.wrestler_id, loser.wrestler_id, game_date):
                 create_storyline(
                     db, match.world_id, fed_id,
                     [winner.wrestler_id, loser.wrestler_id],

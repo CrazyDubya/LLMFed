@@ -1,0 +1,1 @@
+- **Faster test runs:** the server tests run in four groups side by side, on GitHub and with `scripts/run_tests.sh` at home. One failing group no longer cancels the rest, so a run shows every failure at once.
