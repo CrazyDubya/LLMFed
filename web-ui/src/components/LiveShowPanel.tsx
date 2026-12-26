@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type LiveAudible, type LiveReaction, type LiveSegment, type LiveShow, type LiveTonight, type LiveTrouble } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { Button } from './ui';
 
 interface LiveShowPanelProps {
   worldId: string;
@@ -221,11 +222,10 @@ export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
               </button>
             )}
             {show.you_run_it && show.status === 'live' && (
-              <button type="button" disabled={busy || needsAnswer}
-                onClick={() => act(() => api.runNextSegment(worldId, show.show_id))}
-                className="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 text-black text-xs font-semibold disabled:opacity-50">
+              <Button variant="primary" size="xs" disabled={busy || needsAnswer}
+                onClick={() => act(() => api.runNextSegment(worldId, show.show_id))}>
                 {next ? 'Run next segment' : 'Close the show'}
-              </button>
+              </Button>
             )}
           </div>
 
@@ -237,9 +237,9 @@ export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
           <ol className="space-y-2">
             {show.segments.map(seg => (
               <li key={seg.segment_id} className={`border rounded p-2 ${seg.status === 'next'
-                ? 'border-amber-600' : 'border-gray-800'} ${seg.status === 'waiting' ? 'opacity-60' : ''}`}>
+                ? 'border-amber-600' : 'border-gray-800'}`}>
                 <div className="flex justify-between gap-2 text-xs">
-                  <span className="text-gray-200">{seg.title}</span>
+                  <span className={seg.status === 'waiting' ? 'text-gray-500' : 'text-gray-200'}>{seg.title}</span>
                   {seg.rating !== null && <span className="text-amber-300">{seg.rating.toFixed(1)}★</span>}
                 </div>
                 {seg.audible && <p className="text-[11px] text-amber-400">{seg.audible}</p>}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type ContractClause, type ContractRenewal, type RenewalStatus } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
-import { Skeleton } from './ui';
+import { Button, Skeleton } from './ui';
 
 export const RENEWAL_STATUS_LABELS: Record<RenewalStatus, string> = {
   open: 'Waiting on your offer',
@@ -114,14 +114,14 @@ export default function RenewalsPanel({ federationId, dayKey }: { federationId: 
                 )}
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   {row.status === 'countered' && row.counter_salary != null && (
-                    <button
-                      type="button"
+                    <Button
+                      variant="success"
+                      size="xs"
                       disabled={busy === row.id}
                       onClick={() => { void act(row, () => api.answerRenewal(row.id, 'accept-counter')); }}
-                      className="rounded bg-green-700 px-3 py-1.5 text-xs text-white hover:bg-green-600 disabled:opacity-50"
                     >
                       Sign at {money(row.counter_salary)}
-                    </button>
+                    </Button>
                   )}
                   {row.status !== 'offered' && (
                     <>

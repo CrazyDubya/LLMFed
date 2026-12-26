@@ -3,6 +3,7 @@ import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { getErrorMessage } from '../utils/errors';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { Button } from '../components/ui';
 
 /** Only same-site paths, so a crafted link can't send someone elsewhere after sign-in. */
 function returnPath(state: unknown): string {
@@ -114,12 +115,9 @@ export default function LoginPage() {
               />
             )}
             {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
-            <button
-              type="submit"
-              className="w-full py-3 bg-amber-600 hover:bg-amber-500 text-white font-semibold rounded transition-colors"
-            >
+            <Button type="submit" variant="primary" size="lg">
               {isRegister ? 'Create Account' : 'Sign In'}
-            </button>
+            </Button>
           </form>
         </div>
       </div>

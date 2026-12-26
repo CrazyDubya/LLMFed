@@ -17,7 +17,12 @@
   --color-line: #3a332c;
   /* Main action colour. */
   --color-accent: var(--color-amber-600);
-  --color-accent-hover: var(--color-amber-500);
+  --color-accent-hover: var(--color-amber-700);
+  /* Semantic action colours (white text passes 4.5:1 at rest and hover). */
+  --color-success: var(--color-green-700);
+  --color-success-hover: var(--color-green-800);
+  --color-info: var(--color-cyan-700);
+  --color-info-hover: var(--color-cyan-800);
 
   /* Poster paper, for show cards: cream stock, dark ink, a faded rule. */
   --color-paper: #efe6d2;

@@ -22,7 +22,7 @@ import { formatSlot, matchFormatLabel } from '../utils/showSlots';
 import { stakesFor } from '../utils/stakes';
 import { formatSurprise, surpriseLeakNote, type SurpriseDetails } from '../utils/surprise';
 import RoadAgentsPanel from '../components/RoadAgentsPanel';
-import { Skeleton } from '../components/ui';
+import { Button, Skeleton } from '../components/ui';
 
 interface MatchFormatInfo {
   label: string;
@@ -1027,13 +1027,14 @@ function CardBuilder({ showId, federationId }: { showId: string; federationId: s
             )}
 
             {/* Book Button */}
-            <button
+            <Button
+              variant="primary"
+              size="lg"
               onClick={bookMatch}
               disabled={!hasRequiredParticipants || booking || removingId !== null || missingChampionship || Boolean(matchSlotId && !matchSlot)}
-              className="w-full py-3 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 disabled:text-gray-500 text-white rounded font-medium text-sm transition-colors"
             >
               {booking ? 'Booking...' : `Book Match (${selectedWrestlers.length} wrestlers)`}
-            </button>
+            </Button>
 
             {/* Promo Segment Section */}
             <div className="mt-6 pt-4 border-t border-gray-800">

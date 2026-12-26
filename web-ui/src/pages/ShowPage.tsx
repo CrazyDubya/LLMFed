@@ -10,6 +10,7 @@ import { getErrorMessage } from '../utils/errors';
 import { backTarget } from '../utils/backTarget';
 import { saveText } from '../utils/download';
 import { useGame } from '../context/GameContext';
+import { Button } from '../components/ui';
 
 function slug(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'show';
@@ -71,10 +72,9 @@ export default function ShowPage() {
         <div className="space-y-3">
           <EventPoster ref={posterRef} poster={page.poster} />
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={download}
-              className="px-3 py-2 rounded bg-amber-600 hover:bg-amber-500 text-black text-sm font-semibold">
+            <Button variant="primary" onClick={download}>
               Download poster
-            </button>
+            </Button>
             <button type="button" onClick={copyLink}
               className="px-3 py-2 rounded border border-gray-700 text-gray-200 text-sm hover:border-gray-500">
               Copy link

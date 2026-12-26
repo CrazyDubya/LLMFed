@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api, type ShowPreset, type ShowSummary } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
+import { Button } from '../../components/ui';
 
 const fieldClass = 'w-full rounded border border-gray-700 bg-surface p-2 text-sm text-white';
 
@@ -295,10 +296,9 @@ export default function BookShowForm({
       </p>}
       {bookedShow?.clash_warning && <p className="text-sm text-amber-300" data-testid="ppv-clash">{bookedShow.clash_warning}</p>}
       <div className="flex justify-end">
-        <button type="submit" disabled={pending !== null || !valid}
-          className="rounded bg-amber-600 px-4 py-2 text-sm text-white enabled:hover:bg-amber-500 disabled:bg-gray-700">
+        <Button type="submit" variant="primary" disabled={pending !== null || !valid}>
           {pending === 'book' ? 'Booking Show...' : 'Book New Show'}
-        </button>
+        </Button>
       </div>
     </form>
   );

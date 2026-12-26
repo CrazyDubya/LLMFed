@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { GameProvider, useGame } from './context/GameContext';
 import HotSeatGate from './components/HotSeatGate';
-import { Boundary } from './components/ui';
+import { Boundary, Button } from './components/ui';
 import LoginPage from './pages/LoginPage';
 
 // Each screen's code is fetched the first time it's opened.
@@ -63,13 +63,12 @@ function AppRoutes() {
           <h1 className="text-xl font-semibold text-white">Could not check your session</h1>
           <p role="alert" className="mt-2 text-gray-400">Your sign-in is saved. Try again to continue.</p>
           <div className="mt-5 flex flex-wrap justify-center gap-3">
-            <button
-              type="button"
+            <Button
+              variant="primary"
               onClick={retrySessionCheck}
-              className="rounded bg-amber-600 px-4 py-2 font-semibold text-white hover:bg-amber-500"
             >
               Try again
-            </button>
+            </Button>
             <button
               type="button"
               onClick={logout}

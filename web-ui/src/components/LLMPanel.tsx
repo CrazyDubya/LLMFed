@@ -3,6 +3,7 @@ import { api, type BigNights, type LLMMode, type LLMUsageReport } from '../api/c
 import { getErrorMessage } from '../utils/errors';
 import SpendForecastLine from './SpendForecastLine';
 import { LLM_MODES, LLM_MODE_LABELS, formatUsd, llmStatusLine } from '../utils/llm';
+import { Button } from './ui';
 
 interface LLMPanelProps {
   worldId: string;
@@ -190,13 +191,15 @@ export default function LLMPanel({ worldId }: LLMPanelProps) {
               refreshKey={`${report.settings.mode}:${report.settings.daily_budget_usd}:${report.today.cost_usd}`} />
           )}
 
-          <button
+          <Button
             type="submit"
+            variant="primary"
+            size="sm"
             disabled={!canSave}
-            className="w-full px-3 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-800 disabled:text-gray-500 text-white text-sm font-medium rounded transition"
+            className="w-full"
           >
             {saving ? 'Saving...' : 'Save'}
-          </button>
+          </Button>
           {savedNote && !dirty && <p className="text-xs text-green-400">Saved.</p>}
         </form>
       )}

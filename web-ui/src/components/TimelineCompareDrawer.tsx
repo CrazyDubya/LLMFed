@@ -7,6 +7,7 @@ import {
   type TimelineRecord,
 } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
+import { Button } from './ui';
 
 interface TimelineCompareDrawerProps {
   worldId: string;
@@ -340,14 +341,14 @@ export default function TimelineCompareDrawer({ worldId, onClose }: TimelineComp
                 )}
               </select>
             </div>
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              size="sm"
               onClick={handleCompare}
               disabled={!otherId || comparing}
-              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-800 disabled:text-gray-500 text-white text-sm font-medium rounded transition"
             >
               {comparing ? 'Comparing...' : 'Compare'}
-            </button>
+            </Button>
           </div>
         )}
 
