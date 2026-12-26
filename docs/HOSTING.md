@@ -61,8 +61,9 @@ if you use the league clock.
 ## Database
 
 Docker uses Postgres. A single SQLite file works too, and is easy to copy to another
-machine: set `DATABASE_URL=sqlite:///./llmfed.db`. A five-player world adds roughly 20 MB a
-game year.
+machine: set `DATABASE_URL=sqlite:///./llmfed.db`. In a container, keep the file in a
+mounted folder, for example `DATABASE_URL=sqlite:////data/llmfed.db`; otherwise it is lost
+with the container. A five-player world adds roughly 40 MB a game year.
 
 To back up, stop the server and copy the SQLite file, or run:
 
