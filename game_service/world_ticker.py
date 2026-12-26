@@ -39,31 +39,6 @@ from datetime import datetime, timedelta, timezone
 from typing import List
 from sqlalchemy.orm import Session
 
-def _llm_generate(prompt: str, fallback: str, system_msg: str = None,
-                  feature: str = "character_agency") -> str:
-    """Generate text via LLM if the world's LLM policy allows it, else return fallback.
-
-    Never raises — any failure returns the fallback text silently.
-    """
-    if not llm_policy.allowed(feature):
-        return fallback
-
-    def call():
-        try:
-            from llm_abstraction.provider import get_llm
-            llm = get_llm()
-            response = llm.generate(prompt, system_message=system_msg, max_tokens=200)
-            if response and response.content and response.content.strip():
-                return response.content.strip()
-        except Exception as e:
-            logging.getLogger(__name__).debug("LLM generation failed, using fallback: %s", e)
-        return None
-
-    # Inside a seeded game day a replay reads the reply its original got.
-    reply = llm_tape.reply(feature, system_msg, prompt, call, llm_policy.within_budget)
-    return fallback if reply is None else reply
-
-
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------

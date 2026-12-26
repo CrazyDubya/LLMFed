@@ -152,7 +152,7 @@ def template_reviews(show: ShowDB, segments: Dict[str, Dict[str, float]]) -> Dic
 
 
 def _llm_reviews(show: ShowDB, segments, templates: Dict[str, str]) -> Dict[str, str]:
-    from game_service import character_agent, llm_policy
+    from game_service import character_agent, llm_client, llm_policy
 
     if not llm_policy.allowed("fan_review"):
         return templates
@@ -174,7 +174,7 @@ def _llm_reviews(show: ShowDB, segments, templates: Dict[str, str]) -> Dict[str,
         "of fan listed, as 'CASUAL: text', 'HARDCORE: text', 'FAMILY: text', 'SMARK: text', 'LAPSED: text'. "
         "Match each mood. Don't name real people, companies or publications."
     )
-    reply = character_agent._llm_call(
+    reply = llm_client.llm_call(
         "You write short, punchy fan reactions to a professional wrestling show.",
         "\n".join(lines), fallback="", temperature=0.9, max_tokens=500, feature="fan_review",
     )

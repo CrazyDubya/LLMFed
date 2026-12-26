@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
-from game_service import league_clock, llm_policy
+from game_service import league_clock, llm_client, llm_policy
 from models.core_models import PlayerDB, WorldDB
 from models.federation_models import ContractRenewalDB, GameFederationDB, TalentOfferDB
 from models.wrestler_models import ContractDB, GameWrestlerDB
@@ -261,24 +261,26 @@ def _template_opener(days: int, sections: Dict[str, Dict[str, Any]], promoter: b
 
 
 def _ai_opener(days: int, sections: Dict[str, Dict[str, Any]], fallback: str) -> tuple[str, bool]:
-    from game_service.character_agent import _llm_call
+    def _prompts() -> tuple[str, str]:
+        facts = "\n".join(
+            f"{title}: " + " ".join(sections[key]["lines"])
+            for key, title in (("results", "Results"), ("done_for_you", "Done in their name"), ("lost", "Lost"),
+                               ("waiting", "Waiting"), ("rivals", "Rivals"))
+            if sections[key]["lines"]
+        ) or "Nothing happened that involves them."
+        system = (
+            "You are a wrestling promotion's backstage assistant catching your boss up after time away. "
+            "Plain, warm, direct. Use only the facts given; never invent names, numbers or events."
+        )
+        user = (
+            f"{days} game days passed while your boss was away. Facts:\n{facts}\n\n"
+            "Write two sentences: what matters most, then what needs them first. No lists, no quotation marks."
+        )
+        return system, user
 
-    if not llm_policy.allowed(FEATURE):
-        return fallback, False
-    facts = "\n".join(
-        f"{title}: " + " ".join(sections[key]["lines"])
-        for key, title in (("results", "Results"), ("done_for_you", "Done in their name"), ("lost", "Lost"),
-                           ("waiting", "Waiting"), ("rivals", "Rivals"))
-        if sections[key]["lines"]
-    ) or "Nothing happened that involves them."
-    text = _llm_call(
-        "You are a wrestling promotion's backstage assistant catching your boss up after time away. "
-        "Plain, warm, direct. Use only the facts given; never invent names, numbers or events.",
-        f"{days} game days passed while your boss was away. Facts:\n{facts}\n\n"
-        "Write two sentences: what matters most, then what needs them first. No lists, no quotation marks.",
-        fallback, temperature=0.5, max_tokens=120, feature=FEATURE,
+    return llm_client.llm_call_with_status(
+        _prompts, fallback, temperature=0.5, max_tokens=120, feature=FEATURE,
     )
-    return text, text != fallback
 
 
 def build(db: Session, world: WorldDB, player: PlayerDB) -> Dict[str, Any]:

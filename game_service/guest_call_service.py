@@ -161,10 +161,16 @@ SYSTEM_PROMPT = (
 def _ai_opinion(match: MatchDB, names: Dict[str, str], said: str, cheating: bool) -> Optional[promo_judge.Verdict]:
     if cheating:
         return None
-    from game_service.character_agent import _llm_call
+    from game_service import llm_client
     try:
-        reply = _llm_call(SYSTEM_PROMPT, f"Wrestlers: {', '.join(sorted(names.values()))}\n<promo>\n{promo_judge.fence(said)}\n</promo>",
-                          "", temperature=0.2, max_tokens=80, feature=promo_judge.FEATURE)
+        reply = llm_client.llm_call(
+            SYSTEM_PROMPT,
+            f"Wrestlers: {', '.join(sorted(names.values()))}\n<promo>\n{promo_judge.fence(said)}\n</promo>",
+            "",
+            temperature=0.2,
+            max_tokens=80,
+            feature=promo_judge.FEATURE,
+        )
     except Exception:  # the rules already scored it
         return None
     return promo_judge.parse_llm_verdict(reply)

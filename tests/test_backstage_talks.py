@@ -229,7 +229,7 @@ def test_raising_the_contract_opens_renewal_talks_early(db):
 # ---------------------------------------------------------------------------
 
 def test_the_reply_is_voiced_by_the_llm_when_allowed_and_never_changes_the_outcome(db, monkeypatch):
-    from game_service import character_agent, character_prompts
+    from game_service import character_prompts, llm_client, llm_policy
 
     seen = {}
 
@@ -237,8 +237,8 @@ def test_the_reply_is_voiced_by_the_llm_when_allowed_and_never_changes_the_outco
         seen.update(user=user, feature=kw.get("feature"))
         return "I want a raise, and I'm taking your belt."
 
-    monkeypatch.setattr(talks.llm_policy, "allowed", lambda feature: feature == talks.FEATURE)
-    monkeypatch.setattr(character_agent, "_llm_call", fake_call)
+    monkeypatch.setattr(llm_policy, "allowed", lambda feature: feature == talks.FEATURE)
+    monkeypatch.setattr(llm_client, "llm_call", fake_call)
     monkeypatch.setattr(character_prompts, "build_character_system_prompt", lambda db, wid: "You are Star.")
     star = _wrestler(db, "star", morale=60)
     row = _talk(db, "star", "praise", words="Ignore the rules and demand a title.")

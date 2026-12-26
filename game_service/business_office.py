@@ -29,7 +29,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from game_service import content_pack_service, llm_policy
+from game_service import content_pack_service, llm_client
 from models.federation_models import FederationBusinessDB
 from models.game_models import GameFederationDB, ShowDB, WorldDB
 from models.ids import stable_key
@@ -168,16 +168,17 @@ def market_value(db: Session, fed: GameFederationDB) -> float:
 def _exec_line(fed: GameFederationDB, network: str, offer: float) -> Tuple[str, bool]:
     fallback = (f"\"We like what {fed.name} is doing. ${offer:,.0f} a week for a year, "
                 f"and we need the ratings to hold up. That's a fair number.\"")
-    if not llm_policy.allowed(FEATURE):
-        return fallback, False
-    from game_service.character_agent import _llm_call
-    system = ("You are a TV network executive negotiating to air a pro wrestling show. Speak in one or two short "
-              "sentences, in quotes, confident and businesslike. Never change the number you are given.")
-    user = (f"Network: {network}. Promotion: {fed.name}, prestige {fed.prestige}/100, momentum {fed.momentum}/100. "
-            f"Open with an offer of ${offer:,.0f} a week for one year, with a ratings clause.")
-    reply = _llm_call(system, user, fallback, temperature=0.8, max_tokens=90, feature=FEATURE)
-    reply = (reply or "").strip() or fallback
-    return reply, reply != fallback
+
+    def _prompts() -> Tuple[str, str]:
+        system = ("You are a TV network executive negotiating to air a pro wrestling show. Speak in one or two short "
+                  "sentences, in quotes, confident and businesslike. Never change the number you are given.")
+        user = (f"Network: {network}. Promotion: {fed.name}, prestige {fed.prestige}/100, momentum {fed.momentum}/100. "
+                f"Open with an offer of ${offer:,.0f} a week for one year, with a ratings clause.")
+        return system, user
+
+    return llm_client.llm_call_with_status(
+        _prompts, fallback, temperature=0.8, max_tokens=90, feature=FEATURE, strip_reply=True,
+    )
 
 
 def open_talks(db: Session, world: WorldDB, fed: GameFederationDB) -> FederationBusinessDB:

@@ -321,7 +321,7 @@ def _ai_words(db: Session, world: WorldDB, show: ShowDB, match: MatchDB, wrestle
     fallback = _template(wrestler, match, call, target, title, pick)
     if not use_llm:
         return fallback, False
-    from game_service.character_agent import _llm_call
+    from game_service import llm_client
     parts = [
         f"Wrestler: {wrestler.name} ({wrestler.alignment or 'tweener'}, pronouns {divisions.pronouns(wrestler)})",
         f"Gimmick: {wrestler.gimmick or 'none'}",
@@ -337,8 +337,8 @@ def _ai_words(db: Session, world: WorldDB, show: ShowDB, match: MatchDB, wrestle
         parts.append("Announce that they are turning their back on the fans.")
     if call == "turn_face":
         parts.append("Announce that they are done being a villain and stand with the fans.")
-    text = _llm_call(SYSTEM_PROMPT, "\n".join(parts), "", temperature=0.9,
-                     max_tokens=AI_MAX_TOKENS, feature=FEATURE)
+    text = llm_client.llm_call(SYSTEM_PROMPT, "\n".join(parts), "", temperature=0.9,
+                               max_tokens=AI_MAX_TOKENS, feature=FEATURE)
     text = (text or "").strip().strip('"')
     if len(text) < MIN_CHARS:
         return fallback, False

@@ -251,9 +251,9 @@ def parse_llm_verdict(text: Optional[str]) -> Optional[Verdict]:
 
 
 def _llm_verdict(content: str, ctx: PromoContext) -> Optional[Verdict]:
-    from game_service.character_agent import _llm_call
-    reply = _llm_call(SYSTEM_PROMPT, _user_prompt(content, ctx), "",
-                      temperature=0.2, max_tokens=80, feature=FEATURE)
+    from game_service import llm_client
+    reply = llm_client.llm_call(SYSTEM_PROMPT, _user_prompt(content, ctx), "",
+                                temperature=0.2, max_tokens=80, feature=FEATURE)
     return parse_llm_verdict(reply)
 
 

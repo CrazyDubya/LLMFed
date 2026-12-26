@@ -403,14 +403,14 @@ def parse_llm_summaries(text: str, count: int) -> Dict[int, str]:
 
 
 def _llm_summaries(entries: List[Tuple[str, Dict[str, Any]]], tier: int, period_start: str) -> Dict[str, str]:
-    from game_service import character_agent, llm_policy
+    from game_service import llm_client, llm_policy
 
     out: Dict[str, str] = {}
     for i in range(0, len(entries), LLM_BATCH):
         if not llm_policy.allowed("memory"):
             break
         batch = entries[i:i + LLM_BATCH]
-        reply = character_agent._llm_call(
+        reply = llm_client.llm_call(
             SYSTEM_PROMPT, _llm_prompt(batch, tier, period_start), fallback="",
             temperature=0.6, max_tokens=120 * len(batch), feature="memory",
         )

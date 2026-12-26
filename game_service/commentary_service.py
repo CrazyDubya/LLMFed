@@ -533,7 +533,7 @@ def parse_llm_lines(text: str, indices: List[int], team) -> Tuple[List[Dict[str,
 def build_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
                      fed: Optional[GameFederationDB] = None, allow_llm: bool = True) -> Dict[str, Any]:
     """Write the booth's lines for a completed match. Stores nothing by itself."""
-    from game_service import character_agent, llm_policy
+    from game_service import llm_client, llm_policy
 
     if show is None and fed is None:
         show, fed = match_show(db, match)
@@ -555,7 +555,7 @@ def build_commentary(db, match: MatchDB, *, show: Optional[ShowDB] = None,
     by_spot = template
 
     if allow_llm and indices and llm_policy.allowed("commentary"):
-        reply = character_agent._llm_call(
+        reply = llm_client.llm_call(
             SYSTEM_PROMPT, _llm_prompt(log, indices, ctx, team), fallback="",
             temperature=0.9, max_tokens=1000, feature="commentary",
         )

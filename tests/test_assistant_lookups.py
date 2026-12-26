@@ -141,7 +141,7 @@ def test_the_ai_picks_from_the_menu_and_only_real_names_survive(api, monkeypatch
             return "\n".join(lines)
         return "Here is my answer."
 
-    monkeypatch.setattr("game_service.character_agent._llm_call", fake_call)
+    monkeypatch.setattr("game_service.llm_client.llm_call", fake_call)
     monkeypatch.setattr(llm_policy, "allowed", lambda feature: feature == "booker_assistant")
     body = _ask(as_user, fid, "Who's the best worker here?").json()
     tools = [(x["tool"], x["label"]) for x in body["lookups"]]

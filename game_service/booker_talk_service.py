@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import divisions, intent_service, llm_policy, promo_judge, rng
+from game_service import divisions, intent_service, llm_client, promo_judge, rng
 from game_service.lifecycle_constants import INTENT_GRANT_THRESHOLD
 from models import ids
 from models.game_models import (
@@ -189,15 +189,12 @@ def _booker_prompt(wrestler: GameWrestlerDB, ask_text: str, words: Optional[str]
 
 def _voice(db: Session, world: WorldDB, fed: GameFederationDB, wrestler: GameWrestlerDB, ask_text: str,
            words: Optional[str], decision: str, reason: str, talk_key: str) -> tuple[str, bool]:
-    from game_service.character_agent import _llm_call
-
     template = _rng(world, talk_key).choice(TEMPLATES[decision])
     fallback = template.format(ask=ask_text, ask_cap=ask_text[:1].upper() + ask_text[1:], reason=reason)
-    if not llm_policy.allowed(FEATURE):
-        return fallback, False
-    reply = _llm_call(_booker_system(fed), _booker_prompt(wrestler, ask_text, words, decision, reason),
-                      fallback, temperature=0.8, max_tokens=180, feature=FEATURE)
-    return reply, reply != fallback
+    return llm_client.llm_call_with_status(
+        lambda: (_booker_system(fed), _booker_prompt(wrestler, ask_text, words, decision, reason)),
+        fallback, temperature=0.8, max_tokens=180, feature=FEATURE,
+    )
 
 
 def talk(db: Session, world: WorldDB, wrestler: GameWrestlerDB, ask: str, *, words: Optional[str] = None,
