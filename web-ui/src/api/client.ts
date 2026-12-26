@@ -211,7 +211,47 @@ export interface WorkshopTitle {
   weight_class: string | null;
   is_tag_team: boolean;
   prestige: number;
+  current_holder_id?: string | null;
+  current_holder2_id?: string | null;
+  current_holder_team_id?: string | null;
   holder_name: string | null;
+  holder2_name?: string | null;
+  holder_team_name?: string | null;
+}
+
+export interface AwardTitleRequest {
+  wrestler_id?: string | null;
+  wrestler2_id?: string | null;
+  tag_team_id?: string | null;
+}
+
+export interface TagTeam {
+  id: string;
+  world_id: string;
+  name: string;
+  wrestler1_id: string;
+  wrestler1_name: string | null;
+  wrestler2_id: string;
+  wrestler2_name: string | null;
+  team_chemistry: number;
+  team_finisher_name: string | null;
+  wins: number;
+  losses: number;
+  formed_date: string | null;
+  dissolved_date: string | null;
+  is_active: boolean;
+}
+
+export interface CreateTagTeamRequest {
+  name: string;
+  wrestler1_id: string;
+  wrestler2_id: string;
+  team_finisher_name?: string | null;
+}
+
+export interface UpdateTagTeamRequest {
+  name?: string;
+  team_finisher_name?: string | null;
 }
 
 export interface WorkshopView {
@@ -2767,7 +2807,13 @@ export interface Tournament extends TournamentSummary {
 export interface Championship {
   id: string;
   name: string;
+  division?: string;
+  is_tag_team?: boolean;
+  weight_class?: string | null;
   current_holder_id: string | null;
+  current_holder2_id?: string | null;
+  current_holder_team_id?: string | null;
+  current_holder_team_name?: string | null;
   prestige: number;
   prestige_label?: string;
   defenses: number;
@@ -2779,9 +2825,15 @@ export interface ChampionshipReign {
   id: number;
   wrestler_id: string;
   wrestler_name: string | null;
+  wrestler2_id?: string | null;
+  wrestler2_name?: string | null;
+  tag_team_id?: string | null;
+  tag_team_name?: string | null;
   reign_start: string;
   reign_end: string | null;
   defenses: number;
+  how_won?: string | null;
+  how_lost?: string | null;
 }
 
 export interface StatRange { low: number; high: number }
@@ -4833,6 +4885,36 @@ export const api = {
   retireTitle: (federationId: string, titleId: string) =>
     request<WorkshopView>(
       `/federations/${encodeURIComponent(federationId)}/championships/${encodeURIComponent(titleId)}/retire`,
+      { method: 'POST' }),
+
+  vacateTitle: (federationId: string, titleId: string) =>
+    request<WorkshopView & { title: WorkshopTitle }>(
+      `/federations/${encodeURIComponent(federationId)}/championships/${encodeURIComponent(titleId)}/vacate`,
+      { method: 'POST' }),
+
+  awardTitle: (federationId: string, titleId: string, data: AwardTitleRequest) =>
+    request<WorkshopView & { title: WorkshopTitle }>(
+      `/federations/${encodeURIComponent(federationId)}/championships/${encodeURIComponent(titleId)}/award`,
+      { method: 'POST', body: JSON.stringify(data) }),
+
+  getTagTeams: (federationId: string, signal?: AbortSignal) =>
+    request<TagTeam[] | { teams?: TagTeam[] }>(
+      `/federations/${encodeURIComponent(federationId)}/tag-teams`,
+      { signal }).then(res => (Array.isArray(res) ? res : (res.teams ?? []))),
+
+  createTagTeam: (federationId: string, data: CreateTagTeamRequest) =>
+    request<{ tag_team: TagTeam }>(
+      `/federations/${encodeURIComponent(federationId)}/tag-teams`,
+      { method: 'POST', body: JSON.stringify(data) }),
+
+  updateTagTeam: (federationId: string, teamId: string, data: UpdateTagTeamRequest) =>
+    request<{ tag_team: TagTeam }>(
+      `/federations/${encodeURIComponent(federationId)}/tag-teams/${encodeURIComponent(teamId)}`,
+      { method: 'PATCH', body: JSON.stringify(data) }),
+
+  disbandTagTeam: (federationId: string, teamId: string) =>
+    request<{ tag_team: TagTeam }>(
+      `/federations/${encodeURIComponent(federationId)}/tag-teams/${encodeURIComponent(teamId)}/disband`,
       { method: 'POST' }),
 
   exportRoster: (federationId: string) =>

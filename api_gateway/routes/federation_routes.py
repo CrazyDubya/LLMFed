@@ -391,12 +391,23 @@ def api_list_championships(
     db: Session = Depends(get_db_sync),
 ):
     """List championships for a federation."""
+    from models.game_models import TagTeamDB
     champs = db.query(ChampionshipDB).filter(
         ChampionshipDB.federation_id == federation_id,
         ChampionshipDB.is_active,
     ).all()
-    return [ChampionshipResponse.model_validate(c).model_copy(update={"weight_limit": weights.limit_text(c.weight_class)})
-            for c in champs]
+    team_ids = {c.current_holder_team_id for c in champs if c.current_holder_team_id}
+    team_names = (
+        {t.id: t.name for t in db.query(TagTeamDB).filter(TagTeamDB.id.in_(team_ids)).all()}
+        if team_ids else {}
+    )
+    out = []
+    for c in champs:
+        updates = {"weight_limit": weights.limit_text(c.weight_class)}
+        if c.current_holder_team_id:
+            updates["current_holder_team_name"] = team_names.get(c.current_holder_team_id)
+        out.append(ChampionshipResponse.model_validate(c).model_copy(update=updates))
+    return out
 
 
 @router.get("/championships/{championship_id}/history", response_model=List[ChampionshipReignResponse])
@@ -407,26 +418,42 @@ def api_championship_history(
     db: Session = Depends(get_db_sync),
 ):
     """List a championship's reigns, newest first."""
+    from models.game_models import TagTeamDB
     if not db.query(ChampionshipDB.id).filter(ChampionshipDB.id == championship_id).first():
         raise HTTPException(status_code=404, detail="Championship not found")
-    rows = (
-        db.query(ChampionshipHistoryDB, GameWrestlerDB.name)
-        .outerjoin(GameWrestlerDB, GameWrestlerDB.id == ChampionshipHistoryDB.wrestler_id)
+    reigns = (
+        db.query(ChampionshipHistoryDB)
         .filter(ChampionshipHistoryDB.championship_id == championship_id)
         .order_by(ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc())
         .limit(limit)
         .all()
     )
+    wrestler_ids = {
+        wid for r in reigns for wid in (r.wrestler_id, r.wrestler2_id) if wid
+    }
+    team_ids = {r.tag_team_id for r in reigns if r.tag_team_id}
+    wrestler_names = (
+        {w.id: w.name for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(wrestler_ids)).all()}
+        if wrestler_ids else {}
+    )
+    team_names = (
+        {t.id: t.name for t in db.query(TagTeamDB).filter(TagTeamDB.id.in_(team_ids)).all()}
+        if team_ids else {}
+    )
     return [
         ChampionshipReignResponse(
             id=reign.id,
             wrestler_id=reign.wrestler_id,
-            wrestler_name=name,
+            wrestler_name=wrestler_names.get(reign.wrestler_id),
+            wrestler2_id=reign.wrestler2_id,
+            wrestler2_name=wrestler_names.get(reign.wrestler2_id) if reign.wrestler2_id else None,
+            tag_team_id=reign.tag_team_id,
+            tag_team_name=team_names.get(reign.tag_team_id) if reign.tag_team_id else None,
             reign_start=reign.reign_start,
             reign_end=reign.reign_end,
             defenses=reign.defenses or 0,
             how_won=reign.how_won,
             how_lost=reign.how_lost,
         )
-        for reign, name in rows
+        for reign in reigns
     ]

@@ -163,7 +163,7 @@ def _routes() -> List[Tuple[str, str]]:
 ROUTES = _routes()
 # The promoter's calls that destroy or replace what later calls use run last
 # (retiring a title would leave later title routes with nothing to find).
-OWNER_ORDER = sorted(ROUTES, key=lambda r: (r[0] == "DELETE", r[1].endswith(("/restore", "/retire")), r))
+OWNER_ORDER = sorted(ROUTES, key=lambda r: (r[0] == "DELETE", r[1].endswith(("/restore", "/retire", "/disband")), r))
 
 
 # ---------------------------------------------------------------------------
@@ -331,6 +331,14 @@ def _seed(w: World) -> None:
     stable = w.ok(c.post(f"/game/worlds/{wid}/stables", json={
         "name": "Test Stable", "founding_member_ids": [wrestlers[4], wrestlers[0]], "leader_id": wrestlers[4]}), 201)
     ids["stable_id"] = stable["id"]
+    existing_resp = w.ok(c.get(f"/game/federations/{fid}/tag-teams"))
+    existing_teams = existing_resp["teams"] if isinstance(existing_resp, dict) else existing_resp
+    if existing_teams:
+        ids["team_id"] = existing_teams[0].get("id") or existing_teams[0]["team_id"]
+    else:
+        team = w.ok(c.post(f"/game/federations/{fid}/tag-teams", json={
+            "name": "Test Tag Team", "wrestler1_id": wrestlers[2], "wrestler2_id": wrestlers[3]}), 200, 201)
+        ids["team_id"] = team["tag_team"]["id"]
     manager = w.ok(c.post(f"/game/worlds/{wid}/managers", params={"federation_id": fid},
                           json={"name": "Test Manager"}), 201)
     ids["manager_id"] = manager["id"]

@@ -1001,7 +1001,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                 used.add(w2.id)
                 storyline_matches_booked += 1
 
-    # Check for tag teams — book a tag match if available (30% chance)
+    # Check for tag teams — book a tag match (or tag title match) if available
     tag_teams = db.query(TagTeamDB).filter(
         TagTeamDB.world_id == show.world_id,
         TagTeamDB.is_active,
@@ -1009,12 +1009,91 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
         TagTeamDB.wrestler2_id.in_(wrestler_ids),
     ).all()
 
+    by_id = {w.id: w for w in wrestlers}
+    tag_titles_already_booked = {
+        getattr(s.match, "championship_id", None) for s in segments if getattr(s, "match", None)
+    }
     booked_tag = False
-    if len(tag_teams) >= 2 and random.random() < style_mix["tag_rate"]:
+    # First, try to book an active tag team championship match if one is eligible
+    active_tag_champs = [
+        c for c in championships
+        if c.is_tag_team and c.id not in tag_titles_already_booked
+    ]
+    for tag_champ in active_tag_champs:
+        champ_pair: list[str] = []
+        if tag_champ.current_holder_id and tag_champ.current_holder2_id:
+            if (tag_champ.current_holder_id in by_id
+                    and tag_champ.current_holder2_id in by_id
+                    and tag_champ.current_holder_id not in used
+                    and tag_champ.current_holder2_id not in used
+                    and not by_id[tag_champ.current_holder_id].is_injured
+                    and not by_id[tag_champ.current_holder2_id].is_injured):
+                champ_pair = [tag_champ.current_holder_id, tag_champ.current_holder2_id]
+
+        # Find eligible contender teams (both members available, uninjured, not overlapping champions)
+        avail_teams = [
+            t for t in tag_teams
+            if t.wrestler1_id in by_id and t.wrestler2_id in by_id
+            and t.wrestler1_id not in used and t.wrestler2_id not in used
+            and not by_id[t.wrestler1_id].is_injured and not by_id[t.wrestler2_id].is_injured
+            and divisions.title_open_to(tag_champ, [by_id[t.wrestler1_id], by_id[t.wrestler2_id]])
+        ]
+        chosen_quad: list[str] | None = None
+        if champ_pair and divisions.title_open_to(tag_champ, [by_id[champ_pair[0]], by_id[champ_pair[1]]]):
+            challengers = [
+                t for t in avail_teams
+                if not (set(champ_pair) & {t.wrestler1_id, t.wrestler2_id})
+                and divisions.can_share_match(
+                    [by_id[champ_pair[0]], by_id[champ_pair[1]], by_id[t.wrestler1_id], by_id[t.wrestler2_id]],
+                    mixed,
+                )
+            ]
+            if challengers:
+                challenger = max(challengers, key=lambda t: (t.wins or 0, t.team_chemistry or 0))
+                chosen_quad = [champ_pair[0], champ_pair[1], challenger.wrestler1_id, challenger.wrestler2_id]
+        elif not tag_champ.current_holder_id and len(avail_teams) >= 2:
+            # Vacant tag title: pick two non-overlapping compatible teams
+            for idx, t1 in enumerate(avail_teams):
+                for t2 in avail_teams[idx + 1:]:
+                    quad = [t1.wrestler1_id, t1.wrestler2_id, t2.wrestler1_id, t2.wrestler2_id]
+                    if len(set(quad)) == 4 and divisions.can_share_match([by_id[w] for w in quad], mixed):
+                        chosen_quad = quad
+                        break
+                if chosen_quad:
+                    break
+
+        if chosen_quad:
+            t1_score = (
+                _calculate_wrestler_score(by_id[chosen_quad[0]], push_map, PUSH_TIERS)
+                + _calculate_wrestler_score(by_id[chosen_quad[1]], push_map, PUSH_TIERS)
+            )
+            t2_score = (
+                _calculate_wrestler_score(by_id[chosen_quad[2]], push_map, PUSH_TIERS)
+                + _calculate_wrestler_score(by_id[chosen_quad[3]], push_map, PUSH_TIERS)
+            )
+            planned_winner = chosen_quad[0] if t1_score >= t2_score else chosen_quad[2]
+            seg = _book_match(
+                db, show, show.world_id,
+                position=next_position + len(segments),
+                wrestler_ids=chosen_quad,
+                match_type="tag_team",
+                is_title_match=True,
+                championship_id=tag_champ.id,
+                planned_winner_id=planned_winner,
+                planned_finish="pinfall",
+            )
+            segments.append(seg)
+            card_priority[seg.id] = 4_000  # Tag title match: upper midcard / co-main
+            for wid in chosen_quad:
+                used.add(wid)
+            booked_tag = True
+            break
+
+    if not booked_tag and len(tag_teams) >= 2 and random.random() < style_mix["tag_rate"]:
         t1, t2 = random.sample(tag_teams, 2)
         tag_wrestlers = [t1.wrestler1_id, t1.wrestler2_id, t2.wrestler1_id, t2.wrestler2_id]
         # Ensure no overlap, and that all four may share a match
-        tag_people = [w for w in wrestlers if w.id in set(tag_wrestlers)]
+        tag_people = [w for w in wrestlers if w.id in set(tag_wrestlers) and w.id not in used]
         if len(set(tag_wrestlers)) == 4 and len(tag_people) == 4 \
                 and divisions.can_share_match(tag_people, mixed):
             # Winner is the team with higher combined chemistry + popularity
@@ -1074,8 +1153,7 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
         championship = None
         if intent.intent_type == "title_shot":
             championship = champs_by_id.get(intent.championship_id)
-            holder_id = championship.current_holder_id if championship else None
-            if championship is None or holder_id == requester.id:
+            if championship is None or championship.is_held_by(requester.id):
                 intent.status = "denied"
                 intent.resolved_date = show.game_date
                 intent.resolution_note = "The title picture changed before the match"
@@ -1085,6 +1163,73 @@ def npc_book_card(db: Session, show: ShowDB, ppv_event=None, **_kwargs) -> list:
                 intent.resolved_date = show.game_date
                 intent.resolution_note = "That title belongs to another division"
                 continue
+            if championship.is_tag_team:
+                from game_service import tag_team_service
+                req_team = tag_team_service.active_team_for(db, show.world_id, requester.id, fed.id)
+                partner_id = tag_team_service.partner_of(req_team, requester.id) if req_team else None
+                partner = next(
+                    (w for w in wrestlers if w.id == partner_id and w.id not in used and not w.is_injured),
+                    None,
+                ) if partner_id else None
+                if partner is None or not divisions.fits_title(partner, championship):
+                    continue
+                if championship.current_holder_id and championship.current_holder2_id:
+                    def1 = next(
+                        (w for w in wrestlers if w.id == championship.current_holder_id
+                         and w.id not in used and not w.is_injured),
+                        None,
+                    )
+                    def2 = next(
+                        (w for w in wrestlers if w.id == championship.current_holder2_id
+                         and w.id not in used and not w.is_injured),
+                        None,
+                    )
+                    if not def1 or not def2 or len({requester.id, partner.id, def1.id, def2.id}) < 4:
+                        continue
+                    opp_pair = [def1, def2]
+                else:
+                    opp_candidates = [
+                        w for w in wrestlers
+                        if w.id not in used and w.id not in (requester.id, partner.id)
+                        and not w.is_injured and divisions.fits_title(w, championship)
+                    ]
+                    opp_pair = opp_candidates[:2] if len(opp_candidates) >= 2 else []
+                if len(opp_pair) < 2 or not divisions.can_share_match([requester, partner, opp_pair[0], opp_pair[1]], mixed):
+                    continue
+                req_score = (
+                    _calculate_wrestler_score(requester, push_map, PUSH_TIERS)
+                    + _calculate_wrestler_score(partner, push_map, PUSH_TIERS)
+                )
+                opp_score = (
+                    _calculate_wrestler_score(opp_pair[0], push_map, PUSH_TIERS)
+                    + _calculate_wrestler_score(opp_pair[1], push_map, PUSH_TIERS)
+                )
+                if intent.source == "player":
+                    planned_winner = requester if random.random() < PLAYER_MATCH_WIN_RATE else opp_pair[0]
+                else:
+                    planned_winner = requester if req_score >= opp_score else opp_pair[0]
+                tag_quad = [requester.id, partner.id, opp_pair[0].id, opp_pair[1].id]
+                seg = _book_match(
+                    db, show, show.world_id,
+                    position=next_position + len(segments),
+                    wrestler_ids=tag_quad,
+                    match_type="tag_team",
+                    stipulation=(intent.payload or {}).get("stipulation"),
+                    is_title_match=True,
+                    championship_id=championship.id,
+                    planned_winner_id=planned_winner.id,
+                    planned_finish="pinfall",
+                )
+                segments.append(seg)
+                card_priority[seg.id] = 1 if intent.source == "player" else 5_000
+                if intent.source == "player":
+                    player_match_booked = True
+                used.update(tag_quad)
+                intent_matches += 1
+                intent_service.mark_fulfilled(db, intent, show.game_date, show_id=show.id, segment_id=seg.id)
+                continue
+
+            holder_id = championship.current_holder_id
             opp = next((w for w in wrestlers if w.id == holder_id and w.id not in used), None) \
                 if holder_id else None
             if holder_id and not opp:

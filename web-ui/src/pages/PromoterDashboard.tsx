@@ -17,7 +17,7 @@ import NeedsYouPanel from '../components/NeedsYouPanel';
 import AchievementsPanel from '../components/AchievementsPanel';
 import FollowingPanel from '../components/FollowingPanel';
 import ShowsList from './promoter-tabs/ShowsList';
-import ReignHistory from './promoter-tabs/ReignHistory';
+import TitlesTab from './promoter-tabs/TitlesTab';
 import AudiencePanel from './promoter-tabs/AudiencePanel';
 import { AlignmentBadge, Boundary, CheckboxList, HeatBar, RoleBadge, Skeleton } from '../components/ui';
 import PromoterShell from '../components/PromoterShell';
@@ -578,30 +578,20 @@ export default function PromoterDashboard() {
 
         {/* ========== CHAMPIONSHIPS TAB ========== */}
         {tab === 'titles' && (
-          <div className="space-y-3">
+          <div className="space-y-4">
             {federationId && <Boundary name="rankings"><RankingsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
             {federationId && <Boundary name="tag rankings"><TagRankingsPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
             {federationId && <Boundary name="team names"><TeamNamesPanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
             {federationId && <Boundary name="briefcase"><BriefcasePanel federationId={federationId} dayKey={worldData?.current_game_date} /></Boundary>}
-            {championships.map(c => (
-              <div key={c.id} className="bg-panel rounded-lg border border-gray-800 p-4">
-                <h3 className="text-amber-400 font-medium">{c.name}</h3>
-                <p className="mt-1 text-sm text-gray-400">
-                  {c.current_holder_id ? (
-                    <>Champion: <span className="font-medium text-gray-100">{c.holderName ?? 'Unknown'}</span></>
-                  ) : 'Vacant'}
-                </p>
-                <p className="mt-1 text-sm text-gray-400">
-                  Prestige: {c.prestige}{c.prestige_label ? ` (${c.prestige_label})` : ''} | Defenses: {c.defenses}
-                </p>
-                <ReignHistory
-                  championshipId={c.id}
-                  titleName={c.name}
-                  refreshKey={`${c.current_holder_id ?? ''}:${c.defenses}`}
-                />
-              </div>
-            ))}
-            {championships.length === 0 && <div className="text-center text-gray-500 py-8">No championships</div>}
+            {federationId && (
+              <TitlesTab
+                federationId={federationId}
+                championships={championships}
+                roster={roster}
+                dayKey={worldData?.current_game_date}
+                onChanged={loadData}
+              />
+            )}
             {federationId && <Boundary name="retired titles"><RetiredTitlesPanel federationId={federationId} refreshKey={worldData?.current_game_date} onRevived={loadData} /></Boundary>}
           </div>
         )}

@@ -304,7 +304,10 @@ def build_context(db: Session, wrestler, target=None) -> PromoContext:
             names.append(s.name)
 
     def holds(wid: str) -> bool:
-        return db.query(ChampionshipDB).filter(ChampionshipDB.current_holder_id == wid).first() is not None
+        from sqlalchemy import or_
+        return db.query(ChampionshipDB).filter(
+            or_(ChampionshipDB.current_holder_id == wid, ChampionshipDB.current_holder2_id == wid)
+        ).first() is not None
 
     return PromoContext(
         speaker_name=wrestler.name,

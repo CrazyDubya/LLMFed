@@ -24,10 +24,10 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from game_service import divisions, promo_judge, touring_title_service, weights
+from game_service import divisions, promo_judge, tag_team_service, touring_title_service, weights
 from models.game_models import (
-    ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, ShowDB,
-    ShowSegmentDB, WorldDB, WrestlerStatsDB,
+    ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB,
+    ShowDB, ShowSegmentDB, TagTeamDB, WorldDB, WrestlerStatsDB,
 )
 
 FORMAT = "llmfed-roster"
@@ -340,11 +340,12 @@ def edit_title(db: Session, world: WorldDB, fed: GameFederationDB, title: Champi
     if "name" in fields and _title_name_taken(db, fed, fields["name"], except_id=title.id):
         raise ValueError(f"You already have a title called {fields['name']}")
     if {"division", "weight_class"} & set(fields) and title.current_holder_id:
-        holder = db.get(GameWrestlerDB, title.current_holder_id)
         probe = ChampionshipDB(division=fields.get("division", title.division),
                                weight_class=fields.get("weight_class", title.weight_class))
-        if holder is not None and not title.is_tag_team and not divisions.fits_title(holder, probe):
-            raise ValueError(f"{holder.name} holds it and doesn't fit the title you're making it; vacate it first")
+        for hid in title.holder_ids:
+            holder = db.get(GameWrestlerDB, hid)
+            if holder is not None and not divisions.fits_title(holder, probe):
+                raise ValueError(f"{holder.name} holds it and doesn't fit the title you're making it; vacate it first")
     for k, v in fields.items():
         setattr(title, k, v)
     db.flush()
@@ -358,21 +359,162 @@ def _booked_unrun(db: Session, title: ChampionshipDB) -> bool:
              ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False)).first() is not None
 
 
+def _close_open_reigns(db: Session, title: ChampionshipDB, game_date: str, how_lost: str) -> None:
+    open_reigns = db.query(ChampionshipHistoryDB).filter(
+        ChampionshipHistoryDB.championship_id == title.id,
+        ChampionshipHistoryDB.reign_end.is_(None),
+    ).all()
+    for reign in open_reigns:
+        reign.defenses = title.defenses or 0
+        reign.reign_end = game_date
+        reign.how_lost = how_lost
+
+
+def _holder_label(db: Session, title: ChampionshipDB) -> tuple[Optional[str], List[str]]:
+    ids = list(title.holder_ids)
+    names = [w.name for wid in ids if (w := db.get(GameWrestlerDB, wid)) is not None]
+    team = db.get(TagTeamDB, title.current_holder_team_id) if title.current_holder_team_id else None
+    if not names:
+        return None, []
+    if team and len(names) == 2:
+        return f"{team.name} ({names[0]} & {names[1]})", ids
+    return " & ".join(names), ids
+
+
+def vacate_title(
+    db: Session,
+    world: WorldDB,
+    fed: GameFederationDB,
+    title: Optional[ChampionshipDB],
+    log_event=None,
+    *,
+    reason: str = "vacated",
+) -> ChampionshipDB:
+    title = _own_title(world, fed, title)
+    if _booked_unrun(db, title):
+        raise ValueError("That title is on an upcoming card; take the match off first")
+    if not title.current_holder_id:
+        raise ValueError("That title is already vacant")
+    game_date = str(world.current_game_date)[:10]
+    label, holder_ids = _holder_label(db, title)
+    _close_open_reigns(db, title, game_date, reason)
+    title.current_holder_id = None
+    title.current_holder2_id = None
+    title.current_holder_team_id = None
+    title.current_reign_start = None
+    title.defenses = 0
+    db.flush()
+    if log_event is not None:
+        desc = f"{fed.name} vacated the {title.name}" + (f" (previously held by {label})" if label else "")
+        log_event("title_vacated", desc, [fed.id, title.id] + holder_ids, 6)
+    return title
+
+
+def _require_eligible_holder(
+    db: Session,
+    world: WorldDB,
+    fed: GameFederationDB,
+    title: ChampionshipDB,
+    wrestler_id: str,
+) -> GameWrestlerDB:
+    wrestler = db.get(GameWrestlerDB, wrestler_id)
+    if wrestler is None or wrestler.world_id != world.id or not wrestler.is_active:
+        raise ValueError("Wrestler not found or inactive")
+    if not _on_roster(db, world, fed, wrestler.id):
+        raise ValueError(f"{wrestler.name} is not under active contract with your promotion")
+    if not divisions.fits_title(wrestler, title):
+        raise ValueError(f"{wrestler.name} does not fit the {title.name}'s division")
+    return wrestler
+
+
+def award_title(
+    db: Session,
+    world: WorldDB,
+    fed: GameFederationDB,
+    title: Optional[ChampionshipDB],
+    *,
+    wrestler_id: Optional[str] = None,
+    wrestler2_id: Optional[str] = None,
+    tag_team_id: Optional[str] = None,
+    log_event=None,
+) -> ChampionshipDB:
+    title = _own_title(world, fed, title)
+    if _booked_unrun(db, title):
+        raise ValueError("That title is on an upcoming card; take the match off first")
+
+    game_date = str(world.current_game_date)[:10]
+    chosen_team: Optional[TagTeamDB] = None
+    if title.is_tag_team:
+        if tag_team_id:
+            team = db.get(TagTeamDB, tag_team_id)
+            if team is None or team.world_id != world.id or not team.is_active:
+                raise ValueError("Selected tag team is not active")
+            w1 = _require_eligible_holder(db, world, fed, title, team.wrestler1_id)
+            w2 = _require_eligible_holder(db, world, fed, title, team.wrestler2_id)
+            chosen_team = team
+        else:
+            if not wrestler_id or not wrestler2_id:
+                raise ValueError("A tag title requires either an active tag team or two wrestlers")
+            if wrestler_id == wrestler2_id:
+                raise ValueError("A tag title cannot be awarded to the same wrestler in both slots")
+            w1 = _require_eligible_holder(db, world, fed, title, wrestler_id)
+            w2 = _require_eligible_holder(db, world, fed, title, wrestler2_id)
+            chosen_team = tag_team_service.find_active_team_for_pair(db, world.id, w1.id, w2.id)
+        holder1_id, holder2_id = w1.id, w2.id
+        team_id = chosen_team.id if chosen_team else None
+        winner_label = f"{chosen_team.name} ({w1.name} & {w2.name})" if chosen_team else f"{w1.name} & {w2.name}"
+        involved = [fed.id, title.id, w1.id, w2.id]
+    else:
+        if tag_team_id or wrestler2_id:
+            raise ValueError("Singles titles can only be awarded to one wrestler")
+        if not wrestler_id:
+            raise ValueError("Pick a wrestler to award the title to")
+        w1 = _require_eligible_holder(db, world, fed, title, wrestler_id)
+        holder1_id, holder2_id, team_id = w1.id, None, None
+        winner_label = w1.name
+        involved = [fed.id, title.id, w1.id]
+
+    if title.current_holder_id:
+        _close_open_reigns(db, title, game_date, "vacated")
+
+    db.add(ChampionshipHistoryDB(
+        championship_id=title.id,
+        wrestler_id=holder1_id,
+        wrestler2_id=holder2_id,
+        tag_team_id=team_id,
+        reign_start=game_date,
+        defenses=0,
+        how_won="awarded",
+    ))
+    title.current_holder_id = holder1_id
+    title.current_holder2_id = holder2_id
+    title.current_holder_team_id = team_id
+    title.current_reign_start = game_date
+    title.defenses = 0
+    db.flush()
+    if log_event is not None:
+        log_event("title_awarded", f"{fed.name} awarded the {title.name} to {winner_label}", involved, 7)
+    return title
+
+
 def retire_title(db: Session, world: WorldDB, fed: GameFederationDB, title: ChampionshipDB,
                  log_event) -> ChampionshipDB:
     title = _own_title(world, fed, title)
     touring_title_service.check_free(db, title, "retire")
     if _booked_unrun(db, title):
         raise ValueError("That title is on an upcoming card; take the match off first")
-    holder = db.get(GameWrestlerDB, title.current_holder_id) if title.current_holder_id else None
+    label, holder_ids = _holder_label(db, title)
     from game_service import title_retirement_service
-    title_retirement_service.close_out(db, title, str(world.current_game_date or ""))
+    title_retirement_service.close_out(db, title, str(world.current_game_date or "")[:10])
     title.is_active = False
     title.current_holder_id = None
+    title.current_holder2_id = None
+    title.current_holder_team_id = None
     title.current_reign_start = None
+    title.defenses = 0
     db.flush()
     log_event("title_retired", f"{fed.name} retired the {title.name}" + (
-        f"; {holder.name} was the last champion" if holder else ""), [fed.id] + ([holder.id] if holder else []), 5)
+        f"; {label} was the last champion" if label else ""), [fed.id] + holder_ids, 5)
     return title
 
 
@@ -467,9 +609,18 @@ def serialize_wrestler(db: Session, w: GameWrestlerDB) -> Dict[str, Any]:
 
 def serialize_title(db: Session, t: ChampionshipDB) -> Dict[str, Any]:
     holder = db.get(GameWrestlerDB, t.current_holder_id) if t.current_holder_id else None
-    return {"id": t.id, "name": t.name, "division": t.division, "weight_class": t.weight_class,
-            "is_tag_team": bool(t.is_tag_team), "prestige": t.prestige,
-            "holder_name": holder.name if holder else None}
+    holder2 = db.get(GameWrestlerDB, t.current_holder2_id) if t.current_holder2_id else None
+    team = db.get(TagTeamDB, t.current_holder_team_id) if t.current_holder_team_id else None
+    return {
+        "id": t.id, "name": t.name, "division": t.division, "weight_class": t.weight_class,
+        "is_tag_team": bool(t.is_tag_team), "prestige": t.prestige,
+        "current_holder_id": t.current_holder_id,
+        "current_holder2_id": t.current_holder2_id,
+        "current_holder_team_id": t.current_holder_team_id,
+        "holder_name": holder.name if holder else None,
+        "holder2_name": holder2.name if holder2 else None,
+        "holder_team_name": team.name if team else None,
+    }
 
 
 def workshop(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, Any]:

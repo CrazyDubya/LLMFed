@@ -199,12 +199,15 @@ def _set_morale(wrestler: GameWrestlerDB, change: int) -> int:
 
 
 def _title(db: Session, federation_id: str, wrestler: GameWrestlerDB, championship_id: Optional[str]) -> ChampionshipDB:
+    from game_service import tag_team_service
     title = db.get(ChampionshipDB, championship_id) if championship_id else None
     if title is None or title.federation_id != federation_id or not title.is_active:
         raise ValueError("Pick one of your federation's active titles.")
     if title.is_tag_team:
-        raise ValueError("Promise a title shot at a singles title.")
-    if title.current_holder_id == wrestler.id:
+        team = tag_team_service.active_team_for(db, title.world_id, wrestler.id, federation_id)
+        if team is None:
+            raise ValueError("Promise a tag title shot only to wrestlers in an active tag team.")
+    if title.is_held_by(wrestler.id):
         raise ValueError(f"{wrestler.name} already holds the {title.name}.")
     return title
 
@@ -400,6 +403,6 @@ def roster(db: Session, fed: GameFederationDB) -> List[dict]:
 
 
 def titles(db: Session, fed: GameFederationDB) -> List[dict]:
-    rows = db.query(ChampionshipDB).filter_by(federation_id=fed.id, is_active=True, is_tag_team=False).order_by(
+    rows = db.query(ChampionshipDB).filter_by(federation_id=fed.id, is_active=True).order_by(
         ChampionshipDB.prestige.desc(), ChampionshipDB.name).all()
     return [{"id": t.id, "name": t.name, "holder_id": t.current_holder_id} for t in rows]

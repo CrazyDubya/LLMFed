@@ -66,8 +66,12 @@ def api_get_wrestler(
         ).first()
 
         # Get championships
+        from sqlalchemy import or_
         champs = db.query(ChampionshipDB).filter(
-            ChampionshipDB.current_holder_id == wrestler_id,
+            or_(
+                ChampionshipDB.current_holder_id == wrestler_id,
+                ChampionshipDB.current_holder2_id == wrestler_id,
+            ),
         ).all()
 
         # Get active storylines

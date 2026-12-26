@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
-from api_gateway.dependencies import require_federation_read_access, require_world_write_access
+from api_gateway.dependencies import require_world_write_access
 from api_gateway.security import TokenData, get_current_user
 from game_service import team_name_service
 from models.game_models import GameFederationDB, TagTeamDB
@@ -24,15 +24,6 @@ def _fed(db: Session, federation_id: str) -> GameFederationDB:
     if fed is None:
         raise HTTPException(status_code=404, detail="Federation not found")
     return fed
-
-
-@router.get("/federations/{federation_id}/tag-teams")
-def api_tag_teams(federation_id: str, current_user: TokenData = Depends(get_current_user),
-                  db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
-    """The promotion's teams (both partners signed) and three name ideas for each."""
-    fed = _fed(db, federation_id)
-    require_federation_read_access(db, current_user, fed.world_id, fed.id)
-    return team_name_service.teams(db, fed.id, fed.world_id)
 
 
 @router.post("/federations/{federation_id}/tag-teams/{team_id}/name")

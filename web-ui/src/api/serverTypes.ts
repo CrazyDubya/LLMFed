@@ -154,6 +154,12 @@ export interface AudienceShow {
   audience_impact: AudienceImpact | null;
 }
 
+export interface AwardTitle {
+  wrestler_id?: string | null;
+  wrestler2_id?: string | null;
+  tag_team_id?: string | null;
+}
+
 export interface AwayDigestResponse {
   world_id: string;
   days_away: number;
@@ -270,6 +276,10 @@ export interface ChampionshipReignResponse {
   id: number;
   wrestler_id: string;
   wrestler_name: string | null;
+  wrestler2_id?: string | null;
+  wrestler2_name?: string | null;
+  tag_team_id?: string | null;
+  tag_team_name?: string | null;
   reign_start: string;
   reign_end: string | null;
   defenses: number;
@@ -288,6 +298,9 @@ export interface ChampionshipResponse {
   is_tag_team: boolean;
   division?: string;
   current_holder_id: string | null;
+  current_holder2_id?: string | null;
+  current_holder_team_id?: string | null;
+  current_holder_team_name?: string | null;
   defenses: number;
   is_active: boolean;
   prestige_label?: string | null;
@@ -313,6 +326,13 @@ export interface Company {
 
 export interface ContestStart {
   title?: string;
+}
+
+export interface CreateTagTeamRequest {
+  name: string;
+  wrestler1_id: string;
+  wrestler2_id: string;
+  team_finisher_name?: string | null;
 }
 
 export interface CrowdMemoryResponse {
@@ -1715,6 +1735,11 @@ export interface TvMove {
   move: string;
   ask?: number | null;
   network?: string | null;
+}
+
+export interface UpdateTagTeamRequest {
+  name?: string | null;
+  team_finisher_name?: string | null;
 }
 
 export interface UserLogin {
