@@ -282,6 +282,53 @@ async def get_websocket_user(
     )
 
 
+async def require_websocket_world_access(world_id: str, user: TokenData) -> None:
+    """Require world read authorization (player, spectator, or admin) before accepting a WebSocket.
+
+    Uses a short-lived async session so open sockets do not hold pooled DB connections.
+    Non-existent and unauthorized worlds receive the same 1008 rejection reason so
+    outsiders cannot enumerate valid world IDs.
+    """
+    from models.core_models import PlayerDB, WorldDB, WorldSpectatorDB
+
+    async with AsyncSessionLocal() as db:
+        world_exists = (
+            await db.execute(select(WorldDB.id).where(WorldDB.id == world_id))
+        ).scalar_one_or_none()
+        if world_exists is None:
+            raise WebSocketException(
+                code=status.WS_1008_POLICY_VIOLATION,
+                reason="World not found",
+            )
+        if user.role == "admin":
+            return
+        is_player = (
+            await db.execute(
+                select(PlayerDB.id).where(
+                    PlayerDB.world_id == world_id,
+                    PlayerDB.user_id == user.user_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if is_player is not None:
+            return
+        is_spectator = (
+            await db.execute(
+                select(WorldSpectatorDB.id).where(
+                    WorldSpectatorDB.world_id == world_id,
+                    WorldSpectatorDB.user_id == user.user_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if is_spectator is not None:
+            return
+
+    raise WebSocketException(
+        code=status.WS_1008_POLICY_VIOLATION,
+        reason="World not found",
+    )
+
+
 def require_role(*allowed_roles: str):
     """Dependency factory: require the authenticated user to have one of the allowed roles.
 

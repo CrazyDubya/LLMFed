@@ -36,7 +36,13 @@ _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
-from api_gateway.security import TokenData, WS_AUTH_SUBPROTOCOL, get_websocket_user, validate_production_config
+from api_gateway.security import (
+    TokenData,
+    WS_AUTH_SUBPROTOCOL,
+    get_websocket_user,
+    require_websocket_world_access,
+    validate_production_config,
+)
 
 # Setup OpenTelemetry. Spans are printed to the console only when
 # LLMFED_TRACE_CONSOLE is on, so tests and normal runs stay quiet.
@@ -224,6 +230,7 @@ app.include_router(mcp_router)
 # ---------------------------------------------------------------------------
 @app.websocket("/ws/{world_id}")
 async def ws_world_feed(websocket: WebSocket, world_id: str, user: TokenData = Depends(get_websocket_user)):
+    await require_websocket_world_access(world_id, user)
     offered = websocket.scope.get("subprotocols", [])
     await websocket_endpoint(
         websocket, world_id, WS_AUTH_SUBPROTOCOL if WS_AUTH_SUBPROTOCOL in offered else None,
