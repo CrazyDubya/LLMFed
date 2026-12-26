@@ -1,7 +1,7 @@
 import os
 import logging
-from sqlalchemy import create_engine, inspect
-from sqlalchemy.engine import Connection
+from sqlalchemy import create_engine, event, inspect
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import declarative_base, sessionmaker
 
@@ -18,10 +18,31 @@ if DATABASE_URL.startswith("sqlite:///") and not DATABASE_URL.startswith("sqlite
 if DATABASE_URL.startswith("postgresql://") and not DATABASE_URL.startswith("postgresql+asyncpg://"):
     DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://")
 
+# How long a request waits for another one to finish writing to a SQLite file. Seven days of a
+# five-player world in its third year take about ten seconds in one transaction.
+SQLITE_WAIT_SECONDS = 30
+SQLITE_CONNECT_ARGS = {"timeout": SQLITE_WAIT_SECONDS, "isolation_level": "IMMEDIATE"}
+
+
+def queue_sqlite_writers(sqlite_engine: Engine) -> None:
+    """Make a SQLite write transaction wait its turn at the start, where waiting works.
+
+    SQLite lets one writer in at a time. A transaction that reads first and then writes is refused at
+    once ("database is locked") when someone else is writing, however long the timeout, because both
+    could wait forever. ``isolation_level`` "IMMEDIATE" covers ordinary writes; a savepoint starts its
+    own transaction, so it needs the same here.
+    """
+    @event.listens_for(sqlite_engine, "savepoint")
+    def _begin_before_savepoint(conn: Connection, _name) -> None:
+        raw = conn.connection.dbapi_connection
+        if not raw.in_transaction:
+            raw.execute("BEGIN IMMEDIATE")
+
+
 engine = create_async_engine(
     DATABASE_URL,
     echo=os.getenv("SQL_ECHO", "false").lower() == "true",
-    # connect_args={"check_same_thread": False} if "sqlite" in DATABASE_URL else {}
+    connect_args=dict(SQLITE_CONNECT_ARGS) if "sqlite" in DATABASE_URL else {},
 )
 
 AsyncSessionLocal = async_sessionmaker(
@@ -43,12 +64,14 @@ SYNC_DATABASE_URL = (
     .replace("sqlite+aiosqlite:///", "sqlite:///", 1)
     .replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1)
 )
-_sync_connect_args = {"check_same_thread": False} if SYNC_DATABASE_URL.startswith("sqlite") else {}
+_sync_connect_args = {"check_same_thread": False, **SQLITE_CONNECT_ARGS} if SYNC_DATABASE_URL.startswith("sqlite") else {}
 sync_engine = create_engine(
     SYNC_DATABASE_URL,
     echo=os.getenv("SQL_ECHO", "false").lower() == "true",
     connect_args=_sync_connect_args,
 )
+if SYNC_DATABASE_URL.startswith("sqlite"):
+    queue_sqlite_writers(sync_engine)
 SessionLocal = sessionmaker(bind=sync_engine, autoflush=False)
 
 

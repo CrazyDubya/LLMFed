@@ -132,3 +132,56 @@ def calculate_heat(spots, show_momentum: int, rivalry_heat: int) -> int:
     for spot in spots:
         base += spot.heat_change
     return max(CROWD_HEAT_MIN, min(CROWD_HEAT_MAX, base))
+
+
+# -- Length sweet spot ----------------------------------------------------------------------
+
+SWEET_SPOT_MIN, SWEET_SPOT_MAX = 5, 60
+
+
+def sweet_spot_minutes(stats_list, *, main_event: bool = False, conditions=None) -> dict:
+    """A suggested length for a match between these wrestlers, from their stamina and styles.
+
+    ``stats_list`` holds each wrestler's stats (objects or dicts with stamina,
+    technical, psychology, brawling, aerial, speed). Fit workers go longer, good
+    technicians and storytellers can fill time, a pair of brawlers is best kept
+    short and sharp, as are high-flyers, and anyone worn down shortens it. A main
+    event gets five more minutes. Always 5 to 60 minutes.
+    """
+    def get(s, key):
+        value = s.get(key) if isinstance(s, dict) else getattr(s, key, None)
+        return 50 if value is None else value
+
+    if not stats_list:
+        return {"minutes": 12, "reasons": []}
+    n = len(stats_list)
+    stamina = sum(get(s, "stamina") for s in stats_list) / n
+    craft = sum((get(s, "technical") + get(s, "psychology")) / 2 for s in stats_list) / n
+    minutes = 8 + stamina * 0.2 + (craft - 50) * 0.1
+    reasons = []
+    if stamina >= 70:
+        reasons.append("both have the gas tank for a long one" if n == 2 else "everyone is in shape")
+    elif stamina <= 35:
+        reasons.append("stamina is short")
+    if craft >= 70:
+        reasons.append("good enough workers to fill the time")
+
+    def style(s):
+        name, value = max((("brawler", get(s, "brawling")), ("flyer", (get(s, "aerial") + get(s, "speed")) / 2),
+                           ("technical", get(s, "technical"))), key=lambda kv: kv[1])
+        return name if value >= 65 else None
+
+    styles = [style(s) for s in stats_list]
+    if styles.count("brawler") == n:
+        minutes -= 3
+        reasons.append("brawlers are best kept short and sharp")
+    elif styles.count("flyer") == n:
+        minutes -= 2
+        reasons.append("high-flyers burn out fast")
+    if conditions and min(c if c is not None else 100 for c in conditions) < 60:
+        minutes -= 4
+        reasons.append("someone is worn down")
+    if main_event:
+        minutes += 5
+        reasons.append("it's the main event")
+    return {"minutes": int(max(SWEET_SPOT_MIN, min(SWEET_SPOT_MAX, round(minutes)))), "reasons": reasons}

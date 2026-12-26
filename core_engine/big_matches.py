@@ -266,3 +266,78 @@ def elimination_chamber(sim, participants: List[MatchParticipantState]) -> Match
     result.elimination_order = [e["id"] for e in eliminations[:-1]]
     result.order = order()
     return result
+
+
+# -- Gauntlet ----------------------------------------------------------------------------------
+
+GAUNTLET_BOUT = (4, 8)        # minutes each fall lasts
+GAUNTLET_RECOVERY = 6         # health the runner gets back between falls
+GAUNTLET_OPENER_CONTROL = 0.5  # the runner's share of the offence when both are fresh
+
+
+def _gauntlet_fall_winner(sim, runner: MatchParticipantState, opponent: MatchParticipantState,
+                          later_ids: set) -> MatchParticipantState:
+    planned = sim.planned_winner_id
+    if planned == runner.wrestler_id:
+        return opponent if random.random() < UPSET_CHANCE else runner
+    if planned == opponent.wrestler_id:
+        return opponent
+    if planned in later_ids:
+        return runner
+    share = max(1.0, runner.health) / (max(1.0, runner.health) + max(1.0, opponent.health))
+    return runner if random.random() < share else opponent
+
+
+def gauntlet(sim, participants: List[MatchParticipantState]) -> MatchResult:
+    """The first wrestler booked faces everyone else, one at a time, carrying their fatigue from fall to fall."""
+    runner, queue = participants[0], deque(participants[1:])
+    falls: List[dict] = []
+    entries = [{"id": runner.wrestler_id, "name": runner.name, "minute": 0}]
+    total = len(queue)
+
+    def order() -> dict:
+        return {"kind": "gauntlet", "entries": entries, "eliminations": falls}
+
+    while queue:
+        opponent = queue.popleft()
+        n = total - len(queue)
+        entries.append({"id": opponent.wrestler_id, "name": opponent.name, "minute": sim.tick})
+        sim.spots.append(_entry_spot(sim, opponent, (
+            f"{opponent.name} is number {n} of {total}. {runner.name} has to go again!" if n > 1
+            else f"{runner.name} has to get through {total} in a row. {opponent.name} is first.")))
+        bout_end = sim.tick + random.randint(*GAUNTLET_BOUT)
+        while sim.tick < bout_end:
+            sim.tick += 1
+            share = GAUNTLET_OPENER_CONTROL * (runner.health / 100.0) / max(
+                0.01, GAUNTLET_OPENER_CONTROL * (runner.health / 100.0)
+                + (1 - GAUNTLET_OPENER_CONTROL) * (opponent.health / 100.0))
+            if random.random() < share:
+                _exchange(sim, runner, opponent)
+            else:
+                _exchange(sim, opponent, runner)
+        later = {p.wrestler_id for p in queue}
+        winner = _gauntlet_fall_winner(sim, runner, opponent, later)
+        loser = opponent if winner is runner else runner
+        last = winner is not runner or not queue
+        spot = _elimination_spot(sim, winner, loser, len(queue) if winner is runner else 0)
+        if winner is runner and queue:
+            spot.description = spot.description.rsplit(" ", 2)[0] + f" {len(queue)} to go."
+        falls.append({"id": loser.wrestler_id, "name": loser.name, "by_id": winner.wrestler_id,
+                      "by_name": winner.name, "minute": sim.tick, "how": spot.finish_type, "fall": n})
+        if last:
+            spot.is_finish = True
+            if winner is runner:
+                spot.description = (f"{runner.name} pins {opponent.name}! That's all {total}. "
+                                    f"{runner.name} has survived the gauntlet!")
+            else:
+                spot.description = (f"{opponent.name} puts {runner.name} away! The gauntlet ends at "
+                                    f"number {n} of {total}.")
+            sim.spots.append(spot)
+            result = sim._build_result(spot, winner, loser, participants)
+            result.elimination_order = [f["id"] for f in falls if f["id"] != runner.wrestler_id]
+            result.order = order()
+            return result
+        sim.spots.append(spot)
+        runner.health = min(100, runner.health + GAUNTLET_RECOVERY)
+        runner.finisher_available = False
+    raise AssertionError("unreachable: a gauntlet always ends on its last fall")

@@ -7,6 +7,7 @@ from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime
 
 from models.game_models import MatchType
+from models.scenario_schemas import CustomScenario
 
 
 class TalentOfferCreate(BaseModel):
@@ -34,6 +35,7 @@ class TalentOfferTarget(BaseModel):
     salary_weekly: float | None  # None for another promoter's wrestler: their payroll is private
     can_make_expiring_offer: bool
     buyout_fee: float | None
+    pact_price: float | None = None  # what signing them costs on top, under a no-poach pact you agreed
 
 
 class TalentMarketResponse(BaseModel):
@@ -50,6 +52,7 @@ class UserRegister(BaseModel):
     username: str = Field(min_length=3, max_length=50, pattern=r"^[a-zA-Z0-9_-]+$")
     password: str = Field(min_length=8, max_length=128)
     display_name: Optional[str] = Field(default=None, max_length=100)
+    signup_code: Optional[str] = Field(default=None, max_length=200)
 
 
 class UserLogin(BaseModel):
@@ -93,6 +96,8 @@ class WorldCreate(BaseModel):
     # Build the world around a description ("1987 territory days"), or start a scenario.
     premise: Optional[str] = Field(default=None, max_length=500)
     scenario: Optional[str] = Field(default=None, max_length=40)
+    # A scenario the host wrote or loaded from a file (game_service.scenario_service.CustomScenario).
+    custom_scenario: Optional[CustomScenario] = None
     # Give the world a past before play starts: 0, 10, 20 or 30 years of history.
     history_years: int = Field(default=0, ge=0, le=30)
 
@@ -265,6 +270,8 @@ class LeagueRules(BaseModel):
     roster_max: int
     deadline: Optional[str] = None  # month-day, e.g. "11-01"; None is no deadline
     host_veto: bool
+    sealed_bids: bool = True
+    rookie_draft: bool = True
 
 
 class LeagueRulesUpdate(BaseModel):
@@ -275,6 +282,8 @@ class LeagueRulesUpdate(BaseModel):
     roster_max: Optional[int] = Field(default=None, ge=0, le=200)
     deadline: Optional[str] = Field(default=None, max_length=5)
     host_veto: Optional[bool] = None
+    sealed_bids: Optional[bool] = None
+    rookie_draft: Optional[bool] = None
 
 
 class LeagueTeam(BaseModel):
@@ -315,16 +324,25 @@ TurnStatus.model_rebuild()
 # ---------------------------------------------------------------------------
 
 class PlayerOptions(BaseModel):
-    player_type: str = Field(pattern=r"^(promoter|wrestler)$")
+    player_type: str = Field(pattern=r"^(promoter|wrestler|manager)$")
     # If promoter: create or join a federation
     federation_name: Optional[str] = Field(default=None, max_length=100)
     federation_description: Optional[str] = None
+    # If promoter: work for somebody else's promotion instead (game_service.booker_service)
+    hired: bool = False
     # If wrestler: create a character
     wrestler_name: Optional[str] = Field(default=None, max_length=100)
     wrestler_gimmick: Optional[str] = None
     wrestler_alignment: Optional[str] = Field(default="face", pattern=r"^(face|heel|tweener)$")
     wrestler_style: Optional[str] = None  # technical, brawler, highflyer, powerhouse, allrounder
     wrestler_gender: Optional[str] = Field(default=None, pattern=r"^(male|female|non_binary)$")
+    # If manager: who you are at ringside
+    manager_name: Optional[str] = Field(default=None, max_length=100)
+    manager_gender: Optional[str] = Field(default=None, pattern=r"^(male|female|non_binary)$")
+    manager_alignment: Optional[str] = Field(default=None, pattern=r"^(face|heel|tweener)$")
+    manager_archetype: Optional[str] = Field(
+        default=None, pattern=r"^(scheming_manager|corporate_suit|flamboyant_mouthpiece|enforcer_type|old_school)$")
+    manager_catchphrase: Optional[str] = Field(default=None, max_length=200)
 
 
 class PlayerCreate(PlayerOptions):
@@ -345,6 +363,7 @@ class PlayerResponse(BaseModel):
     player_type: str
     federation_id: Optional[str]
     wrestler_id: Optional[str]
+    manager_id: Optional[str] = None
     is_active: bool
     created_at: datetime
 
@@ -402,6 +421,8 @@ class AudienceSegmentChange(BaseModel):
 class AudienceImpact(BaseModel):
     merch_revenue: float
     segments: Dict[str, AudienceSegmentChange]
+    # What the crowd noticed besides the wrestling (game_service.show_reaction_service).
+    noticed: List[str] = []
 
 
 class AudienceShow(BaseModel):
@@ -432,6 +453,9 @@ class ScoutingShortlistResponse(BaseModel):
     wrestler_name: str
     status: Literal["free_agent", "signed", "inactive"]
     signed_federation_name: str | None
+    # Stats as ranges until scouted (game_service.scouting_service).
+    scout_level: int = 0
+    report: Optional[dict] = None
 
 
 class WrestlerResponse(BaseModel):
@@ -456,6 +480,7 @@ class WrestlerResponse(BaseModel):
     is_injured: bool
     injury_return_date: Optional[str] = None
     injury: Optional[dict] = None
+    portrait: Optional[dict] = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -562,6 +587,8 @@ class ShowResponse(BaseModel):
     booked_segments: int = 0
     # Viewers segment by segment on a TV show; None for PPVs, house shows and shows not yet run.
     quarter_hours: Optional[List[QuarterHourPoint]] = None
+    # Set when a new PPV lands on the same night as a rival's (game_service.clash_service).
+    clash_warning: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -574,10 +601,28 @@ class VenueTierResponse(BaseModel):
     venues: list[str]
 
 
+class CrowdMemoryResponse(BaseModel):
+    show: str
+    rating: float
+    date: str
+    days_ago: int
+    fill_change: float
+
+
+class SaturationResponse(BaseModel):
+    region: str
+    shows: int
+    free: int
+    fill_change: float
+
+
 class VenueMarketResponse(BaseModel):
     region: str
     regional_strength: float
     is_home_region: bool
+    crowd_memory: Optional[CrowdMemoryResponse] = None
+    saturation: Optional[SaturationResponse] = None
+    favorites: list[str] = Field(default_factory=list, description="Your wrestlers this crowd has adopted")
     tiers: list[VenueTierResponse]
 
 
@@ -588,6 +633,12 @@ class VenueMarketResponse(BaseModel):
 class InterferenceBooking(BaseModel):
     helper_id: str
     helps_id: str
+
+
+class CinematicBooking(BaseModel):
+    """Film it off site: a story and a place (game_service.cinematic_service)."""
+    story: Literal["score", "nightmare", "chase", "memories", "hunt"]
+    place: Literal["arena", "scrapyard", "house", "town", "harbor"]
 
 
 class MatchBooking(BaseModel):
@@ -603,7 +654,8 @@ class MatchBooking(BaseModel):
             "For handicap, list three or four: the first works alone against the rest. "
             "i_quit and last_man_standing take two, six_way six and eight_way eight. "
             "war_games takes six, eight or ten: the first half is one team, the second half the other. "
-            "elimination_chamber takes six: the first two start, the rest come out of the pods in order."
+            "elimination_chamber takes six: the first two start, the rest come out of the pods in order. "
+            "gauntlet takes three to six: the first faces the rest one at a time, in the order listed."
         ),
     )
     planned_winner_id: Optional[str] = None  # Promoter's planned finish
@@ -611,10 +663,18 @@ class MatchBooking(BaseModel):
     planned_duration_minutes: int = Field(default=15, ge=5, le=60)
     segment_position: Optional[int] = None
     slot_id: Optional[str] = None
-    # Loser leaves town, career against career or hair against hair (game_service.stakes_service).
-    stakes: Optional[Literal["loser_leaves_town", "career", "hair"]] = None
+    # What the loser, the losing team or the losing stable gives up (game_service.stakes_service).
+    stakes: Optional[Literal["loser_leaves_town", "career", "hair", "team_split", "stable_disbands"]] = None
     # A run-in for one side of a singles match (game_service.interference_service).
     interference: Optional[InterferenceBooking] = None
+    # A second title on the line: champion against champion, one title retires into the other.
+    unify_championship_id: Optional[str] = None
+    # A free match on a pay-per-view's kickoff pre-show (game_service.kickoff_service).
+    kickoff: bool = False
+    # A filmed match with no live crowd, rated on its story (game_service.cinematic_service).
+    cinematic: Optional[CinematicBooking] = None
+    # Who referees it: one of the promotion's own active referees (game_service.referee_service).
+    referee_id: Optional[str] = None
 
 
 class SegmentBooking(BaseModel):
@@ -676,6 +736,10 @@ class StorylineResponse(BaseModel):
     end_date: Optional[str] = None
     resolution: Optional[str] = None
     blowoff: Optional[Dict[str, Any]] = None
+    # The respect handshake after the blowoff, if any: {date, until} (game_service.respect_service).
+    handshake: Optional[Dict[str, Any]] = None
+    # The last day a handshake can still follow the blowoff, while one can.
+    handshake_until: Optional[str] = None
     participants: List[Dict[str, Any]] = []
 
     model_config = ConfigDict(from_attributes=True)
@@ -699,6 +763,7 @@ class ChampionshipResponse(BaseModel):
     name: str
     prestige: int
     weight_class: Optional[str]
+    weight_limit: Optional[str] = None  # in words, like "up to 205 lbs"
     is_tag_team: bool
     division: str = "open"
     current_holder_id: Optional[str]
@@ -825,9 +890,14 @@ class ShowSegmentResponse(BaseModel):
 
 
 class AngleBookingRequest(BaseModel):
-    kind: Literal["backstage", "interview", "attack", "betrayal"]
+    kind: Literal["backstage", "interview", "attack", "betrayal", "signing", "celebration"]
     wrestler_id: str
     target_wrestler_id: Optional[str] = None
+    # Who stands with each side: six people in all (game_service.angle_service).
+    partners: List[str] = Field(default_factory=list, max_length=5)
+    against: List[str] = Field(default_factory=list, max_length=4)
+    # A contract signing ends with both names on the line or with a brawl (game_service.contract_signing_service).
+    ends: Optional[Literal["clean", "brawl"]] = None
     description: Optional[str] = Field(default=None, max_length=300)
     # Keep the lead's name off the card until the show runs: a debut, a return or a legend.
     surprise: bool = False
