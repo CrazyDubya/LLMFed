@@ -1493,6 +1493,7 @@ export interface ShowPageSegment {
   faces?: Portrait[];
   rating?: number | null;
   winners?: string[];
+  winner_ids?: string[];
   finish?: string | null;
   /** What's on the line: Loser Leaves Town, Career vs Career or Hair vs Hair. */
   stakes?: string | null;
@@ -1533,8 +1534,8 @@ export interface ShowPage {
   overall_rating: number | null;
   attendance: number | null;
   segments: ShowPageSegment[];
-  title_changes: { championship_id: string; championship: string; new_champion: string }[];
-  star_of_the_night: { names: string[]; match: string; rating: number } | null;
+  title_changes: { championship_id: string; championship: string; new_champion: string; new_champion_id?: string }[];
+  star_of_the_night: { names: string[]; wrestler_ids?: string[]; match: string; rating: number } | null;
   poster: PosterData;
 }
 

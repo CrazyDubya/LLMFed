@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef } from 'react';
 import { useGame } from '../context/GameContext';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api, type World, type WrestlerGoal } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { useWorldSocket, type WorldEvent } from '../hooks/useWorldSocket';
@@ -31,6 +31,7 @@ import YearInMotion from '../components/YearInMotion';
 import MagazinePanel from '../components/MagazinePanel';
 import { Boundary, Tabs, tabPanelProps } from '../components/ui';
 import NotificationBell from '../components/NotificationBell';
+import DreamMatchDrawer from '../components/DreamMatchDrawer';
 
 const goalLabels = new Map([
   ['main_event_ppv', 'Main event a PPV'],
@@ -156,6 +157,8 @@ export default function WrestlerDashboard() {
     }
   };
 
+  const [dreaming, setDreaming] = useState(false);
+  const closeDream = useCallback(() => setDreaming(false), []);
   const exitGame = () => { clearGame(); navigate('/setup'); };
 
   const statBar = (label: string, value: number, color = 'amber') => (
@@ -195,6 +198,25 @@ export default function WrestlerDashboard() {
             <span className={`basis-full text-sm sm:basis-auto ${wrestler?.condition > 70 ? 'text-green-400' : wrestler?.condition > 40 ? 'text-yellow-400' : 'text-red-400'}`}>
               Condition: {wrestler?.condition || 0}%
             </span>
+            <Link
+              to={`/wrestlers/${encodeURIComponent(wrestlerId)}`}
+              className="px-2.5 py-1.5 border border-gray-700 hover:border-amber-600 text-gray-200 rounded text-sm transition-colors"
+            >
+              Profile
+            </Link>
+            <Link
+              to="/records"
+              className="px-2.5 py-1.5 border border-gray-700 hover:border-amber-600 text-amber-300 rounded text-sm transition-colors"
+            >
+              Record Book
+            </Link>
+            <button
+              type="button"
+              onClick={() => setDreaming(true)}
+              className="px-2.5 py-1.5 border border-gray-700 hover:border-amber-600 text-gray-200 rounded text-sm transition-colors"
+            >
+              Dream Match
+            </button>
             {canAdvance && (
               <>
                 <button
@@ -482,6 +504,7 @@ export default function WrestlerDashboard() {
           </div>
         </div>
       </div>
+      {dreaming && <DreamMatchDrawer worldId={worldId} onClose={closeDream} />}
     </div>
   );
 }

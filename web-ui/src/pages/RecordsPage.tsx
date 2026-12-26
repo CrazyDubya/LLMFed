@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import MyStarsPanel from '../components/MyStarsPanel';
@@ -9,8 +9,11 @@ import { useGame } from '../context/GameContext';
 
 /** The world's record book: longest reigns, best-rated matches, longest win streaks and most wins. */
 export default function RecordsPage() {
-  const { worldId, playerType } = useGame();
-  const back = backTarget(playerType);
+  const [searchParams] = useSearchParams();
+  const { worldId: gameWorldId, playerType } = useGame();
+  const queryWorldId = searchParams.get('world') || null;
+  const worldId = queryWorldId || gameWorldId;
+  const back = backTarget(playerType, queryWorldId);
   const { data: book, error, isLoading } = useQuery({
     queryKey: ['record-book', worldId],
     queryFn: ({ signal }) => api.getRecordBook(worldId!, signal),

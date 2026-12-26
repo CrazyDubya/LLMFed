@@ -1,4 +1,4 @@
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import FeudPlanList from '../components/FeudPlanList';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
@@ -20,7 +20,8 @@ const KIND_LABEL: Record<string, string> = {
 /** A feud told in order, with its "previously on" packages. */
 export default function FeudPage() {
   const { storylineId } = useParams<{ storylineId: string }>();
-  const back = backTarget(useGame().playerType);
+  const [searchParams] = useSearchParams();
+  const back = backTarget(useGame().playerType, searchParams.get('watch'));
   const { data: story, error, isLoading } = useQuery({
     queryKey: ['feud-story', storylineId],
     queryFn: ({ signal }) => api.getFeudStory(storylineId!, signal),

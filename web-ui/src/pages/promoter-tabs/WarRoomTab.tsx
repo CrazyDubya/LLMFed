@@ -1,6 +1,8 @@
 import { api } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
 import { AlignmentBadge, HeatBar } from '../../components/ui';
+import FeudLink from '../../components/FeudLink';
+import WrestlerLink from '../../components/WrestlerLink';
 import type { Wrestler, TabKey } from '../PromoterDashboard';
 
 interface WarRoomTabProps {
@@ -87,7 +89,7 @@ export default function WarRoomTab({
                     <div className="mt-2 flex flex-wrap gap-2">
                       {(s.members || []).filter((m: any) => m.loyalty < 40).map((m: any) => (
                         <span key={m.wrestler_id} className="text-xs px-2 py-0.5 bg-red-900/30 border border-red-800/50 rounded text-red-300">
-                          {m.wrestler_name}: loyalty {m.loyalty}
+                          {m.wrestler_id ? <WrestlerLink id={m.wrestler_id} name={m.wrestler_name} /> : m.wrestler_name}: loyalty {m.loyalty}
                         </span>
                       ))}
                     </div>
@@ -111,7 +113,7 @@ export default function WarRoomTab({
                   sl.status === 'active' ? 'bg-green-900/50 text-green-300' :
                   'bg-yellow-900/50 text-yellow-300'
                 }`}>{sl.status}</span>
-                <span className="text-white text-sm flex-1">{sl.name}</span>
+                <FeudLink id={sl.id} name={sl.name} className="text-white text-sm flex-1" />
                 <span className={`text-xs px-2 py-0.5 rounded ${
                   sl.storyline_type === 'faction_war' ? 'bg-purple-900/50 text-purple-300' :
                   sl.storyline_type === 'power_struggle' ? 'bg-orange-900/50 text-orange-300' :
@@ -174,7 +176,7 @@ export default function WarRoomTab({
           <div className="space-y-1 max-h-48 overflow-y-auto">
             {roster.filter(w => !stableMemberMap[w.id] && !managerMap[w.id]).map(w => (
               <div key={w.id} className="flex items-center justify-between py-1 px-2 rounded hover:bg-surface/50">
-                <span className="text-sm text-gray-300">{w.name}</span>
+                <WrestlerLink id={w.id} name={w.name} className="text-sm text-gray-300" />
                 <div className="flex items-center gap-2">
                   <AlignmentBadge alignment={w.alignment} />
                   <span className="text-xs text-gray-500">Pop: {w.popularity}</span>

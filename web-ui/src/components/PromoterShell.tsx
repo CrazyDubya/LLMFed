@@ -4,7 +4,7 @@ import { cx } from './ui';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import {
   SCREEN_GROUPS, TAB_LABELS, groupOf, tabPath,
-  type GroupKey, type ScreenEntry, type TabKey,
+  type GroupKey, type ScreenAction, type ScreenEntry, type TabKey,
 } from '../pages/promoterScreens';
 
 interface PromoterShellProps {
@@ -14,6 +14,8 @@ interface PromoterShellProps {
   renderLabel?: (tab: TabKey) => ReactNode;
   /** Small number shown on a group's bottom-bar button. */
   groupBadge?: Partial<Record<GroupKey, number>>;
+  /** Triggered when a navigation action button (e.g. Dream Match) is clicked. */
+  onAction?: (action: ScreenAction) => void;
   header: ReactNode;
   children: ReactNode;
 }
@@ -35,7 +37,9 @@ function GroupIcon({ group }: { group: GroupKey }) {
 }
 
 function entryKey(entry: ScreenEntry) {
-  return 'tab' in entry ? entry.tab : entry.href;
+  if ('tab' in entry) return entry.tab;
+  if ('href' in entry) return entry.href;
+  return entry.action;
 }
 
 /**
@@ -43,12 +47,24 @@ function entryKey(entry: ScreenEntry) {
  * window, and on a phone a five-button bar along the bottom with the
  * current group's screens in a row under the header.
  */
-export default function PromoterShell({ tab, renderLabel, groupBadge = {}, header, children }: PromoterShellProps) {
+export default function PromoterShell({ tab, renderLabel, groupBadge = {}, onAction, header, children }: PromoterShellProps) {
   const wide = useMediaQuery('(min-width: 1024px)');
   const current = groupOf(tab);
   const label = (t: TabKey) => renderLabel?.(t) ?? TAB_LABELS[t];
 
-  function entryLink(entry: ScreenEntry, className: (active: boolean) => string) {
+  function entryLink(entry: ScreenEntry, className: (active: boolean) => string, buttonClass = '') {
+    if ('action' in entry) {
+      return (
+        <button
+          key={entry.action}
+          type="button"
+          onClick={() => onAction?.(entry.action)}
+          className={cx(buttonClass, className(false))}
+        >
+          {entry.label}
+        </button>
+      );
+    }
     if ('href' in entry) {
       return <Link key={entry.href} to={entry.href} className={className(false)}>{entry.label}</Link>;
     }
@@ -77,7 +93,7 @@ export default function PromoterShell({ tab, renderLabel, groupBadge = {}, heade
                       {entryLink(entry, active => cx(
                         'block border-l-2 px-3 py-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-amber-400',
                         active ? 'border-amber-500 bg-surface font-medium text-amber-300' : 'border-transparent text-gray-300 hover:bg-gray-800/60 hover:text-white',
-                      ))}
+                      ), 'w-full text-left')}
                     </li>
                   ))}
                 </ul>
@@ -112,7 +128,7 @@ export default function PromoterShell({ tab, renderLabel, groupBadge = {}, heade
         {SCREEN_GROUPS.map(group => {
           const active = group.key === current.key;
           const first = group.screens[0];
-          const to = active ? tabPath(tab) : 'tab' in first ? tabPath(first.tab) : first.href;
+          const to = active ? tabPath(tab) : 'tab' in first ? tabPath(first.tab) : 'href' in first ? first.href : tabPath(tab);
           const badge = groupBadge[group.key] ?? 0;
           return (
             <Link

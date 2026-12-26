@@ -1310,3 +1310,64 @@ it('lets two wrestlers shake hands after their feud ends', async () => {
     .toBe('They shook hands on 2026-01-01. No new feud between them until 2026-03-02.');
   expect(screen.queryByRole('button', { name: 'Shake hands' })).toBeNull();
 });
+
+it('links storylines, wrestlers, and opens DreamMatchDrawer from top-level Shows navigation', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: true,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path.startsWith('/game/worlds/links-world/storylines')) {
+      return Response.json([
+        {
+          id: 'sl-1',
+          name: 'Blood Feud',
+          storyline_type: 'feud',
+          status: 'active',
+          heat: 80,
+          participants: [{ wrestler_id: 'w-lone', wrestler_name: 'Lone Wolf', role: 'protagonist' }],
+        },
+      ]);
+    }
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'links-user', username: 'promoter' },
+      '/game/federations/links-fed': { name: 'Summit Wrestling', budget: 50000 },
+      '/game/federations/links-fed/roster': [
+        { id: 'w-lone', name: 'Lone Wolf', popularity: 65, alignment: 'face', condition: 95, is_injured: false, is_npc: true },
+      ],
+      '/game/federations/links-fed/scouting-shortlist': [
+        { wrestler_id: 'w-free', wrestler_name: 'Free Star', status: 'free_agent', signed_federation_name: null },
+      ],
+      '/game/worlds/links-world/dream-matches': {
+        formats: [{ key: 'singles', label: 'Singles', size: 2 }],
+        sources: [],
+        history: [],
+      },
+    };
+    return Response.json(responses[path] ?? (path.endsWith('/audience') ? { current: null, shows: [] } : []));
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'links-world', federationId: 'links-fed', playerType: 'promoter' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/promoter');
+  render(<App />);
+
+  // War Room: Storyline Heat Tracker + Unaffiliated Talent links
+  expect((await screen.findByRole('link', { name: 'Blood Feud' })).getAttribute('href')).toBe('/feuds/sl-1');
+  expect(screen.getByRole('link', { name: 'Lone Wolf' }).getAttribute('href')).toBe('/wrestlers/w-lone');
+
+  // Storylines tab: FeudLink + participant WrestlerLink
+  fireEvent.click(screen.getByRole('link', { name: 'Storylines' }));
+  expect((await screen.findByRole('link', { name: 'Blood Feud' })).getAttribute('href')).toBe('/feuds/sl-1');
+  expect(screen.getByRole('link', { name: 'Lone Wolf' }).getAttribute('href')).toBe('/wrestlers/w-lone');
+
+  // Free Agents tab: scouting shortlist WrestlerLink
+  fireEvent.click(screen.getByRole('link', { name: /Free Agents/ }));
+  expect((await screen.findByRole('link', { name: 'Free Star' })).getAttribute('href')).toBe('/wrestlers/w-free');
+
+  // Top-level Shows navigation: Dream Match opens DreamMatchDrawer without scrolling to CheckpointsPanel
+  fireEvent.click(screen.getByRole('button', { name: 'Dream Match' }));
+  expect(await screen.findByRole('dialog')).toBeTruthy();
+});

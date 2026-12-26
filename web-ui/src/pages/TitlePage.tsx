@@ -1,4 +1,4 @@
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
@@ -9,7 +9,8 @@ import WrestlerLink from '../components/WrestlerLink';
 /** A title's lineage: every reign, the longest, and who held it most. */
 export default function TitlePage() {
   const { championshipId } = useParams<{ championshipId: string }>();
-  const back = backTarget(useGame().playerType);
+  const [searchParams] = useSearchParams();
+  const back = backTarget(useGame().playerType, searchParams.get('watch'));
   const { data: title, error, isLoading } = useQuery({
     queryKey: ['title-page', championshipId],
     queryFn: ({ signal }) => api.getTitlePage(championshipId!, signal),

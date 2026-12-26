@@ -1,6 +1,7 @@
 import { api } from '../../api/client';
 import { getErrorMessage } from '../../utils/errors';
 import { AlignmentBadge, CheckboxList, ConfirmButton, HeatBar, RoleBadge } from '../../components/ui';
+import WrestlerLink from '../../components/WrestlerLink';
 import type { Wrestler } from '../PromoterDashboard';
 
 interface FactionsTabProps {
@@ -179,7 +180,7 @@ export default function FactionsTab({
                 <tbody>
                   {(s.members || []).map((m: any) => (
                     <tr key={m.wrestler_id} className="border-t border-gray-800/50">
-                      <td className="py-2 text-white">{m.wrestler_name}</td>
+                      <td className="py-2 text-white"><WrestlerLink id={m.wrestler_id} name={m.wrestler_name} /></td>
                       <td className="py-2"><RoleBadge role={m.role} /></td>
                       <td className="py-2 text-center">
                         <span className={m.loyalty >= 60 ? 'text-green-400' : m.loyalty >= 30 ? 'text-yellow-400' : 'text-red-400'}>

@@ -397,3 +397,29 @@ it('refreshes deferred socket changes if the advance request fails', async () =>
   expect(screen.getByText('Could not advance')).toBeDefined();
   expectRefreshes(1);
 });
+
+it('links to wrestler profile, record book, and opens DreamMatchDrawer from the header', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    const responses: Record<string, unknown> = {
+      '/game/auth/me': { id: 'career-user', username: 'career' },
+      '/game/worlds/career-world': { current_game_date: '2026-01-01' },
+      '/game/wrestlers/career-wrestler': { wrestler: { name: 'Alex Summit', condition: 90 }, stats: null },
+      '/game/worlds/career-world/dream-matches': {
+        formats: [{ key: 'singles', label: 'Singles', size: 2 }],
+        sources: [],
+        history: [],
+      },
+    };
+    return Response.json(responses[path] ?? []);
+  }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  Object.entries({ token: 'test-token', worldId: 'career-world', wrestlerId: 'career-wrestler', playerType: 'wrestler' })
+    .forEach(([key, value]) => localStorage.setItem(key, value));
+  window.history.replaceState(null, '', '/wrestler');
+  render(<App />);
+
+  expect((await screen.findByRole('link', { name: 'Profile' })).getAttribute('href')).toBe('/wrestlers/career-wrestler');
+  expect(screen.getByRole('link', { name: 'Record Book' }).getAttribute('href')).toBe('/records');
+  fireEvent.click(screen.getByRole('button', { name: 'Dream Match' }));
+  expect(await screen.findByRole('dialog')).toBeDefined();
+});

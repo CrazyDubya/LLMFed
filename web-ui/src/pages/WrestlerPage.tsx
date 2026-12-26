@@ -1,4 +1,4 @@
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { build } from '../utils/build';
 import { api, type WrestlerPageRecord } from '../api/client';
@@ -21,7 +21,8 @@ function streakText(record: WrestlerPageRecord): string | null {
 /** One wrestler's page: record and streaks, titles, best matches, rivals and allies. */
 export default function WrestlerPage() {
   const { wrestlerId } = useParams<{ wrestlerId: string }>();
-  const back = backTarget(useGame().playerType);
+  const [searchParams] = useSearchParams();
+  const back = backTarget(useGame().playerType, searchParams.get('watch'));
   const { data: page, error, isLoading } = useQuery({
     queryKey: ['wrestler-page', wrestlerId],
     queryFn: ({ signal }) => api.getWrestlerPage(wrestlerId!, signal),
