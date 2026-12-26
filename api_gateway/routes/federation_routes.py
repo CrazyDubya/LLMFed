@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from agent_service.database import get_db_sync
 from api_gateway.dependencies import can_read_federation, require_federation_read_access, require_world_write_access
 from api_gateway.security import get_current_user, TokenData
+from api_gateway.show_views import show_view
 from models.game_schemas import (
     AudienceCurrent,
     FederationAudienceResponse,
@@ -374,8 +375,12 @@ def api_list_shows(
         query = query.order_by(ShowDB.game_date.desc())
     shows = query.limit(limit).all()
     counts = booked_segment_counts(db, [s.id for s in shows])
+    show_money = (
+        can_read_federation(db, current_user, shows[0].world_id, federation_id)
+        if shows else False
+    )
     return [
-        ShowResponse.model_validate(s).model_copy(update={"booked_segments": counts.get(s.id, 0)})
+        show_view(s, show_money, booked_segments=counts.get(s.id, 0))
         for s in shows
     ]
 

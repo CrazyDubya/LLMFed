@@ -25,7 +25,10 @@ from models.entities import (
 from models.db_models import EngineRequestDB, NarrativeLogDB
 from agent_service import crud
 from agent_service.database import get_db, get_db_sync
-from api_gateway.dependencies import get_engine_dependency, require_host_if_shared, require_world_write_access
+from api_gateway.dependencies import (
+    can_read_federation, get_engine_dependency, require_host_if_shared, require_world_write_access,
+)
+from api_gateway.show_views import world_show_view
 from core_engine.prompt_builder import PromptBuilder
 from api_gateway.logging_config import performance_monitor
 from api_gateway.security import get_current_user, require_role, TokenData
@@ -602,28 +605,20 @@ async def list_world_shows(
         ).all()
     }
     booked = booked_segment_counts(db, [show.id for show in shows])
+    can_read_fed: dict[str, bool] = {}
     results = []
     for show in shows:
-        results.append({
-            "id": show.id,
-            "name": show.name,
-            "show_type": show.show_type,
-            "venue": show.venue,
-            "region": show.region,
-            "venue_cost": show.venue_cost,
-            "capacity": show.capacity,
-            "attendance": show.attendance,
-            "game_date": show.game_date,
-            "is_completed": show.is_completed,
-            "is_canceled": show.is_canceled,
-            "overall_rating": show.overall_rating,
-            "tv_rating": show.tv_rating,
-            "gate_revenue": show.gate_revenue,
-            "ppv_buys": show.ppv_buys,
-            "federation_id": show.federation_id,
-            "federation_name": fed_names.get(show.federation_id, "Unknown"),
-            "booked_segments": booked.get(show.id, 0),
-        })
+        fed_id = show.federation_id
+        if fed_id not in can_read_fed:
+            can_read_fed[fed_id] = can_read_federation(db, current_user, show.world_id, fed_id)
+        results.append(
+            world_show_view(
+                show,
+                can_read_fed[fed_id],
+                federation_name=fed_names.get(fed_id, "Unknown"),
+                booked_segments=booked.get(show.id, 0),
+            )
+        )
     if not include_counts:
         return results
 
