@@ -254,6 +254,43 @@ export async function advanceWorld(
   await parseJson<unknown>(res, `advanceWorld(${days})`)
 }
 
+export async function createCustomWrestler(
+  request: APIRequestContext,
+  token: string,
+  federationId: string,
+  name: string,
+): Promise<SeededWrestler> {
+  const res = await request.post(`${API_BASE}/federations/${encodeURIComponent(federationId)}/wrestlers`, {
+    headers: authHeaders(token),
+    data: {
+      name,
+      gender: 'male',
+      alignment: 'face',
+      weight_class: 'heavyweight',
+      age: 26,
+      gimmick: 'Seeded roster contender',
+      finisher_name: 'Apex Driver',
+      finisher_type: 'power',
+      stats: {
+        power: 50,
+        speed: 50,
+        technical: 50,
+        aerial: 50,
+        brawling: 50,
+        submission: 50,
+        stamina: 50,
+        toughness: 50,
+        charisma: 50,
+        mic_skill: 50,
+        psychology: 50,
+        selling: 50,
+      },
+    },
+  })
+  const body = await parseJson<{ wrestler: SeededWrestler }>(res, `createCustomWrestler(${name})`)
+  return body.wrestler
+}
+
 export async function signFreeAgents(
   request: APIRequestContext,
   token: string,
@@ -262,9 +299,6 @@ export async function signFreeAgents(
   count: number,
 ): Promise<SeededWrestler[]> {
   const freeAgents = await listFreeAgents(request, token, worldId)
-  if (freeAgents.length < count) {
-    throw new Error(`Needed ${count} free agents but only found ${freeAgents.length}`)
-  }
   const targets = freeAgents.slice(0, count)
   for (const wrestler of targets) {
     const res = await request.post(`${API_BASE}/worlds/${encodeURIComponent(worldId)}/actions`, {
@@ -280,8 +314,29 @@ export async function signFreeAgents(
     })
     await parseJson<unknown>(res, `sign_wrestler(${wrestler.name})`)
   }
-  await advanceWorld(request, token, worldId, 1)
-  return getRoster(request, token, federationId)
+  if (targets.length > 0) {
+    await advanceWorld(request, token, worldId, 1)
+  }
+
+  let roster = await getRoster(request, token, federationId)
+  let createdInWindow = 0
+  let fallbackIndex = 1
+  while (roster.length < count) {
+    if (createdInWindow >= 3) {
+      await advanceWorld(request, token, worldId, 7)
+      createdInWindow = 0
+    }
+    await createCustomWrestler(
+      request,
+      token,
+      federationId,
+      `Roster Talent ${uniqueRunId(`w${fallbackIndex}`)}`,
+    )
+    createdInWindow += 1
+    fallbackIndex += 1
+    roster = await getRoster(request, token, federationId)
+  }
+  return roster
 }
 
 export async function createChampionship(
@@ -519,6 +574,51 @@ export async function seedWrestlerWorld(
   }
 }
 
+async function bookAnySinglesMatch(
+  request: APIRequestContext,
+  token: string,
+  showId: string,
+  federationId: string,
+  roster: SeededWrestler[],
+): Promise<unknown> {
+  const pairs: Array<[SeededWrestler, SeededWrestler]> = []
+  if (roster.length >= 4) {
+    pairs.push([roster[2], roster[3]])
+  }
+  for (let i = 0; i < roster.length; i += 1) {
+    for (let j = i + 1; j < roster.length; j += 1) {
+      if (i === 2 && j === 3) continue
+      pairs.push([roster[i], roster[j]])
+    }
+  }
+
+  let lastError: unknown
+  for (const [a, b] of pairs) {
+    try {
+      return await bookMatch(request, token, showId, {
+        participant_ids: [a.id, b.id],
+      })
+    } catch (err) {
+      lastError = err
+      const msg = err instanceof Error ? err.message : String(err)
+      if (!msg.includes('failed (400)')) {
+        throw err
+      }
+    }
+  }
+
+  // Fallback if every existing pair is blocked by injury or backstage heat.
+  const first = await createCustomWrestler(request, token, federationId, `Backup A ${uniqueRunId('bk')}`)
+  const second = await createCustomWrestler(request, token, federationId, `Backup B ${uniqueRunId('bk')}`)
+  try {
+    return await bookMatch(request, token, showId, {
+      participant_ids: [first.id, second.id],
+    })
+  } catch (err) {
+    throw lastError ?? err
+  }
+}
+
 export async function seedSpectatorWorld(
   request: APIRequestContext,
   opts: { prefix?: string } = {},
@@ -540,9 +640,7 @@ export async function seedSpectatorWorld(
     name: `Upcoming ${host.runId}`,
     game_date: upcomingDate,
   })
-  await bookMatch(request, host.account.token, upcomingShow.id, {
-    participant_ids: [host.roster[0].id, host.roster[1].id],
-  })
+  await bookAnySinglesMatch(request, host.account.token, upcomingShow.id, host.federationId, host.roster)
 
   const inviteCode = await createWatchInvite(request, host.account.token, host.world.id)
   const spectator = await registerAccount(request, 'spec')
