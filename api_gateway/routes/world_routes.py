@@ -24,7 +24,7 @@ from models.game_schemas import (
 )
 from models.core_models import PlayerDB, UserDB, WorldDB, WorldSpectatorDB
 from models.game_models import (
-    ContractDB, GameFederationDB, GameNarrativeLogDB, GameWrestlerDB, PlayerActionDB, PromoDB, ShowSegmentDB,
+    GameFederationDB, GameNarrativeLogDB, GameWrestlerDB, PlayerActionDB, PromoDB, ShowSegmentDB,
     WorldNewsDB,
 )
 from game_service import (
@@ -36,6 +36,7 @@ from game_service.world_service import (
 )
 from game_service.world_ticker import WorldTicker
 from game_service.player_action_handler import PlayerActionHandler
+from game_service.promo_battle_service import can_speak_for
 from game_service.promo_service import PromoWrestlerNotFoundError, generate_promo as svc_generate_promo
 
 logger = logging.getLogger(__name__)
@@ -758,23 +759,25 @@ def api_get_news(
 # Promo endpoints
 # ---------------------------------------------------------------------------
 
-def _check_shared_promo(db: Session, world: WorldDB, user: TokenData, wrestler_id: str) -> None:
-    """A promo moves its speaker's popularity, so rivals can't cut one for your wrestler, or cut them all day."""
-    if db.query(GameWrestlerDB.id).filter_by(id=wrestler_id, world_id=world.id).first() is None:
+def _check_promo_access(db: Session, world: WorldDB, user: TokenData, wrestler_id: str) -> None:
+    """Only an admin or an authorized speaker may cut a promo (and once a game day in shared worlds)."""
+    wrestler = db.query(GameWrestlerDB).filter(
+        GameWrestlerDB.id == wrestler_id,
+        GameWrestlerDB.world_id == world.id,
+    ).first()
+    if not wrestler:
         raise HTTPException(status_code=404, detail="Wrestler not found")
-    player = get_player_for_user(db, user.user_id, world.id)
-    theirs = player.wrestler_id == wrestler_id or (player.federation_id is not None and db.query(ContractDB.id).filter(
-        ContractDB.world_id == world.id, ContractDB.wrestler_id == wrestler_id,
-        ContractDB.federation_id == player.federation_id, ContractDB.status == "active",
-    ).first() is not None)
-    if not theirs:
-        raise HTTPException(status_code=403, detail="You can only cut promos for your own wrestlers.")
-    on_a_card = select(ShowSegmentDB.promo_id).where(ShowSegmentDB.promo_id.isnot(None))
-    if db.query(PromoDB.id).filter(
-        PromoDB.world_id == world.id, PromoDB.wrestler_id == wrestler_id,
-        PromoDB.game_date == world.current_game_date, PromoDB.id.notin_(on_a_card),
-    ).first() is not None:
-        raise HTTPException(status_code=409, detail="They've already cut a promo today. Try again tomorrow.")
+    if user.role == "admin":
+        return
+    if not can_speak_for(db, user.user_id, wrestler):
+        raise HTTPException(status_code=403, detail="You are not authorized to speak for this wrestler")
+    if turn_service.is_shared(world):
+        on_a_card = select(ShowSegmentDB.promo_id).where(ShowSegmentDB.promo_id.isnot(None))
+        if db.query(PromoDB.id).filter(
+            PromoDB.world_id == world.id, PromoDB.wrestler_id == wrestler_id,
+            PromoDB.game_date == world.current_game_date, PromoDB.id.notin_(on_a_card),
+        ).first() is not None:
+            raise HTTPException(status_code=409, detail="They've already cut a promo today. Try again tomorrow.")
 
 
 @router.post("/worlds/{world_id}/promos", response_model=PromoResponse, status_code=201)
@@ -793,8 +796,7 @@ def api_generate_promo(
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     require_world_write_access(db, current_user, world_id)
-    if turn_service.is_shared(world) and current_user.role != "admin":
-        _check_shared_promo(db, world, current_user, data.wrestler_id)
+    _check_promo_access(db, world, current_user, data.wrestler_id)
 
     try:
         with llm_policy.world_scope(db, world):
