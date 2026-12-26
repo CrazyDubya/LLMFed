@@ -1,0 +1,1 @@
+- **One broken panel doesn't blank the page:** a fault while drawing any panel used to leave an empty screen. Now that panel is replaced by a short note with Try again, and everything around it keeps working. A whole screen that breaks says so and links back to your game.

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type LiveAudible, type LiveReaction, type LiveSegment, type LiveShow, type LiveTonight } from '../api/client';
+import { api, type LiveAudible, type LiveReaction, type LiveSegment, type LiveShow, type LiveTonight, type LiveTrouble } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
 
@@ -25,6 +25,11 @@ function crowdWord(crowd: number | null): string {
   return 'Cold';
 }
 
+const SIMPLE_CALLS = [
+  ['cut_short', 'Keep it short'], ['go_long', 'Give them more time'], ['send_doctor', 'Send the doctor to ringside'],
+] as const;
+const call = 'px-2 py-1 rounded text-xs border border-gray-700 text-gray-200 hover:border-gray-500 disabled:opacity-50';
+
 function AudibleControls({ show, next, busy, onCall }: {
   show: LiveShow;
   next: LiveSegment;
@@ -32,20 +37,38 @@ function AudibleControls({ show, next, busy, onCall }: {
   onCall: (audible: LiveAudible) => void;
 }) {
   const [helper, setHelper] = useState('');
+  const [speaker, setSpeaker] = useState('');
   const entrants = next.entrants ?? [];
   const bench = show.bench ?? [];
-  if (next.audible) return <p className="text-xs text-amber-300">Audible called: {next.audible}</p>;
-  if (show.audibles_left <= 0) return <p className="text-xs text-gray-500">No audibles left tonight.</p>;
+  const matchCalls = show.next_is_match && !show.next_called;
+  const called = next.audible ? <p className="text-xs text-amber-300">Audible called: {next.audible}</p> : null;
+  if (show.audibles_left <= 0) return called ?? <p className="text-xs text-gray-500">No audibles left tonight.</p>;
   return (
     <div className="space-y-2 border-t border-gray-800 pt-2">
-      <p className="text-xs text-gray-400">
-        Call an audible on the next match ({show.audibles_left} left tonight):
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={busy} onClick={() => onCall({ kind: 'cut_short' })}
-          className="px-2 py-1 rounded text-xs border border-gray-700 text-gray-200 hover:border-gray-500 disabled:opacity-50">
-          Keep it short
-        </button>
+      {called}
+      <p className="text-xs text-gray-400">Call an audible ({show.audibles_left} left tonight):</p>
+      <div className="flex flex-wrap items-center gap-2">
+        {show.can_swap && (
+          <button type="button" disabled={busy} onClick={() => onCall({ kind: 'swap_next' })} className={call}>
+            Run the one after next first
+          </button>
+        )}
+        <label htmlFor="live-speaker" className="text-xs text-gray-400">Cut to a promo:</label>
+        <select id="live-speaker" value={speaker} onChange={e => setSpeaker(e.target.value)}
+          className="bg-surface border border-gray-700 rounded text-xs text-gray-200 px-1 py-0.5">
+          <option value="">Pick who talks</option>
+          {[...entrants, ...bench].map(b => <option key={b.wrestler_id} value={b.wrestler_id}>{b.name}</option>)}
+        </select>
+        {speaker && (
+          <button type="button" disabled={busy} onClick={() => onCall({ kind: 'cut_to_promo', wrestler_id: speaker })} className={call}>
+            Hand over the microphone
+          </button>
+        )}
+      </div>
+      {matchCalls && <div className="flex flex-wrap gap-2">
+        {SIMPLE_CALLS.map(([kind, label]) => (
+          <button key={kind} type="button" disabled={busy} onClick={() => onCall({ kind })} className={call}>{label}</button>
+        ))}
         {entrants.map(e => (
           <button key={e.wrestler_id} type="button" disabled={busy}
             onClick={() => onCall({ kind: 'change_finish', wrestler_id: e.wrestler_id })}
@@ -53,8 +76,8 @@ function AudibleControls({ show, next, busy, onCall }: {
             {e.name} goes over
           </button>
         ))}
-      </div>
-      {bench.length > 0 && entrants.length > 0 && (
+      </div>}
+      {matchCalls && bench.length > 0 && entrants.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <label htmlFor="live-run-in" className="text-xs text-gray-400">Run-in (${show.run_in_fee.toLocaleString()}):</label>
           <select id="live-run-in" value={helper} onChange={e => setHelper(e.target.value)}
@@ -72,9 +95,28 @@ function AudibleControls({ show, next, busy, onCall }: {
         </div>
       )}
       <p className="text-[11px] text-gray-500">
-        Keeping it short holds the rating between 2 and 3.5 stars. Changing the finish costs the planned winner{' '}
+        Keeping it short holds the rating between 2 and 3.5 stars. More time makes a good match better and a poor one
+        worse, and tires them out. With the doctor there nobody gets injured. Changing the finish costs the planned winner{' '}
         {show.change_finish_morale} morale.
       </p>
+    </div>
+  );
+}
+
+function Trouble({ trouble, yours, busy, onAnswer }: {
+  trouble: LiveTrouble; yours: boolean; busy: boolean; onAnswer: (choice: string) => void;
+}) {
+  if (trouble.answer) return <p className="text-xs text-gray-400">{trouble.line} {trouble.result}</p>;
+  return (
+    <div role="alert" className="space-y-2 rounded border border-red-700 p-2">
+      <p className="text-sm text-red-200">{trouble.line}</p>
+      {!yours && <p className="text-xs text-gray-400">The promoter is deciding what to do.</p>}
+      {yours && trouble.options.map(o => (
+        <button key={o.key} type="button" disabled={busy} onClick={() => onAnswer(o.key)}
+          className="block w-full rounded border border-gray-700 px-2 py-1 text-left text-xs text-gray-200 hover:border-gray-500 disabled:opacity-50">
+          {o.label}<span className="block text-gray-400">{o.detail}</span>
+        </button>
+      ))}
     </div>
   );
 }
@@ -133,6 +175,7 @@ export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
     }
   };
 
+  const needsAnswer = !!show?.trouble && !show.trouble.answer;
   const next = show?.segments.find(s => s.status === 'next') ?? null;
 
   return (
@@ -170,13 +213,18 @@ export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
               </button>
             )}
             {show.you_run_it && show.status === 'live' && (
-              <button type="button" disabled={busy}
+              <button type="button" disabled={busy || needsAnswer}
                 onClick={() => act(() => api.runNextSegment(worldId, show.show_id))}
                 className="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 text-black text-xs font-semibold disabled:opacity-50">
                 {next ? 'Run next segment' : 'Close the show'}
               </button>
             )}
           </div>
+
+          {show.trouble && show.status === 'live' && (
+            <Trouble trouble={show.trouble} yours={show.you_run_it} busy={busy}
+              onAnswer={choice => act(() => api.answerTrouble(worldId, show.show_id, choice))} />
+          )}
 
           <ol className="space-y-2">
             {show.segments.map(seg => (
@@ -211,7 +259,7 @@ export default function LiveShowPanel({ worldId, dayKey }: LiveShowPanelProps) {
             ))}
           </ol>
 
-          {show.you_run_it && show.status === 'live' && next && show.next_is_match && (
+          {show.you_run_it && show.status === 'live' && next && !needsAnswer && (
             <AudibleControls show={show} next={next} busy={busy}
               onCall={audible => act(() => api.callAudible(worldId, show.show_id, audible))} />
           )}

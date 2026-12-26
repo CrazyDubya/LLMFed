@@ -57,6 +57,10 @@ export default function RivalsPanel({ worldId, dayKey }: RivalsPanelProps) {
     }
   };
 
+  const nameOf = (id: string) => view.rivals.find(r => r.federation_id === id)?.promoter.name ?? 'A rival';
+  const calls = view.calls ?? [];
+  const ringing = calls.filter(c => c.status === 'ringing');
+  const lastCall = calls.find(c => c.status !== 'ringing');
   const pending = view.invasions.filter(i => i.status === 'planned');
   const planningOut = pending.some(i => i.direction === 'out');
   const toggle = (id: string) => setTeam(t => t.includes(id) ? t.filter(x => x !== id)
@@ -145,6 +149,24 @@ export default function RivalsPanel({ worldId, dayKey }: RivalsPanelProps) {
         </p>
       </div>
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+
+      {ringing.map(c => (
+        <div key={c.id} className="text-xs text-gray-200 border border-amber-700/50 rounded p-2 space-y-1" data-testid="rival-call">
+          <p><span className="text-amber-300">{nameOf(c.rival_federation_id)} is on the phone: </span>&ldquo;{c.line}&rdquo;</p>
+          <div className="flex flex-wrap gap-2" role="group" aria-label={`Answer ${nameOf(c.rival_federation_id)}`}>
+            {c.choices.map(o => (
+              <button key={o.key} type="button" className={button} disabled={busy}
+                onClick={() => act(() => api.answerRivalCall(worldId, c.id, o.key))}>{o.label}</button>
+            ))}
+            <span className="text-[11px] text-gray-500 self-center">Rings until {c.answer_by}</span>
+          </div>
+        </div>
+      ))}
+      {lastCall?.outcome && (
+        <p className="text-xs text-gray-400">
+          <span className="text-gray-500">{nameOf(lastCall.rival_federation_id)}&apos;s call: </span>{lastCall.outcome}
+        </p>
+      )}
 
       {pending.length > 0 && (
         <ul className="space-y-2" aria-label="Invasions coming up">

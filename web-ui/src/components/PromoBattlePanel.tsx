@@ -1,8 +1,9 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api, type BattlePromo, type PromoBattle } from '../api/client';
+import { api, type BattlePromo, type PromoBattle, type SpokenDelivery } from '../api/client';
 import { getErrorMessage } from '../utils/errors';
 import { DAY_QUERY_OPTIONS } from '../utils/queryOptions';
+import SpeakPromo from './SpeakPromo';
 import { Skeleton } from './ui';
 
 const field = 'mt-1 w-full rounded bg-surface border border-gray-700 p-1 text-white';
@@ -32,10 +33,11 @@ function PromoBlock({ who, promo }: { who: string; promo: BattlePromo | null }) 
 
 function BattleCard({ battle, onAnswer, busy }: {
   battle: PromoBattle;
-  onAnswer: (battleId: string, content: string) => void;
+  onAnswer: (battleId: string, content: string, spoken?: SpokenDelivery) => void;
   busy: boolean;
 }) {
   const [answer, setAnswer] = useState('');
+  const [spoken, setSpoken] = useState<{ text: string; how: SpokenDelivery } | null>(null);
   const id = useId();
   const a = battle.challenger?.name ?? 'Challenger';
   const b = battle.opponent?.name ?? 'Opponent';
@@ -63,11 +65,12 @@ function BattleCard({ battle, onAnswer, busy }: {
             value={answer}
             onChange={e => setAnswer(e.target.value)}
           />
+          <SpeakPromo onHeard={(text, how) => { setAnswer(text); setSpoken({ text, how }); }} />
           <button
             type="button"
             className="mt-1 rounded bg-indigo-600 px-3 py-1 text-white disabled:opacity-50"
             disabled={busy || !answer.trim()}
-            onClick={() => onAnswer(battle.id, answer.trim())}
+            onClick={() => onAnswer(battle.id, answer.trim(), spoken?.text === answer.trim() ? spoken.how : undefined)}
           >
             Answer
           </button>
@@ -93,6 +96,7 @@ export default function PromoBattlePanel({ worldId, speakers, dayKey }: {
   const [speakerId, setSpeakerId] = useState('');
   const [rivalId, setRivalId] = useState('');
   const [content, setContent] = useState('');
+  const [spoken, setSpoken] = useState<{ text: string; how: SpokenDelivery } | null>(null);
   const id = useId();
 
   const battlesQuery = useQuery({
@@ -126,6 +130,7 @@ export default function PromoBattlePanel({ worldId, speakers, dayKey }: {
     try {
       await api.startPromoBattle(worldId, {
         challenger_wrestler_id: speaker, opponent_wrestler_id: rivalId, content: content.trim(),
+        spoken: spoken?.text === content.trim() ? spoken.how : undefined,  // edit the words and it counts as written
       });
       setContent('');
       setError('');
@@ -137,10 +142,10 @@ export default function PromoBattlePanel({ worldId, speakers, dayKey }: {
     }
   }
 
-  async function answer(battleId: string, text: string) {
+  async function answer(battleId: string, text: string, how?: SpokenDelivery) {
     setBusy(true);
     try {
-      await api.answerPromoBattle(worldId, battleId, text);
+      await api.answerPromoBattle(worldId, battleId, text, how);
       setError('');
       await battlesQuery.refetch();
     } catch (err) {
@@ -186,6 +191,7 @@ export default function PromoBattlePanel({ worldId, speakers, dayKey }: {
               value={content}
               onChange={e => setContent(e.target.value)}
             />
+            <SpeakPromo onHeard={(text, how) => { setContent(text.slice(0, MAX_CHARS)); setSpoken({ text, how }); }} />
             <p className="text-xs text-gray-500">{words} words. Around 40 to 220 lands best.</p>
           </div>
           <div className="sm:col-span-2">

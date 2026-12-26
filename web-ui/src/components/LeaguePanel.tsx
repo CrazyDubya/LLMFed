@@ -13,7 +13,7 @@ interface LeaguePanelProps {
   dayKey?: string;
 }
 
-type Draft = { cap: string; min: string; max: string; deadline: string; veto: boolean; on: boolean };
+type Draft = { cap: string; min: string; max: string; deadline: string; veto: boolean; sealed: boolean; rookies: boolean; on: boolean };
 
 function draftOf(rules: LeagueRules): Draft {
   return {
@@ -22,6 +22,8 @@ function draftOf(rules: LeagueRules): Draft {
     max: String(rules.roster_max),
     deadline: rules.deadline ?? '',
     veto: rules.host_veto,
+    sealed: rules.sealed_bids ?? true,
+    rookies: rules.rookie_draft ?? true,
     on: rules.on,
   };
 }
@@ -72,6 +74,8 @@ export default function LeaguePanel({ worldId, dayKey }: LeaguePanelProps) {
       roster_max: Number(editing.max),
       deadline: editing.deadline.trim() || null,
       host_veto: editing.veto,
+      sealed_bids: editing.sealed,
+      rookie_draft: editing.rookies,
     });
     queryClient.setQueryData(queryKey, view);
     setEditing(null);
@@ -116,6 +120,14 @@ export default function LeaguePanel({ worldId, dayKey }: LeaguePanelProps) {
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={editing.veto} onChange={e => setEditing({ ...editing, veto: e.target.checked })} />
             I can veto trades and loans between other promoters
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={editing.sealed} onChange={e => setEditing({ ...editing, sealed: e.target.checked })} />
+            Stars out of contract go to a sealed-bid night
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={editing.rookies} onChange={e => setEditing({ ...editing, rookies: e.target.checked })} />
+            A rookie draft each January
           </label>
           <div className="flex gap-2 pt-1">
             <Button size="sm" onClick={save} disabled={busy === 'save'}>Save rules</Button>

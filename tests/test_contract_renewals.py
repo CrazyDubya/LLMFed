@@ -184,6 +184,16 @@ def test_talks_open_only_inside_the_window_and_once(db):
     assert db.query(ContractRenewalDB).count() == 1
 
 
+def test_someone_who_left_in_the_middle_of_talks_does_not_stop_everyone_elses(db):
+    _world(db)
+    gone, stays = _wrestler(db, "gone", popularity=70), _wrestler(db, "stays", popularity=70)
+    _run(db)
+    gone.status = "terminated"
+    _run(db, LAST_WEEK)
+    assert _row(db, "gone").status == "lapsed"
+    assert _row(db, "stays").status == "signed" and stays.end_date > "2026-05-01"
+
+
 def test_open_ended_contracts_never_open_talks(db):
     _world(db)
     _wrestler(db, "forever", ends=None)

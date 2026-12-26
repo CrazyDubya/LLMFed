@@ -68,5 +68,5 @@ it('lets you answer a battle aimed at your wrestler', async () => {
   const box = await screen.findByLabelText('Your answer for Ai Star');
   fireEvent.change(box, { target: { value: 'Big words, Danny.' } });
   fireEvent.click(screen.getByText('Answer'));
-  await waitFor(() => expect(answer).toHaveBeenCalledWith('w', 'b2', 'Big words, Danny.'));
+  await waitFor(() => expect(answer).toHaveBeenCalledWith('w', 'b2', 'Big words, Danny.', undefined));
 });

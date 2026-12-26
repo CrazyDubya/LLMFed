@@ -34,7 +34,7 @@ const data: FederationDeals = {
   waiting_on_you: 1,
 };
 
-it('shows nothing in a world without another human promoter', async () => {
+it('shows nothing in a world without another promotion', async () => {
   const load = vi.spyOn(api, 'getFederationDeals').mockResolvedValue({ ...data, partners: [], deals: [] });
   const { container } = renderWithQuery(<DealsPanel federationId="home" />);
   await waitFor(() => expect(load).toHaveBeenCalled());
@@ -138,4 +138,22 @@ it('invites another promoter to co-promote one of your shows', async () => {
     kind: 'supershow', partner_federation_id: 'away',
     supershow: { show_id: 'big', guest_share: 45, segments_each: 4 },
   }));
+});
+
+it('shows an AI promotion\'s answer and keeps your picks when they say no', async () => {
+  const ai = { ...data, partners: [{ ...data.partners[0], is_ai: true }], deals: [] };
+  vi.spyOn(api, 'getFederationDeals').mockResolvedValue(ai);
+  const send = vi.spyOn(api, 'proposeDeal').mockResolvedValue({
+    ...loan, status: 'declined', you_proposed: true, with_ai: true, outcome: 'You\'re not serious.',
+  });
+  renderWithQuery(<DealsPanel federationId="home" />);
+  expect(await screen.findByRole('option', { name: 'AWAY (AI)' })).toBeDefined();
+  fireEvent.change(screen.getByLabelText('Wrestler'), { target: { value: 'ace' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send offer' }));
+  await waitFor(() => expect(screen.getByRole('status').textContent).toBe('AWAY: You\'re not serious.'));
+  expect((screen.getByLabelText('Wrestler') as HTMLSelectElement).value).toBe('ace');
+  send.mockResolvedValue({ ...loan, with_ai: true, said: 'Here\'s what it costs.' });
+  fireEvent.click(screen.getByRole('button', { name: 'Send offer' }));
+  await waitFor(() => expect(screen.getByRole('status').textContent)
+    .toBe('AWAY made you a counter-offer: "Here\'s what it costs."'));
 });
