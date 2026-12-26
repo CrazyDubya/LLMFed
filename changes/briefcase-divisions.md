@@ -1,0 +1,1 @@
+- **A briefcase for each division:** the men and the women each have their own briefcase, won once a year and cashed in on their own champion. AI promotions run one ladder match for each on different PPVs, and with two out you choose which holder cashes in.

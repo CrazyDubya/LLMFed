@@ -6,19 +6,26 @@ the host's promotion, and a goal to reach before a deadline. The world's
 ticker checks the goal every day; the result stays in the world's config.
 
 A scenario is played by the world's first promoter (the host's promotion).
+
+A host can also write their own (``CustomScenario``): the start, one of the same
+goals and a deadline. The setup screen saves it as a small file to share. A file
+is only data: every field is checked here, and the goal line is written by the
+game so it always says what is really being measured.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 from sqlalchemy.orm import Session
 
 from models.game_models import ContractDB, GameFederationDB, GameWrestlerDB, PlayerDB, WorldDB
+from models.scenario_schemas import CustomScenario
 
 CONFIG_KEY = "scenario"
+CAMPAIGN_ID = "campaign"  # five chapters in a row (game_service.campaign_service)
 ACTIVE, WON, LOST = "active", "won", "lost"
 
 
@@ -78,15 +85,49 @@ SCENARIOS: List[Scenario] = [
 _BY_ID = {s.id: s for s in SCENARIOS}
 
 
+CUSTOM_ID = "custom"
+
+
+def goal_line(kind: str, target: float) -> str:
+    if kind == "budget":
+        return f"Have ${target:,.0f} in the bank"
+    if kind == "prestige":
+        return f"Reach {target:.0f} prestige"
+    if kind == "prestige_rank":
+        return "Be the most prestigious promotion" if target <= 1 else f"Be in the top {target:.0f} for prestige"
+    if kind == "fans_multiple":
+        return f"Grow your fan base to {target:g} times its size"
+    return f"Have a wrestler on your roster reach {target:.0f} popularity"
+
+
+def from_custom(data: Mapping[str, Any]) -> Scenario:
+    """A host's own scenario, checked, with a goal line written by the game."""
+    own = CustomScenario.model_validate(data)
+    goal = goal_line(own.kind, own.target) + (" without going broke" if own.bankrupt_loses else "")
+    return Scenario(
+        id=CUSTOM_ID, title=own.title, pitch=own.pitch, premise=own.premise, weeks=own.weeks, kind=own.kind,
+        target=own.target, goal=goal, start_budget=own.start_budget, start_prestige=own.start_prestige,
+        bankrupt_loses=own.bankrupt_loses,
+    )
+
+
 def get(scenario_id: Optional[str]) -> Optional[Scenario]:
+    if scenario_id == CAMPAIGN_ID:
+        from game_service.campaign_service import CHAPTERS
+        return CHAPTERS[0]
     return _BY_ID.get(scenario_id or "")
 
 
 def catalog() -> List[Dict[str, Any]]:
+    from game_service.campaign_service import CHAPTERS
+    campaign = replace(
+        CHAPTERS[0], title="The long climb: a campaign",
+        pitch="Five chapters, from a bingo hall to the top. Your name and your most loyal wrestlers come with you.")
     return [{
         "id": s.id, "title": s.title, "pitch": s.pitch, "goal": s.goal, "weeks": s.weeks,
         "start_budget": s.start_budget, "start_prestige": s.start_prestige,
-    } for s in SCENARIOS]
+        "chapters": len(CHAPTERS) if s.id == CAMPAIGN_ID else 1,
+    } for s in [*SCENARIOS, campaign]]
 
 
 def _state(world: WorldDB) -> Optional[Dict[str, Any]]:
@@ -111,6 +152,8 @@ def start(world: WorldDB, scenario: Scenario) -> None:
         "target": scenario.target, "start_date": world.current_game_date,
         "deadline": _plus_weeks(world.current_game_date, scenario.weeks),
         "federation_id": None, "baseline": None, "status": ACTIVE, "finished_on": None, "result": None,
+        "pitch": scenario.pitch, "bankrupt_loses": scenario.bankrupt_loses,
+        "start_budget": scenario.start_budget, "start_prestige": scenario.start_prestige,
     })
 
 
@@ -119,17 +162,20 @@ def attach_player(db: Session, world: WorldDB, player: PlayerDB) -> None:
     state = _state(world)
     if not state or state.get("federation_id"):
         return
-    scenario = get(state.get("id"))
-    if scenario is None:
+    known = get(state.get("id"))  # worlds made before the start was saved with the scenario
+    budget = state.get("start_budget", known.start_budget if known else None)
+    prestige = state.get("start_prestige", known.start_prestige if known else None)
+    kind = state.get("kind", known.kind if known else None)
+    if budget is None or prestige is None or kind is None:
         return
     if player.player_type != "promoter" or not player.federation_id:
         raise ValueError("Scenarios are played as a promoter")
     fed = db.get(GameFederationDB, player.federation_id)
-    fed.budget = scenario.start_budget
-    fed.prestige = scenario.start_prestige
+    fed.budget = float(budget)
+    fed.prestige = int(prestige)
     db.flush()
     state["federation_id"] = fed.id
-    state["baseline"] = _value(db, world, fed, scenario.kind)
+    state["baseline"] = _value(db, world, fed, kind)
     _save(world, state)
 
 
@@ -205,7 +251,7 @@ def progress(db: Session, world: WorldDB) -> Optional[Dict[str, Any]]:
                         - datetime.strptime(today, "%Y-%m-%d")).days)
     return {
         **state,
-        "pitch": scenario.pitch if scenario else None,
+        "pitch": state.get("pitch") or (scenario.pitch if scenario else None),
         "federation_name": fed.name if fed is not None else None,
         "current": current,
         "fraction": round(_fraction(state, current), 3) if current is not None else 0.0,
@@ -222,11 +268,12 @@ def check(db: Session, world: WorldDB, today: str) -> Optional[str]:
     if fed is None:
         return None
     scenario = get(state.get("id"))
+    broke_loses = state.get("bankrupt_loses", scenario.bankrupt_loses if scenario else False)
     current = _value(db, world, fed, state["kind"])
     if _met(state, current):
         state.update(status=WON, finished_on=today,
                      result=f"{fed.name} did it: {state['goal'].lower()} by {today}.")
-    elif scenario is not None and scenario.bankrupt_loses and (fed.budget or 0) < 0:
+    elif broke_loses and (fed.budget or 0) < 0:
         state.update(status=LOST, finished_on=today, result=f"{fed.name} went broke on {today}.")
     elif today >= state["deadline"]:
         state.update(status=LOST, finished_on=today,

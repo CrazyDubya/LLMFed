@@ -6,9 +6,10 @@ against the champion right after the champion's match on a card: mid-show on a
 live night it runs next, and on a card that hasn't run it slots in behind the
 champion's match. The champion has just wrestled, so the holder usually wins.
 
-- A promotion holds one briefcase at a time, and contests at most one a year.
+- The men and the women each have a briefcase: one out at a time, won at most
+  once a year. A ladder match that mixes them counts for both.
 - AI promotions put a briefcase ladder match on their first ordinary PPV of
-  the year, and their holders pick the moment themselves: after the champion
+  the year, and the other division's on the next one with enough wrestlers, and their holders pick the moment themselves: after the champion
   has a hard night, or before the year runs out.
 - A player's holder cashes in only when the player says so.
 - A briefcase that runs out unused, or whose holder leaves the promotion, is
@@ -22,10 +23,11 @@ from __future__ import annotations
 
 import random
 from datetime import date, timedelta
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, Iterable, List, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service.divisions import FEMALE, MALE, MEN, OPEN as BOTH, WOMEN, gender_of
 from models.game_models import (
     BriefcaseDB, ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB,
     MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB, WorldDB,
@@ -44,6 +46,7 @@ HOLDER_WIN_CHANCE = 0.75
 CASH_IN_MINUTES = 4
 
 OPEN = ("held", "pending")
+LABELS = {MEN: "men's briefcase", WOMEN: "women's briefcase", BOTH: "briefcase"}
 
 
 class BriefcaseError(ValueError):
@@ -68,42 +71,82 @@ def is_cash_in(match: Optional[MatchDB]) -> bool:
     return bool(match is not None and (match.stipulation or "").strip().lower() == CASH_IN_STIPULATION.lower())
 
 
-def active(db: Session, federation_id: str) -> Optional[BriefcaseDB]:
+def division_for(wrestlers: Iterable) -> str:
+    """Whose briefcase a ladder match with these wrestlers is for."""
+    sides = {gender_of(w) for w in wrestlers} & {MALE, FEMALE}
+    if len(sides) != 1:
+        return BOTH
+    return MEN if MALE in sides else WOMEN
+
+
+def division_of(db: Session, case: BriefcaseDB) -> str:
+    """The case's division; one won before cases had a division goes by its holder."""
+    if case.division:
+        return str(case.division)
+    holder = db.get(GameWrestlerDB, case.holder_id)
+    return division_for([holder] if holder is not None else [])
+
+
+def _clash(one: str, other: str) -> bool:
+    return one == other or BOTH in (one, other)
+
+
+def all_active(db: Session, federation_id: str) -> List[BriefcaseDB]:
     return db.query(BriefcaseDB).filter(
         BriefcaseDB.federation_id == federation_id, BriefcaseDB.status.in_(OPEN),
-    ).order_by(BriefcaseDB.won_on.desc(), BriefcaseDB.id).first()
+    ).order_by(BriefcaseDB.won_on.desc(), BriefcaseDB.id).all()
 
 
-def _won_this_year(db: Session, federation_id: str, today: str) -> bool:
-    year = str(today)[:4]
-    return db.query(BriefcaseDB.id).filter(
-        BriefcaseDB.federation_id == federation_id, BriefcaseDB.won_on.like(f"{year}-%"),
-    ).first() is not None
+def active(db: Session, federation_id: str, division: Optional[str] = None) -> Optional[BriefcaseDB]:
+    """The briefcase that is out, in one division or in any."""
+    return next((c for c in all_active(db, federation_id)
+                 if division is None or _clash(division, division_of(db, c))), None)
 
 
-def _briefcase_match_booked(db: Session, federation_id: str, exclude_match_id: Optional[str] = None) -> bool:
-    rows = db.query(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(
+def _won_this_year(db: Session, federation_id: str, today: str, division: str) -> bool:
+    won = db.query(BriefcaseDB).filter(
+        BriefcaseDB.federation_id == federation_id, BriefcaseDB.won_on.like(f"{str(today)[:4]}-%"),
+    ).all()
+    return any(_clash(division, division_of(db, c)) for c in won)
+
+
+def _match_division(db: Session, match_id: str) -> str:
+    return division_for(db.query(GameWrestlerDB).join(
+        MatchParticipantDB, MatchParticipantDB.wrestler_id == GameWrestlerDB.id,
+    ).filter(MatchParticipantDB.match_id == match_id, MatchParticipantDB.role == "competitor").all())
+
+
+def _briefcase_match_booked(
+    db: Session, federation_id: str, division: str, exclude_match_id: Optional[str] = None,
+) -> bool:
+    query = db.query(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(
         ShowDB, ShowDB.id == ShowSegmentDB.show_id,
     ).filter(
         ShowDB.federation_id == federation_id, ShowDB.is_completed.is_(False), ShowDB.is_canceled.is_(False),
         MatchDB.match_type == "ladder", MatchDB.is_completed.is_(False),
-    ).all()
-    return any(is_briefcase_match(m) and m.id != exclude_match_id for m in rows)
+    )
+    if exclude_match_id is not None:
+        query = query.filter(MatchDB.id != exclude_match_id)
+    rows = query.all()
+    return any(is_briefcase_match(m) and _clash(division, _match_division(db, m.id)) for m in rows)
 
 
-def can_contest(db: Session, federation_id: str, today: str, exclude_match_id: Optional[str] = None) -> Optional[str]:
-    """Why this promotion can't put a briefcase on the line now, or None if it can."""
-    if active(db, federation_id) is not None:
-        return "Your promotion already has a briefcase out; it has to be cashed in or run out first"
-    if _won_this_year(db, federation_id, today):
-        return "A briefcase has already been won this year"
-    if _briefcase_match_booked(db, federation_id, exclude_match_id=exclude_match_id):
-        return "A briefcase match is already booked"
+def can_contest(
+    db: Session, federation_id: str, today: str, division: str, exclude_match_id: Optional[str] = None,
+) -> Optional[str]:
+    """Why this promotion can't put a division's briefcase on the line now, or None if it can."""
+    label = LABELS[division]
+    if active(db, federation_id, division) is not None:
+        return f"The {label} is already out; it has to be cashed in or run out first"
+    if _won_this_year(db, federation_id, today, division):
+        return f"The {label} has already been won this year"
+    if _briefcase_match_booked(db, federation_id, division, exclude_match_id=exclude_match_id):
+        return f"A match for the {label} is already booked"
     return None
 
 
 def check_booking(db: Session, show: ShowDB, match_type: str, stipulation: Optional[str],
-                  wrestler_count: int, is_title_match: bool,
+                  wrestlers: List[GameWrestlerDB], is_title_match: bool,
                   exclude_match_id: Optional[str] = None) -> None:
     """Raise ValueError when a booked match would put a briefcase on the line it can't."""
     text = (stipulation or "").strip().lower()
@@ -115,12 +158,12 @@ def check_booking(db: Session, show: ShowDB, match_type: str, stipulation: Optio
         raise ValueError("A briefcase goes on the line in a ladder match")
     if is_title_match:
         raise ValueError("A briefcase ladder match can't also be a title match")
-    if wrestler_count < MIN_LADDER_SIZE:
+    if len(wrestlers) < MIN_LADDER_SIZE:
         raise ValueError(f"A briefcase ladder match needs at least {MIN_LADDER_SIZE} wrestlers")
     world = db.get(WorldDB, show.world_id)
     reason = can_contest(
         db, show.federation_id, show.game_date or (world.current_game_date if world else ""),
-        exclude_match_id=exclude_match_id,
+        division_for(wrestlers), exclude_match_id=exclude_match_id,
     )
     if reason:
         raise ValueError(reason)
@@ -145,20 +188,22 @@ def award(db: Session, match: MatchDB, show: ShowDB, log_event: Callable) -> Opt
     """Give the winner of a completed briefcase ladder match the briefcase."""
     if not is_briefcase_match(match) or not match.is_completed or not match.winner_id:
         return None
-    if active(db, show.federation_id) is not None:
+    division = _match_division(db, match.id)
+    if active(db, show.federation_id, division) is not None:
         return None
     winner = db.get(GameWrestlerDB, match.winner_id)
     case = BriefcaseDB(
         world_id=show.world_id, federation_id=show.federation_id, holder_id=match.winner_id,
         won_match_id=match.id, won_on=str(show.game_date),
         expires_on=(_d(show.game_date) + timedelta(days=HOLD_DAYS)).isoformat(), status="held",
+        division=division,
     )
     db.add(case)
     db.flush()
     title = _target_title(db, case)
     case.championship_id = title.id if title else None
     name = winner.name if winner else "The winner"
-    line = f"{name} won the briefcase at {show.name}" + (
+    line = f"{name} won the {LABELS[division]} at {show.name}" + (
         f" and can cash in for the {title.name} any time in the next year" if title else "")
     log_event("briefcase_won", line, [match.winner_id], importance=8)
     return case
@@ -287,12 +332,15 @@ def ai_after_match(db: Session, world: WorldDB, show: ShowDB, match: MatchDB,
     """
     if not match.is_completed or is_cash_in(match):
         return False
-    case = active(db, show.federation_id)
-    if case is None or case.status != "held":
-        return False
     fed = db.get(GameFederationDB, show.federation_id)
     if fed is None or not fed.is_npc:
         return False
+    return any(_ai_cash_in(db, world, show, match, seg, case, log_event)
+               for case in all_active(db, fed.id) if case.status == "held")
+
+
+def _ai_cash_in(db: Session, world: WorldDB, show: ShowDB, match: MatchDB, seg: ShowSegmentDB,
+                case: BriefcaseDB, log_event: Callable) -> bool:
     champ = _target_title(db, case)
     if _available(db, case, champ) or str(show.game_date) > case.expires_on:
         return False
@@ -369,11 +417,18 @@ def weekly(db: Session, world: WorldDB, notify: Optional[Callable[[str, List[str
             notify(line, [case.federation_id])
 
 
-def npc_should_contest(db: Session, show: ShowDB, fed: GameFederationDB, is_crown_jewel: bool) -> bool:
-    """An AI promotion's first ordinary PPV of the year puts a briefcase on the line."""
-    if not fed.is_npc or is_crown_jewel or show.show_type != "ppv":
-        return False
-    return can_contest(db, fed.id, str(show.game_date)) is None
+def npc_ladder(db: Session, show: ShowDB, fed: GameFederationDB, wrestlers: List[GameWrestlerDB]) -> List[GameWrestlerDB]:
+    """Who an AI promotion puts in this PPV's briefcase ladder match, or nobody.
+
+    One division a night, the one with more wrestlers free first.
+    """
+    if not fed.is_npc or show.show_type != "ppv":
+        return []
+    groups = {division: [w for w in wrestlers if division_for([w]) in (division, BOTH)] for division in (MEN, WOMEN)}
+    for division in sorted(groups, key=lambda d: -len(groups[d])):
+        if len(groups[division]) > MIN_LADDER_SIZE and can_contest(db, fed.id, str(show.game_date), division) is None:
+            return groups[division][:NPC_LADDER_SIZE]
+    return []
 
 
 def serialize(db: Session, case: BriefcaseDB, today: str) -> Dict:
@@ -382,7 +437,7 @@ def serialize(db: Session, case: BriefcaseDB, today: str) -> Dict:
         db.get(ChampionshipDB, case.championship_id) if case.championship_id else None)
     champion = db.get(GameWrestlerDB, champ.current_holder_id) if champ is not None and champ.current_holder_id else None
     return {
-        "id": case.id, "status": case.status, "holder_id": case.holder_id,
+        "id": case.id, "status": case.status, "division": division_of(db, case), "holder_id": case.holder_id,
         "holder_name": holder.name if holder else None,
         "championship_id": champ.id if champ else None, "championship_name": champ.name if champ else None,
         "champion_id": champion.id if champion else None, "champion_name": champion.name if champion else None,
@@ -393,14 +448,13 @@ def serialize(db: Session, case: BriefcaseDB, today: str) -> Dict:
 
 
 def for_federation(db: Session, federation_id: str, today: str) -> Dict:
-    current = active(db, federation_id)
+    blocked = {division: can_contest(db, federation_id, today, division) for division in (MEN, WOMEN)}
     past = db.query(BriefcaseDB).filter(
         BriefcaseDB.federation_id == federation_id, BriefcaseDB.status.notin_(OPEN),
     ).order_by(BriefcaseDB.won_on.desc(), BriefcaseDB.id).limit(5).all()
     return {
-        "briefcase": serialize(db, current, today) if current else None,
-        "can_contest": can_contest(db, federation_id, today) is None,
-        "contest_blocked_by": can_contest(db, federation_id, today),
+        "briefcases": [serialize(db, c, today) for c in all_active(db, federation_id)],
+        "divisions": [{"division": d, "can_contest": why is None, "blocked_by": why} for d, why in blocked.items()],
         "history": [serialize(db, c, today) for c in past],
     }
 

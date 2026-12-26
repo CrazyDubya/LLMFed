@@ -18,7 +18,7 @@ from game_service import llm_policy, llm_tape
 from game_service.ticker_query_helpers import get_active_gimmick
 from game_service.character_prompts import (
     FALLBACK_DECISIONS, FALLBACK_REACTIONS,
-    BOOKER_SYSTEM, MATCH_NARRATOR_SYSTEM,
+    BOOKER_SYSTEM,
     build_character_system_prompt, build_decide_prompt,
     _build_character_system_prompt,
     build_speak_prompt,
@@ -26,7 +26,6 @@ from game_service.character_prompts import (
     build_social_media_prompt,
     build_booker_storyline_prompt,
     build_booker_finish_prompt,
-    build_match_narrative_prompt,
 )
 
 logger = logging.getLogger(__name__)
@@ -374,35 +373,6 @@ def booker_decide_finish(db: Session, federation_id: str,
 
     parsed["decided_by"] = "llm"
     return parsed
-
-
-# -- Match narrative ----------------------------------------------------------
-
-def generate_match_narrative(winner_name: str, loser_name: str,
-                             finish_type: str, finish_description: str,
-                             rating: float, key_spots: List[str],
-                             stipulation: str = "",
-                             is_title_match: bool = False,
-                             pronoun_note: str = "") -> str:
-    """Generate an evocative match summary using the LLM.
-
-    Falls back to spot-based narrative when LLM is off.
-    """
-    # Template fallback: stitch key spots
-    fallback = " ".join(key_spots[-5:]) if key_spots else (
-        f"{winner_name} defeated {loser_name} via {finish_type}."
-    )
-
-    if not llm_policy.allowed("match_narrative"):
-        return fallback
-
-    user_prompt = build_match_narrative_prompt(
-        winner_name, loser_name, finish_type, finish_description,
-        rating, key_spots, stipulation, is_title_match, pronoun_note,
-    )
-
-    return _llm_call(MATCH_NARRATOR_SYSTEM, user_prompt, fallback, max_tokens=120,
-                     feature="match_narrative")
 
 
 # -- Character agency tick ----------------------------------------------------
