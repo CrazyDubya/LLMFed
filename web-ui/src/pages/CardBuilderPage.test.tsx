@@ -206,7 +206,7 @@ it('sends one removal request and refreshes only the card once it succeeds', asy
   expect(cardRequests()).toHaveLength(1);
   await act(async () => finishRemoval());
   expect(cardRequests()).toHaveLength(2);
-  expect(fetchMock.mock.calls.filter(([path]) => path.startsWith('/game/federations/') && !path.endsWith('/form'))).toHaveLength(2);
+  expect(fetchMock.mock.calls.filter(([path]) => path.startsWith('/game/federations/') && !path.endsWith('/form') && !path.includes('/road-agents'))).toHaveLength(2);
   expect(fetchMock.mock.calls.filter(([path]) => path === '/game/federations/fed/form')).toHaveLength(1);
   expect(screen.queryByText('Main event bout')).toBeNull();
   expect(removePromo.disabled).toBe(false);

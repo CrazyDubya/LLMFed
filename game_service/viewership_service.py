@@ -7,7 +7,9 @@ wrestler popularity, card quality, rivalries, and momentum.
 """
 
 import logging
+import math
 import random
+import zlib
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import List, Tuple
@@ -25,6 +27,7 @@ from models.game_models import (
     ChampionshipDB,
     WrestlerRelationshipDB,
 )
+from models.ids import stable_key
 
 logger = logging.getLogger(__name__)
 
@@ -298,7 +301,11 @@ def calculate_attendance(
 
 ATTENDANCE_NOISE = 0.05
 TV_RATING_NOISE = 0.1
-PPV_BUYS_NOISE = 5000
+PPV_BUYS_NOISE = 0.15  # as a share of the buys expected
+PPV_FEWEST = 200
+# Buys grow with the square of prestige: a local promotion sells hundreds, the biggest sells about 15,000.
+PPV_BUYS_PER_PRESTIGE_SQUARED = 1.2
+TICKET_BASE, TICKET_PRESTIGE = 12.0, 28.0  # the cheapest seat, and what a full 100 prestige adds
 
 
 def attendance_for(
@@ -344,8 +351,12 @@ def attendance_for(
     from game_service import saturation_service
     saturated = saturation_service.fill_change(db, show, fed)
 
+    # Festival week: a travelling crowd, split between everyone in town.
+    from game_service import festival_service
+    festival = festival_service.fill_change(db, show) or 0.0
+
     fill_rate = (base_fill + card_bonus + momentum_bonus + event_bonus + regional_bonus + noise + levers["fill"]
-                 + remembered + saturated)
+                 + remembered + saturated + festival)
     # The business cycle: booms fill buildings, slumps empty them.
     from game_service import business_cycle_service
     from models.game_models import WorldDB
@@ -358,7 +369,7 @@ def attendance_for(
     attendance = int(capacity * fill_rate)
 
     # Ticket pricing
-    base_ticket = 15.0 + (fed.prestige / 100.0) * 60.0
+    base_ticket = TICKET_BASE + (fed.prestige / 100.0) * TICKET_PRESTIGE
     demand_multiplier = 0.8 + fill_rate * 0.4
     ppv_premium = 1.5 if show.show_type == "ppv" else 1.0
     house_discount = house_shows.TICKET_FACTOR if house else 1.0
@@ -381,13 +392,12 @@ def calculate_ppv_buys(
     """Estimate PPV buy count based on brand strength, card quality, momentum,
     and main-event rivalry heat."""
     buys = ppv_buys_before_noise(db, show, fed, card_draw)
-    buys += random.randint(-PPV_BUYS_NOISE, PPV_BUYS_NOISE)
-    return max(1000, buys)
+    return max(PPV_FEWEST, round(buys * (1 + random.uniform(-PPV_BUYS_NOISE, PPV_BUYS_NOISE))))
 
 
 def ppv_buys_before_noise(db: Session, show: ShowDB, fed: GameFederationDB, card_draw: float) -> int:
-    """PPV buys before the random swing of up to 5,000 either way."""
-    base = fed.prestige * 1500
+    """PPV buys before the random swing of up to 15% either way."""
+    base = PPV_BUYS_PER_PRESTIGE_SQUARED * (fed.prestige or 0) ** 2
     card_mult = 0.5 + (card_draw / 100.0) * 1.0
     momentum_mult = 0.7 + (fed.momentum / 100.0) * 0.6
 
@@ -441,6 +451,19 @@ def ppv_buys_before_noise(db: Session, show: ShowDB, fed: GameFederationDB, card
 # 6. Post-show federation fanbase update
 # ---------------------------------------------------------------------------
 
+def whole_points(delta: float, show: ShowDB) -> int:
+    """Prestige is a whole number, so half a point counts on every other show.
+
+    Rounding used to send a half to the nearest even number, which gave a
+    promotion on 51 the point and one on 50 nothing, every time. Which shows
+    count comes from the show itself, so a replay gives the same answer.
+    """
+    whole = math.floor(delta)
+    if delta == whole:
+        return whole
+    return whole + zlib.crc32(f"{stable_key(show.id)}:{show.game_date}".encode()) % 2
+
+
 def update_federation_fanbase(db: Session, fed: GameFederationDB, show: ShowDB) -> None:
     """Adjust federation prestige based on show performance.
 
@@ -448,9 +471,13 @@ def update_federation_fanbase(db: Session, fed: GameFederationDB, show: ShowDB) 
     """
     prestige_delta = 0.0
     capacity = show.capacity or 1
+    # The bigger the name, the more people expect: a great night for a small promotion is an ordinary one for the biggest.
+    standing = fed.prestige or 0
+    great = 4.0 + max(0, standing - 75) / 50  # 4.5 stars at 100
+    poor = 2.0 + max(0, standing - 60) / 40  # 3 stars at 100
 
     # Great show with strong attendance
-    if (show.overall_rating or 0) >= 4.0 and (show.attendance or 0) > capacity * 0.8:
+    if (show.overall_rating or 0) >= great and (show.attendance or 0) > capacity * 0.8:
         prestige_delta += 1
         logger.info(
             "Fed %s gains +1 prestige: strong show (%.1f stars, %d/%d attendance)",
@@ -461,7 +488,7 @@ def update_federation_fanbase(db: Session, fed: GameFederationDB, show: ShowDB) 
         )
 
     # Poor show
-    if (show.overall_rating or 0) < 2.0:
+    if (show.overall_rating or 0) < poor:
         prestige_delta -= 1
         logger.info(
             "Fed %s loses -1 prestige: weak show (%.1f stars)",
@@ -485,7 +512,7 @@ def update_federation_fanbase(db: Session, fed: GameFederationDB, show: ShowDB) 
         )
         if recent_shows:
             avg_tv = sum(s.tv_rating for s in recent_shows) / len(recent_shows)
-            if show.tv_rating > avg_tv:
+            if show.tv_rating > avg_tv and standing < 85:
                 prestige_delta += 0.5
                 logger.info(
                     "Fed %s gains +0.5 prestige: TV rating %.2f above avg %.2f",
@@ -495,7 +522,7 @@ def update_federation_fanbase(db: Session, fed: GameFederationDB, show: ShowDB) 
                 )
 
     if prestige_delta != 0:
-        new_prestige = int(round(max(1, min(100, fed.prestige + prestige_delta))))
+        new_prestige = int(max(1, min(100, fed.prestige + whole_points(prestige_delta, show))))
         if new_prestige != fed.prestige:
             logger.info(
                 "Fed %s prestige: %d -> %d",
