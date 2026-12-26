@@ -19,7 +19,7 @@ import random
 from collections import deque
 from typing import Dict, List
 
-from core_engine import match_rules, referees
+from core_engine import match_rules
 from core_engine.match_constants import (
     FINISHER_DAMAGE, FINISHER_MOMENTUM_THRESHOLD, MULTI_NEAR_FALL_CHANCE, UPSET_CHANCE,
 )
@@ -65,11 +65,6 @@ def _forced_finish(sim, winner: MatchParticipantState, loser: MatchParticipantSt
     )
 
 
-def _length(sim, extra_min: int, extra_max: int, floor: int) -> int:
-    low, high = sim.MATCH_LENGTH.get(sim.card_position, (10, 20))
-    return max(random.randint(low + extra_min, high + extra_max), floor)
-
-
 # -- War Games ---------------------------------------------------------------------------------
 
 def _sides(participants: List[MatchParticipantState]) -> Dict[int, List[MatchParticipantState]]:
@@ -108,11 +103,10 @@ def war_games(sim, participants: List[MatchParticipantState]) -> MatchResult:
         f"{in_ring[0].name} and {in_ring[1].name} start it off inside the double cage. "
         f"{names[advantage]} won the advantage.")))
     interval = match_rules.ENTRY_INTERVAL
-    target = _length(sim, 6, 10, interval * len(queue) + 6)
     next_entry = interval
 
-    while sim.tick < target + 15:
-        sim.tick += 1
+    def on_tick_start():
+        nonlocal next_entry
         if queue and sim.tick >= next_entry:
             entrant = queue.popleft()
             in_ring.append(entrant)
@@ -125,34 +119,34 @@ def war_games(sim, participants: List[MatchParticipantState]) -> MatchResult:
                 text += " Everyone is in. Now it can end."
             sim.spots.append(_entry_spot(sim, entrant, text))
             next_entry += interval
+
+    def select_pair():
         attacker = random.choice(in_ring)
         defender = random.choice([p for p in in_ring if p.team != attacker.team])
-        _exchange(sim, attacker, defender)
-        if queue:
-            continue  # nobody can win until everyone is in
-        if sim.tick > target * 0.6 and random.random() < referees.scaled(MULTI_NEAR_FALL_CHANCE, sim._ref["near_fall"]):
-            near_fall = sim._near_fall(attacker, defender)
-            if near_fall:
-                sim.spots.append(near_fall)
-        if sim.tick >= target - 3:
-            finish = sim._attempt_finish(attacker, defender)
-            if finish:
-                sim.spots.append(finish)
-                result = sim._build_result(finish, attacker, defender, participants)
-                result.order = {"kind": "war_games", "advantage": advantage, "entries": entries}
-                return result
+        return attacker, defender
 
-    # Time's up and still going: the booked side (or the fresher one) puts it away.
-    planned = next((p for p in participants if p.wrestler_id == sim.planned_winner_id), None)
-    win_side = planned.team if planned is not None else max(
-        (0, 1), key=lambda s: sum(p.health for p in sides[s]) / len(sides[s]))
-    winner = planned or max(sides[win_side], key=lambda p: p.momentum)
-    loser = min(sides[1 - win_side], key=lambda p: p.health)
-    finish = _forced_finish(sim, winner, loser)
-    sim.spots.append(finish)
-    result = sim._build_result(finish, winner, loser, participants)
-    result.order = {"kind": "war_games", "advantage": advantage, "entries": entries}
-    return result
+    def on_finish(result, finish_spot, attacker, defender):
+        result.order = {"kind": "war_games", "advantage": advantage, "entries": entries}
+
+    def fallback():
+        # Time's up and still going: the booked side (or the fresher one) puts it away.
+        planned = next((p for p in participants if p.wrestler_id == sim.planned_winner_id), None)
+        win_side = planned.team if planned is not None else max(
+            (0, 1), key=lambda s: sum(p.health for p in sides[s]) / len(sides[s]))
+        winner = planned or max(sides[win_side], key=lambda p: p.momentum)
+        loser = min(sides[1 - win_side], key=lambda p: p.health)
+        finish = _forced_finish(sim, winner, loser)
+        sim.spots.append(finish)
+        result = sim._build_result(finish, winner, loser, participants)
+        result.order = {"kind": "war_games", "advantage": advantage, "entries": entries}
+        return result
+
+    return sim._run_tick_loop(
+        participants, length_offsets=(6, 10), length_floor=interval * len(queue) + 6, tick_margin=15,
+        interference_mode="none", near_fall_threshold=0.6, near_fall_chance=MULTI_NEAR_FALL_CHANCE,
+        near_fall_before_finish=True, rng=random, on_tick_start=on_tick_start, select_pair=select_pair,
+        post_spot=lambda attacker, defender, target_length: not queue, on_finish=on_finish, fallback=fallback,
+    )
 
 
 # -- Elimination Chamber -------------------------------------------------------------------
@@ -189,14 +183,13 @@ def elimination_chamber(sim, participants: List[MatchParticipantState]) -> Match
         f"{active[0].name} and {active[1].name} start inside the Chamber. "
         f"{len(pods)} more wait in the pods.")))
     interval = match_rules.ENTRY_INTERVAL + 1
-    target = _length(sim, 8, 12, interval * len(pods) + 8)
     next_pod = interval
 
     def order() -> dict:
         return {"kind": "elimination_chamber", "entries": entries, "eliminations": eliminations}
 
-    while sim.tick < target + 25:
-        sim.tick += 1
+    def on_tick_start():
+        nonlocal next_pod
         if pods and (sim.tick >= next_pod or len(active) < 2):
             entrant = pods.popleft()
             active.append(entrant)
@@ -208,42 +201,27 @@ def elimination_chamber(sim, participants: List[MatchParticipantState]) -> Match
                 text += " Every pod is open."
             sim.spots.append(_entry_spot(sim, entrant, text))
             next_pod = sim.tick + interval
-        if len(active) < 2:
-            continue
+        return len(active) >= 2
+
+    def select_pair():
         attacker = random.choice(active)
         defender = random.choice([p for p in active if p is not attacker])
-        _exchange(sim, attacker, defender)
+        return attacker, defender
 
-        final_two = not pods and len(active) == 2
-        if final_two:
-            if sim.tick > target * 0.6 and random.random() < referees.scaled(MULTI_NEAR_FALL_CHANCE, sim._ref["near_fall"]):
-                near_fall = sim._near_fall(attacker, defender)
-                if near_fall:
-                    sim.spots.append(near_fall)
-            if sim.tick >= target - 3:
-                finish = sim._attempt_finish(attacker, defender)
-                if finish:
-                    sim.spots.append(finish)
-                    eliminations.append({"id": defender.wrestler_id, "name": defender.name,
-                                         "by_id": attacker.wrestler_id, "by_name": attacker.name,
-                                         "minute": sim.tick, "how": finish.finish_type})
-                    result = sim._build_result(finish, attacker, defender, participants)
-                    result.elimination_order = [e["id"] for e in eliminations[:-1]]
-                    result.order = order()
-                    return result
-            continue
-
+    def post_spot(attacker, defender, target_length):
+        if not pods and len(active) == 2:
+            return True
         if sim.tick <= 4:
-            continue
+            return False
         chance = ELIMINATION_BASE
         if defender.health < HURT_HEALTH:
             chance += ELIMINATION_HURT
         if attacker.finisher_available:
             chance += ELIMINATION_FINISHER
-        if sim.tick > target:
+        if sim.tick > target_length:
             chance += ELIMINATION_LATE
         if random.random() >= chance or _protected(sim, defender):
-            continue
+            return False
         active.remove(defender)
         left = len(active) + len(pods)
         spot = _elimination_spot(sim, attacker, defender, left)
@@ -251,21 +229,37 @@ def elimination_chamber(sim, participants: List[MatchParticipantState]) -> Match
         eliminations.append({"id": defender.wrestler_id, "name": defender.name, "by_id": attacker.wrestler_id,
                              "by_name": attacker.name, "minute": sim.tick, "how": spot.finish_type})
         attacker.finisher_available = False
+        return False
 
-    # Time's up: open whatever pods are left and settle it.
-    active.extend(pods)
-    planned = next((p for p in active if p.wrestler_id == sim.planned_winner_id), None)
-    winner = planned or max(active, key=lambda p: p.momentum)
-    for loser in sorted((p for p in active if p is not winner), key=lambda p: p.health):
-        eliminations.append({"id": loser.wrestler_id, "name": loser.name, "by_id": winner.wrestler_id,
-                             "by_name": winner.name, "minute": sim.tick, "how": "pinfall"})
-    loser = next(p for p in participants if p.wrestler_id == eliminations[-1]["id"])
-    finish = _forced_finish(sim, winner, loser)
-    sim.spots.append(finish)
-    result = sim._build_result(finish, winner, loser, participants)
-    result.elimination_order = [e["id"] for e in eliminations[:-1]]
-    result.order = order()
-    return result
+    def on_finish(result, finish_spot, attacker, defender):
+        eliminations.append({"id": defender.wrestler_id, "name": defender.name,
+                             "by_id": attacker.wrestler_id, "by_name": attacker.name,
+                             "minute": sim.tick, "how": finish_spot.finish_type})
+        result.elimination_order = [e["id"] for e in eliminations[:-1]]
+        result.order = order()
+
+    def fallback():
+        # Time's up: open whatever pods are left and settle it.
+        active.extend(pods)
+        planned = next((p for p in active if p.wrestler_id == sim.planned_winner_id), None)
+        winner = planned or max(active, key=lambda p: p.momentum)
+        for loser in sorted((p for p in active if p is not winner), key=lambda p: p.health):
+            eliminations.append({"id": loser.wrestler_id, "name": loser.name, "by_id": winner.wrestler_id,
+                                 "by_name": winner.name, "minute": sim.tick, "how": "pinfall"})
+        loser = next(p for p in participants if p.wrestler_id == eliminations[-1]["id"])
+        finish = _forced_finish(sim, winner, loser)
+        sim.spots.append(finish)
+        result = sim._build_result(finish, winner, loser, participants)
+        result.elimination_order = [e["id"] for e in eliminations[:-1]]
+        result.order = order()
+        return result
+
+    return sim._run_tick_loop(
+        participants, length_offsets=(8, 12), length_floor=interval * len(pods) + 8, tick_margin=25,
+        interference_mode="none", near_fall_threshold=0.6, near_fall_chance=MULTI_NEAR_FALL_CHANCE,
+        near_fall_before_finish=True, rng=random, on_tick_start=on_tick_start, select_pair=select_pair,
+        post_spot=post_spot, on_finish=on_finish, fallback=fallback,
+    )
 
 
 # -- Gauntlet ----------------------------------------------------------------------------------
