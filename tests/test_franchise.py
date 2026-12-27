@@ -70,7 +70,7 @@ def _free(db, world):
 def _sign(d, count, gender=None):
     people = [w for w in _free(d.db, d.world) if gender is None or w.gender == gender][:count]
     for w in people:
-        moves.run(d, "sign", {"wrestler_id": w.id, "salary": 1000})
+        moves.run(d, "sign", {"wrestler_id": w.id})
     return people
 
 

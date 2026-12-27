@@ -14,6 +14,7 @@ from models.game_schemas import (
     AudienceCurrent,
     FederationAudienceResponse,
     FederationResponse,
+    FreeAgentResponse,
     WrestlerResponse,
     ShowResponse,
     ChampionshipResponse,
@@ -32,6 +33,7 @@ from game_service import weights
 from game_service.fan_service import fan_base_from_json
 from game_service.show_service import booked_segment_counts
 from game_service.inter_federation_service import create_promoter_offer, get_talent_market
+from game_service import asking_price
 from game_service.world_service import (
     get_federation, get_roster, get_free_agents, get_world, get_world_federations,
 )
@@ -170,15 +172,17 @@ def api_get_federation_audience(
     return {"current": current, "shows": shows[:limit], "next_cursor": shows[limit - 1].id if len(shows) > limit else None}
 
 
-@router.get("/worlds/{world_id}/free-agents", response_model=List[WrestlerResponse])
+@router.get("/worlds/{world_id}/free-agents", response_model=List[FreeAgentResponse])
 def api_list_free_agents(
     world_id: str,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db_sync),
 ):
-    """List free agent wrestlers in a world."""
-    wrestlers = get_free_agents(db, world_id)
-    return [WrestlerResponse.model_validate(w) for w in wrestlers]
+    """List free agent wrestlers in a world, with what each wants a week."""
+    return [
+        FreeAgentResponse(**WrestlerResponse.model_validate(w).model_dump(), asking_price=asking_price.of(w))
+        for w in get_free_agents(db, world_id)
+    ]
 
 
 @router.get("/worlds/{world_id}/federations/{federation_id}/talent-offers", response_model=TalentMarketResponse)

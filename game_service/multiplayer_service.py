@@ -35,9 +35,16 @@ def _prestige(db: Session, world_id: str, federation_ids: Iterable[Optional[str]
     return {fed_id: prestige or 0 for fed_id, prestige in rows}
 
 
-def _signing_salary(action) -> float:
+def _signing_salary(db: Session, action) -> float:
+    from game_service import asking_price
+    from models.game_models import GameWrestlerDB
+
+    data = action.action_data or {}
     try:
-        return float((action.action_data or {}).get("salary_weekly", 1000))
+        if data.get("salary_weekly") is not None:
+            return float(data["salary_weekly"])
+        wrestler = db.get(GameWrestlerDB, data.get("wrestler_id"))
+        return asking_price.of(wrestler) if wrestler is not None else 0.0
     except (TypeError, ValueError, OverflowError):
         return 0.0
 
@@ -70,7 +77,7 @@ def order_actions(db: Session, world_id: str, actions: Sequence) -> List:
     ))
     for slots in contested:
         ranked = sorted((ordered[i] for i in slots), key=lambda a: offer_rank(
-            _signing_salary(a), prestige.get((a.action_data or {}).get("federation_id")), a.submitted_at, a.id,
+            _signing_salary(db, a), prestige.get((a.action_data or {}).get("federation_id")), a.submitted_at, a.id,
         ))
         for slot, action in zip(slots, ranked):
             ordered[slot] = action

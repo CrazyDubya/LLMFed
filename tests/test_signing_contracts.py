@@ -12,6 +12,7 @@ from sqlalchemy.pool import StaticPool
 from agent_service.database import get_db_sync
 from api_gateway.main import app
 from api_gateway.security import TokenData, get_current_user
+from game_service import asking_price
 from game_service.player_action_handler import PlayerActionHandler
 from game_service.world_ticker import WorldTicker
 from models.game_models import (
@@ -66,15 +67,51 @@ def test_submit_signing_rejects_invalid_salary(db, signing_api, salary):
     assert db.query(PlayerActionDB).count() == 0
 
 
-def test_submit_and_process_signing_allows_zero_salary(db, signing_api):
-    response = signing_api.post("/game/worlds/world/actions", json={
+def _offer(signing_api, **data):
+    return signing_api.post("/game/worlds/world/actions", json={
         "action_type": "sign_wrestler",
-        "action_data": {"wrestler_id": "wrestler", "federation_id": "fed", "salary_weekly": 0},
+        "action_data": {"wrestler_id": "wrestler", "federation_id": "fed", **data},
     })
 
-    assert response.status_code == 202, response.text
+
+@pytest.mark.parametrize(("popularity", "price"), [(None, 2000), (0, 500), (10, 500), (50, 2000), (90, 3600)])
+def test_a_free_agent_signs_for_their_asking_price_and_no_less(db, signing_api, popularity, price):
+    db.get(GameWrestlerDB, "wrestler").popularity = popularity
+    if popularity is None:
+        assert asking_price.of(db.get(GameWrestlerDB, "wrestler")) == price
+        return
+    db.commit()
+    assert [w["asking_price"] for w in signing_api.get("/game/worlds/world/free-agents").json()] == [price]
+
+    for low in (0, price - 1):
+        response = _offer(signing_api, salary_weekly=low)
+        assert response.status_code == 400, response.text
+        assert response.json()["message"] == f"Free Agent wants at least ${price:,} a week"
+    assert db.query(PlayerActionDB).count() == 0
+
+    assert _offer(signing_api, salary_weekly=price).status_code == 202
     WorldTicker(db, "world")._process_player_actions()
-    assert db.query(ContractDB).one().salary_weekly == 0
+    assert db.query(ContractDB).one().salary_weekly == price
+
+
+def test_an_offer_already_waiting_is_held_to_the_price_too(db):
+    action = PlayerActionDB(
+        world_id="world", player_id="player", action_type="sign_wrestler",
+        action_data={"wrestler_id": "wrestler", "federation_id": "fed", "salary_weekly": 0},
+    )
+    db.add(action)
+    db.commit()
+    WorldTicker(db, "world")._process_player_actions()
+    assert (action.status, action.result) == ("failed", {"error": "Free Agent wants at least $2,000 a week"})
+    assert db.query(ContractDB).count() == 0
+
+
+def test_somebody_who_has_retired_cannot_be_signed(db, signing_api):
+    db.get(GameWrestlerDB, "wrestler").is_active = False
+    db.commit()
+    response = _offer(signing_api, salary_weekly=5000)
+    assert response.status_code == 400, response.text
+    assert response.json()["message"] == "Free Agent isn't wrestling, so they can't be signed"
 
 
 def test_signing_narrative_names_destination_federation(db, signing_api):
@@ -120,7 +157,7 @@ def test_duplicate_queued_signings_only_create_one_contract(db, federation_id):
     db.add(GameFederationDB(id="other-fed", world_id="world", name="Other Fed", is_npc=False))
     actions = [PlayerActionDB(
         world_id="world", player_id="player", action_type="sign_wrestler",
-        action_data={"wrestler_id": "wrestler", "federation_id": fed, "salary_weekly": 1000},
+        action_data={"wrestler_id": "wrestler", "federation_id": fed, "salary_weekly": 2000},
     ) for fed in ["fed", federation_id]]
     db.add_all(actions)
     db.commit()
@@ -137,10 +174,10 @@ def test_duplicate_queued_signings_only_create_one_contract(db, federation_id):
     assert len(contracts) == 1
     assert completed.result["contract_id"] == contracts[0].id
     assert db.query(GameNarrativeLogDB).filter_by(event_type="signing").count() == 1
-    assert sum(c.salary_weekly for c in contracts) == 1000
+    assert sum(c.salary_weekly for c in contracts) == 2000
     with patch("game_service.world_ticker.random.uniform", return_value=5000):
         ticker._economy_tick()
-    assert sum(f.weekly_expenses for f in db.query(GameFederationDB).all()) == 11000
+    assert sum(f.weekly_expenses for f in db.query(GameFederationDB).all()) == 12000
 
 
 def test_signing_returns_persisted_contract_without_committing(db):
@@ -153,7 +190,7 @@ def test_signing_returns_persisted_contract_without_committing(db):
     assert result["contract_id"] is not None
     contract = db.query(ContractDB).one()
     assert result == {"contract_id": contract.id, "wrestler": "Free Agent"}
-    assert contract.salary_weekly == 1000
+    assert contract.salary_weekly == 2000
     db.rollback()
     assert db.query(ContractDB).count() == 0
 

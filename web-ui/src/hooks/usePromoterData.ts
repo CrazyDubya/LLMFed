@@ -7,6 +7,7 @@ import type { WorldEvent } from './useWorldSocket';
 interface Wrestler {
   id: string; name: string; popularity: number; alignment: string;
   condition: number; is_injured: boolean; is_npc: boolean; portrait?: Portrait;
+  asking_price?: number;
 }
 
 type PromoterChampionship = Championship & { holderName: string | null };
@@ -360,7 +361,6 @@ export function usePromoterData(worldId: string | null, federationId: string | n
       submit: () => api.submitAction(worldId, 'sign_wrestler', {
         wrestler_id: wrestlerId,
         federation_id: federationId,
-        salary_weekly: 2000,
       }),
     });
   }, [worldId, federationId, runDayAction]);

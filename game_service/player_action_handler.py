@@ -15,6 +15,7 @@ from typing import Callable
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from game_service import asking_price
 from game_service.show_service import link_ppv_show, show_market_fields, validate_show_date
 from models.game_models import (
     WorldDB, PlayerActionDB, GameWrestlerDB,
@@ -82,10 +83,11 @@ def get_active_contract(db: Session, wrestler_id: str, world_id: str = None):
     return query.first()
 
 
-def get_signing_salary(data: dict) -> float:
+def get_signing_salary(data: dict, asking: float = 0.0) -> float:
+    """The weekly pay a signing offers. Without one, it's what the wrestler asks for."""
     error = "salary_weekly must be a finite, non-negative number"
     try:
-        salary = float(data.get("salary_weekly", 1000))
+        salary = float(data["salary_weekly"]) if data.get("salary_weekly") is not None else asking
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(error) from exc
     if not math.isfinite(salary) or salary < 0:
@@ -189,6 +191,11 @@ class PlayerActionHandler:
             if manager_career_service.player_of(self.db, getattr(target, "manager_id", target.id)):
                 raise ValueError("Somebody plays that manager; they pick their own clients")
 
+        # A signing that can't happen is refused before the destination is checked.
+        if action.action_type == "sign_wrestler":
+            for wrestler in entities.get("wrestler_id", []):
+                self._check_signing(wrestler, data)
+
         # Calls without a player are also used by trusted in-process services.
         if player is None:
             return
@@ -197,11 +204,6 @@ class PlayerActionHandler:
             if player.player_type != "wrestler" or player.wrestler_id != wrestler_id:
                 raise ValueError("You do not control this wrestler")
         else:
-            # Preserve duplicate-signing rejection before checking the destination.
-            if action.action_type == "sign_wrestler" and get_active_contract(
-                self.db, data.get("wrestler_id"),
-            ):
-                raise ValueError("Wrestler already under contract")
             federation_ids = set()
             roster_ids = set()
             for field, targets in entities.items():
@@ -261,11 +263,20 @@ class PlayerActionHandler:
 
     # ---- individual action handlers ------------------------------
 
+    def _check_signing(self, wrestler: GameWrestlerDB, data: dict) -> float:
+        """The agreed weekly pay, or a ValueError with why this free agent won't sign."""
+        salary = get_signing_salary(data, asking_price.of(wrestler))
+        if get_active_contract(self.db, wrestler.id) is not None:
+            raise ValueError("Wrestler already under contract")
+        reason = asking_price.refusal(wrestler, salary)
+        if reason:
+            raise ValueError(reason)
+        return salary
+
     def _action_sign_wrestler(self, data: dict) -> dict:
         """Promoter signs a free agent."""
         wrestler_id = data.get("wrestler_id")
         federation_id = data.get("federation_id")
-        salary = get_signing_salary(data)
 
         wrestler = self.db.query(GameWrestlerDB).filter(
             GameWrestlerDB.id == wrestler_id,
@@ -274,10 +285,7 @@ class PlayerActionHandler:
         if not wrestler:
             raise ValueError("Wrestler not found")
 
-        # Check not already signed
-        active_contract = get_active_contract(self.db, wrestler_id)
-        if active_contract:
-            raise ValueError("Wrestler already under contract")
+        salary = self._check_signing(wrestler, data)
 
         federation = self.db.query(GameFederationDB).filter_by(id=federation_id, world_id=self.world.id).first()
         if not federation:

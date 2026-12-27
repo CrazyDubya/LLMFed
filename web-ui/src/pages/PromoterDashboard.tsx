@@ -489,6 +489,7 @@ export default function PromoterDashboard() {
                     <th className="text-left p-2 sm:p-3">Alignment</th>
                     <th className="text-center p-2 sm:p-3">Popularity</th>
                     <th className="hidden text-center p-3 sm:table-cell">Condition</th>
+                    <th className="text-center p-2 sm:p-3">Weekly pay</th>
                     <th className="text-center p-2 sm:p-3">Action</th>
                   </tr>
                 </thead>
@@ -501,6 +502,7 @@ export default function PromoterDashboard() {
                         <td className="p-2 sm:p-3"><AlignmentBadge alignment={w.alignment} /></td>
                         <td className="p-2 text-center text-gray-300 sm:p-3">{w.popularity}</td>
                         <td className="hidden p-3 text-center text-gray-300 sm:table-cell">{w.condition}%</td>
+                        <td className="p-2 text-center text-gray-300 sm:p-3">{w.asking_price == null ? '' : `$${Math.round(w.asking_price).toLocaleString('en-US')}`}</td>
                         <td className="p-2 text-center whitespace-nowrap sm:p-3">
                           <button
                             type="button"
@@ -518,7 +520,7 @@ export default function PromoterDashboard() {
                     );
                   })}
                   {freeAgents.length === 0 && (
-                    <tr><td colSpan={5} className="p-8 text-center text-gray-500">No free agents available</td></tr>
+                    <tr><td colSpan={6} className="p-8 text-center text-gray-500">No free agents available</td></tr>
                   )}
                 </tbody>
               </table>
