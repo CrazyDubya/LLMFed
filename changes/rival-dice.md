@@ -1,0 +1,1 @@
+- **Fixed: every rival promoter in a world had the same style.** All of them rolled the same dice, so a world was all sharks or all showmen, and they made the same move on the same day.

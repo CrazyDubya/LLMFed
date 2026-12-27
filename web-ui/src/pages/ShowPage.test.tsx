@@ -87,6 +87,16 @@ it('shows what was on the line and what it did', async () => {
   expect(screen.getByText('Dax lost to Cole and has to leave town until 2027-11-01.')).toBeTruthy();
 });
 
+it('marks a controversial result', async () => {
+  vi.spyOn(api, 'getShowPage').mockResolvedValue({
+    ...played,
+    segments: [{ ...played.segments[0], controversy: "Replays show Earl Hebner's count on Dax was fast." }],
+  });
+  renderAt('/show/s1/page');
+  expect((await screen.findByTestId('segment-controversy')).textContent)
+    .toBe("Controversial: Replays show Earl Hebner's count on Dax was fast.");
+});
+
 it('lists a title lineage', async () => {
   const title: TitlePageData = {
     championship_id: 't1', world_id: 'w1', name: 'World Title', federation: 'Pro Wrestling World', prestige: 80,

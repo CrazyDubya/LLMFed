@@ -1,0 +1,1 @@
+- **Market saturation**: past four shows in a region in 30 days (by any promotion), each extra show takes 3% off a show's fill rate there, up to 15%. The book-a-show form warns when a market is stretched.

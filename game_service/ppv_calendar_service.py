@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from typing import List, Optional
 from sqlalchemy.orm import Session
 
+from models.defaults import unless_none
 from models.game_models import (
     ChampionshipDB, PPVEventDB, BookingVisionDB, GameFederationDB,
     GameWrestlerDB, ShowDB, WorldDB, WrestlerPushDB,
@@ -167,7 +168,7 @@ def generate_ppv_calendar(
 
     Returns created PPVEventDB records.
     """
-    prestige = federation.prestige or 50
+    prestige = unless_none(federation.prestige, 50)
 
     if prestige >= 70:
         num_ppvs = random.randint(8, 12)

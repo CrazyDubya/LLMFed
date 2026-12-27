@@ -1,0 +1,1 @@
+- **Card balance checks**: the card forecast warns when women on the roster are left off the card, a pay-per-view has no title match, someone is booked twice, or three gimmick matches share a card.

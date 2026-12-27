@@ -1,0 +1,1 @@
+- **Radio mode.** Press "Listen on the radio" in a match's play-by-play and your device reads the commentary aloud in two voices, with a crowd that gets louder for the big moments.

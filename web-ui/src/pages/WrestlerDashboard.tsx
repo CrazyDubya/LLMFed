@@ -13,7 +13,9 @@ import CareerSoFar from '../components/CareerSoFar';
 import CareerModePanel from '../components/CareerModePanel';
 import BookerTalkPanel from '../components/BookerTalkPanel';
 import PlayMatchPanel from '../components/PlayMatchPanel';
+import PlayerTeamPanel from '../components/PlayerTeamPanel';
 import FanMailPanel from '../components/FanMailPanel';
+import ManagerOffersPanel from '../components/ManagerOffersPanel';
 import MyRequestsPanel from '../components/MyRequestsPanel';
 import ContractTalksPanel from '../components/ContractTalksPanel';
 import SchedulerControls from '../components/SchedulerControls';
@@ -22,8 +24,12 @@ import LLMPanel from '../components/LLMPanel';
 import MultiplayerPanel from '../components/MultiplayerPanel';
 import PromotionWarPanel from '../components/PromotionWarPanel';
 import PromoBattlePanel from '../components/PromoBattlePanel';
+import ContestPanel from '../components/ContestPanel';
 import HistoryPanel from '../components/HistoryPanel';
-import { Tabs, tabPanelProps } from '../components/ui';
+import FantasyPanel from '../components/FantasyPanel';
+import YearInMotion from '../components/YearInMotion';
+import MagazinePanel from '../components/MagazinePanel';
+import { Boundary, Tabs, tabPanelProps } from '../components/ui';
 import NotificationBell from '../components/NotificationBell';
 
 const goalLabels = new Map([
@@ -67,6 +73,8 @@ export default function WrestlerDashboard() {
   const latestGoalsRequest = useRef(0);
   const [stats, setStats] = useState<any>(null);
   const [worldData, setWorldData] = useState<World | null>(null);
+  // The date is known before the rest has loaded, so panels that follow it can load once instead of twice.
+  const [openedOn, setOpenedOn] = useState<{ worldId: string; date?: string } | null>(null);
   const [narrative, setNarrative] = useState<any[]>([]);
   const [federations, setFederations] = useState<any[]>([]);
   const [stableInfo, setStableInfo] = useState<any>(null);
@@ -87,8 +95,12 @@ export default function WrestlerDashboard() {
   }, []);
 
   const loadData = useCallback(async (worldId: string, wrestlerId: string) => {
+    const opened = (date?: string) => setOpenedOn(previous => previous?.worldId === worldId ? previous : { worldId, date });
     const requests = [
-      api.getWorld(worldId),
+      api.getWorld(worldId).then(
+        world => { opened(world.current_game_date); return world; },
+        err => { opened(); throw err; },
+      ),
       api.getWrestler(wrestlerId),
       api.getNarrative(worldId, 20),
       api.listFederations(worldId),
@@ -149,6 +161,10 @@ export default function WrestlerDashboard() {
       setTrainingPending(false);
     }
   };
+
+  const today = worldData?.current_game_date ?? (openedOn?.worldId === worldId ? openedOn.date : undefined);
+  // Panels that follow the date wait for the first read of the world, whatever it says, so they load once.
+  const wait = worldData === null && openedOn?.worldId !== worldId;
 
   const exitGame = () => { clearGame(); navigate('/setup'); };
 
@@ -221,7 +237,7 @@ export default function WrestlerDashboard() {
         </div>
       )}
       <DayActionReceipt receipt={receipt} onDismiss={dismissReceipt} />
-      {worldId && <AwayDigestPanel worldId={worldId} kind="wrestler" />}
+      {worldId && <Boundary name="away digest"><AwayDigestPanel worldId={worldId} kind="wrestler" /></Boundary>}
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6">
         <Tabs
@@ -396,11 +412,16 @@ export default function WrestlerDashboard() {
                 </ul>
               )}
             </section>
-            <CareerSoFar wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
-            <HistoryPanel worldId={worldId} />
-            <CareerModePanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
-            <PlayMatchPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
-            <BookerTalkPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
+            <Boundary name="career so far" wait={wait}><CareerSoFar wrestlerId={wrestlerId} dayKey={today} /></Boundary>
+            <Boundary name="contest" wait={wait}><ContestPanel worldId={worldId} dayKey={today} /></Boundary>
+            {worldId && <Boundary name="fantasy teams" wait={wait}><FantasyPanel worldId={worldId} dayKey={today} /></Boundary>}
+            <Boundary name="year in motion" wait={wait}><YearInMotion worldId={worldId} dayKey={today} /></Boundary>
+            <Boundary name="magazine" wait={wait}><MagazinePanel worldId={worldId} dayKey={today} /></Boundary>
+            <Boundary name="history"><HistoryPanel worldId={worldId} /></Boundary>
+            <Boundary name="career mode" wait={wait}><CareerModePanel worldId={worldId} wrestlerId={wrestlerId} dayKey={today} /></Boundary>
+            <Boundary name="tag team" wait={wait}><PlayerTeamPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={today} /></Boundary>
+            <Boundary name="play match" wait={wait}><PlayMatchPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={today} /></Boundary>
+            <Boundary name="booker talk" wait={wait}><BookerTalkPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={today} /></Boundary>
           </div>
         )}
 
@@ -443,22 +464,25 @@ export default function WrestlerDashboard() {
         {/* Live Feed & Scheduler Controls */}
         <div className="mt-8 grid grid-cols-1 lg:grid-cols-3 gap-4 pb-8">
           <div className="lg:col-span-2 space-y-4">
-            <ContractTalksPanel wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
-            <MyRequestsPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
-            <FanMailPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} />
-            <PromoBattlePanel
-              worldId={worldId}
-              speakers={[{ id: wrestlerId, name: wrestler?.name ?? 'You' }]}
-              dayKey={worldData?.current_game_date}
-            />
-            <LiveFeed events={eventLog} connected={wsConnected} />
+            <Boundary name="contract talks" wait={wait}><ContractTalksPanel wrestlerId={wrestlerId} dayKey={today} /></Boundary>
+            <Boundary name="manager offers" wait={wait}><ManagerOffersPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={today} /></Boundary>
+            <Boundary name="my requests" wait={wait}><MyRequestsPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={today} /></Boundary>
+            <Boundary name="fan mail" wait={wait}><FanMailPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={today} /></Boundary>
+            <Boundary name="promo battle" wait={wait}>
+              <PromoBattlePanel
+                worldId={worldId}
+                speakers={[{ id: wrestlerId, name: wrestler?.name ?? 'You' }]}
+                dayKey={today}
+              />
+            </Boundary>
+            <Boundary name="live feed"><LiveFeed events={eventLog} connected={wsConnected} /></Boundary>
           </div>
           <div className="space-y-4">
-            <MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={t => setCanAdvance(!t.shared || t.can_advance)} />
-            {worldData?.is_multiplayer && <PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} />}
-            <SchedulerControls />
-            <CheckpointsPanel worldId={worldId} />
-            <LLMPanel worldId={worldId} />
+            <Boundary name="multiplayer" wait={wait}><MultiplayerPanel worldId={worldId} dayKey={today} onTurnChange={t => setCanAdvance(!t.shared || t.can_advance)} /></Boundary>
+            {worldData?.is_multiplayer && <Boundary name="promotion war" wait={wait}><PromotionWarPanel worldId={worldId} dayKey={today} /></Boundary>}
+            <Boundary name="scheduler controls"><SchedulerControls /></Boundary>
+            <Boundary name="checkpoints"><CheckpointsPanel worldId={worldId} /></Boundary>
+            <Boundary name="AI settings"><LLMPanel worldId={worldId} /></Boundary>
             <button
               onClick={() => navigate('/shows')}
               className="w-full px-4 py-2.5 bg-panel border border-gray-800 hover:border-amber-800 text-amber-400 rounded-lg text-sm transition"

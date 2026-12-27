@@ -1,0 +1,1 @@
+- **Set your kayfabe policy:** choose how strict the office is about staying in character, whether promos may blur what's real, and what your people may post. Each choice says what it does: a strict office suspends anyone who goes off script, and a loose one lets real life turn into feuds.

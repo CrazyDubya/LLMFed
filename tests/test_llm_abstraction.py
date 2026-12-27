@@ -502,6 +502,20 @@ class TestErrorHandling:
                 llm.generate("Test prompt")
 
 
+def test_a_provider_keeps_its_client_until_its_settings_change():
+    provider = OpenAIProvider(model="gpt-4", api_key="one")
+    made = []
+
+    def make(**settings):
+        made.append(settings)
+        return object()
+
+    first = provider._client(make, api_key="one")
+    assert provider._client(make, api_key="one") is first
+    assert provider._client(make, api_key="two") is not first
+    assert made == [{"api_key": "one"}, {"api_key": "two"}]
+
+
 class TestStreamChunk:
     """Tests for StreamChunk model."""
 

@@ -1,0 +1,51 @@
+name: Long-run balance
+
+# Plays whole AI worlds for years each night and charts popularity, morale and
+# money, so slow drift shows up here first. No LLM, nothing billed.
+on:
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+    inputs:
+      years:
+        description: Game years to play
+        default: '5'
+
+permissions:
+  contents: read
+
+jobs:
+  play:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 2, 3]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Play the years
+        env:
+          DATABASE_URL: 'sqlite:///./long_run.db'
+          YEARS: ${{ github.event.inputs.years || '5' }}
+          SEED: ${{ matrix.seed }}
+        run: |
+          status=0
+          python scripts/long_run.py --years "$YEARS" --seeds "$SEED" --out long-run > long-run.txt || status=$?
+          { echo "### Seed $SEED, $YEARS years"; echo; cat long-run.txt; } >> "$GITHUB_STEP_SUMMARY"
+          tail -n 1 long-run.txt
+          exit "$status"

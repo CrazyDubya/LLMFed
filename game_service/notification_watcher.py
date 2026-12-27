@@ -2,7 +2,8 @@
 
 Runs inside the API process from startup. Every ``LLMFED_NOTIFY_POLL``
 seconds (default 60) it writes league clock reminders that are due, then
-sends browser push for new alerts. Set ``LLMFED_NOTIFY=off`` to stop it; the
+sends browser push for new alerts and posts to the chat channels hosts have
+connected. Set ``LLMFED_NOTIFY=off`` to stop it; the
 bell inbox still fills from game events either way.
 """
 
@@ -31,14 +32,16 @@ def enabled() -> bool:
 
 def run_once() -> dict:
     from agent_service.database import SessionLocal
-    from game_service import notification_service
+    from game_service import chat_channel_service, notification_service
 
     with SessionLocal() as db:
         reminders = notification_service.deadline_reminders(db)
         db.commit()
         pushed = notification_service.deliver_pending(db)
         db.commit()
-    return {"reminders": reminders, **pushed}
+        chats = chat_channel_service.deliver_pending(db)
+        db.commit()
+    return {"reminders": reminders, **pushed, "chats": chats}
 
 
 async def _loop() -> None:
