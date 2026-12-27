@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from game_service import monthly_summary_service, rng, world_notes
-from game_service.record_book import NOT_WRESTLING
+from game_service.record_book import NOT_WRESTLING, Bout, _result
 from game_service.rankings_service import POPULARITY_WEIGHT, WINDOW_DAYS, _parse, _tally
 from models.core_models import WorldStateDB
 from models.game_models import (
@@ -95,17 +95,16 @@ def _key(month: str) -> str:
 
 def _rows(db: Session, world_id: str, start: str, end: str) -> List[Dict[str, Any]]:
     """One row per wrestler and match, the way the promotion rankings count them."""
-    out = []
-    for part, match, show in (
-            db.query(MatchParticipantDB, MatchDB, ShowDB).join(MatchDB, MatchParticipantDB.match_id == MatchDB.id)
+    return [
+        {"wrestler_id": wid, "match": Bout(match_id, rating), "result": _result(winner_id, is_winner), "date": game_date}
+        for wid, role, is_winner, match_id, winner_id, rating, game_date in (
+            db.query(MatchParticipantDB.wrestler_id, MatchParticipantDB.role, MatchParticipantDB.is_winner,
+                     MatchDB.id, MatchDB.winner_id, MatchDB.match_rating, ShowDB.game_date)
+            .join(MatchDB, MatchParticipantDB.match_id == MatchDB.id)
             .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
             .filter(MatchDB.world_id == world_id, MatchDB.is_completed.is_(True), ShowDB.game_date > start,
-                    ShowDB.game_date <= end)):
-        if part.role in NOT_WRESTLING:
-            continue
-        won = "win" if part.is_winner else "draw" if match.winner_id is None else "loss"
-        out.append({"wrestler_id": part.wrestler_id, "match": match, "result": won, "date": show.game_date})
-    return out
+                    ShowDB.game_date <= end))
+        if role not in NOT_WRESTLING]
 
 
 def _top(db: Session, world: WorldDB, end: str, before: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:

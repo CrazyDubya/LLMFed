@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from game_service import promoter_deal_service, world_notes
+from models.defaults import unless_none
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB, WorldDB, WrestlerStatsDB,
 )
@@ -90,7 +91,7 @@ def _lift(db: Session, people: List[GameWrestlerDB], by: Dict[str, int]) -> None
     for w in people:
         w.morale = min(100, (50 if w.morale is None else w.morale) + by["morale"])
         if by["loyalty"] and w.id in stats:
-            stats[w.id].loyalty = min(100, (stats[w.id].loyalty or 50) + by["loyalty"])
+            stats[w.id].loyalty = min(100, unless_none(stats[w.id].loyalty, 50) + by["loyalty"])
 
 
 def on_show(db: Session, show: ShowDB, fed: Optional[GameFederationDB], log_event: Callable) -> List[str]:

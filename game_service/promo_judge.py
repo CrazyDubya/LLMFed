@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import Iterable, List, Optional
 
 from sqlalchemy.orm import Session
+from models.defaults import unless_none
 
 
 logger = logging.getLogger(__name__)
@@ -273,7 +274,7 @@ def delivery_score(stats, gimmick=None) -> float:
     """The speaker's side of a promo, 0-5: mic skill, charisma and gimmick."""
     mic = getattr(stats, "mic_skill", 50) if stats else 50
     charisma = getattr(stats, "charisma", 50) if stats else 50
-    base = ((mic or 50) + (charisma or 50)) / 2 / 100 * 4.5
+    base = (unless_none(mic, 50) + unless_none(charisma, 50)) / 2 / 100 * 4.5
     if gimmick is not None:
         base += (getattr(gimmick, "depth_score", 0) or 0) / 100 * 0.3
         if (getattr(gimmick, "staleness", 0) or 0) > 70:

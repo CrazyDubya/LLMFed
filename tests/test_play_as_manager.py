@@ -53,8 +53,9 @@ def go_to(seat, day):
 
 def test_a_game_can_start_as_a_manager(small_api):
     player = small_api.as_user("new").post("/new-game", {
-        "world": {"name": "Mine"}, "player": {"player_type": "manager", "manager_name": "Max Vane",
-                                              "manager_archetype": "corporate_suit"}}, 201)
+        "world": {"name": "Mine", "world_config": {"seed": 3}},  # one in thirty worlds has nobody likely
+        "player": {"player_type": "manager", "manager_name": "Max Vane",
+                   "manager_archetype": "corporate_suit"}}, 201)
     assert player["player_type"] == "manager" and player["manager_id"] and not player["federation_id"]
     page = small_api.get(f"/worlds/{player['world_id']}/my-manager")
     assert page["manager"]["name"] == "Max Vane" and page["clients"] == [] and page["room"] == 2

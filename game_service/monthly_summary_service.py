@@ -84,13 +84,16 @@ def summary(db: Session, world: WorldDB, month: str) -> Dict:
                  .filter(ContractDB.world_id == world.id, ContractDB.start_date >= start,
                          ContractDB.start_date <= end, ContractDB.loan_deal_id.is_(None))
                  .order_by(ContractDB.start_date, GameWrestlerDB.name).all())
+    earlier: Dict[tuple, List[tuple]] = {}
+    for wid, fed_id, began, ended in db.query(
+        ContractDB.wrestler_id, ContractDB.federation_id, ContractDB.start_date, ContractDB.end_date,
+    ).filter(ContractDB.wrestler_id.in_({w.id for _, w in contracts})):
+        earlier.setdefault((wid, fed_id), []).append((began, ended))
     for contract, wrestler in contracts:
         cutoff = (date.fromisoformat(contract.start_date[:10]) - timedelta(days=RENEWAL_GAP_DAYS)).isoformat()
-        renewal = db.query(ContractDB.id).filter(
-            ContractDB.wrestler_id == wrestler.id, ContractDB.federation_id == contract.federation_id,
-            ContractDB.id != contract.id, ContractDB.start_date < contract.start_date,
-            ContractDB.end_date >= cutoff).first()
-        if renewal is None:
+        renewed = any(began and ended and began < contract.start_date and ended >= cutoff
+                      for began, ended in earlier[(wrestler.id, contract.federation_id)])
+        if not renewed:
             signings.append({"wrestler": wrestler.name, "wrestler_id": wrestler.id,
                              "federation": feds.get(contract.federation_id), "date": contract.start_date})
     from game_service import feud_of_month_service

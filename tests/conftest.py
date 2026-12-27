@@ -96,3 +96,12 @@ def small_api(small, monkeypatch):
     monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: token)
     small.db.commit()
     return Api(small, TestClient(app, base_url="http://localhost"), token)
+
+
+@pytest.fixture(autouse=True)
+def _a_fresh_llm_day():
+    """What the server spent on the LLM today is kept for the process, so don't carry it between tests."""
+    from game_service import llm_policy
+
+    llm_policy.reset_server_day()
+    yield
