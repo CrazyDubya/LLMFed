@@ -14,7 +14,7 @@ from typing import Dict, Any, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import llm_policy, llm_tape
+from game_service import llm_policy, llm_tape, lookups
 from game_service.ticker_query_helpers import get_active_gimmick
 from game_service.character_prompts import (
     FALLBACK_DECISIONS, FALLBACK_REACTIONS,
@@ -123,9 +123,7 @@ def character_decide(db: Session, wrestler_id: str,
     """
     from models.game_models import GameWrestlerDB
 
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == wrestler_id
-    ).first()
+    wrestler = lookups.by_id(db, GameWrestlerDB, wrestler_id)
     if not wrestler:
         return {"action": "noop", "reasoning": "Wrestler not found"}
 
@@ -171,9 +169,7 @@ def character_speak(db: Session, wrestler_id: str,
         ARCHETYPE_OPENERS, ARCHETYPE_BODIES, ARCHETYPE_CLOSERS,
     )
 
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == wrestler_id
-    ).first()
+    wrestler = lookups.by_id(db, GameWrestlerDB, wrestler_id)
     if not wrestler:
         return "..."
 
@@ -204,9 +200,7 @@ def character_react(db: Session, wrestler_id: str,
     """
     from models.game_models import GameWrestlerDB
 
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == wrestler_id
-    ).first()
+    wrestler = lookups.by_id(db, GameWrestlerDB, wrestler_id)
     if not wrestler:
         return ""
 
@@ -234,9 +228,7 @@ def character_social_media_post(db: Session, wrestler_id: str,
     """
     from models.game_models import GameWrestlerDB
 
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == wrestler_id
-    ).first()
+    wrestler = lookups.by_id(db, GameWrestlerDB, wrestler_id)
     if not wrestler:
         return "..."
 
@@ -273,9 +265,7 @@ def booker_decide_storyline(db: Session, federation_id: str,
     """
     from models.game_models import GameFederationDB
 
-    fed = db.query(GameFederationDB).filter(
-        GameFederationDB.id == federation_id
-    ).first()
+    fed = lookups.by_id(db, GameFederationDB, federation_id)
     fed_name = fed.name if fed else "the federation"
     fed_style = getattr(fed, "booking_style", "sports_entertainment") if fed else "sports_entertainment"
 
@@ -397,12 +387,12 @@ def tick_character_agency(db: Session, world_id: str, game_date: str, *,
     events = []
 
     # Only top wrestlers get character agency (limits LLM calls)
-    wrestlers = db.query(GameWrestlerDB).filter(
+    wrestlers = lookups.rows(db.query(GameWrestlerDB).filter(
         GameWrestlerDB.world_id == world_id,
         GameWrestlerDB.is_active,
         GameWrestlerDB.is_injured.is_(False),
         GameWrestlerDB.popularity >= 40,
-    ).all()
+    ))
 
     if not wrestlers:
         return events
@@ -415,38 +405,32 @@ def tick_character_agency(db: Session, world_id: str, game_date: str, *,
 
         if gimmicks is None:
             gimmicks = {}
-            for gimmick in db.query(GimmickHistoryDB).filter(
+            for gimmick in lookups.rows(db.query(GimmickHistoryDB).filter(
                 GimmickHistoryDB.wrestler_id.in_([w.id for w in wrestlers]),
                 GimmickHistoryDB.is_active.is_(True),
-            ).order_by(GimmickHistoryDB.created_at, GimmickHistoryDB.id).all():
+            ).order_by(GimmickHistoryDB.created_at, GimmickHistoryDB.id)):
                 gimmicks.setdefault(gimmick.wrestler_id, gimmick)
 
         # Gather context for the decision
-        storyline_parts = db.query(StorylineParticipantDB).filter(
+        storyline_id = db.query(StorylineParticipantDB.storyline_id).join(
+            StorylineDB, StorylineDB.id == StorylineParticipantDB.storyline_id,
+        ).filter(
             StorylineParticipantDB.wrestler_id == wrestler.id,
-        ).all()
-        in_storyline = False
+            StorylineDB.status.in_(["active", "climax"]),
+        ).order_by(StorylineParticipantDB.id).limit(1).scalar()
+        in_storyline = storyline_id is not None
         rival_name = None
         rival_id = None
-        for sp in storyline_parts:
-            sl = db.query(StorylineDB).filter(
-                StorylineDB.id == sp.storyline_id,
-                StorylineDB.status.in_(["active", "climax"]),
+        if in_storyline:
+            rival_part = db.query(StorylineParticipantDB).filter(
+                StorylineParticipantDB.storyline_id == storyline_id,
+                StorylineParticipantDB.wrestler_id != wrestler.id,
             ).first()
-            if sl:
-                in_storyline = True
-                rival_part = db.query(StorylineParticipantDB).filter(
-                    StorylineParticipantDB.storyline_id == sl.id,
-                    StorylineParticipantDB.wrestler_id != wrestler.id,
-                ).first()
-                if rival_part:
-                    rival = db.query(GameWrestlerDB).filter(
-                        GameWrestlerDB.id == rival_part.wrestler_id
-                    ).first()
-                    if rival:
-                        rival_name = rival.name
-                        rival_id = rival.id
-                break
+            if rival_part:
+                rival = lookups.by_id(db, GameWrestlerDB, rival_part.wrestler_id)
+                if rival:
+                    rival_name = rival.name
+                    rival_id = rival.id
 
         # Build situation
         if in_storyline and rival_name:
@@ -512,14 +496,9 @@ def tick_character_agency(db: Session, world_id: str, game_date: str, *,
         # Some actions have mechanical effects
         if action in ("call_out_rival", "social_media_tirade") and rival_name:
             # Boost storyline heat
-            for sp in storyline_parts:
-                sl = db.query(StorylineDB).filter(
-                    StorylineDB.id == sp.storyline_id,
-                    StorylineDB.status.in_(["active", "climax"]),
-                ).first()
-                if sl:
-                    sl.heat = min(100, sl.heat + random.randint(2, 5))
-                    break
+            sl = lookups.by_id(db, StorylineDB, storyline_id)
+            if sl:
+                sl.heat = min(100, sl.heat + random.randint(2, 5))
         elif action in ("cut_promo", "cut_passionate_promo"):
             wrestler.popularity = min(100, wrestler.popularity + random.randint(1, 3))
         elif action == "train_and_improve":

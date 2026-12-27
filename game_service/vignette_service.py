@@ -31,6 +31,7 @@ from typing import Callable, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from game_service import house_shows
+from models.defaults import unless_none
 from models.game_models import (
     ContractDB, DebutVignetteDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB,
     ShowSegmentDB,
@@ -146,7 +147,7 @@ def debut_pop(anticipation: int) -> int:
 
 def _debut(row: DebutVignetteDB, wrestler: GameWrestlerDB, show: ShowDB, log_event: Optional[Callable]) -> str:
     pop = debut_pop(row.anticipation) if row.aired else 0
-    wrestler.popularity = min(100, (wrestler.popularity or 50) + pop)
+    wrestler.popularity = min(100, unless_none(wrestler.popularity, 50) + pop)
     if pop:
         wrestler.morale = min(100, (wrestler.morale if wrestler.morale is not None else 75) + DEBUT_MORALE)
     returning = row.kind == RETURN

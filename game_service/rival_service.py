@@ -33,7 +33,7 @@ from typing import Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import booker_style_service as booker_styles
+from game_service import booker_style_service as booker_styles, lookups
 from game_service import llm_policy, rng
 from models.core_models import PlayerDB
 from models.game_models import (
@@ -162,7 +162,7 @@ def _ai_feds(db: Session, world_id: str) -> List[GameFederationDB]:
 
 
 def promoter(db: Session, fed_id: str) -> Optional[RivalPromoterDB]:
-    return db.query(RivalPromoterDB).filter_by(federation_id=fed_id).first()
+    return lookups.one(db, RivalPromoterDB, federation_id=fed_id)
 
 
 def ensure_rivals(db: Session, world: WorldDB) -> bool:
@@ -196,7 +196,7 @@ def ensure_rivals(db: Session, world: WorldDB) -> bool:
 
 
 def _standing(db: Session, rival_id: str, player_id: str, create: bool = True) -> Optional[RivalStandingDB]:
-    row = db.query(RivalStandingDB).filter_by(rival_federation_id=rival_id, player_federation_id=player_id).first()
+    row = lookups.one(db, RivalStandingDB, rival_federation_id=rival_id, player_federation_id=player_id)
     if row is None and create:
         fed = db.get(GameFederationDB, rival_id)
         row = RivalStandingDB(world_id=fed.world_id, rival_federation_id=rival_id, player_federation_id=player_id,

@@ -15,7 +15,7 @@ from typing import Callable, Iterator, List
 
 from sqlalchemy.orm import Session
 
-from game_service import house_shows
+from game_service import card_spot, house_shows, lookups
 from models.game_models import (
     GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
     ShowDB, ShowSegmentDB, MatchDB, MatchParticipantDB,
@@ -274,7 +274,9 @@ def run_segment(
                     events.append(f"Briefcase cash-in at {show.name}!")
                     state["refresh_card"] = True
         elif seg.segment_type == "promo" and not seg.is_completed:
-            if release_lock_for_llm:
+            if release_lock_for_llm and (
+                llm_policy.allowed("promo") or llm_policy.allowed("promo_judge")
+            ):
                 db.commit()
             promo_rating = _evaluate_promo_segment(db, seg, show)
             ran = set(state["done"]).difference(scratched_match_ids)
@@ -353,8 +355,10 @@ def finish_show(
             release_lock_for_llm=release_lock_for_llm,
         )
     from game_service import interview_service  # its own random stream, after the show's rolls
+    if release_lock_for_llm and llm_policy.allowed("post_match"):
+        db.commit()
     interview_service.ai_after_show(db, world, show, segments, log_event)
-    if release_lock_for_llm:
+    if release_lock_for_llm and llm_policy.allowed("post_match"):
         db.commit()
     return result
 
@@ -574,12 +578,14 @@ def _finish_show(
 
     # Commit deterministic show state before LLM-backed commentary and fan reviews
     # so SQLite write locks are not held across LLM network I/O.
-    if release_lock_for_llm:
+    _commentary_llm = release_lock_for_llm and llm_policy.allowed("commentary")
+    _fan_review_llm = release_lock_for_llm and llm_policy.allowed("fan_review")
+    if _commentary_llm or _fan_review_llm:
         db.commit()
 
     # The booth calls PPV and title matches as they happen; the rest are
     # called the first time someone watches them.
-    _call_key_matches(db, show, fed, match_segments, world, commit=release_lock_for_llm)
+    _call_key_matches(db, show, fed, match_segments, world, commit=_commentary_llm)
 
     # What the fans thought (may invoke LLM)
     try:
@@ -587,7 +593,7 @@ def _finish_show(
         fan_voice_service.write_fan_reviews(db, show, fed)
     except Exception as e:
         logger.warning("Fan voice failed for show %s: %s", show.id, e)
-    if release_lock_for_llm:
+    if _commentary_llm or _fan_review_llm:
         db.commit()
 
     return {
@@ -625,10 +631,8 @@ def _call_key_matches(db, show, fed, match_segments, world, *, commit: bool = Fa
     from game_service import commentary_service
 
     for seg in match_segments:
-        match = db.query(MatchDB).filter(
-            MatchDB.id == seg.match_id, MatchDB.world_id == world.id,
-        ).first()
-        if not match or not match.is_completed or match.commentary:
+        match = lookups.by_id(db, MatchDB, seg.match_id)
+        if not match or match.world_id != world.id or not match.is_completed or match.commentary:
             continue
         if not commentary_service.wants_eager_commentary(show, match):
             continue
@@ -655,9 +659,9 @@ def _simulate_match_segment(
     it, for better or worse; ``send_doctor`` keeps everyone in it from being injured.
     """
     events: List[str] = []
-    match = db.query(MatchDB).filter(
-        MatchDB.id == seg.match_id, MatchDB.world_id == world.id,
-    ).first()
+    match = lookups.by_id(db, MatchDB, seg.match_id)
+    if match is not None and match.world_id != world.id:
+        match = None
     if not match or match.is_completed:
         if match and before_match is not None:
             before_match()
@@ -708,6 +712,7 @@ def _simulate_match_segment(
     else:
         card_position = "midcard"
     match.card_position = card_position
+    card_spot.place(match, seg)
     match.game_date = show.game_date
 
     # Pass show momentum to match engine
@@ -720,6 +725,7 @@ def _simulate_match_segment(
     # a successful attempt gives their client a momentum boost, a caught
     # attempt is just narrative color.
     ringside_managers = RingsideManagers(db)
+    ringside_managers.expect(w.id for w in competitors)
     try:
         interference_boosts = {}
         for wrestler in ([] if filmed else competitors):
@@ -832,14 +838,12 @@ def _simulate_match_segment(
                 events.append(line)
 
         # Character reactions — LLM-driven wrestlers react to match results
-        if release_lock_for_llm:
-            db.commit()
         if llm_policy.allowed("character_agency"):
+            if release_lock_for_llm:
+                db.commit()
             try:
                 from game_service.character_agent import character_react
-                winner = db.query(GameWrestlerDB).filter(
-                    GameWrestlerDB.id == result.winner_id
-                ).first()
+                winner = lookups.by_id(db, GameWrestlerDB, result.winner_id)
                 if winner:
                     event_type = "title_win" if match.is_title_match else "win"
                     reaction = character_react(
@@ -862,6 +866,9 @@ def _simulate_match_segment(
                 MatchParticipantDB.match_id == match.id,
                 MatchParticipantDB.is_winner.is_(False),
             ).all()]
+            if losers and not stable_svc.any_in_a_stable(db, [result.winner_id, *losers]):
+                db.flush()
+                losers = []
             for loser_id in losers:
                 stable_svc.process_match_result_for_stables(
                     db, result.winner_id, loser_id,
@@ -960,7 +967,7 @@ def _evaluate_promo_segment(db: Session, seg: ShowSegmentDB, show: ShowDB) -> fl
 
     # Try to get wrestler from linked promo
     if seg.promo_id:
-        promo = db.query(PromoDB).filter(PromoDB.id == seg.promo_id).first()
+        promo = lookups.by_id(db, PromoDB, seg.promo_id)
         if promo:
             # If the promo already has a quality rating, use it
             if promo.quality_rating is not None:
@@ -968,9 +975,7 @@ def _evaluate_promo_segment(db: Session, seg: ShowSegmentDB, show: ShowDB) -> fl
             wrestler_id = promo.wrestler_id
 
     if wrestler_id:
-        stats = db.query(WrestlerStatsDB).filter(
-            WrestlerStatsDB.wrestler_id == wrestler_id
-        ).first()
+        stats = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler_id)
         # Use a placeholder content string for template promos
         content = seg.description or "Generic promo segment"
         return _evaluate_promo_quality(stats, content, is_player=False)

@@ -36,7 +36,8 @@ from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session, object_session
 
-from game_service import content_pack_service
+from game_service import content_pack_service, lookups
+from models.defaults import unless_none
 from models.game_models import (
     CelebrityAppearanceDB, ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB,
     ShowSegmentDB, WorldDB, WrestlerStatsDB,
@@ -149,9 +150,9 @@ def skill(db: Session, row: CelebrityAppearanceDB, on: str) -> int:
     days = max(0, min(TRAIN_CAP_DAYS, _days(plan.get("since") or on, on)))
     points = SKILL_START[star["athlete"]] + days * SKILL_PER_DAY
     if plan.get("trainer_id"):
-        stats = db.query(WrestlerStatsDB).filter_by(wrestler_id=plan["trainer_id"]).first()
+        stats = lookups.one(db, WrestlerStatsDB, wrestler_id=plan['trainer_id'])
         if stats is not None:
-            points += TRAINER_MAX * ((stats.psychology or 50) + (stats.technical or 50)) / 200
+            points += TRAINER_MAX * (unless_none(stats.psychology, 50) + unless_none(stats.technical, 50)) / 200
     return int(round(min(100, points)))
 
 
@@ -186,7 +187,7 @@ def settle_match(db: Session, guest: Dict, rating: float) -> tuple:
         return round(max(0.5, rating - EMBARRASSED_MATCH), 2), \
             f"{guest['name']} was out of their depth, and {name} had to carry the match."
     if partner is not None:
-        partner.popularity = min(100, (partner.popularity or 50) + PARTNER_POPULARITY)
+        partner.popularity = min(100, unless_none(partner.popularity, 50) + PARTNER_POPULARITY)
     return round(min(5.0, rating + GOOD_SHOWING * guest["skill"] / 100), 2), \
         f"{guest['name']} held their own beside {name}, and the crowd loved it."
 
