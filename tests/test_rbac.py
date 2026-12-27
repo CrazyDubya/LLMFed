@@ -36,7 +36,7 @@ class TestTokenCreation:
         assert data.user_id == "user1"
 
     def test_create_token_pair(self):
-        pair = create_token_pair("user1", "alice", "admin")
+        pair = create_token_pair("user1", "alice", "admin", password_hash="hash")
         assert pair.access_token
         assert pair.refresh_token
         assert pair.token_type == "bearer"
