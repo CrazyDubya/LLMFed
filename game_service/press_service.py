@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 
 from game_service import rng
 from game_service.news_service import OUTLETS
+from models.defaults import unless_none
 from models.game_models import (
     ContractDB, GameFederationDB, GameWrestlerDB, MatchDB, MatchParticipantDB, PressConferenceDB, ReporterDB,
     ScoopDB, ShowDB, ShowSegmentDB, WorldDB, WorldNewsDB, WrestlerRelationshipDB,
@@ -255,19 +256,19 @@ def _settle(db: Session, world: WorldDB, scoop: ScoopDB, game_date: str, log_eve
         scoop.status = "false"
         return None
     scoop.status = "true" if scoop.is_true else "false"
-    r.credibility = _clamp((r.credibility or 50) + (5 if scoop.is_true else -5))
+    r.credibility = _clamp(unless_none(r.credibility, 50) + (5 if scoop.is_true else -5))
     if scoop.is_true:
         _source(r, fed.id, 5)
     line = None
     if scoop.stance == "denied" and scoop.is_true:
-        fed.momentum = _clamp((fed.momentum or 50) - 3)
+        fed.momentum = _clamp(unless_none(fed.momentum, 50) - 3)
         _attitude(r, fed.id, -10)
         line = f"{_fed_label(fed)} denied it, and {r.name} was right: momentum -3"
     elif scoop.stance == "denied":
-        fed.momentum = _clamp((fed.momentum or 50) + 1)
+        fed.momentum = _clamp(unless_none(fed.momentum, 50) + 1)
         line = f"{_fed_label(fed)} called {r.name}'s story false, and it was: momentum +1"
     elif scoop.stance == "confirmed" and not scoop.is_true:
-        fed.momentum = _clamp((fed.momentum or 50) - 2)
+        fed.momentum = _clamp(unless_none(fed.momentum, 50) - 2)
         line = f"{_fed_label(fed)} played along with a story that never happened: momentum -2"
     verdict = "was right" if scoop.is_true else "got it wrong"
     _post(db, world.id, game_date, f"{r.name} {verdict} about {_fed_label(fed)}",
@@ -477,7 +478,7 @@ def _apply(db: Session, world: WorldDB, fed: GameFederationDB, q: dict, key: str
     if q["id"] == "feud" and winner is not None and loser is not None:
         if key == "fire_up":
             heat = _heat(db, world.id, winner.id, loser.id, 10)
-            fed.momentum = _clamp((fed.momentum or 50) + 1)
+            fed.momentum = _clamp(unless_none(fed.momentum, 50) + 1)
             return f"Feud heat up to {heat}, momentum +1"
         heat = _heat(db, world.id, winner.id, loser.id, -10)
         return f"Feud heat down to {heat}"
@@ -498,7 +499,7 @@ def _apply(db: Session, world: WorldDB, fed: GameFederationDB, q: dict, key: str
     if q["id"] == "heckle":
         if key == "fire_back":
             lift = 2 + personas.press_momentum(fed, key)
-            fed.momentum = _clamp((fed.momentum or 50) + lift)
+            fed.momentum = _clamp(unless_none(fed.momentum, 50) + lift)
             if r is not None:
                 _attitude(r, fed.id, -15 + soft)
             return f"Momentum +{lift}, and {r.name if r else 'the writer'} won't forget it"
@@ -567,7 +568,7 @@ def _expire(db: Session, world: WorldDB, game_date: str) -> list[str]:
             r = db.get(ReporterDB, q["reporter_id"])
             if r is not None:
                 _attitude(r, fed.id, -3)
-        fed.momentum = _clamp((fed.momentum or 50) - 1)
+        fed.momentum = _clamp(unless_none(fed.momentum, 50) - 1)
         conf.status, conf.answers = "expired", {}
         conf.effects = ["You skipped the press conference: momentum -1, and the writers noticed"]
         _write_up(db, world, fed, conf)
@@ -607,7 +608,7 @@ def leak(db: Session, world: WorldDB, federation_id: str, reporter_id: str) -> S
     ppv = get_next_ppv(db, fed.id, world.current_game_date)
     claim = f"{_fed_label(fed)} has something big planned for {ppv.name if ppv else 'the coming weeks'}"
     scoop = _file(db, world, r, fed, "hype", None, claim, True, world.current_game_date, stance="leaked")
-    fed.momentum = _clamp((fed.momentum or 50) + 1)
+    fed.momentum = _clamp(unless_none(fed.momentum, 50) + 1)
     _attitude(r, fed.id, 5)
     _source(r, fed.id, 10)
     db.flush()

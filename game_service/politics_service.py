@@ -10,6 +10,7 @@ from typing import List
 
 from sqlalchemy.orm import Session
 
+from models.defaults import unless_none
 from models.game_models import (
     GameWrestlerDB, WrestlerStatsDB, GameFederationDB, ContractDB,
 )
@@ -77,12 +78,12 @@ def update_locker_room_dynamics(db: Session, federation: GameFederationDB, game_
         if not stats:
             continue
 
-        politics = stats.backstage_politics or 50
+        politics = unless_none(stats.backstage_politics, 50)
         tenure = min((w.experience_years or 0) * TENURE_MULTIPLIER, TENURE_CAP)
-        pop = (w.popularity or 50) // POPULARITY_DIVISOR
+        pop = unless_none(w.popularity, 50) // POPULARITY_DIVISOR
         w.creative_influence = min(MAX_STAT_CAP, politics + tenure + pop)
 
-        work = stats.work_ethic or 50
+        work = unless_none(stats.work_ethic, 50)
         standing = _classify_locker_room_standing(politics, work, w.popularity or 0)
         w.locker_room_standing = standing
 
@@ -93,16 +94,16 @@ def update_locker_room_dynamics(db: Session, federation: GameFederationDB, game_
 
     # Morale contagion
     if leaders:
-        avg_leader_morale = sum(leader.morale or 50 for leader in leaders) / len(leaders)
+        avg_leader_morale = sum(unless_none(leader.morale, 50) for leader in leaders) / len(leaders)
         shift = int((avg_leader_morale - LEADER_MORALE_BASELINE) / LEADER_MORALE_DIVISOR)
         for w in wrestlers:
             if w not in leaders and shift != 0:
-                w.morale = max(0, min(MAX_STAT_CAP, (w.morale or 50) + shift))
+                w.morale = max(0, min(MAX_STAT_CAP, unless_none(w.morale, 50) + shift))
 
     if toxic_count > 0:
         for w in wrestlers:
             if (w.locker_room_standing or "neutral") != "toxic":
-                w.morale = max(0, (w.morale or 50) - toxic_count)
+                w.morale = max(0, unless_none(w.morale, 50) - toxic_count)
 
 
 def apply_politics_to_booking(db: Session, wrestler: GameWrestlerDB,

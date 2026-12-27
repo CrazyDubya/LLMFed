@@ -13,6 +13,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from models.defaults import unless_none
 from models.game_models import (
     GameWrestlerDB, WrestlerBackstoryDB, GimmickHistoryDB,
     LifeEventDB, WrestlerRelationshipDB,
@@ -431,7 +432,7 @@ def generate_life_event(db: Session, wrestler_id: str, world_id: str,
     real_personality = (backstory.real_personality if backstory else {}) or {}
     substance_risk = real_personality.get("substance_risk", 20)
     ambition = real_personality.get("ambition", 50)
-    stability = (backstory.personal_life_stability if backstory else 70) or 70
+    stability = unless_none(backstory.personal_life_stability if backstory else 70, 70)
 
     weights = {}
     for event_type, data in LIFE_EVENT_POOL.items():
@@ -569,7 +570,7 @@ def tick_gimmick_staleness(db: Session, wrestler: GameWrestlerDB, game_date: str
 
     # Staleness erodes effectiveness
     if gimmick.staleness > 60:
-        gimmick.effectiveness = max(0, (gimmick.effectiveness or 50) - 1)
+        gimmick.effectiveness = max(0, unless_none(gimmick.effectiveness, 50) - 1)
 
 
 def check_repackaging_pressure(db: Session, wrestler: GameWrestlerDB,
@@ -583,8 +584,8 @@ def check_repackaging_pressure(db: Session, wrestler: GameWrestlerDB,
     reasons = []
 
     staleness = gimmick.staleness or 0
-    effectiveness = gimmick.effectiveness or 50
-    fan_investment = gimmick.fan_investment or 30
+    effectiveness = unless_none(gimmick.effectiveness, 50)
+    fan_investment = unless_none(gimmick.fan_investment, 30)
 
     if staleness > 70:
         pressure += 30
@@ -676,13 +677,13 @@ def evolve_gimmick(db: Session, wrestler: GameWrestlerDB, game_date: str,
 
     # Depth grows slowly with matches and promos
     if wrestler.last_booked_date == game_date:
-        gimmick.depth_score = min(100, (gimmick.depth_score or 40) + 1)
+        gimmick.depth_score = min(100, unless_none(gimmick.depth_score, 40) + 1)
 
     # Fan investment follows popularity trends
     if wrestler.popularity > 60:
-        gimmick.fan_investment = min(100, (gimmick.fan_investment or 30) + 1)
+        gimmick.fan_investment = min(100, unless_none(gimmick.fan_investment, 30) + 1)
     elif wrestler.popularity < 30:
-        gimmick.fan_investment = max(0, (gimmick.fan_investment or 30) - 1)
+        gimmick.fan_investment = max(0, unless_none(gimmick.fan_investment, 30) - 1)
 
     # Update wrestler's character depth to match
     wrestler.character_depth = gimmick.depth_score
@@ -795,8 +796,8 @@ def _detect_collisions(wrestler, backstory, active_events, relationships, find_w
 
     # 3. Low personal stability + high kayfabe commitment = strain
     if backstory:
-        stability = backstory.personal_life_stability or 70
-        commitment = wrestler.kayfabe_commitment or 50
+        stability = unless_none(backstory.personal_life_stability, 70)
+        commitment = unless_none(wrestler.kayfabe_commitment, 50)
         if stability < 30 and commitment > 70:
             collisions.append({
                 "type": "facade_cracking",

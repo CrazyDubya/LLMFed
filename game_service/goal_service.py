@@ -11,6 +11,7 @@ from typing import cast
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased
 
+from models.defaults import unless_none
 from models.game_models import (
     GameWrestlerDB, ChampionshipDB, MatchParticipantDB,
     MatchDB, ShowDB, ShowSegmentDB, WrestlerPushDB,
@@ -147,8 +148,8 @@ def evaluate_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
             goal.progress = 100
             completed.append(goal.goal_type)
 
-            wrestler.morale = min(100, (wrestler.morale or 50) + GOAL_COMPLETE_MORALE_BONUS)
-            wrestler.satisfaction = min(100, (wrestler.satisfaction or 50) + GOAL_COMPLETE_SATISFACTION_BONUS)
+            wrestler.morale = min(100, unless_none(wrestler.morale, 50) + GOAL_COMPLETE_MORALE_BONUS)
+            wrestler.satisfaction = min(100, unless_none(wrestler.satisfaction, 50) + GOAL_COMPLETE_SATISFACTION_BONUS)
 
             db.add(WrestlerHistoryDB(
                 wrestler_id=wrestler.id,
@@ -163,7 +164,7 @@ def evaluate_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
             goal.frustration = min(100, (goal.frustration or 0) + GOAL_FRUSTRATION_PER_WEEK)
 
             if goal.frustration > GOAL_FRUSTRATION_MORALE_THRESHOLD:
-                wrestler.morale = max(0, (wrestler.morale or 50) - GOAL_FRUSTRATION_MORALE_PENALTY)
+                wrestler.morale = max(0, unless_none(wrestler.morale, 50) - GOAL_FRUSTRATION_MORALE_PENALTY)
                 # Frustrated faces drift heel
                 if wrestler.alignment == "face" and goal.frustration > GOAL_FRUSTRATION_ALIGNMENT_THRESHOLD:
                     wrestler.alignment_momentum = (wrestler.alignment_momentum or 0) + GOAL_FRUSTRATION_ALIGNMENT_SHIFT
@@ -175,11 +176,11 @@ def evaluate_goals(db: Session, wrestler: GameWrestlerDB, game_date: str, *,
             g.frustration = min(100, (g.frustration or 0) + GLASS_CEILING_FRUSTRATION_BONUS)
 
     # Satisfaction influences morale
-    sat = wrestler.satisfaction or 50
+    sat = unless_none(wrestler.satisfaction, 50)
     if sat < LOW_SATISFACTION_THRESHOLD:
-        wrestler.morale = max(0, (wrestler.morale or 50) - LOW_SATISFACTION_MORALE_PENALTY)
+        wrestler.morale = max(0, unless_none(wrestler.morale, 50) - LOW_SATISFACTION_MORALE_PENALTY)
     elif sat > HIGH_SATISFACTION_THRESHOLD:
-        wrestler.morale = min(100, (wrestler.morale or 50) + HIGH_SATISFACTION_MORALE_BONUS)
+        wrestler.morale = min(100, unless_none(wrestler.morale, 50) + HIGH_SATISFACTION_MORALE_BONUS)
 
     return completed
 

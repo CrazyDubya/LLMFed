@@ -18,6 +18,7 @@ from typing import List, Optional, Dict
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
+from models.defaults import unless_none
 from models.game_models import (
     BookingVisionDB, WrestlerPushDB, GameFederationDB,
     GameWrestlerDB, WrestlerStatsDB, ChampionshipDB,
@@ -160,7 +161,7 @@ def _score_roster_for_tiers(
             score = psych_score * 0.5 + w.popularity * 0.5
 
         # Group 3: Backstage politics modifier
-        politics_bonus = (stats.backstage_politics or 50) / 200  # 0 to 0.5
+        politics_bonus = unless_none(stats.backstage_politics, 50) / 200  # 0 to 0.5
         score *= (1.0 + politics_bonus)
 
         scored.append({"wrestler": w, "score": score, "stats": stats})

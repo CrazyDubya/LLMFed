@@ -1,0 +1,1 @@
+- **Zero means zero:** a wrestler with no popularity, or no morale left, was often read as an average 50, so losing a feud could lift somebody at rock bottom to 70 morale and 47 popularity. A 0 now stays a 0 everywhere stats are read: matches, feuds, salaries, press, politics and the autopilot. Only a missing value gets the average.

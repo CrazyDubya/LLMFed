@@ -24,6 +24,7 @@ import random
 from typing import Optional
 
 from sqlalchemy.orm import Session
+from models.defaults import unless_none
 
 logger = logging.getLogger(__name__)
 
@@ -108,12 +109,12 @@ def calculate_salary_from_db(
     charisma = 50
     if stats:
         avg_ring = (
-            (stats.power or 50) +
-            (stats.speed or 50) +
-            (stats.technical or 50) +
-            (stats.psychology or 50)
+            unless_none(stats.power, 50) +
+            unless_none(stats.speed, 50) +
+            unless_none(stats.technical, 50) +
+            unless_none(stats.psychology, 50)
         ) / 4
-        charisma = stats.charisma or 50
+        charisma = unless_none(stats.charisma, 50)
 
     fed_budget = None
     if federation_id:

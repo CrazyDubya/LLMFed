@@ -25,6 +25,7 @@ import random
 
 from sqlalchemy.orm import Session
 
+from models.defaults import unless_none
 from models.game_models import (
     GameWrestlerDB, WrestlerStatsDB, ShowDB, ShowSegmentDB, StorylineDB,
 )
@@ -276,7 +277,7 @@ def run(db: Session, seg: ShowSegmentDB, show: ShowDB, game_date: str, log_event
                 sl_svc.progress_storyline(db, feud, kind, heat)
     elif rating >= 3.5:
         for w in (a, *partners):
-            w.popularity = min(100, (w.popularity or 50) + 1)
+            w.popularity = min(100, unless_none(w.popularity, 50) + 1)
 
     seg.is_completed = True
     seg.rating = rating

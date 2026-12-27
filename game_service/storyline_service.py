@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from game_service import divisions
 
+from models.defaults import unless_none
 from models.game_models import (
     StorylineDB, StorylineParticipantDB, GameWrestlerDB, GameFederationDB,
     ContractDB, MatchDB, MatchParticipantDB, GameNarrativeLogDB,
@@ -283,14 +284,14 @@ def blowoff_storyline(db: Session, storyline: StorylineDB, match: MatchDB,
     rating = match.match_rating or 0.0
 
     winner_gain = max(1, round(heat / 10) * WINNER_POPULARITY_PER_10_HEAT)
-    winner.popularity = min(100, (winner.popularity or 50) + winner_gain)
-    winner.morale = min(100, (winner.morale or 75) + WINNER_MORALE)
+    winner.popularity = min(100, unless_none(winner.popularity, 50) + winner_gain)
+    winner.morale = min(100, unless_none(winner.morale, 75) + WINNER_MORALE)
 
     loser_protected = rating >= LOSER_PROTECTED_RATING
     loser_loss = 0 if loser_protected else LOSER_POPULARITY_PENALTY
-    loser.popularity = max(0, (loser.popularity or 50) - loser_loss)
+    loser.popularity = max(0, unless_none(loser.popularity, 50) - loser_loss)
     if not loser_protected:
-        loser.morale = max(0, (loser.morale or 75) - LOSER_MORALE_PENALTY)
+        loser.morale = max(0, unless_none(loser.morale, 75) - LOSER_MORALE_PENALTY)
 
     # The two have settled it, so their personal rivalry cools.
     rel = db.query(WrestlerRelationshipDB).filter(
@@ -469,7 +470,7 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
 
     if existing:
         # Progress existing storyline — heat scales with match quality
-        rating = match.match_rating or 3.0
+        rating = unless_none(match.match_rating, 3.0)
         base_heat = 8 if match.is_title_match else 6
         quality_bonus = max(0, int((rating - 3.0) * 3))  # +3 per star above 3.0
         card_bonus = 3 if getattr(match, 'card_position', '') == 'main_event' else 0
@@ -600,7 +601,7 @@ def check_life_event_storylines(db: Session, world_id: str, game_date: str):
             continue
 
         # Only low-to-medium kayfabe federations use real events
-        strictness = fed.kayfabe_strictness or 50
+        strictness = unless_none(fed.kayfabe_strictness, 50)
         if strictness > 60:
             continue
 
@@ -695,7 +696,7 @@ def check_relationship_collision_storylines(db: Session, world_id: str, game_dat
         fed = db.query(GameFederationDB).filter(
             GameFederationDB.id == contract.federation_id,
         ).first()
-        if not fed or (fed.kayfabe_strictness or 50) > 70:
+        if not fed or unless_none(fed.kayfabe_strictness, 50) > 70:
             continue
 
         collision_type = "feud" if real == "enemies" else "betrayal"

@@ -19,6 +19,7 @@ from typing import Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from game_service import notification_service
+from models.defaults import unless_none
 from models.game_models import (
     GameWrestlerDB, MatchDB, ShowDB, ShowSegmentDB, SocialMediaPostDB, WorldDB, WrestlerFollowDB,
 )
@@ -90,7 +91,7 @@ def tick(db: Session, world: WorldDB, game_date: str) -> List[Dict]:
             engagement_score=min(100, 40 + 10 * c["tier"] + int(c["rating"] * 5)), fan_reaction="positive",
             popularity_impact=POPULARITY if w.id not in featured else 0, is_viral=rank == 1))
         if w.id not in featured and w.is_active:
-            w.popularity = min(100, (w.popularity or 50) + POPULARITY)
+            w.popularity = min(100, unless_none(w.popularity, 50) + POPULARITY)
         featured.add(w.id)
     for f in db.query(WrestlerFollowDB).filter(WrestlerFollowDB.world_id == world.id,
                                                WrestlerFollowDB.wrestler_id.in_(featured)):

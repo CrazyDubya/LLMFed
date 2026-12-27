@@ -22,6 +22,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from models.defaults import unless_none
 from models.game_models import (
     CareerHighlightDB, ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB,
     GameNarrativeLogDB, GameWrestlerDB, HallOfFameDB, PlayerDB, WorldDB, WrestlerMemoryDB,
@@ -97,7 +98,7 @@ def _today_careers(db: Session, world: WorldDB, today_year: int) -> list[_Career
             GameWrestlerDB.id).all():
         first = today_year - max(0, w.experience_years or 0)
         if first < today_year:
-            out.append(_Career(w, contracts.get(w.id), first, today_year, w.popularity or 50))
+            out.append(_Career(w, contracts.get(w.id), first, today_year, unless_none(w.popularity, 50)))
     return out
 
 

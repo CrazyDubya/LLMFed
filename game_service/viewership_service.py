@@ -17,6 +17,7 @@ from typing import List, Tuple
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from models.defaults import unless_none
 from models.game_models import (
     GameFederationDB,
     GameWrestlerDB,
@@ -328,7 +329,7 @@ def attendance_for(
     # A loyal fanbase sets a higher floor — diehards show up even on a
     # rough night, so the fill rate can't collapse all the way to bare
     # minimum the way it could for a fed with a shallow following.
-    loyalty_floor = 0.15 + ((fed.fanbase_loyalty or 50) / 100.0) * 0.15
+    loyalty_floor = 0.15 + (unless_none(fed.fanbase_loyalty, 50) / 100.0) * 0.15
 
     region = show.region if show.show_type != "ppv" and show.region else fed.home_region
     market_strength = (fed.regional_strength or {}).get(region, 50)

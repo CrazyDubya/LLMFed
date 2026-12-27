@@ -22,6 +22,7 @@ from typing import Callable, Iterable, Optional
 from sqlalchemy.orm import Session
 
 from game_service import rng
+from models.defaults import unless_none
 from models.game_models import GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB, WorldDB
 from models.ids import stable_key
 
@@ -273,7 +274,7 @@ def on_return(wrestler: GameWrestlerDB) -> Optional[str]:
     injury = wrestler.injury or {}
     wrestler.injury = None
     if injury.get("plan") == "written_off":
-        wrestler.popularity = min(100, (wrestler.popularity or 50) + RETURN_POP)
+        wrestler.popularity = min(100, unless_none(wrestler.popularity, 50) + RETURN_POP)
         return f"{wrestler.name} is back, and the crowd is glad to see them."
     if injury.get("plan") == "left_town":
         from game_service import stakes_service

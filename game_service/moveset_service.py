@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from core_engine.match_data import MOVES
 from game_service import world_notes
+from models.defaults import unless_none
 from models.game_models import GameWrestlerDB, PlayerDB, WrestlerStatsDB
 from models.ids import stable_key
 
@@ -29,7 +30,7 @@ Move = Tuple[str, str, str]  # what it's called, which move it is, what kind
 
 def _share(stats: Any) -> Dict[str, int]:
     """How many of the eight come from each kind, by how good they are at it."""
-    weight = {k: max(1, getattr(stats, k, None) or 50) for k in KINDS}
+    weight = {k: max(1, unless_none(getattr(stats, k, None), 50)) for k in KINDS}
     total = sum(weight.values())
     exact = {k: SIZE * w / total for k, w in weight.items()}
     share = {k: int(v) for k, v in exact.items()}

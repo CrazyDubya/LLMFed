@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from sqlalchemy.orm import Session
+from models.defaults import unless_none
 
 REPEAT_WINDOW_DAYS = 30
 REPEAT_FREE = 2              # the first two meetings in the window are fine
@@ -214,5 +215,5 @@ def apply_rejection(db: Session, crowd: CrowdRead) -> None:
     w = db.get(GameWrestlerDB, crowd.rejected_id)
     if w is None:
         return
-    w.popularity = max(0, (w.popularity or 50) - REJECTION_POPULARITY_COST)
+    w.popularity = max(0, unless_none(w.popularity, 50) - REJECTION_POPULARITY_COST)
     w.alignment_momentum = max(-100, (w.alignment_momentum or 0) + REJECTION_MOMENTUM)
