@@ -70,7 +70,7 @@ async def get_metrics(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict
 # -------------------------------------------------------------------------
 
 @router.get("/health/llm", summary="LLM provider health probe", dependencies=[Depends(require_role("admin"))])
-async def llm_health(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[str, Any]:
+def llm_health(llm: LLMAbstraction = Depends(get_llm_dependency)) -> Dict[str, Any]:
     """Probe the active LLM provider and return status + latency.
 
     For the server's admins. A load balancer's check is the open ``GET /health``.

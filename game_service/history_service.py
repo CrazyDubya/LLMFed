@@ -22,6 +22,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import lookups
 from models.defaults import unless_none
 from models.game_models import (
     CareerHighlightDB, ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB,
@@ -185,7 +186,7 @@ def _log(db: Session, world: WorldDB, game_date: str, text: str, involved: list[
 
 def _relate(db: Session, world: WorldDB, a: GameWrestlerDB, b: GameWrestlerDB, heat: int, last: str) -> None:
     w1, w2 = sorted((a.id, b.id))
-    rel = db.query(WrestlerRelationshipDB).filter_by(world_id=world.id, wrestler1_id=w1, wrestler2_id=w2).first()
+    rel = lookups.one(db, WrestlerRelationshipDB, world_id=world.id, wrestler1_id=w1, wrestler2_id=w2)
     matches = random.randint(4, 16)
     rating = round(random.uniform(2.8, 4.4), 2)
     if rel is None:
@@ -336,10 +337,15 @@ def view(db: Session, world: WorldDB) -> dict:
     summary = (world.world_config or {}).get(CONFIG_KEY)
     names = {w.id: w for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.world_id == world.id).all()}
     lineages = []
+    reigns_by: dict[str, int] = {}
+    reigns_of: dict[str, list] = {}
+    for r in db.query(ChampionshipHistoryDB).join(ChampionshipDB).filter(ChampionshipDB.world_id == world.id).order_by(
+            ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc()).all():
+        reigns_of.setdefault(r.championship_id, []).append(r)
+        reigns_by[r.wrestler_id] = reigns_by.get(r.wrestler_id, 0) + 1
     for title in db.query(ChampionshipDB).filter(ChampionshipDB.world_id == world.id).order_by(
             ChampionshipDB.prestige.desc(), ChampionshipDB.name).all():
-        rows = db.query(ChampionshipHistoryDB).filter(ChampionshipHistoryDB.championship_id == title.id).order_by(
-            ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc()).all()
+        rows = reigns_of.get(title.id)
         if not rows:
             continue
         lineages.append({
@@ -349,9 +355,6 @@ def view(db: Session, world: WorldDB) -> dict:
                         "days": _days(r.reign_start, r.reign_end or today) if today else None,
                         "how_won": r.how_won} for r in rows[:6]],
         })
-    reigns_by = {}
-    for r in db.query(ChampionshipHistoryDB).join(ChampionshipDB).filter(ChampionshipDB.world_id == world.id).all():
-        reigns_by[r.wrestler_id] = reigns_by.get(r.wrestler_id, 0) + 1
     retired = sorted((w for w in names.values() if not w.is_active and w.retirement_date),
                      key=lambda w: (-(w.legacy_score or 0), w.name))
     hof = db.query(HallOfFameDB).filter(HallOfFameDB.world_id == world.id).order_by(

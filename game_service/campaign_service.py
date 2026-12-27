@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import world_notes
+from game_service import lookups, world_notes
 from game_service.scenario_service import ACTIVE, CAMPAIGN_ID, CONFIG_KEY as SCENARIO_KEY, WON, Scenario, goal_line
 from models.defaults import unless_none
 from models.game_models import ContractDB, GameFederationDB, GameWrestlerDB, PlayerDB, WorldDB, WrestlerStatsDB
@@ -144,7 +144,7 @@ def _packed(db: Session, wrestler: GameWrestlerDB) -> Dict[str, Any]:
     traits.pop("created_by", None)
     looks.update(personality_traits=traits, career_goals=[], morale=85, condition=100, win_streak=0, ring_rust_days=0,
                  popularity=max(20, (wrestler.popularity or 0) - NEW_CROWD))
-    row = db.query(WrestlerStatsDB).filter_by(wrestler_id=wrestler.id).first()
+    row = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler.id)
     stats = {c.key: getattr(row, c.key) for c in WrestlerStatsDB.__table__.columns
              if c.key not in {"id", "wrestler_id", "updated_at"}} if row is not None else {}
     deal = db.query(ContractDB).filter_by(wrestler_id=wrestler.id, status="active").order_by(ContractDB.start_date.desc()).first()
