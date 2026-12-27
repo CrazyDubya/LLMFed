@@ -21,10 +21,11 @@ from typing import Callable, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import rng
+from game_service import lookups, rng
 from game_service.dates import days_after
 from game_service.formatting import format_usd
 from game_service.persona_service import ARCHETYPE_VOICE_STYLES, ARCHETYPES, get_active_gimmick
+from models.defaults import unless_none
 from models.game_models import (
     CareerMoveDB, CareerProfileDB, ChampionshipHistoryDB, ContractDB, GameFederationDB,
     GameWrestlerDB, GimmickHistoryDB, MatchDB, MatchParticipantDB, PlayerDB, ShowDB,
@@ -106,7 +107,7 @@ def _active(w: GameWrestlerDB) -> None:
 
 
 def profile(db: Session, world: WorldDB, wrestler_id: str) -> CareerProfileDB:
-    p = db.query(CareerProfileDB).filter(CareerProfileDB.wrestler_id == wrestler_id).first()
+    p = lookups.one(db, CareerProfileDB, wrestler_id=wrestler_id)
     if p is None:
         p = CareerProfileDB(world_id=world.id, wrestler_id=wrestler_id, agent="none",
                             side_earnings=0, hurt_matches=0)
@@ -172,7 +173,7 @@ def booker_score(world: WorldDB, w: GameWrestlerDB, current: Optional[GimmickHis
     """How keen an AI booker is on a pitch, 0 to 100. They approve at 50 or more."""
     staleness = (current.staleness or 0) if current else 50
     noise = int((rng.roll(world, f"career-pitch:{stable_key(w.id)}:{world.current_game_date}") - 0.5) * 30)
-    score = 50 + staleness // 2 - 10 * (w.gimmick_changes or 0) + ((w.morale or 50) - 50) // 2 + noise
+    score = 50 + staleness // 2 - 10 * (w.gimmick_changes or 0) + (unless_none(w.morale, 50) - 50) // 2 + noise
     return _clamp(score)
 
 
@@ -194,8 +195,8 @@ def _apply_pitch(db: Session, world: WorldDB, w: GameWrestlerDB, detail: dict) -
     w.alignment = detail["alignment"]
     w.alignment_momentum = {"face": 20, "heel": -20}.get(detail["alignment"], 0)
     w.gimmick_changes = (w.gimmick_changes or 0) + 1
-    w.popularity = _clamp((w.popularity or 50) - 3)
-    w.morale = _clamp((w.morale or 50) + 8)
+    w.popularity = _clamp(unless_none(w.popularity, 50) - 3)
+    w.morale = _clamp(unless_none(w.morale, 50) + 8)
 
 
 def pitch(db: Session, world: WorldDB, wrestler_id: str, gimmick_name: str, archetype: str,
@@ -232,7 +233,7 @@ def pitch(db: Session, world: WorldDB, wrestler_id: str, gimmick_name: str, arch
             m = _move(db, world, w, "pitch", f"The {fed_name} booker loved it. You debut as {name}.",
                       detail, "approved", fed_id)
         else:
-            w.morale = _clamp((w.morale or 50) - 5)
+            w.morale = _clamp(unless_none(w.morale, 50) - 5)
             m = _move(db, world, w, "pitch", f"The {fed_name} booker passed. Try again in a month.",
                       detail, "turned_down", fed_id)
     if m.status == "approved":
@@ -275,7 +276,7 @@ def decide_pitch(db: Session, world: WorldDB, federation_id: str, move_id: str, 
         log_event("character_change", f"{w.name} has a new character: {m.detail['gimmick_name']}.",
                   [w.id], importance=5)
     else:
-        w.morale = _clamp((w.morale or 50) - 5)
+        w.morale = _clamp(unless_none(w.morale, 50) - 5)
         m.status = "turned_down"
         m.outcome = "Turned down by the promoter." + (f" {note_text}" if note_text else "")
     return m
@@ -301,7 +302,7 @@ def set_agent(db: Session, world: WorldDB, wrestler_id: str, style: str) -> Care
 
 def counter_terms(db: Session, wrestler_id: str, world: Optional[WorldDB], default_room: float) -> tuple[float, bool, float]:
     """For contract talks: (counter room, whether the promotion is put off, agent fee share)."""
-    p = db.query(CareerProfileDB).filter(CareerProfileDB.wrestler_id == wrestler_id).first()
+    p = lookups.one(db, CareerProfileDB, wrestler_id=wrestler_id)
     agent = AGENTS.get(p.agent if p else "none", AGENTS["none"])
     if agent["room"] is None:
         return default_room, False, 0.0
@@ -329,8 +330,8 @@ def work_hurt(db: Session, world: WorldDB, wrestler_id: str) -> CareerMoveDB:
     p = profile(db, world, w.id)
     p.hurt_until, p.hurt_matches = w.injury_return_date, 0
     w.is_injured = False
-    w.condition = min(w.condition or 100, HURT_CONDITION_CAP)
-    w.morale = _clamp((w.morale or 50) + 3)
+    w.condition = min(unless_none(w.condition, 100), HURT_CONDITION_CAP)
+    w.morale = _clamp(unless_none(w.morale, 50) + 3)
     return _move(db, world, w, "work_hurt",
                  f"You're cleared to wrestle hurt until {p.hurt_until}. Each match could make it worse.",
                  {"until": p.hurt_until})
@@ -382,17 +383,17 @@ def side_gig(db: Session, world: WorldDB, wrestler_id: str, kind: str) -> Career
     outcome = f"{gig['title']}: {format_usd(money)}"
     if kind == "podcast" and rng.roll(world, f"career-gig:{stable_key(w.id)}:{world.current_game_date}") < PODCAST_RISK:
         pop = -2
-        w.morale = _clamp((w.morale or 50) - 3)
+        w.morale = _clamp(unless_none(w.morale, 50) - 3)
         outcome += ", but you said too much and the clip is everywhere"
     if kind == "seminar":
-        stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == w.id).first()
+        stats = lookups.one(db, WrestlerStatsDB, wrestler_id=w.id)
         if stats is not None:
-            stats.psychology = _clamp((stats.psychology or 50) + 1)
+            stats.psychology = _clamp(unless_none(stats.psychology, 50) + 1)
             outcome += ", and +1 psychology"
-    w.popularity = _clamp((w.popularity or 50) + pop)
-    w.condition = _clamp((w.condition or 100) + gig["condition"])
+    w.popularity = _clamp(unless_none(w.popularity, 50) + pop)
+    w.condition = _clamp(unless_none(w.condition, 100) + gig["condition"])
     if (w.backstory and (w.backstory.wrestling_motivation or "") == "money"):
-        w.morale = _clamp((w.morale or 50) + 2)
+        w.morale = _clamp(unless_none(w.morale, 50) + 2)
     p.side_earnings = (p.side_earnings or 0) + money
     outcome += f". Popularity {pop:+d}."
     return _move(db, world, w, "gig", outcome, {"gig": kind, "money": money, "popularity": pop})
@@ -421,16 +422,16 @@ def post(db: Session, world: WorldDB, wrestler_id: str, text: str, tone: str,
         target = db.get(GameWrestlerDB, target_id)
         if target is None or target.world_id != world.id or not target.is_active or target.id == w.id:
             raise ValueError("Wrestler not found")
-    stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == w.id).first()
-    talk = ((stats.charisma or 50) + (stats.mic_skill or 50)) // 2 if stats else 50
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=w.id)
+    talk = (unless_none(stats.charisma, 50) + unless_none(stats.mic_skill, 50)) // 2 if stats else 50
     roll = rng.roll(world, f"career-post:{stable_key(w.id)}:{world.current_game_date}")
-    engagement = _clamp(talk // 2 + (w.popularity or 50) // 3 + int(roll * 25))
+    engagement = _clamp(talk // 2 + unless_none(w.popularity, 50) // 3 + int(roll * 25))
     controversy = _clamp(35 + int(roll * 30)) if tone == "callout" else 0
     viral = engagement >= 80
     pop = {"hype": 1, "callout": 2, "thanks": 1}[tone] + (3 if viral else 0)
     if tone == "thanks":
-        w.morale = _clamp((w.morale or 50) + 2)
-    w.popularity = _clamp((w.popularity or 50) + pop)
+        w.morale = _clamp(unless_none(w.morale, 50) + 2)
+    w.popularity = _clamp(unless_none(w.popularity, 50) + pop)
     db.add(SocialMediaPostDB(
         wrestler_id=w.id, world_id=world.id, game_date=world.current_game_date, content=body[:280],
         post_type="kayfabe", platform="twitter", engagement_score=engagement, controversy_level=controversy,
@@ -471,7 +472,7 @@ def farewell(db: Session, world: WorldDB, wrestler_id: str, shows: int, log_even
     if shows == 0:
         return _retire(db, world, w, log_event)
     p.farewell_announced_date, p.farewell_shows_left = world.current_game_date, shows
-    w.popularity = _clamp((w.popularity or 50) + 3)
+    w.popularity = _clamp(unless_none(w.popularity, 50) + 3)
     log_event("farewell_tour", f"{w.name} announces a farewell tour: {shows} more matches.", [w.id], importance=7)
     return _move(db, world, w, "farewell", f"Farewell tour on: {shows} matches left. The fans are coming out for you.",
                  {"shows": shows})
@@ -506,7 +507,7 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> li
                 p.hurt_until, p.hurt_matches = None, 0
             elif matches:
                 p.hurt_matches = (p.hurt_matches or 0) + matches
-                w.popularity = _clamp((w.popularity or 50) + 1)
+                w.popularity = _clamp(unless_none(w.popularity, 50) + 1)
                 risk = HURT_BASE_RISK + HURT_RISK_STEP * (p.hurt_matches - 1)
                 if rng.roll(world, f"career-hurt:{stable_key(w.id)}:{game_date}") < risk:
                     extra = 14 + int(rng.roll(world, f"career-hurt-weeks:{stable_key(w.id)}:{game_date}") * 29)
@@ -521,7 +522,7 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> li
                     events.append(f"{w.name} aggravated an injury")
         if p.farewell_shows_left and matches and w.is_active:
             p.farewell_shows_left = max(0, p.farewell_shows_left - matches)
-            w.popularity = _clamp((w.popularity or 50) + 2)
+            w.popularity = _clamp(unless_none(w.popularity, 50) + 2)
             if p.farewell_shows_left == 0:
                 _retire(db, world, w, log_event)
                 events.append(f"{w.name} wrestled their final match")
@@ -534,7 +535,7 @@ def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> li
 
 def view(db: Session, world: WorldDB, wrestler_id: str) -> dict:
     w = _wrestler(db, world, wrestler_id)
-    p = db.query(CareerProfileDB).filter(CareerProfileDB.wrestler_id == w.id).first()
+    p = lookups.one(db, CareerProfileDB, wrestler_id=w.id)
     today = world.current_game_date
     current = get_active_gimmick(db, w.id)
     history = db.query(GimmickHistoryDB).filter(GimmickHistoryDB.wrestler_id == w.id).order_by(

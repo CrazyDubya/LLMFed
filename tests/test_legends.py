@@ -10,7 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from agent_service.database import get_db, get_db_sync
 from api_gateway.main import app
 from api_gateway.security import create_access_token
-from game_service import history_service
+from game_service import divisions, history_service
 from game_service.world_service import create_world
 from models.game_models import (
     Base, ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameNarrativeLogDB, GameWrestlerDB, HallOfFameDB,
@@ -45,6 +45,19 @@ def test_a_world_with_no_history_starts_clean(db):
     assert db.query(ChampionshipHistoryDB).count() == 0
     assert db.query(GameWrestlerDB).filter_by(world_id=w.id, is_active=False).count() == 0
     assert history_service.view(db, w)["lineages"] == []
+
+
+@pytest.mark.parametrize("seed", [1, 2])
+def test_nobody_ever_held_a_title_outside_their_division(db, seed):
+    w = create_world(db, "Two divisions", world_config={"seed": seed}, history_years=20)
+    titles = db.query(ChampionshipDB).filter_by(world_id=w.id).all()
+    assert {t.division for t in titles} >= {"men", "women"}
+    for t in titles:
+        reigns = db.query(ChampionshipHistoryDB).filter_by(championship_id=t.id).all()
+        assert len(reigns) >= 10
+        assert all(divisions.fits_title(db.get(GameWrestlerDB, r.wrestler_id), t) for r in reigns)
+        if t.current_holder_id:
+            assert divisions.fits_title(db.get(GameWrestlerDB, t.current_holder_id), t)
 
 
 def test_twenty_years_of_history(db):

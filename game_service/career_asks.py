@@ -173,7 +173,7 @@ def ask_for_release(db: Session, world, wrestler: GameWrestlerDB, contract: Cont
 
 def tick(db: Session, world, game_date: str) -> List[WrestlerIntentDB]:
     """Each day a few unhappy, tired, unused or underpaid wrestlers ask for something."""
-    rows = db.query(GameWrestlerDB, ContractDB).join(
+    rows = db.query(GameWrestlerDB.id, ContractDB.id, ContractDB.federation_id).join(
         ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id,
     ).filter(
         GameWrestlerDB.world_id == world.id,
@@ -184,13 +184,16 @@ def tick(db: Session, world, game_date: str) -> List[WrestlerIntentDB]:
     ).order_by(GameWrestlerDB.id).all()
     created: List[WrestlerIntentDB] = []
     seen = set()
-    for wrestler, contract in rows:
-        if wrestler.id in seen:
+    for wrestler_id, contract_id, federation_id in rows:
+        if wrestler_id in seen:
             continue
-        seen.add(wrestler.id)
-        if rng.roll(world, f"career-ask:{stable_key(wrestler.id)}:{game_date}") >= ASK_CHANCE:
+        seen.add(wrestler_id)
+        if rng.roll(world, f"career-ask:{stable_key(wrestler_id)}:{game_date}") >= ASK_CHANCE:
             continue
-        if _career_asks_this_week(db, contract.federation_id, game_date) >= WEEKLY_CAP:
+        if _career_asks_this_week(db, federation_id, game_date) >= WEEKLY_CAP:
+            continue
+        wrestler, contract = db.get(GameWrestlerDB, wrestler_id), db.get(ContractDB, contract_id)
+        if wrestler is None or contract is None:
             continue
         wanted = want(db, wrestler, contract, game_date)
         if wanted is None:

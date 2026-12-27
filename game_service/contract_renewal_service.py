@@ -28,11 +28,12 @@ from typing import Callable, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import drive_service, notification_service, pact_service, sealed_bid_service
+from game_service import drive_service, lookups, notification_service, pact_service, sealed_bid_service
 from game_service.audit_service import record_change
 from game_service.formatting import format_usd
 from game_service.inter_federation_service import OFFER_EXPIRY_DAYS, advance_game_date
 from game_service.salary_calculator import MAX_BUDGET_FRACTION, MIN_SALARY, calculate_salary
+from models.defaults import unless_none
 from models.game_models import (
     ContractDB, ContractRenewalDB, GameFederationDB, GameWrestlerDB, PlayerDB, TalentOfferDB, WorldDB,
     WrestlerStatsDB,
@@ -67,14 +68,14 @@ def _round(amount: float) -> float:
 
 def market_salary(db: Session, wrestler: GameWrestlerDB) -> float:
     """What the wrestler is worth on the open market, without noise or a budget cap."""
-    stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == wrestler.id).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler.id)
     ring, charisma = 50.0, 50
     if stats:
-        ring = ((stats.power or 50) + (stats.speed or 50) + (stats.technical or 50) + (stats.psychology or 50)) / 4
-        charisma = stats.charisma or 50
+        ring = (unless_none(stats.power, 50) + unless_none(stats.speed, 50) + unless_none(stats.technical, 50) + unless_none(stats.psychology, 50)) / 4
+        charisma = unless_none(stats.charisma, 50)
     win_rate = max(0.0, min(1.0, 0.5 + (wrestler.win_streak or 0) * 0.05))
     return float(calculate_salary(
-        popularity=wrestler.popularity or 50, charisma=charisma, avg_ring_skill=ring,
+        popularity=unless_none(wrestler.popularity, 50), charisma=charisma, avg_ring_skill=ring,
         win_rate=win_rate, morale=50, noise=False,
     ))
 
@@ -148,7 +149,7 @@ def _sign(db: Session, renewal: ContractRenewalDB, salary: float, game_date: str
            f"Signed for {format_usd(salary, suffix='/week')}, {renewal.length_weeks} weeks more.")
     wrestler = db.get(GameWrestlerDB, renewal.wrestler_id)
     if wrestler is not None:
-        wrestler.morale = min(100, (wrestler.morale or 50) + 5)
+        wrestler.morale = min(100, unless_none(wrestler.morale, 50) + 5)
     for field, old, new in (("end_date", old_end, contract.end_date), ("salary_weekly", old_salary, salary)):
         record_change(
             db, entity_type="contract", entity_id=contract.id, field_name=field,
@@ -461,7 +462,7 @@ def promoter_offer(db: Session, renewal: ContractRenewalDB, salary: float, lengt
         _sign(db, renewal, salary, game_date, log_event)
     elif renewal.offers_made >= MAX_OFFERS:
         if wrestler is not None:
-            wrestler.morale = max(0, (wrestler.morale or 50) - 5)
+            wrestler.morale = max(0, unless_none(wrestler.morale, 50) - 5)
         _close(renewal, "walked", game_date, "Too many short offers; the wrestler will leave when the deal ends.")
         name, fed_name = _names(db, renewal)
         log_event("contract_not_renewed", _leaving_line(name, fed_name, "walked"),
@@ -471,7 +472,7 @@ def promoter_offer(db: Session, renewal: ContractRenewalDB, salary: float, lengt
         renewal.outcome = f"Close. They'll sign for {format_usd(renewal.counter_salary, suffix='/week')}."
     else:
         if wrestler is not None:
-            wrestler.morale = max(0, (wrestler.morale or 50) - 3)
+            wrestler.morale = max(0, unless_none(wrestler.morale, 50) - 3)
         renewal.status = "open"
         renewal.outcome = f"Turned down. {MAX_OFFERS - renewal.offers_made} offer(s) left before they walk."
     return renewal
@@ -510,7 +511,7 @@ def _agent_speaks(db: Session, renewal: ContractRenewalDB, salary: float) -> Non
     wrestler = db.get(GameWrestlerDB, renewal.wrestler_id)
     if world is None or wrestler is None:
         return
-    profile = db.query(CareerProfileDB).filter_by(wrestler_id=wrestler.id).first()
+    profile = lookups.one(db, CareerProfileDB, wrestler_id=wrestler.id)
     style = (profile.agent if profile else None) or "none"
     renewal.agent_line, _ = agent_voice.line(db, world, renewal, wrestler, style, salary,
                                              db.get(GameFederationDB, renewal.federation_id))

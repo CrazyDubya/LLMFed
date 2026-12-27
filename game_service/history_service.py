@@ -22,7 +22,9 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import lookups
 from game_service.dates import days_between
+from models.defaults import unless_none
 from models.game_models import (
     CareerHighlightDB, ChampionshipDB, ChampionshipHistoryDB, ContractDB, GameFederationDB,
     GameNarrativeLogDB, GameWrestlerDB, HallOfFameDB, PlayerDB, WorldDB, WrestlerMemoryDB,
@@ -94,7 +96,7 @@ def _today_careers(db: Session, world: WorldDB, today_year: int) -> list[_Career
             GameWrestlerDB.id).all():
         first = today_year - max(0, w.experience_years or 0)
         if first < today_year:
-            out.append(_Career(w, contracts.get(w.id), first, today_year, w.popularity or 50))
+            out.append(_Career(w, contracts.get(w.id), first, today_year, unless_none(w.popularity, 50)))
     return out
 
 
@@ -107,12 +109,19 @@ def _pick(pool: list[_Career], exclude: Optional[_Career]) -> Optional[_Career]:
 
 def _lineage(db: Session, title: ChampionshipDB, careers: list[_Career], start: int, today_year: int,
              world_start: str) -> list[dict]:
-    """Every reign of one title from ``start`` to today, the last one still running if it can."""
+    """Every reign of one title from ``start`` to today, the last one still running if it can.
+
+    Only people in the title's division and inside its weight limit ever hold it.
+    """
+    from game_service import divisions
+
+    careers = [c for c in careers if divisions.fits_title(c.wrestler, title)]
     reigns: list[dict] = []
     holder: Optional[_Career] = None
     for year in range(start, today_year):
         home = [c for c in careers if c.working_in(year) and c.federation_id == title.federation_id]
-        pool = home or [c for c in careers if c.working_in(year)]
+        # One person can't trade a title back and forth, so then somebody comes in from elsewhere.
+        pool = home if len(home) > 1 else [c for c in careers if c.working_in(year)]
         dates = sorted(_day_in(year) for _ in range(random.randint(1, 3)))
         for day in dates:
             if reigns and reigns[-1]["end"] is None and holder is not None and holder.retire_date \
@@ -174,7 +183,7 @@ def _log(db: Session, world: WorldDB, game_date: str, text: str, involved: list[
 
 def _relate(db: Session, world: WorldDB, a: GameWrestlerDB, b: GameWrestlerDB, heat: int, last: str) -> None:
     w1, w2 = sorted((a.id, b.id))
-    rel = db.query(WrestlerRelationshipDB).filter_by(world_id=world.id, wrestler1_id=w1, wrestler2_id=w2).first()
+    rel = lookups.one(db, WrestlerRelationshipDB, world_id=world.id, wrestler1_id=w1, wrestler2_id=w2)
     matches = random.randint(4, 16)
     rating = round(random.uniform(2.8, 4.4), 2)
     if rel is None:
@@ -325,10 +334,15 @@ def view(db: Session, world: WorldDB) -> dict:
     summary = (world.world_config or {}).get(CONFIG_KEY)
     names = {w.id: w for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.world_id == world.id).all()}
     lineages = []
+    reigns_by: dict[str, int] = {}
+    reigns_of: dict[str, list] = {}
+    for r in db.query(ChampionshipHistoryDB).join(ChampionshipDB).filter(ChampionshipDB.world_id == world.id).order_by(
+            ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc()).all():
+        reigns_of.setdefault(r.championship_id, []).append(r)
+        reigns_by[r.wrestler_id] = reigns_by.get(r.wrestler_id, 0) + 1
     for title in db.query(ChampionshipDB).filter(ChampionshipDB.world_id == world.id).order_by(
             ChampionshipDB.prestige.desc(), ChampionshipDB.name).all():
-        rows = db.query(ChampionshipHistoryDB).filter(ChampionshipHistoryDB.championship_id == title.id).order_by(
-            ChampionshipHistoryDB.reign_start.desc(), ChampionshipHistoryDB.id.desc()).all()
+        rows = reigns_of.get(title.id)
         if not rows:
             continue
         lineages.append({
@@ -338,9 +352,6 @@ def view(db: Session, world: WorldDB) -> dict:
                         "days": days_between(r.reign_start, r.reign_end or today) if today else None,
                         "how_won": r.how_won} for r in rows[:6]],
         })
-    reigns_by = {}
-    for r in db.query(ChampionshipHistoryDB).join(ChampionshipDB).filter(ChampionshipDB.world_id == world.id).all():
-        reigns_by[r.wrestler_id] = reigns_by.get(r.wrestler_id, 0) + 1
     retired = sorted((w for w in names.values() if not w.is_active and w.retirement_date),
                      key=lambda w: (-(w.legacy_score or 0), w.name))
     hof = db.query(HallOfFameDB).filter(HallOfFameDB.world_id == world.id).order_by(

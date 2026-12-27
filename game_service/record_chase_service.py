@@ -42,10 +42,7 @@ def chases(db: Session, world_id: str, wrestler_ids: List[str], today: Optional[
     """Who among ``wrestler_ids`` is within 10% of a record they don't hold."""
     if not wrestler_ids:
         return []
-    rows = record_book._matches(db, world_id)
-    results: Dict[str, List[str]] = {}
-    for r in rows:
-        results.setdefault(r["wrestler_id"], []).append(r["result"])
+    results = record_book.results_by_wrestler(db, world_id)
     out: List[Dict] = []
 
     wins = {wid: res.count("win") for wid, res in results.items()}
