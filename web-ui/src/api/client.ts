@@ -3039,6 +3039,10 @@ export interface LLMUsageReport {
   server_enabled: boolean;
   provider: { available: boolean; provider?: string; reason?: string; detail?: string };
   using_templates: boolean;
+  /** The most one world may spend a day on this server; null when that's up to its host. */
+  world_budget_max_usd?: number | null;
+  /** The whole server has spent its AI budget for today. */
+  server_budget_reached?: boolean;
   today: LLMUsageDay & {
     budget_usd: number | null;
     remaining_usd: number | null;
