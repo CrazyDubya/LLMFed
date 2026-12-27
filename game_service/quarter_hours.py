@@ -19,6 +19,8 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
+from game_service import lookups
+from models.defaults import unless_none
 from models.game_models import (
     GameWrestlerDB, MatchParticipantDB, PromoDB, ShowDB, ShowSegmentDB,
 )
@@ -31,7 +33,9 @@ MIN_SWING_FOR_NUDGE = 0.02
 REACTION_SHIFT = {"pop": 0.02, "heat": 0.015, "mixed": 0.0, "silence": -0.03, "rejected": -0.04}
 
 
-def segment_people(db: Session, seg: ShowSegmentDB) -> list[str]:
+def segment_people(db: Session, seg: ShowSegmentDB, casts: dict[str, list[str]] | None = None) -> list[str]:
+    if seg.match_id and casts is not None:
+        return casts.get(seg.match_id, [])
     if seg.match_id:
         return [p.wrestler_id for p in db.query(MatchParticipantDB).filter_by(match_id=seg.match_id)
                 .order_by(MatchParticipantDB.id)]
@@ -42,10 +46,9 @@ def segment_people(db: Session, seg: ShowSegmentDB) -> list[str]:
     return cast_ids(getattr(seg, "angle", None))
 
 
-def _label(db: Session, seg: ShowSegmentDB, people: list[str]) -> str:
+def _label(seg: ShowSegmentDB, people: list[str], wrestlers: dict[str, GameWrestlerDB]) -> str:
     if seg.match_id and people:
-        by_id = {w.id: w.name for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(people))}
-        names = [by_id[w] for w in people if w in by_id]
+        names = [wrestlers[w].name for w in people if w in wrestlers]
         return " vs ".join(names) if seg.segment_type == "match" else ", ".join(names)
     return seg.description or seg.segment_type.capitalize()
 
@@ -72,14 +75,19 @@ def build(db: Session, show: ShowDB, segments: list[ShowSegmentDB]) -> list[dict
     ran = [s for s in sorted(segments, key=lambda s: s.position) if s.is_completed and s.rating is not None]
     if not ran:
         return None
+    casts: dict[str, list[str]] = {}
+    for match_id, wid in db.query(MatchParticipantDB.match_id, MatchParticipantDB.wrestler_id).filter(
+        MatchParticipantDB.match_id.in_({s.match_id for s in ran if s.match_id}),
+    ).order_by(MatchParticipantDB.id):
+        casts.setdefault(match_id, []).append(wid)
+    seen_in = [segment_people(db, seg, casts) for seg in ran]
+    wrestlers = lookups.by_ids(db, GameWrestlerDB, (wid for people in seen_in for wid in people))
     rows, level, minute = [], 1.0, 0
-    for i, seg in enumerate(ran):
-        people = segment_people(db, seg)
-        pops = [w.popularity or 0 for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(people))] \
-            if people else []
+    for i, (seg, people) in enumerate(zip(ran, seen_in)):
+        pops = [wrestlers[wid].popularity or 0 for wid in people if wid in wrestlers]
         change = swing(seg, max(pops, default=50), i, len(ran))
         level *= 1 + change
-        rows.append({"segment_id": seg.id, "position": seg.position, "label": _label(db, seg, people),
+        rows.append({"segment_id": seg.id, "position": seg.position, "label": _label(seg, people, wrestlers),
                      "segment_type": seg.segment_type, "minute": minute, "level": level,
                      "change": round(change, 3), "wrestler_ids": people})
         minute += seg.actual_duration_minutes or seg.planned_duration_minutes or 10
@@ -111,7 +119,7 @@ def apply(db: Session, show: ShowDB, segments: list[ShowSegmentDB], events: list
         if mark is None or abs(row["change"]) < MIN_SWING_FOR_NUDGE:
             continue
         nudge = POPULARITY_NUDGE if mark == "gained_most" else -POPULARITY_NUDGE
-        for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.id.in_(row["wrestler_ids"])):
-            w.popularity = max(0, min(100, (w.popularity or 50) + nudge))
+        for w in lookups.by_ids(db, GameWrestlerDB, row["wrestler_ids"]).values():
+            w.popularity = max(0, min(100, unless_none(w.popularity, 50) + nudge))
         verb = "drew" if mark == "gained_most" else "lost"
         events.append(f"{row['label']} {verb} the most viewers ({row['delta']:+,}).")
