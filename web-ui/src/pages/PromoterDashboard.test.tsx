@@ -725,7 +725,7 @@ it('stars a free agent, shows a rival signing after reload, and removes the unav
   const freeAgentsTable = screen.getByRole('table', { name: 'Free agents' });
   const freeAgentCols = within(freeAgentsTable).getAllByRole('columnheader');
   expect(freeAgentCols.map(header => header.textContent)).toEqual([
-    'Name', 'Alignment', 'Popularity', 'Condition', 'Action',
+    'Name', 'Alignment', 'Popularity', 'Condition', 'Weekly pay', 'Action',
   ]);
   expect(freeAgentCols.every(header => header.getAttribute('scope') === 'col')).toBe(true);
   expect(freeAgentCols[3].className).toContain('sm:table-cell');

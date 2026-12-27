@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from game_service import name_pool
 from game_service.eras.state import CULTURES, STYLES, House, Person, State, Title
 from game_service.eras.succession import bound
-from game_service.franchise.deciding import Option, decide
+from game_service.franchise.deciding import Option, decide, pick, scaled
 from game_service.franchise.plans import PLANS
 
 SPEND = 12.0  # what a fan is worth in a season, at standard prices
@@ -47,15 +47,19 @@ class Season:
         self.quality: Dict[int, float] = {}
         self.founders: List[Dict[str, Any]] = []  # people walking out to start a house of their own
         self.marks: Dict[int, List[Dict[str, Any]]] = {h.id: [] for h in state.houses}
-        self.weights: Dict[int, Dict[str, float]] = {}
+        self.cares: Dict[int, tuple] = {}  # house id -> its priorities, and what each factor counts for
         self.boom = 0.14 * math.sin(self.year / 7.3) + 0.06 * math.sin(self.year / 31.0)
 
     def decide(self, h: House, kind: str, options: Sequence[Option], weight: int = 1, matters: bool = False) -> Optional[Option]:
-        g = h.guidance
-        made = decide(kind, options, self.weights.get(h.id) or g["priorities"], g["boldness"], self.rng,
-                      PLANS[h.plan]["lean"], tell=self.detail or matters)
-        self.count += 1
-        if made.chosen is not None and (matters or self.detail and len(options) > 1):
+        g, self.count = h.guidance, self.count + 1
+        weights, lean = g["priorities"], PLANS[h.plan]["lean"]
+        if not self.detail and not matters:
+            known = self.cares.get(h.id)
+            if known is None or known[0] is not weights:
+                known = self.cares[h.id] = (weights, scaled(weights))
+            return pick(options, known[1], g["boldness"], self.rng, lean)
+        made = decide(kind, options, weights, g["boldness"], self.rng, lean)
+        if made.chosen is not None and (matters or len(options) > 1):
             self.decisions.append({
                 "house": h.id, "kind": kind, "pick": made.chosen.label, "why": made.reason, "weight": weight,
                 "options": made.considered(5) if self.detail else []})
@@ -101,9 +105,15 @@ def ask(s: State, p: Person, contest: float) -> float:
 
 # -- the office --------------------------------------------------------------
 
+_PLAN_AS_IS = {key: Option(key, plan["label"], plan["gives"], plan["risk"]) for key, plan in PLANS.items()}
+
+
 def plan_year(x: Season, h: House, roster: List[Person]) -> None:
     broke, options = h.cash < 0, []
     for key, plan in PLANS.items():
+        if not broke and key != h.plan:
+            options.append(_PLAN_AS_IS[key])
+            continue
         gives = dict(plan["gives"])
         if broke:
             gives["money"] = gives.get("money", 0) * (2.0 if gives.get("money", 0) < 0 else 1.8)
@@ -115,11 +125,18 @@ def plan_year(x: Season, h: House, roster: List[Person]) -> None:
     h.plan = picked.key
 
 
+_TICKETS = [Option(k, f"{k.capitalize()} tickets", {"money": (f - 1) * 1.6, "growth": g * 4, "loyalty": g * 2},
+                   0.1 if k == "premium" else 0.0) for k, (f, g) in TICKETS.items()]
+_TV = [
+    Option("take", "Take the network's offer", {"money": 0.45, "growth": 0.35}),
+    Option("hold", "Hold out for more", {"money": 0.72, "growth": 0.35, "prestige": 0.1}, 0.5),
+    Option("none", "Stay off the air", {"tradition": 0.5, "loyalty": 0.15}),
+]
+
+
 def business(x: Season, h: House) -> None:
     means = max(600.0, h.cash + h.fans * SPEND)
-    options = [Option(k, f"{k.capitalize()} tickets", {"money": (f - 1) * 1.6, "growth": g * 4, "loyalty": g * 2},
-                      0.1 if k == "premium" else 0.0) for k, (f, g) in TICKETS.items()]
-    h.tickets = x.decide(h, "tickets", options).key
+    h.tickets = x.decide(h, "tickets", _TICKETS).key
     options = [Option(k, f"{k.capitalize()} shows", {"money": -c / means * 1.4, "quality": q * 2.2, "prestige": q},
                       blocked="there isn't the money" if c > 300 and h.cash < 0 else None) for k, (c, q) in PRODUCTION.items()]
     h.production = x.decide(h, "production", options).key
@@ -129,11 +146,7 @@ def business(x: Season, h: House) -> None:
                                                                        "money": -60.0 * n * n / means}) for n in range(3)]).key)
     if x.rules["screens"] > 0.08 and h.tv_until < x.year:
         value = (120 + h.fans * 2.1 + h.prestige * 3) * x.rules["screens"] * 2 * (1 + x.boom)
-        take = x.decide(h, "tv", [
-            Option("take", "Take the network's offer", {"money": 0.45, "growth": 0.35}),
-            Option("hold", "Hold out for more", {"money": 0.72, "growth": 0.35, "prestige": 0.1}, 0.5),
-            Option("none", "Stay off the air", {"tradition": 0.5, "loyalty": 0.15}),
-        ], weight=2)
+        take = x.decide(h, "tv", _TV, weight=2)
         won = take.key == "take" or take.key == "hold" and x.rng.random() < 0.3 + h.prestige / 200
         h.tv, h.tv_until = (value * (1.3 if take.key == "hold" else 1.0), x.year + 3) if won else (0.0, x.year)
     elif h.tv_until < x.year:
@@ -184,7 +197,9 @@ def renewals(x: Season, h: House, roster: List[Person]) -> None:
         picked = x.decide(h, "renewal", [
             Option("long", f"Keep {p.name} for four years", {**gives, "tradition": home}, 0.22 if x.year - p.born > 34 else 0.08,
                    blocked="contracts are banned" if x.rules["contracts"] < 0.15 else None),
-            Option("short", f"Keep {p.name} for one", {**{k: v * 0.8 for k, v in gives.items()}, "money": gives["money"] * 0.75}, 0.03),
+            Option("short", f"Keep {p.name} for one", {"stars": gives["stars"] * 0.8, "quality": gives["quality"] * 0.8, "youth": gives["youth"] * 0.8,
+                                                         "prestige": gives["prestige"] * 0.8, "loyalty": gives["loyalty"] * 0.8,
+                                                         "money": gives["money"] * 0.75}, 0.03),
             Option("go", f"Let {p.name} go", {"money": want / means * 2.2, "loyalty": -0.22, "stars": 0.28, "quality": 0.3},
                    blocked="there'd be nobody left" if len(roster) <= 6 else None),
         ], weight=2 if p.star > 70 else 1)
@@ -378,13 +393,14 @@ def creative(x: Season, h: House, roster: List[Person], titles: List[Title]) -> 
 def feud(x: Season, h: House, fit: List[Person]) -> Optional[tuple]:
     top = fit[:7]
     pairs = []
+    draws = [draw(p, 0.5) for p in top]
     for i, a in enumerate(top):
-        for b in top[i + 1:]:
+        for j, b in enumerate(top[i + 1:], i + 1):
             if (a.gender == "female") != (b.gender == "female"):
                 continue
             heat = 0.25 * (a.turn != b.turn) + (0.2 if a.family is not None and a.family == b.family else 0) \
                 + (0.15 if a.school == b.school and a.school is not None else 0)
-            pairs.append((draw(a, 0.5) + draw(b, 0.5) + heat * 80, a, b, heat))
+            pairs.append((draws[i] + draws[j] + heat * 80, a, b, heat))
     if not pairs:
         return None
     pairs.sort(key=lambda t: -t[0])
@@ -417,14 +433,14 @@ def wrestle(x: Season, h: House, roster: List[Person], pair: Optional[tuple]) ->
     cards = [pair] * 3 if pair is not None else []
     featured = [p for p in fit if p.push < 2]
     pool = featured if len(featured) > 3 else fit
+    women, others = [p for p in pool if p.gender == "female"], [p for p in pool if p.gender != "female"]
     total, best, best_say = 0.0, -1.0, ""
     for i in range(BIG_MATCHES):
         if i < len(cards):
             a, b = cards[i]
         else:
             a = rng.choice(pool)
-            others = [p for p in pool if p is not a]
-            b = rng.choice([p for p in others if (p.gender == "female") == (a.gender == "female")] or others)
+            b = rng.choice([p for p in (women if a.gender == "female" else others) if p is not a] or [p for p in pool if p is not a])
         work = (a.skill + b.skill) / 200 * (0.45 + contest * 0.55) + (a.mic + b.mic) / 200 * (0.55 - contest * 0.55)
         score = 0.7 + work * 3.6 + lift + (0.35 if i < len(cards) else 0) + rng.gauss(0, 0.35) - (a.wear + b.wear) / 420
         score = max(0.2, min(5.0, score))
