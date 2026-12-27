@@ -58,7 +58,10 @@ def test_an_agent_plays_a_turn_over_the_web(seat):
     state = _tool(call, token, "get_state")
     assert state["world"]["id"] == world_id
     assert state["needs_you"] == {"items": [], "more": 0}
-    for agent in _tool(call, token, "list_free_agents")[:4]:
+    # Four who can all face each other, so there's always a match to book.
+    agents = [a for a in _tool(call, token, "list_free_agents") if not a["is_injured"]]
+    men, women = ([a for a in agents if a["gender"] == g] for g in ("male", "female"))
+    for agent in max(men, women, key=len)[:4]:
         _tool(call, token, "sign_free_agent", wrestler_id=agent["id"], salary_weekly=agent["asking_price"])
     assert call("PUT", f"/game/worlds/{world_id}/turn", who="host", json={"tick_mode": "ready"}).status_code == 200
     _tool(call, token, "mark_ready", days=2)
