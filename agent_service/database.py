@@ -1,5 +1,6 @@
 import os
 import logging
+import sqlite3
 from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
@@ -19,8 +20,9 @@ if DATABASE_URL.startswith("postgresql://") and not DATABASE_URL.startswith("pos
     DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://")
 
 # How long a request waits for another one to finish writing to a SQLite file. Seven days of a
-# five-player world in its third year take about ten seconds in one transaction.
-SQLITE_WAIT_SECONDS = 30
+# five-player world in its third year take about ten seconds in one transaction, and longer on a
+# small server.
+SQLITE_WAIT_SECONDS = 60
 SQLITE_CONNECT_ARGS = {"timeout": SQLITE_WAIT_SECONDS, "isolation_level": "IMMEDIATE"}
 
 
@@ -39,11 +41,38 @@ def queue_sqlite_writers(sqlite_engine: Engine) -> None:
             raw.execute("BEGIN IMMEDIATE")
 
 
+def read_while_writing(sqlite_engine: Engine) -> None:
+    """Let pages read a SQLite file while a week is being written to it.
+
+    By default nobody can read while a big transaction is saved, so every page stops until the week is
+    done. With a write-ahead log, readers see the world as it was before the week and carry on. New
+    pages of the database go to ``<file>-wal`` first, so copy a running game with
+    ``scripts/backup_sqlite.py``, not by copying the file.
+    """
+    @event.listens_for(sqlite_engine, "connect")
+    def _use_write_ahead_log(raw, _record) -> None:
+        cursor = raw.cursor()
+        try:
+            cursor.execute("PRAGMA journal_mode = WAL")
+            mode = cursor.fetchone()
+            if mode and mode[0] == "wal":
+                # Safe with this log: a power cut can lose the last moments, never the file.
+                cursor.execute("PRAGMA synchronous = NORMAL")
+        except sqlite3.OperationalError as exc:
+            # A read-only file, or another program is using it just now. It still works, the slower way.
+            logger.warning("SQLite keeps its old journal: %s", exc)
+        finally:
+            cursor.close()
+
+
 engine = create_async_engine(
     DATABASE_URL,
     echo=os.getenv("SQL_ECHO", "false").lower() == "true",
     connect_args=dict(SQLITE_CONNECT_ARGS) if "sqlite" in DATABASE_URL else {},
 )
+
+if DATABASE_URL.startswith("sqlite"):
+    read_while_writing(engine.sync_engine)
 
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,
@@ -72,6 +101,7 @@ sync_engine = create_engine(
 )
 if SYNC_DATABASE_URL.startswith("sqlite"):
     queue_sqlite_writers(sync_engine)
+    read_while_writing(sync_engine)
 SessionLocal = sessionmaker(bind=sync_engine, autoflush=False)
 
 

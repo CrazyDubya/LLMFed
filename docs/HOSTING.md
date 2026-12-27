@@ -64,8 +64,19 @@ Docker uses Postgres. A single SQLite file works too, and is easy to copy to ano
 machine: set `DATABASE_URL=sqlite:///./llmfed.db`. A five-player world adds roughly 20 MB a
 game year.
 
-To back up, stop the server and copy the SQLite file, or run:
+To back up Postgres:
 
 ```bash
 docker compose exec db pg_dump -U llmfed llmfed > llmfed-backup.sql
 ```
+
+To back up a SQLite file, running or not:
+
+```bash
+python scripts/backup_sqlite.py backups/llmfed-$(date +%F).db
+```
+
+Don't copy `llmfed.db` by hand while the game runs. The latest weeks sit in `llmfed.db-wal`
+beside it for a while, and the copy would miss them. To put a backup back, stop the server,
+remove `llmfed.db-wal` and `llmfed.db-shm` if they are there, and copy the backup over
+`llmfed.db`. Keep the file on a disk of the server itself, not a network share.
