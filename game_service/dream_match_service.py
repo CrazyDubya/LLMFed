@@ -51,8 +51,8 @@ class DreamMatchError(ValueError):
 # -- where entrants come from ---------------------------------------------------------------
 
 def _worlds_for(db: Session, user_id: str) -> List[WorldDB]:
-    return db.query(WorldDB).join(PlayerDB, PlayerDB.world_id == WorldDB.id).filter(
-        PlayerDB.user_id == user_id).distinct().order_by(WorldDB.name, WorldDB.id).all()
+    return db.query(WorldDB).filter(
+        WorldDB.id.in_(db.query(PlayerDB.world_id).filter(PlayerDB.user_id == user_id))).order_by(WorldDB.name, WorldDB.id).all()
 
 
 def sources(db: Session, user_id: str, world_id: str) -> List[Dict[str, Any]]:

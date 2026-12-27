@@ -103,20 +103,21 @@ def _after(game_date: str, days: int) -> str:
 
 
 def _run_by_a_person(db: Session, world_id: str) -> List[GameFederationDB]:
-    return db.query(GameFederationDB).join(PlayerDB, PlayerDB.federation_id == GameFederationDB.id).filter(
-        GameFederationDB.world_id == world_id, GameFederationDB.is_npc.is_(False),
-        PlayerDB.world_id == world_id, PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True),
-    ).distinct().order_by(GameFederationDB.id).all()
+    played = db.query(PlayerDB.federation_id).filter(
+        PlayerDB.world_id == world_id, PlayerDB.player_type == "promoter", PlayerDB.is_active.is_(True))
+    return db.query(GameFederationDB).filter(
+        GameFederationDB.world_id == world_id, GameFederationDB.is_npc.is_(False), GameFederationDB.id.in_(played),
+    ).order_by(GameFederationDB.id).all()
 
 
 def _roster(db: Session, federation_id: str) -> List[GameWrestlerDB]:
     """The AI-played wrestlers on the promotion's own roster, fit to be part of something."""
-    return db.query(GameWrestlerDB).join(ContractDB, ContractDB.wrestler_id == GameWrestlerDB.id).filter(
-        ContractDB.federation_id == federation_id, ContractDB.status == "active",
-        ContractDB.loan_deal_id.is_(None),
-        GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_npc.isnot(False),
+    signed = db.query(ContractDB.wrestler_id).filter(
+        ContractDB.federation_id == federation_id, ContractDB.status == "active", ContractDB.loan_deal_id.is_(None))
+    return db.query(GameWrestlerDB).filter(
+        GameWrestlerDB.id.in_(signed), GameWrestlerDB.is_active.is_(True), GameWrestlerDB.is_npc.isnot(False),
         GameWrestlerDB.is_injured.isnot(True),
-    ).distinct().order_by(GameWrestlerDB.id).all()
+    ).order_by(GameWrestlerDB.id).all()
 
 
 def open_incidents(db: Session, federation_id: str) -> List[BackstageIncidentDB]:
