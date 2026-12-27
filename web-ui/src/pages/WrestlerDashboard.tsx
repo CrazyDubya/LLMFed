@@ -74,6 +74,8 @@ export default function WrestlerDashboard() {
   const latestGoalsRequest = useRef(0);
   const [stats, setStats] = useState<any>(null);
   const [worldData, setWorldData] = useState<World | null>(null);
+  // The date is known before the rest has loaded, so panels that follow it can load once instead of twice.
+  const [openedOn, setOpenedOn] = useState<{ worldId: string; date?: string } | null>(null);
   const [narrative, setNarrative] = useState<any[]>([]);
   const [federations, setFederations] = useState<any[]>([]);
   const [stableInfo, setStableInfo] = useState<any>(null);
@@ -94,8 +96,12 @@ export default function WrestlerDashboard() {
   }, []);
 
   const loadData = useCallback(async (worldId: string, wrestlerId: string) => {
+    const opened = (date?: string) => setOpenedOn(previous => previous?.worldId === worldId ? previous : { worldId, date });
     const requests = [
-      api.getWorld(worldId),
+      api.getWorld(worldId).then(
+        world => { opened(world.current_game_date); return world; },
+        err => { opened(); throw err; },
+      ),
       api.getWrestler(wrestlerId),
       api.getNarrative(worldId, 20),
       api.listFederations(worldId),
@@ -159,6 +165,10 @@ export default function WrestlerDashboard() {
 
   const [dreaming, setDreaming] = useState(false);
   const closeDream = useCallback(() => setDreaming(false), []);
+
+  const today = worldData?.current_game_date ?? (openedOn?.worldId === worldId ? openedOn.date : undefined);
+  // Panels that follow the date wait for the first read of the world, whatever it says, so they load once.
+  const wait = worldData === null && openedOn?.worldId !== worldId;
   const exitGame = () => { clearGame(); navigate('/setup'); };
 
   const statBar = (label: string, value: number, color = 'amber') => (
@@ -424,16 +434,16 @@ export default function WrestlerDashboard() {
                 </ul>
               )}
             </section>
-            <Boundary name="career so far"><CareerSoFar wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
-            <Boundary name="contest"><ContestPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
-            {worldId && <Boundary name="fantasy teams"><FantasyPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>}
-            <Boundary name="year in motion"><YearInMotion worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
-            <Boundary name="magazine"><MagazinePanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="career so far" wait={wait}><CareerSoFar wrestlerId={wrestlerId} dayKey={today} /></Boundary>
+            <Boundary name="contest" wait={wait}><ContestPanel worldId={worldId} dayKey={today} /></Boundary>
+            {worldId && <Boundary name="fantasy teams" wait={wait}><FantasyPanel worldId={worldId} dayKey={today} /></Boundary>}
+            <Boundary name="year in motion" wait={wait}><YearInMotion worldId={worldId} dayKey={today} /></Boundary>
+            <Boundary name="magazine" wait={wait}><MagazinePanel worldId={worldId} dayKey={today} /></Boundary>
             <Boundary name="history"><HistoryPanel worldId={worldId} /></Boundary>
-            <Boundary name="career mode"><CareerModePanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
-            <Boundary name="tag team"><PlayerTeamPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
-            <Boundary name="play match"><PlayMatchPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
-            <Boundary name="booker talk"><BookerTalkPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
+            <Boundary name="career mode" wait={wait}><CareerModePanel worldId={worldId} wrestlerId={wrestlerId} dayKey={today} /></Boundary>
+            <Boundary name="tag team" wait={wait}><PlayerTeamPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={today} /></Boundary>
+            <Boundary name="play match" wait={wait}><PlayMatchPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={today} /></Boundary>
+            <Boundary name="booker talk" wait={wait}><BookerTalkPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={today} /></Boundary>
           </div>
         )}
 
@@ -476,22 +486,22 @@ export default function WrestlerDashboard() {
         {/* Live Feed & Scheduler Controls */}
         <div className="mt-8 grid grid-cols-1 lg:grid-cols-3 gap-4 pb-8">
           <div className="lg:col-span-2 space-y-4">
-            <Boundary name="contract talks"><ContractTalksPanel wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
-            <Boundary name="manager offers"><ManagerOffersPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
-            <Boundary name="my requests"><MyRequestsPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
-            <Boundary name="fan mail"><FanMailPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={worldData?.current_game_date} /></Boundary>
-            <Boundary name="promo battle">
+            <Boundary name="contract talks" wait={wait}><ContractTalksPanel wrestlerId={wrestlerId} dayKey={today} /></Boundary>
+            <Boundary name="manager offers" wait={wait}><ManagerOffersPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={today} /></Boundary>
+            <Boundary name="my requests" wait={wait}><MyRequestsPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={today} /></Boundary>
+            <Boundary name="fan mail" wait={wait}><FanMailPanel worldId={worldId} wrestlerId={wrestlerId} dayKey={today} /></Boundary>
+            <Boundary name="promo battle" wait={wait}>
               <PromoBattlePanel
                 worldId={worldId}
                 speakers={[{ id: wrestlerId, name: wrestler?.name ?? 'You' }]}
-                dayKey={worldData?.current_game_date}
+                dayKey={today}
               />
             </Boundary>
             <Boundary name="live feed"><LiveFeed events={eventLog} connected={wsConnected} /></Boundary>
           </div>
           <div className="space-y-4">
-            <Boundary name="multiplayer"><MultiplayerPanel worldId={worldId} dayKey={worldData?.current_game_date} onTurnChange={t => setCanAdvance(!t.shared || t.can_advance)} /></Boundary>
-            {worldData?.is_multiplayer && <Boundary name="promotion war"><PromotionWarPanel worldId={worldId} dayKey={worldData?.current_game_date} /></Boundary>}
+            <Boundary name="multiplayer" wait={wait}><MultiplayerPanel worldId={worldId} dayKey={today} onTurnChange={t => setCanAdvance(!t.shared || t.can_advance)} /></Boundary>
+            {worldData?.is_multiplayer && <Boundary name="promotion war" wait={wait}><PromotionWarPanel worldId={worldId} dayKey={today} /></Boundary>}
             <Boundary name="scheduler controls"><SchedulerControls /></Boundary>
             <Boundary name="checkpoints"><CheckpointsPanel worldId={worldId} /></Boundary>
             <Boundary name="AI settings"><LLMPanel worldId={worldId} /></Boundary>

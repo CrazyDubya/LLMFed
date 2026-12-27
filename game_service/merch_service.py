@@ -17,6 +17,7 @@ from typing import Callable, Iterable, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import lookups
 from models.game_models import (
     ChampionshipDB, ContractDB, GameFederationDB, GameWrestlerDB, GimmickHistoryDB, MerchSalesDB,
 )
@@ -82,20 +83,19 @@ def appeal(wrestler: GameWrestlerDB, *, fresh: bool = False, champion: bool = Fa
 
 
 def _roster(db: Session, federation_id: str) -> list[tuple[ContractDB, GameWrestlerDB]]:
-    rows = (db.query(ContractDB, GameWrestlerDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id)
-            .filter(ContractDB.federation_id == federation_id, ContractDB.status == "active",
-                    GameWrestlerDB.is_active.is_(True))
-            .order_by(GameWrestlerDB.id).all())
-    seen, out = set(), []
-    for contract, wrestler in rows:
-        if wrestler.id not in seen:
-            seen.add(wrestler.id)
-            out.append((contract, wrestler))
-    return out
+    contracts = (db.query(ContractDB).join(GameWrestlerDB, GameWrestlerDB.id == ContractDB.wrestler_id)
+                 .filter(ContractDB.federation_id == federation_id, ContractDB.status == "active",
+                         GameWrestlerDB.is_active.is_(True))
+                 .order_by(GameWrestlerDB.id).all())
+    first: dict[str, ContractDB] = {}
+    for contract in contracts:
+        first.setdefault(contract.wrestler_id, contract)
+    wrestlers = lookups.by_ids(db, GameWrestlerDB, first)
+    return [(contract, wrestlers[wid]) for wid, contract in first.items()]
 
 
 def _row(db: Session, fed: GameFederationDB, wrestler_id: str, month: str) -> MerchSalesDB:
-    row = db.query(MerchSalesDB).filter_by(federation_id=fed.id, wrestler_id=wrestler_id, month=month).first()
+    row = lookups.one(db, MerchSalesDB, federation_id=fed.id, wrestler_id=wrestler_id, month=month)
     if row is None:
         row = MerchSalesDB(world_id=fed.world_id, federation_id=fed.id, wrestler_id=wrestler_id, month=month,
                            revenue=0.0, cut=0.0, shows=0)

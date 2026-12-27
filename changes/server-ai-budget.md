@@ -1,0 +1,1 @@
+- **AI spending has a limit for the whole server:** all worlds together stop at `LLMFED_DAILY_BUDGET_USD`, $5 a day unless you set it, and then use templates until midnight UTC. A world's host can still lower its own budget, but not go past `LLMFED_WORLD_DAILY_BUDGET_MAX_USD`, $1 a day unless you set it. The AI panel says which limit it reached.
