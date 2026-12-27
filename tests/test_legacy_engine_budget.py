@@ -59,6 +59,7 @@ async def test_spend_is_counted_and_stops_at_the_daily_budget(engine, fake_llm, 
 async def test_no_cap_when_budget_is_none(engine, fake_llm, monkeypatch):
     monkeypatch.setenv("LLMFED_USE_LLM", "1")
     monkeypatch.setenv(llm_policy.LEGACY_BUDGET_ENV, "none")
+    monkeypatch.setenv(llm_policy.SERVER_BUDGET_ENV, "none")
     fake_llm.cost_per_call = 5.0
     await engine.run_ticks(3)
     assert len(fake_llm.calls) == 3

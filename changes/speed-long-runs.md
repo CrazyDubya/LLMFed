@@ -1,0 +1,1 @@
+- **Long runs go about a quarter faster.** The era engine weighs its choices without building the notes nobody reads, and keeps a season to go back to without copying the whole past. The same seed still writes the same history.

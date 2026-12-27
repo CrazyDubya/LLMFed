@@ -248,6 +248,18 @@ class LLMProviderBase(ABC):
             cooldown_seconds=kwargs.get("circuit_cooldown", 60.0),
         )
         self.max_retries: int = kwargs.get("max_retries", 2)
+        self._kept_client: Optional[tuple] = None
+
+    def _client(self, make: Any, **settings: Any) -> Any:
+        """The vendor's client, made once and used again while its settings stay the same.
+
+        Making one reads the machine's certificates, and a new one opens a new connection. Vendors' clients are
+        safe to share between threads.
+        """
+        kept = self._kept_client
+        if kept is None or kept[0] is not make or kept[1] != settings:
+            kept = self._kept_client = (make, settings, make(**settings))
+        return kept[2]
 
     @abstractmethod
     def generate(
@@ -409,7 +421,7 @@ class OpenAIProvider(LLMProviderBase):
         def _call():
             import openai
 
-            client = openai.OpenAI(api_key=self.api_key, base_url=self.api_base)
+            client = self._client(openai.OpenAI, api_key=self.api_key, base_url=self.api_base)
             openai_messages = [
                 {"role": msg.role, "content": msg.content} for msg in messages
             ]
@@ -465,7 +477,7 @@ class OpenAIProvider(LLMProviderBase):
 
         import openai
 
-        client = openai.OpenAI(api_key=self.api_key, base_url=self.api_base)
+        client = self._client(openai.OpenAI, api_key=self.api_key, base_url=self.api_base)
         openai_messages = [
             {"role": msg.role, "content": msg.content} for msg in messages
         ]
@@ -700,7 +712,7 @@ class AnthropicProvider(LLMProviderBase):
         def _call():
             import anthropic
 
-            client = anthropic.Anthropic(api_key=self.api_key)
+            client = self._client(anthropic.Anthropic, api_key=self.api_key)
 
             # Separate system message from conversation messages
             system_msg = None
@@ -775,7 +787,7 @@ class AnthropicProvider(LLMProviderBase):
 
         import anthropic
 
-        client = anthropic.Anthropic(api_key=self.api_key)
+        client = self._client(anthropic.Anthropic, api_key=self.api_key)
 
         system_msg = None
         conv_messages = []
@@ -865,7 +877,7 @@ class GeminiProvider(LLMProviderBase):
         def _call():
             from google import genai
 
-            client = genai.Client(api_key=self.api_key)
+            client = self._client(genai.Client, api_key=self.api_key)
 
             # Build contents from messages
             system_instruction = None

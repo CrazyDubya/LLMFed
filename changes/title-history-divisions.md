@@ -1,0 +1,1 @@
+- **Title history in the right division:** a world that starts with 10, 20 or 30 years of history mixed the divisions up, so about half the past reigns, and some of today's champions, were in the wrong one. Every title is now only ever held by people who can hold it. Worlds that have already started keep the history they have.

@@ -17,6 +17,7 @@ from typing import Dict, Optional
 
 from sqlalchemy.orm import Session
 
+from models.defaults import unless_none
 from models.game_models import (
     ContractDB, GameWrestlerDB, StorylineDB, StorylineParticipantDB, WorldDB, WorldNewsDB,
     WrestlerRelationshipDB,
@@ -68,8 +69,8 @@ def shake(db: Session, federation_id: str, storyline_id: str) -> Dict:
     if any(p is None or not p.is_active or not _signed(db, p.id, federation_id) for p in people):
         raise HandshakeError("Both of them have to still work for your promotion.")
     for p in people:
-        p.popularity = min(100, (p.popularity or 50) + POPULARITY)
-        p.morale = min(100, (p.morale or 75) + MORALE)
+        p.popularity = min(100, unless_none(p.popularity, 50) + POPULARITY)
+        p.morale = min(100, unless_none(p.morale, 75) + MORALE)
     a, b = people
     rel = db.query(WrestlerRelationshipDB).filter(
         ((WrestlerRelationshipDB.wrestler1_id == a.id) & (WrestlerRelationshipDB.wrestler2_id == b.id))
