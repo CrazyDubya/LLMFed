@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from sqlalchemy.orm import Session
 
+from game_service import asking_price
 from game_service.franchise import guidance as guidance_service
 from game_service.franchise.ledger import after
 from models.franchise_models import FranchiseGuidanceDB
@@ -26,8 +27,6 @@ from models.game_models import (
 
 # A free agent the autopilot signs gets a year, so a roster can turn over.
 NEW_DEAL_DAYS = 364
-# What the Free Agents screen offers anyone. The autopilot pays what its owner's own click would.
-SIGNING_PAY = 2000.0
 
 
 class MoveError(ValueError):
@@ -108,7 +107,7 @@ def sign(d: Desk, p: Mapping[str, Any]) -> str:
         raise MoveError(f"{wrestler.name} isn't wrestling.")
     if get_active_contract(d.db, wrestler.id) is not None:
         raise MoveError(f"{wrestler.name} is under contract.")
-    salary = float(p.get("salary") or SIGNING_PAY)
+    salary = float(p.get("salary") or asking_price.of(wrestler))
     handler = PlayerActionHandler(d.db, d.world, d.log_event)
     result = handler.execute(PlayerActionDB(
         world_id=d.world.id, player_id=d.player.id if d.player else None, action_type="sign_wrestler",

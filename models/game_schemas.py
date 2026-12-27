@@ -486,6 +486,10 @@ class WrestlerResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class FreeAgentResponse(WrestlerResponse):
+    asking_price: float  # the least they'd sign for, a week
+
+
 class WrestlerStatsResponse(BaseModel):
     power: int
     speed: int

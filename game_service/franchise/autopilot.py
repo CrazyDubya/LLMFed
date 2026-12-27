@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
 
-from game_service import divisions, league_rules, rng
+from game_service import asking_price, divisions, league_rules, rng
 from game_service.franchise import guidance as guidance_service
 from game_service.franchise import ledger, moves, plans
 from game_service.franchise.deciding import Decision, Option, decide
@@ -316,7 +316,8 @@ def _challenges(d: Desk) -> None:
         left.pop(done.key, None)
 
 
-def _pay_blocks(d: Desk, salary: float, payroll: float, short: bool) -> Optional[str]:
+def _pay_blocks(d: Desk, salary: float, payroll: float, short: bool, opponent: float = 0.0) -> Optional[str]:
+    """Why this wage is too much, or None. ``opponent`` is what somebody to face them would cost on top."""
     limits = d.guidance["limits"]
     if limits["salary_max"] is not None and salary > limits["salary_max"]:
         return f"over your {_money(limits['salary_max'])} a week limit"
@@ -334,7 +335,7 @@ def _pay_blocks(d: Desk, salary: float, payroll: float, short: bool) -> Optional
     coming = weeks * (income(d, crew + missing) - wages) + next_ppv_money(d, weeks)
     if cash - wages >= 0 and cash + coming >= floor:
         return None
-    if crew <= MIN_TO_RUN and _small_show(d) >= payroll + salary:
+    if crew <= MIN_TO_RUN and _small_show(d) >= payroll + salary + opponent:
         return None  # broke or not, a show with them on it pays for itself, and no show never will
     return f"{_money(wages)} a week in wages is more than we have" if cash - wages < 0 \
         else f"it would take cash under the {_money(floor)} you want kept"
@@ -367,6 +368,14 @@ def signing_options(d: Desk, *, short: bool) -> List[Option]:
             return 0.5 if same + other < 2 else 0.0
         return 1.0 if same == 1 else 0.0 if same == 0 and other == 1 else 0.3 if same < 4 else 0.0
 
+    def opponent(w: GameWrestlerDB) -> float:
+        # Nobody has a match alone, so the first of a pair has to leave room to pay the second.
+        division = divisions.gender_of(w)
+        if any(mixed or divisions.gender_of(o) == division for o in here):
+            return 0.0
+        return min((asking_price.of(o) for o in free if o.id != w.id and (mixed or divisions.gender_of(o) == division)),
+                   default=0.0)
+
     weights = g["priorities"]
     free.sort(key=lambda w: (-(sum(weights[f] * v for f, v in person_gives(w, work.get(w.id, 50)).items())
                                + 5 * need(w)), w.id))
@@ -380,11 +389,12 @@ def signing_options(d: Desk, *, short: bool) -> List[Option]:
     # Under a cap, a roster still to be filled has to share what's left.
     share = (min(caps) - payroll) / (g["limits"]["roster_min"] - count) if caps and short else None
     for w in looked:
-        salary = moves.SIGNING_PAY
+        salary = asking_price.of(w)
         gives = person_gives(w, work.get(w.id, 50))
         gives["money"] = cost(d, salary) - (clamp(salary / max(share, 1.0) - 1, 0, 1.0) * 0.6 if share is not None else 0)
         gives["quality"] = gives["quality"] + need(w)
-        blocked = "on your never-sign list" if w.id in g["avoid"] else _pay_blocks(d, salary, payroll, short)
+        blocked = "on your never-sign list" if w.id in g["avoid"] else _pay_blocks(
+            d, salary, payroll, short, opponent(w))
         risk = 0.25 if (w.age or 30) > 37 else 0.1
         options.append(Option(w.id, f"{w.name} at {_money(salary)} a week", gives, risk, "sign",
                               {"wrestler_id": w.id, "salary": salary}, blocked))

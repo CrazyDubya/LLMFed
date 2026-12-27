@@ -59,7 +59,7 @@ def test_an_agent_plays_a_turn_over_the_web(seat):
     assert state["world"]["id"] == world_id
     assert state["needs_you"] == {"items": [], "more": 0}
     for agent in _tool(call, token, "list_free_agents")[:4]:
-        _tool(call, token, "sign_free_agent", wrestler_id=agent["id"], salary_weekly=3000)
+        _tool(call, token, "sign_free_agent", wrestler_id=agent["id"], salary_weekly=agent["asking_price"])
     assert call("PUT", f"/game/worlds/{world_id}/turn", who="host", json={"tick_mode": "ready"}).status_code == 200
     _tool(call, token, "mark_ready", days=2)
     assert _tool(call, token, "wait_for_turn", seconds=0)["moved"] is False
