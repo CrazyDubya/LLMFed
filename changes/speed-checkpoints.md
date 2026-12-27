@@ -1,0 +1,1 @@
+- **Checkpoints use half the memory.** Saving a world writes it out a table at a time, and restoring one inserts whole tables instead of single rows. Files are about 4% bigger, and old checkpoints still load.

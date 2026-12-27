@@ -29,7 +29,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from game_service import content_pack_service, llm_policy
+from game_service import content_pack_service, llm_policy, lookups
+from models.defaults import unless_none
 from models.federation_models import FederationBusinessDB
 from models.game_models import GameFederationDB, ShowDB, WorldDB
 from models.ids import stable_key
@@ -93,7 +94,7 @@ RATING_MISSES_TO_LEAVE = 2
 # ---------------------------------------------------------------------------
 
 def row(db: Session, federation_id: str) -> Optional[FederationBusinessDB]:
-    return db.query(FederationBusinessDB).filter(FederationBusinessDB.federation_id == federation_id).first()
+    return lookups.one(db, FederationBusinessDB, federation_id=federation_id)
 
 
 def get_or_create(db: Session, fed: GameFederationDB) -> FederationBusinessDB:
@@ -161,7 +162,7 @@ def market_value(db: Session, fed: GameFederationDB) -> float:
     """What a network thinks the promotion's weekly TV slot is worth."""
     shows = _recent_weekly_shows(db, fed.id)
     tv = _avg([s.tv_rating for s in shows])
-    value = 2000 + (fed.prestige or 50) * 250 + ((fed.momentum or 50) - 50) * 150 + (tv if tv is not None else 1.5) * 3000
+    value = 2000 + unless_none(fed.prestige, 50) * 250 + (unless_none(fed.momentum, 50) - 50) * 150 + (tv if tv is not None else 1.5) * 3000
     return max(5000.0, round(value, -2))
 
 
@@ -330,7 +331,7 @@ def _sign(db: Session, office: FederationBusinessDB, world: WorldDB, fed: GameFe
           talks: Dict[str, Any], bidder: Dict[str, Any]) -> FederationBusinessDB:
     # The floor sits under the ratings the promotion has been drawing lately: how far is the network's call.
     recent = _avg([s.tv_rating for s in _recent_weekly_shows(db, fed.id)])
-    expected = recent if recent is not None else (fed.prestige or 50) / 35.0
+    expected = recent if recent is not None else unless_none(fed.prestige, 50) / 35.0
     office.tv_contract = {
         "network": bidder["network"], "weekly_fee": bidder["offer"], "signed_tick": world.current_tick,
         "until_tick": world.current_tick + CONTRACT_DAYS, "min_rating": round(max(0.5, expected * bidder["floor"]), 1),
@@ -352,7 +353,7 @@ def has_contract(db: Session, federation_id: str) -> bool:
 # ---------------------------------------------------------------------------
 
 def _sponsor_weekly(fed: GameFederationDB, rate: float) -> float:
-    return round((1500 + (fed.prestige or 50) * 60) * rate, -2)
+    return round((1500 + unless_none(fed.prestige, 50) * 60) * rate, -2)
 
 
 def _signed(office: FederationBusinessDB) -> List[Dict[str, Any]]:
@@ -553,7 +554,7 @@ def serialize(db: Session, world: WorldDB, fed: GameFederationDB) -> Dict[str, A
                       if k in talks}
         at_table = [b for b in _bidders(talks) if not b["out"]]
         recent = _avg([s.tv_rating for s in shows])
-        expected = recent if recent is not None else (fed.prestige or 50) / 35.0
+        expected = recent if recent is not None else unless_none(fed.prestige, 50) / 35.0
         talks_view["bidders"] = [
             {"network": b["network"], "offer": b["offer"], "out": b["out"], "wants": b["wants"],
              "min_rating": round(max(0.5, expected * b["floor"]), 1), "counters_left": max(0, MAX_COUNTERS - b["round"])}

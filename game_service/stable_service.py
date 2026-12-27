@@ -11,6 +11,7 @@ import random
 import logging
 from sqlalchemy.orm import Session, selectinload
 
+from game_service import lookups
 from models.game_models import (
     StableDB, StableMemberDB, GameWrestlerDB, GameNarrativeLogDB,
     StorylineDB, StorylineParticipantDB, ManagerDB, ChampionshipDB,
@@ -110,7 +111,7 @@ def add_member(
 ) -> StableMemberDB:
     """Add a wrestler to an existing stable.  New members start as recruits
     with modest loyalty — they need to prove themselves."""
-    stable = db.query(StableDB).filter_by(id=stable_id).first()
+    stable = lookups.by_id(db, StableDB, stable_id)
     if not stable:
         raise ValueError("Stable not found")
     _require_world_wrestlers(db, stable.world_id, {wrestler_id})
@@ -130,7 +131,7 @@ def add_member(
     member.left_date = None
     member.is_active = True
 
-    wrestler = db.query(GameWrestlerDB).filter_by(id=wrestler_id).first()
+    wrestler = lookups.by_id(db, GameWrestlerDB, wrestler_id)
     db.add(GameNarrativeLogDB(
         world_id=stable.world_id,
         game_date=game_date or "",
@@ -168,9 +169,9 @@ def remove_member(
     # see the departing member as active.
     db.flush()
 
-    stable = db.query(StableDB).filter_by(id=stable_id).first()
+    stable = lookups.by_id(db, StableDB, stable_id)
     if stable:
-        wrestler = db.query(GameWrestlerDB).filter_by(id=wrestler_id).first()
+        wrestler = lookups.by_id(db, GameWrestlerDB, wrestler_id)
         w_name = wrestler.name if wrestler else "Unknown"
         verb = "was expelled from" if was_expelled else "has left"
         db.add(GameNarrativeLogDB(
@@ -275,7 +276,7 @@ def dissolve_stable(
 
 def get_stable_with_members(db: Session, stable_id: str) -> dict:
     """Fetch a stable and its active members with wrestler names."""
-    stable = db.query(StableDB).filter_by(id=stable_id).first()
+    stable = lookups.by_id(db, StableDB, stable_id)
     if not stable:
         return {}
 
@@ -288,7 +289,7 @@ def get_stable_with_members(db: Session, stable_id: str) -> dict:
 
     manager_name = None
     if stable.manager_id:
-        mgr = db.query(ManagerDB).filter_by(id=stable.manager_id).first()
+        mgr = lookups.by_id(db, ManagerDB, stable.manager_id)
         manager_name = mgr.name if mgr else None
 
     return {
@@ -375,7 +376,7 @@ def tick_stable_dynamics(db: Session, stable: StableDB, game_date: str = None, *
     wrestlers = []
 
     for member in members:
-        wrestler = db.query(GameWrestlerDB).filter_by(id=member.wrestler_id).first()
+        wrestler = lookups.by_id(db, GameWrestlerDB, member.wrestler_id)
         if not wrestler:
             continue
         wrestlers.append(wrestler)
@@ -499,6 +500,13 @@ def process_match_result_for_stables(
 # Internal helpers
 # ---------------------------------------------------------------------------
 
+def any_in_a_stable(db: Session, wrestler_ids) -> bool:
+    """Whether any of these wrestlers is an active member of a stable."""
+    return db.query(StableMemberDB.id).filter(
+        StableMemberDB.wrestler_id.in_({wid for wid in wrestler_ids if wid}), StableMemberDB.is_active.is_(True),
+    ).first() is not None
+
+
 def _require_world_wrestlers(db: Session, world_id: str, wrestler_ids) -> None:
     """Raise ValueError unless every wrestler exists in ``world_id``."""
     found = {
@@ -529,7 +537,7 @@ def _auto_promote_leader(db: Session, stable: StableDB, game_date: str = None):
     ).order_by(StableMemberDB.influence.desc()).first()
     if remaining:
         remaining.role = "leader"
-        wrestler = db.query(GameWrestlerDB).filter_by(id=remaining.wrestler_id).first()
+        wrestler = lookups.by_id(db, GameWrestlerDB, remaining.wrestler_id)
         w_name = wrestler.name if wrestler else "Unknown"
         db.add(GameNarrativeLogDB(
             world_id=stable.world_id,
