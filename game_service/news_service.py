@@ -11,6 +11,8 @@ from collections.abc import Iterable
 
 from sqlalchemy.orm import Session
 
+from game_service import lookups
+from models.defaults import unless_none
 from models.game_models import (
     WorldNewsDB, ShowDB, ShowSegmentDB, MatchParticipantDB,
     GameFederationDB, GameWrestlerDB,
@@ -261,7 +263,7 @@ def generate_weekly_dirt_sheet(db: Session, world_id: str, game_date: str):
             )
 
         # Momentum
-        momentum = fed.momentum or 50
+        momentum = unless_none(fed.momentum, 50)
         if momentum > 75:
             dirt_items.append(
                 f"{fed_name} is red hot right now. Everything they touch turns to gold."
@@ -324,9 +326,7 @@ def generate_social_media_news(db: Session, world_id: str, game_date: str):
     ).all()
 
     for post in viral_posts:
-        wrestler = db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == post.wrestler_id,
-        ).first()
+        wrestler = lookups.by_id(db, GameWrestlerDB, post.wrestler_id)
         if not wrestler:
             continue
 

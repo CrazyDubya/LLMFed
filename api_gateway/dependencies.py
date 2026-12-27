@@ -1,3 +1,6 @@
+from contextlib import contextmanager
+from typing import Dict, Iterable, Iterator, Set
+
 from fastapi import HTTPException, Request
 from sqlalchemy.orm import Session
 
@@ -52,15 +55,27 @@ def can_read_federation(db: Session, user: TokenData, world_id: str | None, fede
         return True
     if world_id is None or federation_id is None:
         return False
-    owners = {user_id for (user_id,) in db.query(PlayerDB.user_id).filter(
+    return federation_id in readable_federations(db, user, world_id, [federation_id])
+
+
+def readable_federations(db: Session, user: TokenData, world_id: str, federation_ids: Iterable[str]) -> Set[str]:
+    """Which of a world's federations ``can_read_federation`` would allow, asked together."""
+    ids = set(federation_ids)
+    if user.role == "admin" or not ids:
+        return ids
+    owners: Dict[str, Set[str]] = {}
+    for federation_id, user_id in db.query(PlayerDB.federation_id, PlayerDB.user_id).filter(
         PlayerDB.world_id == world_id,
-        PlayerDB.federation_id == federation_id,
+        PlayerDB.federation_id.in_(ids),
         PlayerDB.player_type == "promoter",
         PlayerDB.is_active.is_(True),
-    )}
-    if owners:
-        return user.user_id in owners
-    return can_read_world(db, user, world_id)
+    ):
+        owners.setdefault(federation_id, set()).add(user_id)
+    readable = {federation_id for federation_id, users in owners.items() if user.user_id in users}
+    unowned = ids - owners.keys()
+    if unowned and can_read_world(db, user, world_id):
+        readable |= unowned
+    return readable
 
 
 def require_federation_read_access(
@@ -101,3 +116,25 @@ def require_host_if_shared(db: Session, user: TokenData, world_id: str, what: st
         return
     if not invite_service.is_host(world, user.user_id):
         raise HTTPException(status_code=403, detail=f"Only the host can {what} in a shared world.")
+
+
+def own_promotion(db: Session, user: TokenData, federation_id: str):
+    """(world, federation) for the promoter who runs it. Nobody else gets past."""
+    from models.game_models import GameFederationDB, WorldDB
+
+    fed = db.get(GameFederationDB, federation_id)
+    if fed is None:
+        raise HTTPException(status_code=404, detail="Federation not found")
+    require_world_write_access(db, user, fed.world_id, fed.id)
+    return db.get(WorldDB, fed.world_id), fed
+
+
+@contextmanager
+def changing(db: Session) -> Iterator[None]:
+    """Commit what the block did. A ValueError undoes it and becomes a 409 with its own words."""
+    try:
+        yield
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    db.commit()

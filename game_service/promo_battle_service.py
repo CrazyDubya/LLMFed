@@ -21,7 +21,7 @@ from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import promo_judge
+from game_service import promo_craft_service, promo_delivery, promo_judge
 from game_service.promo_service import generate_promo
 from game_service.ticker_query_helpers import get_wrestler_federation
 from models.game_models import GameWrestlerDB, PlayerDB, PromoBattleDB, PromoDB, WorldDB
@@ -128,6 +128,11 @@ def _apply(db: Session, battle: PromoBattleDB, winner: Optional[GameWrestlerDB],
             "winner": {"popularity": WIN_POPULARITY, "morale": WIN_MORALE},
             "loser": {"morale": LOSS_MORALE},
         })
+    craft = promo_craft_service.after_battle(
+        db, winner.id if winner else None, loser.id if loser else None,
+        battle.challenger_wrestler_id, battle.opponent_wrestler_id)
+    if craft:
+        effects["promo_craft"] = craft
     stories = _shared_story_heat(db, battle.challenger_wrestler_id, battle.opponent_wrestler_id)
     if stories:
         effects["storyline_heat"] = {"amount": STORY_HEAT, "storylines": stories}
@@ -142,6 +147,17 @@ def _judge_promo(db: Session, promo: PromoDB, speaker: GameWrestlerDB,
     verdict = promo_judge.judge(promo.content, promo_judge.build_context(db, speaker, target))
     promo.judge_score, promo.judge_reason, promo.judge_source = verdict.score, verdict.reason, verdict.source
     return verdict
+
+
+def _add_delivery(db: Session, promo: PromoDB, speaker: GameWrestlerDB, target: GameWrestlerDB,
+                  spoken: Optional[Dict]) -> None:
+    """A promo said into the mic is also judged on its pace and pauses (promo_delivery)."""
+    if not spoken:
+        return
+    words = _judge_promo(db, promo, speaker, target)
+    worth, said = promo_delivery.verdict(len(promo.content.split()), spoken["seconds"], spoken["pauses"])
+    promo.judge_score = round(max(0.0, min(5.0, words.score + worth)), 2)
+    promo.judge_reason = f"{words.reason} {said}".strip()
 
 
 def _settle(db: Session, battle: PromoBattleDB) -> PromoBattleDB:
@@ -165,7 +181,8 @@ def _settle(db: Session, battle: PromoBattleDB) -> PromoBattleDB:
 
 
 def start_battle(db: Session, world: WorldDB, user_id: str, challenger_id: str,
-                 opponent_id: str, content: str, promo_type: str = "in_ring") -> PromoBattleDB:
+                 opponent_id: str, content: str, promo_type: str = "in_ring",
+                 spoken: Optional[Dict] = None) -> PromoBattleDB:
     """Open a battle with a written promo; an unvoiced rival answers straight away."""
     content = (content or "").strip()
     if not content:
@@ -188,6 +205,7 @@ def start_battle(db: Session, world: WorldDB, user_id: str, challenger_id: str,
         db, world.id, challenger_id, target_wrestler_id=opponent_id, promo_type=promo_type,
         game_date=world.current_game_date, is_player_written=True, player_content=content,
     )
+    _add_delivery(db, promo, challenger, opponent, spoken)
     tick = world.current_tick or 0
     battle = PromoBattleDB(
         world_id=world.id, challenger_wrestler_id=challenger_id, opponent_wrestler_id=opponent_id,
@@ -209,7 +227,8 @@ def start_battle(db: Session, world: WorldDB, user_id: str, challenger_id: str,
     return battle
 
 
-def respond(db: Session, world: WorldDB, user_id: str, battle_id: str, content: str) -> PromoBattleDB:
+def respond(db: Session, world: WorldDB, user_id: str, battle_id: str, content: str,
+            spoken: Optional[Dict] = None) -> PromoBattleDB:
     battle = get_battle(db, world.id, battle_id)
     if battle.status != "open":
         raise PromoBattleError("This battle is already settled")
@@ -227,6 +246,7 @@ def respond(db: Session, world: WorldDB, user_id: str, battle_id: str, content: 
         game_date=world.current_game_date, is_player_written=True, player_content=content,
     )
     battle.response_promo_id = answer.id
+    _add_delivery(db, answer, opponent, _wrestler(db, world.id, battle.challenger_wrestler_id), spoken)
     db.flush()
     db.refresh(battle)
     return _settle(db, battle)

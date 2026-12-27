@@ -1,0 +1,1 @@
+- **Small prestige gains count both ways:** beating your recent TV average is worth half a point of prestige. It used to be rounded so that a promotion on an odd number got a full point every time and one on an even number got nothing. Now half of those shows give the point, whatever the promotion's prestige.

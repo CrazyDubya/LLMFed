@@ -1,0 +1,1 @@
+- **Milestones**: a player-run promotion's wrestlers get news and an alert, once each, for their 100th/250th/500th/1,000th match, 50th/100th/250th/500th win, and 5/10/15/20 straight years with their promotion.

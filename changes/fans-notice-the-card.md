@@ -1,0 +1,1 @@
+- **Fans react to the show you booked:** fan moods used to score every show's story at 50 and its surprise at 30, whatever was on it. They now read the card: running feuds and how hot they are, promos and angles, gimmick and title matches, title changes, turns, surprise appearances and upsets. The Audience panel says what the crowd noticed at each show.

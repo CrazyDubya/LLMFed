@@ -1,0 +1,1 @@
+- **AI booker styles**: each AI promotion books as a purist (clean finishes, few gimmicks, no filler promo), sports entertainment (the standard card) or chaos (gimmick matches, stipulations, messy finishes). The rivals panel shows each rival's style.

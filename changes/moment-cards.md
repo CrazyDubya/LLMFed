@@ -1,0 +1,1 @@
+- **Moment cards.** A finished show's page now has a picture card for each new champion, classic match and debut, ready to save and share.

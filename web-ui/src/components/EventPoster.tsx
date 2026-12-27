@@ -1,6 +1,7 @@
 import { forwardRef } from 'react';
 import type { PosterData } from '../api/client';
 import { POSTER_COLORS, POSTER_SIZE } from '../utils/poster';
+import { FaceDrawing } from './Face';
 
 const FONT = "Impact, 'Haettenschweiler', 'Arial Narrow Bold', 'Arial Narrow', sans-serif";
 const BODY = "Georgia, 'Times New Roman', serif";
@@ -15,9 +16,15 @@ function longDate(iso: string): string {
   return d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).toUpperCase();
 }
 
-/** An event poster drawn from the card. No pictures, only type, so it needs nothing but the card. */
+const FACES = 140; // how much taller the poster is with the main event's faces on it
+
+/** An event poster drawn from the card. Everything on it is drawn, so it needs nothing but the card. */
 const EventPoster = forwardRef<SVGSVGElement, { poster: PosterData }>(function EventPoster({ poster }, ref) {
-  const { width, height } = POSTER_SIZE;
+  const { width } = POSTER_SIZE;
+  const faces = (poster.main_event_faces ?? []).slice(0, 6);
+  const room = faces.length > 0 ? FACES : 0;
+  const height = POSTER_SIZE.height + room;
+  const side = Math.min(FACES, (width - 96) / Math.max(1, faces.length));
   const c = POSTER_COLORS;
   const [first, ...rest] = poster.main_event;
   const second = rest.join(' & ');
@@ -38,6 +45,16 @@ const EventPoster = forwardRef<SVGSVGElement, { poster: PosterData }>(function E
         {headline}
       </text>
 
+      {room > 0 && (
+        <g data-testid="poster-faces">
+          {faces.map((who, i) => (
+            <svg key={who.seed} x={width / 2 + (i - faces.length / 2) * side} y={226 + room - side} width={side} height={side} viewBox="0 0 100 100">
+              <FaceDrawing who={who} />
+            </svg>
+          ))}
+        </g>
+      )}
+      <g transform={`translate(0 ${room})`}>
       {first ? (
         <g>
           {poster.main_event_title && (
@@ -83,6 +100,8 @@ const EventPoster = forwardRef<SVGSVGElement, { poster: PosterData }>(function E
           </text>
         </g>
       )}
+
+      </g>
 
       <text x={width / 2} y={height - 92} textAnchor="middle" fill={c.cream} fontFamily={FONT} fontSize={26} letterSpacing={2}>
         {longDate(poster.date)}

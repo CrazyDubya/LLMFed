@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from agent_service.database import get_db_sync
 from api_gateway.security import TokenData, get_current_user
-from game_service import away_digest_service, needs_you_service
+from game_service import away_digest_service, meeting_service, needs_you_service
 from game_service.world_service import get_player_for_user, get_world
 from models.core_models import PlayerDB, WorldDB
 
@@ -87,3 +87,14 @@ def api_get_needs_you(
     """The decisions waiting on your promotion today, soonest first. Only your own records."""
     player, world = _player_and_world(db, current_user, world_id)
     return needs_you_service.build(db, world, player)
+
+
+@router.get("/worlds/{world_id}/meeting")
+def api_get_meeting(world_id: str, current_user: TokenData = Depends(get_current_user),
+                    db: Session = Depends(get_db_sync)) -> Dict[str, Any]:
+    """This week's agenda for your promotion, step by step. Only your own records."""
+    player, world = _player_and_world(db, current_user, world_id)
+    try:
+        return meeting_service.agenda(db, world, player)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e

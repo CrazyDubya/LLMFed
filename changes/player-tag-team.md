@@ -1,0 +1,1 @@
+- **Two players, one tag team:** wrestler players in the same promotion can ask each other to team up, train together once a week each to build chemistry, and split the calls in a tag match. Better chemistry makes every call likelier to work, and an AI booker gives the team a match at least every two weeks when there's room.

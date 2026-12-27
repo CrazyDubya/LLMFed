@@ -14,7 +14,7 @@ from models.game_models import (
     PromoDB, GameWrestlerDB, WrestlerStatsDB,
     LifeEventDB,
 )
-from game_service import llm_policy
+from game_service import llm_policy, lookups
 from game_service.ticker_query_helpers import get_wrestler_federation, get_active_gimmick
 
 logger = logging.getLogger(__name__)
@@ -52,7 +52,7 @@ def _get_target_wrestler(db, target_id):
     """Fetch target wrestler by ID, or None."""
     if not target_id:
         return None
-    return db.query(GameWrestlerDB).filter(GameWrestlerDB.id == target_id).first()
+    return lookups.by_id(db, GameWrestlerDB, target_id)
 
 # ---------------------------------------------------------------------------
 # Legacy alignment-based templates (fallback)
@@ -389,9 +389,7 @@ def generate_promo(db: Session, world_id: str, wrestler_id: str,
     if not wrestler:
         raise PromoWrestlerNotFoundError("Wrestler not found")
 
-    stats = db.query(WrestlerStatsDB).filter(
-        WrestlerStatsDB.wrestler_id == wrestler_id
-    ).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler_id)
 
     if player_content:
         content = player_content
