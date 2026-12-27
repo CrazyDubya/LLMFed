@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
 from game_service import commentary_service, llm_policy, spend_forecast_service
 from llm_abstraction import pricing
@@ -25,7 +25,7 @@ class RevoiceError(ValueError):
 
 
 def _matches(db: Session, show: ShowDB) -> List[MatchDB]:
-    return (db.query(MatchDB).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
+    return (db.query(MatchDB).options(undefer(MatchDB.simulation_log)).join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
             .filter(ShowSegmentDB.show_id == show.id, MatchDB.is_completed.is_(True))
             .order_by(ShowSegmentDB.position).all())
 

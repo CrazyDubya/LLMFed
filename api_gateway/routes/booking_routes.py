@@ -17,7 +17,7 @@ from models.game_schemas import (
 from models.game_models import (
     GameFederationDB, GameWrestlerDB, ShowDB, MatchDB, ShowPresetDB, ShowSegmentDB, UserDB, WorldDB,
 )
-from game_service import guest_call_service, llm_policy, referee_service, revoice_service
+from game_service import guest_call_service, llm_policy, lookups, referee_service, revoice_service
 from game_service import brand_service, clash_service, clause_service, commentary_service, promoter_deal_service
 from game_service import cinematic_service, feud_story, interference_service, kickoff_service, stakes_service, unification_service
 from game_service.world_service import get_venue_markets, lock_world_for_tick, require_federation_owner
@@ -39,7 +39,7 @@ def _handle_value_error(e: ValueError):
 
 def _get_show_or_404(db: Session, show_id: str) -> ShowDB:
     """Fetch a show by ID or raise a 404."""
-    show = db.query(ShowDB).filter(ShowDB.id == show_id).first()
+    show = lookups.by_id(db, ShowDB, show_id)
     if not show:
         raise HTTPException(status_code=404, detail="Show not found")
     return show
@@ -47,7 +47,7 @@ def _get_show_or_404(db: Session, show_id: str) -> ShowDB:
 
 def _get_match_or_404(db: Session, match_id: str) -> MatchDB:
     """Fetch a match by ID or raise a 404."""
-    match = db.query(MatchDB).filter(MatchDB.id == match_id).first()
+    match = lookups.by_id(db, MatchDB, match_id)
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")
     return match
