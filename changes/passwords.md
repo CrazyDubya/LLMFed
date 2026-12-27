@@ -1,0 +1,2 @@
+- **Change your password:** a Password button on the Your Worlds screen. Your other devices then have to sign in again.
+- **Forgot your password?** The sign-in screen takes a reset code or link from the person who runs the server, who makes one with `scripts/reset_password.py`. It works once, for a day. Everybody has to sign in again once after this update.

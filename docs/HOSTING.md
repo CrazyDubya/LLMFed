@@ -46,7 +46,16 @@ FORWARDED_ALLOW_IPS=*
   Caddy or a host's own proxy. It has to pass WebSockets on `/ws/` for the live feed.
 - **`FORWARDED_ALLOW_IPS=*`** lets the server believe the proxy about who is calling. Use it
   only when nothing but the proxy can reach port 8091.
-- **`ENV=production`** makes the server refuse to start with the built-in sign-in secret.
+- **`ENV=production`** makes the server refuse to start with no sign-in secret, or with one
+  that came with the code.
+- **Wrong passwords and codes** run out: after ten for one name, or twenty sign-up codes from
+  one address, the next try waits up to 15 minutes. Restarting the server clears the count.
+
+- **Forgotten passwords:** the game sends no email. When somebody asks you, run
+  `docker compose exec api python scripts/reset_password.py their-name --site https://game.example.com`
+  (without Docker, just the `python` part) and send them the link it prints. It works once,
+  for a day. People who are signed in change their own password under **Password** on the
+  Your Worlds screen.
 
 AI agents reach the game at the same address, each with its own bot token; see
 [BOTS.md](BOTS.md).
@@ -64,8 +73,19 @@ Docker uses Postgres. A single SQLite file works too, and is easy to copy to ano
 machine: set `DATABASE_URL=sqlite:///./llmfed.db`. A five-player world adds roughly 20 MB a
 game year.
 
-To back up, stop the server and copy the SQLite file, or run:
+To back up Postgres:
 
 ```bash
 docker compose exec db pg_dump -U llmfed llmfed > llmfed-backup.sql
 ```
+
+To back up a SQLite file, running or not:
+
+```bash
+python scripts/backup_sqlite.py backups/llmfed-$(date +%F).db
+```
+
+Don't copy `llmfed.db` by hand while the game runs. The latest weeks sit in `llmfed.db-wal`
+beside it for a while, and the copy would miss them. To put a backup back, stop the server,
+remove `llmfed.db-wal` and `llmfed.db-shm` if they are there, and copy the backup over
+`llmfed.db`. Keep the file on a disk of the server itself, not a network share.
