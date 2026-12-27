@@ -30,9 +30,10 @@ import random
 from datetime import date, timedelta
 from typing import Callable, Optional
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from game_service import rng
+from game_service import lookups, rng
 from game_service.news_service import OUTLETS
 from models.defaults import unless_none
 from models.game_models import (
@@ -416,14 +417,15 @@ def _ai_conference(db: Session, world: WorldDB, fed: GameFederationDB, show: Sho
 def _open_conferences(db: Session, world: WorldDB, game_date: str) -> list[str]:
     earliest = _days_after(game_date, -CONFERENCE_WINDOW_DAYS)
     events = []
-    for fed in _feds(db, world.id):
-        shows = db.query(ShowDB).filter(ShowDB.world_id == world.id, ShowDB.federation_id == fed.id,
-                                        ShowDB.show_type == "ppv", ShowDB.is_completed, ~ShowDB.is_canceled,
-                                        ShowDB.game_date >= earliest, ShowDB.game_date <= game_date).order_by(
-            ShowDB.game_date, ShowDB.id).all()
-        for show in shows:
-            if db.query(PressConferenceDB).filter(PressConferenceDB.show_id == show.id).first():
-                continue
+    held = select(PressConferenceDB.show_id)
+    waiting: dict[str, list[ShowDB]] = {}
+    for show in db.query(ShowDB).filter(ShowDB.world_id == world.id, ShowDB.show_type == "ppv", ShowDB.is_completed,
+                                        ~ShowDB.is_canceled, ShowDB.game_date >= earliest,
+                                        ShowDB.game_date <= game_date, ShowDB.id.notin_(held)).order_by(
+            ShowDB.game_date, ShowDB.id).all():
+        waiting.setdefault(show.federation_id, []).append(show)
+    for fed in _feds(db, world.id) if waiting else []:
+        for show in waiting.get(fed.id, []):
             if fed.is_npc:
                 event = _ai_conference(db, world, fed, show, game_date)
                 if event:
@@ -446,9 +448,7 @@ def _wrestler(db: Session, wid: Optional[str]) -> Optional[GameWrestlerDB]:
 
 def _heat(db: Session, world_id: str, a: str, b: str, delta: int) -> int:
     w1, w2 = sorted((a, b))
-    rel = db.query(WrestlerRelationshipDB).filter(WrestlerRelationshipDB.world_id == world_id,
-                                                  WrestlerRelationshipDB.wrestler1_id == w1,
-                                                  WrestlerRelationshipDB.wrestler2_id == w2).first()
+    rel = lookups.one(db, WrestlerRelationshipDB, world_id=world_id, wrestler1_id=w1, wrestler2_id=w2)
     if rel is None:
         rel = WrestlerRelationshipDB(world_id=world_id, wrestler1_id=w1, wrestler2_id=w2, rivalry_heat=0)
         db.add(rel)

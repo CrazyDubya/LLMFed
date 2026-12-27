@@ -34,6 +34,7 @@ from typing import Dict, List, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from game_service import lookups
 from models.defaults import unless_none
 from models.game_models import (
     GameNarrativeLogDB, GameWrestlerDB, MatchDB, MatchParticipantDB, PlayerDB, StableDB, StableMemberDB,
@@ -141,7 +142,7 @@ def _pair(a: str, b: str) -> str:
 
 
 def _splits(db: Session, world_id: str) -> Optional[WorldStateDB]:
-    return db.query(WorldStateDB).filter_by(world_id=world_id, key=SPLIT_KEY).first()
+    return lookups.one(db, WorldStateDB, world_id=world_id, key=SPLIT_KEY)
 
 
 def split_until(db: Session, world_id: str, today: str) -> Dict[str, str]:

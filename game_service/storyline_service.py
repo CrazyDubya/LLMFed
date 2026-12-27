@@ -10,7 +10,7 @@ import random
 import logging
 from sqlalchemy.orm import Session
 
-from game_service import divisions
+from game_service import card_spot, divisions, lookups
 
 from models.defaults import unless_none
 from models.game_models import (
@@ -349,15 +349,10 @@ def has_blowoff_stipulation(match: MatchDB) -> bool:
 
 def _match_stage(db: Session, match: MatchDB) -> tuple[bool, bool, str | None]:
     """(is_ppv, is_main_event, show name) for the show a match ran on."""
-    seg = match.segment
-    show = seg.show if seg is not None else None
-    if show is None:
+    segment, show = card_spot.segment_of(db, match), card_spot.show_of(db, match)
+    if segment is None or show is None:
         return False, False, None
-    from models.game_models import ShowSegmentDB
-    last = db.query(ShowSegmentDB.position).filter(
-        ShowSegmentDB.show_id == show.id, ShowSegmentDB.segment_type == "match",
-    ).order_by(ShowSegmentDB.position.desc()).first()
-    is_main = last is not None and seg.position == last[0]
+    is_main = card_spot.is_main_event(db, match, segment)
     return show.show_type == "ppv", is_main, show.name
 
 
@@ -479,17 +474,14 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
         # Seasonal heat multiplier: storylines get a boost during PPV build windows
         try:
             from game_service.ppv_calendar_service import get_next_ppv, is_build_window
-            from models.game_models import ShowDB
-            seg = match.segment
-            if seg:
-                show = db.query(ShowDB).filter(ShowDB.id == seg.show_id).first()
-                if show:
-                    next_ppv = get_next_ppv(db, show.federation_id, show.game_date)
-                    if next_ppv and is_build_window(show.game_date, next_ppv.scheduled_date):
-                        if getattr(next_ppv, 'is_crown_jewel', False):
-                            heat_delta = int(heat_delta * 2.0)  # Crown Jewel build: +100%
-                        else:
-                            heat_delta = int(heat_delta * 1.5)  # Regular PPV build: +50%
+            show = card_spot.show_of(db, match)
+            if show:
+                next_ppv = get_next_ppv(db, show.federation_id, show.game_date)
+                if next_ppv and is_build_window(show.game_date, next_ppv.scheduled_date):
+                    if getattr(next_ppv, 'is_crown_jewel', False):
+                        heat_delta = int(heat_delta * 2.0)  # Crown Jewel build: +100%
+                    else:
+                        heat_delta = int(heat_delta * 1.5)  # Regular PPV build: +50%
         except Exception:
             pass  # PPV calendar system is optional
 
@@ -510,10 +502,8 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
         # Small chance a competitive match spawns a new feud
         if match.match_rating and match.match_rating >= 3.5 and random.random() < 0.25:
             # Get federation from show segment
-            segment = match.segment
-            fed_id = None
-            if segment and segment.show:
-                fed_id = segment.show.federation_id
+            show = card_spot.show_of(db, match)
+            fed_id = show.federation_id if show else None
 
             # Two who shook hands after their last feud don't start another yet (respect_service).
             from game_service import respect_service
@@ -526,16 +516,27 @@ def check_match_storyline_triggers(db: Session, match: MatchDB, game_date: str):
                 )
 
 
+def casts(db: Session, storyline_ids) -> dict[str, list[str]]:
+    """storyline id -> the wrestlers in it, in the order they joined."""
+    out: dict[str, list[str]] = {}
+    ids = list(storyline_ids)
+    if ids:
+        for storyline_id, wrestler_id in db.query(
+            StorylineParticipantDB.storyline_id, StorylineParticipantDB.wrestler_id,
+        ).filter(StorylineParticipantDB.storyline_id.in_(ids)).order_by(StorylineParticipantDB.id):
+            out.setdefault(storyline_id, []).append(wrestler_id)
+    return out
+
+
 def _find_storyline_between(db: Session, w1_id: str, w2_id: str, world_id: str):
     """Find an active storyline involving both wrestlers."""
-    sl_ids_1 = {sp.storyline_id for sp in db.query(StorylineParticipantDB).filter(
-        StorylineParticipantDB.wrestler_id == w1_id
-    ).all()}
-    sl_ids_2 = {sp.storyline_id for sp in db.query(StorylineParticipantDB).filter(
-        StorylineParticipantDB.wrestler_id == w2_id
-    ).all()}
+    involved: dict[str, set] = {w1_id: set(), w2_id: set()}
+    for storyline_id, wrestler_id in db.query(
+        StorylineParticipantDB.storyline_id, StorylineParticipantDB.wrestler_id,
+    ).filter(StorylineParticipantDB.wrestler_id.in_(involved)):
+        involved[wrestler_id].add(storyline_id)
 
-    common = sl_ids_1 & sl_ids_2
+    common = involved[w1_id] & involved[w2_id]
     if not common:
         return None
 
@@ -580,9 +581,7 @@ def check_life_event_storylines(db: Session, world_id: str, game_date: str):
     ).all()
 
     for event in events:
-        wrestler = db.query(GameWrestlerDB).filter(
-            GameWrestlerDB.id == event.wrestler_id,
-        ).first()
+        wrestler = lookups.by_id(db, GameWrestlerDB, event.wrestler_id)
         if not wrestler:
             continue
 
@@ -594,9 +593,7 @@ def check_life_event_storylines(db: Session, world_id: str, game_date: str):
         if not contract:
             continue
 
-        fed = db.query(GameFederationDB).filter(
-            GameFederationDB.id == contract.federation_id,
-        ).first()
+        fed = lookups.by_id(db, GameFederationDB, contract.federation_id)
         if not fed:
             continue
 
@@ -658,9 +655,9 @@ def check_relationship_collision_storylines(db: Session, world_id: str, game_dat
     new_storylines = []
 
     # Find relationships where real and kayfabe are in tension
-    rels = db.query(WrestlerRelationshipDB).filter(
+    rels: list[WrestlerRelationshipDB] = lookups.rows(db.query(WrestlerRelationshipDB).filter(
         WrestlerRelationshipDB.world_id == world_id,
-    ).all()
+    ))
 
     for rel in rels:
         real = rel.real_relationship
@@ -693,9 +690,7 @@ def check_relationship_collision_storylines(db: Session, world_id: str, game_dat
         if not contract:
             continue
 
-        fed = db.query(GameFederationDB).filter(
-            GameFederationDB.id == contract.federation_id,
-        ).first()
+        fed = lookups.by_id(db, GameFederationDB, contract.federation_id)
         if not fed or unless_none(fed.kayfabe_strictness, 50) > 70:
             continue
 

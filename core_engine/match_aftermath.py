@@ -9,6 +9,7 @@ import random
 import logging
 from sqlalchemy.orm import Session
 
+from game_service import card_spot, lookups
 from core_engine import match_rules
 from models.defaults import unless_none
 from models.game_models import (
@@ -123,11 +124,7 @@ def _get_wrestler(db: Session, wrestler_id: str):
 def _get_relationship(db: Session, world_id: str, id1: str, id2: str):
     """Get a relationship between two wrestlers (order-independent)."""
     w1, w2 = sorted([id1, id2])
-    return db.query(WrestlerRelationshipDB).filter(
-        WrestlerRelationshipDB.world_id == world_id,
-        WrestlerRelationshipDB.wrestler1_id == w1,
-        WrestlerRelationshipDB.wrestler2_id == w2,
-    ).first()
+    return lookups.one(db, WrestlerRelationshipDB, world_id=world_id, wrestler1_id=w1, wrestler2_id=w2)
 
 
 def process_match_aftermath(
@@ -369,15 +366,11 @@ def _handle_title_result(db: Session, match: MatchDB,
 
 def _match_stage(db: Session, match: MatchDB) -> tuple[bool, bool]:
     """(is_ppv, is_main_event) for the show a match ran on."""
-    from models.show_models import ShowSegmentDB, ShowDB
-    seg = db.query(ShowSegmentDB).filter(ShowSegmentDB.match_id == match.id).first()
+    seg = card_spot.segment_of(db, match)
     if seg is None:
         return False, False
-    show = db.get(ShowDB, seg.show_id)
-    last = db.query(ShowSegmentDB.position).filter(
-        ShowSegmentDB.show_id == seg.show_id, ShowSegmentDB.segment_type == "match",
-    ).order_by(ShowSegmentDB.position.desc()).first()
-    return bool(show and show.show_type == "ppv"), bool(last and last[0] == seg.position)
+    show = card_spot.show_of(db, match)
+    return bool(show and show.show_type == "ppv"), card_spot.is_main_event(db, match, seg)
 
 
 def _note_prestige(match: MatchDB, champ, moved: int) -> None:
@@ -614,11 +607,7 @@ def get_chemistry_bonus(db: Session, world_id: str,
                         wrestler1_id: str, wrestler2_id: str) -> float:
     """Get chemistry bonus for a pair of wrestlers. Returns 0.0-1.0."""
     w1, w2 = sorted([wrestler1_id, wrestler2_id])
-    rel = db.query(WrestlerRelationshipDB).filter(
-        WrestlerRelationshipDB.world_id == world_id,
-        WrestlerRelationshipDB.wrestler1_id == w1,
-        WrestlerRelationshipDB.wrestler2_id == w2,
-    ).first()
+    rel = lookups.one(db, WrestlerRelationshipDB, world_id=world_id, wrestler1_id=w1, wrestler2_id=w2)
 
     if not rel or rel.matches_together < CHEMISTRY_MIN_MATCHES:
         return 0.0
@@ -639,9 +628,7 @@ def _post_match_lifecycle(db: Session, match: MatchDB,
 
             # Grow specialization from cage, ladder and hardcore matches
             if specialist_skill(match.match_type, match.stipulation):
-                stats = db.query(WrestlerStatsDB).filter(
-                    WrestlerStatsDB.wrestler_id == p.wrestler_id
-                ).first()
+                stats = lookups.one(db, WrestlerStatsDB, wrestler_id=p.wrestler_id)
                 if stats:
                     grow_specialization(stats, match.match_type, match.stipulation)
     except Exception as e:
@@ -740,9 +727,7 @@ def _process_botch_consequences(db: Session, match: MatchDB, game_date: str):
             ))
 
             # Injury check from dangerous botch
-            stats = db.query(WrestlerStatsDB).filter(
-                WrestlerStatsDB.wrestler_id == victim_id
-            ).first()
+            stats = lookups.one(db, WrestlerStatsDB, wrestler_id=victim_id)
             injury_risk = BOTCH_BASE_INJURY_RISK + (stats.injury_prone if stats else 30) / BOTCH_INJURY_PRONE_DIVISOR
             from core_engine.match_db_integration import doctor_steps_in
             if random.random() < injury_risk and not doctor_steps_in(match, victim):
@@ -833,9 +818,7 @@ def _process_shoot_consequences(db: Session, match: MatchDB, game_date: str):
         ContractDB.status == "active",
     ).first()
     if contract:
-        fed = db.query(GameFederationDB).filter(
-            GameFederationDB.id == contract.federation_id
-        ).first()
+        fed = lookups.by_id(db, GameFederationDB, contract.federation_id)
         if fed:
             fine = contract.salary_weekly * SHOOT_FINE_MULTIPLIER
             fed.budget += fine  # Federation collects the fine

@@ -21,7 +21,7 @@ from typing import Callable, Iterable, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import rng
+from game_service import lookups, rng
 from models.defaults import unless_none
 from models.game_models import GameWrestlerDB, MatchDB, MatchParticipantDB, ShowDB, ShowSegmentDB, WorldDB
 from models.ids import stable_key
@@ -240,10 +240,10 @@ def _matches_on(db: Session, wrestler_id: str, game_date: str) -> int:
 def tick(db: Session, world: WorldDB, game_date: str, log_event: Callable) -> list[str]:
     """After the day's shows: working hurt can make an injury worse, and healed rushes end."""
     events = []
-    rushed = [w for w in db.query(GameWrestlerDB).filter(
+    hurt: list[GameWrestlerDB] = lookups.rows(db.query(GameWrestlerDB).filter(
         GameWrestlerDB.world_id == world.id, GameWrestlerDB.is_active.is_(True),
-        GameWrestlerDB.injury.isnot(None)).order_by(GameWrestlerDB.id).all()
-        if (w.injury or {}).get("plan") == "rush"]
+        GameWrestlerDB.injury.isnot(None)).order_by(GameWrestlerDB.id))
+    rushed = [w for w in hurt if (w.injury or {}).get("plan") == "rush"]
     for w in rushed:
         injury = dict(w.injury)
         if not injury.get("heals_on") or injury["heals_on"] <= game_date:

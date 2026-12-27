@@ -40,7 +40,7 @@ def test_a_day_stays_inside_its_database_budget():
         pytest.fail(f"{count / DAYS:.0f} statements a day: well under budget, so lower PER_DAY to lock the gain in")
 
 
-def test_the_repeat_match_check_is_one_query_however_many_matches_ran(small):
+def test_the_repeat_match_check_is_two_queries_however_many_matches_ran(small):
     from core_engine import crowd
 
     small.fed("home")
@@ -55,4 +55,4 @@ def test_the_repeat_match_check_is_one_query_however_many_matches_ran(small):
     seen = []
     event.listen(small.db.get_bind(), "before_cursor_execute", lambda *a: seen.append(a[2]))
     assert crowd.repeat_count(small.db, now, ["b", "a"], "2026-03-02") == 3
-    assert len(seen) == 1
+    assert len(seen) == 2  # their earlier matches, then which of those were lately

@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Dict, List, Optional
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
 from game_service import notification_service
 from models.defaults import unless_none
@@ -47,7 +47,7 @@ def package(db: Session, world: WorldDB, game_date: str) -> List[Dict]:
     """The week's best spots, best first."""
     end = date.fromisoformat(game_date[:10])
     start = (end - timedelta(days=DAYS - 1)).isoformat()
-    rows = (db.query(MatchDB, ShowDB)
+    rows = (db.query(MatchDB, ShowDB).options(undefer(MatchDB.simulation_log))
             .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
             .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
             .filter(ShowDB.world_id == world.id, ShowDB.is_completed.is_(True), ShowDB.is_canceled.is_(False),

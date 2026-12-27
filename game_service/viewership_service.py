@@ -17,6 +17,7 @@ from typing import List, Tuple
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from game_service import lookups
 from models.defaults import unless_none
 from models.game_models import (
     GameFederationDB,
@@ -109,7 +110,7 @@ def calculate_wrestler_draw(
     """
     wrestler = (
         context.wrestlers.get(wrestler_id) if context is not None
-        else db.query(GameWrestlerDB).filter(GameWrestlerDB.id == wrestler_id).first()
+        else lookups.by_id(db, GameWrestlerDB, wrestler_id)
     )
     if wrestler is None:
         logger.warning("calculate_wrestler_draw: wrestler %s not found", wrestler_id)

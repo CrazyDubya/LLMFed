@@ -1,0 +1,1 @@
+- **A cheaper match night.** Running a show asks the database once for the wrestlers, stats, bonds and records it needs instead of once per question. New `game_service.lookups` keeps a row found by a key that never changes for the rest of the session. The same seed still plays out the same show.

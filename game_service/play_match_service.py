@@ -31,7 +31,7 @@ from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import rng
+from game_service import card_spot, lookups, rng
 from models.defaults import unless_none
 from models.game_models import (
     GameWrestlerDB, MatchDB, MatchParticipantDB, PlayedMatchDB, ShowDB, ShowSegmentDB, WorldDB, WrestlerStatsDB,
@@ -97,7 +97,7 @@ def _clamp(v: float, lo: float, hi: float) -> float:
 
 
 def _stats(db: Session, wrestler_id: str) -> Optional[WrestlerStatsDB]:
-    return db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == wrestler_id).first()
+    return lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler_id)
 
 
 def _stat(db: Session, w: GameWrestlerDB, name: str) -> int:
@@ -119,8 +119,7 @@ def _competitors(db: Session, match: MatchDB) -> list[GameWrestlerDB]:
 
 
 def show_of(db: Session, match: MatchDB) -> Optional[ShowDB]:
-    seg = db.query(ShowSegmentDB).filter(ShowSegmentDB.match_id == match.id).first()
-    return db.get(ShowDB, seg.show_id) if seg else None
+    return card_spot.show_of(db, match)
 
 
 def next_match(db: Session, world: WorldDB, wrestler_id: str) -> Optional[tuple[MatchDB, ShowDB]]:
@@ -301,8 +300,9 @@ def for_match(db: Session, match: MatchDB) -> list[PlayedMatchDB]:
 
 def boosts(db: Session, match: MatchDB) -> dict[str, int]:
     from game_service import shared_call_service
-    shared_call_service.open_sealed(db, match)
-    return {row.wrestler_id: momentum_boost(row.edge) for row in for_match(db, match)}
+    rows = for_match(db, match)
+    shared_call_service.open_sealed(db, match, rows)
+    return {row.wrestler_id: momentum_boost(row.edge) for row in rows}
 
 
 def settle(db: Session, match: MatchDB, rating: float) -> tuple[float, list[tuple[str, str]]]:

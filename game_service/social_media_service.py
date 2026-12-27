@@ -14,8 +14,8 @@ from models.game_models import (
     GameWrestlerDB, SocialMediaPostDB, GimmickHistoryDB, ContractDB, GameFederationDB,
     WrestlerBackstoryDB, StorylineDB, StorylineParticipantDB,
 )
-from game_service import llm_policy
-from game_service.ticker_query_helpers import get_wrestler_federation, get_active_gimmick
+from game_service import llm_policy, lookups
+from game_service.ticker_query_helpers import get_active_gimmick, get_active_wrestlers, get_wrestler_federation
 
 logger = logging.getLogger(__name__)
 
@@ -92,17 +92,13 @@ RESPONSE_POSTS = [
 def generate_social_post(db: Session, wrestler_id: str, world_id: str,
                          game_date: str, context: str = None) -> SocialMediaPostDB:
     """Generate a social media post for a wrestler."""
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == wrestler_id,
-    ).first()
+    wrestler = lookups.by_id(db, GameWrestlerDB, wrestler_id)
     if not wrestler:
         return None
 
     gimmick = get_active_gimmick(db, wrestler_id)
 
-    backstory = db.query(WrestlerBackstoryDB).filter(
-        WrestlerBackstoryDB.wrestler_id == wrestler_id,
-    ).first()
+    backstory = lookups.one(db, WrestlerBackstoryDB, wrestler_id=wrestler_id)
 
     fed = get_wrestler_federation(db, wrestler_id)
     return _create_social_post(db, wrestler, gimmick, backstory, fed, world_id, game_date)
@@ -252,34 +248,30 @@ def _load_post_context(db: Session, wrestler_ids: list[str]) -> tuple[
 ]:
     """Batch post inputs, keeping the first matching row per wrestler."""
     gimmicks: dict[str, GimmickHistoryDB] = {}
-    for row in db.query(GimmickHistoryDB).filter(
+    for row in lookups.rows(db.query(GimmickHistoryDB).filter(
         GimmickHistoryDB.wrestler_id.in_(wrestler_ids),
         GimmickHistoryDB.is_active == True,
-    ).all():
+    )):
         gimmicks.setdefault(row.wrestler_id, row)
     backstories: dict[str, WrestlerBackstoryDB] = {}
-    for row in db.query(WrestlerBackstoryDB).filter(
+    for row in lookups.rows(db.query(WrestlerBackstoryDB).filter(
         WrestlerBackstoryDB.wrestler_id.in_(wrestler_ids),
-    ).all():
+    )):
         backstories.setdefault(row.wrestler_id, row)
     contracts: dict[str, ContractDB] = {}
-    for row in db.query(ContractDB).filter(
+    for row in lookups.rows(db.query(ContractDB).filter(
         ContractDB.wrestler_id.in_(wrestler_ids),
         ContractDB.status == "active",
-    ).all():
+    )):
         contracts.setdefault(row.wrestler_id, row)
-    federations = {row.id: row for row in db.query(GameFederationDB).filter(
-        GameFederationDB.id.in_([c.federation_id for c in contracts.values()]),
-    ).all()}
+    federations = lookups.by_ids(db, GameFederationDB, (c.federation_id for c in contracts.values()))
+    lookups.hold(db, "posts", [*gimmicks.values(), *backstories.values(), *contracts.values()])  # for tomorrow's posts
     return gimmicks, backstories, contracts, federations
 
 
 def tick_social_media(db: Session, world_id: str, game_date: str):
     """Daily social media tick. Each wrestler has a chance to post."""
-    wrestlers = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.world_id == world_id,
-        GameWrestlerDB.is_active,
-    ).all()
+    wrestlers = get_active_wrestlers(db, world_id)
 
     post_context = None
     for wrestler in wrestlers:
@@ -357,9 +349,7 @@ def process_viral_fallout(db: Session, post: SocialMediaPostDB, game_date: str):
     - Storyline heat boosts when the post involves a rival
     - Narrative log events for high-controversy viral moments
     """
-    wrestler = db.query(GameWrestlerDB).filter(
-        GameWrestlerDB.id == post.wrestler_id,
-    ).first()
+    wrestler = lookups.by_id(db, GameWrestlerDB, post.wrestler_id)
     if not wrestler:
         return
 
@@ -376,21 +366,18 @@ def process_viral_fallout(db: Session, post: SocialMediaPostDB, game_date: str):
 
     # --- NEW: Storyline heat boost from viral posts ---
     # If the wrestler is in an active storyline, viral buzz heats the feud
-    storyline_participants = db.query(StorylineParticipantDB).filter(
+    for storyline in db.query(StorylineDB).join(
+        StorylineParticipantDB, StorylineParticipantDB.storyline_id == StorylineDB.id,
+    ).filter(
         StorylineParticipantDB.wrestler_id == wrestler.id,
-    ).all()
-    for sp in storyline_participants:
-        storyline = db.query(StorylineDB).filter(
-            StorylineDB.id == sp.storyline_id,
-            StorylineDB.status.in_(["active", "climax", "brewing"]),
-        ).first()
-        if storyline:
-            heat_boost = random.randint(3, 5)
-            if post.controversy_level >= 40:
-                heat_boost += 2
-            storyline.heat = min(100, storyline.heat + heat_boost)
-            logger.info("Viral post boosted storyline %s heat by +%d to %d",
-                        storyline.id[:8], heat_boost, storyline.heat)
+        StorylineDB.status.in_(["active", "climax", "brewing"]),
+    ).order_by(StorylineParticipantDB.id).all():
+        heat_boost = random.randint(3, 5)
+        if post.controversy_level >= 40:
+            heat_boost += 2
+        storyline.heat = min(100, storyline.heat + heat_boost)
+        logger.info("Viral post boosted storyline %s heat by +%d to %d",
+                    storyline.id[:8], heat_boost, storyline.heat)
 
     # --- NEW: Narrative log for high-controversy viral moments ---
     if post.controversy_level >= 7:
@@ -453,8 +440,8 @@ def generate_feud_exchange(db: Session, wrestler1_id: str, wrestler2_id: str,
                            world_id: str, game_date: str,
                            storyline_id: str = None) -> list:
     """Create a back-and-forth social media exchange between feuding wrestlers."""
-    w1 = db.query(GameWrestlerDB).filter(GameWrestlerDB.id == wrestler1_id).first()
-    w2 = db.query(GameWrestlerDB).filter(GameWrestlerDB.id == wrestler2_id).first()
+    w1 = lookups.by_id(db, GameWrestlerDB, wrestler1_id)
+    w2 = lookups.by_id(db, GameWrestlerDB, wrestler2_id)
     if not w1 or not w2:
         return []
 
