@@ -18,7 +18,7 @@ from models.game_schemas import (
 from models.game_models import (
     GameWrestlerDB, StorylineDB, StorylineParticipantDB, ContractDB,
 )
-from game_service import llm_policy
+from game_service import llm_policy, lookups
 from game_service.world_service import get_world
 
 logger = logging.getLogger(__name__)
@@ -209,7 +209,7 @@ def api_advance_storyline(
     db: Session = Depends(get_db_sync),
 ):
     """Advance a storyline's status or boost its heat."""
-    storyline = db.query(StorylineDB).filter_by(id=storyline_id).first()
+    storyline = lookups.by_id(db, StorylineDB, storyline_id)
     if not storyline:
         raise HTTPException(status_code=404, detail="Storyline not found")
     parts = db.query(StorylineParticipantDB).filter_by(storyline_id=storyline_id).all()

@@ -23,8 +23,8 @@ from game_service.show_simulation_service import _calculate_card_psychology_bonu
 EXACT_LIMIT = 7
 
 
-def _displacement(order: List[str], current: List[str]) -> int:
-    index = {sid: i for i, sid in enumerate(current)}
+def _displacement(order: List[str], index: Dict[str, int]) -> int:
+    """How far an order moves the matches from where they are now (``index``: match -> place)."""
     return sum(abs(i - index[sid]) for i, sid in enumerate(order))
 
 
@@ -50,9 +50,10 @@ def advise(segments: List[Dict], forecast_rows: List[Dict]) -> Optional[Dict]:
         return _calculate_card_psychology_bonus([rating[s] for s in seq if s in rating])
 
     current = match_ids
+    place = {sid: i for i, sid in enumerate(current)}
 
     def key(seq: List[str]):
-        return (bonus(seq), rating.get(seq[0], 0.0), -_displacement(seq, current))
+        return (bonus(seq), rating.get(seq[0], 0.0), -_displacement(seq, place))
 
     if len(movable) <= EXACT_LIMIT:
         candidates = (build(list(p)) for p in permutations(movable))

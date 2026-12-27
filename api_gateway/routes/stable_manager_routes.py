@@ -21,7 +21,7 @@ from models.game_models import (
     GameWrestlerDB, ContractDB, ManagerClientDB, ManagerDB, StableDB,
 )
 from game_service.world_service import get_world
-from game_service import manager_career_service, manager_service, stable_service
+from game_service import lookups, manager_career_service, manager_service, stable_service
 
 logger = logging.getLogger(__name__)
 
@@ -161,10 +161,12 @@ def api_remove_manager_bond(
     db: Session = Depends(get_db_sync),
 ):
     """End a manager-client relationship."""
-    bond = db.query(ManagerClientDB).filter_by(id=bond_id).first()
+    bond = lookups.by_id(db, ManagerClientDB, bond_id)
     if not bond:
         raise HTTPException(status_code=404, detail="Bond not found")
-    mgr = db.query(ManagerDB).filter_by(id=bond.manager_id, world_id=bond.world_id).first()
+    mgr = lookups.by_id(db, ManagerDB, bond.manager_id)
+    if mgr and mgr.world_id != bond.world_id:
+        mgr = None
     resolved_federation_id = require_federation_write_access(
         db, current_user, bond.world_id, mgr.federation_id if mgr else None,
     )
@@ -187,7 +189,7 @@ def api_manager_promo(
     db: Session = Depends(get_db_sync),
 ):
     """Generate a promo where a manager speaks on behalf of their client. Their promoter only."""
-    manager = db.query(ManagerDB).filter_by(id=manager_id).first()
+    manager = lookups.by_id(db, ManagerDB, manager_id)
     if manager is None:
         raise HTTPException(status_code=404, detail="Manager or client not found")
     resolved_federation_id = require_federation_write_access(

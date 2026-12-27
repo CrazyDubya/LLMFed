@@ -15,7 +15,7 @@ from models.game_models import (
     GameFederationDB, GameWrestlerDB, WrestlerStatsDB,
     ContractDB, ChampionshipDB,
 )
-from game_service import content_pack_service, divisions, fan_service, name_pool, rng, weights
+from game_service import content_pack_service, divisions, fan_service, lookups, name_pool, rng, weights
 from game_service.goal_service import create_wrestler_goals
 
 logger = logging.getLogger(__name__)
@@ -637,7 +637,7 @@ def join_world(db: Session, user_id: str, world_id: str, player_type: str,
     """
     from game_service import invite_service
 
-    world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
+    world = lookups.by_id(db, WorldDB, world_id)
     if not world:
         raise ValueError("World not found")
     try:
@@ -671,7 +671,7 @@ def create_player(db: Session, user_id: str, world_id: str, player_type: str,
 def stage_player(db: Session, user_id: str, world_id: str, player_type: str,
                  **kwargs) -> PlayerDB:
     """Add a player and their new character without committing."""
-    world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
+    world = lookups.by_id(db, WorldDB, world_id)
     if not world:
         raise ValueError("World not found")
 
@@ -845,7 +845,7 @@ def lock_world_for_tick(db: Session, world_id: str) -> WorldDB | None:
 
 def get_world(db: Session, world_id: str) -> WorldDB:
     """Get a world by ID."""
-    world = db.query(WorldDB).filter(WorldDB.id == world_id).first()
+    world = lookups.by_id(db, WorldDB, world_id)
     if not world:
         raise ValueError("World not found")
     return world
@@ -853,7 +853,7 @@ def get_world(db: Session, world_id: str) -> WorldDB:
 
 def get_player(db: Session, player_id: str) -> PlayerDB:
     """Get a player by ID."""
-    player = db.query(PlayerDB).filter(PlayerDB.id == player_id).first()
+    player = lookups.by_id(db, PlayerDB, player_id)
     if not player:
         raise ValueError("Player not found")
     return player
@@ -875,7 +875,7 @@ def require_federation_owner(db: Session, user_id: str, federation_id: str) -> P
     Raises ValueError (federation doesn't exist — 404) or PermissionError
     (it exists but this user doesn't control it — 403).
     """
-    fed = db.query(GameFederationDB).filter(GameFederationDB.id == federation_id).first()
+    fed = lookups.by_id(db, GameFederationDB, federation_id)
     if not fed:
         raise ValueError("Federation not found")
     player = db.query(PlayerDB).filter(
@@ -888,7 +888,7 @@ def require_federation_owner(db: Session, user_id: str, federation_id: str) -> P
 
 def get_federation(db: Session, federation_id: str) -> GameFederationDB:
     """Get a federation by ID."""
-    fed = db.query(GameFederationDB).filter(GameFederationDB.id == federation_id).first()
+    fed = lookups.by_id(db, GameFederationDB, federation_id)
     if not fed:
         raise ValueError("Federation not found")
     return fed
@@ -936,8 +936,8 @@ def get_world_wrestlers(db: Session, world_id: str, limit: int = 100) -> list:
 
 def get_wrestler_with_stats(db: Session, wrestler_id: str) -> tuple:
     """Get a wrestler with their stats."""
-    wrestler = db.query(GameWrestlerDB).filter(GameWrestlerDB.id == wrestler_id).first()
+    wrestler = lookups.by_id(db, GameWrestlerDB, wrestler_id)
     if not wrestler:
         raise ValueError("Wrestler not found")
-    stats = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == wrestler_id).first()
+    stats = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler_id)
     return wrestler, stats
