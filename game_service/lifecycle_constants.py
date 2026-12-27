@@ -62,6 +62,9 @@ GOAL_COMPLETE_SATISFACTION_BONUS = 15
 GOAL_FRUSTRATION_PER_WEEK = 1
 GOAL_FRUSTRATION_MORALE_THRESHOLD = 80
 GOAL_FRUSTRATION_MORALE_PENALTY = 3
+# Things that just stay wrong week after week (a goal that won't come, low satisfaction, a toxic
+# room) wear morale down to here and no further. Only something that happens takes it lower.
+STANDING_GRIEVANCE_MORALE_FLOOR = 25
 GOAL_FRUSTRATION_ALIGNMENT_THRESHOLD = 90
 GOAL_FRUSTRATION_ALIGNMENT_SHIFT = -5
 

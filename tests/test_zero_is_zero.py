@@ -7,11 +7,11 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from game_service import storyline_service
+from game_service import goal_service, storyline_service
 from game_service.world_service import create_world
 from models.db_models import Base
 from models.defaults import unless_none
-from models.game_models import GameWrestlerDB, MatchDB, StorylineDB
+from models.game_models import GameWrestlerDB, MatchDB, StorylineDB, WrestlerGoalDB
 
 ROOT = Path(__file__).resolve().parents[1]
 STATS = {
@@ -46,6 +46,27 @@ def test_losing_a_feud_never_lifts_somebody_at_rock_bottom(db):
     storyline_service.blowoff_storyline(db, storyline, match, winner, loser, "2026-01-02")
     assert loser.popularity == 0 and loser.morale <= 20
     assert winner.popularity <= 15
+
+
+@pytest.mark.parametrize(("morale", "amount", "left"), [
+    (None, 3, 47), (60, 3, 57), (26, 3, 25), (25, 5, 25), (10, 3, 10), (0, 3, 0),
+])
+def test_everyday_grievances_only_wear_somebody_down_so_far(morale, amount, left):
+    assert goal_service.worn_down(morale, amount) == left
+
+
+def test_a_stuck_goal_neither_empties_nor_rescues_somebody(db):
+    world = create_world(db, "Stuck", world_config={"seed": 1})
+    w = db.query(GameWrestlerDB).filter_by(world_id=world.id).first()
+    goal = WrestlerGoalDB(wrestler_id=w.id, goal_type="win_title", status="active", frustration=100, set_date="2026-01-01")
+    w.satisfaction = 0
+    ends = []
+    for start in (60, 0):
+        w.morale = start
+        for _ in range(52):
+            goal_service.evaluate_goals(db, w, "2026-06-01", active_goals=[goal], pushes=[])
+        ends.append(w.morale)
+    assert ends == [25, 0]
 
 
 def _reads_zero_as_missing(path: Path):

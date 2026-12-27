@@ -10,6 +10,7 @@ from typing import List
 
 from sqlalchemy.orm import Session
 
+from game_service.goal_service import worn_down
 from models.defaults import unless_none
 from models.game_models import (
     GameWrestlerDB, WrestlerStatsDB, GameFederationDB, ContractDB,
@@ -98,12 +99,13 @@ def update_locker_room_dynamics(db: Session, federation: GameFederationDB, game_
         shift = int((avg_leader_morale - LEADER_MORALE_BASELINE) / LEADER_MORALE_DIVISOR)
         for w in wrestlers:
             if w not in leaders and shift != 0:
-                w.morale = max(0, min(MAX_STAT_CAP, unless_none(w.morale, 50) + shift))
+                w.morale = (worn_down(w.morale, -shift) if shift < 0
+                            else min(MAX_STAT_CAP, unless_none(w.morale, 50) + shift))
 
     if toxic_count > 0:
         for w in wrestlers:
             if (w.locker_room_standing or "neutral") != "toxic":
-                w.morale = max(0, unless_none(w.morale, 50) - toxic_count)
+                w.morale = worn_down(w.morale, toxic_count)
 
 
 def apply_politics_to_booking(db: Session, wrestler: GameWrestlerDB,
