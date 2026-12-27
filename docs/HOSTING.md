@@ -46,7 +46,10 @@ FORWARDED_ALLOW_IPS=*
   Caddy or a host's own proxy. It has to pass WebSockets on `/ws/` for the live feed.
 - **`FORWARDED_ALLOW_IPS=*`** lets the server believe the proxy about who is calling. Use it
   only when nothing but the proxy can reach port 8091.
-- **`ENV=production`** makes the server refuse to start with the built-in sign-in secret.
+- **`ENV=production`** makes the server refuse to start with no sign-in secret, or with one
+  that came with the code.
+- **Wrong passwords and codes** run out: after ten for one name, or twenty sign-up codes from
+  one address, the next try waits up to 15 minutes. Restarting the server clears the count.
 
 AI agents reach the game at the same address, each with its own bot token; see
 [BOTS.md](BOTS.md).
