@@ -19,7 +19,7 @@ from typing import Callable, Optional
 
 from sqlalchemy.orm import Session
 
-from game_service import rng
+from game_service import lookups, rng
 from game_service.lifecycle_constants import (
     DEBUT_MIN_AVG_RING, DEBUT_MIN_PSYCHOLOGY, DEBUT_MIN_WEEKS, DEBUT_RING_STATS, MAX_STAT_CAP, MENTOR_MIN_PSYCHOLOGY,
 )
@@ -68,7 +68,8 @@ def _days_after(day: str, n: int) -> str:
 
 
 def _school(db: Session, world_id: str, federation_id: str) -> Optional[SchoolDB]:
-    return db.query(SchoolDB).filter(SchoolDB.world_id == world_id, SchoolDB.federation_id == federation_id).first()
+    school = lookups.one(db, SchoolDB, federation_id=federation_id)
+    return school if school is not None and school.world_id == world_id else None
 
 
 def _fed(db: Session, world: WorldDB, federation_id: str) -> GameFederationDB:
@@ -144,8 +145,10 @@ def coach_candidates(db: Session, world: WorldDB, federation_id: str) -> list[Ga
     for w in db.query(GameWrestlerDB).filter(GameWrestlerDB.world_id == world.id).order_by(GameWrestlerDB.name).all():
         on_roster = w.id in roster and w.is_active and w.career_phase in ("veteran", "declining", "prime")
         legend = not w.is_active and w.retirement_date is not None
+        if not (on_roster or legend):
+            continue
         stats = w.stats
-        if (on_roster or legend) and stats is not None and (stats.psychology or 0) >= MENTOR_MIN_PSYCHOLOGY:
+        if stats is not None and (stats.psychology or 0) >= MENTOR_MIN_PSYCHOLOGY:
             out.append(w)
     return out
 
@@ -179,7 +182,7 @@ def _make_prospect(db: Session, world: WorldDB, federation_id: str, region: str,
     year = int((world.current_game_date or "2026-01-01")[:4])
     from game_service import divisions, name_pool
     w, stats = _generate_npc_wrestler(world.id, year, women_share=divisions.women_share(world),
-                                      taken=name_pool.taken_in_world(db, world.id))
+                                      taken=name_pool.taken_in_world(db, world.id), world=world)
     w.age = random.randint(18, 23)
     w.birth_date = f"{year - w.age}-{random.randint(1, 12):02d}-{random.randint(1, 28):02d}"
     w.experience_years = 0

@@ -14,9 +14,13 @@ not marked themselves ready for this step:
   ordinary booking checks;
 - Locker Room requests still waiting on them get the NPC booker's answer.
 
-Autopilot never signs or releases anyone, never spends from the promotion's
-budget beyond what a booked show costs anyway, and writes a line for each
-thing it did, which the away digest shows as "Done for you".
+A promoter whose franchise guidance is set to ``away`` gets the whole franchise
+run for the step instead (``game_service.franchise``), and one set to ``on``
+already runs itself, so neither gets the two basic steps.
+
+The basic steps never sign or release anyone, never spend from the promotion's
+budget beyond what a booked show costs anyway, and write a line for each
+thing they did, which the away digest shows as "Done for you".
 
 Settings live in ``world_config["league_clock"]``::
 
@@ -223,12 +227,28 @@ def _answer_requests(db: Session, world: WorldDB, federation_id: str) -> List[st
     return lines
 
 
+def _runs_itself(db: Session, world: WorldDB, federation_id: str, days: int) -> bool:
+    """Whether the franchise's own autopilot takes this step, turning it on for the step when the owner is away."""
+    from game_service.franchise import autopilot as franchise_autopilot
+    from game_service.franchise import guidance
+    from models.federation_models import GameFederationDB
+
+    row = guidance.row(db, federation_id)
+    if row is None or row.mode == "cards":
+        return False
+    if row.mode == "away":
+        franchise_autopilot.cover(db, world, db.get(GameFederationDB, federation_id), days)
+    return True
+
+
 def autopilot(db: Session, world: WorldDB, days: int) -> Dict[str, List[str]]:
     """Cover absent promoters for the next ``days``. Returns federation_id -> lines."""
     until = _date_plus(world.current_game_date, days)
     done: Dict[str, List[str]] = {}
     entries = []
     for player in _covered(db, world):
+        if _runs_itself(db, world, player.federation_id, days):
+            continue
         lines = _answer_requests(db, world, player.federation_id)
         lines += _fill_cards(db, world, player.federation_id, until)
         if lines:

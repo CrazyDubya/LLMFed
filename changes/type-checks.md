@@ -1,0 +1,1 @@
+- **Type checks:** every push now has the server code checked for missing arguments, misspelled names and values that could be empty where one is needed. Contracts, deals, league rules, targets and the books are all covered. 68 older files are listed as still to do.

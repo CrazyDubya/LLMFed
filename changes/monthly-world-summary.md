@@ -1,0 +1,1 @@
+- **Monthly world summary**: on the first of each month a news item sums up the month before (shows, show and match of the month, new champions, signings), and anyone in the world can read any month's summary; no money or private plans go in.
