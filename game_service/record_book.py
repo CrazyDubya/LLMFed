@@ -10,8 +10,9 @@ relationships, contracts, money).
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Dict, List, Optional
+from typing import Collection, Dict, List, NamedTuple, Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from core_engine import move_names
@@ -30,30 +31,62 @@ ALLY_KINDS = ("allies", "tag_partners")
 NOT_WRESTLING = ("manager", "referee", "enforcer")
 
 
-def _matches(db: Session, world_id: str, wrestler_id: Optional[str] = None) -> List[dict]:
-    """Completed matches with their date and show, oldest first, one row per participant."""
-    q = (db.query(MatchParticipantDB, MatchDB, ShowDB)
+class Bout(NamedTuple):
+    """The two things a record needs from a match, without its move-by-move log."""
+    id: str
+    match_rating: Optional[float]
+
+
+def _result(winner_id: Optional[str], is_winner: Optional[bool]) -> str:
+    if is_winner:
+        return "win"
+    return "draw" if winner_id is None else "loss"
+
+
+def _matches(db: Session, world_id: str, wrestler_id: Optional[str] = None, *,
+             since: Optional[str] = None, among: Optional[Collection[str]] = None) -> List[dict]:
+    """Completed matches with their date and show, oldest first, one row per participant.
+
+    Reads only the columns it hands out: a match's log is most of its row, and a world a few years old
+    has thousands of matches. ``since`` leaves out matches on or before that date, and any with no date;
+    ``among`` leaves out everyone but these wrestlers.
+    """
+    q = (db.query(MatchParticipantDB.wrestler_id, MatchParticipantDB.role, MatchParticipantDB.is_winner,
+                  MatchDB.id, MatchDB.winner_id, MatchDB.match_rating, MatchDB.created_at,
+                  ShowDB.game_date, ShowDB.name)
          .join(MatchDB, MatchParticipantDB.match_id == MatchDB.id)
          .outerjoin(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
          .outerjoin(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
          .filter(MatchDB.world_id == world_id, MatchDB.is_completed.is_(True)))
     if wrestler_id:
         q = q.filter(MatchParticipantDB.wrestler_id == wrestler_id)
-    rows = []
-    for part, match, show in q.all():
-        if part.role in NOT_WRESTLING:
-            continue
-        if match.winner_id is None and not part.is_winner:
-            result = "draw"
-        else:
-            result = "win" if part.is_winner else "loss"
-        rows.append({
-            "wrestler_id": part.wrestler_id, "match": match, "result": result,
-            "date": show.game_date if show else None, "show": show.name if show else None,
-            "order": (show.game_date if show else "") or "", "created": match.created_at,
-        })
+    if among is not None:
+        q = q.filter(MatchParticipantDB.wrestler_id.in_(among))
+    if since is not None:
+        q = q.filter(ShowDB.game_date > since)
+    rows = [{
+        "wrestler_id": wid, "match": Bout(match_id, rating), "result": _result(winner_id, is_winner),
+        "date": game_date, "show": show, "order": game_date or "", "created": created,
+    } for wid, role, is_winner, match_id, winner_id, rating, created, game_date, show in q
+        if role not in NOT_WRESTLING]
     rows.sort(key=lambda r: (r["order"], r["created"] or 0, r["match"].id))
     return rows
+
+
+def results_by_wrestler(db: Session, world_id: str) -> Dict[str, List[str]]:
+    """Every wrestler's results in the world, oldest first."""
+    out: Dict[str, List[str]] = defaultdict(list)
+    for wid, role, is_winner, drawn in (
+            db.query(MatchParticipantDB.wrestler_id, MatchParticipantDB.role, MatchParticipantDB.is_winner,
+                     MatchDB.winner_id.is_(None))
+            .join(MatchDB, MatchParticipantDB.match_id == MatchDB.id)
+            .outerjoin(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
+            .outerjoin(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
+            .filter(MatchDB.world_id == world_id, MatchDB.is_completed.is_(True))
+            .order_by(func.coalesce(ShowDB.game_date, ""), MatchDB.created_at, MatchDB.id)):
+        if role not in NOT_WRESTLING:
+            out[wid].append("win" if is_winner else "draw" if drawn else "loss")
+    return dict(out)
 
 
 def _streaks(results: List[str]) -> dict:
@@ -78,10 +111,11 @@ def _opponents(db: Session, match_ids) -> Dict[str, List[str]]:
     by_match: Dict[str, List[str]] = defaultdict(list)
     if not match_ids:
         return by_match
-    for part in (db.query(MatchParticipantDB).filter(MatchParticipantDB.match_id.in_(match_ids))
-                 .order_by(MatchParticipantDB.id).all()):
-        if part.role not in NOT_WRESTLING:
-            by_match[part.match_id].append(part.wrestler_id)
+    for match_id, wid, role in (
+            db.query(MatchParticipantDB.match_id, MatchParticipantDB.wrestler_id, MatchParticipantDB.role)
+            .filter(MatchParticipantDB.match_id.in_(match_ids)).order_by(MatchParticipantDB.id)):
+        if role not in NOT_WRESTLING:
+            by_match[match_id].append(wid)
     return by_match
 
 

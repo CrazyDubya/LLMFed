@@ -6,7 +6,7 @@ Money is in thousands of dollars a season and fans in thousands of people.
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from typing import Any, Dict, List, Optional
 
 from game_service.franchise.deciding import DEFAULT_WEIGHT, FACTORS
@@ -169,6 +169,10 @@ class State:
         return next((p for p in self.people if p.id == person_id), None)
 
 
+_NAMES = {cls: tuple(f.name for f in fields(cls)) for cls in (Person, Title, Owner, House, Era, State)}
+_ATOMS = frozenset((str, int, float, bool, type(None)))
+
+
 def say_year(year: int) -> str:
     """2146, and 1,000,026."""
     return str(year) if year < 10_000 else f"{year:,}"
@@ -179,7 +183,26 @@ def default_guidance() -> Dict[str, Any]:
 
 
 def to_dict(state: State) -> Dict[str, Any]:
-    return asdict(state)
+    return _plain(state)
+
+
+def _plain(value: Any) -> Any:
+    """``dataclasses.asdict`` for what a state holds: rows, lists, dicts and plain values."""
+    kind = type(value)
+    if kind in _ATOMS:
+        return value
+    if kind is dict:
+        return {key: item if type(item) in _ATOMS else _plain(item) for key, item in value.items()}
+    if kind is list:
+        return [item if type(item) in _ATOMS else _plain(item) for item in value]
+    names = _NAMES.get(kind)
+    if names is not None:
+        row = {}
+        for name in names:
+            item = getattr(value, name)
+            row[name] = item if type(item) in _ATOMS else _plain(item)
+        return row
+    return asdict(value) if is_dataclass(value) and not isinstance(value, type) else deepcopy(value)
 
 
 def copy_into(state: State, other: State) -> None:
@@ -189,7 +212,7 @@ def copy_into(state: State, other: State) -> None:
 
 
 def _build(cls: Any, raw: Dict[str, Any], **parts: Any) -> Any:
-    known = {f.name for f in fields(cls)}
+    known = _NAMES[cls]
     return cls(**{**{k: v for k, v in raw.items() if k in known}, **parts})
 
 
@@ -199,7 +222,7 @@ def _ints(raw: Optional[Dict[Any, Any]]) -> Dict[int, Any]:
 
 def from_dict(raw: Dict[str, Any]) -> State:
     """A state of its own: nothing in it is shared with ``raw``, so playing on never changes what was saved."""
-    raw = deepcopy(raw)
+    raw = _plain(raw)
     return _build(
         State, raw, era=_build(Era, raw["era"]),
         houses=[_build(House, h, owner=_build(Owner, h["owner"]), relations=_ints(h.get("relations")),

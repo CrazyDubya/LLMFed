@@ -1,0 +1,1 @@
+- **What free agents ask for:** every free agent has an asking price, $40 a week for each point of popularity and never under $500, so somebody at 50 costs the $2,000 everyone used to. The Free Agents screen shows it, the autopilot and remote agents pay it too, and an offer below it is refused with the price. Someone who has retired can't be signed.

@@ -6,6 +6,8 @@ interface BoundaryProps {
   name: string;
   /** A whole screen gets a bigger message with a way home. */
   screen?: boolean;
+  /** Not ready yet: show the loading note, and don't start what's inside. */
+  wait?: boolean;
   children: ReactNode;
 }
 
@@ -27,9 +29,10 @@ export class Boundary extends Component<BoundaryProps, { failed: boolean }> {
   retry = () => this.setState({ failed: false });
 
   render() {
-    const { name, screen, children } = this.props;
+    const { name, screen, wait, children } = this.props;
     if (!this.state.failed) {
-      return <Suspense fallback={<Skeleton className={screen ? 'p-6' : 'p-4'} label={`Loading ${name}`} />}>{children}</Suspense>;
+      const loading = <Skeleton className={screen ? 'p-6' : 'p-4'} label={`Loading ${name}`} />;
+      return wait ? loading : <Suspense fallback={loading}>{children}</Suspense>;
     }
     const note = (
       <div role="alert" className="rounded-lg border border-red-900 bg-panel p-4 text-sm text-gray-300">

@@ -27,7 +27,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Bundle, Session
 
 from models.game_models import (
     ChampionshipDB,
@@ -166,8 +166,12 @@ def _held_going_in(reigns, championship_id, wrestler_id, day) -> bool:
 
 def _gather_matches(db, world_id, start, end, facts, names, reigns) -> None:
     rows = (
-        db.query(MatchDB, MatchParticipantDB, ShowDB.game_date)
-        .join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id)
+        db.query(
+            Bundle("match", MatchDB.id, MatchDB.finish_type, MatchDB.is_title_match, MatchDB.championship_id,
+                   MatchDB.match_rating),
+            Bundle("part", MatchParticipantDB.wrestler_id, MatchParticipantDB.is_winner, MatchParticipantDB.team),
+            ShowDB.game_date)
+        .select_from(MatchDB).join(MatchParticipantDB, MatchParticipantDB.match_id == MatchDB.id)
         .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id)
         .join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
         .filter(
@@ -180,7 +184,7 @@ def _gather_matches(db, world_id, start, end, facts, names, reigns) -> None:
         .order_by(ShowDB.game_date, MatchDB.id, MatchParticipantDB.id)
         .all()
     )
-    by_match: Dict[str, Tuple[MatchDB, str, List[MatchParticipantDB]]] = {}
+    by_match: Dict[str, Tuple[Any, str, List[Any]]] = {}
     for match, part, day in rows:
         by_match.setdefault(match.id, (match, day, []))[2].append(part)
 
