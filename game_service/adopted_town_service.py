@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from datetime import date, timedelta
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set
 
 from sqlalchemy.orm import Session
 
@@ -61,6 +61,13 @@ def favorites(db: Session, federation_id: str, world_id: str) -> Dict[str, List[
     return dict(out)
 
 
+class _Venue(NamedTuple):
+    """What ``market_of`` reads from a show, without loading a year of them."""
+    show_type: Optional[str]
+    region: Optional[str]
+    federation_id: str
+
+
 def weekly(db: Session, world: WorldDB, today: str, log_event: Callable) -> List[str]:
     """Mondays: who has earned a new home."""
     if date.fromisoformat(today).weekday() != 0:
@@ -68,12 +75,14 @@ def weekly(db: Session, world: WorldDB, today: str, log_event: Callable) -> List
     since = (date.fromisoformat(today) - timedelta(days=WINDOW_DAYS)).isoformat()
     ratings: Dict[str, Dict[str, List[float]]] = defaultdict(lambda: defaultdict(list))
     feds = {f.id: f for f in db.query(GameFederationDB).filter_by(world_id=world.id)}
-    rows = (db.query(MatchParticipantDB.wrestler_id, MatchDB.match_rating, ShowDB)
+    rows = (db.query(MatchParticipantDB.wrestler_id, MatchDB.match_rating,
+                     ShowDB.show_type, ShowDB.region, ShowDB.federation_id)
             .join(MatchDB, MatchDB.id == MatchParticipantDB.match_id)
             .join(ShowSegmentDB, ShowSegmentDB.match_id == MatchDB.id).join(ShowDB, ShowDB.id == ShowSegmentDB.show_id)
             .filter(ShowDB.world_id == world.id, ShowDB.is_completed.is_(True), ShowDB.game_date >= since,
                     MatchParticipantDB.role == "competitor", MatchDB.match_rating.is_not(None)))
-    for wid, rating, show in rows:
+    for wid, rating, *venue in rows:
+        show = _Venue(*venue)
         region = crowd_memory_service.market_of(show, feds.get(show.federation_id))
         if region:
             ratings[wid][region].append(rating)

@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from core_engine import match_rules
 from core_engine.match_engine import MatchParticipantState, MatchSimulator
-from game_service import rng
+from game_service import lookups, rng
 from models.core_models import SnapshotDB
 from models.game_models import DreamMatchDB, GameWrestlerDB, PlayerDB, WorldDB, WrestlerStatsDB
 from models.ids import stable_key
@@ -51,8 +51,8 @@ class DreamMatchError(ValueError):
 # -- where entrants come from ---------------------------------------------------------------
 
 def _worlds_for(db: Session, user_id: str) -> List[WorldDB]:
-    return db.query(WorldDB).join(PlayerDB, PlayerDB.world_id == WorldDB.id).filter(
-        PlayerDB.user_id == user_id).distinct().order_by(WorldDB.name, WorldDB.id).all()
+    return db.query(WorldDB).filter(
+        WorldDB.id.in_(db.query(PlayerDB.world_id).filter(PlayerDB.user_id == user_id))).order_by(WorldDB.name, WorldDB.id).all()
 
 
 def sources(db: Session, user_id: str, world_id: str) -> List[Dict[str, Any]]:
@@ -121,7 +121,7 @@ class _Source:
                        "popularity": wrestler.popularity,
                        "signature_moves": wrestler.signature_moves,
                        "personality_traits": wrestler.personality_traits}
-            stats_row = db.query(WrestlerStatsDB).filter(WrestlerStatsDB.wrestler_id == wrestler_id).first()
+            stats_row = lookups.one(db, WrestlerStatsDB, wrestler_id=wrestler_id)
             stats = {k: getattr(stats_row, k) for k in STAT_KEYS} if stats_row is not None and row else None
         if row is None:
             raise DreamMatchError(f"That wrestler isn't in {self.label}.")

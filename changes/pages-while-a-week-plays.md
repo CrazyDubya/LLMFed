@@ -1,0 +1,2 @@
+- **Pages open while a week plays:** on a SQLite file, everybody's pages used to stop until the week was saved, five or six seconds in a three-year-old world. Now they open right away and show the world as it was before. Saves of your own still wait their turn, for up to a minute.
+- **Back up a running game:** `scripts/backup_sqlite.py` makes a complete, checked copy of the SQLite file while the server runs. Copying the file by hand can now miss the latest weeks, so use the script.

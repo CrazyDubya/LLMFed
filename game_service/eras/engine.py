@@ -17,12 +17,14 @@ from __future__ import annotations
 
 import pickle
 import random
-from typing import Any, Callable, Dict, Iterator, List, Optional
+from dataclasses import fields
+from operator import attrgetter
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from game_service import name_pool
 from game_service.eras import laws, legends, lives, season, shocks, succession, wishes
 from game_service.eras.state import (
-    CULTURES, STYLES, Era, House, Owner, State, Title, copy_into, default_guidance, from_dict, to_dict,
+    CULTURES, STYLES, Era, House, Owner, Person, State, Title, copy_into, default_guidance, from_dict, to_dict,
 )
 from game_service.franchise.deciding import FACTORS, Option
 
@@ -297,6 +299,39 @@ class Stuck(Exception):
         self.year, self.problem, self.tries = year, problem, tries
 
 
+Held = Tuple[bytes, List[tuple], List[tuple], List[List[Dict[str, Any]]]]
+_person_row, _title_row = (attrgetter(*(f.name for f in fields(cls))) for cls in (Person, Title))
+
+
+def hold(state: State) -> Held:
+    """The world as it stands, to go back to if this season's law breaks it.
+
+    It never leaves this process, so pickling it is safe and quick. People and titles hold plain values only,
+    which are quicker still to copy. What a house did in earlier seasons is never changed again, so those rows
+    are kept as they are.
+    """
+    watch, people, titles, pasts = state.watch, state.people, state.titles, [house.past for house in state.houses]
+    state.watch, state.people, state.titles = None, [], []
+    try:
+        for house in state.houses:
+            house.past = []
+        rest = pickle.dumps(state, pickle.HIGHEST_PROTOCOL)
+    finally:
+        state.watch, state.people, state.titles = watch, people, titles
+        for house, past in zip(state.houses, pasts):
+            house.past = past
+    return rest, [_person_row(p) for p in people], [_title_row(t) for t in titles], [list(past) for past in pasts]
+
+
+def let_go(held: Held) -> State:
+    rest, people, titles, pasts = held
+    state = pickle.loads(rest)
+    state.people, state.titles = [Person(*row) for row in people], [Title(*row) for row in titles]
+    for house, past in zip(state.houses, pasts):
+        house.past = past
+    return state
+
+
 def run(state: State, seasons: int, *, detail_from: Optional[int] = None,
         stop: Optional[Callable[[State, Dict[str, Any]], Optional[str]]] = None) -> Iterator[Dict[str, Any]]:
     """Play ``seasons`` seasons, yielding pages. The caller's ``state`` is changed in place.
@@ -311,16 +346,14 @@ def run(state: State, seasons: int, *, detail_from: Optional[int] = None,
     while state.year < end:
         year = state.year
         # A copy is only needed in a season when a law could pass.
-        held: Optional[bytes] = None  # never leaves this process, so pickling it is safe and quick
+        held: Optional[Held] = None
         if state.pressure and max(state.pressure.values()) > laws.FULL - 8:
-            watch, state.watch = state.watch, None
-            held = pickle.dumps(state, pickle.HIGHEST_PROTOCOL)
-            state.watch = watch
+            held = hold(state)
         page = play(state, year >= detail_from)
         era = page.pop("era_page", None)
         if page.get("change"):
             state.watch = {"law": {k: page["change"][k] for k in ("key", "name")}, "year": year,
-                           "before": to_dict(pickle.loads(held)) if held else None}
+                           "before": to_dict(let_go(held)) if held else None}
         yield page
         if era is not None:
             yield {"kind": "era", "year": year, **era}
